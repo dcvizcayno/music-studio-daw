@@ -13,6 +13,11 @@ add_executable(ms_model_tests
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
+add_executable(ms_songfile_tests
+    app/ProjectFileTests.cpp)
+target_link_libraries(ms_songfile_tests PRIVATE ms_songfile Catch2::Catch2WithMain)
+catch_discover_tests(ms_songfile_tests)
+
 # Test plugins (not shipped).
 add_subdirectory(fixtures/clap-test-synth)
 add_subdirectory(fixtures/vst3-test-synth)

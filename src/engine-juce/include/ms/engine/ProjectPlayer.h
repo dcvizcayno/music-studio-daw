@@ -84,6 +84,9 @@ namespace ms::engine
         [[nodiscard]] HostedPlugin* instrumentPlugin (model::Id instrument) const;
         [[nodiscard]] HostedPlugin* insertPlugin (int channel, int slot) const;
 
+        /** Every hosted plugin currently owned by the song (instruments and inserts). */
+        [[nodiscard]] std::vector<HostedPlugin*> plugins() const;
+
         /** Load errors from the last setProject(), for the UI (instrument or insert). */
         [[nodiscard]] std::vector<std::string> problems() const;
 

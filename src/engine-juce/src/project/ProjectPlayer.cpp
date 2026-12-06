@@ -267,6 +267,18 @@ namespace ms::engine
         return { p.left.exchange (0.0f, std::memory_order_relaxed), p.right.exchange (0.0f, std::memory_order_relaxed) };
     }
 
+    std::vector<HostedPlugin*> ProjectPlayer::plugins() const
+    {
+        const std::lock_guard lock (runtimeMutex);
+        std::vector<HostedPlugin*> out;
+        for (const auto& [id, runtime] : instrumentCache)
+            if (runtime->plugin != nullptr)
+                out.push_back (runtime->plugin.get());
+        for (const auto& [key, insert] : insertCache)
+            out.push_back (insert->plugin.get());
+        return out;
+    }
+
     std::vector<std::string> ProjectPlayer::problems() const
     {
         const std::lock_guard lock (runtimeMutex);

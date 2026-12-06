@@ -1,0 +1,1243 @@
+#include "ArrangementView.h"
+
+namespace ms::app
+{
+    using namespace ui;
+
+    namespace
+    {
+        constexpr int headerBarHeight = size::panelHeaderHeight + 4;
+        constexpr int loopStripHeight = 10;
+        constexpr int clipTitleHeight = 16;
+        constexpr int resizeHandle = 6;
+
+        void drawPatternPreview (juce::Graphics& g, const model::Project& song, const model::Pattern& pattern,
+                                 juce::Rectangle<float> area, double clipLength, juce::Colour c)
+        {
+            const auto patternLength = pattern.lengthBeats();
+            if (patternLength <= 0.0 || area.getWidth() < 4.0f)
+                return;
+
+            const auto pxPerBeat = area.getWidth() / static_cast<float> (clipLength);
+
+            // Range of keys used, so the preview fills the clip height.
+            int lo = 127, hi = 0;
+            int laneCount = 0;
+            for (const auto& [inst, notes] : pattern.notes)
+                for (const auto& n : notes)
+                {
+                    lo = std::min (lo, n.key);
+                    hi = std::max (hi, n.key);
+                }
+            for (const auto& [inst, lane] : pattern.steps)
+                if (std::any_of (lane.begin(), lane.end(), [] (auto v) { return v > 0; }))
+                    ++laneCount;
+
+            const bool hasNotes = hi >= lo;
+            const auto stepRows = std::max (1, laneCount);
+            auto noteArea = area;
+            auto stepArea = area;
+            if (hasNotes && laneCount > 0)
+            {
+                noteArea = area.withTrimmedBottom (area.getHeight() * 0.45f);
+                stepArea = area.withTrimmedTop (area.getHeight() * 0.6f);
+            }
+
+            for (double rep = 0.0; rep < clipLength - 1.0e-9; rep += patternLength)
+            {
+                const auto repX = area.getX() + static_cast<float> (rep) * pxPerBeat;
+                if (rep > 0.0)
+                {
+                    g.setColour (c.withAlpha (0.25f));
+                    g.fillRect (repX, area.getY(), 1.0f, area.getHeight());
+                }
+
+                if (hasNotes)
+                {
+                    const auto range = std::max (6, hi - lo + 1);
+                    const auto rowH = noteArea.getHeight() / static_cast<float> (range);
+                    g.setColour (c.brighter (0.4f).withAlpha (0.9f));
+                    for (const auto& [inst, notes] : pattern.notes)
+                        for (const auto& n : notes)
+                        {
+                            if (rep + n.startBeat >= clipLength)
+                                continue;
+                            const auto x = repX + static_cast<float> (n.startBeat) * pxPerBeat;
+                            const auto w = std::max (1.5f, static_cast<float> (std::min (n.lengthBeats, clipLength - rep - n.startBeat)) * pxPerBeat - 1.0f);
+                            const auto y = noteArea.getBottom() - (static_cast<float> (n.key - lo) + 1.0f) * rowH
+                                         - (static_cast<float> (range - (hi - lo + 1)) * rowH * 0.5f);
+                            g.fillRoundedRectangle (x, y, w, std::max (1.5f, rowH - 0.5f), 1.0f);
+                        }
+                }
+
+                if (laneCount > 0)
+                {
+                    const auto rowH = std::min (6.0f, stepArea.getHeight() / static_cast<float> (stepRows));
+                    int row = 0;
+                    g.setColour (c.brighter (0.5f).withAlpha (0.85f));
+                    for (const auto& [inst, lane] : pattern.steps)
+                    {
+                        if (! std::any_of (lane.begin(), lane.end(), [] (auto v) { return v > 0; }))
+                            continue;
+                        const auto y = stepArea.getY() + (stepArea.getHeight() - rowH * static_cast<float> (stepRows)) * 0.5f
+                                     + static_cast<float> (row) * rowH;
+                        for (size_t s = 0; s < lane.size(); ++s)
+                        {
+                            if (lane[s] == 0)
+                                continue;
+                            const auto beat = static_cast<double> (s) * model::beatsPerStep;
+                            if (rep + beat >= clipLength)
+                                break;
+                            const auto x = repX + static_cast<float> (beat) * pxPerBeat;
+                            g.fillRect (x, y + 0.5f, std::max (1.5f, pxPerBeat * 0.25f - 1.0f), std::max (1.0f, rowH - 1.5f));
+                        }
+                        ++row;
+                    }
+                }
+            }
+            (void) song;
+        }
+
+        void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,
+                           juce::Rectangle<float> area, juce::Colour c)
+        {
+            if (asset.peaks.empty() || area.getWidth() < 2.0f)
+                return;
+
+            const auto numPeaks = static_cast<int> (asset.peaks.size() / 2);
+            const auto secondsPerPixel = (clip.lengthBeats * 60.0 / bpm) / area.getWidth();
+            const auto mid = area.getCentreY();
+            const auto halfH = area.getHeight() * 0.5f;
+
+            juce::Path wave;
+            g.setColour (c.brighter (0.5f).withAlpha (0.85f));
+            for (int px = 0; px < static_cast<int> (area.getWidth()); ++px)
+            {
+                const auto t0 = clip.audioOffsetSeconds + px * secondsPerPixel;
+                const auto t1 = t0 + secondsPerPixel;
+                auto p0 = static_cast<int> (t0 * asset.sampleRate / engine::AudioAsset::framesPerPeak);
+                auto p1 = std::max (p0 + 1, static_cast<int> (t1 * asset.sampleRate / engine::AudioAsset::framesPerPeak));
+                if (p0 >= numPeaks)
+                    break;
+                p1 = std::min (p1, numPeaks);
+                float lo = 0.0f, hi = 0.0f;
+                for (int p = p0; p < p1; ++p)
+                {
+                    lo = std::min (lo, asset.peaks[static_cast<size_t> (p) * 2]);
+                    hi = std::max (hi, asset.peaks[static_cast<size_t> (p) * 2 + 1]);
+                }
+                lo *= clip.gain;
+                hi *= clip.gain;
+                const auto x = area.getX() + static_cast<float> (px);
+                g.fillRect (x, mid - std::min (1.0f, hi) * halfH, 1.0f, std::max (1.0f, (std::min (1.0f, hi) - std::max (-1.0f, lo)) * halfH));
+            }
+        }
+    }
+
+    // =================================================================================
+    class ArrangementView::Ruler final : public juce::Component
+    {
+    public:
+        explicit Ruler (ArrangementView& o) : owner (o) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+
+        void paint (juce::Graphics& g) override
+        {
+            auto& song = owner.studio.project();
+            const auto bpb = song.beatsPerBar();
+            g.fillAll (colour::raised);
+
+            // Loop strip
+            const auto loopStrip = getLocalBounds().removeFromTop (loopStripHeight).toFloat();
+            if (song.loopEndBeat > song.loopStartBeat)
+            {
+                const auto x0 = static_cast<float> (owner.beatToX (song.loopStartBeat));
+                const auto x1 = static_cast<float> (owner.beatToX (song.loopEndBeat));
+                const auto c = song.loopEnabled ? colour::accent : colour::textFaint;
+                g.setColour (c.withAlpha (song.loopEnabled ? 0.55f : 0.3f));
+                g.fillRoundedRectangle (juce::Rectangle<float> (x0, loopStrip.getY() + 2.0f, x1 - x0, loopStrip.getHeight() - 3.0f), 2.0f);
+                g.setColour (c);
+                g.fillRect (x0, 2.0f, 2.0f, static_cast<float> (getHeight() - 2));
+                g.fillRect (x1 - 2.0f, 2.0f, 2.0f, static_cast<float> (getHeight() - 2));
+            }
+
+            // Bars and beats
+            const auto first = std::max (0, static_cast<int> (std::floor (owner.viewStart)));
+            const auto last = static_cast<int> (std::ceil (owner.xToBeat (getWidth())));
+            const auto barLabelEvery = owner.pxPerBeat * bpb < 36.0 ? (owner.pxPerBeat * bpb < 18.0 ? 4 : 2) : 1;
+
+            for (int beat = first; beat <= last; ++beat)
+            {
+                const auto x = static_cast<float> (owner.beatToX (beat));
+                const bool isBar = std::fmod (static_cast<double> (beat), bpb) < 1.0e-6;
+                if (isBar)
+                {
+                    const auto bar = static_cast<int> (beat / bpb);
+                    g.setColour (colour::lineStrong);
+                    g.fillRect (x, static_cast<float> (loopStripHeight), 1.0f, static_cast<float> (getHeight() - loopStripHeight));
+                    if (bar % barLabelEvery == 0)
+                    {
+                        g.setColour (colour::textDim);
+                        g.setFont (monoFont (type::caption));
+                        g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, static_cast<float> (loopStripHeight), 40.0f,
+                                                                                    static_cast<float> (getHeight() - loopStripHeight)),
+                                    juce::Justification::centredLeft);
+                    }
+                }
+                else if (owner.pxPerBeat > 10.0)
+                {
+                    g.setColour (colour::line);
+                    g.fillRect (x, static_cast<float> (getHeight() - 6), 1.0f, 6.0f);
+                }
+            }
+
+            // Playhead marker
+            const auto px = static_cast<float> (owner.beatToX (owner.studio.playhead()));
+            juce::Path tri;
+            tri.addTriangle (px - 5.0f, static_cast<float> (loopStripHeight), px + 5.0f, static_cast<float> (loopStripHeight), px,
+                             static_cast<float> (loopStripHeight) + 7.0f);
+            g.setColour (colour::playhead);
+            g.fillPath (tri);
+            g.fillRect (px - 0.5f, static_cast<float> (loopStripHeight), 1.0f, static_cast<float> (getHeight() - loopStripHeight));
+
+            g.setColour (colour::hairline);
+            g.fillRect (0, getHeight() - 1, getWidth(), 1);
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            auto& song = owner.studio.project();
+            const auto beat = owner.xToBeat (e.x);
+            draggingLoop = e.y < loopStripHeight || e.mods.isShiftDown();
+            if (draggingLoop)
+            {
+                owner.studio.checkpoint();
+                loopAnchor = snapBeat (beat, owner.snap == Snap::off ? Snap::beat : owner.snap, song.beatsPerBar());
+                song.loopStartBeat = loopAnchor;
+                song.loopEndBeat = loopAnchor + song.beatsPerBar();
+                song.loopEnabled = true;
+                owner.studio.changed();
+            }
+            else
+            {
+                scrub (e);
+            }
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            auto& song = owner.studio.project();
+            if (draggingLoop)
+            {
+                const auto beat = snapBeat (owner.xToBeat (e.x), owner.snap == Snap::off ? Snap::beat : owner.snap, song.beatsPerBar());
+                if (std::abs (beat - loopAnchor) < 1.0e-6)
+                    return;
+                song.loopStartBeat = std::max (0.0, std::min (loopAnchor, beat));
+                song.loopEndBeat = std::max (loopAnchor, beat);
+                owner.studio.changed();
+            }
+            else
+            {
+                scrub (e);
+            }
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (e.y < loopStripHeight)
+                owner.studio.toggleLoop();
+        }
+
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            owner.zoomBy (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, owner.xToBeat (e.x));
+        }
+
+    private:
+        void scrub (const juce::MouseEvent& e)
+        {
+            const auto beat = owner.xToBeat (e.x);
+            owner.studio.setPlayhead (e.mods.isAltDown() ? beat : snapBeat (beat, Snap::beat, 4.0));
+            owner.repaint();
+        }
+
+        ArrangementView& owner;
+        bool draggingLoop = false;
+        double loopAnchor = 0.0;
+    };
+
+    // =================================================================================
+    class ArrangementView::TrackHeader final : public juce::Component
+    {
+    public:
+        TrackHeader (ArrangementView& o, model::Id id) : owner (o), trackId (id)
+        {
+            addAndMakeVisible (name);
+            name.setFont (font (type::body, Weight::medium));
+            name.setColour (juce::Label::textColourId, colour::text);
+            name.setEditable (false, true, false);
+            name.onTextChange = [this]
+            {
+                if (auto* t = owner.studio.project().findTrack (trackId))
+                {
+                    owner.studio.checkpoint();
+                    t->name = name.getText().toStdString();
+                    owner.studio.changed();
+                }
+            };
+            name.setInterceptsMouseClicks (false, false);
+
+            muteButton.setTooltip ("Mute track");
+            armButton.setTooltip ("Arm for recording (R records here)");
+            for (auto* b : { &muteButton, &armButton })
+                addAndMakeVisible (*b);
+
+            muteButton.onClick = [this] { toggle ([] (model::Track& t) { t.muted = ! t.muted; }); };
+            armButton.onClick = [this]
+            {
+                auto& song = owner.studio.project();
+                owner.studio.checkpoint();
+                const bool newState = ! song.findTrack (trackId)->armed;
+                for (auto& t : song.tracks)
+                    t.armed = false;  // one armed track at a time in this version
+                song.findTrack (trackId)->armed = newState;
+                owner.studio.changed();
+            };
+            refresh();
+        }
+
+        void refresh()
+        {
+            const auto* t = owner.studio.project().findTrack (trackId);
+            if (t == nullptr)
+                return;
+            name.setText (juce::String::fromUTF8 (t->name.c_str()), juce::dontSendNotification);
+            muteButton.setToggleState (t->muted, juce::dontSendNotification);
+            armButton.setToggleState (t->armed, juce::dontSendNotification);
+            repaint();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto* t = owner.studio.project().findTrack (trackId);
+            if (t == nullptr)
+                return;
+            const bool selected = owner.studio.selectedTrack() == trackId;
+            auto r = getLocalBounds();
+
+            g.setColour (selected ? colour::control : colour::raised);
+            g.fillRect (r);
+            g.setColour (colour::hairline);
+            g.fillRect (r.removeFromBottom (1));
+
+            const auto c = contentColour (t->colour);
+            g.setColour (c);
+            g.fillRect (r.removeFromLeft (4));
+
+            // Output routing and clip count
+            auto& song = owner.studio.project();
+            const auto ch = t->mixerChannel;
+            const auto routing = ch > 0 && ch < static_cast<int> (song.mixer.size())
+                ? "Ch " + juce::String (ch) + "  " + juce::String::fromUTF8 (song.mixer[static_cast<size_t> (ch)].name.c_str())
+                : juce::String ("Master");
+            auto info = r.reduced (space::md, 0).withTrimmedTop (30).withHeight (16);
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption));
+            const auto clips = static_cast<int> (t->clips.size());
+            g.drawText (juce::String (clips) + (clips == 1 ? " clip" : " clips") + "   Audio to " + routing,
+                        info, juce::Justification::centredLeft, true);
+            if (t->muted)
+            {
+                g.setColour (colour::canvas.withAlpha (0.35f));
+                g.fillRect (getLocalBounds());
+            }
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (space::sm, 0).withTrimmedLeft (6);
+            auto top = r.removeFromTop (30).withTrimmedTop (6);
+            armButton.setBounds (top.removeFromRight (20).withHeight (18));
+            top.removeFromRight (4);
+            muteButton.setBounds (top.removeFromRight (20).withHeight (18));
+            top.removeFromRight (4);
+            name.setBounds (top.withTrimmedLeft (-4));
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            owner.studio.selectTrack (trackId);
+            if (e.mods.isPopupMenu())
+                showMenu();
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent&) override { name.showEditor(); }
+
+    private:
+        template <typename Fn>
+        void toggle (Fn&& fn)
+        {
+            if (auto* t = owner.studio.project().findTrack (trackId))
+            {
+                owner.studio.checkpoint();
+                fn (*t);
+                owner.studio.changed();
+            }
+        }
+
+        void showMenu()
+        {
+            auto& song = owner.studio.project();
+            juce::PopupMenu route;
+            const auto current = song.findTrack (trackId)->mixerChannel;
+            route.addItem (100, "Master", true, current == 0);
+            for (size_t c = 1; c < song.mixer.size(); ++c)
+                route.addItem (100 + static_cast<int> (c), "Ch " + juce::String (static_cast<int> (c)) + "  "
+                               + juce::String::fromUTF8 (song.mixer[c].name.c_str()), true, current == static_cast<int> (c));
+
+            juce::PopupMenu colours;
+            for (int i = 0; i < 10; ++i)
+                colours.addColouredItem (200 + i, "Colour " + juce::String (i + 1), juce::Colour (model::paletteColour (i)));
+
+            juce::PopupMenu m;
+            m.addItem (1, "Rename");
+            m.addSubMenu ("Audio output", route);
+            m.addSubMenu ("Colour", colours);
+            m.addSeparator();
+            m.addItem (2, "Delete track");
+
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
+            {
+                auto& s = owner.studio.project();
+                if (r == 1) name.showEditor();
+                else if (r == 2)
+                {
+                    owner.studio.checkpoint();
+                    s.tracks.erase (std::remove_if (s.tracks.begin(), s.tracks.end(), [this] (const auto& t) { return t.id == trackId; }),
+                                    s.tracks.end());
+                    owner.studio.changed();
+                }
+                else if (r >= 100 && r < 200)
+                    toggle ([r] (model::Track& t) { t.mixerChannel = r - 100; });
+                else if (r >= 200)
+                    toggle ([r] (model::Track& t) { t.colour = model::paletteColour (r - 200); });
+            });
+        }
+
+        ArrangementView& owner;
+        model::Id trackId;
+        juce::Label name;
+        PillToggle muteButton { "M", colour::mute }, armButton { "R", colour::record };
+    };
+
+    // =================================================================================
+    class ArrangementView::Headers final : public juce::Component
+    {
+    public:
+        explicit Headers (ArrangementView& o) : owner (o) {}
+
+        void rebuild()
+        {
+            auto& song = owner.studio.project();
+            bool same = song.tracks.size() == rows.size();
+            for (size_t i = 0; same && i < rows.size(); ++i)
+                same = rowIds[i] == song.tracks[i].id;
+
+            if (! same)
+            {
+                rows.clear();
+                rowIds.clear();
+                for (const auto& t : song.tracks)
+                {
+                    rows.push_back (std::make_unique<TrackHeader> (owner, t.id));
+                    rowIds.push_back (t.id);
+                    addAndMakeVisible (*rows.back());
+                }
+            }
+            for (auto& r : rows)
+                r->refresh();
+            layout();
+        }
+
+        void layout()
+        {
+            for (size_t i = 0; i < rows.size(); ++i)
+                rows[i]->setBounds (0, static_cast<int> (i) * size::trackHeight - owner.scrollY, getWidth(), size::trackHeight);
+        }
+
+        void resized() override { layout(); }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (colour::panel);
+            const auto bottom = static_cast<int> (rows.size()) * size::trackHeight - owner.scrollY;
+            if (bottom < getHeight())
+            {
+                g.setColour (colour::textFaint);
+                g.setFont (font (type::label));
+                g.drawText ("Double-click to add a track", getLocalBounds().withTop (bottom).withHeight (40), juce::Justification::centred);
+            }
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent&) override { owner.addTrack(); }
+
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+        {
+            owner.vScroll.setCurrentRangeStart (owner.vScroll.getCurrentRangeStart() - w.deltaY * 120.0);
+        }
+
+    private:
+        ArrangementView& owner;
+        std::vector<std::unique_ptr<TrackHeader>> rows;
+        std::vector<model::Id> rowIds;
+    };
+
+    // =================================================================================
+    class ArrangementView::Lanes final : public juce::Component
+    {
+    public:
+        explicit Lanes (ArrangementView& o) : owner (o) { setWantsKeyboardFocus (true); }
+
+        void paint (juce::Graphics& g) override
+        {
+            auto& song = owner.studio.project();
+            const auto bpb = song.beatsPerBar();
+            g.fillAll (colour::canvas);
+
+            // Rows
+            for (size_t i = 0; i < song.tracks.size(); ++i)
+            {
+                const auto y = static_cast<int> (i) * size::trackHeight - owner.scrollY;
+                if (y > getHeight() || y + size::trackHeight < 0)
+                    continue;
+                const bool selected = song.tracks[i].id == owner.studio.selectedTrack();
+                g.setColour (selected ? colour::panel.brighter (0.04f) : (i % 2 == 0 ? colour::canvas : colour::canvas.brighter (0.015f)));
+                g.fillRect (0, y, getWidth(), size::trackHeight);
+                g.setColour (colour::hairline);
+                g.fillRect (0, y + size::trackHeight - 1, getWidth(), 1);
+                if (static_cast<int> (i) == owner.dropHighlightTrack)
+                {
+                    g.setColour (colour::accentSoft);
+                    g.fillRect (0, y, getWidth(), size::trackHeight);
+                }
+            }
+
+            // Grid
+            const auto first = std::max (0, static_cast<int> (std::floor (owner.viewStart)));
+            const auto last = static_cast<int> (std::ceil (owner.xToBeat (getWidth())));
+            const bool showSixteenths = owner.pxPerBeat >= 48.0;
+            for (int beat = first; beat <= last; ++beat)
+            {
+                const auto x = static_cast<float> (owner.beatToX (beat));
+                const bool isBar = std::fmod (static_cast<double> (beat), bpb) < 1.0e-6;
+                if (! isBar && owner.pxPerBeat < 8.0)
+                    continue;
+                g.setColour (isBar ? colour::gridBar : colour::gridBeat);
+                g.fillRect (x, 0.0f, 1.0f, static_cast<float> (getHeight()));
+                if (showSixteenths)
+                {
+                    g.setColour (colour::gridStep);
+                    for (int s = 1; s < 4; ++s)
+                        g.fillRect (x + static_cast<float> (owner.pxPerBeat * 0.25 * s), 0.0f, 1.0f, static_cast<float> (getHeight()));
+                }
+            }
+
+            // Loop range
+            if (song.loopEnabled && song.loopEndBeat > song.loopStartBeat)
+            {
+                const auto x0 = static_cast<float> (owner.beatToX (song.loopStartBeat));
+                const auto x1 = static_cast<float> (owner.beatToX (song.loopEndBeat));
+                g.setColour (colour::accent.withAlpha (0.045f));
+                g.fillRect (x0, 0.0f, x1 - x0, static_cast<float> (getHeight()));
+            }
+
+            // Clips
+            for (size_t i = 0; i < song.tracks.size(); ++i)
+            {
+                const auto& track = song.tracks[i];
+                const auto y = static_cast<int> (i) * size::trackHeight - owner.scrollY;
+                if (y > getHeight() || y + size::trackHeight < 0)
+                    continue;
+                for (const auto& clip : track.clips)
+                    drawClip (g, song, track, clip, clipBounds (clip, static_cast<int> (i)));
+            }
+
+            if (owner.dropHighlightBeat >= 0.0)
+            {
+                const auto x = static_cast<float> (owner.beatToX (owner.dropHighlightBeat));
+                g.setColour (colour::accent);
+                g.fillRect (x, 0.0f, 2.0f, static_cast<float> (getHeight()));
+            }
+
+            if (song.tracks.empty())
+            {
+                g.setColour (colour::textFaint);
+                g.setFont (font (type::body));
+                g.drawText ("Drag a pattern or an audio file here, or press Add track", getLocalBounds(), juce::Justification::centred);
+            }
+
+            // Playhead
+            const auto px = static_cast<float> (owner.beatToX (owner.studio.playhead()));
+            g.setColour (colour::playhead.withAlpha (0.9f));
+            g.fillRect (px - 0.5f, 0.0f, 1.0f, static_cast<float> (getHeight()));
+        }
+
+        juce::Rectangle<float> clipBounds (const model::Clip& clip, int row) const
+        {
+            const auto x0 = owner.beatToX (clip.startBeat);
+            const auto x1 = owner.beatToX (clip.startBeat + clip.lengthBeats);
+            return { static_cast<float> (x0) + 0.5f, static_cast<float> (row * size::trackHeight - owner.scrollY) + 2.0f,
+                     static_cast<float> (x1 - x0) - 1.0f, static_cast<float> (size::trackHeight) - 5.0f };
+        }
+
+        void drawClip (juce::Graphics& g, const model::Project& song, const model::Track& track, const model::Clip& clip,
+                       juce::Rectangle<float> r)
+        {
+            if (r.getRight() < 0.0f || r.getX() > static_cast<float> (getWidth()))
+                return;
+
+            const auto* pattern = clip.kind == model::ClipKind::pattern ? song.findPattern (clip.patternId) : nullptr;
+            auto c = contentColour (pattern != nullptr ? pattern->colour : track.colour);
+            if (track.muted)
+                c = c.withSaturation (0.1f).darker (0.3f);
+            const bool selected = owner.studio.selectedClip() == clip.id;
+
+            g.setColour (c.withAlpha (0.22f).overlaidWith (colour::canvas.withAlpha (0.0f)));
+            g.fillRoundedRectangle (r, size::radiusSmall);
+
+            auto title = r.withHeight (static_cast<float> (clipTitleHeight));
+            {
+                juce::Graphics::ScopedSaveState s (g);
+                g.reduceClipRegion (title.toNearestInt());
+                g.setColour (c.withAlpha (0.85f));
+                g.fillRoundedRectangle (r, size::radiusSmall);
+            }
+
+            g.setColour (selected ? colour::text : c.withAlpha (0.9f));
+            g.drawRoundedRectangle (r.reduced (0.5f), size::radiusSmall, selected ? 1.6f : 1.0f);
+
+            juce::String label;
+            if (pattern != nullptr)
+                label = juce::String::fromUTF8 (pattern->name.c_str());
+            else if (clip.kind == model::ClipKind::audio)
+                label = juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())).getFileNameWithoutExtension();
+            else
+                label = "Missing pattern";
+
+            g.setColour (colour::canvas.withAlpha (0.9f));
+            g.setFont (font (type::caption, Weight::semibold));
+            g.drawText (label, title.reduced (6.0f, 0.0f), juce::Justification::centredLeft, true);
+
+            auto body = r.withTrimmedTop (static_cast<float> (clipTitleHeight) + 2.0f).reduced (2.0f, 2.0f);
+            juce::Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (body.toNearestInt());
+            if (pattern != nullptr)
+                drawPatternPreview (g, song, *pattern, body, clip.lengthBeats, c);
+            else if (clip.kind == model::ClipKind::audio)
+            {
+                if (const auto asset = owner.studio.player().loadAudio (clip.audioFile))
+                    drawWaveform (g, *asset, clip, song.bpm, body, c);
+                else
+                {
+                    g.setColour (colour::danger);
+                    g.setFont (font (type::caption));
+                    g.drawText ("File missing", body, juce::Justification::centredLeft);
+                }
+            }
+        }
+
+        struct Hit
+        {
+            int row = -1;
+            model::Id clipId = model::invalidId;
+            bool rightEdge = false;
+        };
+
+        Hit hitTest (juce::Point<int> p)
+        {
+            Hit h;
+            auto& song = owner.studio.project();
+            h.row = owner.trackAtY (p.y);
+            if (h.row < 0)
+                return h;
+            const auto& track = song.tracks[static_cast<size_t> (h.row)];
+            for (auto it = track.clips.rbegin(); it != track.clips.rend(); ++it)
+            {
+                const auto r = clipBounds (*it, h.row);
+                if (r.contains (p.toFloat()))
+                {
+                    h.clipId = it->id;
+                    h.rightEdge = static_cast<float> (p.x) > r.getRight() - static_cast<float> (resizeHandle) && r.getWidth() > 16.0f;
+                    return h;
+                }
+            }
+            return h;
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            const auto h = hitTest (e.getPosition());
+            setMouseCursor (h.rightEdge ? juce::MouseCursor::LeftRightResizeCursor
+                                        : h.clipId != model::invalidId ? juce::MouseCursor::DraggingHandCursor
+                                                                       : juce::MouseCursor::NormalCursor);
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            grabKeyboardFocus();
+            auto& song = owner.studio.project();
+            const auto h = hitTest (e.getPosition());
+            dragging = false;
+            checkpointTaken = false;
+
+            if (h.row >= 0)
+                owner.studio.selectTrack (song.tracks[static_cast<size_t> (h.row)].id);
+
+            if (h.clipId == model::invalidId)
+            {
+                owner.studio.selectClip (model::invalidId);
+                if (e.mods.isPopupMenu())
+                    showEmptyMenu (e);
+                repaint();
+                return;
+            }
+
+            owner.studio.selectClip (h.clipId);
+            if (e.mods.isPopupMenu())
+            {
+                showClipMenu (h.clipId);
+                return;
+            }
+
+            // Alt-drag duplicates (common DAW gesture).
+            dragClipId = h.clipId;
+            mode = h.rightEdge ? Mode::resize : Mode::move;
+            if (auto* clip = song.findClip (dragClipId))
+            {
+                originalStart = clip->startBeat;
+                originalLength = clip->lengthBeats;
+                originalRow = h.row;
+                grabOffsetBeats = owner.xToBeat (e.x) - clip->startBeat;
+            }
+            repaint();
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (dragClipId == model::invalidId || e.mods.isPopupMenu())
+                return;
+            if (! dragging && e.getDistanceFromDragStart() < 3)
+                return;
+
+            auto& song = owner.studio.project();
+            if (! checkpointTaken)
+            {
+                owner.studio.checkpoint();
+                checkpointTaken = true;
+                if (e.mods.isAltDown() && mode == Mode::move)
+                {
+                    // Leave a copy behind, keep dragging the original.
+                    model::Track* owning = nullptr;
+                    if (auto* clip = song.findClip (dragClipId, &owning))
+                    {
+                        auto copy = *clip;
+                        copy.id = song.newId();
+                        owning->clips.push_back (copy);
+                    }
+                }
+            }
+            dragging = true;
+
+            model::Track* owning = nullptr;
+            auto* clip = song.findClip (dragClipId, &owning);
+            if (clip == nullptr)
+                return;
+            const auto bpb = song.beatsPerBar();
+            const auto snapMode = e.mods.isShiftDown() ? Snap::off : owner.snap;
+
+            if (mode == Mode::resize)
+            {
+                const auto end = snapBeat (owner.xToBeat (e.x), snapMode, bpb);
+                clip->lengthBeats = std::max (std::max (0.25, snapBeats (snapMode, bpb)), end - clip->startBeat);
+            }
+            else
+            {
+                clip->startBeat = std::max (0.0, snapBeat (owner.xToBeat (e.x) - grabOffsetBeats, snapMode, bpb));
+
+                const auto row = owner.trackAtY (e.y);
+                if (row >= 0 && &song.tracks[static_cast<size_t> (row)] != owning)
+                {
+                    auto moved = *clip;
+                    owning->clips.erase (std::remove_if (owning->clips.begin(), owning->clips.end(),
+                                                         [id = moved.id] (const auto& c) { return c.id == id; }),
+                                         owning->clips.end());
+                    song.tracks[static_cast<size_t> (row)].clips.push_back (moved);
+                    owner.studio.selectTrack (song.tracks[static_cast<size_t> (row)].id);
+                }
+            }
+            owner.studio.changed();
+        }
+
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            dragClipId = model::invalidId;
+            dragging = false;
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            auto& song = owner.studio.project();
+            const auto h = hitTest (e.getPosition());
+            if (h.clipId != model::invalidId)
+            {
+                if (auto* clip = song.findClip (h.clipId); clip != nullptr && clip->kind == model::ClipKind::pattern)
+                    if (owner.onOpenPattern) owner.onOpenPattern (clip->patternId);
+                return;
+            }
+            if (h.row < 0 || owner.studio.selectedPattern() == model::invalidId)
+                return;
+            owner.studio.checkpoint();
+            const auto beat = snapDown (owner.xToBeat (e.x), owner.snap == Snap::off ? Snap::bar : owner.snap, song.beatsPerBar());
+            const auto id = song.addPatternClip (song.tracks[static_cast<size_t> (h.row)].id, owner.studio.selectedPattern(), beat);
+            owner.studio.selectClip (id);
+        }
+
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+            {
+                owner.zoomBy (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, owner.xToBeat (e.x));
+                return;
+            }
+            if (e.mods.isShiftDown() || std::abs (w.deltaX) > std::abs (w.deltaY))
+            {
+                const auto delta = std::abs (w.deltaX) > 0.0f ? w.deltaX : w.deltaY;
+                owner.hScroll.setCurrentRangeStart (owner.hScroll.getCurrentRangeStart() - delta * owner.visibleBeats() * 0.5);
+                return;
+            }
+            owner.vScroll.setCurrentRangeStart (owner.vScroll.getCurrentRangeStart() - w.deltaY * 120.0);
+        }
+
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+                return owner.deleteSelection();
+            if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0))
+            {
+                duplicate (owner.studio.selectedClip());
+                return true;
+            }
+            return false;
+        }
+
+    private:
+        enum class Mode { move, resize };
+
+        void duplicate (model::Id clipId)
+        {
+            auto& song = owner.studio.project();
+            model::Track* owning = nullptr;
+            if (auto* clip = song.findClip (clipId, &owning))
+            {
+                owner.studio.checkpoint();
+                auto copy = *clip;
+                copy.id = song.newId();
+                copy.startBeat = clip->startBeat + clip->lengthBeats;
+                owning->clips.push_back (copy);
+                owner.studio.changed();
+                owner.studio.selectClip (copy.id);
+            }
+        }
+
+        void showClipMenu (model::Id clipId)
+        {
+            auto& song = owner.studio.project();
+            auto* clip = song.findClip (clipId);
+            if (clip == nullptr)
+                return;
+            juce::PopupMenu m;
+            if (clip->kind == model::ClipKind::pattern)
+            {
+                m.addItem (1, "Open pattern");
+                m.addItem (4, "Make unique (copy pattern)");
+            }
+            m.addItem (2, "Duplicate", true, false);
+            m.addSeparator();
+            m.addItem (3, "Delete");
+            m.showMenuAsync (juce::PopupMenu::Options(), [this, clipId] (int r)
+            {
+                auto& s = owner.studio.project();
+                auto* c = s.findClip (clipId);
+                if (c == nullptr)
+                    return;
+                if (r == 1 && owner.onOpenPattern)
+                    owner.onOpenPattern (c->patternId);
+                else if (r == 2)
+                    duplicate (clipId);
+                else if (r == 3)
+                    owner.deleteSelection();
+                else if (r == 4)
+                {
+                    if (const auto* p = s.findPattern (c->patternId))
+                    {
+                        owner.studio.checkpoint();
+                        auto copy = *p;
+                        copy.id = s.newId();
+                        copy.name = p->name + " (copy)";
+                        copy.colour = model::paletteColour (static_cast<int> (s.patterns.size()));
+                        const auto newId = copy.id;
+                        s.patterns.push_back (std::move (copy));
+                        s.findClip (clipId)->patternId = newId;
+                        owner.studio.changed();
+                        owner.studio.selectPattern (newId);
+                    }
+                }
+            });
+        }
+
+        void showEmptyMenu (const juce::MouseEvent& e)
+        {
+            auto& song = owner.studio.project();
+            const auto row = owner.trackAtY (e.y);
+            const auto beat = snapDown (owner.xToBeat (e.x), Snap::bar, song.beatsPerBar());
+            juce::PopupMenu m;
+            juce::PopupMenu patterns;
+            for (const auto& p : song.patterns)
+                patterns.addItem (static_cast<int> (1000 + (&p - song.patterns.data())), juce::String::fromUTF8 (p.name.c_str()));
+            m.addSubMenu ("Insert pattern clip", patterns, row >= 0 && ! song.patterns.empty());
+            m.addItem (2, "Add track");
+            m.addItem (3, "Set loop to this bar");
+            m.showMenuAsync (juce::PopupMenu::Options(), [this, row, beat] (int r)
+            {
+                auto& s = owner.studio.project();
+                if (r >= 1000 && row >= 0 && r - 1000 < static_cast<int> (s.patterns.size()))
+                {
+                    owner.studio.checkpoint();
+                    owner.studio.selectClip (s.addPatternClip (s.tracks[static_cast<size_t> (row)].id,
+                                                               s.patterns[static_cast<size_t> (r - 1000)].id, beat));
+                }
+                else if (r == 2)
+                    owner.addTrack();
+                else if (r == 3)
+                {
+                    owner.studio.checkpoint();
+                    s.loopStartBeat = beat;
+                    s.loopEndBeat = beat + s.beatsPerBar();
+                    s.loopEnabled = true;
+                    owner.studio.changed();
+                }
+            });
+        }
+
+        ArrangementView& owner;
+        Mode mode = Mode::move;
+        model::Id dragClipId = model::invalidId;
+        double originalStart = 0.0, originalLength = 0.0, grabOffsetBeats = 0.0;
+        int originalRow = -1;
+        bool dragging = false, checkpointTaken = false;
+    };
+
+    // =================================================================================
+    ArrangementView::ArrangementView (Studio& s) : studio (s)
+    {
+        ruler = std::make_unique<Ruler> (*this);
+        headers = std::make_unique<Headers> (*this);
+        lanes = std::make_unique<Lanes> (*this);
+        addAndMakeVisible (*ruler);
+        addAndMakeVisible (*headers);
+        addAndMakeVisible (*lanes);
+
+        addTrackButton.setLabel ("Track");
+        addTrackButton.onClick = [this] { addTrack(); };
+        zoomInButton.onClick = [this] { zoomBy (1.25, viewStart + visibleBeats() * 0.5); };
+        zoomOutButton.onClick = [this] { zoomBy (0.8, viewStart + visibleBeats() * 0.5); };
+        followButton.setClickingTogglesState (true);
+        followButton.setToggleState (true, juce::dontSendNotification);
+        for (auto* b : { &addTrackButton, &zoomInButton, &zoomOutButton, &followButton })
+        {
+            b->setFlat (true);
+            addAndMakeVisible (*b);
+        }
+
+        fillSnapMenu (snapBox);
+        snapBox.setSelectedId (menuFromSnap (snap), juce::dontSendNotification);
+        snapBox.onChange = [this] { snap = snapFromMenu (snapBox.getSelectedId()); };
+        snapBox.setTooltip ("Grid snap. Hold Shift while dragging to move freely.");
+        addAndMakeVisible (snapBox);
+
+        for (auto* sb : { &hScroll, &vScroll })
+        {
+            sb->setAutoHide (false);
+            sb->addListener (this);
+            addAndMakeVisible (*sb);
+        }
+
+        studio.addListener (this);
+        headers->rebuild();
+        startTimerHz (40);
+    }
+
+    ArrangementView::~ArrangementView()
+    {
+        studio.removeListener (this);
+    }
+
+    void ArrangementView::addTrack()
+    {
+        auto& song = studio.project();
+        studio.checkpoint();
+        const auto id = song.addTrack ("Track " + std::to_string (song.tracks.size() + 1));
+        studio.selectTrack (id);
+    }
+
+    double ArrangementView::visibleBeats() const noexcept
+    {
+        return lanes != nullptr ? lanes->getWidth() / pxPerBeat : 64.0;
+    }
+
+    double ArrangementView::songLengthForScrolling() const noexcept
+    {
+        const auto& song = studio.project();
+        return std::max ({ song.contentEndBeat() + song.beatsPerBar() * 8.0, song.loopEndBeat + 16.0, viewStart + visibleBeats(), 128.0 });
+    }
+
+    int ArrangementView::trackAtY (int y) const noexcept
+    {
+        const auto row = (y + scrollY) / size::trackHeight;
+        return y + scrollY >= 0 && row < static_cast<int> (studio.project().tracks.size()) ? row : -1;
+    }
+
+    void ArrangementView::zoomBy (double factor, double anchorBeat)
+    {
+        const auto anchorX = beatToX (anchorBeat);
+        pxPerBeat = juce::jlimit (3.0, 240.0, pxPerBeat * factor);
+        viewStart = std::max (0.0, anchorBeat - anchorX / pxPerBeat);
+        updateScrollBars();
+        repaint();
+    }
+
+    bool ArrangementView::deleteSelection()
+    {
+        const auto id = studio.selectedClip();
+        if (id == model::invalidId || studio.project().findClip (id) == nullptr)
+            return false;
+        studio.checkpoint();
+        studio.project().removeClip (id);
+        studio.selectClip (model::invalidId);
+        return true;
+    }
+
+    void ArrangementView::paint (juce::Graphics& g)
+    {
+        auto top = getLocalBounds().removeFromTop (headerBarHeight);
+        drawPanelHeader (g, top, "Arrangement");
+
+        // Corner above the track headers, left of the ruler.
+        auto corner = getLocalBounds().withTrimmedTop (headerBarHeight).removeFromTop (size::rulerHeight).removeFromLeft (size::trackHeaderWidth);
+        g.setColour (colour::raised);
+        g.fillRect (corner);
+        g.setColour (colour::hairline);
+        g.fillRect (corner.removeFromBottom (1));
+        g.fillRect (size::trackHeaderWidth - 1, headerBarHeight, 1, getHeight());
+        g.setColour (colour::textFaint);
+        g.setFont (font (type::caption, Weight::semibold));
+        g.drawText (juce::String (static_cast<int> (studio.project().tracks.size())) + " TRACKS",
+                    corner.reduced (space::md, 0), juce::Justification::centredLeft);
+    }
+
+    void ArrangementView::resized()
+    {
+        auto r = getLocalBounds();
+        auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
+        bar.removeFromLeft (120);
+        snapBox.setBounds (bar.removeFromRight (118));
+        bar.removeFromRight (space::sm);
+        zoomInButton.setBounds (bar.removeFromRight (28));
+        zoomOutButton.setBounds (bar.removeFromRight (28));
+        followButton.setBounds (bar.removeFromRight (28));
+        bar.removeFromRight (space::sm);
+        addTrackButton.setBounds (bar.removeFromRight (78));
+
+        auto rulerRow = r.removeFromTop (size::rulerHeight);
+        rulerRow.removeFromLeft (size::trackHeaderWidth);
+        rulerRow.removeFromRight (10);
+        ruler->setBounds (rulerRow);
+
+        hScroll.setBounds (r.removeFromBottom (10).withTrimmedLeft (size::trackHeaderWidth).withTrimmedRight (10));
+        vScroll.setBounds (r.removeFromRight (10));
+        headers->setBounds (r.removeFromLeft (size::trackHeaderWidth - 1));
+        r.removeFromLeft (1);
+        lanes->setBounds (r);
+        updateScrollBars();
+    }
+
+    void ArrangementView::updateScrollBars()
+    {
+        hScroll.setRangeLimits (0.0, songLengthForScrolling(), juce::dontSendNotification);
+        hScroll.setCurrentRange (viewStart, visibleBeats(), juce::dontSendNotification);
+
+        const auto contentHeight = static_cast<double> (studio.project().tracks.size() * size::trackHeight + 80);
+        vScroll.setRangeLimits (0.0, std::max (contentHeight, static_cast<double> (lanes->getHeight())), juce::dontSendNotification);
+        vScroll.setCurrentRange (scrollY, lanes->getHeight(), juce::dontSendNotification);
+        scrollY = static_cast<int> (vScroll.getCurrentRangeStart());
+    }
+
+    void ArrangementView::scrollBarMoved (juce::ScrollBar* bar, double start)
+    {
+        if (bar == &hScroll)
+            viewStart = std::max (0.0, start);
+        else
+            scrollY = static_cast<int> (start);
+        headers->layout();
+        headers->repaint();
+        lanes->repaint();
+        ruler->repaint();
+    }
+
+    void ArrangementView::projectChanged()
+    {
+        headers->rebuild();
+        updateScrollBars();
+        repaint();
+        lanes->repaint();
+        ruler->repaint();
+    }
+
+    void ArrangementView::selectionChanged()
+    {
+        headers->rebuild();
+        lanes->repaint();
+    }
+
+    void ArrangementView::transportChanged()
+    {
+        ruler->repaint();
+        lanes->repaint();
+    }
+
+    void ArrangementView::timerCallback()
+    {
+        const auto beat = studio.playhead();
+        if (studio.isPlaying() && followButton.getToggleState())
+        {
+            const auto visible = visibleBeats();
+            if (beat < viewStart || beat > viewStart + visible * 0.92)
+            {
+                viewStart = std::max (0.0, beat - visible * 0.08);
+                updateScrollBars();
+                repaint();
+                lanes->repaint();
+                ruler->repaint();
+                lastPlayheadX = beatToX (beat);
+                return;
+            }
+        }
+
+        const auto x = beatToX (beat);
+        if (std::abs (x - lastPlayheadX) < 0.5)
+            return;
+        for (auto px : { lastPlayheadX, x })
+        {
+            const auto ix = static_cast<int> (px);
+            lanes->repaint (ix - 2, 0, 5, lanes->getHeight());
+            ruler->repaint (ix - 6, 0, 13, ruler->getHeight());
+        }
+        lastPlayheadX = x;
+    }
+
+    // Drag and drop --------------------------------------------------------------------
+    bool ArrangementView::isInterestedInDragSource (const SourceDetails& d)
+    {
+        const auto kind = drag::kindOf (d.description);
+        return kind == "pattern" || kind == "audio";
+    }
+
+    void ArrangementView::itemDragMove (const SourceDetails& d)
+    {
+        const auto p = d.localPosition - lanes->getPosition();
+        dropHighlightTrack = trackAtY (p.y);
+        dropHighlightBeat = snapDown (xToBeat (p.x), snap == Snap::off ? Snap::beat : snap, studio.project().beatsPerBar());
+        lanes->repaint();
+    }
+
+    void ArrangementView::itemDragExit (const SourceDetails&)
+    {
+        dropHighlightTrack = -1;
+        dropHighlightBeat = -1.0;
+        lanes->repaint();
+    }
+
+    void ArrangementView::itemDropped (const SourceDetails& d)
+    {
+        itemDragExit (d);
+        dropAt (drag::kindOf (d.description), drag::payloadOf (d.description), d.localPosition);
+    }
+
+    bool ArrangementView::isInterestedInFileDrag (const juce::StringArray& files)
+    {
+        for (const auto& f : files)
+            if (isAudioFile (juce::File (f)))
+                return true;
+        return false;
+    }
+
+    void ArrangementView::fileDragMove (const juce::StringArray&, int x, int y)
+    {
+        const auto p = juce::Point<int> (x, y) - lanes->getPosition();
+        dropHighlightTrack = trackAtY (p.y);
+        dropHighlightBeat = snapDown (xToBeat (p.x), snap == Snap::off ? Snap::beat : snap, studio.project().beatsPerBar());
+        lanes->repaint();
+    }
+
+    void ArrangementView::fileDragExit (const juce::StringArray&)
+    {
+        dropHighlightTrack = -1;
+        dropHighlightBeat = -1.0;
+        lanes->repaint();
+    }
+
+    void ArrangementView::filesDropped (const juce::StringArray& files, int x, int y)
+    {
+        fileDragExit (files);
+        int offsetRows = 0;
+        for (const auto& f : files)
+            if (isAudioFile (juce::File (f)))
+                dropAt ("audio", f, { x, y + (offsetRows++) * size::trackHeight });
+    }
+
+    void ArrangementView::dropAt (const juce::String& kind, const juce::String& payload, juce::Point<int> posInThis)
+    {
+        auto& song = studio.project();
+        const auto p = posInThis - lanes->getPosition();
+        const auto beat = std::max (0.0, snapDown (xToBeat (p.x), snap == Snap::off ? Snap::beat : snap, song.beatsPerBar()));
+
+        studio.checkpoint();
+        auto row = trackAtY (p.y);
+        if (row < 0)
+        {
+            song.addTrack (kind == "audio" ? "Audio " + std::to_string (song.tracks.size() + 1)
+                                           : "Track " + std::to_string (song.tracks.size() + 1));
+            row = static_cast<int> (song.tracks.size()) - 1;
+        }
+        const auto trackId = song.tracks[static_cast<size_t> (row)].id;
+
+        if (kind == "pattern")
+        {
+            const auto id = static_cast<model::Id> (payload.getLargeIntValue());
+            studio.selectClip (song.addPatternClip (trackId, id, beat));
+        }
+        else if (kind == "audio")
+        {
+            const auto path = payload.toStdString();
+            const auto asset = studio.player().loadAudio (path);
+            if (asset == nullptr)
+            {
+                studio.setMessage ("Cannot read audio file: " + juce::File (payload).getFileName());
+                return;
+            }
+            const auto lengthBeats = asset->lengthSeconds() * song.bpm / 60.0;
+            studio.selectClip (song.addAudioClip (trackId, path, beat, lengthBeats));
+            studio.setMessage ("Added " + juce::File (payload).getFileName() + " (" + juce::String (asset->lengthSeconds(), 1) + " s)");
+        }
+        studio.selectTrack (trackId);
+    }
+}

@@ -10,7 +10,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(MS_BUILD_APP   "Build the Phase 0 spike application" ON)
 option(MS_BUILD_TESTS "Build unit and engine tests" ON)
 
 if(APPLE)
@@ -26,9 +25,8 @@ add_subdirectory(src/model)
 add_subdirectory(src/engine-api)
 add_subdirectory(src/engine-juce)
 
-if(MS_BUILD_APP)
-    add_subdirectory(src/app)
-endif()
+# The app folder also defines ms_songfile, which the tests use.
+add_subdirectory(src/app)
 
 if(MS_BUILD_TESTS)
     enable_testing()

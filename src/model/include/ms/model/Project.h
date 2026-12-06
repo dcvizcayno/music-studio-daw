@@ -154,6 +154,7 @@ namespace ms::model
         void changed();
         int addListener (std::function<void()> callback);
         void removeListener (int handle);
+        void clearListeners() noexcept { listeners.clear(); }
         [[nodiscard]] std::uint64_t revision() const noexcept { return currentRevision; }
 
         /** A ready-to-play starter song so a new user hears something immediately. */

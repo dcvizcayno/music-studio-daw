@@ -1,0 +1,118 @@
+#pragma once
+
+#include <ms/engine/JuceAudioEngine.h>
+#include <ms/model/Project.h>
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <deque>
+
+namespace ms::app
+{
+    /** The app's single source of truth: the song, the engine, selection, transport,
+        undo history and the current file. Views read from it and edit through it.
+
+        Editing rule for views: call checkpoint() once at the start of a gesture
+        (mouse down, menu command), mutate project(), then call changed(). Every
+        change is pushed to the engine as a new snapshot immediately. */
+    class Studio final : private juce::Timer
+    {
+    public:
+        struct Listener
+        {
+            virtual ~Listener() = default;
+            virtual void projectChanged() {}
+            virtual void selectionChanged() {}
+            virtual void transportChanged() {}
+        };
+
+        Studio();
+        ~Studio() override;
+
+        [[nodiscard]] model::Project& project() noexcept { return song; }
+        [[nodiscard]] engine::JuceAudioEngine& engine() noexcept { return audio; }
+        [[nodiscard]] engine::ProjectPlayer& player() noexcept { return audio.projectPlayer(); }
+
+        // Editing
+        void checkpoint();
+        void changed();
+        bool undo();
+        bool redo();
+        [[nodiscard]] bool canUndo() const noexcept { return ! undoStack.empty(); }
+        [[nodiscard]] bool canRedo() const noexcept { return ! redoStack.empty(); }
+        [[nodiscard]] bool isDirty() const noexcept { return dirty; }
+
+        // Selection
+        [[nodiscard]] model::Id selectedPattern() const noexcept { return patternSel; }
+        [[nodiscard]] model::Id selectedInstrument() const noexcept { return instrumentSel; }
+        [[nodiscard]] model::Id selectedTrack() const noexcept { return trackSel; }
+        [[nodiscard]] model::Id selectedClip() const noexcept { return clipSel; }
+        void selectPattern (model::Id);
+        void selectInstrument (model::Id);
+        void selectTrack (model::Id);
+        void selectClip (model::Id);
+
+        // Transport
+        void togglePlay();
+        void stop();               ///< stops; a second stop returns to the loop/song start
+        void toggleRecord();
+        void setPlayhead (double beat);
+        void toggleLoop();
+        void toggleMetronome();
+        [[nodiscard]] bool isPlaying() const noexcept { return audio.projectPlayer().isPlaying(); }
+        [[nodiscard]] bool isRecording() const noexcept { return recordingTrack != model::invalidId; }
+        [[nodiscard]] double playhead() const noexcept { return audio.projectPlayer().playheadBeat(); }
+
+        // Files
+        void newSong (bool demo);
+        core::Result saveTo (const juce::File&);
+        core::Result openFrom (const juce::File&);
+        [[nodiscard]] const juce::File& file() const noexcept { return currentFile; }
+        [[nodiscard]] juce::String songTitle() const;
+        [[nodiscard]] juce::File recordingsFolder() const;
+
+        /** Renders the song (or its loop range when loop is on) to a 24-bit WAV, offline,
+            with its own player instance so live playback is untouched. */
+        core::Result exportWav (const juce::File&, double sampleRate = 48000.0);
+
+        // Status line for the UI (device, warnings)
+        [[nodiscard]] juce::String statusText() const;
+        [[nodiscard]] juce::String lastMessage() const { return message; }
+        void setMessage (const juce::String& m);
+
+        void addListener (Listener* l)    { listeners.add (l); }
+        void removeListener (Listener* l) { listeners.remove (l); }
+
+        // Library
+        [[nodiscard]] juce::File userLibraryFolder() const;
+
+    private:
+        void timerCallback() override;
+        void pushToEngine();
+        void attachToSong();
+        void songChanged();
+        void replaceProject (model::Project&&);
+        void validateSelection();
+        void finishRecording();
+
+        mutable engine::JuceAudioEngine audio;  // const queries read engine state
+        model::Project song;
+        juce::File currentFile;
+        bool dirty = false;
+
+        std::deque<model::Project> undoStack, redoStack;
+        static constexpr size_t maxUndo = 200;
+
+        model::Id patternSel = model::invalidId, instrumentSel = model::invalidId,
+                  trackSel = model::invalidId, clipSel = model::invalidId;
+
+        model::Id recordingTrack = model::invalidId;
+        juce::File recordingFile;
+        double recordStartFallback = 0.0;
+        bool lastPlaying = false;
+        juce::String message;
+        juce::String deviceError;
+
+        juce::ListenerList<Listener> listeners;
+    };
+}
