@@ -65,6 +65,12 @@ jobs:
         if: runner.os == 'Linux'
         run: node tools/design/contrast.mjs
 
+      - name: Agent team pack (validator and tests)
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/validate.mjs
+          node --test scripts/tests/*.test.mjs
+
       - name: Screenshots and demo render (headless)
         if: runner.os == 'Linux'
         run: |

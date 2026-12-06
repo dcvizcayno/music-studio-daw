@@ -88,6 +88,14 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Fonts:** Instrument Serif (SIL OFL 1.1) added for editorial headings.
 - **Known limits:** clip label contrast on light looks, no high-contrast look yet (see DESIGN.md section 8).
 
+## ADR-0010: Agent team pack with a Design Director
+
+- **Status:** Accepted (6 Dec 2026, requested by Daniel)
+- **Decision:** install the multi-agent-claude pack (v1.1.0, Daniel's repository) as-is, and add an eighth role, `designer` (Design Director), plus a project skill `daw-design`. The designer writes design specs, implements UI-only tasks, and must give a verdict on any change the user can see (G3), using docs/DESIGN.md, screenshots of every look and the contrast check.
+- **Changes to the pack:** role lists in the manifest, both schemas, `lib/team.mjs` and the run-layout test; charter roster, tiers, UI rule, G3 and file map. The validator and its 22 tests pass and run in Linux CI.
+- **Why a separate role:** QA checks behaviour; nobody checked design. A dedicated reviewer with its own rules keeps the app from drifting back to a typical DAW look.
+- **Known limits:** the pack only runs inside Claude Code; `runs/` records are committed only when a run is worth keeping.
+
 ---
 
 ## Dependency and licence register

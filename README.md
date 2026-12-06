@@ -68,10 +68,13 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 | `src/engine-juce/src/project` | Song player (scheduling, mixer, meters, metronome) and built-in instruments |
 | `src/assistant` | The co-producer: song tools, the tool-use loop, the Claude provider |
 | `src/app` | The studio app: design system (`Theme`, `ui/`), views (`views/`), app state and undo (`Studio`), song files |
-| `resources/fonts` | Inter and JetBrains Mono (SIL Open Font License 1.1) |
+| `resources/fonts` | Inter, JetBrains Mono and Instrument Serif (SIL Open Font License 1.1) |
 | `tests` | Core, model, song file, engine, song player and plugin hosting tests (no audio device needed) |
 | `tests/fixtures` | Test-only CLAP and VST3 instruments built in CI (never shipped) |
 | `docs/DECISIONS.md` | Architecture decisions and dependency licence register |
+| `docs/DESIGN.md` | Design system: principles, looks, tokens, contrast rules |
+| `tools/design` | WCAG contrast check for every look |
+| `.claude`, `team`, `scripts` | Agent team pack (multi-agent-claude) with a Design Director role; see CLAUDE.md |
 | `docs/planning` | Feature map, product concept, architecture, roadmap |
 
 ## Command line
