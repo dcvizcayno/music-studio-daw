@@ -2,6 +2,7 @@
 
 #include "Studio.h"
 #include "views/ArrangementView.h"
+#include "views/AssistantPanel.h"
 #include "views/BrowserPanel.h"
 #include "views/MixerView.h"
 #include "views/PatternView.h"
@@ -29,6 +30,9 @@ namespace ms::app
 
         void showDock (Dock);
         void toggleBrowser();
+        void toggleAssistant();
+        /** Opens the co-producer if needed and puts the cursor in its prompt box. */
+        void quickPrompt();
         [[nodiscard]] Studio& getStudio() noexcept { return studio; }
 
         /** Headless screenshots of every dock view (used for docs and reviews). */
@@ -57,6 +61,7 @@ namespace ms::app
         PatternView rack { studio };
         PianoRollView pianoRoll { studio };
         MixerView mixer { studio };
+        AssistantPanel assistant { studio };
 
         ui::Segmented dockTabs { { { "Instrument rack", ui::icons::steps(), "Step sequencer and instruments (F6)" },
                                    { "Piano roll", ui::icons::piano(), "Notes of the selected instrument (F7)" },
@@ -75,6 +80,8 @@ namespace ms::app
         juce::StretchableLayoutManager splitLayout;
         juce::StretchableLayoutResizerBar splitBar { &splitLayout, 1, false };
         bool browserVisible = true;
+        bool assistantVisible = false;
+        static constexpr int assistantWidth = 360;
         bool dockLarge = false;
         juce::TooltipWindow tooltips { this, 600 };
         std::unique_ptr<juce::FileChooser> chooser;

@@ -18,6 +18,7 @@ namespace ms::app
         addAndMakeVisible (arrangement);
         addAndMakeVisible (splitBar);
         addAndMakeVisible (dockHolder);
+        addChildComponent (assistant);
 
         dockHolder.addChildComponent (rack);
         dockHolder.addChildComponent (pianoRoll);
@@ -55,6 +56,7 @@ namespace ms::app
         transport.onSave = [this] { saveSong (false); };
         transport.onExport = [this] { exportSong(); };
         transport.onToggleBrowser = [this] { toggleBrowser(); };
+        transport.onToggleAssistant = [this] { toggleAssistant(); };
         transport.onSettings = [this] { showSettings(); };
         transport.browserButton.setToggleState (true, juce::dontSendNotification);
 
@@ -116,6 +118,24 @@ namespace ms::app
         resized();
     }
 
+    void MainComponent::toggleAssistant()
+    {
+        assistantVisible = ! assistantVisible;
+        assistant.setVisible (assistantVisible);
+        transport.assistantButton.setToggleState (assistantVisible, juce::dontSendNotification);
+        resized();
+        if (assistantVisible)
+            assistant.focusPrompt();
+    }
+
+    void MainComponent::quickPrompt()
+    {
+        if (! assistantVisible)
+            toggleAssistant();
+        else
+            assistant.focusPrompt();
+    }
+
     void MainComponent::paint (juce::Graphics& g)
     {
         g.fillAll (colour::canvas);
@@ -139,7 +159,7 @@ namespace ms::app
         g.drawText (deviceText, status.removeFromLeft (deviceWidth), juce::Justification::centredLeft, true);
 
         g.setColour (colour::textFaint);
-        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F9 mixer   Ctrl+Z undo");
+        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F9 mixer   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
         const auto hintWidth = static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), hints)) + 8;
         if (status.getWidth() > hintWidth + 200)
             g.drawText (hints, status.removeFromRight (hintWidth), juce::Justification::centredRight, true);
@@ -155,6 +175,8 @@ namespace ms::app
         r.removeFromBottom (size::statusBarHeight);
         if (browserVisible)
             browser.setBounds (r.removeFromLeft (size::browserWidth));
+        if (assistantVisible)
+            assistant.setBounds (r.removeFromRight (juce::jmin (assistantWidth, r.getWidth() / 3)));
 
         juce::Component* parts[] { &arrangement, &splitBar, &dockHolder };
         splitLayout.layOutComponents (parts, 3, r.getX(), r.getY(), r.getWidth(), r.getHeight(), true, true);
@@ -165,6 +187,7 @@ namespace ms::app
         const auto cmd = juce::ModifierKeys::commandModifier;
         const auto shift = juce::ModifierKeys::shiftModifier;
 
+        if (key == juce::KeyPress (juce::KeyPress::spaceKey, cmd | shift, 0)) { quickPrompt(); return true; }
         if (key == juce::KeyPress::spaceKey)                       { studio.togglePlay(); return true; }
         if (key == juce::KeyPress::homeKey)                        { studio.setPlayhead (0.0); return true; }
         if (key == juce::KeyPress ('r'))                           { studio.toggleRecord(); return true; }
@@ -395,6 +418,49 @@ namespace ms::app
         showDock (Dock::mixer);
         render (13.0, 0.5);
         shoot ("03-mixer");
+
+        // The co-producer: first its empty state, then a scripted demo. The edits in the demo
+        // are real tool calls on the song; the reply text is illustrative, not live model output.
+        showDock (Dock::rack);
+        assistantVisible = false;
+        toggleAssistant();
+        shoot ("04-co-producer-setup");
+
+        assistant.setDemoReady (true);
+        assistant.addDemoEntry (0, "Add a pad that holds Am - F - C - G under the beat, one chord per bar, and sit it at -9 dB");
+        assistant.addDemoEntry (1, "I'll add a pad synth, write the four chords into a new 4-bar pattern and place it alongside the drums.");
+        auto& song = studio.project();
+        studio.checkpoint();
+        auto r1 = assistant::SongTools::run (song, "add_instrument", juce::JSON::parse (R"({"name": "Warm Pad", "type": "synth", "preset": "pad"})"));
+        assistant.addDemoEntry (r1.ok ? 2 : 4, r1.ok ? r1.summary : r1.error);
+        const auto padId = static_cast<juce::int64> (r1.data["id"]);
+        auto r2 = assistant::SongTools::run (song, "add_pattern", juce::JSON::parse (R"({"name": "Pad chords", "length_bars": 4})"));
+        assistant.addDemoEntry (r2.ok ? 2 : 4, r2.ok ? r2.summary : r2.error);
+        const auto patId = static_cast<juce::int64> (r2.data["id"]);
+        juce::String notes;
+        const char* chords[][3] = { { "A3", "C4", "E4" }, { "F3", "A3", "C4" }, { "C3", "E3", "G3" }, { "G3", "B3", "D4" } };
+        for (int bar = 0; bar < 4; ++bar)
+            for (auto* key : chords[bar])
+                notes << (notes.isEmpty() ? "" : ",") << "{\"key\":\"" << key << "\",\"start_beat\":" << bar * 4 << ",\"length_beats\":3.9,\"velocity\":80}";
+        auto r3 = assistant::SongTools::run (song, "add_notes", juce::JSON::parse ("{\"pattern_id\":" + juce::String (patId) + ",\"instrument_id\":"
+                                                                                  + juce::String (padId) + ",\"notes\":[" + notes + "]}"));
+        assistant.addDemoEntry (r3.ok ? 2 : 4, r3.ok ? r3.summary : r3.error);
+        auto r4 = assistant::SongTools::run (song, "add_track", juce::JSON::parse (R"({"name": "Pads"})"));
+        assistant.addDemoEntry (r4.ok ? 2 : 4, r4.ok ? r4.summary : r4.error);
+        auto r5 = assistant::SongTools::run (song, "place_pattern", juce::JSON::parse ("{\"track_id\":" + r4.data["id"].toString() + ",\"pattern_id\":"
+                                                                                     + juce::String (patId) + ",\"start_bar\":1,\"repeat\":2}"));
+        assistant.addDemoEntry (r5.ok ? 2 : 4, r5.ok ? r5.summary : r5.error);
+        if (const auto* pad = song.findInstrument (static_cast<model::Id> (padId)))
+        {
+            auto r6 = assistant::SongTools::run (song, "set_mixer_channel", juce::JSON::parse ("{\"channel\":" + juce::String (pad->mixerChannel) + ",\"volume_db\":-9}"));
+            assistant.addDemoEntry (r6.ok ? 2 : 4, r6.ok ? r6.summary : r6.error);
+        }
+        assistant.addDemoEntry (1, "Done. The pad plays Am, F, C and G for bars 1 to 8 on a new Pads track, at -9 dB on its own mixer channel.");
+        assistant.addDemoEntry (5, "6 changes. Ctrl+Z undoes this request in one step.");
+        render (0.0, 0.4);
+        shoot ("05-co-producer");
+        studio.undo();
+        assistant.setDemoReady (false);
 
         if (offline)
             player.stop();

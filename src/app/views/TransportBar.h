@@ -20,8 +20,9 @@ namespace ms::app
         /** Runs one UI refresh immediately (headless screenshots). */
         void tick() { timerCallback(); }
 
-        std::function<void()> onNew, onOpen, onSave, onExport, onToggleBrowser, onSettings;
+        std::function<void()> onNew, onOpen, onSave, onExport, onToggleBrowser, onToggleAssistant, onSettings;
         ui::IconButton browserButton { "Show or hide the browser (B)", ui::icons::browser() };
+        ui::IconButton assistantButton { "Co-producer: edit the song by describing it (Ctrl+Shift+Space)", ui::icons::sparkle() };
 
     private:
         void projectChanged() override;

@@ -21,10 +21,12 @@ target_link_libraries(ms_juce
 
 target_compile_definitions(ms_juce
     PUBLIC
-        # Local-first: no networking or web views compiled into the product.
+        # Local-first: no web views. HTTPS exists only for the opt-in AI assistant (ADR-0008),
+        # which is off until the user adds their own API key. On Linux libcurl is loaded at
+        # run time, so the app still starts and works offline on systems without it.
         JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0
-        JUCE_LOAD_CURL_SYMBOLS_LAZILY=0
+        $<$<PLATFORM_ID:Linux>:JUCE_USE_CURL=1>
+        $<$<PLATFORM_ID:Linux>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
         JUCE_STANDALONE_APPLICATION=1
         JUCE_DISPLAY_SPLASH_SCREEN=0
         # ASIO stays off until the licence decision (ADR-0001); WASAPI is used on Windows.

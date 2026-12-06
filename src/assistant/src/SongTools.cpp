@@ -1,0 +1,887 @@
+#include "ms/assistant/SongTools.h"
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
+namespace ms::assistant
+{
+    using juce::var;
+    using model::Id;
+
+    namespace
+    {
+        // ---------------------------------------------------------------- JSON helpers
+        var obj() { return var (new juce::DynamicObject()); }
+
+        var& put (var& o, const juce::Identifier& key, const var& v)
+        {
+            o.getDynamicObject()->setProperty (key, v);
+            return o;
+        }
+
+        var idVar (Id id) { return var (static_cast<juce::int64> (id)); }
+        juce::String utf8 (const std::string& s) { return juce::String::fromUTF8 (s.c_str()); }
+
+        float gainToDb (float g) { return g <= 0.00001f ? -100.0f : juce::Decibels::gainToDecibels (g); }
+        float dbToGain (double db) { return db <= -99.0 ? 0.0f : juce::Decibels::decibelsToGain (static_cast<float> (db)); }
+        double round2 (double v) { return std::round (v * 100.0) / 100.0; }
+
+        bool isNumber (const var& v) { return v.isInt() || v.isInt64() || v.isDouble(); }
+
+        /** Reads arguments with validation. The first problem is kept and reported to the model. */
+        class Args
+        {
+        public:
+            explicit Args (const var& input) : in (input) {}
+
+            [[nodiscard]] bool has (const char* key) const { return in.getDynamicObject() != nullptr && in.hasProperty (key) && ! in[key].isVoid(); }
+            [[nodiscard]] const var& raw (const char* key) const { static const var none; return has (key) ? in[key] : none; }
+
+            std::optional<double> number (const char* key, double lo, double hi, bool required = false)
+            {
+                if (! has (key))
+                {
+                    if (required) fail (juce::String ("missing required field '") + key + "'");
+                    return std::nullopt;
+                }
+                const auto& v = in[key];
+                if (! isNumber (v))
+                {
+                    fail (juce::String ("'") + key + "' must be a number");
+                    return std::nullopt;
+                }
+                const auto d = static_cast<double> (v);
+                if (! std::isfinite (d) || d < lo || d > hi)
+                {
+                    fail (juce::String ("'") + key + "' must be between " + juce::String (lo) + " and " + juce::String (hi));
+                    return std::nullopt;
+                }
+                return d;
+            }
+
+            std::optional<int> integer (const char* key, int lo, int hi, bool required = false)
+            {
+                const auto d = number (key, lo, hi, required);
+                if (! d) return std::nullopt;
+                if (std::floor (*d) != *d)
+                {
+                    fail (juce::String ("'") + key + "' must be a whole number");
+                    return std::nullopt;
+                }
+                return static_cast<int> (*d);
+            }
+
+            std::optional<Id> id (const char* key, bool required = true)
+            {
+                if (! has (key))
+                {
+                    if (required) fail (juce::String ("missing required field '") + key + "'");
+                    return std::nullopt;
+                }
+                const auto& v = in[key];
+                const auto value = isNumber (v) ? static_cast<juce::int64> (v) : v.toString().getLargeIntValue();
+                if (value <= 0)
+                {
+                    fail (juce::String ("'") + key + "' is not a valid id");
+                    return std::nullopt;
+                }
+                return static_cast<Id> (value);
+            }
+
+            std::optional<juce::String> text (const char* key, int maxLength, bool required = false)
+            {
+                if (! has (key))
+                {
+                    if (required) fail (juce::String ("missing required field '") + key + "'");
+                    return std::nullopt;
+                }
+                const auto s = in[key].toString().trim();
+                if (s.isEmpty() || s.length() > maxLength)
+                {
+                    fail (juce::String ("'") + key + "' must be 1 to " + juce::String (maxLength) + " characters");
+                    return std::nullopt;
+                }
+                return s;
+            }
+
+            std::optional<bool> boolean (const char* key)
+            {
+                if (! has (key)) return std::nullopt;
+                const auto& v = in[key];
+                if (! v.isBool())
+                {
+                    fail (juce::String ("'") + key + "' must be true or false");
+                    return std::nullopt;
+                }
+                return static_cast<bool> (v);
+            }
+
+            void fail (const juce::String& e) { if (error.isEmpty()) error = e; }
+            [[nodiscard]] bool ok() const { return error.isEmpty(); }
+
+            juce::String error;
+
+        private:
+            const var& in;
+        };
+
+        // ---------------------------------------------------------------- schema helpers
+        var prop (const char* type, const char* description)
+        {
+            auto p = obj();
+            put (p, "type", type);
+            put (p, "description", description);
+            return p;
+        }
+
+        var enumProp (const juce::StringArray& values, const char* description)
+        {
+            auto p = prop ("string", description);
+            juce::Array<var> list;
+            for (const auto& v : values) list.add (v);
+            put (p, "enum", list);
+            return p;
+        }
+
+        var schema (std::initializer_list<std::pair<const char*, var>> props, std::initializer_list<const char*> required = {})
+        {
+            auto s = obj();
+            put (s, "type", "object");
+            auto ps = obj();
+            for (const auto& [k, v] : props) put (ps, k, v);
+            put (s, "properties", ps);
+            juce::Array<var> req;
+            for (auto* r : required) req.add (r);
+            put (s, "required", req);
+            put (s, "additionalProperties", false);
+            return s;
+        }
+
+        // ---------------------------------------------------------------- song helpers
+        const juce::StringArray drumTypes { "kick", "snare", "hat", "openHat", "clap", "tom" };
+        const juce::StringArray synthPresets { "bass", "keys", "lead", "pad" };
+        constexpr int maxPatternBars = 8;
+        constexpr int maxNotesPerCall = 512;
+        constexpr int maxClipsPerCall = 64;
+        constexpr double maxSongBars = 512.0;
+
+        int stepsPerBar (const model::Project& p)
+        {
+            return std::max (1, static_cast<int> (std::lround (p.beatsPerBar() / model::beatsPerStep)));
+        }
+
+        double barToBeat (const model::Project& p, double bar1Based) { return (bar1Based - 1.0) * p.beatsPerBar(); }
+        double beatToBar (const model::Project& p, double beat) { return round2 (beat / p.beatsPerBar() + 1.0); }
+
+        bool validMixerChannel (const model::Project& p, int ch) { return ch >= 0 && ch < static_cast<int> (p.mixer.size()); }
+
+        juce::String instrumentLabel (const model::Instrument& i) { return "'" + utf8 (i.name) + "'"; }
+
+        var describeInstrument (const model::Instrument& i)
+        {
+            auto o = obj();
+            put (o, "id", idVar (i.id));
+            put (o, "name", utf8 (i.name));
+            put (o, "type", juce::String (model::toString (i.kind)));
+            if (i.kind == model::InstrumentKind::synth) put (o, "preset", utf8 (i.preset));
+            if (i.kind == model::InstrumentKind::plugin) put (o, "plugin", juce::File (utf8 (i.pluginPath)).getFileNameWithoutExtension());
+            put (o, "volume_db", round2 (gainToDb (i.volume)));
+            put (o, "pan", round2 (i.pan));
+            put (o, "muted", i.muted);
+            put (o, "mixer_channel", i.mixerChannel);
+            return o;
+        }
+
+        var describePatternSummary (const model::Project& p, const model::Pattern& pat)
+        {
+            auto o = obj();
+            put (o, "id", idVar (pat.id));
+            put (o, "name", utf8 (pat.name));
+            put (o, "length_bars", round2 (pat.lengthBeats() / p.beatsPerBar()));
+            juce::Array<var> used;
+            for (const auto& [instId, lane] : pat.steps)
+                if (std::any_of (lane.begin(), lane.end(), [] (auto v) { return v > 0; }))
+                    used.addIfNotAlreadyThere (idVar (instId));
+            for (const auto& [instId, notes] : pat.notes)
+                if (! notes.empty())
+                    used.addIfNotAlreadyThere (idVar (instId));
+            put (o, "instrument_ids", used);
+            return o;
+        }
+
+        void updateClipLengths (model::Project& p, const model::Pattern& pat)
+        {
+            for (auto& t : p.tracks)
+                for (auto& c : t.clips)
+                    if (c.kind == model::ClipKind::pattern && c.patternId == pat.id)
+                        c.lengthBeats = pat.lengthBeats();
+        }
+
+        // ---------------------------------------------------------------- tools
+        using Handler = ToolResult (*) (model::Project&, Args&);
+
+        ToolResult getSong (model::Project& p, Args&)
+        {
+            return ToolResult::success (SongTools::describeSong (p), {});
+        }
+
+        ToolResult getPattern (model::Project& p, Args& a)
+        {
+            const auto pid = a.id ("pattern_id");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto* pat = p.findPattern (*pid);
+            if (pat == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*pid)));
+
+            auto o = describePatternSummary (p, *pat);
+            put (o, "length_steps", pat->lengthSteps);
+            auto lanes = obj();
+            for (const auto& [instId, lane] : pat->steps)
+            {
+                juce::Array<var> on;
+                for (size_t s = 0; s < lane.size(); ++s)
+                    if (lane[s] > 0) on.add (static_cast<int> (s));
+                if (! on.isEmpty()) put (lanes, juce::String (static_cast<juce::int64> (instId)), on);
+            }
+            put (o, "steps_by_instrument", lanes);
+
+            auto noteLanes = obj();
+            for (const auto& [instId, notes] : pat->notes)
+            {
+                juce::Array<var> list;
+                for (const auto& n : notes)
+                {
+                    auto nn = obj();
+                    put (nn, "key", keyName (n.key));
+                    put (nn, "start_beat", round2 (n.startBeat));
+                    put (nn, "length_beats", round2 (n.lengthBeats));
+                    put (nn, "velocity", static_cast<int> (std::lround (n.velocity * 127.0f)));
+                    list.add (nn);
+                }
+                if (! list.isEmpty()) put (noteLanes, juce::String (static_cast<juce::int64> (instId)), list);
+            }
+            put (o, "notes_by_instrument", noteLanes);
+            return ToolResult::success (o, {});
+        }
+
+        ToolResult setSong (model::Project& p, Args& a)
+        {
+            const auto bpm = a.number ("bpm", 20.0, 400.0);
+            std::optional<std::pair<int, int>> sig;
+            if (a.has ("time_signature"))
+            {
+                const auto t = a.raw ("time_signature").toString();
+                const auto num = t.upToFirstOccurrenceOf ("/", false, false).getIntValue();
+                const auto den = t.fromFirstOccurrenceOf ("/", false, false).getIntValue();
+                if (num >= 1 && num <= 16 && (den == 2 || den == 4 || den == 8 || den == 16))
+                    sig = std::make_pair (num, den);
+                else
+                    a.fail ("'time_signature' must look like 4/4, 3/4, 6/8 (1..16 over 2, 4, 8 or 16)");
+            }
+            const auto loopOn = a.boolean ("loop_enabled");
+            const auto loopStart = a.number ("loop_start_bar", 1.0, maxSongBars);
+            const auto loopEnd = a.number ("loop_end_bar", 1.0, maxSongBars + 1.0);
+            if (! a.ok()) return ToolResult::failure (a.error);
+
+            juce::StringArray changes;
+            if (bpm) { p.bpm = round2 (*bpm); changes.add ("tempo " + juce::String (p.bpm) + " BPM"); }
+            if (sig)
+            {
+                p.timeSigNumerator = sig->first;
+                p.timeSigDenominator = sig->second;
+                changes.add ("time signature " + juce::String (sig->first) + "/" + juce::String (sig->second));
+            }
+            if (loopStart || loopEnd)
+            {
+                const auto s = loopStart ? barToBeat (p, *loopStart) : p.loopStartBeat;
+                const auto e = loopEnd ? barToBeat (p, *loopEnd) : p.loopEndBeat;
+                if (e <= s) return ToolResult::failure ("loop_end_bar must be after loop_start_bar");
+                p.loopStartBeat = s;
+                p.loopEndBeat = e;
+                changes.add ("loop bars " + juce::String (beatToBar (p, s)) + " to " + juce::String (beatToBar (p, e)));
+            }
+            if (loopOn) { p.loopEnabled = *loopOn; changes.add (*loopOn ? "loop on" : "loop off"); }
+            if (changes.isEmpty()) return ToolResult::failure ("nothing to change: give bpm, time_signature or loop fields");
+
+            p.changed();
+            return ToolResult::success (var ("ok"), "Song: " + changes.joinIntoString (", "));
+        }
+
+        ToolResult addInstrument (model::Project& p, Args& a)
+        {
+            const auto name = a.text ("name", 40, true);
+            const auto type = a.text ("type", 16, true);
+            const auto preset = a.text ("preset", 16);
+            if (! a.ok()) return ToolResult::failure (a.error);
+
+            const auto kind = type == "synth" ? std::optional (model::InstrumentKind::synth)
+                                              : (drumTypes.contains (*type) ? model::instrumentKindFromString (type->toStdString()) : std::nullopt);
+            if (! kind) return ToolResult::failure ("'type' must be synth or one of " + drumTypes.joinIntoString (", "));
+            if (preset && (*kind != model::InstrumentKind::synth || ! synthPresets.contains (*preset)))
+                return ToolResult::failure ("'preset' applies to synth only and must be one of " + synthPresets.joinIntoString (", "));
+
+            const auto id = p.addInstrument (name->toStdString(), *kind);
+            auto* inst = p.findInstrument (id);
+            if (preset) inst->preset = preset->toStdString();
+            else if (*kind == model::InstrumentKind::synth) inst->preset = "keys";
+            p.changed();
+
+            return ToolResult::success (describeInstrument (*inst), "Added instrument " + instrumentLabel (*inst)
+                                                                       + " (" + *type + (preset ? ", " + *preset : juce::String()) + ")");
+        }
+
+        ToolResult setInstrument (model::Project& p, Args& a)
+        {
+            const auto iid = a.id ("instrument_id");
+            const auto name = a.text ("name", 40);
+            const auto preset = a.text ("preset", 16);
+            const auto vol = a.number ("volume_db", -100.0, 2.0);
+            const auto pan = a.number ("pan", -1.0, 1.0);
+            const auto muted = a.boolean ("muted");
+            const auto ch = a.integer ("mixer_channel", 0, model::Project::maxMixerChannels - 1);
+            if (! a.ok()) return ToolResult::failure (a.error);
+
+            auto* inst = p.findInstrument (*iid);
+            if (inst == nullptr) return ToolResult::failure ("no instrument with id " + juce::String (static_cast<juce::int64> (*iid)));
+            if (preset && (inst->kind != model::InstrumentKind::synth || ! synthPresets.contains (*preset)))
+                return ToolResult::failure ("'preset' applies to synth instruments only and must be one of " + synthPresets.joinIntoString (", "));
+            if (ch && ! validMixerChannel (p, *ch))
+                return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist; the song has 0.." + juce::String (static_cast<int> (p.mixer.size()) - 1));
+
+            juce::StringArray changes;
+            if (name) { inst->name = name->toStdString(); changes.add ("renamed"); }
+            if (preset) { inst->preset = preset->toStdString(); changes.add ("preset " + *preset); }
+            if (vol) { inst->volume = dbToGain (*vol); changes.add ("volume " + juce::String (*vol, 1) + " dB"); }
+            if (pan) { inst->pan = static_cast<float> (*pan); changes.add ("pan " + juce::String (*pan, 2)); }
+            if (muted) { inst->muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
+            if (ch) { inst->mixerChannel = *ch; changes.add ("to mixer " + juce::String (*ch)); }
+            if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
+
+            p.changed();
+            return ToolResult::success (describeInstrument (*inst), "Instrument " + instrumentLabel (*inst) + ": " + changes.joinIntoString (", "));
+        }
+
+        ToolResult removeInstrument (model::Project& p, Args& a)
+        {
+            const auto iid = a.id ("instrument_id");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto* inst = p.findInstrument (*iid);
+            if (inst == nullptr) return ToolResult::failure ("no instrument with id " + juce::String (static_cast<juce::int64> (*iid)));
+            const auto label = instrumentLabel (*inst);
+            p.removeInstrument (*iid);
+            return ToolResult::success (var ("ok"), "Removed instrument " + label);
+        }
+
+        ToolResult addPattern (model::Project& p, Args& a)
+        {
+            const auto name = a.text ("name", 40, true);
+            const auto bars = a.integer ("length_bars", 1, maxPatternBars);
+            if (! a.ok()) return ToolResult::failure (a.error);
+
+            const auto id = p.addPattern (name->toStdString());
+            auto* pat = p.findPattern (id);
+            pat->lengthSteps = stepsPerBar (p) * bars.value_or (1);
+            p.changed();
+            return ToolResult::success (describePatternSummary (p, *pat), "Added pattern '" + *name + "'");
+        }
+
+        ToolResult setPattern (model::Project& p, Args& a)
+        {
+            const auto pid = a.id ("pattern_id");
+            const auto name = a.text ("name", 40);
+            const auto bars = a.integer ("length_bars", 1, maxPatternBars);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            auto* pat = p.findPattern (*pid);
+            if (pat == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*pid)));
+
+            juce::StringArray changes;
+            if (name) { pat->name = name->toStdString(); changes.add ("renamed"); }
+            if (bars)
+            {
+                pat->lengthSteps = stepsPerBar (p) * *bars;
+                for (auto& [instId, lane] : pat->steps)
+                    lane.resize (static_cast<size_t> (pat->lengthSteps), 0);
+                updateClipLengths (p, *pat);
+                changes.add (juce::String (*bars) + (*bars == 1 ? " bar" : " bars"));
+            }
+            if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
+            p.changed();
+            return ToolResult::success (describePatternSummary (p, *pat), "Pattern '" + utf8 (pat->name) + "': " + changes.joinIntoString (", "));
+        }
+
+        ToolResult setSteps (model::Project& p, Args& a)
+        {
+            const auto pid = a.id ("pattern_id");
+            const auto iid = a.id ("instrument_id");
+            const auto velocity = a.integer ("velocity", 1, 127);
+            const auto keep = a.boolean ("keep_existing");
+            if (! a.has ("steps") || ! a.raw ("steps").isArray()) a.fail ("'steps' must be an array of step numbers (0-based 16th notes)");
+            if (! a.ok()) return ToolResult::failure (a.error);
+
+            auto* pat = p.findPattern (*pid);
+            const auto* inst = p.findInstrument (*iid);
+            if (pat == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*pid)));
+            if (inst == nullptr) return ToolResult::failure ("no instrument with id " + juce::String (static_cast<juce::int64> (*iid)));
+
+            std::vector<int> steps;
+            for (const auto& s : *a.raw ("steps").getArray())
+            {
+                if (! isNumber (s)) return ToolResult::failure ("every entry in 'steps' must be a number");
+                const auto n = static_cast<int> (s);
+                if (n < 0 || n >= pat->lengthSteps)
+                    return ToolResult::failure ("step " + juce::String (n) + " is outside the pattern (0.." + juce::String (pat->lengthSteps - 1) + ")");
+                steps.push_back (n);
+            }
+
+            auto& lane = pat->steps[*iid];
+            lane.resize (static_cast<size_t> (pat->lengthSteps), 0);
+            if (! keep.value_or (false))
+                std::fill (lane.begin(), lane.end(), std::uint8_t { 0 });
+            const auto v = static_cast<std::uint8_t> (velocity.value_or (100));
+            for (auto s : steps)
+                lane[static_cast<size_t> (s)] = v;
+
+            p.changed();
+            return ToolResult::success (var (static_cast<int> (steps.size())),
+                                        "Pattern '" + utf8 (pat->name) + "': " + juce::String (static_cast<int> (steps.size()))
+                                            + " steps for " + instrumentLabel (*inst));
+        }
+
+        ToolResult addNotes (model::Project& p, Args& a)
+        {
+            const auto pid = a.id ("pattern_id");
+            const auto iid = a.id ("instrument_id");
+            const auto replace = a.boolean ("replace_existing");
+            if (! a.has ("notes") || ! a.raw ("notes").isArray()) a.fail ("'notes' must be an array of {key, start_beat, length_beats, velocity}");
+            if (! a.ok()) return ToolResult::failure (a.error);
+
+            auto* pat = p.findPattern (*pid);
+            const auto* inst = p.findInstrument (*iid);
+            if (pat == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*pid)));
+            if (inst == nullptr) return ToolResult::failure ("no instrument with id " + juce::String (static_cast<juce::int64> (*iid)));
+
+            const auto& list = *a.raw ("notes").getArray();
+            if (list.size() > maxNotesPerCall) return ToolResult::failure ("at most " + juce::String (maxNotesPerCall) + " notes per call");
+
+            std::vector<model::Note> notes;
+            const auto patternBeats = pat->lengthBeats();
+            for (int i = 0; i < list.size(); ++i)
+            {
+                Args n (list.getReference (i));
+                const auto key = parseKey (n.raw ("key"));
+                const auto start = n.number ("start_beat", 0.0, patternBeats - 0.001, true);
+                const auto len = n.number ("length_beats", 0.0625, patternBeats, true);
+                const auto vel = n.integer ("velocity", 1, 127);
+                if (key < 0) n.fail ("'key' must be a note name like C4, F#3, Bb2 or a MIDI number 0..127");
+                if (! n.ok()) return ToolResult::failure ("note " + juce::String (i) + ": " + n.error + " (pattern is " + juce::String (patternBeats) + " beats long)");
+
+                model::Note note;
+                note.key = key;
+                note.startBeat = *start;
+                note.lengthBeats = std::min (*len, patternBeats - *start);
+                note.velocity = static_cast<float> (vel.value_or (100)) / 127.0f;
+                notes.push_back (note);
+            }
+
+            if (replace.value_or (false))
+                pat->notes[*iid].clear();
+            for (auto& note : notes)
+            {
+                note.id = p.newId();
+                pat->notes[*iid].push_back (note);
+            }
+            p.changed();
+            return ToolResult::success (var (static_cast<int> (notes.size())),
+                                        "Pattern '" + utf8 (pat->name) + "': " + juce::String (static_cast<int> (notes.size()))
+                                            + " notes for " + instrumentLabel (*inst));
+        }
+
+        ToolResult clearPattern (model::Project& p, Args& a)
+        {
+            const auto pid = a.id ("pattern_id");
+            const auto iid = a.id ("instrument_id", false);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            auto* pat = p.findPattern (*pid);
+            if (pat == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*pid)));
+
+            if (iid)
+            {
+                pat->steps.erase (*iid);
+                pat->notes.erase (*iid);
+            }
+            else
+            {
+                pat->steps.clear();
+                pat->notes.clear();
+            }
+            p.changed();
+            return ToolResult::success (var ("ok"), "Cleared pattern '" + utf8 (pat->name) + "'" + (iid ? " for one instrument" : ""));
+        }
+
+        ToolResult addTrack (model::Project& p, Args& a)
+        {
+            const auto name = a.text ("name", 40, true);
+            const auto ch = a.integer ("mixer_channel", 0, model::Project::maxMixerChannels - 1);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            if (ch && ! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
+
+            const auto id = p.addTrack (name->toStdString());
+            auto* t = p.findTrack (id);
+            if (ch) t->mixerChannel = *ch;
+            p.changed();
+            auto o = obj();
+            put (o, "id", idVar (id));
+            return ToolResult::success (o, "Added track '" + *name + "'");
+        }
+
+        ToolResult setTrack (model::Project& p, Args& a)
+        {
+            const auto tid = a.id ("track_id");
+            const auto name = a.text ("name", 40);
+            const auto muted = a.boolean ("muted");
+            const auto ch = a.integer ("mixer_channel", 0, model::Project::maxMixerChannels - 1);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            auto* t = p.findTrack (*tid);
+            if (t == nullptr) return ToolResult::failure ("no track with id " + juce::String (static_cast<juce::int64> (*tid)));
+            if (ch && ! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
+
+            juce::StringArray changes;
+            if (name) { t->name = name->toStdString(); changes.add ("renamed"); }
+            if (muted) { t->muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
+            if (ch) { t->mixerChannel = *ch; changes.add ("to mixer " + juce::String (*ch)); }
+            if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
+            p.changed();
+            return ToolResult::success (var ("ok"), "Track '" + utf8 (t->name) + "': " + changes.joinIntoString (", "));
+        }
+
+        ToolResult placePattern (model::Project& p, Args& a)
+        {
+            const auto tid = a.id ("track_id");
+            const auto pid = a.id ("pattern_id");
+            const auto startBar = a.number ("start_bar", 1.0, maxSongBars, true);
+            const auto repeat = a.integer ("repeat", 1, maxClipsPerCall);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto* t = p.findTrack (*tid);
+            const auto* pat = p.findPattern (*pid);
+            if (t == nullptr) return ToolResult::failure ("no track with id " + juce::String (static_cast<juce::int64> (*tid)));
+            if (pat == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*pid)));
+
+            const auto count = repeat.value_or (1);
+            const auto len = pat->lengthBeats();
+            juce::Array<var> ids;
+            for (int i = 0; i < count; ++i)
+                ids.add (idVar (p.addPatternClip (*tid, *pid, barToBeat (p, *startBar) + i * len)));
+
+            return ToolResult::success (ids, "Placed '" + utf8 (pat->name) + "' on '" + utf8 (t->name) + "' at bar "
+                                                 + juce::String (*startBar) + (count > 1 ? " x" + juce::String (count) : juce::String()));
+        }
+
+        ToolResult removeClips (model::Project& p, Args& a)
+        {
+            const auto tid = a.id ("track_id");
+            const auto from = a.number ("from_bar", 1.0, maxSongBars + 1.0);
+            const auto to = a.number ("to_bar", 1.0, maxSongBars + 1.0);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            auto* t = p.findTrack (*tid);
+            if (t == nullptr) return ToolResult::failure ("no track with id " + juce::String (static_cast<juce::int64> (*tid)));
+
+            const auto s = from ? barToBeat (p, *from) : 0.0;
+            const auto e = to ? barToBeat (p, *to) : 1.0e9;
+            if (e <= s) return ToolResult::failure ("to_bar must be after from_bar");
+
+            const auto before = t->clips.size();
+            t->clips.erase (std::remove_if (t->clips.begin(), t->clips.end(),
+                                            [s, e] (const model::Clip& c) { return c.startBeat >= s && c.startBeat < e; }),
+                            t->clips.end());
+            const auto removed = static_cast<int> (before - t->clips.size());
+            p.changed();
+            return ToolResult::success (var (removed), "Removed " + juce::String (removed) + " clips from '" + utf8 (t->name) + "'");
+        }
+
+        ToolResult setMixerChannel (model::Project& p, Args& a)
+        {
+            const auto ch = a.integer ("channel", 0, model::Project::maxMixerChannels - 1, true);
+            const auto name = a.text ("name", 40);
+            const auto vol = a.number ("volume_db", -100.0, 2.0);
+            const auto pan = a.number ("pan", -1.0, 1.0);
+            const auto muted = a.boolean ("muted");
+            const auto solo = a.boolean ("solo");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            if (! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
+            if (*ch == 0 && (solo || name)) return ToolResult::failure ("the master channel cannot be renamed or soloed");
+
+            auto& m = p.mixer[static_cast<size_t> (*ch)];
+            juce::StringArray changes;
+            if (name) { m.name = name->toStdString(); changes.add ("renamed"); }
+            if (vol) { m.volume = dbToGain (*vol); changes.add ("volume " + juce::String (*vol, 1) + " dB"); }
+            if (pan) { m.pan = static_cast<float> (*pan); changes.add ("pan " + juce::String (*pan, 2)); }
+            if (muted) { m.muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
+            if (solo) { m.solo = *solo; changes.add (*solo ? "solo on" : "solo off"); }
+            if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
+            p.changed();
+            return ToolResult::success (var ("ok"), "Mixer " + (*ch == 0 ? juce::String ("master") : "'" + utf8 (m.name) + "'") + ": "
+                                                         + changes.joinIntoString (", "));
+        }
+
+        // ---------------------------------------------------------------- registry
+        struct Entry
+        {
+            ToolSpec spec;
+            Handler handler;
+        };
+
+        const std::vector<Entry>& entries()
+        {
+            static const std::vector<Entry> list = [] {
+                const auto idProp = [] (const char* what) { return prop ("integer", what); };
+                const auto volProp = prop ("number", "Fader level in dB, -100 (silent) to +2. 0 is unity.");
+                const auto panProp = prop ("number", "Pan from -1 (left) through 0 (centre) to 1 (right).");
+
+                auto noteItem = schema ({ { "key", prop ("string", "Note name with octave, C4 = middle C (MIDI 60). Examples: C4, F#3, Bb2.") },
+                                          { "start_beat", prop ("number", "Start in beats from the pattern start, 0-based. 1 beat = a quarter note.") },
+                                          { "length_beats", prop ("number", "Length in beats, at least 0.0625.") },
+                                          { "velocity", prop ("integer", "1..127, default 100.") } },
+                                        { "key", "start_beat", "length_beats" });
+                auto notesProp = prop ("array", "Notes to add.");
+                put (notesProp, "items", noteItem);
+
+                auto stepsProp = prop ("array", "0-based step numbers to switch on. One step is a 16th note; a 4/4 bar has steps 0..15.");
+                auto intItem = obj();
+                put (intItem, "type", "integer");
+                put (stepsProp, "items", intItem);
+
+                return std::vector<Entry> {
+                    { { "get_song", "Read the whole song: tempo, time signature, loop, instruments, patterns, tracks with their clips (in bars), and mixer channels. Call this first.",
+                        schema ({}), false }, getSong },
+                    { { "get_pattern", "Read one pattern in detail: which steps are on per instrument and every note.",
+                        schema ({ { "pattern_id", idProp ("Pattern id from get_song.") } }, { "pattern_id" }), false }, getPattern },
+                    { { "set_song", "Change song settings. Give only the fields to change.",
+                        schema ({ { "bpm", prop ("number", "Tempo, 20..400.") },
+                                  { "time_signature", prop ("string", "For example 4/4, 3/4, 6/8.") },
+                                  { "loop_enabled", prop ("boolean", "Loop playback between the loop bars.") },
+                                  { "loop_start_bar", prop ("number", "1-based bar where the loop starts.") },
+                                  { "loop_end_bar", prop ("number", "1-based bar where the loop ends (exclusive), e.g. 9 for an 8-bar loop from bar 1.") } }) }, setSong },
+                    { { "add_instrument", "Add a built-in instrument to the rack. It gets its own mixer channel. Returns its id.",
+                        schema ({ { "name", prop ("string", "Display name, up to 40 characters.") },
+                                  { "type", enumProp ({ "synth", "kick", "snare", "hat", "openHat", "clap", "tom" }, "synth is a polyphonic synth for melodic parts; the others are synthesised drum voices.") },
+                                  { "preset", enumProp (synthPresets, "Synth sound. Only for type synth. Default keys.") } },
+                                { "name", "type" }) }, addInstrument },
+                    { { "set_instrument", "Change an instrument: name, synth preset, volume, pan, mute, or which mixer channel it plays through. Give only the fields to change.",
+                        schema ({ { "instrument_id", idProp ("Instrument id.") },
+                                  { "name", prop ("string", "New name.") },
+                                  { "preset", enumProp (synthPresets, "Synth sound, synth instruments only.") },
+                                  { "volume_db", volProp }, { "pan", panProp },
+                                  { "muted", prop ("boolean", "Mute the instrument.") },
+                                  { "mixer_channel", prop ("integer", "Mixer channel to route to; 0 is master.") } },
+                                { "instrument_id" }) }, setInstrument },
+                    { { "remove_instrument", "Delete an instrument and all its steps and notes in every pattern.",
+                        schema ({ { "instrument_id", idProp ("Instrument id.") } }, { "instrument_id" }) }, removeInstrument },
+                    { { "add_pattern", "Create an empty pattern. Fill it with set_steps (drums) or add_notes (melodic), then place it on a track. Returns its id.",
+                        schema ({ { "name", prop ("string", "Display name.") },
+                                  { "length_bars", prop ("integer", "1..8 bars, default 1.") } },
+                                { "name" }) }, addPattern },
+                    { { "set_pattern", "Rename a pattern or change its length. Clips that use it follow the new length.",
+                        schema ({ { "pattern_id", idProp ("Pattern id.") },
+                                  { "name", prop ("string", "New name.") },
+                                  { "length_bars", prop ("integer", "1..8 bars.") } },
+                                { "pattern_id" }) }, setPattern },
+                    { { "set_steps", "Program a step-sequencer lane for one instrument in one pattern. Replaces that lane unless keep_existing is true. Best for drums.",
+                        schema ({ { "pattern_id", idProp ("Pattern id.") },
+                                  { "instrument_id", idProp ("Instrument id.") },
+                                  { "steps", stepsProp },
+                                  { "velocity", prop ("integer", "1..127 for every step set, default 100.") },
+                                  { "keep_existing", prop ("boolean", "Add to the lane instead of replacing it.") } },
+                                { "pattern_id", "instrument_id", "steps" }) }, setSteps },
+                    { { "add_notes", "Write piano-roll notes for one instrument in one pattern. Best for bass, chords, melodies.",
+                        schema ({ { "pattern_id", idProp ("Pattern id.") },
+                                  { "instrument_id", idProp ("Instrument id.") },
+                                  { "notes", notesProp },
+                                  { "replace_existing", prop ("boolean", "Remove this instrument's existing notes in the pattern first.") } },
+                                { "pattern_id", "instrument_id", "notes" }) }, addNotes },
+                    { { "clear_pattern", "Remove steps and notes from a pattern, for one instrument or for all.",
+                        schema ({ { "pattern_id", idProp ("Pattern id.") },
+                                  { "instrument_id", idProp ("Optional: only clear this instrument.") } },
+                                { "pattern_id" }) }, clearPattern },
+                    { { "add_track", "Add an arrangement track. Pattern clips on it play their own instruments; mixer_channel is used for audio clips. Returns its id.",
+                        schema ({ { "name", prop ("string", "Display name.") },
+                                  { "mixer_channel", prop ("integer", "Mixer channel for audio on this track, default 0 (master).") } },
+                                { "name" }) }, addTrack },
+                    { { "set_track", "Rename, mute or reroute a track.",
+                        schema ({ { "track_id", idProp ("Track id.") },
+                                  { "name", prop ("string", "New name.") },
+                                  { "muted", prop ("boolean", "Mute the track.") },
+                                  { "mixer_channel", prop ("integer", "Mixer channel for audio on this track.") } },
+                                { "track_id" }) }, setTrack },
+                    { { "place_pattern", "Put a pattern on a track at a bar, optionally repeated back to back. Returns the new clip ids.",
+                        schema ({ { "track_id", idProp ("Track id.") },
+                                  { "pattern_id", idProp ("Pattern id.") },
+                                  { "start_bar", prop ("number", "1-based bar.") },
+                                  { "repeat", prop ("integer", "How many copies back to back, 1..64. Default 1.") } },
+                                { "track_id", "pattern_id", "start_bar" }) }, placePattern },
+                    { { "remove_clips", "Remove the clips on a track that start in a bar range. Without a range, clears the whole track.",
+                        schema ({ { "track_id", idProp ("Track id.") },
+                                  { "from_bar", prop ("number", "1-based bar, inclusive.") },
+                                  { "to_bar", prop ("number", "1-based bar, exclusive.") } },
+                                { "track_id" }) }, removeClips },
+                    { { "set_mixer_channel", "Change a mixer channel: name, volume, pan, mute, solo. Channel 0 is master.",
+                        schema ({ { "channel", prop ("integer", "Mixer channel index; 0 is master.") },
+                                  { "name", prop ("string", "New name (not master).") },
+                                  { "volume_db", volProp }, { "pan", panProp },
+                                  { "muted", prop ("boolean", "Mute.") },
+                                  { "solo", prop ("boolean", "Solo (not master).") } },
+                                { "channel" }) }, setMixerChannel },
+                };
+            }();
+            return list;
+        }
+    }
+
+    // -------------------------------------------------------------------- public API
+    juce::String ToolResult::toModelText() const
+    {
+        if (! ok)
+            return "Error: " + error;
+        auto o = obj();
+        if (summary.isNotEmpty()) put (o, "done", summary);
+        if (! data.isVoid()) put (o, "result", data);
+        return juce::JSON::toString (o, true);
+    }
+
+    const std::vector<ToolSpec>& SongTools::specs()
+    {
+        static const std::vector<ToolSpec> list = [] {
+            std::vector<ToolSpec> s;
+            for (const auto& e : entries()) s.push_back (e.spec);
+            return s;
+        }();
+        return list;
+    }
+
+    const ToolSpec* SongTools::find (const juce::String& name)
+    {
+        for (const auto& s : specs())
+            if (s.name == name)
+                return &s;
+        return nullptr;
+    }
+
+    ToolResult SongTools::run (model::Project& p, const juce::String& name, const juce::var& input)
+    {
+        for (const auto& e : entries())
+        {
+            if (e.spec.name != name)
+                continue;
+            if (! input.isVoid() && input.getDynamicObject() == nullptr)
+                return ToolResult::failure ("input must be a JSON object");
+            const var empty (new juce::DynamicObject());
+            Args args (input.isVoid() ? empty : input);
+            try
+            {
+                return e.handler (p, args);
+            }
+            catch (const std::exception& ex)
+            {
+                return ToolResult::failure (juce::String ("internal error: ") + ex.what());
+            }
+        }
+        return ToolResult::failure ("unknown tool '" + name + "'");
+    }
+
+    var SongTools::describeSong (const model::Project& p)
+    {
+        auto root = obj();
+        put (root, "bpm", p.bpm);
+        put (root, "time_signature", juce::String (p.timeSigNumerator) + "/" + juce::String (p.timeSigDenominator));
+        put (root, "song_length_bars", beatToBar (p, p.contentEndBeat()) - 1.0);
+        put (root, "loop", juce::String (p.loopEnabled ? "on" : "off") + ", bars " + juce::String (beatToBar (p, p.loopStartBeat))
+                               + " to " + juce::String (beatToBar (p, p.loopEndBeat)));
+
+        juce::Array<var> instruments;
+        for (const auto& i : p.instruments) instruments.add (describeInstrument (i));
+        put (root, "instruments", instruments);
+
+        juce::Array<var> patterns;
+        for (const auto& pat : p.patterns) patterns.add (describePatternSummary (p, pat));
+        put (root, "patterns", patterns);
+
+        juce::Array<var> tracks;
+        for (const auto& t : p.tracks)
+        {
+            auto o = obj();
+            put (o, "id", idVar (t.id));
+            put (o, "name", utf8 (t.name));
+            put (o, "muted", t.muted);
+            put (o, "mixer_channel", t.mixerChannel);
+            juce::Array<var> clips;
+            for (const auto& c : t.clips)
+            {
+                auto co = obj();
+                put (co, "start_bar", beatToBar (p, c.startBeat));
+                put (co, "length_bars", round2 (c.lengthBeats / p.beatsPerBar()));
+                if (c.kind == model::ClipKind::pattern)
+                    put (co, "pattern_id", idVar (c.patternId));
+                else
+                    put (co, "audio", juce::File (utf8 (c.audioFile)).getFileName());
+                clips.add (co);
+            }
+            put (o, "clips", clips);
+            tracks.add (o);
+        }
+        put (root, "tracks", tracks);
+
+        juce::Array<var> mixer;
+        for (size_t c = 0; c < p.mixer.size(); ++c)
+        {
+            const auto& m = p.mixer[c];
+            auto o = obj();
+            put (o, "channel", static_cast<int> (c));
+            put (o, "name", c == 0 ? juce::String ("Master") : utf8 (m.name));
+            put (o, "volume_db", round2 (gainToDb (m.volume)));
+            put (o, "pan", round2 (m.pan));
+            if (m.muted) put (o, "muted", true);
+            if (m.solo) put (o, "solo", true);
+            if (! m.inserts.empty())
+            {
+                juce::StringArray names;
+                for (const auto& path : m.inserts) names.add (juce::File (utf8 (path)).getFileNameWithoutExtension());
+                put (o, "inserts", names.joinIntoString (", "));
+            }
+            mixer.add (o);
+        }
+        put (root, "mixer", mixer);
+        return root;
+    }
+
+    int parseKey (const juce::var& v)
+    {
+        if (isNumber (v))
+        {
+            const auto d = static_cast<double> (v);
+            return (d >= 0 && d <= 127 && std::floor (d) == d) ? static_cast<int> (d) : -1;
+        }
+        const auto s = v.toString().trim();
+        if (s.isEmpty()) return -1;
+
+        static const int base[] = { 9, 11, 0, 2, 4, 5, 7 };  // A B C D E F G
+        const auto letter = juce::CharacterFunctions::toUpperCase (s[0]);
+        if (letter < 'A' || letter > 'G') return -1;
+        int semitone = base[letter - 'A'];
+        int pos = 1;
+        while (pos < s.length() && (s[pos] == '#' || s[pos] == 'b'))
+        {
+            semitone += s[pos] == '#' ? 1 : -1;
+            ++pos;
+        }
+        const auto octaveText = s.substring (pos);
+        if (octaveText.isEmpty() || ! octaveText.containsOnly ("-0123456789")) return -1;
+        const auto key = (octaveText.getIntValue() + 1) * 12 + semitone;
+        return key >= 0 && key <= 127 ? key : -1;
+    }
+
+    juce::String keyName (int midiKey)
+    {
+        static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        if (midiKey < 0 || midiKey > 127) return "?";
+        return juce::String (names[midiKey % 12]) + juce::String (midiKey / 12 - 1);
+    }
+}

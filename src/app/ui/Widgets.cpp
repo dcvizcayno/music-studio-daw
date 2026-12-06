@@ -320,6 +320,36 @@ namespace ms::ui
             return stroked (p, 1.8f);
         }
 
+        juce::Path sparkle()
+        {
+            // A four-point star with a small companion star: filled shapes on the 24 px grid.
+            const auto star = [] (juce::Path& p, float cx, float cy, float r)
+            {
+                const auto k = r * 0.28f;
+                p.startNewSubPath (cx, cy - r);
+                p.quadraticTo (cx + k, cy - k, cx + r, cy);
+                p.quadraticTo (cx + k, cy + k, cx, cy + r);
+                p.quadraticTo (cx - k, cy + k, cx - r, cy);
+                p.quadraticTo (cx - k, cy - k, cx, cy - r);
+                p.closeSubPath();
+            };
+            juce::Path p;
+            star (p, 10.5f, 13.0f, 7.5f);
+            star (p, 18.0f, 6.0f, 3.5f);
+            return p;
+        }
+
+        juce::Path send()
+        {
+            juce::Path p;
+            p.startNewSubPath (12.0f, 19.0f);
+            p.lineTo (12.0f, 6.0f);
+            p.startNewSubPath (6.5f, 11.0f);
+            p.lineTo (12.0f, 5.5f);
+            p.lineTo (17.5f, 11.0f);
+            return stroked (p, 2.0f);
+        }
+
         juce::Path magnet()
         {
             juce::Path p;

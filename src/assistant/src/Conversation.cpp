@@ -1,0 +1,139 @@
+#include "ms/assistant/Conversation.h"
+
+namespace ms::assistant
+{
+    namespace
+    {
+        bool isPlainUserMessage (const Message& m)
+        {
+            return m.role == Message::Role::user && ! m.content.empty() && m.content.front().type == Block::Type::text;
+        }
+    }
+
+    Conversation::Conversation (juce::String systemPrompt) : system (std::move (systemPrompt)) {}
+
+    juce::String Conversation::defaultSystemPrompt()
+    {
+        return "You are the co-producer built into Music Studio, a digital audio workstation. "
+               "You change the user's song directly with the tools provided.\n\n"
+               "How the song works:\n"
+               "- Instruments live in a rack. Each plays through a mixer channel (0 is master).\n"
+               "- Patterns hold step-sequencer lanes (16th-note steps, best for drums) and piano-roll notes "
+               "(beats, best for melodic parts) for any number of instruments.\n"
+               "- Tracks in the arrangement hold clips. A pattern clip plays its pattern's instruments.\n"
+               "- Positions in the arrangement are 1-based bars. Positions inside a pattern are 0-based beats or steps.\n\n"
+               "How to work:\n"
+               "- Call get_song before editing unless you already know the current ids.\n"
+               "- Reuse existing instruments, patterns and tracks when the request refers to them by name.\n"
+               "- Make musically sensible choices (keys, voicings, groove, levels) when the user leaves details open, "
+               "and keep levels below 0 dB.\n"
+               "- If a tool returns an error, correct the input and try again; do not repeat the same call.\n"
+               "- When you are done, reply in two or three plain sentences saying what you changed. "
+               "The user can undo your whole request in one step, so do not ask for confirmation of ordinary edits.\n"
+               "- If the request is not about the song, answer briefly without calling tools.";
+    }
+
+    void Conversation::dropTrailingIncompleteTurn()
+    {
+        // Keep the transcript valid for the next request: it must end with an assistant
+        // message that has no pending tool calls. Remove everything from the last plain
+        // user message onwards if the turn did not finish cleanly.
+        for (auto i = messages.size(); i-- > 0;)
+        {
+            if (isPlainUserMessage (messages[i]))
+            {
+                messages.erase (messages.begin() + static_cast<std::ptrdiff_t> (i), messages.end());
+                return;
+            }
+        }
+        messages.clear();
+    }
+
+    int Conversation::send (ModelClient& model, const juce::String& userText, const ToolExecutor& executeTool,
+                            const ActivityCallback& report, const std::atomic<bool>& cancel, int maxModelCalls)
+    {
+        if (messages.size() > maxHistoryMessages)
+        {
+            messages.clear();
+            report ({ Activity::Kind::assistantText, "(This chat got long, so I started a fresh one. I'll re-read the song.)" });
+        }
+
+        messages.push_back ({ Message::Role::user, { Block::makeText (userText) } });
+
+        int edits = 0;
+        for (int call = 0; call < maxModelCalls; ++call)
+        {
+            if (cancel.load())
+            {
+                dropTrailingIncompleteTurn();
+                report ({ Activity::Kind::error, "Stopped." });
+                return edits;
+            }
+
+            ModelRequest request { system, messages, &SongTools::specs() };
+            auto response = model.complete (request, cancel);
+
+            if (response.error.isNotEmpty())
+            {
+                dropTrailingIncompleteTurn();
+                report ({ Activity::Kind::error, response.error });
+                return edits;
+            }
+
+            if (response.truncated)
+            {
+                dropTrailingIncompleteTurn();
+                report ({ Activity::Kind::error, "The reply was cut off before it finished. Try a smaller request, or split it in two." });
+                return edits;
+            }
+
+            for (const auto& b : response.content)
+                if (b.type == Block::Type::text && b.text.trim().isNotEmpty())
+                    report ({ Activity::Kind::assistantText, b.text.trim() });
+
+            messages.push_back ({ Message::Role::assistant, response.content });
+
+            std::vector<Block> results;
+            for (const auto& b : response.content)
+            {
+                if (b.type != Block::Type::toolUse)
+                    continue;
+
+                if (cancel.load())
+                {
+                    results.push_back (Block::makeToolResult (b.toolId, "Error: cancelled by the user", true));
+                    continue;
+                }
+
+                const auto result = executeTool (b.toolName, b.input);
+                if (result.ok)
+                {
+                    if (result.summary.isNotEmpty())
+                    {
+                        ++edits;
+                        report ({ Activity::Kind::toolDone, result.summary });
+                    }
+                }
+                else
+                {
+                    report ({ Activity::Kind::toolFailed, b.toolName + ": " + result.error });
+                }
+                results.push_back (Block::makeToolResult (b.toolId, result.toModelText(), ! result.ok));
+            }
+
+            if (results.empty())
+            {
+                report ({ Activity::Kind::finished, {} });
+                return edits;
+            }
+
+            messages.push_back ({ Message::Role::user, std::move (results) });
+        }
+
+        // Out of budget: close the turn so the transcript stays valid.
+        messages.push_back ({ Message::Role::assistant,
+                              { Block::makeText ("I stopped after " + juce::String (maxModelCalls) + " steps; ask me to continue if needed.") } });
+        report ({ Activity::Kind::error, "Stopped after " + juce::String (maxModelCalls) + " steps. Ask it to continue if the job is not finished." });
+        return edits;
+    }
+}

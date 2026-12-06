@@ -34,3 +34,8 @@ target_compile_definitions(ms_engine_tests PRIVATE
     MS_TEST_CLAP_PLUGIN="$<TARGET_FILE:ms_clap_test_synth>"
     MS_TEST_VST3_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:MSTestSineVST3_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 catch_discover_tests(ms_engine_tests)
+
+add_executable(ms_assistant_tests
+    assistant/AssistantTests.cpp)
+target_link_libraries(ms_assistant_tests PRIVATE ms_assistant Catch2::Catch2WithMain)
+catch_discover_tests(ms_assistant_tests)
