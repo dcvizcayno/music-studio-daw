@@ -1,0 +1,232 @@
+#include <ms/core/Paths.h>
+#include <ms/engine/EngineProcessor.h>
+#include <ms/engine/HostedPlugin.h>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <atomic>
+#include <cmath>
+#include <thread>
+#include <vector>
+
+using namespace ms;
+
+namespace
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 256;
+
+    std::filesystem::path testPlugin (const char* utf8Path) { return core::pathFromUtf8 (utf8Path); }
+
+    struct Rendered
+    {
+        std::vector<float> left, right;
+    };
+
+    /** Plays one note for `seconds`, then releases it and renders one more block. */
+    Rendered playNote (engine::HostedPlugin& plugin, int key, double seconds)
+    {
+        Rendered out;
+        std::vector<float> l (blockSize), r (blockSize);
+        float* channels[] = { l.data(), r.data() };
+
+        juce::MidiBuffer noteOn;
+        noteOn.addEvent (juce::MidiMessage::noteOn (1, key, (juce::uint8) 100), 0);
+        const juce::MidiBuffer none;
+
+        const auto blocks = static_cast<int> (seconds * sampleRate / blockSize);
+        for (int b = 0; b < blocks; ++b)
+        {
+            std::fill (l.begin(), l.end(), 0.0f);
+            std::fill (r.begin(), r.end(), 0.0f);
+            plugin.process (channels, 2, blockSize, b == 0 ? noteOn : none);
+            out.left.insert (out.left.end(), l.begin(), l.end());
+            out.right.insert (out.right.end(), r.begin(), r.end());
+        }
+
+        juce::MidiBuffer noteOff;
+        noteOff.addEvent (juce::MidiMessage::noteOff (1, key), 0);
+        plugin.process (channels, 2, blockSize, noteOff);
+        out.left.insert (out.left.end(), l.begin(), l.end());
+        return out;
+    }
+
+    int zeroCrossingsUp (const float* data, size_t count)
+    {
+        int crossings = 0;
+        for (size_t i = 1; i < count; ++i)
+            if (data[i - 1] <= 0.0f && data[i] > 0.0f)
+                ++crossings;
+        return crossings;
+    }
+
+    float rms (const float* data, size_t count)
+    {
+        double sum = 0.0;
+        for (size_t i = 0; i < count; ++i)
+            sum += static_cast<double> (data[i]) * data[i];
+        return count > 0 ? static_cast<float> (std::sqrt (sum / static_cast<double> (count))) : 0.0f;
+    }
+
+    void checkSineInstrument (engine::HostedPlugin& plugin)
+    {
+        std::string error;
+        REQUIRE (plugin.prepare (sampleRate, blockSize, error));
+
+        const auto rendered = playNote (plugin, 69, 1.0);  // A4 = 440 Hz
+        const auto oneSecond = static_cast<size_t> (sampleRate / blockSize) * blockSize;
+        REQUIRE (rendered.left.size() == oneSecond + blockSize);
+
+        const auto crossings = zeroCrossingsUp (rendered.left.data(), oneSecond);
+        INFO ("upward zero crossings in ~1 s: " << crossings);
+        CHECK (std::abs (crossings - 440) <= 3);
+        CHECK (std::abs (rms (rendered.left.data(), oneSecond) - 0.3536f) < 0.01f);
+        CHECK (rendered.right == std::vector<float> (rendered.right.begin(), rendered.right.end()));
+
+        // The block after note-off is silent (both fixtures stop immediately).
+        CHECK (rms (rendered.left.data() + oneSecond, blockSize) < 1.0e-6f);
+
+        plugin.release();
+    }
+}
+
+TEST_CASE ("CLAP instrument loads, reports info and plays the right pitch", "[plugins][clap]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    std::string error;
+    auto plugin = engine::loadPluginFile (testPlugin (MS_TEST_CLAP_PLUGIN), sampleRate, blockSize, error);
+    INFO (error);
+    REQUIRE (plugin != nullptr);
+
+    const auto info = plugin->info();
+    CHECK (info.name == "MS Test Sine");
+    CHECK (info.format == "CLAP");
+    CHECK (info.isInstrument);
+    CHECK_FALSE (info.hasEditor);
+
+    checkSineInstrument (*plugin);
+}
+
+TEST_CASE ("VST3 instrument loads, reports info and plays the right pitch", "[plugins][vst3]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    std::string error;
+    auto plugin = engine::loadPluginFile (testPlugin (MS_TEST_VST3_PLUGIN), sampleRate, blockSize, error);
+    INFO (error);
+    REQUIRE (plugin != nullptr);
+
+    const auto info = plugin->info();
+    CHECK (info.name == "MS Test Sine VST3");
+    CHECK (info.format == "VST3");
+    CHECK (info.isInstrument);
+
+    checkSineInstrument (*plugin);
+}
+
+TEST_CASE ("Plugin loading fails cleanly for bad files", "[plugins]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto dir = juce::File::createTempFile ("ms-plugin-test");
+    dir.createDirectory();
+
+    std::string error;
+    CHECK (engine::loadPluginFile (core::pathFromUtf8 (dir.getChildFile ("missing.clap").getFullPathName().toStdString()),
+                                   sampleRate, blockSize, error) == nullptr);
+    CHECK_FALSE (error.empty());
+
+    const auto fake = dir.getChildFile ("not-a-plugin.clap");
+    fake.replaceWithText ("hello");
+    error.clear();
+    CHECK (engine::loadPluginFile (core::pathFromUtf8 (fake.getFullPathName().toStdString()), sampleRate, blockSize, error) == nullptr);
+    CHECK_FALSE (error.empty());
+
+    const auto fakeVst3 = dir.getChildFile ("not-a-plugin.vst3");
+    fakeVst3.replaceWithText ("hello");
+    error.clear();
+    CHECK (engine::loadPluginFile (core::pathFromUtf8 (fakeVst3.getFullPathName().toStdString()), sampleRate, blockSize, error) == nullptr);
+    CHECK_FALSE (error.empty());
+
+    dir.deleteRecursively();
+}
+
+TEST_CASE ("Engine plays queued notes through the instrument slot", "[plugins][engine]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto file = GENERATE (as<const char*> {}, MS_TEST_CLAP_PLUGIN, MS_TEST_VST3_PLUGIN);
+    INFO (file);
+
+    juce::TimeSliceThread disk ("test disk");
+    disk.startThread();
+    engine::EngineProcessor processor (disk, false);
+    processor.prepare (sampleRate, blockSize, 0, 2);
+
+    std::string error;
+    auto plugin = engine::loadPluginFile (testPlugin (file), sampleRate, blockSize, error);
+    REQUIRE (plugin != nullptr);
+    REQUIRE (processor.setInstrument (std::move (plugin)).ok());
+
+    std::vector<float> l (blockSize), r (blockSize);
+    float* outs[] = { l.data(), r.data() };
+
+    processor.process (nullptr, 0, outs, 2, blockSize);
+    CHECK (rms (l.data(), blockSize) == 0.0f);  // nothing played yet
+
+    REQUIRE (processor.queueMidi (juce::MidiMessage::noteOn (1, 69, (juce::uint8) 100)));
+    processor.process (nullptr, 0, outs, 2, blockSize);
+    CHECK (rms (l.data(), blockSize) > 0.3f);
+    CHECK (rms (r.data(), blockSize) > 0.3f);
+
+    REQUIRE (processor.queueMidi (juce::MidiMessage::noteOff (1, 69)));
+    processor.process (nullptr, 0, outs, 2, blockSize);
+    processor.process (nullptr, 0, outs, 2, blockSize);
+    CHECK (rms (l.data(), blockSize) < 1.0e-6f);
+
+    REQUIRE (processor.setInstrument (nullptr).ok());
+    processor.release();
+    disk.stopThread (2000);
+}
+
+TEST_CASE ("Instruments can be swapped while the audio thread is running", "[plugins][engine][threads]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    juce::TimeSliceThread disk ("test disk");
+    disk.startThread();
+    engine::EngineProcessor processor (disk, false);
+    processor.prepare (sampleRate, blockSize, 0, 2);
+
+    std::atomic<bool> running { true };
+    std::atomic<int> callbacks { 0 };
+
+    std::thread audioThread ([&]
+    {
+        std::vector<float> l (blockSize), r (blockSize);
+        float* outs[] = { l.data(), r.data() };
+        while (running.load())
+        {
+            processor.process (nullptr, 0, outs, 2, blockSize);
+            ++callbacks;
+        }
+    });
+
+    const char* files[] = { MS_TEST_CLAP_PLUGIN, MS_TEST_VST3_PLUGIN };
+    for (int i = 0; i < 20; ++i)
+    {
+        processor.queueMidi (juce::MidiMessage::noteOn (1, 60 + i, (juce::uint8) 100));
+
+        std::string error;
+        auto plugin = i % 3 == 2 ? nullptr
+                                 : engine::loadPluginFile (testPlugin (files[i % 2]), sampleRate, blockSize, error);
+        if (i % 3 != 2)
+            REQUIRE (plugin != nullptr);
+        REQUIRE (processor.setInstrument (std::move (plugin)).ok());
+    }
+
+    REQUIRE (processor.setInstrument (nullptr).ok());
+    running = false;
+    audioThread.join();
+    CHECK (callbacks.load() > 0);
+
+    processor.release();
+    disk.stopThread (2000);
+}

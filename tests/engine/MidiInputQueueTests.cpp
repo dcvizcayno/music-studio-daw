@@ -1,0 +1,76 @@
+#include <ms/engine/MidiInputQueue.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <atomic>
+#include <thread>
+#include <vector>
+
+using ms::engine::MidiInputQueue;
+
+TEST_CASE ("MIDI queue delivers messages in order and drops SysEx", "[engine][midi]")
+{
+    MidiInputQueue queue;
+    CHECK (queue.push (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100)));
+    CHECK (queue.push (juce::MidiMessage::controllerEvent (2, 7, 64)));
+    CHECK (queue.push (juce::MidiMessage::noteOff (1, 60)));
+
+    const juce::uint8 sysex[] = { 0x7e, 0x7f, 0x09, 0x01 };
+    CHECK_FALSE (queue.push (juce::MidiMessage::createSysExMessage (sysex, sizeof (sysex))));
+
+    std::vector<MidiInputQueue::Event> received;
+    queue.popAll ([&] (const MidiInputQueue::Event& e) { received.push_back (e); });
+
+    REQUIRE (received.size() == 3);
+    CHECK (received[0].data[0] == 0x90);
+    CHECK (received[0].data[1] == 60);
+    CHECK (received[1].data[0] == 0xb1);
+    CHECK (received[2].data[0] == 0x80);
+
+    int more = 0;
+    queue.popAll ([&] (const MidiInputQueue::Event&) { ++more; });
+    CHECK (more == 0);
+}
+
+TEST_CASE ("MIDI queue reports overflow instead of blocking", "[engine][midi]")
+{
+    MidiInputQueue queue;
+    int accepted = 0;
+    for (int i = 0; i < 5000; ++i)
+        accepted += queue.push (juce::MidiMessage::noteOn (1, i % 128, (juce::uint8) 1)) ? 1 : 0;
+
+    CHECK (accepted > 1000);
+    CHECK (accepted < 5000);
+}
+
+TEST_CASE ("MIDI queue is safe with several producers and one consumer", "[engine][midi]")
+{
+    MidiInputQueue queue;
+    constexpr int perProducer = 20000;
+    std::atomic<bool> done { false };
+    std::atomic<int> pushed { 0 };
+    int consumed = 0;
+
+    std::vector<std::thread> producers;
+    for (int p = 0; p < 3; ++p)
+        producers.emplace_back ([&]
+        {
+            for (int i = 0; i < perProducer; ++i)
+                while (! queue.push (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 1)))
+                    std::this_thread::yield();
+            pushed += perProducer;
+        });
+
+    std::thread consumer ([&]
+    {
+        while (! done.load() || consumed < pushed.load())
+            queue.popAll ([&] (const MidiInputQueue::Event& e) { if (e.data[0] == 0x90) ++consumed; });
+    });
+
+    for (auto& t : producers)
+        t.join();
+    done = true;
+    consumer.join();
+
+    CHECK (consumed == 3 * perProducer);
+}
