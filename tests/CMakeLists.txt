@@ -8,6 +8,11 @@ add_executable(ms_core_tests
 target_link_libraries(ms_core_tests PRIVATE ms_core Catch2::Catch2WithMain)
 catch_discover_tests(ms_core_tests)
 
+add_executable(ms_model_tests
+    model/ProjectTests.cpp)
+target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
+catch_discover_tests(ms_model_tests)
+
 # Test plugins (not shipped).
 add_subdirectory(fixtures/clap-test-synth)
 add_subdirectory(fixtures/vst3-test-synth)
@@ -16,7 +21,8 @@ add_subdirectory(fixtures/vst3-test-synth)
 add_executable(ms_engine_tests
     engine/EngineProcessorTests.cpp
     engine/MidiInputQueueTests.cpp
-    engine/PluginHostingTests.cpp)
+    engine/PluginHostingTests.cpp
+    engine/ProjectPlayerTests.cpp)
 target_link_libraries(ms_engine_tests PRIVATE ms_engine_juce Catch2::Catch2WithMain)
 add_dependencies(ms_engine_tests ms_clap_test_synth MSTestSineVST3_VST3)
 target_compile_definitions(ms_engine_tests PRIVATE

@@ -1,0 +1,6 @@
+# ms_model: the project document (tracks, clips, patterns, mixer). Pure C++20, no JUCE.
+add_library(ms_model STATIC src/Project.cpp)
+target_include_directories(ms_model PUBLIC include)
+target_link_libraries(ms_model PUBLIC ms_core)
+set_target_properties(ms_model PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+ms_enable_warnings(ms_model)

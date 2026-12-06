@@ -1,0 +1,38 @@
+#pragma once
+
+#include <ms/model/Project.h>
+
+#include <juce_audio_basics/juce_audio_basics.h>
+
+#include <array>
+#include <memory>
+
+namespace ms::engine
+{
+    /** Instruments that ship with the app, synthesised in code (no sample licensing).
+        All methods except prepare() are real-time safe. */
+    class BuiltInInstrument
+    {
+    public:
+        virtual ~BuiltInInstrument() = default;
+        virtual void prepare (double sampleRate) = 0;
+        /** Adds into left/right. Events are MIDI note on/off at sample offsets. */
+        virtual void render (float* left, float* right, int numSamples, const juce::MidiBuffer& events) noexcept = 0;
+        virtual void allNotesOff() noexcept = 0;
+    };
+
+    [[nodiscard]] std::unique_ptr<BuiltInInstrument> createBuiltInInstrument (model::InstrumentKind kind, const std::string& preset);
+
+    /** Tiny, fast white noise (xorshift32). */
+    struct NoiseSource
+    {
+        std::uint32_t state = 0x9e3779b9u;
+        float next() noexcept
+        {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            return static_cast<float> (static_cast<std::int32_t> (state)) * (1.0f / 2147483648.0f);
+        }
+    };
+}

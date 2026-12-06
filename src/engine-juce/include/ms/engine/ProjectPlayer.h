@@ -1,0 +1,156 @@
+#pragma once
+
+#include <ms/engine/AudioEngine.h>
+#include <ms/engine/HostedPlugin.h>
+#include <ms/model/Project.h>
+
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include <array>
+#include <atomic>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace ms::engine
+{
+    /** A decoded audio file held in memory, plus a min/max overview for waveform drawing. */
+    struct AudioAsset
+    {
+        static constexpr int framesPerPeak = 256;
+
+        juce::AudioBuffer<float> buffer;   ///< 1 or 2 channels
+        double sampleRate = 44100.0;
+        std::vector<float> peaks;          ///< pairs of (min, max) per framesPerPeak, mono mix
+
+        [[nodiscard]] double lengthSeconds() const noexcept
+        {
+            return sampleRate > 0.0 ? buffer.getNumSamples() / sampleRate : 0.0;
+        }
+    };
+
+    /** Plays a model::Project: pattern clips through instruments, audio clips from
+        memory, a 16-channel mixer with inserts, metering and a metronome.
+
+        Threading:
+        - setProject() and every other public method except process() are for the
+          message thread (prepare/release may also come from the device thread).
+        - setProject() compiles an immutable snapshot (sorted note events, resolved
+          pointers, mixer values) and publishes it with one atomic store. The audio
+          thread never locks and never frees: retired snapshots are deleted by
+          collectGarbage() on the message thread once the audio thread has moved on.
+        - Instruments, inserts and audio files persist across snapshots (cached by id
+          or path), so editing never restarts a plugin or reloads a file. */
+    class ProjectPlayer
+    {
+    public:
+        static constexpr int numChannels = model::Project::maxMixerChannels;
+
+        ProjectPlayer();
+        ~ProjectPlayer();
+
+        void prepare (double sampleRate, int maximumBlockSize);
+        void release();
+
+        /** Compiles and publishes the project. Cheap for edits: only new instruments,
+            inserts or audio files cost anything. */
+        void setProject (const model::Project& project);
+
+        // Transport
+        void play() noexcept               { playing.store (true); }
+        void stop() noexcept;
+        void setPlayheadBeat (double beat) noexcept;
+        [[nodiscard]] double playheadBeat() const noexcept { return playhead.load (std::memory_order_relaxed); }
+        [[nodiscard]] bool isPlaying() const noexcept      { return playing.load (std::memory_order_relaxed); }
+        void setMetronome (bool on) noexcept               { metronomeOn.store (on); }
+        [[nodiscard]] bool metronome() const noexcept      { return metronomeOn.load(); }
+
+        /** Plays a note on one instrument immediately (step and piano roll previews). */
+        void previewNote (model::Id instrument, int key, float velocity, bool isNoteOn) noexcept;
+
+        /** MIDI from hardware inputs is played on this instrument. */
+        void setLiveInstrument (model::Id instrument) noexcept { liveInstrument.store (instrument); }
+
+        /** Returns and resets the held peak of one mixer channel (0 = master). */
+        [[nodiscard]] LevelReading takeChannelPeak (int channel) noexcept;
+
+        /** Loads (or returns the cached) audio file. nullptr if unreadable. */
+        [[nodiscard]] std::shared_ptr<const AudioAsset> loadAudio (const std::string& utf8Path);
+
+        /** The hosted plugin behind an instrument or insert, for opening its editor. */
+        [[nodiscard]] HostedPlugin* instrumentPlugin (model::Id instrument) const;
+        [[nodiscard]] HostedPlugin* insertPlugin (int channel, int slot) const;
+
+        /** Load errors from the last setProject(), for the UI (instrument or insert). */
+        [[nodiscard]] std::vector<std::string> problems() const;
+
+        /** Frees snapshots the audio thread no longer uses. Call from a UI timer. */
+        void collectGarbage();
+
+        /** Audio thread. Adds the song into outputs. liveMidi goes to the live instrument. */
+        void process (float* const* outputs, int numOutputs, int numSamples, const juce::MidiBuffer& liveMidi) noexcept;
+
+    private:
+        struct InstrumentRuntime;
+        struct InsertRuntime;
+        struct Snapshot;
+
+        struct PeakHold
+        {
+            std::atomic<float> left { 0.0f }, right { 0.0f };
+        };
+
+        struct PreviewEvent
+        {
+            model::Id instrument = model::invalidId;
+            std::uint8_t data[3] {};
+        };
+
+        void renderChunk (Snapshot&, float* const* outputs, int numOutputs, int offset, int numSamples, const juce::MidiBuffer* liveMidi) noexcept;
+        void scheduleSegment (Snapshot&, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept;
+        void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
+        void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept;
+        void releaseHeldNotes (Snapshot&) noexcept;
+        void prepareRuntimesLocked();
+
+        // Message-thread state, guarded by runtimeMutex (never taken on the audio thread).
+        mutable std::mutex runtimeMutex;
+        std::map<model::Id, std::shared_ptr<InstrumentRuntime>> instrumentCache;
+        std::map<std::string, std::shared_ptr<InsertRuntime>> insertCache;   // "channel:slot:path"
+        std::map<std::string, std::shared_ptr<const AudioAsset>> audioCache;
+        std::vector<std::string> loadProblems;
+        juce::AudioFormatManager formats;
+
+        std::unique_ptr<Snapshot> owned;                                // the published snapshot
+        std::vector<std::pair<std::unique_ptr<Snapshot>, std::uint64_t>> retired;
+        std::atomic<Snapshot*> current { nullptr };
+        std::atomic<std::uint64_t> blocksDone { 0 };
+
+        double sampleRate = 0.0;
+        int blockSize = 0;
+
+        // Transport (atomics shared with the audio thread)
+        std::atomic<bool> playing { false };
+        std::atomic<bool> metronomeOn { false };
+        std::atomic<double> playhead { 0.0 };
+        std::atomic<double> pendingSeek { -1.0 };
+        std::atomic<bool> pendingStopRelease { false };
+        std::atomic<model::Id> liveInstrument { model::invalidId };
+
+        // Preview notes: many producers (spin lock), one wait-free consumer.
+        static constexpr int previewCapacity = 512;
+        juce::AbstractFifo previewFifo { previewCapacity };
+        std::array<PreviewEvent, previewCapacity> previewEvents {};
+        juce::SpinLock previewLock;
+
+        // Audio-thread working memory (allocated in prepare)
+        std::array<juce::AudioBuffer<float>, numChannels> buses;
+        std::array<PeakHold, numChannels> peaks;
+        std::array<float, numChannels> smoothedL {}, smoothedR {};
+        Snapshot* lastSeen = nullptr;
+        double clickPhase = 0.0, clickEnv = 0.0, clickFreq = 1000.0;
+    };
+}

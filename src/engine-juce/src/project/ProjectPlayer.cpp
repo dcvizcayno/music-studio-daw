@@ -1,0 +1,908 @@
+#include "ms/engine/ProjectPlayer.h"
+
+#include "BuiltInInstruments.h"
+
+#include <ms/core/Paths.h>
+
+#include <algorithm>
+#include <bitset>
+#include <cmath>
+#include <cstring>
+
+namespace ms::engine
+{
+    namespace
+    {
+        constexpr int midiBytesPerRuntime = 4096;
+        constexpr double maxAudioFileSeconds = 30.0 * 60.0;
+
+        struct StereoGain
+        {
+            float left = 0.0f, right = 0.0f;
+        };
+
+        /** Balance pan: unity at centre, the far side fades out. Mixer convention in many DAWs. */
+        StereoGain panGains (float volume, float pan) noexcept
+        {
+            pan = std::clamp (pan, -1.0f, 1.0f);
+            return { volume * std::min (1.0f, 1.0f - pan), volume * std::min (1.0f, 1.0f + pan) };
+        }
+
+        void storeMax (std::atomic<float>& target, float value) noexcept
+        {
+            auto current = target.load (std::memory_order_relaxed);
+            while (value > current && ! target.compare_exchange_weak (current, value, std::memory_order_relaxed))
+            {
+            }
+        }
+
+        std::uint8_t toMidiVelocity (float v) noexcept
+        {
+            return static_cast<std::uint8_t> (std::clamp (static_cast<int> (std::lround (v * 127.0f)), 1, 127));
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    struct ProjectPlayer::InstrumentRuntime
+    {
+        model::Id id = model::invalidId;
+        model::InstrumentKind kind = model::InstrumentKind::synth;
+        std::string preset, pluginPath;
+
+        std::unique_ptr<BuiltInInstrument> builtIn;
+        std::unique_ptr<HostedPlugin> plugin;
+        bool pluginPrepared = false;
+
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> buffer;
+        std::bitset<128> held;  // audio thread: notes started by the song and not yet ended
+
+        ~InstrumentRuntime()
+        {
+            if (plugin != nullptr && pluginPrepared)
+                plugin->release();
+        }
+
+        void prepare (double sr, int block)
+        {
+            midi.ensureSize (midiBytesPerRuntime);
+            buffer.setSize (2, block);
+            buffer.clear();
+            held.reset();
+
+            if (builtIn != nullptr)
+                builtIn->prepare (sr);
+
+            if (plugin != nullptr)
+            {
+                if (pluginPrepared)
+                    plugin->release();
+                std::string error;
+                pluginPrepared = plugin->prepare (sr, block, error);
+            }
+        }
+
+        void releaseResources()
+        {
+            if (plugin != nullptr && pluginPrepared)
+                plugin->release();
+            pluginPrepared = false;
+        }
+
+        [[nodiscard]] bool canRender() const noexcept
+        {
+            return builtIn != nullptr || (plugin != nullptr && pluginPrepared);
+        }
+    };
+
+    struct ProjectPlayer::InsertRuntime
+    {
+        std::unique_ptr<HostedPlugin> plugin;
+        bool prepared = false;
+
+        ~InsertRuntime()
+        {
+            if (plugin != nullptr && prepared)
+                plugin->release();
+        }
+
+        void prepare (double sr, int block)
+        {
+            if (prepared)
+                plugin->release();
+            std::string error;
+            prepared = plugin->prepare (sr, block, error);
+        }
+    };
+
+    struct ProjectPlayer::Snapshot
+    {
+        struct Event
+        {
+            double beat = 0.0;
+            InstrumentRuntime* instrument = nullptr;
+            std::uint8_t status = 0, key = 0, velocity = 0;
+        };
+
+        struct AudioClipPlay
+        {
+            double startBeat = 0.0, endBeat = 0.0, offsetSeconds = 0.0;
+            float gain = 1.0f;
+            const AudioAsset* asset = nullptr;
+            int channel = 0;
+        };
+
+        struct InstrumentSlot
+        {
+            model::Id id = model::invalidId;
+            InstrumentRuntime* runtime = nullptr;
+            int channel = 0;
+            StereoGain gain;
+            bool muted = false;
+        };
+
+        struct ChannelState
+        {
+            bool active = false;
+            bool audible = true;
+            StereoGain gain;
+            std::vector<InsertRuntime*> inserts;
+        };
+
+        std::uint64_t eventsHash = 0;
+        double bpm = 120.0;
+        double beatsPerBar = 4.0;
+        bool loop = false;
+        double loopStart = 0.0, loopEnd = 0.0;
+
+        std::vector<Event> events;   // sorted by beat, note-offs first at equal beats
+        std::vector<AudioClipPlay> audioClips;
+        std::vector<InstrumentSlot> instruments;
+        std::array<ChannelState, ProjectPlayer::numChannels> channels {};
+
+        // Ownership: keeps everything above alive for as long as this snapshot lives.
+        std::vector<std::shared_ptr<InstrumentRuntime>> keepInstruments;
+        std::vector<std::shared_ptr<InsertRuntime>> keepInserts;
+        std::vector<std::shared_ptr<const AudioAsset>> keepAudio;
+
+        InstrumentSlot* findInstrument (model::Id id) noexcept
+        {
+            for (auto& slot : instruments)
+                if (slot.id == id)
+                    return &slot;
+            return nullptr;
+        }
+    };
+
+    // ---------------------------------------------------------------------------------
+    ProjectPlayer::ProjectPlayer()
+    {
+        formats.registerBasicFormats();
+        setProject (model::Project {});
+    }
+
+    ProjectPlayer::~ProjectPlayer()
+    {
+        current.store (nullptr);
+        const std::lock_guard lock (runtimeMutex);
+        retired.clear();
+        owned.reset();
+    }
+
+    void ProjectPlayer::prepare (double newSampleRate, int maximumBlockSize)
+    {
+        const std::lock_guard lock (runtimeMutex);
+        sampleRate = newSampleRate;
+        blockSize = std::max (1, maximumBlockSize);
+
+        for (auto& bus : buses)
+        {
+            bus.setSize (2, blockSize);
+            bus.clear();
+        }
+        smoothedL.fill (0.0f);
+        smoothedR.fill (0.0f);
+
+        prepareRuntimesLocked();
+    }
+
+    void ProjectPlayer::prepareRuntimesLocked()
+    {
+        if (sampleRate <= 0.0)
+            return;
+
+        for (auto& [id, runtime] : instrumentCache)
+            runtime->prepare (sampleRate, blockSize);
+
+        for (auto& [key, insert] : insertCache)
+            insert->prepare (sampleRate, blockSize);
+    }
+
+    void ProjectPlayer::release()
+    {
+        const std::lock_guard lock (runtimeMutex);
+        for (auto& [id, runtime] : instrumentCache)
+            runtime->releaseResources();
+        for (auto& [key, insert] : insertCache)
+            if (insert->prepared)
+            {
+                insert->plugin->release();
+                insert->prepared = false;
+            }
+        sampleRate = 0.0;
+    }
+
+    void ProjectPlayer::stop() noexcept
+    {
+        playing.store (false);
+        pendingStopRelease.store (true);
+    }
+
+    void ProjectPlayer::setPlayheadBeat (double beat) noexcept
+    {
+        beat = std::max (0.0, beat);
+        pendingSeek.store (beat);
+        playhead.store (beat);  // so the UI moves at once, even while stopped
+    }
+
+    void ProjectPlayer::previewNote (model::Id instrument, int key, float velocity, bool isNoteOn) noexcept
+    {
+        const juce::SpinLock::ScopedLockType lock (previewLock);
+        const auto scope = previewFifo.write (1);
+        if (scope.blockSize1 + scope.blockSize2 != 1)
+            return;
+
+        auto& e = previewEvents[static_cast<size_t> (scope.blockSize1 == 1 ? scope.startIndex1 : scope.startIndex2)];
+        e.instrument = instrument;
+        e.data[0] = isNoteOn ? 0x90 : 0x80;
+        e.data[1] = static_cast<std::uint8_t> (std::clamp (key, 0, 127));
+        e.data[2] = isNoteOn ? toMidiVelocity (velocity) : 0;
+    }
+
+    LevelReading ProjectPlayer::takeChannelPeak (int channel) noexcept
+    {
+        if (channel < 0 || channel >= numChannels)
+            return {};
+        auto& p = peaks[static_cast<size_t> (channel)];
+        return { p.left.exchange (0.0f, std::memory_order_relaxed), p.right.exchange (0.0f, std::memory_order_relaxed) };
+    }
+
+    std::vector<std::string> ProjectPlayer::problems() const
+    {
+        const std::lock_guard lock (runtimeMutex);
+        return loadProblems;
+    }
+
+    HostedPlugin* ProjectPlayer::instrumentPlugin (model::Id instrument) const
+    {
+        const std::lock_guard lock (runtimeMutex);
+        const auto it = instrumentCache.find (instrument);
+        return it != instrumentCache.end() ? it->second->plugin.get() : nullptr;
+    }
+
+    HostedPlugin* ProjectPlayer::insertPlugin (int channel, int slot) const
+    {
+        const std::lock_guard lock (runtimeMutex);
+        const auto prefix = std::to_string (channel) + ":" + std::to_string (slot) + ":";
+        for (const auto& [key, insert] : insertCache)
+            if (key.rfind (prefix, 0) == 0)
+                return insert->plugin.get();
+        return nullptr;
+    }
+
+    std::shared_ptr<const AudioAsset> ProjectPlayer::loadAudio (const std::string& utf8Path)
+    {
+        const std::lock_guard lock (runtimeMutex);
+
+        if (const auto it = audioCache.find (utf8Path); it != audioCache.end())
+            return it->second;
+
+        const juce::File file (juce::String::fromUTF8 (utf8Path.c_str()));
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+
+        if (reader == nullptr || reader->sampleRate <= 0.0)
+            return nullptr;
+
+        const auto maxFrames = static_cast<juce::int64> (maxAudioFileSeconds * reader->sampleRate);
+        const auto frames = static_cast<int> (std::min (reader->lengthInSamples, maxFrames));
+        const auto channels = static_cast<int> (std::min (2u, reader->numChannels));
+
+        auto asset = std::make_shared<AudioAsset>();
+        asset->sampleRate = reader->sampleRate;
+        asset->buffer.setSize (channels, frames);
+        reader->read (&asset->buffer, 0, frames, 0, true, channels > 1);
+
+        const auto numPeaks = (frames + AudioAsset::framesPerPeak - 1) / AudioAsset::framesPerPeak;
+        asset->peaks.resize (static_cast<size_t> (numPeaks) * 2);
+        for (int p = 0; p < numPeaks; ++p)
+        {
+            float lo = 0.0f, hi = 0.0f;
+            const auto start = p * AudioAsset::framesPerPeak;
+            const auto end = std::min (frames, start + AudioAsset::framesPerPeak);
+            for (int i = start; i < end; ++i)
+            {
+                float s = 0.0f;
+                for (int ch = 0; ch < channels; ++ch)
+                    s += asset->buffer.getSample (ch, i);
+                s /= static_cast<float> (channels);
+                lo = std::min (lo, s);
+                hi = std::max (hi, s);
+            }
+            asset->peaks[static_cast<size_t> (p) * 2] = lo;
+            asset->peaks[static_cast<size_t> (p) * 2 + 1] = hi;
+        }
+
+        audioCache[utf8Path] = asset;
+        return asset;
+    }
+
+    void ProjectPlayer::setProject (const model::Project& project)
+    {
+        auto snap = std::make_unique<Snapshot>();
+
+        // Load audio first (takes the lock itself).
+        std::map<std::string, std::shared_ptr<const AudioAsset>> assets;
+        for (const auto& track : project.tracks)
+            for (const auto& clip : track.clips)
+                if (clip.kind == model::ClipKind::audio && ! clip.audioFile.empty() && assets.count (clip.audioFile) == 0)
+                    assets[clip.audioFile] = loadAudio (clip.audioFile);
+
+        const std::lock_guard lock (runtimeMutex);
+        loadProblems.clear();
+
+        snap->bpm = std::clamp (project.bpm, 20.0, 999.0);
+        snap->beatsPerBar = project.beatsPerBar();
+        snap->loop = project.loopEnabled && project.loopEndBeat > project.loopStartBeat + 1.0e-6;
+        snap->loopStart = std::max (0.0, project.loopStartBeat);
+        snap->loopEnd = project.loopEndBeat;
+
+        const auto numMixer = std::min (static_cast<int> (project.mixer.size()), numChannels);
+        auto validChannel = [numMixer] (int c) { return c >= 0 && c < numMixer ? c : 0; };
+
+        // Mixer
+        bool anySolo = false;
+        for (int c = 1; c < numMixer; ++c)
+            anySolo = anySolo || project.mixer[static_cast<size_t> (c)].solo;
+
+        std::map<std::string, std::shared_ptr<InsertRuntime>> newInserts;
+        for (int c = 0; c < numMixer; ++c)
+        {
+            const auto& mc = project.mixer[static_cast<size_t> (c)];
+            auto& state = snap->channels[static_cast<size_t> (c)];
+            state.active = true;
+            state.audible = ! mc.muted && (c == 0 || ! anySolo || mc.solo);
+            state.gain = panGains (std::clamp (mc.volume, 0.0f, 2.0f), mc.pan);
+
+            for (size_t slot = 0; slot < mc.inserts.size(); ++slot)
+            {
+                const auto& path = mc.inserts[slot];
+                if (path.empty())
+                    continue;
+
+                const auto key = std::to_string (c) + ":" + std::to_string (slot) + ":" + path;
+                std::shared_ptr<InsertRuntime> insert;
+
+                if (const auto it = insertCache.find (key); it != insertCache.end())
+                {
+                    insert = it->second;
+                }
+                else
+                {
+                    std::string error;
+                    auto plugin = loadPluginFile (core::pathFromUtf8 (path),
+                                                  sampleRate > 0.0 ? sampleRate : 48000.0,
+                                                  blockSize > 0 ? blockSize : 512, error);
+                    if (plugin == nullptr)
+                    {
+                        loadProblems.push_back (mc.name + ": " + error);
+                        continue;
+                    }
+                    insert = std::make_shared<InsertRuntime>();
+                    insert->plugin = std::move (plugin);
+                    if (sampleRate > 0.0)
+                        insert->prepare (sampleRate, blockSize);
+                }
+
+                newInserts[key] = insert;
+                state.inserts.push_back (insert.get());
+                snap->keepInserts.push_back (insert);
+            }
+        }
+        insertCache = std::move (newInserts);
+
+        // Instruments
+        std::map<model::Id, std::shared_ptr<InstrumentRuntime>> newInstruments;
+        for (const auto& inst : project.instruments)
+        {
+            std::shared_ptr<InstrumentRuntime> runtime;
+            const auto it = instrumentCache.find (inst.id);
+
+            if (it != instrumentCache.end() && it->second->kind == inst.kind
+                && it->second->preset == inst.preset && it->second->pluginPath == inst.pluginPath)
+            {
+                runtime = it->second;
+            }
+            else
+            {
+                runtime = std::make_shared<InstrumentRuntime>();
+                runtime->id = inst.id;
+                runtime->kind = inst.kind;
+                runtime->preset = inst.preset;
+                runtime->pluginPath = inst.pluginPath;
+
+                if (inst.kind == model::InstrumentKind::plugin)
+                {
+                    std::string error;
+                    runtime->plugin = loadPluginFile (core::pathFromUtf8 (inst.pluginPath),
+                                                      sampleRate > 0.0 ? sampleRate : 48000.0,
+                                                      blockSize > 0 ? blockSize : 512, error);
+                    if (runtime->plugin == nullptr)
+                        loadProblems.push_back (inst.name + ": " + error);
+                }
+                else
+                {
+                    runtime->builtIn = createBuiltInInstrument (inst.kind, inst.preset);
+                }
+
+                if (sampleRate > 0.0)
+                    runtime->prepare (sampleRate, blockSize);
+            }
+
+            newInstruments[inst.id] = runtime;
+            snap->keepInstruments.push_back (runtime);
+            snap->instruments.push_back ({ inst.id, runtime.get(), validChannel (inst.mixerChannel),
+                                           panGains (std::clamp (inst.volume, 0.0f, 2.0f), inst.pan), inst.muted });
+        }
+        instrumentCache = std::move (newInstruments);
+
+        // Events and audio clips
+        auto runtimeFor = [&] (model::Id id) -> InstrumentRuntime*
+        {
+            const auto it = instrumentCache.find (id);
+            return it != instrumentCache.end() ? it->second.get() : nullptr;
+        };
+
+        auto addNote = [&snap] (InstrumentRuntime* rt, double on, double off, int key, float velocity)
+        {
+            snap->events.push_back ({ on, rt, 0x90, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), toMidiVelocity (velocity) });
+            snap->events.push_back ({ off, rt, 0x80, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), 0 });
+        };
+
+        for (const auto& track : project.tracks)
+        {
+            if (track.muted)
+                continue;
+
+            for (const auto& clip : track.clips)
+            {
+                const auto clipStart = clip.startBeat;
+                const auto clipEnd = clip.startBeat + std::max (0.0, clip.lengthBeats);
+
+                if (clip.kind == model::ClipKind::audio)
+                {
+                    const auto it = assets.find (clip.audioFile);
+                    if (it == assets.end() || it->second == nullptr)
+                    {
+                        loadProblems.push_back (track.name + ": cannot read " + clip.audioFile);
+                        continue;
+                    }
+                    snap->audioClips.push_back ({ clipStart, clipEnd, clip.audioOffsetSeconds, clip.gain,
+                                                  it->second.get(), validChannel (track.mixerChannel) });
+                    snap->keepAudio.push_back (it->second);
+                    continue;
+                }
+
+                const auto* pattern = project.findPattern (clip.patternId);
+                if (pattern == nullptr || pattern->lengthBeats() <= 0.0)
+                    continue;
+
+                const auto patternLength = pattern->lengthBeats();
+                for (double repeat = clipStart; repeat < clipEnd - 1.0e-9; repeat += patternLength)
+                {
+                    for (const auto& [instrumentId, lane] : pattern->steps)
+                    {
+                        auto* rt = runtimeFor (instrumentId);
+                        if (rt == nullptr)
+                            continue;
+                        for (size_t s = 0; s < lane.size() && static_cast<int> (s) < pattern->lengthSteps; ++s)
+                        {
+                            if (lane[s] == 0)
+                                continue;
+                            const auto on = repeat + static_cast<double> (s) * model::beatsPerStep;
+                            if (on >= clipEnd)
+                                break;
+                            addNote (rt, on, std::min (on + model::beatsPerStep, clipEnd), 60, lane[s] / 127.0f);
+                        }
+                    }
+
+                    for (const auto& [instrumentId, notes] : pattern->notes)
+                    {
+                        auto* rt = runtimeFor (instrumentId);
+                        if (rt == nullptr)
+                            continue;
+                        for (const auto& note : notes)
+                        {
+                            if (note.startBeat >= patternLength)
+                                continue;
+                            const auto on = repeat + note.startBeat;
+                            if (on >= clipEnd)
+                                continue;
+                            const auto off = std::min ({ on + std::max (0.01, note.lengthBeats), clipEnd, repeat + patternLength });
+                            addNote (rt, on, off, note.key, note.velocity);
+                        }
+                    }
+                }
+            }
+        }
+
+        std::stable_sort (snap->events.begin(), snap->events.end(), [] (const auto& a, const auto& b)
+        {
+            if (a.beat != b.beat)  // NOLINT: exact ordering is intended
+                return a.beat < b.beat;
+            return a.status < b.status;  // note-off (0x80) before note-on (0x90)
+        });
+
+        // FNV-1a over the schedule, so playback only releases notes when it changed.
+        std::uint64_t hash = 1469598103934665603ull;
+        auto mix = [&hash] (std::uint64_t v) { hash = (hash ^ v) * 1099511628211ull; };
+        for (const auto& e : snap->events)
+        {
+            std::uint64_t bits = 0;
+            std::memcpy (&bits, &e.beat, sizeof (bits));
+            mix (bits);
+            mix (reinterpret_cast<std::uintptr_t> (e.instrument));
+            mix (static_cast<std::uint64_t> (e.status) << 16 | static_cast<std::uint64_t> (e.key) << 8 | e.velocity);
+        }
+        snap->eventsHash = hash;
+
+        // Keep only audio still in use.
+        for (auto it = audioCache.begin(); it != audioCache.end();)
+            it = assets.count (it->first) != 0 ? std::next (it) : audioCache.erase (it);
+
+        // Publish
+        auto previous = std::move (owned);
+        owned = std::move (snap);
+        current.store (owned.get(), std::memory_order_release);
+        if (previous != nullptr)
+            retired.emplace_back (std::move (previous), blocksDone.load());
+
+        // Collect inline (lock already held).
+        const auto done = blocksDone.load();
+        const auto deviceRunning = sampleRate > 0.0;
+        retired.erase (std::remove_if (retired.begin(), retired.end(), [&] (const auto& r)
+                       { return ! deviceRunning || done >= r.second + 2; }),
+                       retired.end());
+    }
+
+    void ProjectPlayer::collectGarbage()
+    {
+        const std::lock_guard lock (runtimeMutex);
+        const auto done = blocksDone.load();
+        const auto deviceRunning = sampleRate > 0.0;
+        retired.erase (std::remove_if (retired.begin(), retired.end(), [&] (const auto& r)
+                       { return ! deviceRunning || done >= r.second + 2; }),
+                       retired.end());
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Audio thread
+
+    void ProjectPlayer::process (float* const* outputs, int numOutputs, int numSamples, const juce::MidiBuffer& liveMidi) noexcept
+    {
+        auto* snap = current.load (std::memory_order_acquire);
+
+        if (snap != nullptr && blockSize > 0 && numOutputs > 0 && outputs != nullptr && buses[0].getNumSamples() >= blockSize)
+        {
+            // Releasing held notes when the schedule changed avoids notes that hang
+            // because their note-off was edited away. Mixer-only edits keep notes ringing.
+            const bool scheduleChanged = lastSeen != nullptr && lastSeen != snap && lastSeen->eventsHash != snap->eventsHash;
+            lastSeen = snap;
+
+            for (int offset = 0; offset < numSamples; offset += blockSize)
+            {
+                const auto n = std::min (blockSize, numSamples - offset);
+
+                for (auto& slot : snap->instruments)
+                    slot.runtime->midi.clear();
+
+                if (offset == 0 && scheduleChanged)
+                    releaseHeldNotes (*snap);
+
+                renderChunk (*snap, outputs, numOutputs, offset, n, offset == 0 ? &liveMidi : nullptr);
+            }
+        }
+
+        blocksDone.fetch_add (1);
+    }
+
+    void ProjectPlayer::releaseHeldNotes (Snapshot& snap) noexcept
+    {
+        for (auto& slot : snap.instruments)
+        {
+            auto& rt = *slot.runtime;
+            if (rt.held.none())
+                continue;
+            for (int key = 0; key < 128; ++key)
+                if (rt.held.test (static_cast<size_t> (key)))
+                    rt.midi.addEvent (juce::MidiMessage::noteOff (1, key), 0);
+            rt.held.reset();
+        }
+    }
+
+    void ProjectPlayer::renderChunk (Snapshot& snap, float* const* outputs, int numOutputs, int offset, int n,
+                                     const juce::MidiBuffer* liveMidi) noexcept
+    {
+        // 1. Transport requests
+        if (pendingStopRelease.exchange (false))
+            releaseHeldNotes (snap);
+
+        if (const auto seek = pendingSeek.exchange (-1.0); seek >= 0.0)
+            releaseHeldNotes (snap);
+
+        // 2. Previews and live input
+        {
+            const auto ready = previewFifo.getNumReady();
+            if (ready > 0)
+            {
+                const auto scope = previewFifo.read (ready);
+                auto handle = [&snap] (const PreviewEvent& e)
+                {
+                    if (auto* slot = snap.findInstrument (e.instrument))
+                        slot->runtime->midi.addEvent (e.data, 3, 0);
+                };
+                for (int i = 0; i < scope.blockSize1; ++i) handle (previewEvents[static_cast<size_t> (scope.startIndex1 + i)]);
+                for (int i = 0; i < scope.blockSize2; ++i) handle (previewEvents[static_cast<size_t> (scope.startIndex2 + i)]);
+            }
+        }
+
+        if (liveMidi != nullptr && ! liveMidi->isEmpty())
+            if (auto* slot = snap.findInstrument (liveInstrument.load()))
+                for (const auto meta : *liveMidi)
+                    slot->runtime->midi.addEvent (meta.data, meta.numBytes, std::min (meta.samplePosition, n - 1));
+
+        // 3. Clear the buses
+        for (int c = 0; c < numChannels; ++c)
+            if (snap.channels[static_cast<size_t> (c)].active)
+                buses[static_cast<size_t> (c)].clear (0, n);
+
+        // 4. Song position: schedule notes, play audio clips, click
+        if (playing.load())
+        {
+            const auto beatsPerSample = snap.bpm / 60.0 / sampleRate;
+            auto from = playhead.load();
+            const auto to = from + n * beatsPerSample;
+
+            if (snap.loop && from < snap.loopEnd && to > snap.loopEnd)
+            {
+                const auto firstSamples = std::clamp (static_cast<int> (std::ceil ((snap.loopEnd - from) / beatsPerSample)), 0, n);
+                scheduleSegment (snap, from, snap.loopEnd, 0, beatsPerSample);
+                renderAudioClips (snap, from, 0, firstSamples, beatsPerSample);
+                renderMetronome (from, snap.loopEnd, 0, beatsPerSample);
+
+                // Notes still sounding at the loop end stop exactly there.
+                for (auto& slot : snap.instruments)
+                {
+                    auto& rt = *slot.runtime;
+                    for (int key = 0; key < 128 && rt.held.any(); ++key)
+                        if (rt.held.test (static_cast<size_t> (key)))
+                        {
+                            rt.midi.addEvent (juce::MidiMessage::noteOff (1, key), std::min (firstSamples, n - 1));
+                            rt.held.reset (static_cast<size_t> (key));
+                        }
+                }
+
+                const auto rest = n - firstSamples;
+                const auto restEnd = snap.loopStart + rest * beatsPerSample;
+                scheduleSegment (snap, snap.loopStart, restEnd, firstSamples, beatsPerSample);
+                renderAudioClips (snap, snap.loopStart, firstSamples, rest, beatsPerSample);
+                renderMetronome (snap.loopStart, restEnd, firstSamples, beatsPerSample);
+                from = restEnd;
+            }
+            else
+            {
+                scheduleSegment (snap, from, to, 0, beatsPerSample);
+                renderAudioClips (snap, from, 0, n, beatsPerSample);
+                renderMetronome (from, to, 0, beatsPerSample);
+                from = to;
+            }
+
+            // A seek issued during this block wins over the advanced position.
+            if (pendingSeek.load() < 0.0)
+                playhead.store (from);
+        }
+
+        // 5. Instruments into their mixer channels
+        for (auto& slot : snap.instruments)
+        {
+            auto& rt = *slot.runtime;
+            if (! rt.canRender() || rt.buffer.getNumSamples() < n)
+                continue;
+
+            rt.buffer.clear (0, n);
+            auto* left = rt.buffer.getWritePointer (0);
+            auto* right = rt.buffer.getWritePointer (1);
+
+            if (rt.builtIn != nullptr)
+                rt.builtIn->render (left, right, n, rt.midi);
+            else
+                rt.plugin->process (rt.buffer.getArrayOfWritePointers(), 2, n, rt.midi);
+
+            const auto& channel = snap.channels[static_cast<size_t> (slot.channel)];
+            if (slot.muted || ! channel.active)
+                continue;
+
+            auto& bus = buses[static_cast<size_t> (slot.channel)];
+            bus.addFrom (0, 0, left, n, slot.gain.left);
+            bus.addFrom (1, 0, right, n, slot.gain.right);
+        }
+
+        // 6. Channels 1..16 into master, then master to the outputs
+        static const juce::MidiBuffer noMidi;
+        auto processChannel = [&] (int c, float* destL, float* destR)
+        {
+            auto& state = snap.channels[static_cast<size_t> (c)];
+            auto& bus = buses[static_cast<size_t> (c)];
+
+            for (auto* insert : state.inserts)
+                if (insert->prepared)
+                    insert->plugin->process (bus.getArrayOfWritePointers(), 2, n, noMidi);
+
+            const auto targetL = state.audible ? state.gain.left : 0.0f;
+            const auto targetR = state.audible ? state.gain.right : 0.0f;
+            auto& gl = smoothedL[static_cast<size_t> (c)];
+            auto& gr = smoothedR[static_cast<size_t> (c)];
+            const auto stepL = (targetL - gl) / static_cast<float> (n);
+            const auto stepR = (targetR - gr) / static_cast<float> (n);
+
+            auto* l = bus.getWritePointer (0);
+            auto* r = bus.getWritePointer (1);
+            float peakL = 0.0f, peakR = 0.0f;
+            for (int i = 0; i < n; ++i)
+            {
+                gl += stepL;
+                gr += stepR;
+                l[i] *= gl;
+                r[i] *= gr;
+                peakL = std::max (peakL, std::fabs (l[i]));
+                peakR = std::max (peakR, std::fabs (r[i]));
+            }
+            gl = targetL;
+            gr = targetR;
+
+            storeMax (peaks[static_cast<size_t> (c)].left, peakL);
+            storeMax (peaks[static_cast<size_t> (c)].right, peakR);
+
+            if (destL != nullptr) juce::FloatVectorOperations::add (destL, l, n);
+            if (destR != nullptr) juce::FloatVectorOperations::add (destR, r, n);
+        };
+
+        auto& master = buses[0];
+        for (int c = 1; c < numChannels; ++c)
+            if (snap.channels[static_cast<size_t> (c)].active)
+                processChannel (c, master.getWritePointer (0), master.getWritePointer (1));
+
+        float* outL = outputs[0] != nullptr ? outputs[0] + offset : nullptr;
+        float* outR = numOutputs > 1 && outputs[1] != nullptr ? outputs[1] + offset : nullptr;
+
+        if (outR == nullptr && outL != nullptr)
+        {
+            // Mono device: fold the master down.
+            processChannel (0, nullptr, nullptr);
+            juce::FloatVectorOperations::addWithMultiply (outL, master.getReadPointer (0), 0.5f, n);
+            juce::FloatVectorOperations::addWithMultiply (outL, master.getReadPointer (1), 0.5f, n);
+        }
+        else
+        {
+            processChannel (0, outL, outR);
+        }
+    }
+
+    void ProjectPlayer::scheduleSegment (Snapshot& snap, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept
+    {
+        auto it = std::lower_bound (snap.events.begin(), snap.events.end(), fromBeat,
+                                    [] (const Snapshot::Event& e, double beat) { return e.beat < beat; });
+        const auto limit = blockSize - 1;
+
+        for (; it != snap.events.end() && it->beat < toBeat; ++it)
+        {
+            auto& rt = *it->instrument;
+            const auto pos = std::clamp (sampleOffset + static_cast<int> ((it->beat - fromBeat) / beatsPerSample), 0, limit);
+            const std::uint8_t data[3] { it->status, it->key, it->velocity };
+
+            if (it->status == 0x90)
+            {
+                if (rt.held.test (it->key))  // retrigger: end the old note first
+                    rt.midi.addEvent (juce::MidiMessage::noteOff (1, it->key), pos);
+                rt.held.set (it->key);
+            }
+            else
+            {
+                if (! rt.held.test (it->key))
+                    continue;  // its note-on was before the start position
+                rt.held.reset (it->key);
+            }
+            rt.midi.addEvent (data, 3, pos);
+        }
+    }
+
+    void ProjectPlayer::renderAudioClips (Snapshot& snap, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept
+    {
+        if (numSamples <= 0)
+            return;
+
+        const auto toBeat = fromBeat + numSamples * beatsPerSample;
+        const auto secondsPerBeat = 60.0 / snap.bpm;
+
+        for (const auto& clip : snap.audioClips)
+        {
+            if (clip.endBeat <= fromBeat || clip.startBeat >= toBeat || clip.asset == nullptr)
+                continue;
+            const auto& state = snap.channels[static_cast<size_t> (clip.channel)];
+            if (! state.active)
+                continue;
+
+            const auto& src = clip.asset->buffer;
+            const auto srcFrames = src.getNumSamples();
+            const auto srcL = src.getReadPointer (0);
+            const auto srcR = src.getReadPointer (std::min (1, src.getNumChannels() - 1));
+            const auto ratio = clip.asset->sampleRate;
+            auto& bus = buses[static_cast<size_t> (clip.channel)];
+            auto* outL = bus.getWritePointer (0) + sampleOffset;
+            auto* outR = bus.getWritePointer (1) + sampleOffset;
+
+            const auto first = std::max (0, static_cast<int> (std::ceil ((clip.startBeat - fromBeat) / beatsPerSample)));
+            const auto last = std::min (numSamples, static_cast<int> (std::ceil ((clip.endBeat - fromBeat) / beatsPerSample)));
+
+            for (int i = first; i < last; ++i)
+            {
+                const auto beat = fromBeat + i * beatsPerSample;
+                const auto seconds = clip.offsetSeconds + (beat - clip.startBeat) * secondsPerBeat;
+                const auto pos = seconds * ratio;
+                if (pos < 0.0)
+                    continue;
+                const auto i0 = static_cast<int> (pos);
+                if (i0 + 1 >= srcFrames)
+                    break;
+                const auto frac = static_cast<float> (pos - i0);
+                outL[i] += clip.gain * (srcL[i0] + frac * (srcL[i0 + 1] - srcL[i0]));
+                outR[i] += clip.gain * (srcR[i0] + frac * (srcR[i0 + 1] - srcR[i0]));
+            }
+        }
+    }
+
+    void ProjectPlayer::renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept
+    {
+        if (! metronomeOn.load() || sampleRate <= 0.0)
+            return;
+
+        auto* lastSnap = lastSeen;
+        const auto beatsPerBar = lastSnap != nullptr ? lastSnap->beatsPerBar : 4.0;
+        auto& master = buses[0];
+        auto* l = master.getWritePointer (0);
+        auto* r = master.getWritePointer (1);
+        const auto numSamples = static_cast<int> (std::llround ((toBeat - fromBeat) / beatsPerSample));
+        const auto decay = std::exp (-1.0 / (0.025 * sampleRate));
+
+        auto nextBeat = std::ceil (fromBeat - 1.0e-9);
+        for (int i = 0; i < numSamples && sampleOffset + i < blockSize; ++i)
+        {
+            const auto beat = fromBeat + i * beatsPerSample;
+            if (beat >= nextBeat)
+            {
+                const auto barPosition = std::fmod (nextBeat, beatsPerBar);
+                clickFreq = barPosition < 1.0e-6 ? 1760.0 : 1320.0;
+                clickEnv = 1.0;
+                clickPhase = 0.0;
+                nextBeat += 1.0;
+            }
+            if (clickEnv > 1.0e-4)
+            {
+                const auto s = static_cast<float> (std::sin (clickPhase) * clickEnv * 0.35);
+                clickPhase += 2.0 * juce::MathConstants<double>::pi * clickFreq / sampleRate;
+                clickEnv *= decay;
+                l[sampleOffset + i] += s;
+                r[sampleOffset + i] += s;
+            }
+        }
+    }
+}
