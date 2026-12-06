@@ -119,10 +119,13 @@ namespace ms::app
                     set (cv, "file", utf8 (c.audioFile));
                     set (cv, "offsetSeconds", c.audioOffsetSeconds);
                     set (cv, "gain", c.gain);
+                    if (c.fadeInBeats > 0.0) set (cv, "fadeIn", c.fadeInBeats);
+                    if (c.fadeOutBeats > 0.0) set (cv, "fadeOut", c.fadeOutBeats);
                 }
                 else
                 {
                     set (cv, "pattern", idText (c.patternId));
+                    if (c.patternOffsetBeats > 0.0) set (cv, "patternOffset", c.patternOffsetBeats);
                 }
                 clips.add (cv);
             }
@@ -316,8 +319,12 @@ namespace ms::app
                         c.lengthBeats = std::max (0.0625, num (cv["length"], 4.0));
                         c.audioFile = str (cv["file"]);
                         c.audioOffsetSeconds = num (cv["offsetSeconds"], 0.0);
-                        c.gain = static_cast<float> (num (cv["gain"], 1.0));
+                        c.gain = static_cast<float> (juce::jlimit (0.0, 4.0, num (cv["gain"], 1.0)));
                         c.patternId = idFrom (cv["pattern"]);
+                        c.patternOffsetBeats = std::max (0.0, num (cv["patternOffset"], 0.0));
+                        c.fadeInBeats = num (cv["fadeIn"], 0.0);
+                        c.fadeOutBeats = num (cv["fadeOut"], 0.0);
+                        c.clampFades();
                         t.clips.push_back (c);
                     }
                 p.tracks.push_back (std::move (t));

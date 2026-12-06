@@ -12,6 +12,7 @@ An original, local-first DAW for artists who write, produce and record their own
 | --- | --- |
 | **Transport** | Play / stop (Space), record (R), loop (L), metronome (M), go to start, drag or type the tempo, choose the meter, position in bars and time, CPU and output meter |
 | **Arrangement** | Tracks with pattern clips and audio clips. Move, resize, Alt-drag to copy, Ctrl+D duplicate, Delete, double-click to place the selected pattern. Ruler: click to move the playhead, drag the top strip to set the loop. Ctrl + wheel zooms. Track mute, solo (Ctrl-click: only this one), record arm, output channel, colour, rename. Drag a track header up or down (or use its menu) to reorder |
+| **Clip editing** | Split tool in the arrangement toolbar, or S to split the selected clip at the playhead. Fade in and out handles on audio clips, clip gain (+6 to -12 dB) and Remove fades in the clip menu. Ctrl+C, Ctrl+X, Ctrl+V, and "Paste here" on empty space. A split song sounds exactly like the unsplit one |
 | **Automation** | Lanes under the tracks that move a channel's volume, pan or any built-in effect parameter over the song ("+ Automation" in the arrangement). Click to add a point, drag to shape, double-click to delete, Shift for free timing. Linear between points; turn a lane off to hand the control back to its fader or knob. The demo song opens the keys with a high-cut sweep |
 | **Instrument rack** | Patterns of 1 to 16 bars. Step sequencer with velocity (mouse wheel on a step), paint by dragging. Per-instrument volume, pan, mute, mixer channel. Melodic lanes show their notes and open the piano roll |
 | **Piano roll** | Add, move, resize, delete notes, area select (Ctrl-drag), transpose with the arrow keys, duplicate, velocity lane, ghost notes of the pattern's other instruments, keyboard preview |
@@ -19,12 +20,12 @@ An original, local-first DAW for artists who write, produce and record their own
 | **Sound** | Built-in drum kit (kick, snare, clap, hats, tom) and a polyphonic synth (bass, keys, lead, pad), all synthesised in code. Any VST3 / CLAP / AU / LV2 instrument |
 | **Recording** | Records the audio input onto the armed track as a new audio clip, compensating the latency the driver reports |
 | **Files** | Save and open songs (`.mssong`, readable JSON, written safely through a temporary file). Export the song or its loop to a 24-bit WAV (Ctrl+E). Unlimited undo / redo (200 steps). Autosave every 30 seconds while there are unsaved changes; after a crash the next start offers the work back (Recover, Discard or Later). Autosaves stay on your computer |
-| **Co-producer** | Describe a change ("8-bar lo-fi beat at 82 BPM", "pan the keys left") and Claude makes it: instruments, patterns, steps, notes, tracks (including solo and order), clips, mixer, effects, sends, buses and automation. One request is one undo step. Opt-in with your own Anthropic API key; sends song structure only, never audio. Ctrl+Shift+Space |
+| **Co-producer** | Describe a change ("8-bar lo-fi beat at 82 BPM", "pan the keys left") and Claude makes it: instruments, patterns, steps, notes, tracks (including solo and order), clips, mixer, effects, sends, buses, automation and clip edits (split, fades, gain). One request is one undo step. Opt-in with your own Anthropic API key; sends song structure only, never audio. Ctrl+Shift+Space |
 | **Browser** | Built-in instruments, the song's patterns, plugin files in the standard folders, audio files in `Music/Music Studio`. Drag into the rack, the arrangement or a mixer slot, or double-click |
 
 ### Not yet (planned)
 
-Tempo changes, audio clip editing (fades, stretch, split), automation of plugin parameters and sends, curved automation segments, plugin state saved in the song, plugin delay compensation, take lanes and comping, MIDI recording, a full plugin scanner, plugin sandboxing, keyboard-shortcut editor, command palette, the Song Map and Release Check features from the concept.
+Tempo changes, audio clip stretch, reverse and crossfades, automation of plugin parameters and sends, curved automation segments, plugin state saved in the song, plugin delay compensation, take lanes and comping, MIDI recording, a full plugin scanner, plugin sandboxing, keyboard-shortcut editor, command palette, the Song Map and Release Check features from the concept.
 
 ## Build
 

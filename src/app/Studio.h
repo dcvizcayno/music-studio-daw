@@ -8,6 +8,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <deque>
+#include <optional>
 
 namespace ms::app
 {
@@ -55,6 +56,12 @@ namespace ms::app
         void selectInstrument (model::Id);
         void selectTrack (model::Id);
         void selectClip (model::Id);
+
+        // Clip clipboard (one clip, in this window)
+        bool copyClip (model::Id clipId);
+        /** Pastes on a track at a beat, as one undo step. Returns the new clip, or invalidId. */
+        model::Id pasteClip (model::Id trackId, double beat);
+        [[nodiscard]] bool canPaste() const noexcept { return clipboard.has_value(); }
 
         // Transport
         void togglePlay();
@@ -134,6 +141,7 @@ namespace ms::app
 
         juce::ListenerList<Listener> listeners;
 
+        std::optional<model::Clip> clipboard;
         std::unique_ptr<SessionRecovery> recovery;
         std::uint64_t editCount = 0, autosavedEdit = 0;   // edits since start, and the one autosaved
         bool autosaveHasCopy = false;
