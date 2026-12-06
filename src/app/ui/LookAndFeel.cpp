@@ -4,7 +4,12 @@ namespace ms::ui
 {
     StudioLookAndFeel::StudioLookAndFeel()
     {
-        auto scheme = LookAndFeel_V4::getDarkColourScheme();
+        applyTokens();
+    }
+
+    void StudioLookAndFeel::applyTokens()
+    {
+        auto scheme = currentLook().dark ? LookAndFeel_V4::getDarkColourScheme() : LookAndFeel_V4::getLightColourScheme();
         scheme.setUIColour (ColourScheme::windowBackground, colour::panel);
         scheme.setUIColour (ColourScheme::widgetBackground, colour::control);
         scheme.setUIColour (ColourScheme::menuBackground, colour::raised);
@@ -21,7 +26,7 @@ namespace ms::ui
         setColour (juce::TextButton::buttonColourId, colour::control);
         setColour (juce::TextButton::buttonOnColourId, colour::accent);
         setColour (juce::TextButton::textColourOffId, colour::text);
-        setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        setColour (juce::TextButton::textColourOnId, colour::onAccent);
         setColour (juce::ComboBox::backgroundColourId, colour::control);
         setColour (juce::ComboBox::outlineColourId, colour::hairline);
         setColour (juce::ComboBox::textColourId, colour::text);
@@ -115,7 +120,7 @@ namespace ms::ui
             tick.startNewSubPath (box.getX() + 4.0f, box.getCentreY());
             tick.lineTo (box.getX() + 7.0f, box.getBottom() - 4.5f);
             tick.lineTo (box.getRight() - 4.0f, box.getY() + 4.5f);
-            g.setColour (juce::Colours::white);
+            g.setColour (colour::onAccent);
             g.strokePath (tick, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 

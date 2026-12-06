@@ -11,6 +11,9 @@ namespace ms::ui
     public:
         StudioLookAndFeel();
 
+        /** Re-reads the colour tokens after a look change. */
+        void applyTokens();
+
         juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
 
         void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool highlighted, bool down) override;

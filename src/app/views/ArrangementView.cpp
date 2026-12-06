@@ -273,7 +273,6 @@ namespace ms::app
         {
             addAndMakeVisible (name);
             name.setFont (font (type::body, Weight::medium));
-            name.setColour (juce::Label::textColourId, colour::text);
             name.setEditable (false, true, false);
             name.onTextChange = [this]
             {

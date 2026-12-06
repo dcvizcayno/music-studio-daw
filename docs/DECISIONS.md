@@ -79,6 +79,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Known limits:** no streaming display yet (replies appear when each step finishes), chats are not saved with the song, the key is not in the OS keychain, no plugin or effect-parameter tools yet, no audio analysis tools.
 - **Inspiration:** the idea of an in-DAW assistant that acts through tools comes from OpenDaw's public README. OpenDaw is GPLv3; none of its code was read or used.
 
+## ADR-0009: Theme engine and web-style looks
+
+- **Status:** Accepted (6 Dec 2026, Daniel chose "Theme engine + 3 web-style looks")
+- **Decision:** colours, radii and heading style are tokens that a look sets at runtime (`ui::applyLook`). Four looks ship: Studio Night (default), Paper Atelier, Moss & Signal, Gallery. Layout and controls are identical in every look; editing views keep their full detail.
+- **Why:** Daniel wants the app to feel like an interactive web product (styles.refero.design principles), not a typical DAW. A token engine gets there without rewriting views, and makes later looks (high contrast, user themes) cheap.
+- **Rules:** docs/DESIGN.md. Contrast is checked by `tools/design/contrast.mjs` (WCAG 2.2 AA); all looks pass.
+- **Fonts:** Instrument Serif (SIL OFL 1.1) added for editorial headings.
+- **Known limits:** clip label contrast on light looks, no high-contrast look yet (see DESIGN.md section 8).
+
 ---
 
 ## Dependency and licence register
@@ -93,3 +102,4 @@ Short records of decisions that shape the project. Newest last. Status is one of
 | LV2 / lilv (bundled with JUCE) | bundled with JUCE 8.0.9 | ISC | LV2 hosting | Not yet (ADR-0001) |
 | Inter typeface | 4.1 | SIL OFL 1.1 | UI font, embedded | Yes (OFL allows bundling) |
 | JetBrains Mono typeface | 2.304 | SIL OFL 1.1 | Numbers and time, embedded | Yes (OFL allows bundling) |
+| Instrument Serif typeface | upstream 2022 release | SIL OFL 1.1 | Editorial headings, embedded | Yes (OFL allows bundling) |

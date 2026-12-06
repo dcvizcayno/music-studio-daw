@@ -3,60 +3,68 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <map>
+
 /** Design tokens: the only place where colours, spacing, sizes and type live.
     Components never hardcode visual values; they ask for a token.
 
-    Visual language (original, "studio graphite"):
-    - Layered graphite surfaces, separated by 1 px hairlines instead of heavy borders.
-    - One accent (violet) for focus, selection and the playhead; red only for record.
+    Visual language (original; see docs/DESIGN.md):
+    - Surfaces separated by 1 px hairlines instead of heavy borders.
+    - One accent per look for focus, selection and the playhead; red only for record.
     - Content colours (tracks, patterns) come from the project palette and carry meaning.
-    - 4 / 8 pt spacing grid, 6 px corner radius on controls, 4 px on clips.
-    - Inter for UI text, JetBrains Mono for time and numbers (both SIL OFL 1.1). */
+    - 4 / 8 pt spacing grid. Corner radius comes from the active look.
+    - Inter for UI text, JetBrains Mono for time and numbers, Instrument Serif for
+      editorial headings in the web-style looks (all SIL OFL 1.1).
+    - Looks change colour, radius and headings, never density: editing views stay full. */
 namespace ms::ui
 {
+    /** Colour tokens. They hold the active look's values (see Look below) and are read at
+        paint time, so switching looks repaints the whole app without a restart. Only
+        applyLook() writes them. */
     namespace colour
     {
-        // Surfaces, darkest to lightest
-        inline const juce::Colour canvas      { 0xff0c0e12 };  ///< behind everything, grid backgrounds
-        inline const juce::Colour panel       { 0xff12151a };  ///< docked panels
-        inline const juce::Colour raised      { 0xff181c22 };  ///< headers, toolbars
-        inline const juce::Colour control     { 0xff20252d };  ///< buttons, fields
-        inline const juce::Colour controlHover{ 0xff29303a };
-        inline const juce::Colour controlDown { 0xff313946 };
+        // Surfaces, darkest to lightest (dark looks) or lightest surface last (light looks)
+        inline juce::Colour canvas { 0xff0c0e12 };
+        inline juce::Colour panel { 0xff12151a };
+        inline juce::Colour raised { 0xff181c22 };
+        inline juce::Colour control { 0xff20252d };
+        inline juce::Colour controlHover { 0xff29303a };
+        inline juce::Colour controlDown { 0xff313946 };
 
         // Lines
-        inline const juce::Colour hairline    { 0xff232830 };
-        inline const juce::Colour line        { 0xff2d333d };
-        inline const juce::Colour lineStrong  { 0xff3b4350 };
+        inline juce::Colour hairline { 0xff232830 };
+        inline juce::Colour line { 0xff2d333d };
+        inline juce::Colour lineStrong { 0xff3b4350 };
 
         // Text
-        inline const juce::Colour text        { 0xffe8eaf0 };
-        inline const juce::Colour textDim     { 0xffa0a8b6 };
-        inline const juce::Colour textFaint   { 0xff667080 };
+        inline juce::Colour text { 0xffe8eaf0 };
+        inline juce::Colour textDim { 0xffa0a8b6 };
+        inline juce::Colour textFaint { 0xff667080 };
 
         // Semantic
-        inline const juce::Colour accent      { 0xff8b7cff };
-        inline const juce::Colour accentSoft  { 0x338b7cff };
-        inline const juce::Colour playhead    { 0xffb7adff };
-        inline const juce::Colour record      { 0xffff4d5e };
-        inline const juce::Colour success     { 0xff3ddc97 };
-        inline const juce::Colour warning     { 0xfff5b440 };
-        inline const juce::Colour danger      { 0xffff5a5f };
-        inline const juce::Colour mute        { 0xfff5b440 };
-        inline const juce::Colour solo        { 0xff4fc3f7 };
+        inline juce::Colour accent { 0xff8b7cff };
+        inline juce::Colour accentSoft { 0x338b7cff };
+        inline juce::Colour onAccent { 0xff0c0e12 };  ///< text and icons drawn on an accent fill
+        inline juce::Colour playhead { 0xffb7adff };
+        inline juce::Colour record { 0xffff4d5e };
+        inline juce::Colour success { 0xff3ddc97 };
+        inline juce::Colour warning { 0xfff5b440 };
+        inline juce::Colour danger { 0xffff5a5f };
+        inline juce::Colour mute { 0xfff5b440 };
+        inline juce::Colour solo { 0xff4fc3f7 };
 
         // Grids
-        inline const juce::Colour gridBar     { 0xff2b313b };
-        inline const juce::Colour gridBeat    { 0xff1d2128 };
-        inline const juce::Colour gridStep    { 0xff161a20 };
-        inline const juce::Colour blackKeyRow { 0xff0d1014 };
-        inline const juce::Colour whiteKeyRow { 0xff171b22 };
+        inline juce::Colour gridBar { 0xff2b313b };
+        inline juce::Colour gridBeat { 0xff1d2128 };
+        inline juce::Colour gridStep { 0xff161a20 };
+        inline juce::Colour blackKeyRow { 0xff0d1014 };
+        inline juce::Colour whiteKeyRow { 0xff171b22 };
 
         // Meters
-        inline const juce::Colour meterLow    { 0xff3ddc97 };
-        inline const juce::Colour meterMid    { 0xffe4d54a };
-        inline const juce::Colour meterHigh   { 0xffff5a5f };
-        inline const juce::Colour meterTrack  { 0xff0a0c0f };
+        inline juce::Colour meterLow { 0xff3ddc97 };
+        inline juce::Colour meterMid { 0xffe4d54a };
+        inline juce::Colour meterHigh { 0xffff5a5f };
+        inline juce::Colour meterTrack { 0xff0a0c0f };
     }
 
     namespace space
@@ -83,8 +91,8 @@ namespace ms::ui
         inline constexpr int smallControl = 20;
         inline constexpr int stripWidth = 84;
         inline constexpr int rackRowHeight = 36;
-        inline constexpr float radius = 6.0f;
-        inline constexpr float radiusSmall = 4.0f;
+        inline float radius = 6.0f;       ///< set by the active look
+        inline float radiusSmall = 4.0f;  ///< set by the active look
     }
 
     namespace type
@@ -102,6 +110,25 @@ namespace ms::ui
     [[nodiscard]] juce::Font font (float height, Weight = Weight::regular);
     /** Numbers and time (JetBrains Mono). */
     [[nodiscard]] juce::Font monoFont (float height);
+
+    /** A complete visual style. Looks change colour, corner radius and heading style;
+        layout and spacing stay the same so every view keeps its full editing detail. */
+    struct Look
+    {
+        juce::String id, name, mood;
+        bool dark = true;
+        bool editorialHeadings = false;   ///< serif, sentence-case panel titles instead of small caps
+        float radius = 6.0f, radiusSmall = 4.0f;
+        std::map<juce::String, juce::Colour> colours;  ///< token name -> value; missing tokens keep the base look's
+    };
+
+    [[nodiscard]] const std::vector<Look>& looks();
+    [[nodiscard]] const Look& currentLook();
+    /** Writes the look's values into the tokens. Unknown ids fall back to the first look. */
+    void applyLook (const juce::String& id);
+
+    /** Display serif (Instrument Serif) for editorial headings in web-style looks. */
+    [[nodiscard]] juce::Font displayFont (float height);
 
     /** Shared drawing helpers so every surface is drawn the same way. */
     void drawPanelHeader (juce::Graphics&, juce::Rectangle<int> area, const juce::String& title);

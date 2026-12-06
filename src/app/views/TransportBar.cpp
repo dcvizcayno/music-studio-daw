@@ -6,7 +6,7 @@ namespace ms::app
 
     TransportBar::TransportBar (Studio& s) : studio (s)
     {
-        for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &settingsButton, &browserButton, &assistantButton })
+        for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &settingsButton, &browserButton, &assistantButton, &lookButton })
             b->setFlat (true);
         exportButton.onClick = [this] { if (onExport) onExport(); };
 
@@ -20,6 +20,7 @@ namespace ms::app
         browserButton.setClickingTogglesState (false);
         assistantButton.onClick = [this] { if (onToggleAssistant) onToggleAssistant(); };
         assistantButton.setClickingTogglesState (false);
+        lookButton.onClick = [this] { if (onPickLook) onPickLook(); };
 
         startButton.onClick = [this] { studio.setPlayhead (studio.project().loopEnabled ? studio.project().loopStartBeat : 0.0); };
         stopButton.onClick = [this] { studio.stop(); };
@@ -29,7 +30,7 @@ namespace ms::app
         metronomeButton.onClick = [this] { studio.toggleMetronome(); };
 
         for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &startButton, &stopButton, &playButton,
-                         &recordButton, &loopButton, &metronomeButton, &settingsButton, &browserButton, &assistantButton })
+                         &recordButton, &loopButton, &metronomeButton, &settingsButton, &browserButton, &assistantButton, &lookButton })
             addAndMakeVisible (*b);
 
         tempo.setCaption ("Tempo");
@@ -175,6 +176,8 @@ namespace ms::app
 
         auto right = r.removeFromRight (250);
         settingsButton.setBounds (right.removeFromRight (b - 4));
+        right.removeFromRight (space::xs);
+        lookButton.setBounds (right.removeFromRight (b - 4));
         right.removeFromRight (space::xs);
         assistantButton.setBounds (right.removeFromRight (b - 4));
         right.removeFromRight (space::xs);
