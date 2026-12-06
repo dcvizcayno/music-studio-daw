@@ -1,0 +1,12 @@
+# JUCE-like style for consistency with the framework we build on.
+BasedOnStyle: LLVM
+Standard: c++20
+IndentWidth: 4
+ColumnLimit: 120
+BreakBeforeBraces: Allman
+SpaceBeforeParens: NonEmptyParentheses
+NamespaceIndentation: All
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+PointerAlignment: Left
+SortIncludes: true

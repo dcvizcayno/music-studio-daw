@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(MusicStudio
+    VERSION 0.0.1
+    DESCRIPTION "Music Studio DAW (working title), Phase 0"
+    LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(MS_BUILD_APP   "Build the Phase 0 spike application" ON)
+option(MS_BUILD_TESTS "Build unit and engine tests" ON)
+
+if(APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+endif()
+
+include(cmake/Warnings.cmake)
+include(cmake/Dependencies.cmake)
+include(cmake/JuceShared.cmake)
+
+add_subdirectory(src/core)
+add_subdirectory(src/engine-api)
+add_subdirectory(src/engine-juce)
+
+if(MS_BUILD_APP)
+    add_subdirectory(src/app)
+endif()
+
+if(MS_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
