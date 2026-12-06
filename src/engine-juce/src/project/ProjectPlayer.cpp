@@ -488,7 +488,7 @@ namespace ms::engine
                     }
                 }
 
-                EffectSlot slot { runtime.get(), -1 };
+                Snapshot::EffectSlot slot { runtime.get(), -1 };
                 if (fx.sidechain > 0 && fx.sidechain < numMixer && graph.hasEdge (fx.sidechain, c))
                 {
                     slot.sidechain = fx.sidechain;

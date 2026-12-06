@@ -2,6 +2,7 @@
 
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/HostedPlugin.h>
+#include <ms/dsp/Effects.h>
 #include <ms/dsp/Loudness.h>
 #include <ms/model/Project.h>
 

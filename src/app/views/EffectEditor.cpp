@@ -1,0 +1,283 @@
+#include "EffectEditor.h"
+
+namespace ms::app
+{
+    using namespace ui;
+
+    struct EffectEditor::Cell final : public juce::Component
+    {
+        Cell (EffectEditor& o, int idx, const dsp::ParamSpec& s)
+            : owner (o), index (idx), spec (s), knob (s.min, s.max, s.defaultValue), toggle (s.name, colour::accent)
+        {
+            if (spec.toggle)
+            {
+                toggle.setClickingTogglesState (false);
+                toggle.onClick = [this]
+                {
+                    const auto next = toggle.getToggleState() ? 0.0f : 1.0f;
+                    owner.edit ([this, next] (model::Effect& e) { e.params[spec.id] = next; }, true);
+                };
+                addAndMakeVisible (toggle);
+            }
+            else
+            {
+                if (spec.logarithmic && spec.min > 0.0f)
+                    knob.setSkewFactorFromMidPoint (std::sqrt (static_cast<double> (spec.min) * spec.max));
+                knob.setTooltip (juce::String (spec.name) + " (double-click resets)");
+                knob.onDragStart = [this] { owner.studio.checkpoint(); };
+                knob.onValueChange = [this]
+                {
+                    const auto v = static_cast<float> (knob.getValue());
+                    owner.edit ([this, v] (model::Effect& e) { e.params[spec.id] = v; }, false);
+                    repaint();
+                };
+                addAndMakeVisible (knob);
+            }
+        }
+
+        void setValue (float v)
+        {
+            if (spec.toggle)
+                toggle.setToggleState (v >= 0.5f, juce::dontSendNotification);
+            else if (! knob.isMouseButtonDown())
+                knob.setValue (v, juce::dontSendNotification);
+            repaint();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds();
+            g.setColour (colour::textDim);
+            g.setFont (font (type::caption, Weight::medium));
+            g.drawText (spec.name, r.removeFromTop (16), juce::Justification::centred, true);
+            if (! spec.toggle)
+            {
+                g.setColour (colour::text);
+                g.setFont (monoFont (type::caption));
+                g.drawText (formatValue (spec, knob.getValue()), r.removeFromBottom (16), juce::Justification::centred, true);
+            }
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds();
+            r.removeFromTop (18);
+            r.removeFromBottom (18);
+            if (spec.toggle)
+                toggle.setBounds (r.withSizeKeepingCentre (56, 24));
+            else
+                knob.setBounds (r.withSizeKeepingCentre (52, 52));
+        }
+
+        EffectEditor& owner;
+        int index;
+        dsp::ParamSpec spec;
+        Knob knob;
+        PillToggle toggle;
+    };
+
+    // ---------------------------------------------------------------------------------
+    EffectEditor::EffectEditor (Studio& s, model::Id id) : studio (s), effectId (id), fxType (dsp::EffectType::eq)
+    {
+        if (auto* e = effect())
+            if (const auto t = dsp::effectTypeFromString (e->type))
+                fxType = *t;
+
+        const auto& specs = dsp::paramSpecs (fxType);
+        for (size_t i = 0; i < specs.size(); ++i)
+            addAndMakeVisible (cells.add (new Cell (*this, static_cast<int> (i), specs[i])));
+
+        onButton.setTooltip ("Turn the effect on or off (bypass)");
+        onButton.setClickingTogglesState (false);
+        onButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
+        addAndMakeVisible (onButton);
+
+        hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter;
+        if (dsp::supportsSidechain (fxType))
+        {
+            keyBox.setTooltip ("Sidechain: the channel whose level drives this effect");
+            keyBox.onChange = [this]
+            {
+                const auto key = keyBox.getSelectedId() - 1;
+                edit ([key] (model::Effect& e) { e.sidechain = key > 0 ? key : -1; }, true);
+            };
+            addAndMakeVisible (keyBox);
+        }
+
+        const auto rows = (static_cast<int> (specs.size()) + columns - 1) / columns;
+        const auto footer = (dsp::supportsSidechain (fxType) || hasReduction) ? 44 : 8;
+        setSize (pad * 2 + columns * cellWidth, headerHeight + rows * cellHeight + footer + pad);
+
+        studio.addListener (this);
+        refresh();
+        if (hasReduction)
+            startTimerHz (30);
+    }
+
+    EffectEditor::~EffectEditor()
+    {
+        studio.removeListener (this);
+    }
+
+    void EffectEditor::open (Studio& studio, model::Id effectId, juce::Component& anchor)
+    {
+        int ch = -1;
+        const auto* e = studio.project().findEffect (effectId, &ch);
+        if (e == nullptr)
+            return;
+        if (e->isPlugin())
+        {
+            showPluginEditor (studio.player().effectPlugin (effectId), juce::File (juce::String::fromUTF8 (e->pluginPath.c_str())).getFileNameWithoutExtension());
+            return;
+        }
+        if (! dsp::effectTypeFromString (e->type))
+            return;
+        auto editor = std::make_unique<EffectEditor> (studio, effectId);
+        auto* top = anchor.getTopLevelComponent();
+        juce::CallOutBox::launchAsynchronously (std::move (editor), top->getLocalArea (&anchor, anchor.getLocalBounds()), top);
+    }
+
+    model::Effect* EffectEditor::effect() { return studio.project().findEffect (effectId); }
+
+    int EffectEditor::channel() const
+    {
+        int ch = -1;
+        studio.project().findEffect (effectId, &ch);
+        return ch;
+    }
+
+    void EffectEditor::edit (const std::function<void (model::Effect&)>& fn, bool checkpoint)
+    {
+        if (effect() == nullptr)
+            return;
+        if (checkpoint)
+            studio.checkpoint();
+        if (auto* e = effect())   // the checkpoint may have copied the song; look the effect up again
+            fn (*e);
+        studio.changed();
+    }
+
+    void EffectEditor::refresh()
+    {
+        auto* e = effect();
+        if (e == nullptr)
+        {
+            if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+                box->dismiss();
+            return;
+        }
+        for (auto* c : cells)
+        {
+            const auto it = e->params.find (c->spec.id);
+            c->setValue (it != e->params.end() ? it->second : c->spec.defaultValue);
+        }
+        onButton.setToggleState (! e->bypassed, juce::dontSendNotification);
+
+        if (dsp::supportsSidechain (fxType))
+        {
+            keyBox.clear (juce::dontSendNotification);
+            keyBox.addItem ("Key: itself", 1);
+            const auto& mixer = studio.project().mixer;
+            const auto ch = channel();
+            for (int c = 1; c < static_cast<int> (mixer.size()); ++c)
+            {
+                if (c == ch)
+                    continue;
+                auto test = studio.project();
+                if (auto* t = test.findEffect (effectId)) t->sidechain = -1;
+                keyBox.addItem ("Key: " + juce::String (c) + " " + juce::String::fromUTF8 (mixer[static_cast<size_t> (c)].name.c_str()), c + 1);
+                keyBox.setItemEnabled (c + 1, ch > 0 && test.canRoute (c, ch));
+            }
+            keyBox.setSelectedId (e->sidechain > 0 ? e->sidechain + 1 : 1, juce::dontSendNotification);
+        }
+        repaint();
+    }
+
+    void EffectEditor::projectChanged() { refresh(); }
+
+    void EffectEditor::timerCallback()
+    {
+        if (const auto* fx = studio.player().builtInEffect (effectId))
+        {
+            const auto now = fx->gainReductionDb();
+            reductionDb = now < reductionDb ? now : reductionDb + (now - reductionDb) * 0.2f;
+        }
+        else
+            reductionDb = 0.0f;
+        repaint (0, getHeight() - 40, getWidth(), 40);
+    }
+
+    juce::String EffectEditor::formatValue (const dsp::ParamSpec& s, double v)
+    {
+        const juce::String unit (s.unit);
+        if (unit == "%")
+            return juce::String (juce::roundToInt (v * 100.0)) + "%";
+        if (unit == "Hz")
+            return v >= 1000.0 ? juce::String (v / 1000.0, v >= 10000.0 ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
+        if (unit == "ms")
+            return juce::String (v, v < 10.0 ? 1 : 0) + " ms";
+        if (unit == "dB")
+            return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB";
+        if (unit == ":1")
+            return juce::String (v, 1) + ":1";
+        if (unit == "beats")
+        {
+            static const std::pair<double, const char*> names[] = { { 0.0625, "1/64" }, { 0.125, "1/32" }, { 0.25, "1/16" }, { 0.375, "1/16 dot" },
+                                                                    { 0.5, "1/8" }, { 0.75, "1/8 dot" }, { 1.0, "1/4" }, { 1.5, "1/4 dot" }, { 2.0, "1/2" } };
+            for (const auto& [beats, name] : names)
+                if (std::abs (v - beats) < 0.01)
+                    return name;
+            return juce::String (v, 2) + " beats";
+        }
+        return juce::String (v, 2);
+    }
+
+    void EffectEditor::paint (juce::Graphics& g)
+    {
+        if (findParentComponentOfClass<juce::CallOutBox>() == nullptr)
+        {
+            // Docked or captured outside a call-out: draw our own card.
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), size::radius);
+            g.setColour (colour::lineStrong);
+            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), size::radius, 1.0f);
+        }
+        auto r = getLocalBounds().reduced (pad, 12);
+        auto header = r.removeFromTop (headerHeight - 12);
+        g.setColour (colour::text);
+        g.setFont (displayFont (22.0f));
+        g.drawText (dsp::displayName (fxType), header.removeFromTop (26).withTrimmedRight (70), juce::Justification::centredLeft, true);
+        g.setColour (colour::textDim);
+        g.setFont (font (type::caption));
+        g.drawText (dsp::describe (fxType), header, juce::Justification::centredLeft, true);
+
+        if (hasReduction)
+        {
+            auto bar = getLocalBounds().reduced (pad, 0).removeFromBottom (pad + 16).removeFromTop (16);
+            if (dsp::supportsSidechain (fxType))
+                bar = bar.withTrimmedLeft (bar.getWidth() / 2 + 8);
+            g.setColour (colour::textFaint);
+            g.setFont (monoFont (type::caption));
+            g.drawText ("GR " + juce::String (reductionDb, 1) + " dB", bar.removeFromLeft (80), juce::Justification::centredLeft);
+            const auto track = bar.toFloat().reduced (0.0f, 5.0f);
+            g.setColour (colour::meterTrack);
+            g.fillRoundedRectangle (track, 3.0f);
+            const auto amount = juce::jlimit (0.0f, 1.0f, -reductionDb / 24.0f);
+            g.setColour (colour::warning);
+            g.fillRoundedRectangle (track.withLeft (track.getRight() - track.getWidth() * amount), 3.0f);
+        }
+    }
+
+    void EffectEditor::resized()
+    {
+        onButton.setBounds (getWidth() - pad - 56, 14, 56, 24);
+        auto grid = getLocalBounds().reduced (pad, 0).withTrimmedTop (headerHeight);
+        for (int i = 0; i < cells.size(); ++i)
+            cells[i]->setBounds (grid.getX() + (i % columns) * cellWidth, grid.getY() + (i / columns) * cellHeight, cellWidth, cellHeight);
+        if (dsp::supportsSidechain (fxType))
+        {
+            auto footer = getLocalBounds().reduced (pad, 0).removeFromBottom (pad + 24).removeFromTop (24);
+            keyBox.setBounds (footer.removeFromLeft (footer.getWidth() / 2));
+        }
+    }
+}

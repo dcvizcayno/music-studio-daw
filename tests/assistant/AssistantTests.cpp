@@ -308,3 +308,61 @@ TEST_CASE ("Claude client reaches the API", "[.network]")
     INFO (r.error.toStdString());
     CHECK (r.error.contains ("HTTP 401"));
 }
+
+TEST_CASE ("Effect and send tools edit the mixer and refuse bad input", "[assistant][mixer]")
+{
+    auto p = model::Project::createDemo();
+    const auto kick = p.instruments.front().mixerChannel;
+    const auto bass = p.instruments[5].mixerChannel;
+    REQUIRE (kick != bass);
+
+    // A sidechained compressor on the bass, keyed by the kick.
+    auto r = SongTools::run (p, "add_effect", json (("{\"channel\": " + juce::String (bass) + ", \"type\": \"compressor\", "
+                                                     "\"params\": {\"ratio\": 8, \"threshold\": -30}, \"sidechain_channel\": "
+                                                     + juce::String (kick) + "}").toRawUTF8()));
+    REQUIRE (r.ok);
+    REQUIRE (p.mixer[static_cast<size_t> (bass)].effects.size() == 1);
+    const auto& comp = p.mixer[static_cast<size_t> (bass)].effects.back();
+    CHECK (comp.params.at ("ratio") == 8.0f);
+    CHECK (comp.sidechain == kick);
+    const auto compId = comp.id;
+
+    CHECK_FALSE (SongTools::run (p, "add_effect", json (R"({"channel": 1, "type": "fuzz"})")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_effect", json (R"({"channel": 1, "type": "eq", "params": {"midGain": 40}})")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_effect", json (R"({"channel": 1, "type": "eq", "params": {"wobble": 1}})")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_effect", json (R"({"channel": 1, "type": "reverb", "sidechain_channel": 2})")).ok);
+    CHECK (p.mixer[1].effects.empty());   // failed calls change nothing
+
+    r = SongTools::run (p, "set_effect", jsonWithIds (R"({"effect_id": FX, "params": {"attack": 2}, "bypassed": true})", { { "FX", compId } }));
+    REQUIRE (r.ok);
+    CHECK (p.findEffect (compId)->params.at ("attack") == 2.0f);
+    CHECK (p.findEffect (compId)->params.at ("ratio") == 8.0f);
+    CHECK (p.findEffect (compId)->bypassed);
+
+    // A reverb bus fed by a send.
+    p.mixer.push_back ({ "Reverb bus", 1.0f, 0.0f, false, false, {}, {}, 0 });
+    const auto busChannel = static_cast<int> (p.mixer.size()) - 1;
+    REQUIRE (SongTools::run (p, "add_effect", json (("{\"channel\": " + juce::String (busChannel) + ", \"type\": \"reverb\", \"params\": {\"mix\": 1}}").toRawUTF8())).ok);
+    REQUIRE (SongTools::run (p, "set_send", json (("{\"channel\": 2, \"target\": " + juce::String (busChannel) + ", \"level_db\": -12}").toRawUTF8())).ok);
+    REQUIRE (p.mixer[2].sends.size() == 1);
+    CHECK_THAT (juce::Decibels::gainToDecibels (p.mixer[2].sends[0].level), Catch::Matchers::WithinAbs (-12.0, 0.01));
+    CHECK_FALSE (SongTools::run (p, "set_send", json (("{\"channel\": " + juce::String (busChannel) + ", \"target\": 2}").toRawUTF8())).ok);  // loop
+    CHECK_FALSE (SongTools::run (p, "set_send", json (R"({"channel": 2, "target": 0})")).ok);  // master is not a send target
+
+    // Routing a channel into a bus, and the loop guard on outputs.
+    REQUIRE (SongTools::run (p, "set_mixer_channel", json (("{\"channel\": 3, \"output\": " + juce::String (busChannel) + "}").toRawUTF8())).ok);
+    CHECK (p.mixer[3].output == busChannel);
+    CHECK_FALSE (SongTools::run (p, "set_mixer_channel", json (("{\"channel\": " + juce::String (busChannel) + ", \"output\": 3}").toRawUTF8())).ok);
+
+    // get_song shows it all.
+    const auto song = SongTools::run (p, "get_song", juce::var()).data;
+    const auto& bassChannel = song["mixer"][bass];
+    CHECK (bassChannel["effects"][0]["type"].toString() == "compressor");
+    CHECK (static_cast<int> (bassChannel["effects"][0]["sidechain_channel"]) == kick);
+    CHECK (static_cast<int> (song["mixer"][2]["sends"][0]["target"]) == busChannel);
+
+    REQUIRE (SongTools::run (p, "remove_effect", jsonWithIds (R"({"effect_id": FX})", { { "FX", compId } })).ok);
+    CHECK (p.findEffect (compId) == nullptr);
+    REQUIRE (SongTools::run (p, "set_send", json (("{\"channel\": 2, \"target\": " + juce::String (busChannel) + ", \"remove\": true}").toRawUTF8())).ok);
+    CHECK (p.mixer[2].sends.empty());
+}

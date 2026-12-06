@@ -483,6 +483,29 @@ namespace ms::model
         p.mixer[static_cast<size_t> (p.findInstrument (keys)->mixerChannel)].pan = -0.15f;
         p.mixer[0].name = "Master";
 
+        // Show the mixer off: a reverb bus fed by sends, the bass ducking under the kick,
+        // gentle glue on the drums and a safety limiter on the master.
+        const auto ch = [&p] (Id inst) { return p.findInstrument (inst)->mixerChannel; };
+        if (static_cast<int> (p.mixer.size()) < maxMixerChannels)
+        {
+            p.mixer.push_back ({ "Reverb bus", 1.0f, 0.0f, false, false, {}, {}, 0 });
+            const auto bus = static_cast<int> (p.mixer.size()) - 1;
+            const auto verb = p.addEffect (bus, "reverb");
+            p.findEffect (verb)->params = { { "size", 0.7f }, { "mix", 1.0f }, { "lowCut", 250.0f } };
+            p.mixer[static_cast<size_t> (ch (keys))].sends.push_back ({ bus, 0.35f, false });
+            p.mixer[static_cast<size_t> (ch (snare))].sends.push_back ({ bus, 0.2f, false });
+            p.mixer[static_cast<size_t> (ch (clap))].sends.push_back ({ bus, 0.25f, false });
+        }
+        const auto duck = p.addEffect (ch (bass), "compressor");
+        p.findEffect (duck)->params = { { "threshold", -30.0f }, { "ratio", 6.0f }, { "attack", 2.0f }, { "release", 140.0f } };
+        p.findEffect (duck)->sidechain = ch (kick);
+        const auto eq = p.addEffect (ch (keys), "eq");
+        p.findEffect (eq)->params = { { "lowCut", 180.0f }, { "highGain", 2.0f } };
+        const auto glue = p.addEffect (0, "compressor");
+        p.findEffect (glue)->params = { { "threshold", -12.0f }, { "ratio", 2.0f }, { "attack", 20.0f }, { "release", 200.0f }, { "knee", 8.0f } };
+        const auto limiter = p.addEffect (0, "limiter");
+        p.findEffect (limiter)->params = { { "ceiling", -1.0f } };
+
         return p;
     }
 }

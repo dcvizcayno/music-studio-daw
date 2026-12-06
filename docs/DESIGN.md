@@ -73,6 +73,8 @@ Widgets live in src/app/ui/Widgets.h and are reused, never re-drawn per view.
 - **IconButton, PillToggle:** take a colour *token reference* for their on state, so they follow the look. Passing a temporary colour is a compile error by design.
 - **Knob:** fill follows a token (default `accent`).
 - **Panel header:** `ui::drawPanelHeader` draws serif sentence case or caps labels depending on the look.
+- **Mixer strip:** name, effect slots (green dot = on, faint = bypassed, a warning-colour bar under dynamics shows gain reduction), send rows (the fill is the level; drag sideways to change it), pan with mute and solo on one row, fader and meter, the output pill ("→ Master" or a bus), and the dB readout. The master strip shows S, I and TP loudness instead of sends and output.
+- **Effect editor:** a card with a serif title, one-line description, one knob per parameter with its value in mono figures, an On toggle, and for dynamics a sidechain picker and a gain-reduction bar. Opens as a call-out from the mixer slot.
 - **Co-producer panel:** chat bubbles use `accentSoft`; changes use `success`; problems use `warning` and `danger`.
 
 ## 7. Rules for contributors (and agents)

@@ -4,8 +4,9 @@
 
 namespace ms::app
 {
-    /** Channel strips (inserts, pan, mute, solo, fader, meter) for every mixer channel
-        and the master. Insert slots host VST3 / CLAP / AU / LV2 effects. */
+    /** Channel strips for every mixer channel and the master: effects (built-in or
+        VST3 / CLAP / AU / LV2), sends, output routing to the master or a bus, pan, mute,
+        solo, fader and meter. The master shows EBU R 128 loudness. */
     class MixerView final : public juce::Component,
                             private Studio::Listener,
                             private juce::Timer
@@ -29,6 +30,8 @@ namespace ms::app
         void selectionChanged() override;
         void timerCallback() override;
         void rebuild();
+        /** Adds an empty channel named "Bus N" for sends and routing. Returns it, or -1 if full. */
+        int createBus();
 
         Studio& studio;
         std::unique_ptr<StripRow> row;
