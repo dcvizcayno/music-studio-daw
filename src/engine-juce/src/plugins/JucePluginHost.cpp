@@ -1,0 +1,163 @@
+#include "JucePluginHost.h"
+
+namespace ms::engine
+{
+    namespace
+    {
+        constexpr int midiScratchBytes = 8192;
+
+        /** One format manager for the process lifetime, used on the message thread only. */
+        juce::AudioPluginFormatManager& formatManager()
+        {
+            static const auto manager = []
+            {
+                auto m = std::make_unique<juce::AudioPluginFormatManager>();
+                m->addDefaultFormats();
+                return m;
+            }();
+            return *manager;
+        }
+
+        bool isInstrumentDescription (const juce::PluginDescription& d)
+        {
+            return d.isInstrument;
+        }
+    }
+
+    std::unique_ptr<JucePluginHost> JucePluginHost::load (const juce::File& file, double sampleRate, int blockSize, std::string& error)
+    {
+        auto& formats = formatManager();
+        const auto path = file.getFullPathName();
+
+        for (auto* format : formats.getFormats())
+        {
+            if (! format->fileMightContainThisPluginType (path))
+                continue;
+
+            juce::OwnedArray<juce::PluginDescription> found;
+            format->findAllTypesForFile (found, path);
+
+            if (found.isEmpty())
+                continue;
+
+            // Prefer an instrument; otherwise take the first plugin in the file.
+            auto* chosen = found.getFirst();
+            for (auto* d : found)
+                if (isInstrumentDescription (*d)) { chosen = d; break; }
+
+            juce::String message;
+            auto instance = formats.createPluginInstance (*chosen, sampleRate > 0.0 ? sampleRate : 48000.0,
+                                                          blockSize > 0 ? blockSize : 512, message);
+
+            if (instance == nullptr)
+            {
+                error = "Could not open " + chosen->name.toStdString() + ": " + message.toStdString();
+                return nullptr;
+            }
+
+            return std::unique_ptr<JucePluginHost> (new JucePluginHost (std::move (instance), format->getName()));
+        }
+
+        error = "No VST3, AudioUnit or LV2 plugin found in " + path.toStdString();
+        return nullptr;
+    }
+
+    JucePluginHost::JucePluginHost (std::unique_ptr<juce::AudioPluginInstance> p, juce::String format)
+        : instance (std::move (p)), formatName (std::move (format))
+    {
+    }
+
+    JucePluginHost::~JucePluginHost()
+    {
+        release();
+        // Any editor must already have been destroyed by its owner (see HostedPlugin).
+        jassert (instance->getActiveEditor() == nullptr);
+    }
+
+    PluginInfo JucePluginHost::info() const
+    {
+        const auto d = instance->getPluginDescription();
+        PluginInfo i;
+        i.name = d.name.toStdString();
+        i.vendor = d.manufacturerName.toStdString();
+        i.version = d.version.toStdString();
+        i.format = formatName.toStdString();
+        i.isInstrument = d.isInstrument;
+        i.hasEditor = instance->hasEditor();
+        i.latencySamples = instance->getLatencySamples();
+        return i;
+    }
+
+    bool JucePluginHost::prepare (double sampleRate, int maximumBlockSize, std::string& error)
+    {
+        release();
+
+        // Ask for stereo main buses where the plugin allows it; keep its own layout otherwise.
+        auto layout = instance->getBusesLayout();
+        if (layout.outputBuses.size() > 0)
+            layout.outputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+        if (layout.inputBuses.size() > 0)
+            layout.inputBuses.getReference (0) = juce::AudioChannelSet::stereo();
+        if (instance->checkBusesLayoutSupported (layout))
+            instance->setBusesLayout (layout);
+
+        instance->enableAllBuses();
+        instance->setRateAndBufferSizeDetails (sampleRate, maximumBlockSize);
+        instance->prepareToPlay (sampleRate, maximumBlockSize);
+
+        const auto channels = std::max ({ instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels(), 2 });
+        buffer.setSize (channels, maximumBlockSize);
+        midiScratch.ensureSize (midiScratchBytes);
+
+        if (instance->getTotalNumOutputChannels() == 0)
+        {
+            error = "This plugin has no audio outputs.";
+            instance->releaseResources();
+            return false;
+        }
+
+        prepared = true;
+        return true;
+    }
+
+    void JucePluginHost::release()
+    {
+        if (prepared)
+            instance->releaseResources();
+        prepared = false;
+    }
+
+    void JucePluginHost::process (float* const* channels, int numChannels, int numSamples, const juce::MidiBuffer& midi) noexcept
+    {
+        if (! prepared || numSamples > buffer.getNumSamples())
+            return;
+
+        // Wrap the preallocated buffer at this block's length (no allocation).
+        juce::AudioBuffer<float> block (buffer.getArrayOfWritePointers(), buffer.getNumChannels(), numSamples);
+
+        const auto ins = instance->getTotalNumInputChannels();
+        for (int ch = 0; ch < block.getNumChannels(); ++ch)
+        {
+            if (ch < ins && ch < numChannels)
+                block.copyFrom (ch, 0, channels[ch], numSamples);
+            else
+                block.clear (ch, 0, numSamples);
+        }
+
+        midiScratch.clear();
+        midiScratch.addEvents (midi, 0, numSamples, 0);
+
+        instance->processBlock (block, midiScratch);
+
+        const auto outs = instance->getTotalNumOutputChannels();
+        for (int ch = 0; ch < numChannels; ++ch)
+            juce::FloatVectorOperations::copy (channels[ch], block.getReadPointer (std::min (ch, outs - 1)), numSamples);
+    }
+
+    std::unique_ptr<juce::Component> JucePluginHost::createEditor()
+    {
+        if (! instance->hasEditor())
+            return nullptr;
+        return std::unique_ptr<juce::Component> (instance->createEditorIfNeeded());
+    }
+}

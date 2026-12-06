@@ -6,12 +6,15 @@ namespace ms::engine
     {
         diskThread.startThread (juce::Thread::Priority::high);
         devices.addAudioCallback (&callback);
+        devices.addMidiInputDeviceCallback ({}, &midiForwarder);  // all enabled MIDI inputs
     }
 
     JuceAudioEngine::~JuceAudioEngine()
     {
+        devices.removeMidiInputDeviceCallback ({}, &midiForwarder);
         devices.removeAudioCallback (&callback);
         devices.closeAudioDevice();
+        [[maybe_unused]] auto ignored = processor.setInstrument (nullptr);
         processor.stopRecording();
         processor.unloadFile();
         diskThread.stopThread (2000);
@@ -53,6 +56,46 @@ namespace ms::engine
         status.reportedInputLatencySamples = device->getInputLatencyInSamples();
         status.reportedOutputLatencySamples = device->getOutputLatencyInSamples();
         return status;
+    }
+
+    core::Result JuceAudioEngine::loadInstrument (const std::filesystem::path& pluginFile)
+    {
+        const auto status = deviceStatus();
+        std::string error;
+        auto plugin = loadPluginFile (pluginFile, status.isOpen ? status.sampleRate : 48000.0,
+                                      status.isOpen ? status.bufferSizeSamples : 512, error);
+
+        if (plugin == nullptr)
+            return core::Result::failure (error);
+
+        return processor.setInstrument (std::move (plugin));
+    }
+
+    void JuceAudioEngine::unloadInstrument()
+    {
+        [[maybe_unused]] auto ignored = processor.setInstrument (nullptr);
+    }
+
+    std::optional<PluginInfo> JuceAudioEngine::instrumentInfo() const
+    {
+        if (auto* plugin = processor.instrument())
+            return plugin->info();
+        return std::nullopt;
+    }
+
+    void JuceAudioEngine::sendNote (int midiChannel, int noteNumber, float velocity, bool isNoteOn)
+    {
+        const auto channel = juce::jlimit (1, 16, midiChannel);
+        const auto note = juce::jlimit (0, 127, noteNumber);
+        processor.queueMidi (isNoteOn ? juce::MidiMessage::noteOn (channel, note, juce::jlimit (0.0f, 1.0f, velocity))
+                                      : juce::MidiMessage::noteOff (channel, note, juce::jlimit (0.0f, 1.0f, velocity)));
+    }
+
+    std::unique_ptr<juce::Component> JuceAudioEngine::createInstrumentEditor()
+    {
+        if (auto* plugin = processor.instrument())
+            return plugin->createEditor();
+        return nullptr;
     }
 
     double JuceAudioEngine::cpuLoad() const

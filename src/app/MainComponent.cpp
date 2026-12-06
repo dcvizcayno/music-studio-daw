@@ -43,6 +43,26 @@ namespace ms::app
     }
 
     //==============================================================================
+    PluginEditorWindow::PluginEditorWindow (const juce::String& title, std::unique_ptr<juce::Component> editor, std::function<void()> onClose)
+        : DocumentWindow (title, tk::colour::background, DocumentWindow::closeButton | DocumentWindow::minimiseButton),
+          onCloseCallback (std::move (onClose))
+    {
+        // Native title bar: CLAP editors are parented to this window's native handle and
+        // expect the client area to start at the content origin.
+        setUsingNativeTitleBar (true);
+        setContentOwned (editor.release(), true);
+        setResizable (false, false);
+        centreWithSize (getWidth(), getHeight());
+        setVisible (true);
+    }
+
+    void PluginEditorWindow::closeButtonPressed()
+    {
+        if (onCloseCallback)
+            onCloseCallback();  // owner deletes this window
+    }
+
+    //==============================================================================
     MainComponent::MainComponent()
     {
         auto styleLabel = [this] (juce::Label& label, float fontSize, juce::Colour colour)
@@ -57,6 +77,8 @@ namespace ms::app
             styleLabel (*label, tk::type::body, tk::colour::textPrimary);
 
         styleLabel (fileLabel, tk::type::body, tk::colour::textMuted);
+        styleLabel (pluginLabel, tk::type::body, tk::colour::textMuted);
+        pluginLabel.setText ("No instrument loaded", juce::dontSendNotification);
         styleLabel (statusLabel, tk::type::label, tk::colour::textMuted);
         fileLabel.setText ("No file loaded", juce::dontSendNotification);
         roundTripLabel.setText ("Measured round trip: not measured", juce::dontSendNotification);
@@ -68,6 +90,13 @@ namespace ms::app
         monitorToggle.setTooltip ("Hear your input through the outputs. Use headphones to avoid feedback.");
         latencyButton.setTooltip ("Connect output 1 to input 1 with a cable, then press to measure true round-trip latency.");
         revealButton.setTooltip ("Open the folder where recordings are saved.");
+        loadPluginButton.setTooltip ("Load a VST3, CLAP, AudioUnit (macOS) or LV2 instrument. Play it with the keyboard below or a MIDI controller.");
+        editorButton.setTooltip ("Show the instrument's own window.");
+        removePluginButton.setTooltip ("Unload the current instrument.");
+
+        loadPluginButton.onClick   = [this] { chooseInstrument(); };
+        editorButton.onClick       = [this] { openInstrumentEditor(); };
+        removePluginButton.onClick = [this] { removeInstrument(); };
 
         settingsButton.onClick = [this] { showAudioSettings(); };
         openButton.onClick     = [this] { chooseFileToPlay(); };
@@ -85,8 +114,16 @@ namespace ms::app
         monitorToggle.onClick  = [this] { engine.setInputMonitoring (monitorToggle.getToggleState()); };
 
         for (auto* c : std::initializer_list<juce::Component*> { &settingsButton, &openButton, &playButton, &recordButton,
-                                                                 &monitorToggle, &latencyButton, &revealButton })
+                                                                 &monitorToggle, &latencyButton, &revealButton,
+                                                                 &loadPluginButton, &editorButton, &removePluginButton })
             addAndMakeVisible (c);
+
+        keyboardState.addListener (this);
+        keyboard.setWantsKeyboardFocus (false);  // keep Space and R as transport shortcuts
+        keyboard.setAvailableRange (24, 108);
+        keyboard.setLowestVisibleKey (48);
+        addAndMakeVisible (keyboard);
+        refreshInstrumentInfo();
 
         monitorToggle.setColour (juce::ToggleButton::textColourId, tk::colour::textPrimary);
         recordButton.setColour (juce::TextButton::buttonOnColourId, tk::colour::record);
@@ -107,7 +144,7 @@ namespace ms::app
             addAndMakeVisible (meter);
 
         setWantsKeyboardFocus (true);
-        setSize (760, 480);
+        setSize (800, 600);
 
         // Ask for microphone access where the OS requires it, then open default devices.
         juce::RuntimePermissions::request (juce::RuntimePermissions::recordAudio, [this] (bool granted)
@@ -130,6 +167,9 @@ namespace ms::app
     MainComponent::~MainComponent()
     {
         stopTimer();
+        keyboardState.removeListener (this);
+        closeInstrumentEditor();
+        engine.unloadInstrument();
         engine.stopRecording();
     }
 
@@ -187,6 +227,17 @@ namespace ms::app
             row2.removeFromLeft (tk::space::sm);
         }
         monitorToggle.setBounds (row2.removeFromLeft (148));
+
+        auto row3 = row();
+        for (auto* b : std::initializer_list<juce::Component*> { &loadPluginButton, &editorButton, &removePluginButton })
+        {
+            b->setBounds (row3.removeFromLeft (b == &removePluginButton ? 96 : 148));
+            row3.removeFromLeft (tk::space::sm);
+        }
+        pluginLabel.setBounds (row3);
+
+        keyboard.setBounds (area.removeFromBottom (80));
+        area.removeFromBottom (tk::space::sm);
 
         area.removeFromTop (tk::space::sm);
         fileLabel.setBounds (row());
@@ -280,10 +331,11 @@ namespace ms::app
         auto* selector = new juce::AudioDeviceSelectorComponent (engine.deviceManager(),
                                                                  0, 2,   // inputs
                                                                  1, 2,   // outputs
-                                                                 false, false,
+                                                                 true,   // MIDI inputs
+                                                                 false,  // MIDI output
                                                                  true,   // stereo pairs
                                                                  false);
-        selector->setSize (520, 420);
+        selector->setSize (520, 520);
 
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned (selector);
@@ -384,6 +436,120 @@ namespace ms::app
 
         engine.startRoundTripMeasurement();
         showStatus ("Measuring. A short click plays on output 1. Turn monitors down if not using a cable.");
+    }
+
+    void MainComponent::handleNoteOn (juce::MidiKeyboardState*, int channel, int note, float velocity)
+    {
+        engine.sendNote (channel, note, velocity, true);
+    }
+
+    void MainComponent::handleNoteOff (juce::MidiKeyboardState*, int channel, int note, float velocity)
+    {
+        engine.sendNote (channel, note, velocity, false);
+    }
+
+    void MainComponent::chooseInstrument()
+    {
+       #if JUCE_WINDOWS
+        const auto start = juce::File ("C:\\Program Files\\Common Files");
+        const int browserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+       #elif JUCE_MAC
+        const auto start = juce::File ("/Library/Audio/Plug-Ins");
+        const int browserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+       #else
+        const auto start = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+        // VST3 and LV2 plugins are folders on Linux, so allow choosing folders too.
+        const int browserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                        | juce::FileBrowserComponent::canSelectDirectories;
+       #endif
+
+        fileChooser = std::make_unique<juce::FileChooser> ("Load an instrument plugin", start, "*.vst3;*.clap;*.component;*.lv2");
+
+        fileChooser->launchAsync (browserFlags, [this] (const juce::FileChooser& chooser)
+        {
+            const auto file = chooser.getResult();
+            if (file == juce::File())
+                return;
+
+            // The editor belongs to the old plugin and must go before it is replaced.
+            closeInstrumentEditor();
+            keyboardState.allNotesOff (0);
+            showStatus ("Loading " + file.getFileName() + "...");
+
+            const auto result = engine.loadInstrument (core::pathFromUtf8 (file.getFullPathName().toStdString()));
+
+            if (result.failed())
+                showStatus (result.message(), true);
+            else
+                showStatus ("Loaded " + file.getFileName() + ". Click the keyboard or play a MIDI controller.");
+
+            refreshInstrumentInfo();
+        });
+    }
+
+    void MainComponent::openInstrumentEditor()
+    {
+        if (editorWindow != nullptr)
+        {
+            editorWindow->toFront (true);
+            return;
+        }
+
+        auto editor = engine.createInstrumentEditor();
+        if (editor == nullptr)
+        {
+            showStatus ("This instrument has no editor window that can be shown here.");
+            return;
+        }
+
+        const auto info = engine.instrumentInfo();
+        juce::Component::SafePointer<MainComponent> safeThis (this);
+        editorWindow = std::make_unique<PluginEditorWindow> (info ? juce::String (info->name) : juce::String ("Instrument"),
+                                                             std::move (editor),
+                                                             [safeThis]
+                                                             {
+                                                                 if (safeThis != nullptr)
+                                                                     juce::MessageManager::callAsync ([safeThis]
+                                                                     {
+                                                                         if (safeThis != nullptr)
+                                                                             safeThis->closeInstrumentEditor();
+                                                                     });
+                                                             });
+    }
+
+    void MainComponent::closeInstrumentEditor()
+    {
+        editorWindow.reset();
+    }
+
+    void MainComponent::removeInstrument()
+    {
+        closeInstrumentEditor();
+        keyboardState.allNotesOff (0);
+        engine.unloadInstrument();
+        refreshInstrumentInfo();
+        showStatus ("Instrument removed.");
+    }
+
+    void MainComponent::refreshInstrumentInfo()
+    {
+        const auto info = engine.instrumentInfo();
+        editorButton.setEnabled (info.has_value() && info->hasEditor);
+        removePluginButton.setEnabled (info.has_value());
+
+        if (! info)
+        {
+            pluginLabel.setText ("No instrument loaded", juce::dontSendNotification);
+            return;
+        }
+
+        auto text = juce::String (info->name) + "  (" + juce::String (info->format);
+        if (! info->vendor.empty())
+            text << ", " << juce::String (info->vendor);
+        text << ")";
+        if (! info->isInstrument)
+            text << "  - not an instrument, it receives no audio input in this build";
+        pluginLabel.setText (text, juce::dontSendNotification);
     }
 
     void MainComponent::showStatus (const juce::String& message, bool isError)
