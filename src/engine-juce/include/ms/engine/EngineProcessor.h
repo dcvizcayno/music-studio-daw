@@ -5,6 +5,7 @@
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/HostedPlugin.h>
 #include <ms/engine/MidiInputQueue.h>
+#include <ms/engine/ProjectPlayer.h>
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -59,6 +60,14 @@ namespace ms::engine
         void stopRecording();
         [[nodiscard]] bool isRecording() const noexcept { return recording.load (std::memory_order_acquire); }
 
+        /** Song beat at the start of the first block written by the current or last
+            recording, or a negative value if nothing has been written yet. */
+        [[nodiscard]] double recordingStartBeat() const noexcept { return recordStartBeat.load(); }
+
+        /** The song player (arrangement, patterns, mixer). Its output is added after
+            file playback. */
+        [[nodiscard]] ProjectPlayer& projectPlayer() noexcept { return player; }
+
         // Monitoring, latency, meters
         void setInputMonitoring (bool on) noexcept { monitoring.store (on, std::memory_order_release); }
         [[nodiscard]] bool isInputMonitoring() const noexcept { return monitoring.load (std::memory_order_acquire); }
@@ -99,6 +108,8 @@ namespace ms::engine
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;  // guarded by writerLock
         int writerChannels = 0;                                            // guarded by writerLock
         std::atomic<bool> recording { false };
+        std::atomic<double> recordStartBeat { -1.0 };
+        ProjectPlayer player;
 
         std::atomic<bool> monitoring { false };
         core::RoundTripDetector detector;
