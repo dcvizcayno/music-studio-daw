@@ -295,6 +295,46 @@ namespace ms::app
     }
 
     // Files --------------------------------------------------------------------------------
+    void MainComponent::startSession()
+    {
+        studio.enableAutosave();
+        offerRecovery();
+    }
+
+    void MainComponent::offerRecovery()
+    {
+        const auto sessions = studio.recoverableSessions();
+        if (sessions.empty())
+            return;
+
+        const auto& e = sessions.front();
+        const auto name = e.original == juce::File() ? juce::String ("a new song") : "\"" + e.original.getFileNameWithoutExtension() + "\"";
+        auto text = "Music Studio closed unexpectedly while " + name + " had unsaved changes.\n\n"
+                  + "The last autosave is from " + e.savedAt.formatted ("%d %b %Y, %H:%M") + ".";
+        if (sessions.size() > 1)
+            text << "\n\n" << static_cast<int> (sessions.size() - 1) << " older autosave(s) will be offered if you discard this one.";
+
+        // Escape or closing the box means "Later": nothing is deleted without an explicit Discard.
+        auto options = juce::MessageBoxOptions::makeOptionsYesNoCancel (juce::MessageBoxIconType::NoIcon, "Recover unsaved work?", text,
+                                                                        "Recover", "Discard", "Later", this);
+        juce::AlertWindow::showAsync (options, [this, e] (int result)
+        {
+            if (result == 1)
+            {
+                closeAllPluginEditors();
+                if (const auto r = studio.recover (e); r.failed())
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not recover",
+                                                            juce::String::fromUTF8 (r.message().c_str()));
+                // Any older autosaves wait for the next start: one song per window.
+            }
+            else if (result == 2)
+            {
+                studio.discardRecovered (e);
+                offerRecovery();
+            }
+        });
+    }
+
     void MainComponent::confirmDiscard (std::function<void (bool)> then)
     {
         if (! studio.isDirty())

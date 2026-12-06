@@ -107,3 +107,18 @@ TEST_CASE ("Routing outside the mixer falls back safely", "[songfile]")
     CHECK (loaded.mixer[1].effects[0].sidechain == -1);
     CHECK (loaded.mixer[1].effects[0].params.empty());
 }
+
+TEST_CASE ("Track solo and order are saved", "[songfile]")
+{
+    auto original = model::Project::createDemo();
+    const auto last = original.tracks.back().id;
+    original.moveTrack (last, 0);
+    original.tracks[1].solo = true;
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    REQUIRE (loaded.tracks.size() == original.tracks.size());
+    CHECK (loaded.tracks[0].id == last);
+    CHECK (loaded.tracks[1].solo);
+    CHECK_FALSE (loaded.tracks[0].solo);
+}

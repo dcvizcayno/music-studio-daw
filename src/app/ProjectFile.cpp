@@ -100,6 +100,7 @@ namespace ms::app
             set (o, "name", utf8 (t.name));
             set (o, "colour", colourText (t.colour));
             set (o, "muted", t.muted);
+            if (t.solo) set (o, "solo", true);
             set (o, "armed", t.armed);
             set (o, "mixerChannel", t.mixerChannel);
 
@@ -263,6 +264,7 @@ namespace ms::app
                 t.name = str (v["name"]);
                 t.colour = colourFrom (v["colour"], t.colour);
                 t.muted = flag (v["muted"], false);
+                t.solo = flag (v["solo"], false);
                 t.armed = flag (v["armed"], false);
                 t.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
                 if (const auto* clips = v["clips"].getArray())

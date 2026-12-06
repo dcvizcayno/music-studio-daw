@@ -85,6 +85,7 @@ namespace ms::model
         std::string name;
         std::uint32_t colour = 0xff7c5cffu;
         bool muted = false;
+        bool solo = false;          ///< while any track is soloed, only soloed tracks play
         bool armed = false;         ///< record input onto this track
         int mixerChannel = 1;
         std::vector<Clip> clips;
@@ -172,6 +173,12 @@ namespace ms::model
         [[nodiscard]] Track* findTrack (Id);
         [[nodiscard]] Clip* findClip (Id clipId, Track** owner = nullptr);
         [[nodiscard]] Effect* findEffect (Id effectId, int* channel = nullptr);
+        [[nodiscard]] int trackIndex (Id trackId) const noexcept;   ///< -1 when missing
+
+        // Track playback
+        [[nodiscard]] bool anyTrackSoloed() const noexcept;
+        /** False when the track is muted, or another track is soloed and this one is not. */
+        [[nodiscard]] bool isTrackAudible (const Track&) const noexcept;
 
         // Mixer routing
         /** True when sending or routing channel `from` into `to` would not create a loop. */
@@ -186,6 +193,8 @@ namespace ms::model
         void removeInstrument (Id);
         Id addPattern (std::string name);
         Id addTrack (std::string name);
+        /** Moves a track to `newIndex` (clamped). False when the track does not exist or does not move. */
+        bool moveTrack (Id trackId, int newIndex);
         Id addPatternClip (Id trackId, Id patternId, double startBeat);
         Id addAudioClip (Id trackId, std::string file, double startBeat, double lengthBeats);
         void removeClip (Id clipId);

@@ -35,6 +35,8 @@ namespace ms::app
         bool deleteSelection();
         void zoomBy (double factor, double anchorBeat);
         void addTrack();
+        /** Moves a track to another row as one undo step. */
+        void moveTrack (model::Id trackId, int newIndex);
 
         /** Double-clicking a pattern clip asks to show that pattern. */
         std::function<void (model::Id)> onOpenPattern;

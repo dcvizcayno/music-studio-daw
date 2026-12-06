@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SessionRecovery.h"
+
 #include <ms/engine/JuceAudioEngine.h>
 #include <ms/model/Project.h>
 
@@ -73,6 +75,20 @@ namespace ms::app
         [[nodiscard]] juce::String songTitle() const;
         [[nodiscard]] juce::File recordingsFolder() const;
 
+        // Autosave and crash recovery (off until enableAutosave, so --render and
+        // --screenshots runs never touch the user's recovery files).
+        void enableAutosave (juce::File folder = SessionRecovery::defaultFolder());
+        [[nodiscard]] bool autosaveEnabled() const noexcept { return recovery != nullptr; }
+        /** Writes the recovery copy now if there are unsaved changes it does not hold yet. */
+        void autosaveNow();
+        [[nodiscard]] juce::Time lastAutosave() const noexcept;
+        /** Songs left by a session that crashed or was killed, newest first. */
+        [[nodiscard]] std::vector<SessionRecovery::Entry> recoverableSessions() const;
+        /** Opens a recovered song as unsaved changes on top of the file it came from. */
+        core::Result recover (const SessionRecovery::Entry&);
+        void discardRecovered (const SessionRecovery::Entry&);
+        static constexpr int autosaveIntervalMs = 30000;
+
         /** Renders the song (or its loop range when loop is on) to a 24-bit WAV, offline,
             with its own player instance so live playback is untouched. */
         core::Result exportWav (const juce::File&, double sampleRate = 48000.0);
@@ -96,6 +112,7 @@ namespace ms::app
         void replaceProject (model::Project&&);
         void validateSelection();
         void finishRecording();
+        void clearAutosave();
 
         mutable engine::JuceAudioEngine audio;  // const queries read engine state
         model::Project song;
@@ -116,5 +133,10 @@ namespace ms::app
         juce::String deviceError;
 
         juce::ListenerList<Listener> listeners;
+
+        std::unique_ptr<SessionRecovery> recovery;
+        std::uint64_t editCount = 0, autosavedEdit = 0;   // edits since start, and the one autosaved
+        bool autosaveHasCopy = false;
+        juce::uint32 lastAutosaveCheck = 0;
     };
 }
