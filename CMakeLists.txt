@@ -24,6 +24,7 @@ add_subdirectory(src/core)
 add_subdirectory(src/model)
 add_subdirectory(src/engine-api)
 add_subdirectory(src/engine-juce)
+add_subdirectory(src/assistant)
 
 # The app folder also defines ms_songfile, which the tests use.
 add_subdirectory(src/app)

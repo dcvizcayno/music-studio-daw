@@ -1,0 +1,104 @@
+#pragma once
+
+#include "SongTools.h"
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace ms::assistant
+{
+    /** A provider-neutral chat transcript. Providers translate it to their wire format. */
+    struct Block
+    {
+        enum class Type { text, toolUse, toolResult };
+
+        Type type = Type::text;
+        juce::String text;       ///< text, or tool result content
+        juce::String toolId;     ///< toolUse id, or the id a toolResult answers
+        juce::String toolName;   ///< toolUse only
+        juce::var input;         ///< toolUse only
+        bool isError = false;    ///< toolResult only
+
+        static Block makeText (juce::String t) { Block b; b.text = std::move (t); return b; }
+        static Block makeToolResult (juce::String id, juce::String content, bool error)
+        {
+            Block b;
+            b.type = Type::toolResult;
+            b.toolId = std::move (id);
+            b.text = std::move (content);
+            b.isError = error;
+            return b;
+        }
+    };
+
+    struct Message
+    {
+        enum class Role { user, assistant };
+        Role role = Role::user;
+        std::vector<Block> content;
+    };
+
+    struct ModelRequest
+    {
+        juce::String system;
+        std::vector<Message> messages;
+        const std::vector<ToolSpec>* tools = nullptr;
+    };
+
+    struct ModelResponse
+    {
+        std::vector<Block> content;
+        bool wantsTools = false;   ///< the model stopped to call tools
+        juce::String error;        ///< transport or API error, shown to the user
+    };
+
+    /** A language model that can call tools. Implementations may block (network);
+        AssistantSession calls them off the message thread. */
+    class ModelClient
+    {
+    public:
+        virtual ~ModelClient() = default;
+        [[nodiscard]] virtual juce::String displayName() const = 0;
+        virtual ModelResponse complete (const ModelRequest&, const std::atomic<bool>& cancel) = 0;
+    };
+
+    /** What the session reports while it works. */
+    struct Activity
+    {
+        enum class Kind { assistantText, toolDone, toolFailed, error, finished };
+        Kind kind = Kind::assistantText;
+        juce::String text;
+    };
+
+    /** Runs the request -> tool calls -> results loop. The song is only touched through
+        executeTool, so the caller decides which thread edits the project. */
+    class Conversation
+    {
+    public:
+        using ToolExecutor = std::function<ToolResult (const juce::String& name, const juce::var& input)>;
+        using ActivityCallback = std::function<void (const Activity&)>;
+
+        static constexpr int defaultMaxModelCalls = 24;
+
+        explicit Conversation (juce::String systemPrompt);
+
+        /** Sends one user request and loops until the model stops calling tools, the step
+            budget runs out, the model errors or cancel is set. Returns the number of edits made. */
+        int send (ModelClient&, const juce::String& userText, const ToolExecutor&, const ActivityCallback&,
+                  const std::atomic<bool>& cancel, int maxModelCalls = defaultMaxModelCalls);
+
+        void clear() { messages.clear(); }
+        [[nodiscard]] const std::vector<Message>& transcript() const noexcept { return messages; }
+
+        /** The default instructions for the song assistant. */
+        [[nodiscard]] static juce::String defaultSystemPrompt();
+
+    private:
+        juce::String system;
+        std::vector<Message> messages;
+
+        void dropTrailingIncompleteTurn();
+    };
+}
