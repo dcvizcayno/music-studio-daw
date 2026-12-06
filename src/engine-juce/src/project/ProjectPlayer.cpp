@@ -170,6 +170,13 @@ namespace ms::engine
             bool preFader = false;
         };
 
+        struct AutomationPlay
+        {
+            model::AutomationLane lane;          // a copy: points read on the audio thread
+            EffectRuntime* effect = nullptr;     // effectParam only
+            int paramIndex = -1;
+        };
+
         struct ChannelState
         {
             bool active = false;
@@ -177,6 +184,7 @@ namespace ms::engine
             bool needsTap = false;   // keeps a post-effects, pre-fader copy (keys, pre-fader sends)
             int output = 0;
             StereoGain gain;
+            float volume = 0.8f, pan = 0.0f;   // fader values, before automation
             std::vector<EffectSlot> effects;
             std::vector<SendPlay> sends;
         };
@@ -192,6 +200,7 @@ namespace ms::engine
         std::vector<InstrumentSlot> instruments;
         std::array<ChannelState, ProjectPlayer::numChannels> channels {};
         std::vector<int> order;   // channels 1..N in mixing order (sources before buses)
+        std::vector<AutomationPlay> automation;
 
         // Ownership: keeps everything above alive for as long as this snapshot lives.
         std::vector<std::shared_ptr<InstrumentRuntime>> keepInstruments;
@@ -425,7 +434,9 @@ namespace ms::engine
             auto& state = snap->channels[static_cast<size_t> (c)];
             state.active = true;
             state.audible = graph.audible[static_cast<size_t> (c)];
-            state.gain = panGains (std::clamp (mc.volume, 0.0f, 2.0f), mc.pan);
+            state.volume = std::clamp (mc.volume, 0.0f, 2.0f);
+            state.pan = std::clamp (mc.pan, -1.0f, 1.0f);
+            state.gain = panGains (state.volume, state.pan);
             state.output = c > 0 && graph.hasEdge (c, mc.output) ? mc.output : 0;
 
             for (const auto& sd : mc.sends)
@@ -501,6 +512,25 @@ namespace ms::engine
             }
         }
         effectCache = std::move (newEffects);
+
+        // Automation lanes that point at something playable (built-in effects only for now).
+        for (const auto& lane : project.automation)
+        {
+            if (! lane.enabled || lane.points.empty() || lane.channel < 0 || lane.channel >= numMixer)
+                continue;
+            Snapshot::AutomationPlay play { lane, nullptr, -1 };
+            if (lane.target == model::AutomationTarget::effectParam)
+            {
+                const auto it = effectCache.find (lane.effectId);
+                if (it == effectCache.end() || it->second->builtIn == nullptr)
+                    continue;
+                play.effect = it->second.get();
+                play.paramIndex = dsp::paramIndex (play.effect->builtIn->type(), lane.param);
+                if (play.paramIndex < 0)
+                    continue;
+            }
+            snap->automation.push_back (std::move (play));
+        }
 
         // Instruments
         std::map<model::Id, std::shared_ptr<InstrumentRuntime>> newInstruments;
@@ -757,7 +787,33 @@ namespace ms::engine
             if (snap.channels[static_cast<size_t> (c)].active)
                 buses[static_cast<size_t> (c)].clear (0, n);
 
-        // 4. Song position: schedule notes, play audio clips, click
+        // 4. Automation at this chunk's song position (stopped too, so what you hear
+        //    matches the curve under the playhead). Fader gains ramp across the chunk.
+        std::array<float, numChannels> autoVolume {}, autoPan {};
+        std::array<bool, numChannels> hasVolume {}, hasPan {};
+        if (! snap.automation.empty())
+        {
+            const auto beat = playhead.load();
+            for (const auto& a : snap.automation)
+            {
+                const auto v = a.lane.valueAt (beat);
+                const auto c = static_cast<size_t> (a.lane.channel);
+                switch (a.lane.target)
+                {
+                    case model::AutomationTarget::volume: autoVolume[c] = std::clamp (v, 0.0f, 2.0f); hasVolume[c] = true; break;
+                    case model::AutomationTarget::pan:    autoPan[c] = std::clamp (v, -1.0f, 1.0f); hasPan[c] = true; break;
+                    case model::AutomationTarget::effectParam: a.effect->builtIn->setParam (a.paramIndex, v); break;
+                }
+            }
+            for (size_t c = 0; c < static_cast<size_t> (numChannels); ++c)
+                if (hasVolume[c] || hasPan[c])
+                {
+                    auto& state = snap.channels[c];
+                    state.gain = panGains (hasVolume[c] ? autoVolume[c] : state.volume, hasPan[c] ? autoPan[c] : state.pan);
+                }
+        }
+
+        // 5. Song position: schedule notes, play audio clips, click
         if (playing.load())
         {
             const auto beatsPerSample = snap.bpm / 60.0 / sampleRate;
@@ -803,7 +859,7 @@ namespace ms::engine
                 playhead.store (from);
         }
 
-        // 5. Instruments into their mixer channels
+        // 6. Instruments into their mixer channels
         for (auto& slot : snap.instruments)
         {
             auto& rt = *slot.runtime;
@@ -828,7 +884,7 @@ namespace ms::engine
             bus.addFrom (1, 0, right, n, slot.gain.right);
         }
 
-        // 6. Channels in mixing order (sources before the buses they feed), then the master.
+        // 7. Channels in mixing order (sources before the buses they feed), then the master.
         static const juce::MidiBuffer noMidi;
         auto processChannel = [&] (int c, float* destL, float* destR)
         {

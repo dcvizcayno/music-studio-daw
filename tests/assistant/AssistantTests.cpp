@@ -399,3 +399,56 @@ TEST_CASE ("set_track solos and reorders tracks", "[assistant][tracks]")
     REQUIRE (song.ok);
     CHECK (juce::JSON::toString (song.data).contains ("\"solo\": true"));
 }
+
+TEST_CASE ("Automation tools draw, edit and remove lanes and refuse bad input", "[assistant][automation]")
+{
+    auto p = model::Project::createDemo();
+    p.automation.clear();
+    const auto keys = p.instruments[6].mixerChannel;   // "Keys", which has an EQ in the demo
+
+    // A fade-in on the keys, in dB.
+    auto r = SongTools::run (p, "add_automation", json (("{\"channel\": " + juce::String (keys) + ", \"target\": \"volume\", "
+                                                         "\"points\": [{\"bar\": 3, \"value\": 0}, {\"bar\": 1, \"value\": -60}]}").toRawUTF8()));
+    INFO (r.error.toStdString());
+    REQUIRE (r.ok);
+    REQUIRE (p.automation.size() == 1);
+    const auto& lane = p.automation.front();
+    REQUIRE (lane.points.size() == 2);
+    CHECK (lane.points[0].beat == 0.0);       // bar 1
+    CHECK (lane.points[0].value == 0.0f);     // -60 dB = silent
+    CHECK (lane.points[1].beat == 2.0 * p.beatsPerBar());
+    CHECK_THAT (lane.points[1].value, Catch::Matchers::WithinAbs (1.0, 1.0e-6));   // 0 dB = unity
+    const auto laneId = lane.id;
+
+    // An effect sweep: the parameter's own units, checked against its range.
+    const auto eq = p.mixer[static_cast<size_t> (keys)].effects.front().id;
+    const auto eqArgs = [&] (const char* points)
+    {
+        return json (("{\"channel\": " + juce::String (keys) + ", \"target\": \"effect\", \"effect_id\": "
+                      + juce::String (static_cast<juce::int64> (eq)) + ", \"param\": \"highCut\", \"points\": " + points + "}").toRawUTF8());
+    };
+    CHECK (SongTools::run (p, "add_automation", eqArgs ("[{\"bar\": 1, \"value\": 1500}, {\"bar\": 5, \"value\": 18000}]")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_automation", eqArgs ("[{\"bar\": 1, \"value\": 50}]")).ok);        // below the range
+    CHECK_FALSE (SongTools::run (p, "add_automation", eqArgs ("[{\"bar\": 0, \"value\": 1500}]")).ok);      // bar 0
+    CHECK_FALSE (SongTools::run (p, "add_automation", json (R"({"channel": 0, "target": "pan", "points": [{"bar": 1, "value": 0}]})")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_automation", json (R"({"channel": 1, "target": "volume", "points": [{"bar": 1, "value": 6}]})")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_automation", json (R"({"channel": 1, "target": "tempo", "points": [{"bar": 1, "value": 0}]})")).ok);
+    CHECK (p.automation.size() == 2);   // failed calls add nothing
+
+    const auto idText = juce::String (static_cast<juce::int64> (laneId));
+    CHECK (SongTools::run (p, "set_automation", json (("{\"lane_id\": " + idText + ", \"enabled\": false}").toRawUTF8())).ok);
+    CHECK_FALSE (p.findLane (laneId)->enabled);
+
+    const auto song = SongTools::run (p, "get_song", json ("{}"));
+    REQUIRE (song.ok);
+    const auto text = juce::JSON::toString (song.data);
+    CHECK (text.contains ("\"automation\""));
+    CHECK (text.contains ("highCut"));
+
+    CHECK (SongTools::run (p, "remove_automation", json (("{\"lane_id\": " + idText + "}").toRawUTF8())).ok);
+    CHECK (p.findLane (laneId) == nullptr);
+
+    // Removing the automated effect removes its lane.
+    CHECK (SongTools::run (p, "remove_effect", json (("{\"effect_id\": " + juce::String (static_cast<juce::int64> (eq)) + "}").toRawUTF8())).ok);
+    CHECK (p.automation.empty());
+}

@@ -129,6 +129,38 @@ namespace ms::model
         static constexpr int maxSends = 4;
     };
 
+    /** A breakpoint on an automation lane. `value` is in the target's own units:
+        linear fader gain for volume (0..1.25), -1..1 for pan, the parameter's range for
+        an effect parameter. */
+    struct AutomationPoint
+    {
+        double beat = 0.0;
+        float value = 0.0f;
+    };
+
+    enum class AutomationTarget { volume, pan, effectParam };
+
+    /** A curve that drives one mixer control over song time (linear between points,
+        held flat before the first point and after the last). */
+    struct AutomationLane
+    {
+        Id id = invalidId;
+        AutomationTarget target = AutomationTarget::volume;
+        int channel = 1;                    ///< mixer channel (0 = master)
+        Id effectId = invalidId;            ///< effectParam only
+        std::string param;                  ///< effectParam only: the parameter id
+        bool enabled = true;
+        std::vector<AutomationPoint> points;   ///< kept sorted by beat
+
+        /** Value at a song position. Requires at least one point. */
+        [[nodiscard]] float valueAt (double beat) const noexcept;
+        /** Inserts in beat order; a point at the same beat is replaced. Returns its index. */
+        int setPoint (AutomationPoint);
+        void sortPoints();
+
+        static constexpr size_t maxPoints = 4096;
+    };
+
     /** How the mixer channels connect, after cycles are removed. */
     struct MixGraph
     {
@@ -158,6 +190,9 @@ namespace ms::model
         std::vector<Pattern> patterns;
         std::vector<Track> tracks;
         std::vector<MixerChannel> mixer;   ///< [0] is master
+        std::vector<AutomationLane> automation;
+
+        static constexpr size_t maxAutomationLanes = 64;
 
         static constexpr int maxMixerChannels = 17;  ///< master + 16
 
@@ -174,6 +209,17 @@ namespace ms::model
         [[nodiscard]] Clip* findClip (Id clipId, Track** owner = nullptr);
         [[nodiscard]] Effect* findEffect (Id effectId, int* channel = nullptr);
         [[nodiscard]] int trackIndex (Id trackId) const noexcept;   ///< -1 when missing
+        [[nodiscard]] AutomationLane* findLane (Id laneId);
+        [[nodiscard]] const AutomationLane* findLane (Id laneId) const;
+        /** The lane that drives this control, if any. */
+        [[nodiscard]] const AutomationLane* findLaneFor (AutomationTarget, int channel, Id effectId = invalidId,
+                                                         const std::string& param = {}) const;
+        /** Adds an empty lane (or returns the existing one for that control). invalidId when
+            the target does not exist or the song has too many lanes. */
+        Id addAutomationLane (AutomationTarget, int channel, Id effectId = invalidId, std::string param = {});
+        void removeAutomationLane (Id laneId);
+        /** Drops lanes whose channel or effect no longer exists. */
+        void pruneAutomation();
 
         // Track playback
         [[nodiscard]] bool anyTrackSoloed() const noexcept;
