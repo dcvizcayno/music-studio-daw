@@ -246,10 +246,7 @@ namespace ms::app
             editor.setTextToShowWhenEmpty ("Ask your co-producer...  (Enter to send, Shift+Enter for a new line)", colour::textFaint);
             editor.setFont (font (type::body));
             editor.setIndents (space::sm, space::sm);
-            editor.setColour (juce::TextEditor::backgroundColourId, colour::control);
-            editor.setColour (juce::TextEditor::outlineColourId, colour::line);
-            editor.setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
-            editor.setColour (juce::TextEditor::textColourId, colour::text);
+            lookAndFeelChanged();
             editor.onReturnKey = [this] { submit(); };
             editor.onTextChange = [this] { button.setEnabled (busy || editor.getText().trim().isNotEmpty()); };
             addAndMakeVisible (editor);
@@ -257,6 +254,16 @@ namespace ms::app
             button.onClick = [this] { if (busy) { if (onStop) onStop(); } else submit(); };
             button.setEnabled (false);
             addAndMakeVisible (button);
+        }
+
+        void lookAndFeelChanged() override
+        {
+            editor.setColour (juce::TextEditor::backgroundColourId, colour::control);
+            editor.setColour (juce::TextEditor::outlineColourId, colour::line);
+            editor.setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+            editor.setColour (juce::TextEditor::textColourId, colour::text);
+            editor.applyColourToAllText (colour::text);
+            editor.setTextToShowWhenEmpty ("Ask your co-producer...  (Enter to send, Shift+Enter for a new line)", colour::textFaint);
         }
 
         void setBusy (bool b)
@@ -415,8 +422,6 @@ namespace ms::app
         settingsButton.onClick = [this] { showSettings(); };
 
         connectButton.onClick = [this] { showSettings(); };
-        connectButton.setColour (juce::TextButton::buttonColourId, colour::accent.withAlpha (0.85f));
-        connectButton.setColour (juce::TextButton::textColourOffId, colour::text);
         addChildComponent (connectButton);
 
         for (auto* text : { "Make a 4-bar lo-fi beat at 82 BPM with kick, snare and hats",
@@ -424,13 +429,12 @@ namespace ms::app
                             "Balance the mix: drums at -6 dB, keys a little left" })
         {
             auto* b = suggestions.add (new juce::TextButton (text));
-            b->setColour (juce::TextButton::buttonColourId, colour::control);
-            b->setColour (juce::TextButton::textColourOffId, colour::textDim);
             b->setConnectedEdges (0);
             b->onClick = [this, t = juce::String (text)] { send (t); };
             addChildComponent (b);
         }
 
+        lookAndFeelChanged();
         composer->onSend = [this] (const juce::String& t) { send (t); };
         composer->onStop = [this] { stop(); };
 
@@ -442,6 +446,18 @@ namespace ms::app
         stop();
         if (worker != nullptr)
             worker->stopThread (5000);
+    }
+
+    void AssistantPanel::lookAndFeelChanged()
+    {
+        connectButton.setColour (juce::TextButton::buttonColourId, colour::accent);
+        connectButton.setColour (juce::TextButton::textColourOffId, colour::onAccent);
+        for (auto* b : suggestions)
+        {
+            b->setColour (juce::TextButton::buttonColourId, colour::control);
+            b->setColour (juce::TextButton::textColourOffId, colour::textDim);
+        }
+        log->repaint();
     }
 
     bool AssistantPanel::isBusy() const noexcept { return worker != nullptr && worker->isThreadRunning(); }

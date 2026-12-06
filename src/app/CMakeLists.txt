@@ -11,7 +11,8 @@ juce_add_binary_data(ms_app_fonts
         ${PROJECT_SOURCE_DIR}/resources/fonts/Inter-Regular.ttf
         ${PROJECT_SOURCE_DIR}/resources/fonts/Inter-Medium.ttf
         ${PROJECT_SOURCE_DIR}/resources/fonts/Inter-SemiBold.ttf
-        ${PROJECT_SOURCE_DIR}/resources/fonts/JetBrainsMono-Medium.ttf)
+        ${PROJECT_SOURCE_DIR}/resources/fonts/JetBrainsMono-Medium.ttf
+        ${PROJECT_SOURCE_DIR}/resources/fonts/InstrumentSerif-Regular.ttf)
 
 juce_add_gui_app(MusicStudio
     PRODUCT_NAME "Music Studio"

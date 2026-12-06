@@ -24,6 +24,7 @@ namespace ms::app
 
         void paint (juce::Graphics&) override;
         void resized() override;
+        void lookAndFeelChanged() override { patternLabel.setColour (juce::Label::textColourId, ui::colour::textDim); }
         void showInstrument (model::Id);
 
     private:

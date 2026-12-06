@@ -36,6 +36,7 @@ namespace ms::app
 
         void paint (juce::Graphics&) override;
         void resized() override;
+        void lookAndFeelChanged() override;
 
         /** Ctrl+Shift+Space: put the cursor in the prompt box. */
         void focusPrompt();
