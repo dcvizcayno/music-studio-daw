@@ -34,7 +34,8 @@ Short records of decisions that shape the project. Newest last. Status is one of
 ## ADR-0004: Local-first build configuration
 
 - **Status:** Accepted
-- `JUCE_WEB_BROWSER=0`, `JUCE_USE_CURL=0`: no networking or web views compiled in. No telemetry. Any future online feature needs a new ADR and your approval.
+- `JUCE_WEB_BROWSER=0`: no web views. No telemetry. Any online feature needs its own ADR and your approval.
+- Amended by ADR-0008: HTTPS is compiled in for the opt-in co-producer only (on Linux libcurl is loaded at run time).
 
 ## ADR-0005: Recording safety rules
 
@@ -65,6 +66,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Built-in instruments** are synthesised in code, so the app ships with no sample licensing.
 - **Design system:** all colours, spacing, sizes and type are tokens in `src/app/Theme.h`; a custom LookAndFeel applies them to stock controls. Icons are original vector paths. Fonts: Inter (UI) and JetBrains Mono (numbers), both SIL OFL 1.1, embedded in the binary.
 - **Known limits:** constant tempo, no automation, no sends, plugin state is not saved, audio files are loaded fully into memory (30 minute cap per file), the browser lists plugin files without loading them, no plugin delay compensation.
+
+## ADR-0008: Co-producer (AI assistant)
+
+- **Status:** Accepted (6 Dec 2026, Daniel chose "Claude now, local model later")
+- **Scope:** the co-producer edits the song through 16 validated tools (`src/assistant/SongTools`): tempo and loop, instruments, patterns, steps, notes, tracks, clips, mixer. Every input is range-checked; a bad call returns an error to the model and changes nothing.
+- **Provider-neutral core:** `Conversation` runs the request, tool calls, results loop against the `ModelClient` interface. `AnthropicClient` is the first provider; a local model is a second `ModelClient` later.
+- **Claude provider:** Messages API over HTTPS (no official C++ SDK exists), model `claude-opus-5-5` by default (Sonnet 5.5 and Haiku 5.5 selectable), adaptive thinking with an effort setting (default medium), server-side refusal fallback, automatic prompt caching. History is append-only and thinking blocks are echoed unchanged, as the API requires. Managed Agents was not used: the tools must run inside the app on the user's song.
+- **Privacy:** off until the user adds their own Anthropic API key. The key is stored in the user's app-data folder (owner-only permissions on macOS and Linux) or read from `ANTHROPIC_API_KEY`, and sent only to api.anthropic.com. Requests carry the song's structure (names, notes, steps, mixer settings), never audio. The panel says this before the first request.
+- **Undo:** one request is one undo step; the snapshot is taken just before the first successful edit.
+- **Threads:** network calls run on a worker thread; every tool runs on the message thread, the only thread that edits the song.
+- **Known limits:** no streaming display yet (replies appear when each step finishes), chats are not saved with the song, the key is not in the OS keychain, no plugin or effect-parameter tools yet, no audio analysis tools.
+- **Inspiration:** the idea of an in-DAW assistant that acts through tools comes from OpenDaw's public README. OpenDaw is GPLv3; none of its code was read or used.
 
 ---
 

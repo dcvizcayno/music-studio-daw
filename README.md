@@ -18,6 +18,7 @@ An original, local-first DAW for artists who write, produce and record their own
 | **Sound** | Built-in drum kit (kick, snare, clap, hats, tom) and a polyphonic synth (bass, keys, lead, pad), all synthesised in code. Any VST3 / CLAP / AU / LV2 instrument |
 | **Recording** | Records the audio input onto the armed track as a new audio clip, compensating the latency the driver reports |
 | **Files** | Save and open songs (`.mssong`, readable JSON, written safely through a temporary file). Export the song or its loop to a 24-bit WAV (Ctrl+E). Unlimited undo / redo (200 steps) |
+| **Co-producer** | Describe a change ("8-bar lo-fi beat at 82 BPM", "pan the keys left") and Claude makes it: instruments, patterns, steps, notes, tracks, clips, mixer. One request is one undo step. Opt-in with your own Anthropic API key; sends song structure only, never audio. Ctrl+Shift+Space |
 | **Browser** | Built-in instruments, the song's patterns, plugin files in the standard folders, audio files in `Music/Music Studio`. Drag into the rack, the arrangement or a mixer slot, or double-click |
 
 ### Not yet (planned)
@@ -65,6 +66,7 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 | `src/engine-juce` | Phase 0 engine on JUCE audio devices |
 | `src/model` | The song document: tracks, clips, patterns, notes, mixer. Pure C++ |
 | `src/engine-juce/src/project` | Song player (scheduling, mixer, meters, metronome) and built-in instruments |
+| `src/assistant` | The co-producer: song tools, the tool-use loop, the Claude provider |
 | `src/app` | The studio app: design system (`Theme`, `ui/`), views (`views/`), app state and undo (`Studio`), song files |
 | `resources/fonts` | Inter and JetBrains Mono (SIL Open Font License 1.1) |
 | `tests` | Core, model, song file, engine, song player and plugin hosting tests (no audio device needed) |
@@ -79,7 +81,7 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 
 ## Principles
 
-Local-first and private (no network code, no telemetry), real-time safe audio thread, never lose a take, original design. Research uses public sources only; no proprietary software is reverse engineered.
+Local-first and private (no telemetry; the only network use is the opt-in co-producer), real-time safe audio thread, never lose a take, original design. Research uses public sources only; no proprietary software is reverse engineered.
 
 ## Licence
 
