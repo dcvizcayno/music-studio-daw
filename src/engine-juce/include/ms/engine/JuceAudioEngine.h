@@ -1,0 +1,74 @@
+#pragma once
+
+#include <ms/engine/AudioEngine.h>
+#include <ms/engine/EngineProcessor.h>
+
+#include <juce_audio_devices/juce_audio_devices.h>
+
+namespace ms::engine
+{
+    /** ms::engine::AudioEngine backed by juce::AudioDeviceManager.
+
+        Supported device types come from JUCE: WASAPI and DirectSound on Windows (ASIO is
+        disabled until ADR-0001 is decided), CoreAudio on macOS, ALSA and JACK on Linux. */
+    class JuceAudioEngine final : public AudioEngine
+    {
+    public:
+        JuceAudioEngine();
+        ~JuceAudioEngine() override;
+
+        /** For the device settings UI only. Product code should use the AudioEngine interface. */
+        [[nodiscard]] juce::AudioDeviceManager& deviceManager() noexcept { return devices; }
+
+        core::Result openDefaultDevice (int numInputChannels, int numOutputChannels) override;
+        void closeDevice() override;
+        [[nodiscard]] DeviceStatus deviceStatus() const override;
+
+        core::Result loadPlaybackFile (const std::filesystem::path& file) override { return processor.loadFile (file); }
+        void unloadPlaybackFile() override                                      { processor.unloadFile(); }
+        void play() override                                                    { processor.play(); }
+        void stop() override                                                    { processor.stop(); }
+        void setPositionSeconds (double seconds) override                       { processor.setPositionSeconds (seconds); }
+        [[nodiscard]] double positionSeconds() const override                   { return processor.positionSeconds(); }
+        [[nodiscard]] double lengthSeconds() const override                     { return processor.lengthSeconds(); }
+        [[nodiscard]] bool isPlaying() const override                           { return processor.isPlaying(); }
+
+        core::Result startRecording (const std::filesystem::path& file) override { return processor.startRecording (file); }
+        void stopRecording() override                                           { processor.stopRecording(); }
+        [[nodiscard]] bool isRecording() const override                         { return processor.isRecording(); }
+
+        void setInputMonitoring (bool on) override                              { processor.setInputMonitoring (on); }
+        [[nodiscard]] bool isInputMonitoring() const override                   { return processor.isInputMonitoring(); }
+
+        void startRoundTripMeasurement() override                               { processor.startRoundTripMeasurement(); }
+        [[nodiscard]] RoundTripState roundTripState() const override            { return processor.roundTripState(); }
+        [[nodiscard]] double lastRoundTripMilliseconds() const override         { return processor.lastRoundTripMilliseconds(); }
+
+        [[nodiscard]] LevelReading inputPeak() override                         { return processor.takeInputPeak(); }
+        [[nodiscard]] LevelReading outputPeak() override                        { return processor.takeOutputPeak(); }
+        [[nodiscard]] double cpuLoad() const override;
+
+    private:
+        class DeviceCallback final : public juce::AudioIODeviceCallback
+        {
+        public:
+            explicit DeviceCallback (EngineProcessor& p) : processor (p) {}
+
+            void audioDeviceAboutToStart (juce::AudioIODevice* device) override;
+            void audioDeviceStopped() override;
+            void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
+                                                   float* const* outputs, int numOutputs,
+                                                   int numSamples,
+                                                   const juce::AudioIODeviceCallbackContext&) override;
+        private:
+            EngineProcessor& processor;
+        };
+
+        juce::TimeSliceThread diskThread { "Music Studio disk I/O" };
+        juce::AudioDeviceManager devices;
+        EngineProcessor processor { diskThread, true };
+        DeviceCallback callback { processor };
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuceAudioEngine)
+    };
+}

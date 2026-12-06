@@ -1,0 +1,101 @@
+#pragma once
+
+#include <ms/core/Result.h>
+#include <ms/core/RoundTripDetector.h>
+#include <ms/engine/AudioEngine.h>
+
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include <atomic>
+#include <filesystem>
+#include <memory>
+
+namespace ms::engine
+{
+    /** Device-independent audio processing for the Phase 0 engine.
+
+        Separated from the device so the exact same code path can be driven by a real
+        audio device or by tests that call process() directly (offline, deterministic).
+
+        Threading:
+        - process() runs on the audio thread and is real-time safe: no allocation, no
+          blocking locks, no file I/O. Disk writes happen on the background thread via
+          JUCE's ThreadedWriter FIFO; the recorder swap uses a try-lock so the audio
+          thread never waits.
+        - Every other method is for the message thread. */
+    class EngineProcessor
+    {
+    public:
+        /** @param diskThread    background thread used for recording (and read-ahead).
+                                 Must be started by the owner.
+            @param useReadAhead  false gives synchronous, deterministic file reads (tests). */
+        EngineProcessor (juce::TimeSliceThread& diskThread, bool useReadAhead);
+        ~EngineProcessor();
+
+        void prepare (double sampleRate, int maximumBlockSize, int numInputChannels, int numOutputChannels);
+        void release();
+        [[nodiscard]] bool isPrepared() const noexcept { return preparedSampleRate > 0.0; }
+
+        /** Audio thread. Output buffers are overwritten. */
+        void process (const float* const* inputs, int numInputs,
+                      float* const* outputs, int numOutputs,
+                      int numSamples) noexcept;
+
+        // Playback
+        core::Result loadFile (const std::filesystem::path& file);
+        void unloadFile();
+        void play();
+        void stop();
+        void setPositionSeconds (double seconds);
+        [[nodiscard]] double positionSeconds() const;
+        [[nodiscard]] double lengthSeconds() const;
+        [[nodiscard]] bool isPlaying() const;
+
+        // Recording
+        core::Result startRecording (const std::filesystem::path& file);
+        void stopRecording();
+        [[nodiscard]] bool isRecording() const noexcept { return recording.load (std::memory_order_acquire); }
+
+        // Monitoring, latency, meters
+        void setInputMonitoring (bool on) noexcept { monitoring.store (on, std::memory_order_release); }
+        [[nodiscard]] bool isInputMonitoring() const noexcept { return monitoring.load (std::memory_order_acquire); }
+
+        void startRoundTripMeasurement();
+        [[nodiscard]] RoundTripState roundTripState() const noexcept { return detector.state(); }
+        [[nodiscard]] double lastRoundTripMilliseconds() const noexcept;
+
+        [[nodiscard]] LevelReading takeInputPeak() noexcept;
+        [[nodiscard]] LevelReading takeOutputPeak() noexcept;
+
+    private:
+        struct PeakHold
+        {
+            std::atomic<float> left { 0.0f }, right { 0.0f };
+            void push (float l, float r) noexcept;
+            LevelReading take() noexcept;
+        };
+
+        juce::TimeSliceThread& diskThread;
+        const bool readAhead;
+
+        juce::AudioFormatManager formatManager;
+        juce::AudioTransportSource transport;
+        std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
+
+        juce::SpinLock writerLock;
+        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;  // guarded by writerLock
+        int writerChannels = 0;                                            // guarded by writerLock
+        std::atomic<bool> recording { false };
+
+        std::atomic<bool> monitoring { false };
+        core::RoundTripDetector detector;
+        PeakHold inputPeaks, outputPeaks;
+
+        double preparedSampleRate = 0.0;
+        int preparedInputs = 0;
+        int preparedBlockSize = 0;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EngineProcessor)
+    };
+}

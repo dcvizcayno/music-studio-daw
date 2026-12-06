@@ -1,0 +1,78 @@
+#pragma once
+
+#include <ms/core/Result.h>
+#include <ms/core/RoundTripDetector.h>
+
+#include <filesystem>
+#include <string>
+
+namespace ms::engine
+{
+    struct DeviceStatus
+    {
+        bool isOpen = false;
+        std::string typeName;            ///< e.g. "Windows Audio", "CoreAudio", "ALSA", "JACK"
+        std::string deviceName;
+        double sampleRate = 0.0;
+        int bufferSizeSamples = 0;
+        int activeInputChannels = 0;
+        int activeOutputChannels = 0;
+        int reportedInputLatencySamples = 0;   ///< As reported by the driver; may be inaccurate.
+        int reportedOutputLatencySamples = 0;
+    };
+
+    /** Peak levels in linear gain (0 to 1+). Decays on read side are a UI concern. */
+    struct LevelReading
+    {
+        float left = 0.0f;
+        float right = 0.0f;
+    };
+
+    using RoundTripState = core::RoundTripDetector::State;
+
+    /** Phase 0 engine surface: device, single-file playback, input recording, latency.
+
+        This interface will grow (tracks, graph, plugins) but must stay free of any
+        framework types so the engine implementation can be replaced (ADR-0002).
+        All methods are called from the message/UI thread unless stated otherwise. */
+    class AudioEngine
+    {
+    public:
+        virtual ~AudioEngine() = default;
+
+        // Device
+        virtual core::Result openDefaultDevice (int numInputChannels, int numOutputChannels) = 0;
+        virtual void closeDevice() = 0;
+        [[nodiscard]] virtual DeviceStatus deviceStatus() const = 0;
+
+        // Playback of one audio file (spike scope)
+        virtual core::Result loadPlaybackFile (const std::filesystem::path& file) = 0;
+        virtual void unloadPlaybackFile() = 0;
+        virtual void play() = 0;
+        virtual void stop() = 0;
+        virtual void setPositionSeconds (double seconds) = 0;
+        [[nodiscard]] virtual double positionSeconds() const = 0;
+        [[nodiscard]] virtual double lengthSeconds() const = 0;
+        [[nodiscard]] virtual bool isPlaying() const = 0;
+
+        // Recording the device input to a WAV file
+        virtual core::Result startRecording (const std::filesystem::path& file) = 0;
+        virtual void stopRecording() = 0;
+        [[nodiscard]] virtual bool isRecording() const = 0;
+
+        /** When on, the input is mixed into the output (software monitoring). Off by default
+            to avoid feedback when using speakers and a microphone. */
+        virtual void setInputMonitoring (bool shouldMonitor) = 0;
+        [[nodiscard]] virtual bool isInputMonitoring() const = 0;
+
+        // Latency measurement (needs a loopback cable from output 1 to input 1)
+        virtual void startRoundTripMeasurement() = 0;
+        [[nodiscard]] virtual RoundTripState roundTripState() const = 0;
+        [[nodiscard]] virtual double lastRoundTripMilliseconds() const = 0;
+
+        // Metering (safe to poll from a UI timer)
+        [[nodiscard]] virtual LevelReading inputPeak() = 0;   ///< Returns and resets the held peak.
+        [[nodiscard]] virtual LevelReading outputPeak() = 0;  ///< Returns and resets the held peak.
+        [[nodiscard]] virtual double cpuLoad() const = 0;     ///< 0 to 1, audio callback load.
+    };
+}
