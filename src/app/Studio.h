@@ -67,6 +67,14 @@ namespace ms::app
         model::Id pasteClip (model::Id trackId, double beat);
         [[nodiscard]] bool canPaste() const noexcept { return clipboard.has_value(); }
 
+        // Track freeze
+        /** Renders the track's pattern clips to audio and plays that instead of the
+            instruments (one undo step). Blocks while it renders. */
+        core::Result freezeTrack (model::Id trackId);
+        /** Back to live instruments (one undo step). The rendered files stay on disk. */
+        void unfreezeTrack (model::Id trackId);
+        [[nodiscard]] static juce::File freezeFolder();
+
         // Transport
         void togglePlay();
         void stop();               ///< stops; a second stop returns to the loop/song start

@@ -124,6 +124,23 @@ namespace ms::app
             if (t.solo) set (o, "solo", true);
             set (o, "armed", t.armed);
             set (o, "mixerChannel", t.mixerChannel);
+            if (t.frozen || ! t.frozenStems.empty())
+            {
+                auto fo = obj();
+                set (fo, "on", t.frozen);
+                set (fo, "signature", juce::String::toHexString (static_cast<juce::int64> (t.frozenSignature)));
+                juce::Array<var> stems;
+                for (const auto& stem : t.frozenStems)
+                {
+                    auto so = obj();
+                    set (so, "channel", stem.channel);
+                    set (so, "file", utf8 (stem.file));
+                    set (so, "start", stem.startBeat);
+                    stems.add (so);
+                }
+                set (fo, "stems", stems);
+                set (o, "freeze", fo);
+            }
 
             juce::Array<var> clips;
             for (const auto& c : t.clips)
@@ -334,6 +351,21 @@ namespace ms::app
                 t.solo = flag (v["solo"], false);
                 t.armed = flag (v["armed"], false);
                 t.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
+                if (const auto& fv = v["freeze"]; fv.isObject())
+                {
+                    t.frozenSignature = static_cast<std::uint64_t> (fv["signature"].toString().getHexValue64());
+                    if (const auto* stems = fv["stems"].getArray())
+                        for (const auto& sv : *stems)
+                        {
+                            const auto file = str (sv["file"]);
+                            const auto start = num (sv["start"], 0.0);
+                            if (! isNumber (sv["channel"]) || file.empty() || ! std::isfinite (start) || start < 0.0
+                                || t.frozenStems.size() >= static_cast<size_t> (model::Project::maxMixerChannels))
+                                continue;
+                            t.frozenStems.push_back ({ static_cast<int> (num (sv["channel"], 0.0)), file, start });
+                        }
+                    t.frozen = flag (fv["on"], false) && ! t.frozenStems.empty();
+                }
                 if (const auto* clips = v["clips"].getArray())
                     for (const auto& cv : *clips)
                     {

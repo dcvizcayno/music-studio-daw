@@ -493,3 +493,138 @@ TEST_CASE ("ProjectPlayer restores plugin state from the song and captures it ba
     REQUIRE (player.problems().size() == 1);
     CHECK (player.problems().front().find ("defaults") != std::string::npos);
 }
+
+#include <ms/engine/TrackFreeze.h>
+
+namespace
+{
+    model::Track& trackNamed (model::Project& p, const std::string& name)
+    {
+        for (auto& t : p.tracks)
+            if (t.name == name)
+                return t;
+        FAIL ("no track " << name);
+        return p.tracks.front();
+    }
+
+    Render playFor (const model::Project& p, double seconds)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        return render (player, static_cast<int> (seconds * sr / block));
+    }
+}
+
+TEST_CASE ("A frozen track sounds the same as the live track", "[player][freeze]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const juce::TemporaryFile tempDir;
+    const auto folder = tempDir.getFile();
+
+    auto song = model::Project::createDemo();
+    for (auto& t : song.tracks)
+        t.muted = t.name != "Bass";
+    auto& bass = trackNamed (song, "Bass");
+    song.loopEnabled = false;
+
+    const auto stems = engine::renderFrozenStems (song, bass.id, sr, folder);
+    INFO (stems.error);
+    REQUIRE (stems.ok());
+    REQUIRE_FALSE (stems.stems.empty());
+    CHECK (juce::File (stems.stems.front().file).existsAsFile());
+
+    // Start at the bass's first bar so both renders contain notes.
+    const auto firstBeat = stems.stems.front().startBeat;
+    song.loopEnabled = false;
+
+    auto live = song;
+    auto frozen = song;
+    auto& fb = trackNamed (frozen, "Bass");
+    fb.frozen = true;
+    fb.frozenStems = stems.stems;
+    fb.frozenSignature = frozen.freezeSignature (fb);
+    REQUIRE (frozen.playsFrozen (fb));
+
+    auto renderFrom = [&] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.setPlayheadBeat (firstBeat);
+        player.play();
+        auto r = render (player, static_cast<int> (3.0 * sr / block));
+        CHECK (player.problems().empty());
+        return r;
+    };
+    const auto a = renderFrom (live);
+    const auto b = renderFrom (frozen);
+    REQUIRE (a.peak() > 0.05f);
+    float maxDiff = 0.0f;
+    for (size_t i = 0; i < a.left.size(); ++i)
+        maxDiff = std::max ({ maxDiff, std::fabs (a.left[i] - b.left[i]), std::fabs (a.right[i] - b.right[i]) });
+    INFO ("largest difference " << maxDiff << " against a peak of " << a.peak());
+    CHECK (maxDiff < 1.0e-4f);   // same samples, apart from float rounding
+
+    // Any change to what the track plays makes it play live again; audio clips do not.
+    {
+        auto edited = frozen;
+        auto& eb = trackNamed (edited, "Bass");
+        const auto* pattern = edited.findPattern (eb.clips.front().patternId);
+        REQUIRE (pattern != nullptr);
+        REQUIRE_FALSE (pattern->notes.empty());
+        edited.findInstrument (pattern->notes.begin()->first)->volume *= 0.5f;
+        CHECK_FALSE (edited.playsFrozen (eb));
+
+        auto tempo = frozen;
+        tempo.bpm += 1.0;
+        CHECK_FALSE (tempo.playsFrozen (trackNamed (tempo, "Bass")));
+
+        auto withAudio = frozen;
+        auto& wb = trackNamed (withAudio, "Bass");
+        wb.clips.push_back ({ withAudio.newId(), model::ClipKind::audio, 0.0, 4.0, model::invalidId, "/x.wav" });
+        CHECK (withAudio.playsFrozen (wb));
+    }
+
+    // A missing stem file: the track plays live and says why.
+    {
+        auto missing = frozen;
+        trackNamed (missing, "Bass").frozenStems.front().file = folder.getChildFile ("gone.wav").getFullPathName().toStdString();
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (missing);
+        REQUIRE_FALSE (player.problems().empty());
+        CHECK (player.problems().front().find ("plays live") != std::string::npos);
+        player.setPlayheadBeat (firstBeat);
+        player.play();
+        CHECK (render (player, static_cast<int> (1.0 * sr / block)).peak() > 0.05f);
+    }
+
+    // The frozen track's instrument sleeps, but still answers previews.
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (frozen);
+        const auto* pattern = frozen.findPattern (fb.clips.front().patternId);
+        const auto instrument = pattern->notes.begin()->first;
+        player.previewNote (instrument, 48, 0.9f, true);
+        CHECK (render (player, 20).peak() > 0.01f);
+        player.previewNote (instrument, 48, 0.0f, false);
+    }
+
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Freezing a track without notes fails cleanly", "[player][freeze]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    auto song = model::Project::createDemo();
+    const auto empty = song.addTrack ("Empty");
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-freeze-empty");
+    const auto result = engine::renderFrozenStems (song, empty, sr, folder);
+    CHECK_FALSE (result.ok());
+    CHECK (result.stems.empty());
+    CHECK_FALSE (engine::renderFrozenStems (song, 987654, sr, folder).ok());
+    folder.deleteRecursively();
+}

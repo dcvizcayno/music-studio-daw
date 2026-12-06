@@ -9,6 +9,7 @@
 #include <bitset>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 namespace ms::engine
 {
@@ -36,6 +37,8 @@ namespace ms::engine
             {
             }
         }
+
+        constexpr double idleWakeSeconds = 10.0;
 
         std::string encodeState (const std::vector<std::uint8_t>& bytes)
         {
@@ -86,6 +89,7 @@ namespace ms::engine
         juce::MidiBuffer midi;
         juce::AudioBuffer<float> buffer;
         std::bitset<128> held;  // audio thread: notes started by the song and not yet ended
+        int awakeSamples = 0;   // audio thread: an idle instrument keeps running this long after MIDI
 
         ~InstrumentRuntime()
         {
@@ -185,6 +189,7 @@ namespace ms::engine
             int channel = 0;
             StereoGain gain;
             bool muted = false;
+            bool idle = false;       // only frozen tracks use it: it runs only for previews and live play
         };
 
         struct EffectSlot
@@ -474,6 +479,11 @@ namespace ms::engine
             for (const auto& clip : track.clips)
                 if (clip.kind == model::ClipKind::audio && ! clip.audioFile.empty() && assets.count (clip.audioFile) == 0)
                     assets[clip.audioFile] = loadAudio (clip.audioFile);
+        for (const auto& track : project.tracks)
+            if (track.frozen)
+                for (const auto& stem : track.frozenStems)
+                    if (! stem.file.empty() && assets.count (stem.file) == 0)
+                        assets[stem.file] = loadAudio (stem.file);
 
         const std::lock_guard lock (runtimeMutex);
         loadProblems.clear();
@@ -661,13 +671,54 @@ namespace ms::engine
             snap->events.push_back ({ off, rt, 0x80, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), 0 });
         };
 
+        std::set<model::Id> frozenOnly;   // instruments played by frozen tracks
         for (const auto& track : project.tracks)
         {
             if (! project.isTrackAudible (track))   // mute and track solo
                 continue;
 
+            // A frozen track plays its stems instead of its pattern clips (audio clips play as usual).
+            bool frozen = project.playsFrozen (track);
+            if (frozen)
+            {
+                for (const auto& stem : track.frozenStems)
+                {
+                    const auto it = assets.find (stem.file);
+                    if (it == assets.end() || it->second == nullptr)
+                    {
+                        loadProblems.push_back (track.name + ": frozen audio is missing, so the track plays live");
+                        frozen = false;
+                        break;
+                    }
+                }
+            }
+            if (frozen)
+                for (const auto& stem : track.frozenStems)
+                {
+                    const auto& asset = assets.at (stem.file);
+                    Snapshot::AudioClipPlay play;
+                    play.startBeat = std::max (0.0, stem.startBeat);
+                    play.endBeat = play.startBeat + asset->lengthSeconds() * snap->bpm / 60.0;
+                    play.asset = asset.get();
+                    play.channel = validChannel (stem.channel);
+                    snap->audioClips.push_back (play);
+                    snap->keepAudio.push_back (asset);
+                }
+
             for (const auto& clip : track.clips)
             {
+                if (frozen && clip.kind == model::ClipKind::pattern)
+                {
+                    if (const auto* pattern = project.findPattern (clip.patternId))
+                    {
+                        for (const auto& [instrumentId, lane] : pattern->steps)
+                            frozenOnly.insert (instrumentId);
+                        for (const auto& [instrumentId, notes] : pattern->notes)
+                            frozenOnly.insert (instrumentId);
+                    }
+                    continue;
+                }
+
                 const auto clipStart = clip.startBeat;
                 const auto clipEnd = clip.startBeat + std::max (0.0, clip.lengthBeats);
 
@@ -739,6 +790,17 @@ namespace ms::engine
                     }
                 }
             }
+        }
+
+        // Instruments that only frozen tracks play have nothing to do: they sleep (saving
+        // their CPU) and wake for previews and live MIDI.
+        if (! frozenOnly.empty())
+        {
+            std::set<const InstrumentRuntime*> scheduled;
+            for (const auto& e : snap->events)
+                scheduled.insert (e.instrument);
+            for (auto& slot : snap->instruments)
+                slot.idle = frozenOnly.count (slot.id) != 0 && scheduled.count (slot.runtime) == 0;
         }
 
         std::stable_sort (snap->events.begin(), snap->events.end(), [] (const auto& a, const auto& b)
@@ -949,6 +1011,15 @@ namespace ms::engine
             auto& rt = *slot.runtime;
             if (! rt.canRender() || rt.buffer.getNumSamples() < n)
                 continue;
+
+            if (slot.idle && rt.id != liveInstrument.load (std::memory_order_relaxed))
+            {
+                if (! rt.midi.isEmpty())
+                    rt.awakeSamples = static_cast<int> (sampleRate * idleWakeSeconds);  // previews and their tails
+                if (rt.awakeSamples <= 0)
+                    continue;
+                rt.awakeSamples -= n;
+            }
 
             rt.buffer.clear (0, n);
             auto* left = rt.buffer.getWritePointer (0);
