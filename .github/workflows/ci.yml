@@ -24,7 +24,7 @@ jobs:
             os: ubuntu-24.04
             generator: Ninja
           - name: macOS (Apple Silicon)
-            os: macos-14
+            os: macos-latest
             generator: Ninja
           - name: Windows (MSVC)
             os: windows-2022
