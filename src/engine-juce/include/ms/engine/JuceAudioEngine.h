@@ -44,6 +44,16 @@ namespace ms::engine
         [[nodiscard]] RoundTripState roundTripState() const override            { return processor.roundTripState(); }
         [[nodiscard]] double lastRoundTripMilliseconds() const override         { return processor.lastRoundTripMilliseconds(); }
 
+        core::Result loadInstrument (const std::filesystem::path& pluginFile) override;
+        void unloadInstrument() override;
+        [[nodiscard]] std::optional<PluginInfo> instrumentInfo() const override;
+        void sendNote (int midiChannel, int noteNumber, float velocity, bool isNoteOn) override;
+
+        /** For the UI: the instrument's editor, or nullptr. Destroy it before unloading
+            or replacing the instrument. */
+        [[nodiscard]] std::unique_ptr<juce::Component> createInstrumentEditor();
+
+        /** MIDI arriving from enabled MIDI input devices is forwarded to the instrument. */
         [[nodiscard]] LevelReading inputPeak() override                         { return processor.takeInputPeak(); }
         [[nodiscard]] LevelReading outputPeak() override                        { return processor.takeOutputPeak(); }
         [[nodiscard]] double cpuLoad() const override;
@@ -64,10 +74,23 @@ namespace ms::engine
             EngineProcessor& processor;
         };
 
+        class MidiInputForwarder final : public juce::MidiInputCallback
+        {
+        public:
+            explicit MidiInputForwarder (EngineProcessor& p) : processor (p) {}
+            void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message) override
+            {
+                processor.queueMidi (message);
+            }
+        private:
+            EngineProcessor& processor;
+        };
+
         juce::TimeSliceThread diskThread { "Music Studio disk I/O" };
         juce::AudioDeviceManager devices;
         EngineProcessor processor { diskThread, true };
         DeviceCallback callback { processor };
+        MidiInputForwarder midiForwarder { processor };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (JuceAudioEngine)
     };

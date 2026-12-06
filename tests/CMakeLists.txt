@@ -8,9 +8,18 @@ add_executable(ms_core_tests
 target_link_libraries(ms_core_tests PRIVATE ms_core Catch2::Catch2WithMain)
 catch_discover_tests(ms_core_tests)
 
-# Engine tests: drive EngineProcessor offline, no audio device required (runs in CI).
-add_executable(ms_engine_tests
-    engine/EngineProcessorTests.cpp)
-target_link_libraries(ms_engine_tests PRIVATE ms_engine_juce Catch2::Catch2WithMain)
-catch_discover_tests(ms_engine_tests)
+# Test plugins (not shipped).
+add_subdirectory(fixtures/clap-test-synth)
+add_subdirectory(fixtures/vst3-test-synth)
 
+# Engine tests: drive EngineProcessor and the plugin hosts offline, no audio device needed.
+add_executable(ms_engine_tests
+    engine/EngineProcessorTests.cpp
+    engine/MidiInputQueueTests.cpp
+    engine/PluginHostingTests.cpp)
+target_link_libraries(ms_engine_tests PRIVATE ms_engine_juce Catch2::Catch2WithMain)
+add_dependencies(ms_engine_tests ms_clap_test_synth MSTestSineVST3_VST3)
+target_compile_definitions(ms_engine_tests PRIVATE
+    MS_TEST_CLAP_PLUGIN="$<TARGET_FILE:ms_clap_test_synth>"
+    MS_TEST_VST3_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:MSTestSineVST3_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+catch_discover_tests(ms_engine_tests)

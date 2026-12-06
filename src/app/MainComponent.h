@@ -21,10 +21,21 @@ namespace ms::app
         float clipHoldFrames = 0.0f;
     };
 
+    /** Floating window that owns a plugin editor. Closing it destroys the editor. */
+    class PluginEditorWindow final : public juce::DocumentWindow
+    {
+    public:
+        PluginEditorWindow (const juce::String& title, std::unique_ptr<juce::Component> editor, std::function<void()> onClose);
+        void closeButtonPressed() override;
+    private:
+        std::function<void()> onCloseCallback;
+    };
+
     /** Phase 0 spike window: device setup, file playback, recording and latency readout.
         Deliberately a test bench, not the product UI. */
     class MainComponent final : public juce::Component,
-                                private juce::Timer
+                                private juce::Timer,
+                                private juce::MidiKeyboardState::Listener
     {
     public:
         MainComponent();
@@ -44,6 +55,14 @@ namespace ms::app
         void measureLatency();
         void showStatus (const juce::String& message, bool isError = false);
         void refreshDeviceInfo();
+        void chooseInstrument();
+        void openInstrumentEditor();
+        void closeInstrumentEditor();
+        void removeInstrument();
+        void refreshInstrumentInfo();
+
+        void handleNoteOn (juce::MidiKeyboardState*, int channel, int note, float velocity) override;
+        void handleNoteOff (juce::MidiKeyboardState*, int channel, int note, float velocity) override;
 
         static juce::File recordingsFolder();
 
@@ -56,6 +75,14 @@ namespace ms::app
         juce::ToggleButton monitorToggle { "Monitor input" };
         juce::TextButton latencyButton { "Measure round trip" };
         juce::TextButton revealButton { "Show recordings" };
+        juce::TextButton loadPluginButton { "Load instrument" };
+        juce::TextButton editorButton { "Open editor" };
+        juce::TextButton removePluginButton { "Remove" };
+        juce::Label pluginLabel;
+
+        juce::MidiKeyboardState keyboardState;
+        juce::MidiKeyboardComponent keyboard { keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard };
+        std::unique_ptr<PluginEditorWindow> editorWindow;
 
         juce::Slider positionSlider { juce::Slider::LinearBar, juce::Slider::NoTextBox };
         juce::Label fileLabel, deviceLabel, formatLabel, latencyLabel, roundTripLabel, cpuLabel, statusLabel;

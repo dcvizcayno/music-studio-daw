@@ -4,6 +4,7 @@
 #include <ms/core/RoundTripDetector.h>
 
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace ms::engine
@@ -29,6 +30,18 @@ namespace ms::engine
     };
 
     using RoundTripState = core::RoundTripDetector::State;
+
+    /** What the user needs to know about a loaded plugin. */
+    struct PluginInfo
+    {
+        std::string name;
+        std::string vendor;
+        std::string version;
+        std::string format;           ///< "VST3", "CLAP", "AudioUnit", "LV2"
+        bool isInstrument = false;
+        bool hasEditor = false;
+        int latencySamples = 0;
+    };
 
     /** Phase 0 engine surface: device, single-file playback, input recording, latency.
 
@@ -69,6 +82,16 @@ namespace ms::engine
         virtual void startRoundTripMeasurement() = 0;
         [[nodiscard]] virtual RoundTripState roundTripState() const = 0;
         [[nodiscard]] virtual double lastRoundTripMilliseconds() const = 0;
+
+        // Instrument slot (spike 2): one plugin instrument mixed into the output.
+        /** Loads a VST3, CLAP, AU (macOS) or LV2 plugin file and makes it the active
+            instrument, replacing any previous one without stopping audio. */
+        virtual core::Result loadInstrument (const std::filesystem::path& pluginFile) = 0;
+        virtual void unloadInstrument() = 0;
+        [[nodiscard]] virtual std::optional<PluginInfo> instrumentInfo() const = 0;
+
+        /** Queues a note for the instrument. Safe from any non-audio thread. */
+        virtual void sendNote (int midiChannel, int noteNumber, float velocity, bool isNoteOn) = 0;
 
         // Metering (safe to poll from a UI timer)
         [[nodiscard]] virtual LevelReading inputPeak() = 0;   ///< Returns and resets the held peak.

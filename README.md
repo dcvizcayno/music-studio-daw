@@ -2,9 +2,18 @@
 
 An original, local-first DAW for artists who write, produce and record their own songs. Targets Windows, macOS and Linux.
 
-**Status: Phase 0 (foundations).** This is a test bench, not a usable DAW yet. See [the roadmap](docs/planning/04-mvp-roadmap.md).
+**Status: Phase 0 (foundations), spikes 1 and 2.** This is a test bench, not a usable DAW yet. See [the roadmap](docs/planning/04-mvp-roadmap.md).
 
-## What works today (Phase 0, spike 1)
+## What works today
+
+### Spike 2: plugin hosting
+
+- **Load instrument**: VST3, CLAP, AudioUnit (macOS) or LV2. Swapping instruments does not stop audio.
+- Play it with the on-screen keyboard or any MIDI controller (enable it under **Audio settings**)
+- **Open editor** shows the plugin's own window (VST3, AU, LV2 and CLAP)
+- CLAP hosting is our own code; see `docs/DECISIONS.md` ADR-0006 for what is and is not supported yet
+
+### Spike 1: audio device, playback, recording, latency
 
 - Opens the default audio device; full device, sample rate and buffer selection via **Audio settings**
 - Loads and plays WAV, AIFF, FLAC and Ogg files with a position bar
@@ -54,7 +63,8 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 | `src/engine-api` | The engine interface the rest of the product depends on |
 | `src/engine-juce` | Phase 0 engine on JUCE audio devices |
 | `src/app` | Spike application and design tokens v0 |
-| `tests` | Core and offline engine tests (no audio device needed) |
+| `tests` | Core, engine and plugin hosting tests (no audio device needed) |
+| `tests/fixtures` | Test-only CLAP and VST3 instruments built in CI (never shipped) |
 | `docs/DECISIONS.md` | Architecture decisions and dependency licence register |
 | `docs/planning` | Feature map, product concept, architecture, roadmap |
 

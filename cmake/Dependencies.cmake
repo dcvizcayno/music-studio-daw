@@ -13,6 +13,13 @@ FetchContent_Declare(JUCE
 
 FetchContent_MakeAvailable(JUCE)
 
+# CLAP: MIT. Headers only; we write our own host adapter (JUCE has no CLAP hosting).
+FetchContent_Declare(clap
+    GIT_REPOSITORY https://github.com/free-audio/clap.git
+    GIT_TAG        1.2.11
+    GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(clap)
+
 if(MS_BUILD_TESTS)
     # Catch2: Boost Software Licence 1.0.
     FetchContent_Declare(Catch2

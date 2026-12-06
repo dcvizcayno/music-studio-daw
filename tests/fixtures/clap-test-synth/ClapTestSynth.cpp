@@ -1,0 +1,181 @@
+// Minimal CLAP instrument used only by the host tests. Not shipped.
+// Monophonic sine: note on -> 0.5 amplitude sine at the note's frequency, note off -> silence.
+// Accepts CLAP note events and raw MIDI. One stereo output port, one note input port.
+
+#include <clap/clap.h>
+
+#include <cmath>
+#include <cstring>
+
+namespace
+{
+    constexpr double twoPi = 6.283185307179586;
+
+    struct Synth
+    {
+        clap_plugin_t plugin {};
+        const clap_host_t* host = nullptr;
+        double sampleRate = 48000.0;
+        double phase = 0.0;
+        double frequency = 0.0;
+        int activeKey = -1;
+        float amplitude = 0.0f;
+    };
+
+    const char* const features[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr };
+
+    const clap_plugin_descriptor_t descriptor = {
+        CLAP_VERSION_INIT,
+        "com.musicstudio.test.sine",
+        "MS Test Sine",
+        "Music Studio Tests",
+        "", "", "",
+        "1.0.0",
+        "Test fixture",
+        features
+    };
+
+    Synth& self (const clap_plugin_t* p) { return *static_cast<Synth*> (p->plugin_data); }
+
+    void noteOn (Synth& s, int key)
+    {
+        s.activeKey = key;
+        s.frequency = 440.0 * std::pow (2.0, (key - 69) / 12.0);
+        s.amplitude = 0.5f;
+    }
+
+    void noteOff (Synth& s, int key)
+    {
+        if (key == s.activeKey || key < 0)
+        {
+            s.activeKey = -1;
+            s.amplitude = 0.0f;
+        }
+    }
+
+    void handleEvent (Synth& s, const clap_event_header_t* e)
+    {
+        if (e->space_id != CLAP_CORE_EVENT_SPACE_ID)
+            return;
+
+        if (e->type == CLAP_EVENT_NOTE_ON)
+            noteOn (s, reinterpret_cast<const clap_event_note_t*> (e)->key);
+        else if (e->type == CLAP_EVENT_NOTE_OFF)
+            noteOff (s, reinterpret_cast<const clap_event_note_t*> (e)->key);
+        else if (e->type == CLAP_EVENT_MIDI)
+        {
+            const auto* m = reinterpret_cast<const clap_event_midi_t*> (e);
+            const int status = m->data[0] & 0xf0;
+            if (status == 0x90 && m->data[2] > 0) noteOn (s, m->data[1]);
+            else if (status == 0x80 || status == 0x90) noteOff (s, m->data[1]);
+        }
+    }
+
+    // Extensions -------------------------------------------------------------------
+    uint32_t audioPortsCount (const clap_plugin_t*, bool isInput) { return isInput ? 0 : 1; }
+    bool audioPortsGet (const clap_plugin_t*, uint32_t index, bool isInput, clap_audio_port_info_t* info)
+    {
+        if (isInput || index != 0)
+            return false;
+        info->id = 0;
+        std::strncpy (info->name, "Out", CLAP_NAME_SIZE);
+        info->flags = CLAP_AUDIO_PORT_IS_MAIN;
+        info->channel_count = 2;
+        info->port_type = CLAP_PORT_STEREO;
+        info->in_place_pair = CLAP_INVALID_ID;
+        return true;
+    }
+    const clap_plugin_audio_ports_t audioPorts = { audioPortsCount, audioPortsGet };
+
+    uint32_t notePortsCount (const clap_plugin_t*, bool isInput) { return isInput ? 1 : 0; }
+    bool notePortsGet (const clap_plugin_t*, uint32_t index, bool isInput, clap_note_port_info_t* info)
+    {
+        if (! isInput || index != 0)
+            return false;
+        info->id = 0;
+        info->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
+        info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
+        std::strncpy (info->name, "Notes", CLAP_NAME_SIZE);
+        return true;
+    }
+    const clap_plugin_note_ports_t notePorts = { notePortsCount, notePortsGet };
+
+    // Plugin -----------------------------------------------------------------------
+    bool init (const clap_plugin_t*) { return true; }
+    void destroy (const clap_plugin_t* p) { delete &self (p); }
+    bool activate (const clap_plugin_t* p, double sr, uint32_t, uint32_t) { self (p).sampleRate = sr; return true; }
+    void deactivate (const clap_plugin_t*) {}
+    bool startProcessing (const clap_plugin_t*) { return true; }
+    void stopProcessing (const clap_plugin_t*) {}
+    void reset (const clap_plugin_t* p) { self (p).amplitude = 0.0f; self (p).phase = 0.0; }
+
+    clap_process_status process (const clap_plugin_t* p, const clap_process_t* proc)
+    {
+        auto& s = self (p);
+        const auto numEvents = proc->in_events->size (proc->in_events);
+        uint32_t nextEvent = 0;
+
+        for (uint32_t i = 0; i < proc->frames_count; ++i)
+        {
+            while (nextEvent < numEvents)
+            {
+                const auto* e = proc->in_events->get (proc->in_events, nextEvent);
+                if (e->time > i)
+                    break;
+                handleEvent (s, e);
+                ++nextEvent;
+            }
+
+            float value = 0.0f;
+            if (s.amplitude > 0.0f)
+            {
+                value = s.amplitude * static_cast<float> (std::sin (s.phase));
+                s.phase += twoPi * s.frequency / s.sampleRate;
+                if (s.phase > twoPi)
+                    s.phase -= twoPi;
+            }
+
+            proc->audio_outputs[0].data32[0][i] = value;
+            proc->audio_outputs[0].data32[1][i] = value;
+        }
+
+        return CLAP_PROCESS_CONTINUE;
+    }
+
+    const void* getExtension (const clap_plugin_t*, const char* id)
+    {
+        if (std::strcmp (id, CLAP_EXT_AUDIO_PORTS) == 0) return &audioPorts;
+        if (std::strcmp (id, CLAP_EXT_NOTE_PORTS) == 0) return &notePorts;
+        return nullptr;
+    }
+
+    void onMainThread (const clap_plugin_t*) {}
+
+    // Factory and entry ------------------------------------------------------------
+    uint32_t factoryCount (const clap_plugin_factory_t*) { return 1; }
+    const clap_plugin_descriptor_t* factoryDescriptor (const clap_plugin_factory_t*, uint32_t index)
+    {
+        return index == 0 ? &descriptor : nullptr;
+    }
+    const clap_plugin_t* factoryCreate (const clap_plugin_factory_t*, const clap_host_t* host, const char* id)
+    {
+        if (! clap_version_is_compatible (host->clap_version) || std::strcmp (id, descriptor.id) != 0)
+            return nullptr;
+
+        auto* s = new Synth();
+        s->host = host;
+        s->plugin = { &descriptor, s, init, destroy, activate, deactivate, startProcessing, stopProcessing,
+                      reset, process, getExtension, onMainThread };
+        return &s->plugin;
+    }
+    const clap_plugin_factory_t factory = { factoryCount, factoryDescriptor, factoryCreate };
+
+    bool entryInit (const char*) { return true; }
+    void entryDeinit() {}
+    const void* entryGetFactory (const char* id)
+    {
+        return std::strcmp (id, CLAP_PLUGIN_FACTORY_ID) == 0 ? &factory : nullptr;
+    }
+}
+
+const clap_plugin_entry_t clap_entry = { CLAP_VERSION_INIT, entryInit, entryDeinit, entryGetFactory };

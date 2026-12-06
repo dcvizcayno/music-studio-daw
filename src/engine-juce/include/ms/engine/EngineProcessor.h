@@ -3,6 +3,8 @@
 #include <ms/core/Result.h>
 #include <ms/core/RoundTripDetector.h>
 #include <ms/engine/AudioEngine.h>
+#include <ms/engine/HostedPlugin.h>
+#include <ms/engine/MidiInputQueue.h>
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -65,6 +67,16 @@ namespace ms::engine
         [[nodiscard]] RoundTripState roundTripState() const noexcept { return detector.state(); }
         [[nodiscard]] double lastRoundTripMilliseconds() const noexcept;
 
+        // Instrument slot
+        /** Prepares the plugin (if a device is open) and swaps it in without stopping
+            audio. The previous instrument is released and destroyed on this thread after
+            the audio thread has stopped using it. Pass nullptr to remove. */
+        core::Result setInstrument (std::unique_ptr<HostedPlugin> plugin);
+        [[nodiscard]] HostedPlugin* instrument() const noexcept { return ownedInstrument.get(); }
+
+        /** Any non-audio thread. */
+        bool queueMidi (const juce::MidiMessage& message) noexcept { return midiQueue.push (message); }
+
         [[nodiscard]] LevelReading takeInputPeak() noexcept;
         [[nodiscard]] LevelReading takeOutputPeak() noexcept;
 
@@ -91,6 +103,16 @@ namespace ms::engine
         std::atomic<bool> monitoring { false };
         core::RoundTripDetector detector;
         PeakHold inputPeaks, outputPeaks;
+
+        void waitForAudioThreadToLeave() const noexcept;
+        void renderInstrument (HostedPlugin&, float* const* outputs, int numOutputs, int numSamples) noexcept;
+
+        std::unique_ptr<HostedPlugin> ownedInstrument;            // message thread
+        std::atomic<HostedPlugin*> activeInstrument { nullptr };  // read by the audio thread
+        std::atomic<bool> insideProcess { false };
+        MidiInputQueue midiQueue;
+        juce::MidiBuffer midiBlock;                               // audio thread, preallocated
+        juce::AudioBuffer<float> instrumentBuffer;                // audio thread, preallocated
 
         double preparedSampleRate = 0.0;
         int preparedInputs = 0;

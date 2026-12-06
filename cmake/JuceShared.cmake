@@ -10,6 +10,7 @@ target_link_libraries(ms_juce
         juce::juce_audio_basics
         juce::juce_audio_devices
         juce::juce_audio_formats
+        juce::juce_audio_processors
         juce::juce_audio_utils
         juce::juce_gui_basics
         juce::juce_gui_extra
@@ -28,6 +29,11 @@ target_compile_definitions(ms_juce
         JUCE_DISPLAY_SPLASH_SCREEN=0
         # ASIO stays off until the licence decision (ADR-0001); WASAPI is used on Windows.
         JUCE_ASIO=0
+        # Plugin hosting (spike 2). CLAP is hosted by our own adapter, not JUCE.
+        JUCE_PLUGINHOST_VST3=1
+        JUCE_PLUGINHOST_LV2=1
+        JUCE_PLUGINHOST_VST=0
+        $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
         $<$<PLATFORM_ID:Linux>:JUCE_JACK=1>
         $<$<PLATFORM_ID:Linux>:JUCE_ALSA=1>)
 
