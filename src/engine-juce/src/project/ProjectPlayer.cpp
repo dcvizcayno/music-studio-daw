@@ -37,6 +37,35 @@ namespace ms::engine
             }
         }
 
+        std::string encodeState (const std::vector<std::uint8_t>& bytes)
+        {
+            return juce::Base64::toBase64 (bytes.data(), bytes.size()).toStdString();
+        }
+
+        bool decodeState (const std::string& text, std::vector<std::uint8_t>& bytes)
+        {
+            juce::MemoryOutputStream out;
+            if (text.empty() || text.size() > HostedPlugin::maxStateBytes / 3 * 4 + 4
+                || ! juce::Base64::convertFromBase64 (out, juce::StringRef (text.c_str())))
+                return false;
+            const auto* p = static_cast<const std::uint8_t*> (out.getData());
+            bytes.assign (p, p + out.getDataSize());
+            return true;
+        }
+
+        /** Applies a song's stored state to a freshly loaded plugin. Returns an error or "". */
+        std::string restoreState (HostedPlugin& plugin, const std::string& stored)
+        {
+            if (stored.empty())
+                return {};
+            std::vector<std::uint8_t> bytes;
+            if (! decodeState (stored, bytes))
+                return "its saved settings are damaged, so it starts with its defaults";
+            if (! plugin.loadState (bytes))
+                return "it did not accept its saved settings, so it starts with its defaults";
+            return {};
+        }
+
         std::uint8_t toMidiVelocity (float v) noexcept
         {
             return static_cast<std::uint8_t> (std::clamp (static_cast<int> (std::lround (v * 127.0f)), 1, 127));
@@ -312,6 +341,43 @@ namespace ms::engine
         return { p.left.exchange (0.0f, std::memory_order_relaxed), p.right.exchange (0.0f, std::memory_order_relaxed) };
     }
 
+    int ProjectPlayer::capturePluginStates (model::Project& project)
+    {
+        const std::lock_guard lock (runtimeMutex);
+        int changed = 0;
+        auto capture = [&changed] (HostedPlugin* plugin, std::string& stored)
+        {
+            std::vector<std::uint8_t> bytes;
+            if (plugin == nullptr || ! plugin->saveState (bytes) || bytes.empty())
+                return;  // keep whatever the song had: never replace settings with nothing
+            if (auto text = encodeState (bytes); text != stored)
+            {
+                stored = std::move (text);
+                ++changed;
+            }
+        };
+
+        for (auto& inst : project.instruments)
+            if (inst.kind == model::InstrumentKind::plugin)
+                if (const auto it = instrumentCache.find (inst.id); it != instrumentCache.end())
+                    capture (it->second->plugin.get(), inst.pluginState);
+
+        for (auto& channel : project.mixer)
+            for (auto& fx : channel.effects)
+                if (fx.isPlugin())
+                    if (const auto it = effectCache.find (fx.id); it != effectCache.end() && it->second->matches (fx))
+                        capture (it->second->plugin.get(), fx.pluginState);
+        return changed;
+    }
+
+    void ProjectPlayer::forgetRuntimes()
+    {
+        const std::lock_guard lock (runtimeMutex);
+        // Published snapshots keep their own references, so the audio thread is unaffected.
+        instrumentCache.clear();
+        effectCache.clear();
+    }
+
     std::vector<HostedPlugin*> ProjectPlayer::plugins() const
     {
         const std::lock_guard lock (runtimeMutex);
@@ -475,6 +541,8 @@ namespace ms::engine
                             loadProblems.push_back (mc.name + ": " + error);
                             continue;
                         }
+                        if (const auto problem = restoreState (*runtime->plugin, fx.pluginState); ! problem.empty())
+                            loadProblems.push_back (mc.name + ": plugin effect loaded, but " + problem);
                     }
                     else if (const auto type = dsp::effectTypeFromString (fx.type))
                     {
@@ -561,6 +629,8 @@ namespace ms::engine
                                                       blockSize > 0 ? blockSize : 512, error);
                     if (runtime->plugin == nullptr)
                         loadProblems.push_back (inst.name + ": " + error);
+                    else if (const auto problem = restoreState (*runtime->plugin, inst.pluginState); ! problem.empty())
+                        loadProblems.push_back (inst.name + ": plugin loaded, but " + problem);
                 }
                 else
                 {

@@ -40,9 +40,20 @@ namespace ms::app
         lastAutosaveCheck = juce::Time::getMillisecondCounter();
     }
 
+    bool Studio::syncPluginStates()
+    {
+        if (audio.projectPlayer().capturePluginStates (song) == 0)
+            return false;
+        dirty = true;
+        ++editCount;
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+        return true;
+    }
+
     void Studio::autosaveNow()
     {
         lastAutosaveCheck = juce::Time::getMillisecondCounter();
+        syncPluginStates();
         if (recovery == nullptr || ! dirty)
             return;
         if (autosaveHasCopy && autosavedEdit == editCount)
@@ -463,7 +474,9 @@ namespace ms::app
         redoStack.clear();
         patternSel = instrumentSel = trackSel = clipSel = model::invalidId;
         validateSelection();
+        audio.projectPlayer().forgetRuntimes();   // a new song loads its plugins with their own settings
         pushToEngine();
+        audio.projectPlayer().capturePluginStates (song);   // baseline, so opening never counts as a change
         audio.projectPlayer().setPlayheadBeat (0.0);
         dirty = false;
         clearAutosave();
@@ -501,6 +514,7 @@ namespace ms::app
     core::Result Studio::saveTo (const juce::File& f)
     {
         const auto target = f.withFileExtension (songFileExtension);
+        syncPluginStates();
         auto result = saveProject (song, target);
         if (result.ok())
         {

@@ -94,6 +94,15 @@ namespace ms::engine
         [[nodiscard]] dsp::LoudnessReading loudnessReading() const noexcept { return loudness.reading(); }
         void resetLoudness() noexcept { loudness.requestReset(); }
 
+        /** Copies every loaded plugin's current state into the song (base64), so saving
+            keeps each plugin's sound and settings. Returns how many states changed.
+            A plugin's stored state is applied only when the plugin is loaded. */
+        int capturePluginStates (model::Project& project);
+
+        /** Drops every cached instrument and insert, so the next setProject() loads
+            them fresh (with their stored state). Use when a different song is opened. */
+        void forgetRuntimes();
+
         /** Every hosted plugin currently owned by the song (instruments and inserts). */
         [[nodiscard]] std::vector<HostedPlugin*> plugins() const;
 

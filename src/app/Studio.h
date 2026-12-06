@@ -46,6 +46,10 @@ namespace ms::app
         [[nodiscard]] bool canUndo() const noexcept { return ! undoStack.empty(); }
         [[nodiscard]] bool canRedo() const noexcept { return ! redoStack.empty(); }
         [[nodiscard]] bool isDirty() const noexcept { return dirty; }
+        /** Copies every plugin's current settings into the song. A plugin whose settings
+            changed since the last copy marks the song as changed (not an undo step).
+            Called before saving, autosaving and asking about unsaved changes. */
+        bool syncPluginStates();
 
         // Selection
         [[nodiscard]] model::Id selectedPattern() const noexcept { return patternSel; }

@@ -4,6 +4,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 using namespace ms;
@@ -421,4 +422,74 @@ TEST_CASE ("A split pattern clip plays the same notes as before the split", "[pl
         maxDiff = std::max (maxDiff, std::fabs (whole.left[i] - split.left[i]));
     CHECK (whole.peak() > 0.01f);
     CHECK (maxDiff < 1.0e-4f);   // same notes, same times
+}
+
+namespace
+{
+    std::string clapLevelState (float level)
+    {
+        unsigned char bytes[8] = { 'M', 'S', 'v', '1' };
+        std::memcpy (bytes + 4, &level, 4);
+        return juce::Base64::toBase64 (bytes, sizeof (bytes)).toStdString();
+    }
+
+    /** One CLAP test-synth instrument playing A4 for the first beat. */
+    model::Project pluginSong (const std::string& state)
+    {
+        model::Project p;
+        const auto inst = p.addInstrument ("Sine", model::InstrumentKind::plugin, MS_TEST_CLAP_PLUGIN);
+        p.instruments.back().pluginState = state;
+        const auto pattern = p.addPattern ("A");
+        p.addNote (pattern, inst, { model::invalidId, 0.0, 1.0, 69, 1.0f });
+        p.addPatternClip (p.addTrack ("T"), pattern, 0.0);
+        return p;
+    }
+
+    float renderPeak (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        return render (player, static_cast<int> (0.3 * sr / block)).peak();
+    }
+}
+
+TEST_CASE ("ProjectPlayer restores plugin state from the song and captures it back", "[player][plugins][state]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+
+    const auto quiet = renderPeak (pluginSong (clapLevelState (0.25f)));
+    const auto normal = renderPeak (pluginSong ({}));
+    REQUIRE (normal > 0.01f);
+    CHECK_THAT (quiet / normal, Catch::Matchers::WithinAbs (0.5, 0.02));
+
+    // Capturing fills an empty state and leaves an unchanged one alone.
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto song = pluginSong ({});
+    player.setProject (song);
+    CHECK (player.capturePluginStates (song) == 1);
+    CHECK (song.instruments.back().pluginState == clapLevelState (0.5f));
+    CHECK (player.capturePluginStates (song) == 0);
+
+    // State is applied when the plugin loads, not on every edit (undo must not reset a plugin).
+    song.instruments.back().pluginState = clapLevelState (0.25f);
+    player.setProject (song);
+    CHECK (player.capturePluginStates (song) == 1);
+    CHECK (song.instruments.back().pluginState == clapLevelState (0.5f));
+
+    // forgetRuntimes() reloads plugins with the song's state.
+    song.instruments.back().pluginState = clapLevelState (0.25f);
+    player.forgetRuntimes();
+    player.setProject (song);
+    CHECK (player.capturePluginStates (song) == 0);
+    CHECK (player.problems().empty());
+
+    // Damaged state: the plugin still loads, with a problem reported.
+    song.instruments.back().pluginState = "!!not base64!!";
+    player.forgetRuntimes();
+    player.setProject (song);
+    REQUIRE (player.problems().size() == 1);
+    CHECK (player.problems().front().find ("defaults") != std::string::npos);
 }

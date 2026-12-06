@@ -42,6 +42,7 @@ namespace ms::model
         std::string name;
         InstrumentKind kind = InstrumentKind::synth;
         std::string pluginPath;     ///< UTF-8, only for InstrumentKind::plugin
+        std::string pluginState;    ///< the plugin's own saved state, base64 (empty = its defaults)
         std::string preset = "keys";  ///< built-in synth sound: "bass", "keys", "lead", "pad"
         std::uint32_t colour = 0xff7c5cffu;
         float volume = 0.8f;        ///< linear 0..1.25
@@ -108,6 +109,7 @@ namespace ms::model
         std::map<std::string, float> params; ///< missing ids use the effect's defaults
         bool bypassed = false;
         int sidechain = -1;                  ///< mixer channel that keys this effect, -1 = itself
+        std::string pluginState;             ///< the plugin's own saved state, base64
 
         [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
     };
