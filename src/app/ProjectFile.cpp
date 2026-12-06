@@ -327,7 +327,7 @@ namespace ms::app
             }
 
         if (p.mixer.empty())
-            p.mixer.push_back ({ "Master", 1.0f, 0.0f, false, false, {} });
+            p.mixer.push_back ({ "Master", 1.0f, 0.0f, false, false, {}, {}, 0 });
         if (p.mixer.size() > static_cast<size_t> (model::Project::maxMixerChannels))
             p.mixer.resize (static_cast<size_t> (model::Project::maxMixerChannels));
 

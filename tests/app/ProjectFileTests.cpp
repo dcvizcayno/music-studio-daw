@@ -15,7 +15,7 @@ TEST_CASE ("Songs survive a save and load round trip", "[songfile]")
     original.findEffect (comp)->params["ratio"] = 6.0f;
     original.findEffect (comp)->sidechain = 1;
     original.findEffect (comp)->bypassed = true;
-    original.mixer[3].sends.push_back ({ 5, 0.4f, true });
+    original.mixer[3].sends = { { 5, 0.4f, true } };  // replaces the demo's reverb send
     original.mixer[4].output = 5;
     const auto drums = original.tracks.front().id;
     original.addAudioClip (drums, "/audio/take 1.wav", 8.0, 4.0);

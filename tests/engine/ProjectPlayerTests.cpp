@@ -116,7 +116,7 @@ TEST_CASE ("ProjectPlayer mutes, solos and stops cleanly", "[player]")
     CHECK (soloRender.finite());
 
     player.stop();
-    render (player, static_cast<int> (sr / block));  // one second of release tails
+    render (player, static_cast<int> (sr / block) * 4);  // release and reverb-bus tails
     CHECK (render (player, 20).peak() < 1.0e-3f);
     player.collectGarbage();
 }

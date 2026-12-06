@@ -142,7 +142,7 @@ namespace ms::app
     int EffectEditor::channel() const
     {
         int ch = -1;
-        studio.project().findEffect (effectId, &ch);
+        (void) studio.project().findEffect (effectId, &ch);
         return ch;
     }
 

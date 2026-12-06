@@ -312,6 +312,12 @@ TEST_CASE ("Claude client reaches the API", "[.network]")
 TEST_CASE ("Effect and send tools edit the mixer and refuse bad input", "[assistant][mixer]")
 {
     auto p = model::Project::createDemo();
+    for (auto& m : p.mixer)   // start from a plain mixer, without the demo's effects and sends
+    {
+        m.effects.clear();
+        m.sends.clear();
+        m.output = 0;
+    }
     const auto kick = p.instruments.front().mixerChannel;
     const auto bass = p.instruments[5].mixerChannel;
     REQUIRE (kick != bass);

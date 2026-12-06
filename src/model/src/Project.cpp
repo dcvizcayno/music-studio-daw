@@ -198,7 +198,7 @@ namespace ms::model
 
     Project::Project()
     {
-        mixer.push_back ({ "Master", 1.0f, 0.0f, false, false, {} });
+        mixer.push_back ({ "Master", 1.0f, 0.0f, false, false, {}, {}, 0 });
     }
 
     Instrument* Project::findInstrument (Id id)
@@ -254,7 +254,7 @@ namespace ms::model
         // Give every instrument its own mixer channel while there is room.
         if (static_cast<int> (mixer.size()) < maxMixerChannels)
         {
-            mixer.push_back ({ inst.name, 0.8f, 0.0f, false, false, {} });
+            mixer.push_back ({ inst.name, 0.8f, 0.0f, false, false, {}, {}, 0 });
             inst.mixerChannel = static_cast<int> (mixer.size()) - 1;
         }
         else
