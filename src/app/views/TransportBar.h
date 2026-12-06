@@ -1,0 +1,57 @@
+#pragma once
+
+#include "ViewUtils.h"
+
+namespace ms::app
+{
+    /** Top bar: song file actions, undo/redo, transport, position, tempo, time
+        signature, CPU and output meter. */
+    class TransportBar final : public juce::Component,
+                               private Studio::Listener,
+                               private juce::Timer
+    {
+    public:
+        explicit TransportBar (Studio&);
+        ~TransportBar() override;
+
+        void paint (juce::Graphics&) override;
+        void resized() override;
+
+        /** Runs one UI refresh immediately (headless screenshots). */
+        void tick() { timerCallback(); }
+
+        std::function<void()> onNew, onOpen, onSave, onExport, onToggleBrowser, onSettings;
+        ui::IconButton browserButton { "Show or hide the browser (B)", ui::icons::browser() };
+
+    private:
+        void projectChanged() override;
+        void transportChanged() override;
+        void selectionChanged() override {}
+        void timerCallback() override;
+        void refresh();
+
+        Studio& studio;
+        ui::IconButton newButton { "New song (Ctrl+N)", ui::icons::plus() },
+                       openButton { "Open song (Ctrl+O)", ui::icons::folder() },
+                       saveButton { "Save song (Ctrl+S)", ui::icons::save() },
+                       exportButton { "Export audio (WAV, Ctrl+E)", ui::icons::exportAudio() },
+                       undoButton { "Undo (Ctrl+Z)", ui::icons::undo() },
+                       redoButton { "Redo (Ctrl+Shift+Z)", ui::icons::redo() },
+                       startButton { "Go to start (Home)", ui::icons::toStart() },
+                       stopButton { "Stop (press twice to return to start)", ui::icons::stop() },
+                       playButton { "Play / stop (Space)", ui::icons::play(), ui::colour::success },
+                       recordButton { "Record onto the armed track (R)", ui::icons::record(), ui::colour::record },
+                       loopButton { "Loop (L)", ui::icons::loop() },
+                       metronomeButton { "Metronome (M)", ui::icons::metronome() },
+                       settingsButton { "Audio and MIDI settings", ui::icons::gear() };
+        ui::DragNumber tempo { 20.0, 999.0, 0.1, 1 };
+        ui::LevelMeter outputMeter;
+        juce::Rectangle<int> positionArea, signatureArea, cpuArea, titleArea;
+        juce::String positionText, timeText;
+        double cpu = 0.0;
+
+        void mouseDown (const juce::MouseEvent&) override;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransportBar)
+    };
+}

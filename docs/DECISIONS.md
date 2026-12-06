@@ -55,6 +55,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Known limits, to fix in later phases:** plugins run in-process (a crashing plugin crashes the app; sandboxing is Phase 3); no plugin delay compensation; no state save/load; CLAP `request_restart` is ignored; AU plugins that require asynchronous instantiation fail to load; effects receive no audio input yet; scanning is per file, not a library scan.
 - **Testing:** CI builds two test-only instruments (a CLAP sine and a JUCE VST3 sine) and checks pitch, level, note-off, bad-file handling, and swapping instruments 20 times while a simulated audio thread runs.
 
+## ADR-0007: Studio app architecture (increment 1)
+
+- **Status:** Accepted
+- **Song model** (`src/model`) is plain C++ with no framework types. Only the message thread edits it.
+- **Engine handoff:** every edit compiles an immutable snapshot (sorted note events, resolved instrument and plugin pointers, mixer gains) and publishes it with one atomic store. The audio thread never locks or frees memory; old snapshots are deleted on the message thread once the audio thread has finished at least one full block after the swap. Instruments, inserts and audio files are cached by id or path, so edits never restart a plugin or reload a file. Held notes are released only when the note schedule changes, so mixer moves never cut notes.
+- **Undo** stores whole copies of the song (200 steps). Simple and correct at this song size; to be replaced by command-based undo when songs grow.
+- **Song files** (`.mssong`): JSON with a format name and version, written to a temporary file and then swapped in. Audio is referenced by absolute path for now; project folders with relative paths come with the project bundle work.
+- **Built-in instruments** are synthesised in code, so the app ships with no sample licensing.
+- **Design system:** all colours, spacing, sizes and type are tokens in `src/app/Theme.h`; a custom LookAndFeel applies them to stock controls. Icons are original vector paths. Fonts: Inter (UI) and JetBrains Mono (numbers), both SIL OFL 1.1, embedded in the binary.
+- **Known limits:** constant tempo, no automation, no sends, plugin state is not saved, audio files are loaded fully into memory (30 minute cap per file), the browser lists plugin files without loading them, no plugin delay compensation.
+
 ---
 
 ## Dependency and licence register
@@ -67,3 +78,5 @@ Short records of decisions that shape the project. Newest last. Status is one of
 | CLAP headers | 1.2.11 | MIT | CLAP hosting | Not yet (ADR-0001) |
 | VST3 SDK | bundled with JUCE 8.0.9 | MIT since 3.8 (check the copy JUCE bundles before release) | VST3 hosting | Not yet (ADR-0001) |
 | LV2 / lilv (bundled with JUCE) | bundled with JUCE 8.0.9 | ISC | LV2 hosting | Not yet (ADR-0001) |
+| Inter typeface | 4.1 | SIL OFL 1.1 | UI font, embedded | Yes (OFL allows bundling) |
+| JetBrains Mono typeface | 2.304 | SIL OFL 1.1 | Numbers and time, embedded | Yes (OFL allows bundling) |

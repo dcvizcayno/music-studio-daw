@@ -1,0 +1,704 @@
+#include "Widgets.h"
+
+#include <cmath>
+
+namespace ms::ui
+{
+    namespace icons
+    {
+        namespace
+        {
+            /** Turns a line drawing into a fillable outline so every icon is drawn the same way. */
+            juce::Path stroked (const juce::Path& p, float width = 1.8f)
+            {
+                juce::Path out;
+                juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (out, p);
+                return out;
+            }
+        }
+
+        juce::Path play()
+        {
+            juce::Path p;
+            p.addTriangle (7.0f, 5.0f, 7.0f, 19.0f, 19.0f, 12.0f);
+            return p;
+        }
+
+        juce::Path stop()
+        {
+            juce::Path p;
+            p.addRoundedRectangle (6.5f, 6.5f, 11.0f, 11.0f, 1.5f);
+            return p;
+        }
+
+        juce::Path record()
+        {
+            juce::Path p;
+            p.addEllipse (6.0f, 6.0f, 12.0f, 12.0f);
+            return p;
+        }
+
+        juce::Path toStart()
+        {
+            juce::Path p;
+            p.addRectangle (5.5f, 6.0f, 2.2f, 12.0f);
+            p.addTriangle (18.0f, 6.0f, 18.0f, 18.0f, 9.0f, 12.0f);
+            return p;
+        }
+
+        juce::Path loop()
+        {
+            juce::Path p;
+            p.startNewSubPath (5.0f, 13.0f);
+            p.lineTo (5.0f, 10.0f);
+            p.quadraticTo (5.0f, 7.0f, 8.0f, 7.0f);
+            p.lineTo (18.0f, 7.0f);
+            p.startNewSubPath (15.5f, 4.5f);
+            p.lineTo (18.0f, 7.0f);
+            p.lineTo (15.5f, 9.5f);
+            p.startNewSubPath (19.0f, 11.0f);
+            p.lineTo (19.0f, 14.0f);
+            p.quadraticTo (19.0f, 17.0f, 16.0f, 17.0f);
+            p.lineTo (6.0f, 17.0f);
+            p.startNewSubPath (8.5f, 14.5f);
+            p.lineTo (6.0f, 17.0f);
+            p.lineTo (8.5f, 19.5f);
+            return stroked (p);
+        }
+
+        juce::Path metronome()
+        {
+            juce::Path p;
+            p.startNewSubPath (9.0f, 4.5f);
+            p.lineTo (15.0f, 4.5f);
+            p.lineTo (18.5f, 19.5f);
+            p.lineTo (5.5f, 19.5f);
+            p.closeSubPath();
+            p.startNewSubPath (12.0f, 16.0f);
+            p.lineTo (17.0f, 7.5f);
+            p.startNewSubPath (7.5f, 15.5f);
+            p.lineTo (16.5f, 15.5f);
+            return stroked (p, 1.6f);
+        }
+
+        juce::Path plus()
+        {
+            juce::Path p;
+            p.startNewSubPath (12.0f, 5.5f);
+            p.lineTo (12.0f, 18.5f);
+            p.startNewSubPath (5.5f, 12.0f);
+            p.lineTo (18.5f, 12.0f);
+            return stroked (p, 2.0f);
+        }
+
+        juce::Path minus()
+        {
+            juce::Path p;
+            p.startNewSubPath (5.5f, 12.0f);
+            p.lineTo (18.5f, 12.0f);
+            return stroked (p, 2.0f);
+        }
+
+        juce::Path follow()
+        {
+            juce::Path p;
+            p.startNewSubPath (12.0f, 4.0f);
+            p.lineTo (12.0f, 20.0f);
+            p.startNewSubPath (15.0f, 9.0f);
+            p.lineTo (19.0f, 12.0f);
+            p.lineTo (15.0f, 15.0f);
+            auto out = stroked (p, 1.8f);
+            out.addTriangle (8.5f, 4.0f, 15.5f, 4.0f, 12.0f, 8.0f);
+            return out;
+        }
+
+        juce::Path folder()
+        {
+            juce::Path p;
+            p.startNewSubPath (4.0f, 7.0f);
+            p.lineTo (4.0f, 18.0f);
+            p.lineTo (20.0f, 18.0f);
+            p.lineTo (20.0f, 9.0f);
+            p.lineTo (12.0f, 9.0f);
+            p.lineTo (10.0f, 6.0f);
+            p.lineTo (4.0f, 6.0f);
+            p.closeSubPath();
+            return stroked (p, 1.6f);
+        }
+
+        juce::Path save()
+        {
+            juce::Path p;
+            p.startNewSubPath (5.0f, 5.0f);
+            p.lineTo (16.0f, 5.0f);
+            p.lineTo (19.0f, 8.0f);
+            p.lineTo (19.0f, 19.0f);
+            p.lineTo (5.0f, 19.0f);
+            p.closeSubPath();
+            p.startNewSubPath (8.0f, 5.0f);
+            p.lineTo (8.0f, 9.5f);
+            p.lineTo (15.0f, 9.5f);
+            p.lineTo (15.0f, 5.0f);
+            p.startNewSubPath (8.0f, 19.0f);
+            p.lineTo (8.0f, 14.0f);
+            p.lineTo (16.0f, 14.0f);
+            p.lineTo (16.0f, 19.0f);
+            return stroked (p, 1.5f);
+        }
+
+        juce::Path exportAudio()
+        {
+            juce::Path p;
+            p.startNewSubPath (12.0f, 4.5f);
+            p.lineTo (12.0f, 14.5f);
+            p.startNewSubPath (8.0f, 10.5f);
+            p.lineTo (12.0f, 14.5f);
+            p.lineTo (16.0f, 10.5f);
+            p.startNewSubPath (5.0f, 15.0f);
+            p.lineTo (5.0f, 19.0f);
+            p.lineTo (19.0f, 19.0f);
+            p.lineTo (19.0f, 15.0f);
+            return stroked (p, 1.7f);
+        }
+
+        juce::Path undo()
+        {
+            juce::Path p;
+            p.startNewSubPath (8.0f, 6.0f);
+            p.lineTo (4.5f, 9.5f);
+            p.lineTo (8.0f, 13.0f);
+            p.startNewSubPath (5.0f, 9.5f);
+            p.lineTo (14.0f, 9.5f);
+            p.quadraticTo (19.5f, 9.5f, 19.5f, 14.0f);
+            p.quadraticTo (19.5f, 18.5f, 14.0f, 18.5f);
+            p.lineTo (10.0f, 18.5f);
+            return stroked (p);
+        }
+
+        juce::Path redo()
+        {
+            auto p = undo();
+            p.applyTransform (juce::AffineTransform::scale (-1.0f, 1.0f).translated (24.0f, 0.0f));
+            return p;
+        }
+
+        juce::Path browser()
+        {
+            juce::Path p;
+            p.addRoundedRectangle (4.0f, 5.0f, 16.0f, 14.0f, 2.0f);
+            p.startNewSubPath (10.0f, 5.0f);
+            p.lineTo (10.0f, 19.0f);
+            return stroked (p, 1.6f);
+        }
+
+        juce::Path arrange()
+        {
+            juce::Path p;
+            p.addRoundedRectangle (3.0f, 5.0f, 9.0f, 4.0f, 1.2f);
+            p.addRoundedRectangle (8.0f, 10.5f, 13.0f, 4.0f, 1.2f);
+            p.addRoundedRectangle (5.0f, 16.0f, 8.0f, 4.0f, 1.2f);
+            p.addRoundedRectangle (14.0f, 16.0f, 6.0f, 4.0f, 1.2f);
+            return p;
+        }
+
+        juce::Path steps()
+        {
+            juce::Path p;
+            for (int row = 0; row < 3; ++row)
+                for (int col = 0; col < 4; ++col)
+                    if ((row + col) % 3 != 1)
+                        p.addRoundedRectangle (3.5f + static_cast<float> (col) * 4.5f, 5.0f + static_cast<float> (row) * 5.0f, 3.5f, 3.5f, 0.8f);
+            return p;
+        }
+
+        juce::Path piano()
+        {
+            juce::Path p;
+            p.addRoundedRectangle (4.0f, 5.0f, 5.0f, 3.0f, 1.0f);
+            p.addRoundedRectangle (10.0f, 9.0f, 8.0f, 3.0f, 1.0f);
+            p.addRoundedRectangle (7.0f, 13.0f, 6.0f, 3.0f, 1.0f);
+            p.addRoundedRectangle (14.0f, 17.0f, 6.0f, 3.0f, 1.0f);
+            return p;
+        }
+
+        juce::Path mixer()
+        {
+            juce::Path p;
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto x = 6.0f + static_cast<float> (i) * 6.0f;
+                p.startNewSubPath (x, 4.5f);
+                p.lineTo (x, 19.5f);
+            }
+            auto out = stroked (p, 1.4f);
+            out.addRoundedRectangle (4.0f, 13.0f, 4.0f, 3.0f, 1.0f);
+            out.addRoundedRectangle (10.0f, 7.0f, 4.0f, 3.0f, 1.0f);
+            out.addRoundedRectangle (16.0f, 11.0f, 4.0f, 3.0f, 1.0f);
+            return out;
+        }
+
+        juce::Path gear()
+        {
+            juce::Path p;
+            const juce::Point<float> c (12.0f, 12.0f);
+            for (int i = 0; i < 8; ++i)
+            {
+                const auto a = juce::MathConstants<float>::twoPi * static_cast<float> (i) / 8.0f;
+                p.startNewSubPath (c.getPointOnCircumference (5.5f, a));
+                p.lineTo (c.getPointOnCircumference (8.0f, a));
+            }
+            auto out = stroked (p, 2.6f);
+            juce::Path ring;
+            ring.addEllipse (6.5f, 6.5f, 11.0f, 11.0f);
+            out.addPath (stroked (ring, 1.8f));
+            return out;
+        }
+
+        juce::Path wave()
+        {
+            juce::Path p;
+            const float heights[] { 3, 7, 11, 6, 13, 9, 4, 8, 5 };
+            for (int i = 0; i < 9; ++i)
+            {
+                const auto x = 4.0f + static_cast<float> (i) * 2.0f;
+                p.startNewSubPath (x, 12.0f - heights[i] * 0.5f);
+                p.lineTo (x, 12.0f + heights[i] * 0.5f);
+            }
+            return stroked (p, 1.3f);
+        }
+
+        juce::Path plug()
+        {
+            juce::Path p;
+            p.startNewSubPath (9.0f, 4.0f);
+            p.lineTo (9.0f, 8.0f);
+            p.startNewSubPath (15.0f, 4.0f);
+            p.lineTo (15.0f, 8.0f);
+            p.startNewSubPath (6.0f, 8.0f);
+            p.lineTo (18.0f, 8.0f);
+            p.lineTo (18.0f, 11.0f);
+            p.quadraticTo (18.0f, 16.0f, 12.0f, 16.0f);
+            p.quadraticTo (6.0f, 16.0f, 6.0f, 11.0f);
+            p.closeSubPath();
+            p.startNewSubPath (12.0f, 16.0f);
+            p.lineTo (12.0f, 20.0f);
+            return stroked (p, 1.6f);
+        }
+
+        juce::Path drum()
+        {
+            juce::Path p;
+            p.addEllipse (5.0f, 6.0f, 14.0f, 5.0f);
+            p.startNewSubPath (5.0f, 8.5f);
+            p.lineTo (5.0f, 15.5f);
+            p.quadraticTo (12.0f, 21.0f, 19.0f, 15.5f);
+            p.lineTo (19.0f, 8.5f);
+            return stroked (p, 1.6f);
+        }
+
+        juce::Path keys()
+        {
+            juce::Path p;
+            p.addRoundedRectangle (4.0f, 5.0f, 16.0f, 14.0f, 1.5f);
+            for (int i = 1; i < 4; ++i)
+            {
+                p.startNewSubPath (4.0f + static_cast<float> (i) * 4.0f, 12.0f);
+                p.lineTo (4.0f + static_cast<float> (i) * 4.0f, 19.0f);
+            }
+            auto out = stroked (p, 1.4f);
+            for (int i : { 0, 1, 2 })
+                out.addRectangle (6.6f + static_cast<float> (i) * 4.0f, 5.0f, 2.8f, 7.0f);
+            return out;
+        }
+
+        juce::Path search()
+        {
+            juce::Path p;
+            p.addEllipse (5.0f, 5.0f, 10.0f, 10.0f);
+            p.startNewSubPath (13.5f, 13.5f);
+            p.lineTo (19.0f, 19.0f);
+            return stroked (p, 1.8f);
+        }
+
+        juce::Path magnet()
+        {
+            juce::Path p;
+            p.startNewSubPath (6.0f, 5.0f);
+            p.lineTo (6.0f, 12.0f);
+            p.quadraticTo (6.0f, 18.5f, 12.0f, 18.5f);
+            p.quadraticTo (18.0f, 18.5f, 18.0f, 12.0f);
+            p.lineTo (18.0f, 5.0f);
+            auto out = stroked (p, 3.0f);
+            return out;
+        }
+    }
+
+    void drawIcon (juce::Graphics& g, const juce::Path& icon, juce::Rectangle<float> box, juce::Colour c, bool filled)
+    {
+        const auto transform = juce::RectanglePlacement (juce::RectanglePlacement::centred)
+                                   .getTransformToFit ({ 0.0f, 0.0f, 24.0f, 24.0f }, box);
+        g.setColour (c);
+        if (filled)
+            g.fillPath (icon, transform);
+        else
+            g.strokePath (icon, juce::PathStrokeType (1.6f), transform);
+    }
+
+    juce::String gainToDbText (float gain)
+    {
+        if (gain <= 0.00001f)
+            return "-inf";
+        const auto db = juce::Decibels::gainToDecibels (gain);
+        return (db > 0.05f ? "+" : "") + juce::String (db, 1);
+    }
+
+    // ---------------------------------------------------------------------------------
+    IconButton::IconButton (const juce::String& name, juce::Path i, juce::Colour on)
+        : juce::Button (name), icon (std::move (i)), onColour (on)
+    {
+        setTooltip (name);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+    {
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        const bool on = getToggleState();
+
+        juce::Colour fill = flat ? juce::Colours::transparentBlack : colour::control;
+        if (on)
+            fill = onColour.withAlpha (0.18f);
+        if (down)
+            fill = on ? onColour.withAlpha (0.28f) : colour::controlDown;
+        else if (highlighted)
+            fill = on ? onColour.withAlpha (0.24f) : colour::controlHover;
+
+        g.setColour (fill);
+        g.fillRoundedRectangle (r, size::radius);
+        if (! flat || on)
+        {
+            g.setColour (on ? onColour.withAlpha (0.55f) : colour::hairline.brighter (0.12f));
+            g.drawRoundedRectangle (r, size::radius, 1.0f);
+        }
+
+        auto content = getLocalBounds().toFloat();
+        const auto iconSize = std::min (18.0f, content.getHeight() - 8.0f);
+        auto iconColour = on ? onColour : (isEnabled() ? colour::text : colour::textFaint);
+        if (! on && ! highlighted && isEnabled())
+            iconColour = colour::textDim.interpolatedWith (colour::text, 0.4f);
+
+        if (label.isEmpty())
+        {
+            drawIcon (g, icon, content.withSizeKeepingCentre (iconSize, iconSize), iconColour, filled);
+            return;
+        }
+
+        const auto f = font (type::label, Weight::medium);
+        const auto textWidth = juce::GlyphArrangement::getStringWidth (f, label);
+        const auto total = iconSize + 6.0f + textWidth;
+        auto row = content.withSizeKeepingCentre (total, content.getHeight());
+        drawIcon (g, icon, row.removeFromLeft (iconSize).withSizeKeepingCentre (iconSize, iconSize), iconColour, filled);
+        row.removeFromLeft (6.0f);
+        g.setColour (on ? colour::text : iconColour);
+        g.setFont (f);
+        g.drawText (label, row, juce::Justification::centredLeft);
+    }
+
+    PillToggle::PillToggle (const juce::String& labelText, juce::Colour on) : juce::Button (labelText), onColour (on)
+    {
+        setClickingTogglesState (true);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    void PillToggle::paintButton (juce::Graphics& g, bool highlighted, bool down)
+    {
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        const bool on = getToggleState();
+        g.setColour (on ? onColour : down ? colour::controlDown : highlighted ? colour::controlHover : colour::control);
+        g.fillRoundedRectangle (r, size::radiusSmall);
+        if (! on)
+        {
+            g.setColour (colour::hairline.brighter (0.12f));
+            g.drawRoundedRectangle (r, size::radiusSmall, 1.0f);
+        }
+        g.setColour (on ? colour::canvas : colour::textDim);
+        g.setFont (font (type::caption, Weight::semibold));
+        g.drawText (getButtonText(), r, juce::Justification::centred);
+    }
+
+    // ---------------------------------------------------------------------------------
+    float LevelMeter::toPosition (float gain) noexcept
+    {
+        // -60 dB .. +6 dB mapped with a gentle curve so the top 20 dB get most of the height.
+        if (gain <= 0.001f)
+            return 0.0f;
+        const auto db = juce::jlimit (-60.0f, 6.0f, juce::Decibels::gainToDecibels (gain));
+        const auto x = (db + 60.0f) / 66.0f;
+        return std::pow (x, 1.6f);
+    }
+
+    void LevelMeter::setLevels (float left, float right)
+    {
+        constexpr float decay = 0.86f;
+        constexpr int holdFrames = 45;
+
+        levelL = std::max (left, levelL * decay);
+        levelR = std::max (right, levelR * decay);
+
+        if (left >= holdL) { holdL = left; holdTicksL = holdFrames; } else if (--holdTicksL <= 0) holdL *= 0.95f;
+        if (right >= holdR) { holdR = right; holdTicksR = holdFrames; } else if (--holdTicksR <= 0) holdR *= 0.95f;
+
+        clipped = clipped || left > 1.0f || right > 1.0f;
+        repaint();
+    }
+
+    void LevelMeter::drawBar (juce::Graphics& g, juce::Rectangle<float> r, float level, float hold) const
+    {
+        g.setColour (colour::meterTrack);
+        g.fillRoundedRectangle (r, 1.5f);
+
+        const auto h = r.getHeight();
+        const auto top = r.getBottom() - h * toPosition (level);
+        if (top < r.getBottom())
+        {
+            juce::ColourGradient grad (colour::meterHigh, r.getX(), r.getY(), colour::meterLow, r.getX(), r.getBottom(), false);
+            grad.addColour (1.0 - toPosition (juce::Decibels::decibelsToGain (0.0f)), colour::meterHigh);
+            grad.addColour (1.0 - toPosition (juce::Decibels::decibelsToGain (-6.0f)), colour::meterMid);
+            grad.addColour (1.0 - toPosition (juce::Decibels::decibelsToGain (-18.0f)), colour::meterLow);
+            g.setGradientFill (grad);
+            g.fillRoundedRectangle (r.withTop (top), 1.5f);
+        }
+
+        if (hold > 0.001f)
+        {
+            const auto y = r.getBottom() - h * toPosition (hold);
+            g.setColour (hold > 1.0f ? colour::meterHigh : colour::text.withAlpha (0.8f));
+            g.fillRect (r.getX(), y, r.getWidth(), 1.5f);
+        }
+    }
+
+    void LevelMeter::paint (juce::Graphics& g)
+    {
+        auto r = getLocalBounds().toFloat();
+        auto clipLed = r.removeFromTop (4.0f);
+        r.removeFromTop (2.0f);
+
+        g.setColour (clipped ? colour::meterHigh : colour::meterTrack);
+        g.fillRoundedRectangle (clipLed, 1.0f);
+
+        if (scale && r.getWidth() > 30.0f)
+        {
+            auto scaleArea = r.removeFromRight (18.0f);
+            g.setFont (monoFont (9.0f));
+            for (float db : { 0.0f, -6.0f, -12.0f, -24.0f, -48.0f })
+            {
+                const auto y = r.getBottom() - r.getHeight() * toPosition (juce::Decibels::decibelsToGain (db));
+                g.setColour (colour::textFaint);
+                g.drawText (juce::String (static_cast<int> (-db)), scaleArea.withY (y - 5.0f).withHeight (10.0f), juce::Justification::centredRight);
+            }
+        }
+
+        const auto gap = 2.0f;
+        const auto w = (r.getWidth() - gap) * 0.5f;
+        drawBar (g, r.withWidth (w), levelL, holdL);
+        drawBar (g, r.withX (r.getX() + w + gap).withWidth (w), levelR, holdR);
+    }
+
+    // ---------------------------------------------------------------------------------
+    Knob::Knob (double min, double max, double defaultValue, juce::Colour fill)
+        : juce::Slider (juce::Slider::RotaryVerticalDrag, juce::Slider::NoTextBox)
+    {
+        setRange (min, max, 0.0);
+        setValue (defaultValue, juce::dontSendNotification);
+        setDoubleClickReturnValue (true, defaultValue);
+        setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+        setMouseDragSensitivity (160);
+        setVelocityBasedMode (false);
+        setColour (juce::Slider::rotarySliderFillColourId, fill);
+        setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    }
+
+    // ---------------------------------------------------------------------------------
+    DragNumber::DragNumber (double mn, double mx, double st, int dec) : min (mn), max (mx), step (st), decimals (dec)
+    {
+        setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+        setRepaintsOnMouseActivity (true);
+    }
+
+    void DragNumber::setValue (double v, bool notify)
+    {
+        v = juce::jlimit (min, max, std::round (v / step) * step);
+        if (std::abs (v - value) < step * 0.5)
+            return;
+        value = v;
+        repaint();
+        if (notify && onChange)
+            onChange (value);
+    }
+
+    void DragNumber::paint (juce::Graphics& g)
+    {
+        auto r = getLocalBounds().toFloat();
+        drawSunkenField (g, r);
+        if (isMouseOverOrDragging())
+        {
+            g.setColour (colour::lineStrong);
+            g.drawRoundedRectangle (r.reduced (0.5f), size::radius, 1.0f);
+        }
+
+        auto content = r.reduced (8.0f, 2.0f);
+        if (caption.isNotEmpty())
+        {
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption - 1.0f, Weight::semibold));
+            g.drawText (caption.toUpperCase(), content.removeFromTop (12.0f), juce::Justification::centredLeft);
+        }
+
+        g.setColour (colour::text);
+        g.setFont (monoFont (caption.isNotEmpty() ? 15.0f : 14.0f));
+        g.drawText (juce::String (value, decimals) + suffix, content, juce::Justification::centredLeft);
+    }
+
+    void DragNumber::mouseDown (const juce::MouseEvent&)
+    {
+        dragStartValue = value;
+        if (onGestureStart)
+            onGestureStart();
+    }
+
+    void DragNumber::mouseDrag (const juce::MouseEvent& e)
+    {
+        const auto fine = e.mods.isShiftDown() ? 0.1 : 1.0;
+        setValue (dragStartValue - e.getDistanceFromDragStartY() * step * fine * (decimals > 0 ? 1.0 : 0.5), true);
+    }
+
+    void DragNumber::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+    {
+        if (onGestureStart)
+            onGestureStart();
+        setValue (value + (w.deltaY > 0 ? step : -step), true);
+    }
+
+    void DragNumber::mouseDoubleClick (const juce::MouseEvent&)
+    {
+        editor = std::make_unique<juce::TextEditor>();
+        editor->setFont (monoFont (14.0f));
+        editor->setJustification (juce::Justification::centredLeft);
+        editor->setText (juce::String (value, decimals), false);
+        editor->selectAll();
+        editor->setBounds (getLocalBounds());
+        addAndMakeVisible (*editor);
+        editor->grabKeyboardFocus();
+
+        auto commit = [this]
+        {
+            if (editor == nullptr)
+                return;
+            const auto text = editor->getText();
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<DragNumber> (this), text]
+            {
+                if (safe == nullptr)
+                    return;
+                if (safe->onGestureStart)
+                    safe->onGestureStart();
+                safe->setValue (text.getDoubleValue(), true);
+                safe->editor.reset();
+            });
+        };
+        editor->onReturnKey = commit;
+        editor->onFocusLost = commit;
+        editor->onEscapeKey = [this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<DragNumber> (this)]
+            { if (safe != nullptr) safe->editor.reset(); });
+        };
+    }
+
+    // ---------------------------------------------------------------------------------
+    Segmented::Segmented (std::vector<Item> i) : items (std::move (i))
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    void Segmented::setSelected (int index, bool notify)
+    {
+        index = juce::jlimit (0, static_cast<int> (items.size()) - 1, index);
+        if (index == selected)
+            return;
+        selected = index;
+        repaint();
+        if (notify && onChange)
+            onChange (selected);
+    }
+
+    int Segmented::indexAt (juce::Point<int> p) const
+    {
+        if (items.empty() || ! getLocalBounds().contains (p))
+            return -1;
+        return juce::jlimit (0, static_cast<int> (items.size()) - 1, p.x * static_cast<int> (items.size()) / std::max (1, getWidth()));
+    }
+
+    void Segmented::mouseDown (const juce::MouseEvent& e)
+    {
+        if (const auto i = indexAt (e.getPosition()); i >= 0)
+            setSelected (i, true);
+    }
+
+    void Segmented::mouseMove (const juce::MouseEvent& e)
+    {
+        const auto i = indexAt (e.getPosition());
+        if (i != hover)
+        {
+            hover = i;
+            repaint();
+        }
+    }
+
+    juce::String Segmented::getTooltip()
+    {
+        return hover >= 0 ? items[static_cast<size_t> (hover)].tooltip : juce::String();
+    }
+
+    void Segmented::paint (juce::Graphics& g)
+    {
+        auto r = getLocalBounds().toFloat();
+        drawSunkenField (g, r);
+
+        const auto n = static_cast<int> (items.size());
+        const auto w = r.getWidth() / static_cast<float> (n);
+        for (int i = 0; i < n; ++i)
+        {
+            const auto& item = items[static_cast<size_t> (i)];
+            auto cell = juce::Rectangle<float> (r.getX() + w * static_cast<float> (i), r.getY(), w, r.getHeight()).reduced (3.0f);
+            const bool on = i == selected;
+
+            if (on)
+            {
+                g.setColour (colour::control.brighter (0.06f));
+                g.fillRoundedRectangle (cell, size::radius - 2.0f);
+                g.setColour (colour::lineStrong);
+                g.drawRoundedRectangle (cell.reduced (0.5f), size::radius - 2.0f, 1.0f);
+            }
+            else if (i == hover)
+            {
+                g.setColour (colour::control.withAlpha (0.6f));
+                g.fillRoundedRectangle (cell, size::radius - 2.0f);
+            }
+
+            const auto f = font (type::label, Weight::medium);
+            const auto textWidth = juce::GlyphArrangement::getStringWidth (f, item.label);
+            const auto iconSize = 16.0f;
+            const auto total = iconSize + (item.label.isNotEmpty() ? 6.0f + textWidth : 0.0f);
+            auto row = cell.withSizeKeepingCentre (std::min (total, cell.getWidth()), cell.getHeight());
+            const auto fg = on ? colour::text : colour::textDim;
+            drawIcon (g, item.icon, row.removeFromLeft (iconSize).withSizeKeepingCentre (iconSize, iconSize), on ? colour::accent : fg);
+            if (item.label.isNotEmpty())
+            {
+                row.removeFromLeft (6.0f);
+                g.setColour (fg);
+                g.setFont (f);
+                g.drawText (item.label, row, juce::Justification::centredLeft, false);
+            }
+        }
+    }
+}

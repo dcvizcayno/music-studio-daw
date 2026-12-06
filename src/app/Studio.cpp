@@ -1,0 +1,454 @@
+#include "Studio.h"
+
+#include "ProjectFile.h"
+
+#include <ms/core/Paths.h>
+
+namespace ms::app
+{
+    Studio::Studio()
+    {
+        if (const auto opened = audio.openDefaultDevice (2, 2); opened.failed())
+        {
+            // No input (or no device at all): try output only, so playback still works.
+            if (const auto outputOnly = audio.openDefaultDevice (0, 2); outputOnly.failed())
+                deviceError = juce::String::fromUTF8 (outputOnly.message().c_str());
+        }
+
+        song = model::Project::createDemo();
+        attachToSong();
+        validateSelection();
+        pushToEngine();
+        startTimerHz (30);
+    }
+
+    Studio::~Studio()
+    {
+        stopTimer();
+        if (isRecording())
+            audio.stopRecording();
+        audio.closeDevice();
+    }
+
+    // Editing ------------------------------------------------------------------------
+    void Studio::checkpoint()
+    {
+        undoStack.push_back (song);
+        if (undoStack.size() > maxUndo)
+            undoStack.pop_front();
+        redoStack.clear();
+    }
+
+    void Studio::attachToSong()
+    {
+        // Every model mutation (method or direct field edit followed by changed()) lands here.
+        song.clearListeners();
+        song.addListener ([this] { songChanged(); });
+    }
+
+    void Studio::changed()
+    {
+        song.changed();
+    }
+
+    void Studio::songChanged()
+    {
+        dirty = true;
+        validateSelection();
+        pushToEngine();
+        listeners.call ([] (Listener& l) { l.projectChanged(); });
+    }
+
+    bool Studio::undo()
+    {
+        if (undoStack.empty())
+            return false;
+        redoStack.push_back (song);
+        song = std::move (undoStack.back());
+        undoStack.pop_back();
+        attachToSong();
+        changed();
+        return true;
+    }
+
+    bool Studio::redo()
+    {
+        if (redoStack.empty())
+            return false;
+        undoStack.push_back (song);
+        song = std::move (redoStack.back());
+        redoStack.pop_back();
+        attachToSong();
+        changed();
+        return true;
+    }
+
+    void Studio::pushToEngine()
+    {
+        audio.projectPlayer().setProject (song);
+        audio.projectPlayer().setLiveInstrument (instrumentSel);
+    }
+
+    void Studio::validateSelection()
+    {
+        if (song.findPattern (patternSel) == nullptr)
+            patternSel = song.patterns.empty() ? model::invalidId : song.patterns.front().id;
+        if (song.findInstrument (instrumentSel) == nullptr)
+        {
+            instrumentSel = model::invalidId;
+            // Prefer a melodic instrument so the piano roll opens on something playable.
+            for (const auto& i : song.instruments)
+                if (! model::isDrum (i.kind)) { instrumentSel = i.id; break; }
+            if (instrumentSel == model::invalidId && ! song.instruments.empty())
+                instrumentSel = song.instruments.front().id;
+        }
+        if (song.findTrack (trackSel) == nullptr)
+            trackSel = song.tracks.empty() ? model::invalidId : song.tracks.front().id;
+        if (song.findClip (clipSel) == nullptr)
+            clipSel = model::invalidId;
+    }
+
+    // Selection ----------------------------------------------------------------------
+    void Studio::selectPattern (model::Id id)
+    {
+        if (id == patternSel || song.findPattern (id) == nullptr)
+            return;
+        patternSel = id;
+        listeners.call ([] (Listener& l) { l.selectionChanged(); });
+    }
+
+    void Studio::selectInstrument (model::Id id)
+    {
+        if (id == instrumentSel || song.findInstrument (id) == nullptr)
+            return;
+        instrumentSel = id;
+        audio.projectPlayer().setLiveInstrument (id);
+        listeners.call ([] (Listener& l) { l.selectionChanged(); });
+    }
+
+    void Studio::selectTrack (model::Id id)
+    {
+        if (id == trackSel)
+            return;
+        trackSel = id;
+        listeners.call ([] (Listener& l) { l.selectionChanged(); });
+    }
+
+    void Studio::selectClip (model::Id id)
+    {
+        if (id == clipSel)
+            return;
+        clipSel = id;
+        if (auto* clip = song.findClip (id); clip != nullptr && clip->kind == model::ClipKind::pattern)
+            patternSel = clip->patternId;
+        listeners.call ([] (Listener& l) { l.selectionChanged(); });
+    }
+
+    // Transport ----------------------------------------------------------------------
+    void Studio::togglePlay()
+    {
+        auto& p = audio.projectPlayer();
+        if (p.isPlaying())
+        {
+            if (isRecording())
+                finishRecording();
+            p.stop();
+        }
+        else
+        {
+            p.play();
+        }
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::stop()
+    {
+        auto& p = audio.projectPlayer();
+        if (isRecording())
+            finishRecording();
+
+        if (p.isPlaying())
+            p.stop();
+        else
+            p.setPlayheadBeat (song.loopEnabled ? song.loopStartBeat : 0.0);
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::setPlayhead (double beat)
+    {
+        audio.projectPlayer().setPlayheadBeat (std::max (0.0, beat));
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::toggleLoop()
+    {
+        checkpoint();
+        song.loopEnabled = ! song.loopEnabled;
+        changed();
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::toggleMetronome()
+    {
+        auto& p = audio.projectPlayer();
+        p.setMetronome (! p.metronome());
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    juce::File Studio::recordingsFolder() const
+    {
+        if (currentFile.existsAsFile())
+            return currentFile.getParentDirectory().getChildFile (currentFile.getFileNameWithoutExtension() + " Audio");
+        return userLibraryFolder().getChildFile ("Recordings");
+    }
+
+    juce::File Studio::userLibraryFolder() const
+    {
+        return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Music Studio");
+    }
+
+    void Studio::toggleRecord()
+    {
+        if (isRecording())
+        {
+            finishRecording();
+            listeners.call ([] (Listener& l) { l.transportChanged(); });
+            return;
+        }
+
+        // Record onto the armed track, or arm the selected one.
+        model::Track* target = nullptr;
+        for (auto& t : song.tracks)
+            if (t.armed) { target = &t; break; }
+        if (target == nullptr)
+            target = song.findTrack (trackSel);
+        if (target == nullptr)
+        {
+            setMessage ("Add a track to record onto.");
+            return;
+        }
+
+        const auto folder = recordingsFolder();
+        recordingFile = folder.getNonexistentChildFile (juce::String (target->name) + " "
+                                                        + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
+
+        const auto started = audio.startRecording (core::pathFromUtf8 (recordingFile.getFullPathName().toStdString()));
+        if (started.failed())
+        {
+            setMessage ("Cannot record: " + juce::String::fromUTF8 (started.message().c_str()));
+            return;
+        }
+
+        if (! target->armed)
+        {
+            checkpoint();
+            target->armed = true;
+            changed();
+        }
+
+        recordingTrack = target->id;
+        recordStartFallback = playhead();
+        if (! isPlaying())
+            audio.projectPlayer().play();
+        setMessage ("Recording onto " + juce::String (target->name) + "...");
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::finishRecording()
+    {
+        audio.stopRecording();
+        const auto trackId = recordingTrack;
+        recordingTrack = model::invalidId;
+
+        auto startBeat = audio.recordingStartBeat();
+        if (startBeat < 0.0)
+            startBeat = recordStartFallback;
+
+        const auto path = recordingFile.getFullPathName().toStdString();
+        const auto asset = audio.projectPlayer().loadAudio (path);
+        if (asset == nullptr || asset->buffer.getNumSamples() == 0)
+        {
+            setMessage ("The recording was empty and has been discarded.");
+            return;
+        }
+
+        // Latency compensation: skip what the round trip delayed, using the driver's report.
+        const auto status = audio.deviceStatus();
+        const auto latencySeconds = status.sampleRate > 0.0
+            ? (status.reportedInputLatencySamples + status.reportedOutputLatencySamples) / status.sampleRate
+            : 0.0;
+        const auto seconds = std::max (0.05, asset->lengthSeconds() - latencySeconds);
+
+        checkpoint();
+        const auto clipId = song.addAudioClip (trackId, path, startBeat, seconds * song.bpm / 60.0);
+        if (auto* clip = song.findClip (clipId))
+            clip->audioOffsetSeconds = latencySeconds;
+        changed();
+        selectClip (clipId);
+        setMessage ("Recorded " + juce::String (seconds, 1) + " s to " + recordingFile.getFileName());
+    }
+
+    core::Result Studio::exportWav (const juce::File& target, double sampleRate)
+    {
+        constexpr int block = 512;
+        const auto bpm = song.bpm;
+        const bool useLoop = song.loopEnabled && song.loopEndBeat > song.loopStartBeat;
+        const auto startBeat = useLoop ? song.loopStartBeat : 0.0;
+        const auto endBeat = useLoop ? song.loopEndBeat : song.contentEndBeat();
+        const auto tailSeconds = 2.0;
+        const auto totalSamples = static_cast<juce::int64> (((endBeat - startBeat) * 60.0 / bpm + tailSeconds) * sampleRate);
+
+        auto renderSong = song;
+        renderSong.loopEnabled = false;  // render once through, then let tails ring out
+
+        engine::ProjectPlayer offline;
+        offline.prepare (sampleRate, block);
+        offline.setProject (renderSong);
+        offline.setPlayheadBeat (startBeat);
+        offline.play();
+
+        target.getParentDirectory().createDirectory();
+        juce::TemporaryFile temp (target);
+        std::unique_ptr<juce::OutputStream> stream = temp.getFile().createOutputStream();
+        if (stream == nullptr)
+            return core::Result::failure ("Cannot write " + target.getFullPathName().toStdString());
+
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}
+                                                       .withSampleRate (sampleRate)
+                                                       .withNumChannels (2)
+                                                       .withBitsPerSample (24));
+        if (writer == nullptr)
+            return core::Result::failure ("Could not create a WAV writer.");
+
+        juce::AudioBuffer<float> buffer (2, block);
+        const juce::MidiBuffer none;
+        float peak = 0.0f;
+        for (juce::int64 done = 0; done < totalSamples; done += block)
+        {
+            const auto n = static_cast<int> (std::min<juce::int64> (block, totalSamples - done));
+            buffer.clear();
+            if (offline.playheadBeat() >= endBeat && offline.isPlaying())
+                offline.stop();  // song over: notes release, tails continue
+            offline.process (buffer.getArrayOfWritePointers(), 2, n, none);
+            peak = std::max (peak, buffer.getMagnitude (0, n));
+            writer->writeFromAudioSampleBuffer (buffer, 0, n);
+        }
+        writer.reset();
+
+        if (! temp.overwriteTargetFileWithTemporary())
+            return core::Result::failure ("Could not replace " + target.getFullPathName().toStdString());
+
+        setMessage ("Exported " + target.getFileName() + " (" + juce::String (static_cast<double> (totalSamples) / sampleRate, 1) + " s, peak "
+                    + juce::String (juce::Decibels::gainToDecibels (peak), 1) + " dBFS)");
+        return core::Result::success();
+    }
+
+    // Files --------------------------------------------------------------------------
+    void Studio::replaceProject (model::Project&& p)
+    {
+        audio.projectPlayer().stop();
+        song = std::move (p);
+        attachToSong();
+        undoStack.clear();
+        redoStack.clear();
+        patternSel = instrumentSel = trackSel = clipSel = model::invalidId;
+        validateSelection();
+        pushToEngine();
+        audio.projectPlayer().setPlayheadBeat (0.0);
+        dirty = false;
+        listeners.call ([] (Listener& l) { l.projectChanged(); });
+        listeners.call ([] (Listener& l) { l.selectionChanged(); });
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::newSong (bool demo)
+    {
+        currentFile = juce::File();
+        if (demo)
+        {
+            replaceProject (model::Project::createDemo());
+            return;
+        }
+
+        model::Project p;
+        p.bpm = 120.0;
+        p.loopEndBeat = 16.0;
+        const auto kick = p.addInstrument ("Kick", model::InstrumentKind::kick);
+        p.addInstrument ("Snare", model::InstrumentKind::snare);
+        p.addInstrument ("Hi-hat", model::InstrumentKind::hat);
+        const auto keys = p.addInstrument ("Keys", model::InstrumentKind::synth);
+        (void) kick;
+        (void) keys;
+        const auto pattern = p.addPattern ("Pattern 1");
+        const auto track = p.addTrack ("Track 1");
+        p.addTrack ("Track 2");
+        p.addTrack ("Audio 1");
+        p.addPatternClip (track, pattern, 0.0);
+        replaceProject (std::move (p));
+    }
+
+    core::Result Studio::saveTo (const juce::File& f)
+    {
+        const auto target = f.withFileExtension (songFileExtension);
+        auto result = saveProject (song, target);
+        if (result.ok())
+        {
+            currentFile = target;
+            dirty = false;
+            setMessage ("Saved " + target.getFileName());
+            listeners.call ([] (Listener& l) { l.projectChanged(); });
+        }
+        return result;
+    }
+
+    core::Result Studio::openFrom (const juce::File& f)
+    {
+        model::Project p;
+        auto result = loadProject (f, p);
+        if (result.ok())
+        {
+            currentFile = f;
+            replaceProject (std::move (p));
+            setMessage ("Opened " + f.getFileName());
+            const auto problems = audio.projectPlayer().problems();
+            if (! problems.empty())
+                setMessage (juce::String (static_cast<int> (problems.size())) + " item(s) could not be loaded: "
+                            + juce::String::fromUTF8 (problems.front().c_str()));
+        }
+        return result;
+    }
+
+    juce::String Studio::songTitle() const
+    {
+        return currentFile == juce::File() ? juce::String ("Untitled song") : currentFile.getFileNameWithoutExtension();
+    }
+
+    juce::String Studio::statusText() const
+    {
+        const auto s = audio.deviceStatus();
+        if (! s.isOpen)
+            return "No audio device" + (deviceError.isNotEmpty() ? ": " + deviceError : juce::String());
+        return juce::String (s.deviceName) + "  |  " + juce::String (s.sampleRate / 1000.0, 1) + " kHz  |  "
+             + juce::String (s.bufferSizeSamples) + " samples  |  "
+             + juce::String (s.bufferSizeSamples * 1000.0 / std::max (1.0, s.sampleRate), 1) + " ms";
+    }
+
+    void Studio::setMessage (const juce::String& m)
+    {
+        message = m;
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::timerCallback()
+    {
+        audio.projectPlayer().collectGarbage();
+
+        const auto playing = isPlaying();
+        if (playing != lastPlaying)
+        {
+            lastPlaying = playing;
+            listeners.call ([] (Listener& l) { l.transportChanged(); });
+        }
+    }
+}

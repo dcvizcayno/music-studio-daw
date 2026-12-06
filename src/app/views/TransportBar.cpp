@@ -1,0 +1,224 @@
+#include "TransportBar.h"
+
+namespace ms::app
+{
+    using namespace ui;
+
+    TransportBar::TransportBar (Studio& s) : studio (s)
+    {
+        for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &settingsButton, &browserButton })
+            b->setFlat (true);
+        exportButton.onClick = [this] { if (onExport) onExport(); };
+
+        newButton.onClick = [this] { if (onNew) onNew(); };
+        openButton.onClick = [this] { if (onOpen) onOpen(); };
+        saveButton.onClick = [this] { if (onSave) onSave(); };
+        undoButton.onClick = [this] { studio.undo(); };
+        redoButton.onClick = [this] { studio.redo(); };
+        settingsButton.onClick = [this] { if (onSettings) onSettings(); };
+        browserButton.onClick = [this] { if (onToggleBrowser) onToggleBrowser(); };
+        browserButton.setClickingTogglesState (false);
+
+        startButton.onClick = [this] { studio.setPlayhead (studio.project().loopEnabled ? studio.project().loopStartBeat : 0.0); };
+        stopButton.onClick = [this] { studio.stop(); };
+        playButton.onClick = [this] { studio.togglePlay(); };
+        recordButton.onClick = [this] { studio.toggleRecord(); };
+        loopButton.onClick = [this] { studio.toggleLoop(); };
+        metronomeButton.onClick = [this] { studio.toggleMetronome(); };
+
+        for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &startButton, &stopButton, &playButton,
+                         &recordButton, &loopButton, &metronomeButton, &settingsButton, &browserButton })
+            addAndMakeVisible (*b);
+
+        tempo.setCaption ("Tempo");
+        tempo.setSuffix ("");
+        tempo.onGestureStart = [this] { studio.checkpoint(); };
+        tempo.onChange = [this] (double bpm)
+        {
+            studio.project().bpm = bpm;
+            studio.changed();
+        };
+        addAndMakeVisible (tempo);
+        addAndMakeVisible (outputMeter);
+
+        studio.addListener (this);
+        refresh();
+        startTimerHz (30);
+    }
+
+    TransportBar::~TransportBar()
+    {
+        studio.removeListener (this);
+    }
+
+    void TransportBar::refresh()
+    {
+        playButton.setToggleState (studio.isPlaying(), juce::dontSendNotification);
+        recordButton.setToggleState (studio.isRecording(), juce::dontSendNotification);
+        loopButton.setToggleState (studio.project().loopEnabled, juce::dontSendNotification);
+        metronomeButton.setToggleState (studio.player().metronome(), juce::dontSendNotification);
+        undoButton.setEnabled (studio.canUndo());
+        redoButton.setEnabled (studio.canRedo());
+        tempo.setValue (studio.project().bpm);
+        repaint();
+    }
+
+    void TransportBar::projectChanged()   { refresh(); }
+    void TransportBar::transportChanged() { refresh(); }
+
+    void TransportBar::timerCallback()
+    {
+        const auto& song = studio.project();
+        const auto beat = studio.playhead();
+        const auto newPosition = formatPosition (beat, song.beatsPerBar());
+        const auto newTime = formatSeconds (beat * 60.0 / song.bpm);
+        if (newPosition != positionText || newTime != timeText)
+        {
+            positionText = newPosition;
+            timeText = newTime;
+            repaint (positionArea);
+        }
+
+        const auto peak = studio.engine().outputPeak();
+        outputMeter.setLevels (peak.left, peak.right);
+
+        const auto newCpu = studio.engine().cpuLoad();
+        if (std::abs (newCpu - cpu) > 0.005)
+        {
+            cpu = newCpu;
+            repaint (cpuArea);
+        }
+
+        if (playButton.getToggleState() != studio.isPlaying())
+            refresh();
+    }
+
+    void TransportBar::paint (juce::Graphics& g)
+    {
+        g.fillAll (colour::raised);
+        g.setColour (colour::hairline);
+        g.fillRect (0, getHeight() - 1, getWidth(), 1);
+
+        // Brand mark and song title
+        auto mark = titleArea.withSizeKeepingCentre (26, 26).toFloat();
+        juce::ColourGradient grad (colour::accent, mark.getX(), mark.getY(), colour::solo, mark.getRight(), mark.getBottom(), false);
+        g.setGradientFill (grad);
+        g.fillRoundedRectangle (mark, 7.0f);
+        juce::Path wave;
+        wave.startNewSubPath (mark.getX() + 6.0f, mark.getCentreY());
+        wave.cubicTo (mark.getX() + 10.0f, mark.getY() + 5.0f, mark.getX() + 13.0f, mark.getBottom() - 5.0f, mark.getCentreX() + 2.0f, mark.getCentreY());
+        wave.cubicTo (mark.getCentreX() + 5.0f, mark.getY() + 8.0f, mark.getRight() - 7.0f, mark.getY() + 9.0f, mark.getRight() - 5.0f, mark.getCentreY());
+        g.setColour (colour::canvas);
+        g.strokePath (wave, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        auto title = juce::Rectangle<int> (static_cast<int> (mark.getRight()) + 10, 0, 170, getHeight());
+        g.setColour (colour::text);
+        g.setFont (font (type::body, Weight::semibold));
+        g.drawText (studio.songTitle(), title.withTrimmedBottom (getHeight() / 2 - 2).withTrimmedTop (9), juce::Justification::bottomLeft, true);
+        g.setColour (studio.isDirty() ? colour::warning : colour::textFaint);
+        g.setFont (font (type::caption));
+        g.drawText (studio.isDirty() ? "Unsaved changes" : (studio.file() == juce::File() ? "Not saved yet" : "Saved"),
+                    title.withTrimmedTop (getHeight() / 2 + 1), juce::Justification::topLeft, true);
+
+        // Position display
+        auto lcd = positionArea.toFloat();
+        drawSunkenField (g, lcd);
+        auto content = lcd.reduced (10.0f, 4.0f);
+        g.setColour (studio.isRecording() ? colour::record : colour::text);
+        g.setFont (monoFont (type::display));
+        g.drawText (positionText, content.removeFromLeft (118.0f), juce::Justification::centredLeft);
+        g.setColour (colour::textDim);
+        g.setFont (monoFont (type::label));
+        g.drawText (timeText, content, juce::Justification::centredRight);
+
+        // Time signature
+        auto sig = signatureArea.toFloat();
+        drawSunkenField (g, sig);
+        auto sigContent = sig.reduced (8.0f, 2.0f);
+        g.setColour (colour::textFaint);
+        g.setFont (font (type::caption - 1.0f, Weight::semibold));
+        g.drawText ("METER", sigContent.removeFromTop (12.0f), juce::Justification::centredLeft);
+        g.setColour (colour::text);
+        g.setFont (monoFont (15.0f));
+        g.drawText (juce::String (studio.project().timeSigNumerator) + "/" + juce::String (studio.project().timeSigDenominator),
+                    sigContent, juce::Justification::centredLeft);
+
+        // CPU
+        auto cpuR = cpuArea.toFloat();
+        g.setColour (colour::textFaint);
+        g.setFont (font (type::caption - 1.0f, Weight::semibold));
+        g.drawText ("CPU", cpuR.removeFromTop (cpuR.getHeight() * 0.5f), juce::Justification::bottomLeft);
+        auto barArea = cpuR.removeFromTop (6.0f).withTrimmedTop (2.0f);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (barArea, 2.0f);
+        g.setColour (cpu > 0.8 ? colour::danger : cpu > 0.5 ? colour::warning : colour::success);
+        g.fillRoundedRectangle (barArea.withWidth (barArea.getWidth() * static_cast<float> (juce::jlimit (0.02, 1.0, cpu))), 2.0f);
+        g.setColour (colour::textDim);
+        g.setFont (monoFont (type::caption));
+        g.drawText (juce::String (juce::roundToInt (cpu * 100.0)) + "%", cpuR, juce::Justification::centredLeft);
+    }
+
+    void TransportBar::resized()
+    {
+        auto r = getLocalBounds().reduced (space::md, 10);
+        titleArea = r.removeFromLeft (28);
+        r.removeFromLeft (180);
+
+        const int b = r.getHeight();
+        for (auto* button : { &newButton, &openButton, &saveButton, &exportButton })
+            button->setBounds (r.removeFromLeft (b - 4));
+        r.removeFromLeft (space::sm);
+        for (auto* button : { &undoButton, &redoButton })
+            button->setBounds (r.removeFromLeft (b - 4));
+
+        auto right = r.removeFromRight (250);
+        settingsButton.setBounds (right.removeFromRight (b - 4));
+        right.removeFromRight (space::xs);
+        browserButton.setBounds (right.removeFromRight (b - 4));
+        right.removeFromRight (space::md);
+        outputMeter.setBounds (right.removeFromRight (16).withTrimmedTop (-4).withTrimmedBottom (-4));
+        right.removeFromRight (space::md);
+        cpuArea = right.removeFromRight (64);
+
+        // Centre cluster
+        const int clusterWidth = 6 * (b + 2) + 12 + 200 + 8 + 84 + 8 + 64;
+        auto cluster = r.withSizeKeepingCentre (std::min (clusterWidth, r.getWidth()), r.getHeight());
+        startButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
+        stopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
+        playButton.setBounds (cluster.removeFromLeft (b + 8)); cluster.removeFromLeft (2);
+        recordButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (8);
+        loopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
+        metronomeButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (12);
+        positionArea = cluster.removeFromLeft (200);
+        cluster.removeFromLeft (8);
+        tempo.setBounds (cluster.removeFromLeft (84));
+        cluster.removeFromLeft (8);
+        signatureArea = cluster.removeFromLeft (64);
+    }
+
+    void TransportBar::mouseDown (const juce::MouseEvent& e)
+    {
+        if (signatureArea.contains (e.getPosition()))
+        {
+            juce::PopupMenu m;
+            const std::pair<int, int> sigs[] { { 4, 4 }, { 3, 4 }, { 2, 4 }, { 5, 4 }, { 6, 8 }, { 7, 8 }, { 12, 8 } };
+            int id = 1;
+            for (const auto& [n, d] : sigs)
+                m.addItem (id++, juce::String (n) + "/" + juce::String (d), true,
+                           studio.project().timeSigNumerator == n && studio.project().timeSigDenominator == d);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (signatureArea)), [this, sigs] (int r)
+            {
+                if (r <= 0)
+                    return;
+                studio.checkpoint();
+                studio.project().timeSigNumerator = sigs[r - 1].first;
+                studio.project().timeSigDenominator = sigs[r - 1].second;
+                studio.changed();
+            });
+        }
+        else if (positionArea.contains (e.getPosition()))
+        {
+            studio.setPlayhead (0.0);
+        }
+    }
+}

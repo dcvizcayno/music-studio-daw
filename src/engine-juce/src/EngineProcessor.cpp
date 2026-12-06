@@ -73,6 +73,7 @@ namespace ms::engine
 
         midiBlock.ensureSize (midiBlockBytes);
         instrumentBuffer.setSize (2, maximumBlockSize);
+        player.prepare (sampleRate, maximumBlockSize);
 
         // No audio callback runs during prepare(), so the instrument can be re-prepared in place.
         if (ownedInstrument != nullptr)
@@ -96,6 +97,7 @@ namespace ms::engine
         transport.releaseResources();
         if (ownedInstrument != nullptr)
             ownedInstrument->release();
+        player.release();
         preparedSampleRate = 0.0;
         preparedInputs = 0;
         preparedBlockSize = 0;
@@ -125,7 +127,11 @@ namespace ms::engine
                 // If the message thread holds the lock it is starting or stopping the
                 // recorder; dropping this one block is preferable to blocking.
                 if (lock.isLocked() && writer != nullptr && numInputs >= writerChannels)
+                {
+                    if (recordStartBeat.load() < 0.0)
+                        recordStartBeat.store (player.playheadBeat());
                     writer->write (inputs, numSamples);
+                }
             }
         }
 
@@ -149,6 +155,9 @@ namespace ms::engine
 
         if (auto* plugin = activeInstrument.load())
             renderInstrument (*plugin, outputs, numOutputs, numSamples);
+
+        // 2c. The song: arrangement, patterns, mixer. Live MIDI also plays the selected instrument.
+        player.process (outputs, numOutputs, numSamples, midiBlock);
 
         // 3. Optional software monitoring.
         if (monitoring.load (std::memory_order_acquire) && numInputs > 0 && inputs != nullptr)
@@ -311,6 +320,7 @@ namespace ms::engine
             writerChannels = channels;
         }
 
+        recordStartBeat.store (-1.0);
         recording.store (true, std::memory_order_release);
         return core::Result::success();
     }

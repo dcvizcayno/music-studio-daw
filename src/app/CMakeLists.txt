@@ -1,16 +1,43 @@
+# Song file format (JSON), separate so tests can use it without the GUI.
+add_library(ms_songfile STATIC ProjectFile.cpp)
+target_include_directories(ms_songfile PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_songfile PUBLIC ms_model ms_core ms_juce)
+ms_enable_warnings(ms_songfile)
+
+juce_add_binary_data(ms_app_fonts
+    HEADER_NAME BinaryData.h
+    NAMESPACE BinaryData
+    SOURCES
+        ${PROJECT_SOURCE_DIR}/resources/fonts/Inter-Regular.ttf
+        ${PROJECT_SOURCE_DIR}/resources/fonts/Inter-Medium.ttf
+        ${PROJECT_SOURCE_DIR}/resources/fonts/Inter-SemiBold.ttf
+        ${PROJECT_SOURCE_DIR}/resources/fonts/JetBrainsMono-Medium.ttf)
+
 juce_add_gui_app(MusicStudio
     PRODUCT_NAME "Music Studio"
     COMPANY_NAME "Danyel OZ"
     BUNDLE_ID "com.danyeloz.musicstudio"
     VERSION ${PROJECT_VERSION}
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "Music Studio records audio from your inputs only when you press Record or Measure.")
+    MICROPHONE_PERMISSION_TEXT "Music Studio records audio from your inputs only when you press Record.")
 
 target_sources(MusicStudio PRIVATE
     Main.cpp
-    MainComponent.cpp)
+    MainComponent.cpp
+    Studio.cpp
+    Theme.cpp
+    ui/LookAndFeel.cpp
+    ui/Widgets.cpp
+    views/ViewUtils.cpp
+    views/ArrangementView.cpp
+    views/BrowserPanel.cpp
+    views/MixerView.cpp
+    views/PatternView.cpp
+    views/PianoRollView.cpp
+    views/TransportBar.cpp)
 
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_juce)
+target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_songfile ms_model ms_juce ms_app_fonts)
 
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
 

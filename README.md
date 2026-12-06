@@ -2,26 +2,27 @@
 
 An original, local-first DAW for artists who write, produce and record their own songs. Targets Windows, macOS and Linux.
 
-**Status: Phase 0 (foundations), spikes 1 and 2.** This is a test bench, not a usable DAW yet. See [the roadmap](docs/planning/04-mvp-roadmap.md).
+**Status: increment 1 of the studio app.** A working song editor with its own design: arrangement, instrument rack with step sequencer, piano roll, mixer, browser, recording and export. Many professional features are still missing (see "Not yet" below and [the roadmap](docs/planning/04-mvp-roadmap.md)).
+
+![Arrangement and instrument rack](docs/screenshots/01-arrangement-and-rack.png)
 
 ## What works today
 
-### Spike 2: plugin hosting
+| Area | What you can do |
+| --- | --- |
+| **Transport** | Play / stop (Space), record (R), loop (L), metronome (M), go to start, drag or type the tempo, choose the meter, position in bars and time, CPU and output meter |
+| **Arrangement** | Tracks with pattern clips and audio clips. Move, resize, Alt-drag to copy, Ctrl+D duplicate, Delete, double-click to place the selected pattern. Ruler: click to move the playhead, drag the top strip to set the loop. Ctrl + wheel zooms. Track mute, record arm, output channel, colour, rename |
+| **Instrument rack** | Patterns of 1 to 16 bars. Step sequencer with velocity (mouse wheel on a step), paint by dragging. Per-instrument volume, pan, mute, mixer channel. Melodic lanes show their notes and open the piano roll |
+| **Piano roll** | Add, move, resize, delete notes, area select (Ctrl-drag), transpose with the arrow keys, duplicate, velocity lane, ghost notes of the pattern's other instruments, keyboard preview |
+| **Mixer** | 16 channels plus master: four insert slots per channel (VST3, CLAP, AU, LV2), pan, mute, solo (Ctrl-click for exclusive), fader in dB, stereo peak meters with hold |
+| **Sound** | Built-in drum kit (kick, snare, clap, hats, tom) and a polyphonic synth (bass, keys, lead, pad), all synthesised in code. Any VST3 / CLAP / AU / LV2 instrument |
+| **Recording** | Records the audio input onto the armed track as a new audio clip, compensating the latency the driver reports |
+| **Files** | Save and open songs (`.mssong`, readable JSON, written safely through a temporary file). Export the song or its loop to a 24-bit WAV (Ctrl+E). Unlimited undo / redo (200 steps) |
+| **Browser** | Built-in instruments, the song's patterns, plugin files in the standard folders, audio files in `Music/Music Studio`. Drag into the rack, the arrangement or a mixer slot, or double-click |
 
-- **Load instrument**: VST3, CLAP, AudioUnit (macOS) or LV2. Swapping instruments does not stop audio.
-- Play it with the on-screen keyboard or any MIDI controller (enable it under **Audio settings**)
-- **Open editor** shows the plugin's own window (VST3, AU, LV2 and CLAP)
-- CLAP hosting is our own code; see `docs/DECISIONS.md` ADR-0006 for what is and is not supported yet
+### Not yet (planned)
 
-### Spike 1: audio device, playback, recording, latency
-
-- Opens the default audio device; full device, sample rate and buffer selection via **Audio settings**
-- Loads and plays WAV, AIFF, FLAC and Ogg files with a position bar
-- Records inputs 1 and 2 to 24-bit WAV in `Music/Music Studio/Recordings` (never overwrites)
-- Software input monitoring (off by default)
-- **Round-trip latency measurement**: connect output 1 to input 1 with a cable and press *Measure round trip*
-- Input and output peak meters, audio CPU readout
-- Keyboard: Space plays/stops, R records
+Tempo changes, audio clip editing (fades, stretch, split), automation, sends and buses, plugin state saved in the song, plugin delay compensation, take lanes and comping, MIDI recording, a full plugin scanner, plugin sandboxing, light theme, keyboard-shortcut editor, command palette, the Song Map and Release Check features from the concept.
 
 ## Build
 
@@ -62,11 +63,19 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 | `src/core` | Pure C++ utilities (time, paths, latency detector). No JUCE. |
 | `src/engine-api` | The engine interface the rest of the product depends on |
 | `src/engine-juce` | Phase 0 engine on JUCE audio devices |
-| `src/app` | Spike application and design tokens v0 |
-| `tests` | Core, engine and plugin hosting tests (no audio device needed) |
+| `src/model` | The song document: tracks, clips, patterns, notes, mixer. Pure C++ |
+| `src/engine-juce/src/project` | Song player (scheduling, mixer, meters, metronome) and built-in instruments |
+| `src/app` | The studio app: design system (`Theme`, `ui/`), views (`views/`), app state and undo (`Studio`), song files |
+| `resources/fonts` | Inter and JetBrains Mono (SIL Open Font License 1.1) |
+| `tests` | Core, model, song file, engine, song player and plugin hosting tests (no audio device needed) |
 | `tests/fixtures` | Test-only CLAP and VST3 instruments built in CI (never shipped) |
 | `docs/DECISIONS.md` | Architecture decisions and dependency licence register |
 | `docs/planning` | Feature map, product concept, architecture, roadmap |
+
+## Command line
+
+- `--screenshots <folder>` saves a PNG of each view and quits (used by CI).
+- `--render <file.wav>` renders the demo song offline and quits.
 
 ## Principles
 

@@ -20,6 +20,10 @@ namespace ms::engine
         /** For the device settings UI only. Product code should use the AudioEngine interface. */
         [[nodiscard]] juce::AudioDeviceManager& deviceManager() noexcept { return devices; }
 
+        /** The song player. Message-thread API; see ProjectPlayer for threading rules. */
+        [[nodiscard]] ProjectPlayer& projectPlayer() noexcept { return processor.projectPlayer(); }
+        [[nodiscard]] double recordingStartBeat() const noexcept { return processor.recordingStartBeat(); }
+
         core::Result openDefaultDevice (int numInputChannels, int numOutputChannels) override;
         void closeDevice() override;
         [[nodiscard]] DeviceStatus deviceStatus() const override;

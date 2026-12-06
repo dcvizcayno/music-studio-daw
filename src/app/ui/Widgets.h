@@ -1,0 +1,152 @@
+#pragma once
+
+#include "../Theme.h"
+
+#include <functional>
+
+namespace ms::ui
+{
+    /** Vector icons drawn in a 24 x 24 box (original artwork, no icon font). */
+    namespace icons
+    {
+        juce::Path play();
+        juce::Path stop();
+        juce::Path record();
+        juce::Path toStart();
+        juce::Path loop();
+        juce::Path metronome();
+        juce::Path plus();
+        juce::Path minus();
+        juce::Path follow();
+        juce::Path folder();
+        juce::Path save();
+        juce::Path exportAudio();
+        juce::Path undo();
+        juce::Path redo();
+        juce::Path browser();
+        juce::Path arrange();
+        juce::Path steps();
+        juce::Path piano();
+        juce::Path mixer();
+        juce::Path gear();
+        juce::Path wave();
+        juce::Path plug();
+        juce::Path drum();
+        juce::Path keys();
+        juce::Path search();
+        juce::Path magnet();
+    }
+
+    /** Square or wide button with a vector icon and optional label. Toggleable. */
+    class IconButton final : public juce::Button
+    {
+    public:
+        IconButton (const juce::String& name, juce::Path icon, juce::Colour onColour = colour::accent);
+
+        void setIcon (juce::Path newIcon) { icon = std::move (newIcon); repaint(); }
+        void setLabel (const juce::String& newLabel) { label = newLabel; repaint(); }
+        void setOnColour (juce::Colour c) { onColour = c; repaint(); }
+        void setFilledStyle (bool shouldFill) { filled = shouldFill; repaint(); }
+        void setFlat (bool shouldBeFlat) { flat = shouldBeFlat; repaint(); }
+
+        void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+    private:
+        juce::Path icon;
+        juce::String label;
+        juce::Colour onColour;
+        bool filled = true;
+        bool flat = false;
+    };
+
+    /** Small text toggle, for M / S / R buttons on tracks and strips. */
+    class PillToggle final : public juce::Button
+    {
+    public:
+        PillToggle (const juce::String& labelText, juce::Colour onColour);
+        void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+    private:
+        juce::Colour onColour;
+    };
+
+    /** Stereo peak meter with decay and peak hold. Call setLevels() from a UI timer. */
+    class LevelMeter final : public juce::Component
+    {
+    public:
+        explicit LevelMeter (bool showScale = false) : scale (showScale) {}
+        void setLevels (float left, float right);
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override { holdL = holdR = 0.0f; clipped = false; repaint(); }
+
+    private:
+        static float toPosition (float gain) noexcept;
+        void drawBar (juce::Graphics&, juce::Rectangle<float>, float level, float hold) const;
+        float levelL = 0.0f, levelR = 0.0f, holdL = 0.0f, holdR = 0.0f;
+        int holdTicksL = 0, holdTicksR = 0;
+        bool clipped = false;
+        bool scale = false;
+    };
+
+    /** Rotary knob with sensible defaults (drag up/down, double-click to reset). */
+    class Knob final : public juce::Slider
+    {
+    public:
+        Knob (double min, double max, double defaultValue, juce::Colour fill = colour::accent);
+    };
+
+    /** A number you drag vertically or double-click to type (BPM, bars). */
+    class DragNumber final : public juce::Component
+    {
+    public:
+        DragNumber (double min, double max, double step, int decimals);
+
+        void setValue (double v, bool notify = false);
+        [[nodiscard]] double getValue() const noexcept { return value; }
+        void setSuffix (const juce::String& s) { suffix = s; repaint(); }
+        void setCaption (const juce::String& s) { caption = s; repaint(); }
+
+        std::function<void (double)> onChange;
+        std::function<void()> onGestureStart;
+
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+        void mouseDoubleClick (const juce::MouseEvent&) override;
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    private:
+        double min, max, step, value = 0.0, dragStartValue = 0.0;
+        int decimals;
+        juce::String suffix, caption;
+        std::unique_ptr<juce::TextEditor> editor;
+    };
+
+    /** Segmented control used for view switching. */
+    class Segmented final : public juce::Component, public juce::TooltipClient
+    {
+    public:
+        struct Item { juce::String label; juce::Path icon; juce::String tooltip; };
+        explicit Segmented (std::vector<Item> items);
+
+        void setSelected (int index, bool notify = false);
+        [[nodiscard]] int getSelected() const noexcept { return selected; }
+        std::function<void (int)> onChange;
+
+        void paint (juce::Graphics&) override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseMove (const juce::MouseEvent&) override;
+        void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+        juce::String getTooltip() override;
+
+    private:
+        int indexAt (juce::Point<int>) const;
+        std::vector<Item> items;
+        int selected = 0, hover = -1;
+    };
+
+    /** Fills an icon path into a box, keeping proportions. */
+    void drawIcon (juce::Graphics&, const juce::Path& icon, juce::Rectangle<float> box, juce::Colour, bool filled = true);
+
+    /** dB text for a linear gain (e.g. "-6.0", "-inf"). */
+    [[nodiscard]] juce::String gainToDbText (float gain);
+}

@@ -39,7 +39,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev \
             libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev \
-            libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev
+            libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev xvfb
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
@@ -59,6 +59,21 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --build-config Release --output-on-failure
+
+      - name: Screenshots and demo render (headless)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" "build/src/app/MusicStudio_artefacts/Release/Music Studio" --screenshots screenshots
+          xvfb-run -a "build/src/app/MusicStudio_artefacts/Release/Music Studio" --render screenshots/demo-song.wav
+          ls -la screenshots
+
+      - name: Upload screenshots
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/
+          retention-days: 14
 
       - name: Upload app
         uses: actions/upload-artifact@v4
