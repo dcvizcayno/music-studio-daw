@@ -39,6 +39,15 @@ namespace ms::app
         redoStack.clear();
     }
 
+    void Studio::checkpointFrom (model::Project before)
+    {
+        before.clearListeners();
+        undoStack.push_back (std::move (before));
+        if (undoStack.size() > maxUndo)
+            undoStack.pop_front();
+        redoStack.clear();
+    }
+
     void Studio::attachToSong()
     {
         // Every model mutation (method or direct field edit followed by changed()) lands here.

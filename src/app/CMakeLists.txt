@@ -30,6 +30,7 @@ target_sources(MusicStudio PRIVATE
     ui/Widgets.cpp
     views/ViewUtils.cpp
     views/ArrangementView.cpp
+    views/AssistantPanel.cpp
     views/BrowserPanel.cpp
     views/MixerView.cpp
     views/PatternView.cpp
@@ -37,7 +38,7 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_songfile ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_songfile ms_model ms_juce ms_app_fonts)
 
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
 

@@ -35,6 +35,8 @@ namespace ms::app
 
         // Editing
         void checkpoint();
+        /** Pushes a snapshot taken earlier (for edits that only checkpoint once they succeed). */
+        void checkpointFrom (model::Project before);
         void changed();
         bool undo();
         bool redo();

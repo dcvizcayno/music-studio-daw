@@ -1,0 +1,310 @@
+#include <ms/assistant/AnthropicClient.h>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <deque>
+
+using namespace ms;
+using namespace ms::assistant;
+
+namespace
+{
+    juce::var json (const char* text) { return juce::JSON::parse (juce::String (text)); }
+
+    juce::var jsonWithIds (juce::String text, std::initializer_list<std::pair<const char*, model::Id>> ids)
+    {
+        for (const auto& [token, id] : ids)
+            text = text.replace (token, juce::String (static_cast<juce::int64> (id)));
+        return juce::JSON::parse (text);
+    }
+
+    /** Plays back scripted responses and records every request it received. */
+    struct ScriptedModel : ModelClient
+    {
+        std::deque<ModelResponse> script;
+        std::vector<ModelRequest> requests;
+
+        juce::String displayName() const override { return "scripted"; }
+
+        ModelResponse complete (const ModelRequest& r, const std::atomic<bool>&) override
+        {
+            requests.push_back (r);
+            if (script.empty())
+                return { { Block::makeText ("done") }, false, false, {} };
+            auto next = script.front();
+            script.pop_front();
+            return next;
+        }
+
+        void toolCall (const char* id, const char* name, juce::var input)
+        {
+            Block b;
+            b.type = Block::Type::toolUse;
+            b.toolId = id;
+            b.toolName = name;
+            b.input = std::move (input);
+            script.push_back ({ { Block::makeText ("Working on it."), b }, true, false, {} });
+        }
+    };
+}
+
+TEST_CASE ("Note names parse and print", "[assistant]")
+{
+    CHECK (parseKey ("C4") == 60);
+    CHECK (parseKey ("A4") == 69);
+    CHECK (parseKey ("F#2") == 42);
+    CHECK (parseKey ("Bb3") == 58);
+    CHECK (parseKey ("C-1") == 0);
+    CHECK (parseKey (juce::var (64)) == 64);
+    CHECK (parseKey ("H2") == -1);
+    CHECK (parseKey ("C") == -1);
+    CHECK (parseKey (juce::var (200)) == -1);
+    CHECK (keyName (60) == "C4");
+    CHECK (keyName (61) == "C#4");
+}
+
+TEST_CASE ("Every tool has a valid object schema", "[assistant]")
+{
+    REQUIRE (SongTools::specs().size() >= 15);
+    for (const auto& s : SongTools::specs())
+    {
+        INFO (s.name.toStdString());
+        CHECK (s.name.containsOnly ("abcdefghijklmnopqrstuvwxyz_"));
+        CHECK (s.description.isNotEmpty());
+        CHECK (s.inputSchema["type"] == juce::var ("object"));
+        for (const auto& req : *s.inputSchema["required"].getArray())
+            CHECK (s.inputSchema["properties"].hasProperty (req.toString()));
+    }
+}
+
+TEST_CASE ("Tools build a song from scratch", "[assistant]")
+{
+    model::Project p;
+
+    auto r = SongTools::run (p, "set_song", json (R"({"bpm": 92, "time_signature": "4/4", "loop_start_bar": 1, "loop_end_bar": 5})"));
+    REQUIRE (r.ok);
+    CHECK (p.bpm == 92.0);
+    CHECK (p.loopEndBeat == 16.0);
+
+    r = SongTools::run (p, "add_instrument", json (R"({"name": "Kick", "type": "kick"})"));
+    REQUIRE (r.ok);
+    const auto kick = static_cast<model::Id> (static_cast<juce::int64> (r.data["id"]));
+
+    r = SongTools::run (p, "add_instrument", json (R"({"name": "Bass", "type": "synth", "preset": "bass"})"));
+    REQUIRE (r.ok);
+    const auto bass = static_cast<model::Id> (static_cast<juce::int64> (r.data["id"]));
+    CHECK (p.findInstrument (bass)->preset == "bass");
+
+    r = SongTools::run (p, "add_pattern", json (R"({"name": "Groove", "length_bars": 2})"));
+    REQUIRE (r.ok);
+    const auto pat = static_cast<model::Id> (static_cast<juce::int64> (r.data["id"]));
+    CHECK (p.findPattern (pat)->lengthSteps == 32);
+
+    REQUIRE (SongTools::run (p, "set_steps", jsonWithIds (R"({"pattern_id": PAT, "instrument_id": KICK, "steps": [0, 8, 16, 24]})",
+                                                          { { "PAT", pat }, { "KICK", kick } })).ok);
+    CHECK (p.findPattern (pat)->steps[kick][8] == 100);
+
+    REQUIRE (SongTools::run (p, "add_notes", jsonWithIds (R"({"pattern_id": PAT, "instrument_id": BASS,
+        "notes": [{"key": "E2", "start_beat": 0, "length_beats": 1.5, "velocity": 110},
+                  {"key": "G2", "start_beat": 2, "length_beats": 1}]})", { { "PAT", pat }, { "BASS", bass } })).ok);
+    REQUIRE (p.findPattern (pat)->notes[bass].size() == 2);
+    CHECK (p.findPattern (pat)->notes[bass][0].key == 40);
+
+    r = SongTools::run (p, "add_track", json (R"({"name": "Beat"})"));
+    REQUIRE (r.ok);
+    const auto track = static_cast<model::Id> (static_cast<juce::int64> (r.data["id"]));
+
+    REQUIRE (SongTools::run (p, "place_pattern", jsonWithIds (R"({"track_id": TRK, "pattern_id": PAT, "start_bar": 1, "repeat": 4})",
+                                                              { { "TRK", track }, { "PAT", pat } })).ok);
+    REQUIRE (p.findTrack (track)->clips.size() == 4);
+    CHECK (p.findTrack (track)->clips[3].startBeat == 24.0);
+
+    const auto ch = p.findInstrument (bass)->mixerChannel;
+    REQUIRE (SongTools::run (p, "set_mixer_channel", json (("{\"channel\": " + juce::String (ch) + ", \"volume_db\": -6, \"pan\": -0.3}").toRawUTF8())).ok);
+    CHECK_THAT (p.mixer[static_cast<size_t> (ch)].volume, Catch::Matchers::WithinAbs (0.501, 0.002));
+
+    // Changing the pattern length updates its clips.
+    REQUIRE (SongTools::run (p, "set_pattern", jsonWithIds (R"({"pattern_id": PAT, "length_bars": 1})", { { "PAT", pat } })).ok);
+    CHECK (p.findTrack (track)->clips[0].lengthBeats == 4.0);
+    CHECK (p.findPattern (pat)->steps[kick].size() == 16);
+
+    REQUIRE (SongTools::run (p, "remove_clips", jsonWithIds (R"({"track_id": TRK, "from_bar": 3})", { { "TRK", track } })).ok);
+    CHECK (p.findTrack (track)->clips.size() == 1);
+
+    const auto song = SongTools::describeSong (p);
+    CHECK (song["bpm"] == juce::var (92.0));
+    CHECK (song["instruments"].size() == 2);
+    CHECK (song["tracks"][0]["clips"].size() == 1);
+}
+
+TEST_CASE ("Bad tool input is rejected without changing the song", "[assistant]")
+{
+    auto p = model::Project::createDemo();
+    const auto before = p.revision();
+    const auto patId = p.patterns.front().id;
+    const auto instId = p.instruments.front().id;
+
+    CHECK_FALSE (SongTools::run (p, "set_song", json (R"({"bpm": 9000})")).ok);
+    CHECK_FALSE (SongTools::run (p, "set_song", json (R"({"time_signature": "4/5"})")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_instrument", json (R"({"name": "X", "type": "theremin"})")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_instrument", json (R"({"name": "X", "type": "kick", "preset": "pad"})")).ok);
+    CHECK_FALSE (SongTools::run (p, "set_steps", jsonWithIds (R"({"pattern_id": P, "instrument_id": I, "steps": [99]})",
+                                                              { { "P", patId }, { "I", instId } })).ok);
+    CHECK_FALSE (SongTools::run (p, "add_notes", jsonWithIds (R"({"pattern_id": P, "instrument_id": I, "notes": [{"key": "Z9", "start_beat": 0, "length_beats": 1}]})",
+                                                              { { "P", patId }, { "I", instId } })).ok);
+    CHECK_FALSE (SongTools::run (p, "set_instrument", json (R"({"instrument_id": 999999, "muted": true})")).ok);
+    CHECK_FALSE (SongTools::run (p, "set_mixer_channel", json (R"({"channel": 0, "solo": true})")).ok);
+    CHECK_FALSE (SongTools::run (p, "nope", {}).ok);
+    CHECK_FALSE (SongTools::run (p, "get_pattern", juce::var ("not an object")).ok);
+
+    CHECK (p.revision() == before);
+}
+
+TEST_CASE ("Conversation runs the tool loop and keeps a valid transcript", "[assistant]")
+{
+    model::Project p;
+    ScriptedModel model;
+    model.toolCall ("t1", "set_song", json (R"({"bpm": 140})"));
+    model.toolCall ("t2", "add_instrument", json (R"({"name": "Lead", "type": "theremin"})"));  // fails, model sees the error
+    model.toolCall ("t3", "add_instrument", json (R"({"name": "Lead", "type": "synth", "preset": "lead"})"));
+    model.script.push_back ({ { Block::makeText ("Set the tempo to 140 and added a lead synth.") }, false, false, {} });
+
+    Conversation convo (Conversation::defaultSystemPrompt());
+    std::vector<Activity> log;
+    std::atomic<bool> cancel { false };
+
+    const auto edits = convo.send (model, "make it faster and add a lead",
+                                   [&p] (const juce::String& n, const juce::var& in) { return SongTools::run (p, n, in); },
+                                   [&log] (const Activity& a) { log.push_back (a); }, cancel);
+
+    CHECK (edits == 2);
+    CHECK (p.bpm == 140.0);
+    REQUIRE (p.instruments.size() == 1);
+    CHECK (p.instruments[0].preset == "lead");
+    REQUIRE (model.requests.size() == 4);
+
+    // The failed call's result went back to the model as an error.
+    const auto& third = model.requests[2].messages;
+    const auto& lastResult = third.back().content.front();
+    CHECK (lastResult.type == Block::Type::toolResult);
+    CHECK (lastResult.isError);
+    CHECK (lastResult.toolId == "t2");
+
+    // Transcript alternates roles and ends with the assistant.
+    const auto& t = convo.transcript();
+    for (size_t i = 1; i < t.size(); ++i)
+        CHECK (t[i].role != t[i - 1].role);
+    CHECK (t.back().role == Message::Role::assistant);
+    CHECK (log.back().kind == Activity::Kind::finished);
+}
+
+TEST_CASE ("A model error leaves the transcript as it was", "[assistant]")
+{
+    model::Project p;
+    ScriptedModel model;
+    model.toolCall ("t1", "set_song", json (R"({"bpm": 100})"));
+    model.script.push_back ({ {}, false, false, "Network unreachable" });
+
+    Conversation convo ("test");
+    std::vector<Activity> log;
+    std::atomic<bool> cancel { false };
+    convo.send (model, "slow down", [&p] (const juce::String& n, const juce::var& in) { return SongTools::run (p, n, in); },
+                [&log] (const Activity& a) { log.push_back (a); }, cancel);
+
+    CHECK (convo.transcript().empty());
+    CHECK (log.back().kind == Activity::Kind::error);
+    CHECK (log.back().text == "Network unreachable");
+}
+
+TEST_CASE ("The step budget stops a runaway loop", "[assistant]")
+{
+    model::Project p;
+    ScriptedModel model;
+    for (int i = 0; i < 10; ++i)
+        model.toolCall ("t", "get_song", {});
+
+    Conversation convo ("test");
+    std::atomic<bool> cancel { false };
+    convo.send (model, "loop", [&p] (const juce::String& n, const juce::var& in) { return SongTools::run (p, n, in); },
+                [] (const Activity&) {}, cancel, 3);
+
+    CHECK (model.requests.size() == 3);
+    CHECK (convo.transcript().back().role == Message::Role::assistant);
+}
+
+TEST_CASE ("Claude request and response mapping", "[assistant][anthropic]")
+{
+    AnthropicSettings s;
+    s.apiKey = "test";
+    ModelRequest req;
+    req.system = "sys";
+    req.tools = &SongTools::specs();
+
+    Block use;
+    use.type = Block::Type::toolUse;
+    use.toolId = "toolu_1";
+    use.toolName = "set_song";
+    use.input = json (R"({"bpm": 99})");
+    Block thinking;
+    thinking.type = Block::Type::opaque;
+    thinking.raw = json (R"({"type": "thinking", "thinking": "", "signature": "abc"})");
+
+    req.messages.push_back ({ Message::Role::user, { Block::makeText ("hi") } });
+    req.messages.push_back ({ Message::Role::assistant, { thinking, use } });
+    req.messages.push_back ({ Message::Role::user, { Block::makeToolResult ("toolu_1", "Error: nope", true) } });
+
+    const auto body = juce::JSON::parse (AnthropicClient::buildRequestBody (req, s));
+    CHECK (body["model"] == juce::var ("claude-opus-5-5"));
+    CHECK (body["output_config"]["effort"] == juce::var ("medium"));
+    CHECK (body["fallbacks"] == juce::var ("default"));
+    CHECK (body["tools"].size() == static_cast<int> (SongTools::specs().size()));
+    CHECK (body["tools"][0]["input_schema"]["type"] == juce::var ("object"));
+    CHECK (! body.hasProperty ("thinking"));
+    CHECK (body["messages"][1]["content"][0]["signature"] == juce::var ("abc"));   // echoed unchanged
+    CHECK (body["messages"][1]["content"][1]["type"] == juce::var ("tool_use"));
+    CHECK (body["messages"][2]["content"][0]["is_error"] == juce::var (true));
+
+    s.model = "claude-haiku-5-5";
+    CHECK (! juce::JSON::parse (AnthropicClient::buildRequestBody (req, s)).hasProperty ("fallbacks"));
+
+    const auto ok = AnthropicClient::parseResponse (200, R"({"content": [
+        {"type": "thinking", "thinking": "", "signature": "s1"},
+        {"type": "text", "text": "On it."},
+        {"type": "tool_use", "id": "toolu_9", "name": "get_song", "input": {}}],
+        "stop_reason": "tool_use"})");
+    CHECK (ok.error.isEmpty());
+    CHECK (ok.wantsTools);
+    REQUIRE (ok.content.size() == 3);
+    CHECK (ok.content[0].type == Block::Type::opaque);
+    CHECK (ok.content[2].toolName == "get_song");
+
+    CHECK (AnthropicClient::parseResponse (200, R"({"content": [], "stop_reason": "refusal"})").error.isNotEmpty());
+    CHECK (AnthropicClient::parseResponse (200, R"({"content": [], "stop_reason": "max_tokens"})").truncated);
+    const auto bad = AnthropicClient::parseResponse (401, R"({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})");
+    CHECK (bad.error.contains ("API key"));
+    CHECK (bad.error.contains ("invalid x-api-key"));
+}
+
+TEST_CASE ("Claude client refuses to run without a key", "[assistant][anthropic]")
+{
+    AnthropicClient client ({});
+    ModelRequest req;
+    std::atomic<bool> cancel { false };
+    CHECK (client.complete (req, cancel).error.contains ("API key"));
+}
+
+// Hidden: reaches api.anthropic.com with a deliberately invalid key to check the HTTPS path
+// end to end (expects HTTP 401). Run with: ms_assistant_tests "[.network]"
+TEST_CASE ("Claude client reaches the API", "[.network]")
+{
+    AnthropicSettings s;
+    s.apiKey = "invalid-key-for-transport-test";
+    AnthropicClient client (s);
+    ModelRequest req;
+    req.messages.push_back ({ Message::Role::user, { Block::makeText ("hi") } });
+    std::atomic<bool> cancel { false };
+    const auto r = client.complete (req, cancel);
+    INFO (r.error.toStdString());
+    CHECK (r.error.contains ("HTTP 401"));
+}

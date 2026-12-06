@@ -35,6 +35,8 @@ namespace ms::ui
         juce::Path keys();
         juce::Path search();
         juce::Path magnet();
+        juce::Path sparkle();   ///< the co-producer
+        juce::Path send();
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */
