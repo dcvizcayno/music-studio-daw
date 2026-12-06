@@ -136,10 +136,36 @@ namespace ms::app
             set (o, "pan", m.pan);
             set (o, "muted", m.muted);
             set (o, "solo", m.solo);
-            juce::Array<var> inserts;
-            for (const auto& path : m.inserts)
-                inserts.add (utf8 (path));
-            set (o, "inserts", inserts);
+            set (o, "output", m.output);
+            juce::Array<var> effects;
+            for (const auto& e : m.effects)
+            {
+                auto eo = obj();
+                set (eo, "type", utf8 (e.type));
+                if (e.isPlugin())
+                    set (eo, "plugin", utf8 (e.pluginPath));
+                if (e.bypassed)
+                    set (eo, "bypassed", true);
+                if (e.sidechain > 0)
+                    set (eo, "sidechain", e.sidechain);
+                auto params = obj();
+                for (const auto& [id, value] : e.params)
+                    set (params, id.c_str(), value);
+                set (eo, "params", params);
+                effects.add (eo);
+            }
+            set (o, "effects", effects);
+            juce::Array<var> sends;
+            for (const auto& sd : m.sends)
+            {
+                auto so = obj();
+                set (so, "target", sd.target);
+                set (so, "level", sd.level);
+                if (sd.preFader)
+                    set (so, "preFader", true);
+                sends.add (so);
+            }
+            set (o, "sends", sends);
             mixer.add (o);
         }
         set (root, "mixer", mixer);
@@ -264,9 +290,39 @@ namespace ms::app
                 m.pan = static_cast<float> (num (v["pan"], 0.0));
                 m.muted = flag (v["muted"], false);
                 m.solo = flag (v["solo"], false);
-                if (const auto* inserts = v["inserts"].getArray())
+                m.output = static_cast<int> (num (v["output"], 0.0));
+                if (const auto* inserts = v["inserts"].getArray())   // version 1: plugin paths only
                     for (const auto& path : *inserts)
-                        m.inserts.push_back (str (path));
+                    {
+                        model::Effect e;
+                        e.type = "plugin";
+                        e.pluginPath = str (path);
+                        m.effects.push_back (std::move (e));
+                    }
+                if (const auto* effects = v["effects"].getArray())
+                    for (const auto& ev : *effects)
+                    {
+                        model::Effect e;
+                        e.type = str (ev["type"]);
+                        if (e.type.empty())
+                            continue;
+                        e.pluginPath = str (ev["plugin"]);
+                        e.bypassed = flag (ev["bypassed"], false);
+                        e.sidechain = static_cast<int> (num (ev["sidechain"], -1.0));
+                        if (auto* params = ev["params"].getDynamicObject())
+                            for (const auto& prop : params->getProperties())
+                                if (prop.value.isDouble() || prop.value.isInt() || prop.value.isInt64())
+                                    e.params[prop.name.toString().toStdString()] = static_cast<float> (static_cast<double> (prop.value));
+                        m.effects.push_back (std::move (e));
+                    }
+                if (static_cast<int> (m.effects.size()) > model::MixerChannel::maxEffects)
+                    m.effects.resize (static_cast<size_t> (model::MixerChannel::maxEffects));
+                if (const auto* sends = v["sends"].getArray())
+                    for (const auto& sv : *sends)
+                        if (static_cast<int> (m.sends.size()) < model::MixerChannel::maxSends)
+                            m.sends.push_back ({ static_cast<int> (num (sv["target"], 0.0)),
+                                                 static_cast<float> (juce::jlimit (0.0, 1.25, num (sv["level"], 0.5))),
+                                                 flag (sv["preFader"], false) });
                 p.mixer.push_back (m);
             }
 
@@ -280,6 +336,20 @@ namespace ms::app
         for (auto& t : p.tracks)
             for (auto& c : t.clips)
                 c.id = p.newId();
+        for (auto& m : p.mixer)
+            for (auto& e : m.effects)
+                e.id = p.newId();
+        // Routing that points outside the loaded mixer falls back to the master.
+        const auto channels = static_cast<int> (p.mixer.size());
+        for (auto& m : p.mixer)
+        {
+            if (m.output < 0 || m.output >= channels) m.output = 0;
+            for (auto& e : m.effects)
+                if (e.sidechain >= channels) e.sidechain = -1;
+            m.sends.erase (std::remove_if (m.sends.begin(), m.sends.end(),
+                                           [channels] (const model::Send& sd) { return sd.target <= 0 || sd.target >= channels; }),
+                           m.sends.end());
+        }
         for (auto& pat : p.patterns)
             for (auto& [inst, list] : pat.notes)
                 for (auto& n : list)

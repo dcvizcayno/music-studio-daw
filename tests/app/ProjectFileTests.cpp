@@ -10,7 +10,13 @@ TEST_CASE ("Songs survive a save and load round trip", "[songfile]")
     original.bpm = 101.5;
     original.timeSigNumerator = 6;
     original.timeSigDenominator = 8;
-    original.mixer[1].inserts.push_back ("/plugins/Reverb ÄÖ.vst3");  // non-ASCII path
+    original.addEffect (1, "plugin", "/plugins/Reverb ÄÖ.vst3");  // non-ASCII path
+    const auto comp = original.addEffect (2, "compressor");
+    original.findEffect (comp)->params["ratio"] = 6.0f;
+    original.findEffect (comp)->sidechain = 1;
+    original.findEffect (comp)->bypassed = true;
+    original.mixer[3].sends.push_back ({ 5, 0.4f, true });
+    original.mixer[4].output = 5;
     const auto drums = original.tracks.front().id;
     original.addAudioClip (drums, "/audio/take 1.wav", 8.0, 4.0);
 
@@ -26,7 +32,21 @@ TEST_CASE ("Songs survive a save and load round trip", "[songfile]")
     CHECK (loaded.patterns.size() == original.patterns.size());
     CHECK (loaded.tracks.size() == original.tracks.size());
     CHECK (loaded.mixer.size() == original.mixer.size());
-    CHECK (loaded.mixer[1].inserts.front() == "/plugins/Reverb ÄÖ.vst3");
+    REQUIRE (loaded.mixer[1].effects.size() == 1);
+    CHECK (loaded.mixer[1].effects.front().isPlugin());
+    CHECK (loaded.mixer[1].effects.front().pluginPath == "/plugins/Reverb ÄÖ.vst3");
+    REQUIRE (loaded.mixer[2].effects.size() == 1);
+    const auto& c = loaded.mixer[2].effects.front();
+    CHECK (c.type == "compressor");
+    CHECK (c.params.at ("ratio") == 6.0f);
+    CHECK (c.sidechain == 1);
+    CHECK (c.bypassed);
+    REQUIRE (loaded.mixer[3].sends.size() == 1);
+    CHECK (loaded.mixer[3].sends[0].target == 5);
+    CHECK (loaded.mixer[3].sends[0].level == 0.4f);
+    CHECK (loaded.mixer[3].sends[0].preFader);
+    CHECK (loaded.mixer[4].output == 5);
+    CHECK (loaded.mixer[2].effects.front().id != model::invalidId);
 
     for (size_t i = 0; i < original.instruments.size(); ++i)
     {
@@ -57,4 +77,33 @@ TEST_CASE ("Bad song files are rejected with a reason", "[songfile]")
     CHECK (app::projectFromJson ("not json {", p).failed());
     CHECK (app::projectFromJson ("{\"format\": \"something-else\"}", p).failed());
     CHECK (app::projectFromJson ("{\"format\": \"music-studio-song\", \"version\": 999}", p).failed());
+}
+
+TEST_CASE ("Version 1 songs load their plugin inserts as effects", "[songfile]")
+{
+    const juce::String json = R"({"format":"music-studio-song","version":1,"nextId":"10","bpm":100,
+        "mixer":[{"name":"Master","volume":1,"pan":0,"inserts":[]},
+                 {"name":"Keys","volume":0.8,"pan":0,"inserts":["/fx/Verb.vst3"]}]})";
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.mixer.size() == 2);
+    REQUIRE (loaded.mixer[1].effects.size() == 1);
+    CHECK (loaded.mixer[1].effects[0].type == "plugin");
+    CHECK (loaded.mixer[1].effects[0].pluginPath == "/fx/Verb.vst3");
+    CHECK (loaded.mixer[1].output == 0);
+}
+
+TEST_CASE ("Routing outside the mixer falls back safely", "[songfile]")
+{
+    const juce::String json = R"({"format":"music-studio-song","version":2,"nextId":"10","bpm":100,
+        "mixer":[{"name":"Master"},
+                 {"name":"A","output":9,"sends":[{"target":0,"level":1},{"target":7,"level":1}],
+                  "effects":[{"type":"compressor","sidechain":12,"params":{"ratio":"oops"}}]}]})";
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    CHECK (loaded.mixer[1].output == 0);
+    CHECK (loaded.mixer[1].sends.empty());
+    REQUIRE (loaded.mixer[1].effects.size() == 1);
+    CHECK (loaded.mixer[1].effects[0].sidechain == -1);
+    CHECK (loaded.mixer[1].effects[0].params.empty());
 }

@@ -50,6 +50,152 @@ namespace ms::model
         return std::nullopt;
     }
 
+    bool MixGraph::hasEdge (int from, int to) const noexcept
+    {
+        return std::find (edges.begin(), edges.end(), std::pair<int, int> { from, to }) != edges.end();
+    }
+
+    namespace
+    {
+        /** All wanted connections, in a fixed order: per channel its output, sends, then sidechain keys. */
+        struct WantedEdge { int from, to; bool keyOnly; };
+
+        std::vector<WantedEdge> wantedEdges (const std::vector<MixerChannel>& mixer)
+        {
+            const auto n = static_cast<int> (mixer.size());
+            std::vector<WantedEdge> out;
+            for (int c = 1; c < n; ++c)
+            {
+                const auto& m = mixer[static_cast<size_t> (c)];
+                if (m.output > 0 && m.output < n && m.output != c)
+                    out.push_back ({ c, m.output, false });
+                for (const auto& s : m.sends)
+                    if (s.target > 0 && s.target < n && s.target != c)
+                        out.push_back ({ c, s.target, false });
+                for (const auto& e : m.effects)
+                    if (e.sidechain > 0 && e.sidechain < n && e.sidechain != c)
+                        out.push_back ({ e.sidechain, c, true });
+            }
+            return out;
+        }
+
+        bool reaches (const std::vector<std::vector<int>>& adj, int from, int to)
+        {
+            std::vector<int> stack { from };
+            std::vector<bool> seen (adj.size(), false);
+            while (! stack.empty())
+            {
+                const auto c = stack.back();
+                stack.pop_back();
+                if (c == to)
+                    return true;
+                if (seen[static_cast<size_t> (c)])
+                    continue;
+                seen[static_cast<size_t> (c)] = true;
+                for (const auto next : adj[static_cast<size_t> (c)])
+                    stack.push_back (next);
+            }
+            return false;
+        }
+    }
+
+    bool Project::canRoute (int from, int to) const
+    {
+        const auto n = static_cast<int> (mixer.size());
+        if (from <= 0 || from >= n || to <= 0 || to >= n || from == to)
+            return false;
+        std::vector<std::vector<int>> adj (static_cast<size_t> (n));
+        for (const auto& [a, b] : mixGraph().edges)
+            adj[static_cast<size_t> (a)].push_back (b);
+        return ! reaches (adj, to, from);
+    }
+
+    MixGraph Project::mixGraph() const
+    {
+        const auto n = static_cast<int> (mixer.size());
+        MixGraph g;
+        std::vector<std::vector<int>> adj (static_cast<size_t> (std::max (n, 1)));
+        std::vector<std::vector<int>> audioAdj (adj.size());   // what is heard: outputs and sends, not keys
+        for (const auto& w : wantedEdges (mixer))
+        {
+            if (! w.keyOnly && g.hasEdge (w.from, w.to))
+                audioAdj[static_cast<size_t> (w.from)].push_back (w.to);
+            if (g.hasEdge (w.from, w.to) || reaches (adj, w.to, w.from))
+                continue;
+            adj[static_cast<size_t> (w.from)].push_back (w.to);
+            if (! w.keyOnly)
+                audioAdj[static_cast<size_t> (w.from)].push_back (w.to);
+            g.edges.emplace_back (w.from, w.to);
+        }
+
+        // Topological order (depth-first, channel number breaks ties so the order is stable).
+        std::vector<int> state (static_cast<size_t> (std::max (n, 1)), 0);
+        std::vector<int> post;
+        auto visit = [&] (auto&& self, int c) -> void
+        {
+            state[static_cast<size_t> (c)] = 1;
+            auto next = adj[static_cast<size_t> (c)];
+            std::sort (next.begin(), next.end());
+            for (const auto d : next)
+                if (state[static_cast<size_t> (d)] == 0)
+                    self (self, d);
+            state[static_cast<size_t> (c)] = 2;
+            post.push_back (c);
+        };
+        for (int c = n - 1; c >= 1; --c)
+            if (state[static_cast<size_t> (c)] == 0)
+                visit (visit, c);
+        g.order.assign (post.rbegin(), post.rend());
+
+        // Audibility: mute always wins. With any solo, a channel plays if it is soloed, feeds a
+        // soloed channel, or is fed by one (so a soloed track's bus and a soloed bus's sources play).
+        // Sidechain keys do not count: a key source stays silent but still keys the effect.
+        g.audible.assign (static_cast<size_t> (std::max (n, 1)), true);
+        bool anySolo = false;
+        for (int c = 1; c < n; ++c)
+            anySolo = anySolo || mixer[static_cast<size_t> (c)].solo;
+        for (int c = 1; c < n; ++c)
+        {
+            bool keep = ! anySolo || mixer[static_cast<size_t> (c)].solo;
+            for (int s = 1; s < n && ! keep; ++s)
+                if (mixer[static_cast<size_t> (s)].solo)
+                    keep = reaches (audioAdj, c, s) || reaches (audioAdj, s, c);
+            g.audible[static_cast<size_t> (c)] = keep && ! mixer[static_cast<size_t> (c)].muted;
+        }
+        if (n > 0)
+            g.audible[0] = ! mixer[0].muted;
+        return g;
+    }
+
+    Effect* Project::findEffect (Id effectId, int* channel)
+    {
+        for (size_t c = 0; c < mixer.size(); ++c)
+            for (auto& e : mixer[c].effects)
+                if (e.id == effectId)
+                {
+                    if (channel != nullptr)
+                        *channel = static_cast<int> (c);
+                    return &e;
+                }
+        return nullptr;
+    }
+
+    Id Project::addEffect (int channel, std::string type, std::string pluginPath)
+    {
+        if (channel < 0 || channel >= static_cast<int> (mixer.size()))
+            return invalidId;
+        auto& m = mixer[static_cast<size_t> (channel)];
+        if (static_cast<int> (m.effects.size()) >= MixerChannel::maxEffects)
+            return invalidId;
+        Effect e;
+        e.id = newId();
+        e.type = std::move (type);
+        e.pluginPath = std::move (pluginPath);
+        m.effects.push_back (std::move (e));
+        changed();
+        return m.effects.back().id;
+    }
+
     Project::Project()
     {
         mixer.push_back ({ "Master", 1.0f, 0.0f, false, false, {} });

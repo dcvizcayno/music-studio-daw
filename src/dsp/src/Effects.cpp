@@ -1,0 +1,726 @@
+#include <ms/dsp/Effects.h>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace ms::dsp
+{
+    namespace
+    {
+        constexpr double pi = std::numbers::pi;
+
+        float dbToGain (float db) noexcept { return std::pow (10.0f, db / 20.0f); }
+        float gainToDb (float g) noexcept { return g > 1.0e-6f ? 20.0f * std::log10 (g) : -120.0f; }
+
+        /** One-pole coefficient that settles ~63% in timeMs. */
+        float timeCoef (float timeMs, double sampleRate) noexcept
+        {
+            const auto samples = std::max (1.0, static_cast<double> (timeMs) * 0.001 * sampleRate);
+            return static_cast<float> (1.0 - std::exp (-1.0 / samples));
+        }
+
+        // RBJ audio EQ cookbook biquads, transposed direct form II, double state.
+        struct Biquad
+        {
+            double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+            double z1 = 0, z2 = 0;
+
+            float run (float in) noexcept
+            {
+                const double x = in;
+                const double y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                return static_cast<float> (y);
+            }
+            void clear() noexcept { z1 = z2 = 0.0; }
+
+            void set (double nb0, double nb1, double nb2, double na0, double na1, double na2) noexcept
+            {
+                b0 = nb0 / na0; b1 = nb1 / na0; b2 = nb2 / na0; a1 = na1 / na0; a2 = na2 / na0;
+            }
+            void identity() noexcept { set (1, 0, 0, 1, 0, 0); }
+
+            void lowPass (double sr, double f, double q) noexcept
+            {
+                const auto w = 2 * pi * f / sr, c = std::cos (w), alpha = std::sin (w) / (2 * q);
+                set ((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + alpha, -2 * c, 1 - alpha);
+            }
+            void highPass (double sr, double f, double q) noexcept
+            {
+                const auto w = 2 * pi * f / sr, c = std::cos (w), alpha = std::sin (w) / (2 * q);
+                set ((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + alpha, -2 * c, 1 - alpha);
+            }
+            void peak (double sr, double f, double q, double db) noexcept
+            {
+                const auto A = std::pow (10.0, db / 40.0), w = 2 * pi * f / sr, c = std::cos (w), alpha = std::sin (w) / (2 * q);
+                set (1 + alpha * A, -2 * c, 1 - alpha * A, 1 + alpha / A, -2 * c, 1 - alpha / A);
+            }
+            void lowShelf (double sr, double f, double db) noexcept
+            {
+                const auto A = std::pow (10.0, db / 40.0), w = 2 * pi * f / sr, c = std::cos (w);
+                const auto alpha = std::sin (w) / 2 * std::sqrt (2.0), sa = 2 * std::sqrt (A) * alpha;
+                set (A * ((A + 1) - (A - 1) * c + sa), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - sa),
+                     (A + 1) + (A - 1) * c + sa, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - sa);
+            }
+            void highShelf (double sr, double f, double db) noexcept
+            {
+                const auto A = std::pow (10.0, db / 40.0), w = 2 * pi * f / sr, c = std::cos (w);
+                const auto alpha = std::sin (w) / 2 * std::sqrt (2.0), sa = 2 * std::sqrt (A) * alpha;
+                set (A * ((A + 1) + (A - 1) * c + sa), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - sa),
+                     (A + 1) - (A - 1) * c + sa, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - sa);
+            }
+        };
+
+        /** Ring buffer delay line with linear-interpolated fractional reads. */
+        struct DelayLine
+        {
+            std::vector<float> data;
+            int write = 0;
+
+            void allocate (int samples) { data.assign (static_cast<size_t> (std::max (4, samples)), 0.0f); write = 0; }
+            void clear() noexcept { std::fill (data.begin(), data.end(), 0.0f); write = 0; }
+            void push (float x) noexcept
+            {
+                data[static_cast<size_t> (write)] = x;
+                if (++write >= static_cast<int> (data.size())) write = 0;
+            }
+            /** Sample written `delay` samples before the most recent push (delay >= 1). */
+            [[nodiscard]] float read (double delay) const noexcept
+            {
+                const auto size = static_cast<int> (data.size());
+                delay = std::clamp (delay, 1.0, static_cast<double> (size - 2));
+                const auto whole = static_cast<int> (delay);
+                const auto frac = static_cast<float> (delay - whole);
+                auto i0 = write - whole;     if (i0 < 0) i0 += size;
+                auto i1 = i0 - 1;            if (i1 < 0) i1 += size;
+                const auto a = data[static_cast<size_t> (i0)], b = data[static_cast<size_t> (i1)];
+                return a + (b - a) * frac;
+            }
+        };
+
+        // ---------------------------------------------------------------------------------- specs
+        using P = ParamSpec;
+        const std::vector<ParamSpec> eqSpecs {
+            P { "lowCut",   "Low cut",   "Hz", 20.0f, 1000.0f, 20.0f, true },
+            P { "lowGain",  "Low",       "dB", -18.0f, 18.0f, 0.0f },
+            P { "midFreq",  "Mid freq",  "Hz", 150.0f, 8000.0f, 1000.0f, true },
+            P { "midGain",  "Mid",       "dB", -18.0f, 18.0f, 0.0f },
+            P { "midQ",     "Mid width", "",   0.3f, 6.0f, 1.0f, true },
+            P { "highGain", "High",      "dB", -18.0f, 18.0f, 0.0f },
+            P { "highCut",  "High cut",  "Hz", 1000.0f, 20000.0f, 20000.0f, true } };
+        const std::vector<ParamSpec> compressorSpecs {
+            P { "threshold", "Threshold", "dB", -60.0f, 0.0f, -18.0f },
+            P { "ratio",     "Ratio",     ":1", 1.0f, 20.0f, 4.0f, true },
+            P { "attack",    "Attack",    "ms", 0.1f, 100.0f, 10.0f, true },
+            P { "release",   "Release",   "ms", 10.0f, 1000.0f, 120.0f, true },
+            P { "knee",      "Knee",      "dB", 0.0f, 12.0f, 6.0f },
+            P { "makeup",    "Makeup",    "dB", 0.0f, 24.0f, 0.0f },
+            P { "mix",       "Mix",       "%",  0.0f, 1.0f, 1.0f } };
+        const std::vector<ParamSpec> gateSpecs {
+            P { "threshold", "Threshold", "dB", -80.0f, 0.0f, -50.0f },
+            P { "attack",    "Attack",    "ms", 0.1f, 50.0f, 1.0f, true },
+            P { "hold",      "Hold",      "ms", 0.0f, 500.0f, 50.0f },
+            P { "release",   "Release",   "ms", 5.0f, 1000.0f, 100.0f, true },
+            P { "range",     "Range",     "dB", -80.0f, 0.0f, -60.0f } };
+        const std::vector<ParamSpec> limiterSpecs {
+            P { "ceiling", "Ceiling", "dB", -12.0f, 0.0f, -1.0f },
+            P { "gain",    "Input",   "dB", 0.0f, 24.0f, 0.0f },
+            P { "release", "Release", "ms", 1.0f, 500.0f, 60.0f, true } };
+        const std::vector<ParamSpec> reverbSpecs {
+            P { "size",     "Size",      "%",  0.0f, 1.0f, 0.6f },
+            P { "damping",  "Damping",   "%",  0.0f, 1.0f, 0.5f },
+            P { "width",    "Width",     "%",  0.0f, 1.0f, 1.0f },
+            P { "predelay", "Pre-delay", "ms", 0.0f, 100.0f, 10.0f },
+            P { "lowCut",   "Low cut",   "Hz", 20.0f, 1000.0f, 150.0f, true },
+            P { "mix",      "Mix",       "%",  0.0f, 1.0f, 0.25f } };
+        const std::vector<ParamSpec> delaySpecs {
+            P { "time",     "Time",      "beats", 0.0625f, 2.0f, 0.75f, true },
+            P { "feedback", "Feedback",  "%",  0.0f, 0.95f, 0.35f },
+            P { "tone",     "Tone",      "Hz", 500.0f, 20000.0f, 6000.0f, true },
+            P { "pingPong", "Ping-pong", "",   0.0f, 1.0f, 0.0f, false, true },
+            P { "mix",      "Mix",       "%",  0.0f, 1.0f, 0.25f } };
+        const std::vector<ParamSpec> chorusSpecs {
+            P { "rate",  "Rate",  "Hz", 0.05f, 5.0f, 0.8f, true },
+            P { "depth", "Depth", "ms", 0.0f, 10.0f, 3.0f },
+            P { "delay", "Delay", "ms", 2.0f, 30.0f, 10.0f },
+            P { "mix",   "Mix",   "%",  0.0f, 1.0f, 0.5f } };
+        const std::vector<ParamSpec> saturatorSpecs {
+            P { "drive",  "Drive",  "dB", 0.0f, 36.0f, 6.0f },
+            P { "tone",   "Tone",   "Hz", 1000.0f, 20000.0f, 12000.0f, true },
+            P { "output", "Output", "dB", -24.0f, 6.0f, -3.0f },
+            P { "mix",    "Mix",    "%",  0.0f, 1.0f, 1.0f } };
+
+        // ---------------------------------------------------------------------------------- EQ
+        class Eq final : public Effect
+        {
+        public:
+            Eq() : Effect (EffectType::eq) {}
+            void prepare (double sr, int) override { sampleRate = sr; cached.fill (-1.0e9f); reset(); }
+            void reset() noexcept override { for (auto& ch : bands) for (auto& b : ch) b.clear(); }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                updateCoefficients();
+                float* io[2] = { l, r };
+                for (int c = 0; c < 2; ++c)
+                {
+                    auto& f = bands[static_cast<size_t> (c)];
+                    auto* x = io[c];
+                    for (int i = 0; i < n; ++i)
+                    {
+                        float s = x[i];
+                        if (useHighPass) s = f[0].run (s);
+                        s = f[1].run (s);
+                        s = f[2].run (s);
+                        s = f[3].run (s);
+                        if (useLowPass) s = f[4].run (s);
+                        x[i] = s;
+                    }
+                }
+            }
+
+        private:
+            void updateCoefficients() noexcept
+            {
+                std::array<float, 7> now {};
+                for (size_t i = 0; i < now.size(); ++i) now[i] = param (static_cast<int> (i));
+                if (now == cached) return;
+                cached = now;
+                const auto nyquistSafe = sampleRate * 0.45;
+                useHighPass = now[0] > 20.5f;
+                useLowPass = now[6] < 19900.0f && now[6] < nyquistSafe;
+                for (auto& f : bands)
+                {
+                    if (useHighPass) f[0].highPass (sampleRate, now[0], 0.7071);
+                    f[1].lowShelf (sampleRate, 120.0, now[1]);
+                    f[2].peak (sampleRate, std::min<double> (now[2], nyquistSafe), now[4], now[3]);
+                    f[3].highShelf (sampleRate, std::min (8000.0, nyquistSafe), now[5]);
+                    if (useLowPass) f[4].lowPass (sampleRate, now[6], 0.7071);
+                }
+            }
+
+            double sampleRate = 48000.0;
+            std::array<std::array<Biquad, 5>, 2> bands {};
+            std::array<float, 7> cached {};
+            bool useHighPass = false, useLowPass = false;
+        };
+
+        // ---------------------------------------------------------------------------------- compressor
+        class Compressor final : public Effect
+        {
+        public:
+            Compressor() : Effect (EffectType::compressor) {}
+            void prepare (double sr, int) override { sampleRate = sr; reset(); }
+            void reset() noexcept override { envelope = 0.0f; makeupGain = -1.0f; }
+
+            void process (float* l, float* r, int n, const float* scL, const float* scR, double) noexcept override
+            {
+                const auto threshold = param (0), ratio = std::max (1.0f, param (1));
+                const auto attack = timeCoef (param (2), sampleRate), release = timeCoef (param (3), sampleRate);
+                const auto knee = std::max (0.0f, param (4));
+                const auto targetMakeup = dbToGain (param (5)), mix = std::clamp (param (6), 0.0f, 1.0f);
+                if (makeupGain < 0.0f) makeupGain = targetMakeup;
+                const auto keyL = scL != nullptr ? scL : l, keyR = scR != nullptr ? scR : r;
+                const auto makeupGlide = timeCoef (20.0f, sampleRate);
+                float deepest = 0.0f;
+
+                for (int i = 0; i < n; ++i)
+                {
+                    // Peak detector with the attack and release times, then a soft-knee gain computer.
+                    const auto x = std::max (std::fabs (keyL[i]), std::fabs (keyR[i]));
+                    envelope += (x - envelope) * (x > envelope ? attack : release);
+                    const auto over = gainToDb (envelope) - threshold;
+                    float change = 0.0f;   // dB, <= 0
+                    if (knee > 0.0f && std::fabs (over) <= knee / 2.0f)
+                    {
+                        const auto k = over + knee / 2.0f;
+                        change = (1.0f / ratio - 1.0f) * k * k / (2.0f * knee);
+                    }
+                    else if (over > 0.0f)
+                        change = (1.0f / ratio - 1.0f) * over;
+
+                    makeupGain += (targetMakeup - makeupGain) * makeupGlide;
+                    const auto g = dbToGain (change) * makeupGain;
+                    const auto wet = g * mix + (1.0f - mix);
+                    l[i] *= wet;
+                    r[i] *= wet;
+                    deepest = std::min (deepest, change);
+                }
+                reduction.store (deepest, std::memory_order_relaxed);
+            }
+
+        private:
+            double sampleRate = 48000.0;
+            float envelope = 0.0f, makeupGain = -1.0f;
+        };
+
+        // ---------------------------------------------------------------------------------- gate
+        class Gate final : public Effect
+        {
+        public:
+            Gate() : Effect (EffectType::gate) {}
+            void prepare (double sr, int) override { sampleRate = sr; reset(); }
+            void reset() noexcept override { gain = 0.0f; envelope = 0.0f; holdLeft = 0; }
+
+            void process (float* l, float* r, int n, const float* scL, const float* scR, double) noexcept override
+            {
+                const auto threshold = dbToGain (param (0));
+                const auto attack = timeCoef (param (1), sampleRate), release = timeCoef (param (3), sampleRate);
+                const auto holdSamples = static_cast<int> (param (2) * 0.001 * sampleRate);
+                const auto floor = dbToGain (param (4));
+                const auto keyL = scL != nullptr ? scL : l, keyR = scR != nullptr ? scR : r;
+                const auto envRelease = timeCoef (5.0f, sampleRate);
+                float lowest = 1.0f;
+
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto x = std::max (std::fabs (keyL[i]), std::fabs (keyR[i]));
+                    envelope = x > envelope ? x : envelope + (x - envelope) * envRelease;
+                    if (envelope >= threshold) holdLeft = holdSamples;
+                    const bool open = envelope >= threshold || holdLeft > 0;
+                    if (holdLeft > 0) --holdLeft;
+                    const auto target = open ? 1.0f : floor;
+                    gain += (target - gain) * (target > gain ? attack : release);
+                    l[i] *= gain;
+                    r[i] *= gain;
+                    lowest = std::min (lowest, gain);
+                }
+                reduction.store (gainToDb (lowest), std::memory_order_relaxed);
+            }
+
+        private:
+            double sampleRate = 48000.0;
+            float gain = 0.0f, envelope = 0.0f;
+            int holdLeft = 0;
+        };
+
+        // ---------------------------------------------------------------------------------- limiter
+        /** Look-ahead peak limiter. The gain applied to each delayed sample is the minimum gain
+            required by every sample in the look-ahead window, so sample peaks never pass the ceiling. */
+        class Limiter final : public Effect
+        {
+        public:
+            Limiter() : Effect (EffectType::limiter) {}
+
+            void prepare (double sr, int) override
+            {
+                sampleRate = sr;
+                lookahead = std::max (1, static_cast<int> (std::lround (0.0015 * sr)));
+                for (auto& d : delay) d.allocate (lookahead + 4);
+                required.assign (static_cast<size_t> (lookahead + 1), 1.0f);
+                reset();
+            }
+
+            void reset() noexcept override
+            {
+                for (auto& d : delay) d.clear();
+                std::fill (required.begin(), required.end(), 1.0f);
+                pos = 0;
+                gain = 1.0f;
+            }
+
+            int latencySamples() const noexcept override { return lookahead; }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto ceiling = dbToGain (std::min (0.0f, param (0)));
+                const auto inGain = dbToGain (param (1));
+                const auto release = timeCoef (param (2), sampleRate);
+                const auto window = static_cast<int> (required.size());
+                float lowest = 1.0f;
+
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto inL = l[i] * inGain, inR = r[i] * inGain;
+                    const auto peak = std::max (std::fabs (inL), std::fabs (inR));
+                    required[static_cast<size_t> (pos)] = peak > ceiling ? ceiling / peak : 1.0f;
+                    if (++pos >= window) pos = 0;
+
+                    float need = 1.0f;
+                    for (const auto v : required) need = std::min (need, v);
+
+                    gain = need < gain ? need : gain + (need - gain) * release;
+                    gain = std::min (gain, need);
+
+                    delay[0].push (inL);
+                    delay[1].push (inR);
+                    l[i] = delay[0].read (lookahead) * gain;
+                    r[i] = delay[1].read (lookahead) * gain;
+                    lowest = std::min (lowest, gain);
+                }
+                reduction.store (gainToDb (lowest), std::memory_order_relaxed);
+            }
+
+        private:
+            double sampleRate = 48000.0;
+            int lookahead = 72, pos = 0;
+            float gain = 1.0f;
+            std::array<DelayLine, 2> delay;
+            std::vector<float> required;
+        };
+
+        // ---------------------------------------------------------------------------------- reverb
+        /** A Schroeder-Moorer network: 8 damped feedback combs into 4 allpasses per side, with the
+            right side's delays offset for stereo width. Delay lengths are the classic mutually prime
+            set used by many public-domain reverbs, scaled to the sample rate. */
+        class Reverb final : public Effect
+        {
+        public:
+            Reverb() : Effect (EffectType::reverb) {}
+
+            void prepare (double sr, int) override
+            {
+                sampleRate = sr;
+                const auto scale = sr / 44100.0;
+                static constexpr int combLengths[8] = { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 };
+                static constexpr int allpassLengths[4] = { 556, 441, 341, 225 };
+                static constexpr int spread = 23;
+                for (int side = 0; side < 2; ++side)
+                {
+                    for (int i = 0; i < 8; ++i)
+                        combs[side][i].buffer.assign (static_cast<size_t> ((combLengths[i] + side * spread) * scale), 0.0f);
+                    for (int i = 0; i < 4; ++i)
+                        allpasses[side][i].buffer.assign (static_cast<size_t> ((allpassLengths[i] + side * spread) * scale), 0.0f);
+                }
+                predelay.allocate (static_cast<int> (0.11 * sr) + 4);
+                reset();
+            }
+
+            void reset() noexcept override
+            {
+                for (auto& side : combs) for (auto& c : side) { std::fill (c.buffer.begin(), c.buffer.end(), 0.0f); c.pos = 0; c.store = 0.0f; }
+                for (auto& side : allpasses) for (auto& a : side) { std::fill (a.buffer.begin(), a.buffer.end(), 0.0f); a.pos = 0; }
+                predelay.clear();
+                for (auto& h : lowCut) h.clear();
+                lastLowCut = -1.0f;
+            }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto feedback = 0.7f + 0.28f * std::clamp (param (0), 0.0f, 1.0f);
+                const auto damp = 0.4f * std::clamp (param (1), 0.0f, 1.0f);
+                const auto width = std::clamp (param (2), 0.0f, 1.0f);
+                const auto pre = static_cast<double> (std::max (1.0f, param (3) * 0.001f * static_cast<float> (sampleRate)));
+                const auto mix = std::clamp (param (5), 0.0f, 1.0f);
+                if (param (4) != lastLowCut)
+                {
+                    lastLowCut = param (4);
+                    for (auto& h : lowCut) h.highPass (sampleRate, lastLowCut, 0.7071);
+                }
+                const auto wet1 = 3.0f * mix * (width / 2.0f + 0.5f), wet2 = 3.0f * mix * ((1.0f - width) / 2.0f);
+                const auto dry = 1.0f - mix;
+
+                for (int i = 0; i < n; ++i)
+                {
+                    predelay.push ((l[i] + r[i]) * 0.015f);
+                    const auto input = predelay.read (pre);
+                    float outs[2] = { 0.0f, 0.0f };
+                    for (int side = 0; side < 2; ++side)
+                    {
+                        float acc = 0.0f;
+                        for (auto& c : combs[side]) acc += c.run (input, feedback, damp);
+                        for (auto& a : allpasses[side]) acc = a.run (acc);
+                        outs[side] = lowCut[static_cast<size_t> (side)].run (acc);
+                    }
+                    const auto dl = l[i], dr = r[i];
+                    l[i] = outs[0] * wet1 + outs[1] * wet2 + dl * dry;
+                    r[i] = outs[1] * wet1 + outs[0] * wet2 + dr * dry;
+                }
+            }
+
+        private:
+            struct Comb
+            {
+                std::vector<float> buffer; int pos = 0; float store = 0.0f;
+                float run (float in, float fb, float damp) noexcept
+                {
+                    auto& cell = buffer[static_cast<size_t> (pos)];
+                    const auto out = cell;
+                    store = out * (1.0f - damp) + store * damp;
+                    cell = in + store * fb;
+                    if (++pos >= static_cast<int> (buffer.size())) pos = 0;
+                    return out;
+                }
+            };
+            struct Allpass
+            {
+                std::vector<float> buffer; int pos = 0;
+                float run (float in) noexcept
+                {
+                    auto& cell = buffer[static_cast<size_t> (pos)];
+                    const auto delayed = cell;
+                    const auto out = delayed - in;
+                    cell = in + delayed * 0.5f;
+                    if (++pos >= static_cast<int> (buffer.size())) pos = 0;
+                    return out;
+                }
+            };
+
+            double sampleRate = 48000.0;
+            std::array<std::array<Comb, 8>, 2> combs;
+            std::array<std::array<Allpass, 4>, 2> allpasses;
+            DelayLine predelay;
+            std::array<Biquad, 2> lowCut {};
+            float lastLowCut = -1.0f;
+        };
+
+        // ---------------------------------------------------------------------------------- delay
+        class Delay final : public Effect
+        {
+        public:
+            Delay() : Effect (EffectType::delay) {}
+
+            void prepare (double sr, int) override
+            {
+                sampleRate = sr;
+                for (auto& d : lines) d.allocate (static_cast<int> (6.5 * sr));   // 2 beats at 20 bpm
+                reset();
+            }
+
+            void reset() noexcept override
+            {
+                for (auto& d : lines) d.clear();
+                for (auto& t : tone) t.clear();
+                smoothedDelay = -1.0;
+                lastTone = -1.0f;
+            }
+
+            void process (float* l, float* r, int n, const float*, const float*, double bpm) noexcept override
+            {
+                bpm = std::clamp (bpm, 20.0, 999.0);
+                const auto target = std::clamp (static_cast<double> (param (0)) * 60.0 / bpm * sampleRate, 1.0,
+                                                static_cast<double> (lines[0].data.size() - 4));
+                if (smoothedDelay < 0.0) smoothedDelay = target;
+                const auto feedback = std::clamp (param (1), 0.0f, 0.95f);
+                if (param (2) != lastTone)
+                {
+                    lastTone = param (2);
+                    for (auto& t : tone) t.lowPass (sampleRate, std::min<double> (lastTone, sampleRate * 0.45), 0.7071);
+                }
+                const bool pingPong = param (3) >= 0.5f;
+                const auto mix = std::clamp (param (4), 0.0f, 1.0f);
+                const auto glide = 1.0 - std::exp (-1.0 / (0.05 * sampleRate));
+
+                for (int i = 0; i < n; ++i)
+                {
+                    smoothedDelay += (target - smoothedDelay) * glide;
+                    const auto echoL = tone[0].run (lines[0].read (smoothedDelay));
+                    const auto echoR = tone[1].run (lines[1].read (smoothedDelay));
+                    const auto inL = l[i], inR = r[i];
+                    if (pingPong)
+                    {
+                        lines[0].push ((inL + inR) * 0.5f + echoR * feedback);
+                        lines[1].push (echoL * feedback);
+                    }
+                    else
+                    {
+                        lines[0].push (inL + echoL * feedback);
+                        lines[1].push (inR + echoR * feedback);
+                    }
+                    l[i] = inL * (1.0f - mix) + echoL * mix;
+                    r[i] = inR * (1.0f - mix) + echoR * mix;
+                }
+            }
+
+        private:
+            double sampleRate = 48000.0, smoothedDelay = -1.0;
+            std::array<DelayLine, 2> lines;
+            std::array<Biquad, 2> tone {};
+            float lastTone = -1.0f;
+        };
+
+        // ---------------------------------------------------------------------------------- chorus
+        class Chorus final : public Effect
+        {
+        public:
+            Chorus() : Effect (EffectType::chorus) {}
+            void prepare (double sr, int) override
+            {
+                sampleRate = sr;
+                for (auto& d : lines) d.allocate (static_cast<int> (0.05 * sr) + 8);
+                reset();
+            }
+            void reset() noexcept override { for (auto& d : lines) d.clear(); phase = 0.0; }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto step = 2.0 * pi * std::clamp (param (0), 0.01f, 10.0f) / sampleRate;
+                const auto depth = std::clamp (param (1), 0.0f, 10.0f) * 0.001 * sampleRate;
+                const auto base = std::clamp (param (2), 1.0f, 30.0f) * 0.001 * sampleRate;
+                const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                for (int i = 0; i < n; ++i)
+                {
+                    lines[0].push (l[i]);
+                    lines[1].push (r[i]);
+                    const auto wl = lines[0].read (base + depth * 0.5 * (1.0 + std::sin (phase)));
+                    const auto wr = lines[1].read (base + depth * 0.5 * (1.0 + std::sin (phase + pi / 2)));
+                    l[i] = l[i] * (1.0f - mix * 0.5f) + wl * mix;
+                    r[i] = r[i] * (1.0f - mix * 0.5f) + wr * mix;
+                    phase += step;
+                    if (phase > 2.0 * pi) phase -= 2.0 * pi;
+                }
+            }
+
+        private:
+            double sampleRate = 48000.0, phase = 0.0;
+            std::array<DelayLine, 2> lines;
+        };
+
+        // ---------------------------------------------------------------------------------- saturator
+        class Saturator final : public Effect
+        {
+        public:
+            Saturator() : Effect (EffectType::saturator) {}
+            void prepare (double sr, int) override { sampleRate = sr; reset(); }
+            void reset() noexcept override { for (auto& t : tone) t.clear(); lastTone = -1.0f; }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto drive = dbToGain (param (0));
+                if (param (1) != lastTone)
+                {
+                    lastTone = param (1);
+                    for (auto& t : tone) t.lowPass (sampleRate, std::min<double> (lastTone, sampleRate * 0.45), 0.7071);
+                }
+                const auto out = dbToGain (param (2));
+                const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                float* io[2] = { l, r };
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const auto x = io[c][i];
+                        const auto wet = tone[static_cast<size_t> (c)].run (std::tanh (x * drive)) * out;
+                        io[c][i] = x * (1.0f - mix) + wet * mix;
+                    }
+            }
+
+        private:
+            double sampleRate = 48000.0;
+            std::array<Biquad, 2> tone {};
+            float lastTone = -1.0f;
+        };
+    }
+
+    // -------------------------------------------------------------------------------------- public
+    const char* toString (EffectType t) noexcept
+    {
+        switch (t)
+        {
+            case EffectType::eq:         return "eq";
+            case EffectType::compressor: return "compressor";
+            case EffectType::gate:       return "gate";
+            case EffectType::limiter:    return "limiter";
+            case EffectType::reverb:     return "reverb";
+            case EffectType::delay:      return "delay";
+            case EffectType::chorus:     return "chorus";
+            case EffectType::saturator:  return "saturator";
+        }
+        return "eq";
+    }
+
+    const char* displayName (EffectType t) noexcept
+    {
+        switch (t)
+        {
+            case EffectType::eq:         return "EQ";
+            case EffectType::compressor: return "Compressor";
+            case EffectType::gate:       return "Gate";
+            case EffectType::limiter:    return "Limiter";
+            case EffectType::reverb:     return "Reverb";
+            case EffectType::delay:      return "Delay";
+            case EffectType::chorus:     return "Chorus";
+            case EffectType::saturator:  return "Saturator";
+        }
+        return "EQ";
+    }
+
+    const char* describe (EffectType t) noexcept
+    {
+        switch (t)
+        {
+            case EffectType::eq:         return "Low and high cut, low shelf, one bell, high shelf.";
+            case EffectType::compressor: return "Evens out level. Can be keyed from another channel (sidechain).";
+            case EffectType::gate:       return "Silences the signal below a threshold. Can be keyed from another channel.";
+            case EffectType::limiter:    return "Look-ahead peak limiter: nothing passes the ceiling. Adds 1.5 ms of delay.";
+            case EffectType::reverb:     return "Stereo room and hall reverb with pre-delay.";
+            case EffectType::delay:      return "Tempo-synced echo, optional ping-pong.";
+            case EffectType::chorus:     return "Two modulated voices for width and movement.";
+            case EffectType::saturator:  return "Warm tape-style drive with a tone filter.";
+        }
+        return "";
+    }
+
+    std::optional<EffectType> effectTypeFromString (std::string_view s) noexcept
+    {
+        for (const auto t : allEffectTypes)
+            if (s == toString (t))
+                return t;
+        return std::nullopt;
+    }
+
+    bool supportsSidechain (EffectType t) noexcept { return t == EffectType::compressor || t == EffectType::gate; }
+
+    const std::vector<ParamSpec>& paramSpecs (EffectType t)
+    {
+        switch (t)
+        {
+            case EffectType::eq:         return eqSpecs;
+            case EffectType::compressor: return compressorSpecs;
+            case EffectType::gate:       return gateSpecs;
+            case EffectType::limiter:    return limiterSpecs;
+            case EffectType::reverb:     return reverbSpecs;
+            case EffectType::delay:      return delaySpecs;
+            case EffectType::chorus:     return chorusSpecs;
+            case EffectType::saturator:  return saturatorSpecs;
+        }
+        return eqSpecs;
+    }
+
+    int paramIndex (EffectType t, std::string_view id) noexcept
+    {
+        const auto& specs = paramSpecs (t);
+        for (size_t i = 0; i < specs.size(); ++i)
+            if (id == specs[i].id)
+                return static_cast<int> (i);
+        return -1;
+    }
+
+    Effect::Effect (EffectType t) : effectType (t)
+    {
+        const auto& specs = paramSpecs (t);
+        for (size_t i = 0; i < params.size(); ++i)
+            params[i].store (i < specs.size() ? specs[i].defaultValue : 0.0f);
+    }
+
+    void Effect::setParam (int index, float value) noexcept
+    {
+        const auto& specs = paramSpecs (effectType);
+        if (index < 0 || index >= static_cast<int> (specs.size()) || ! std::isfinite (value))
+            return;
+        const auto& s = specs[static_cast<size_t> (index)];
+        params[static_cast<size_t> (index)].store (std::clamp (value, s.min, s.max), std::memory_order_relaxed);
+    }
+
+    float Effect::param (int index) const noexcept
+    {
+        return index >= 0 && index < maxParams ? params[static_cast<size_t> (index)].load (std::memory_order_relaxed) : 0.0f;
+    }
+
+    std::unique_ptr<Effect> createEffect (EffectType t)
+    {
+        switch (t)
+        {
+            case EffectType::eq:         return std::make_unique<Eq>();
+            case EffectType::compressor: return std::make_unique<Compressor>();
+            case EffectType::gate:       return std::make_unique<Gate>();
+            case EffectType::limiter:    return std::make_unique<Limiter>();
+            case EffectType::reverb:     return std::make_unique<Reverb>();
+            case EffectType::delay:      return std::make_unique<Delay>();
+            case EffectType::chorus:     return std::make_unique<Chorus>();
+            case EffectType::saturator:  return std::make_unique<Saturator>();
+        }
+        return nullptr;
+    }
+}
