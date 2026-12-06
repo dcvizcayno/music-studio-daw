@@ -656,7 +656,7 @@ namespace ms::app
         addAndMakeVisible (instrumentBox);
 
         patternLabel.setFont (font (type::label, Weight::medium));
-        patternLabel.setColour (juce::Label::textColourId, colour::textDim);
+        lookAndFeelChanged();
         addAndMakeVisible (patternLabel);
 
         for (auto* sb : { &hScroll, &vScroll })

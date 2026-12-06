@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 
 #include "ProjectFile.h"
+#include "ui/LookAndFeel.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -87,6 +88,17 @@ namespace ms::app
             showDock (Dock::rack);
         };
 
+        {
+            juce::PropertiesFile::Options o;
+            o.applicationName = "app";
+            o.folderName = "Music Studio";
+            o.filenameSuffix = ".settings";
+            o.osxLibrarySubFolder = "Application Support";
+            appSettings = std::make_unique<juce::PropertiesFile> (o);
+        }
+        transport.onPickLook = [this] { showLookMenu(); };
+        setLook (appSettings->getValue ("look", looks().front().id));
+
         studio.addListener (this);
         showDock (Dock::rack);
         setSize (1480, 920);
@@ -134,6 +146,59 @@ namespace ms::app
             toggleAssistant();
         else
             assistant.focusPrompt();
+    }
+
+    void MainComponent::setLook (const juce::String& id, bool remember)
+    {
+        applyLook (id);
+        if (auto* lnf = dynamic_cast<StudioLookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+            lnf->applyTokens();
+        if (appSettings != nullptr && remember)
+        {
+            appSettings->setValue ("look", currentLook().id);
+            appSettings->saveIfNeeded();
+        }
+        if (auto* window = dynamic_cast<juce::DocumentWindow*> (getTopLevelComponent()))
+            window->setBackgroundColour (colour::canvas);
+        sendLookAndFeelChange();
+        repaint();
+    }
+
+    void MainComponent::showLookMenu()
+    {
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Look");
+        for (size_t i = 0; i < looks().size(); ++i)
+        {
+            const auto& look = looks()[i];
+            juce::Image swatch (juce::Image::ARGB, 36, 18, true);
+            {
+                juce::Graphics g (swatch);
+                const auto get = [&look] (const char* key) { return look.colours.at (key); };
+                g.setColour (get ("canvas"));
+                g.fillRoundedRectangle (0.5f, 0.5f, 35.0f, 17.0f, 5.0f);
+                g.setColour (get ("text"));
+                g.fillEllipse (6.0f, 5.0f, 8.0f, 8.0f);
+                g.setColour (get ("accent"));
+                g.fillEllipse (17.0f, 5.0f, 8.0f, 8.0f);
+                g.setColour (get ("line"));
+                g.drawRoundedRectangle (0.5f, 0.5f, 35.0f, 17.0f, 5.0f, 1.0f);
+            }
+            auto image = std::make_unique<juce::DrawableImage>();
+            image->setImage (swatch);
+
+            juce::PopupMenu::Item item (look.name + "   " + look.mood);
+            item.itemID = static_cast<int> (i) + 1;
+            item.isTicked = look.id == currentLook().id;
+            item.image = std::move (image);
+            menu.addItem (std::move (item));
+        }
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&transport.lookButton),
+                            [safe = juce::Component::SafePointer<MainComponent> (this)] (int result)
+                            {
+                                if (result > 0 && safe != nullptr)
+                                    safe->setLook (looks()[static_cast<size_t> (result - 1)].id);
+                            });
     }
 
     void MainComponent::paint (juce::Graphics& g)
@@ -459,6 +524,18 @@ namespace ms::app
         assistant.addDemoEntry (5, "6 changes. Ctrl+Z undoes this request in one step.");
         render (0.0, 0.4);
         shoot ("05-co-producer");
+        // Every look, with the co-producer conversation still open (screenshots only; not remembered).
+        const auto savedLook = currentLook().id;
+        int n = 6;
+        for (const auto& look : looks())
+        {
+            if (look.id == looks().front().id)
+                continue;
+            setLook (look.id, false);
+            shoot (juce::String (n++).paddedLeft ('0', 2) + "-look-" + look.id);
+        }
+        setLook (savedLook, false);
+
         studio.undo();
         assistant.setDemoReady (false);
 

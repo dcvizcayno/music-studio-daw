@@ -1,0 +1,89 @@
+# Music Studio design system
+
+Music Studio should feel like a well made interactive web product, not a hardware rack on a screen. This file is the single reference for how the app looks. It follows the structure of the public DESIGN.md format (identity, tokens, typography, components, rules) and the principles collected on styles.refero.design: one clear mood per look, one accent colour, editorial type, calm surfaces, generous spacing. No palette, typeface or layout was copied from any product or site.
+
+## 1. Principles
+
+1. **One signal per screen.** Each look has exactly one accent. It marks what is live: play state, the selected tool, the focused control. Everything else is neutral.
+2. **Calm surfaces, dense data.** Panels are quiet so that clips, notes and meters can carry colour. Track colours are content, not chrome.
+3. **Editorial headings.** Panel headings use a serif display face in sentence case (web looks). Data, numbers and time use monospaced figures.
+4. **Tokens only.** UI code never writes a hex value. Every colour comes from `ui::colour::*`, every radius from `ui::size::*`, every font from `ui::font*()` (src/app/Theme.h). A new colour need means a new token in every look.
+5. **Accessible by default.** WCAG 2.2 AA contrast for text and controls, checked by `node tools/design/contrast.mjs`. Keyboard paths for every common task. Focus is always visible.
+6. **Same layout in every look.** Looks change colour, radius and heading style. They never move, hide or resize controls, so muscle memory survives a theme change.
+7. **Motion is feedback.** Hover and press states change in one step; no decorative animation.
+
+## 2. Looks
+
+| Id | Name | Mood | Base | Accent | Radius (panel / small) | Headings |
+| --- | --- | --- | --- | --- | --- | --- |
+| `studio-night` | Studio Night | Layered graphite, one violet signal | dark `#12151a` | `#8b7cff` | 6 / 4 | caps label |
+| `paper-atelier` | Paper Atelier | Warm paper, ink and a single ember | light `#f8f5ef` | `#c4471f` | 10 / 6 | serif |
+| `moss-signal` | Moss & Signal | Deep moss with a lime signal | dark `#0f1c15` | `#c5f03a` | 10 / 6 | serif |
+| `gallery` | Gallery | White walls, black type, one cobalt accent | light `#ffffff` | `#2b59ff` | 12 / 8 | serif |
+
+Switch looks with the palette button in the transport bar. The choice is saved per user ("Music Studio/app.settings", key `look`) and applies live, without a restart.
+
+Screenshots: docs/screenshots/01 (Studio Night), 06 (Paper Atelier), 07 (Moss & Signal), 08 (Gallery).
+
+## 3. Colour tokens
+
+Every look defines all of these (src/app/Theme.cpp, `looks()`).
+
+| Group | Tokens | Use |
+| --- | --- | --- |
+| Surfaces | `canvas`, `panel`, `raised` | window, panels, popovers |
+| Controls | `control`, `controlHover`, `controlDown` | button and field fills by state |
+| Lines | `hairline`, `line`, `lineStrong` | dividers, borders, control outlines |
+| Text | `text`, `textDim`, `textFaint` | primary, secondary, hints and meta |
+| Signal | `accent`, `accentSoft`, `onAccent`, `playhead` | live state, selection, text on accent |
+| Status | `record`, `success`, `warning`, `danger`, `mute`, `solo` | transport and channel states |
+| Grids | `gridBar`, `gridBeat`, `gridStep`, `blackKeyRow`, `whiteKeyRow` | arrangement, step and piano roll grids |
+| Meters | `meterLow`, `meterMid`, `meterHigh`, `meterTrack` | level meters |
+
+Track and instrument colours (`ui::trackColour`) are shared by all looks so a song keeps its identity.
+
+## 4. Contrast requirements
+
+Checked by `tools/design/contrast.mjs` against every look; it exits non-zero on a failure.
+
+| Pair | Minimum |
+| --- | --- |
+| `text` on `canvas`, `panel`, `control` | 4.5:1 |
+| `textDim` on `panel`, `control` | 4.5:1 |
+| `textFaint` on `panel` | 3:1 (hints and meta only, never essential text) |
+| `onAccent` on `accent` | 4.5:1 |
+| `accent` on `panel` | 3:1 (WCAG 1.4.11, non-text contrast) |
+
+Result on 6 Dec 2026: all looks pass. Studio Night's `onAccent` was changed from white (3.27:1, a fail) to graphite (`#0c0e12`) to pass.
+
+## 5. Typography
+
+| Role | Face | Where |
+| --- | --- | --- |
+| UI | Inter (OFL) | labels, buttons, lists |
+| Display | Instrument Serif (OFL) | panel headings in web looks |
+| Numbers | JetBrains Mono (OFL) | time, tempo, values |
+
+All three are embedded; the OFL allows bundling. Sentence case everywhere except Studio Night's small caps panel labels.
+
+## 6. Components
+
+Widgets live in src/app/ui/Widgets.h and are reused, never re-drawn per view.
+
+- **IconButton, PillToggle:** take a colour *token reference* for their on state, so they follow the look. Passing a temporary colour is a compile error by design.
+- **Knob:** fill follows a token (default `accent`).
+- **Panel header:** `ui::drawPanelHeader` draws serif sentence case or caps labels depending on the look.
+- **Co-producer panel:** chat bubbles use `accentSoft`; changes use `success`; problems use `warning` and `danger`.
+
+## 7. Rules for contributors (and agents)
+
+- Add or change a colour only through tokens, in every look at once, then run the contrast check.
+- After any UI change, run the app with `--screenshots <dir>` under each look and look at them before asking for review.
+- Do not add a look without a name, a one-line mood, and a passing contrast check.
+- Never import a palette, logo, typeface or layout from another product.
+
+## 8. Known gaps
+
+- Clip labels on light looks use white text on pale clip fills; readable but below 4.5:1. To fix with a per-clip text colour chosen by luminance.
+- Step pads in light looks are low contrast when off; acceptable because state is also shown by fill, but worth a pass.
+- No high-contrast look yet. Planned with the accessibility increment.

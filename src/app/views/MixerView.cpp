@@ -19,6 +19,9 @@ namespace ms::app
     class MixerView::Strip final : public juce::Component, public juce::DragAndDropTarget
     {
     public:
+        void restyle() { fader.setColour (juce::Slider::trackColourId, channel == 0 ? colour::accent : colour::textFaint); }
+        void lookAndFeelChanged() override { restyle(); }
+
         Strip (MixerView& o, int c) : owner (o), channel (c), meter (c == 0)
         {
             fader.setSliderStyle (juce::Slider::LinearVertical);
@@ -26,7 +29,7 @@ namespace ms::app
             fader.setRange (minDb, maxDb, 0.0);
             fader.setSkewFactorFromMidPoint (-12.0);
             fader.setDoubleClickReturnValue (true, 0.0);
-            fader.setColour (juce::Slider::trackColourId, c == 0 ? colour::accent : colour::textFaint);
+            restyle();
             fader.setTooltip ("Volume (double-click for 0 dB)");
             fader.onDragStart = [this] { owner.studio.checkpoint(); };
             fader.onValueChange = [this]

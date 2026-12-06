@@ -37,17 +37,21 @@ namespace ms::ui
         juce::Path magnet();
         juce::Path sparkle();   ///< the co-producer
         juce::Path send();
+        juce::Path look();      ///< appearance / theme
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */
     class IconButton final : public juce::Button
     {
     public:
-        IconButton (const juce::String& name, juce::Path icon, juce::Colour onColour = colour::accent);
+        /** onColour must be a colour token (colour::accent, colour::record...), so the button
+            follows look changes; a temporary colour does not compile. */
+        IconButton (const juce::String& name, juce::Path icon, const juce::Colour& onColour = colour::accent);
+        IconButton (const juce::String&, juce::Path, juce::Colour&&) = delete;
 
         void setIcon (juce::Path newIcon) { icon = std::move (newIcon); repaint(); }
         void setLabel (const juce::String& newLabel) { label = newLabel; repaint(); }
-        void setOnColour (juce::Colour c) { onColour = c; repaint(); }
+        void setOnColour (const juce::Colour& token) { onColour = &token; repaint(); }
         void setFilledStyle (bool shouldFill) { filled = shouldFill; repaint(); }
         void setFlat (bool shouldBeFlat) { flat = shouldBeFlat; repaint(); }
 
@@ -56,7 +60,7 @@ namespace ms::ui
     private:
         juce::Path icon;
         juce::String label;
-        juce::Colour onColour;
+        const juce::Colour* onColour;
         bool filled = true;
         bool flat = false;
     };
@@ -65,10 +69,11 @@ namespace ms::ui
     class PillToggle final : public juce::Button
     {
     public:
-        PillToggle (const juce::String& labelText, juce::Colour onColour);
+        PillToggle (const juce::String& labelText, const juce::Colour& onColourToken);
+        PillToggle (const juce::String&, juce::Colour&&) = delete;
         void paintButton (juce::Graphics&, bool highlighted, bool down) override;
     private:
-        juce::Colour onColour;
+        const juce::Colour* onColour;
     };
 
     /** Stereo peak meter with decay and peak hold. Call setLevels() from a UI timer. */
@@ -93,7 +98,11 @@ namespace ms::ui
     class Knob final : public juce::Slider
     {
     public:
-        Knob (double min, double max, double defaultValue, juce::Colour fill = colour::accent);
+        Knob (double min, double max, double defaultValue, const juce::Colour& fillToken = colour::accent);
+        Knob (double, double, double, juce::Colour&&) = delete;
+        void lookAndFeelChanged() override { setColour (juce::Slider::rotarySliderFillColourId, *fill); }
+    private:
+        const juce::Colour* fill;
     };
 
     /** A number you drag vertically or double-click to type (BPM, bars). */

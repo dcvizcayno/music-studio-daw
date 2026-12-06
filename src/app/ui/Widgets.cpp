@@ -339,6 +339,18 @@ namespace ms::ui
             return p;
         }
 
+        juce::Path look()
+        {
+            // A circle split into a filled and an outlined half.
+            juce::Path ring;
+            ring.addEllipse (4.5f, 4.5f, 15.0f, 15.0f);
+            auto p = stroked (ring, 1.8f);
+            juce::Path half;
+            half.addPieSegment (4.5f, 4.5f, 15.0f, 15.0f, 0.0f, juce::MathConstants<float>::pi, 0.0f);
+            p.addPath (half);
+            return p;
+        }
+
         juce::Path send()
         {
             juce::Path p;
@@ -383,8 +395,8 @@ namespace ms::ui
     }
 
     // ---------------------------------------------------------------------------------
-    IconButton::IconButton (const juce::String& name, juce::Path i, juce::Colour on)
-        : juce::Button (name), icon (std::move (i)), onColour (on)
+    IconButton::IconButton (const juce::String& name, juce::Path i, const juce::Colour& on)
+        : juce::Button (name), icon (std::move (i)), onColour (&on)
     {
         setTooltip (name);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -397,23 +409,23 @@ namespace ms::ui
 
         juce::Colour fill = flat ? juce::Colours::transparentBlack : colour::control;
         if (on)
-            fill = onColour.withAlpha (0.18f);
+            fill = onColour->withAlpha (0.18f);
         if (down)
-            fill = on ? onColour.withAlpha (0.28f) : colour::controlDown;
+            fill = on ? onColour->withAlpha (0.28f) : colour::controlDown;
         else if (highlighted)
-            fill = on ? onColour.withAlpha (0.24f) : colour::controlHover;
+            fill = on ? onColour->withAlpha (0.24f) : colour::controlHover;
 
         g.setColour (fill);
         g.fillRoundedRectangle (r, size::radius);
         if (! flat || on)
         {
-            g.setColour (on ? onColour.withAlpha (0.55f) : colour::hairline.brighter (0.12f));
+            g.setColour (on ? onColour->withAlpha (0.55f) : colour::hairline.brighter (0.12f));
             g.drawRoundedRectangle (r, size::radius, 1.0f);
         }
 
         auto content = getLocalBounds().toFloat();
         const auto iconSize = std::min (18.0f, content.getHeight() - 8.0f);
-        auto iconColour = on ? onColour : (isEnabled() ? colour::text : colour::textFaint);
+        auto iconColour = on ? *onColour : (isEnabled() ? colour::text : colour::textFaint);
         if (! on && ! highlighted && isEnabled())
             iconColour = colour::textDim.interpolatedWith (colour::text, 0.4f);
 
@@ -434,7 +446,7 @@ namespace ms::ui
         g.drawText (label, row, juce::Justification::centredLeft);
     }
 
-    PillToggle::PillToggle (const juce::String& labelText, juce::Colour on) : juce::Button (labelText), onColour (on)
+    PillToggle::PillToggle (const juce::String& labelText, const juce::Colour& on) : juce::Button (labelText), onColour (&on)
     {
         setClickingTogglesState (true);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -444,7 +456,7 @@ namespace ms::ui
     {
         const auto r = getLocalBounds().toFloat().reduced (0.5f);
         const bool on = getToggleState();
-        g.setColour (on ? onColour : down ? colour::controlDown : highlighted ? colour::controlHover : colour::control);
+        g.setColour (on ? *onColour : down ? colour::controlDown : highlighted ? colour::controlHover : colour::control);
         g.fillRoundedRectangle (r, size::radiusSmall);
         if (! on)
         {
@@ -535,8 +547,8 @@ namespace ms::ui
     }
 
     // ---------------------------------------------------------------------------------
-    Knob::Knob (double min, double max, double defaultValue, juce::Colour fill)
-        : juce::Slider (juce::Slider::RotaryVerticalDrag, juce::Slider::NoTextBox)
+    Knob::Knob (double min, double max, double defaultValue, const juce::Colour& fillToken)
+        : juce::Slider (juce::Slider::RotaryVerticalDrag, juce::Slider::NoTextBox), fill (&fillToken)
     {
         setRange (min, max, 0.0);
         setValue (defaultValue, juce::dontSendNotification);
@@ -544,7 +556,7 @@ namespace ms::ui
         setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
         setMouseDragSensitivity (160);
         setVelocityBasedMode (false);
-        setColour (juce::Slider::rotarySliderFillColourId, fill);
+        setColour (juce::Slider::rotarySliderFillColourId, *fill);
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
     }
 

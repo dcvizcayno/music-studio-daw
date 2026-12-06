@@ -33,6 +33,9 @@ namespace ms::app
         void toggleAssistant();
         /** Opens the co-producer if needed and puts the cursor in its prompt box. */
         void quickPrompt();
+        /** Switches the whole app to another look, live, and remembers it. */
+        void setLook (const juce::String& id, bool remember = true);
+        void showLookMenu();
         [[nodiscard]] Studio& getStudio() noexcept { return studio; }
 
         /** Headless screenshots of every dock view (used for docs and reviews). */
@@ -85,6 +88,7 @@ namespace ms::app
         bool dockLarge = false;
         juce::TooltipWindow tooltips { this, 600 };
         std::unique_ptr<juce::FileChooser> chooser;
+        std::unique_ptr<juce::PropertiesFile> appSettings;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
     };
