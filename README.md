@@ -51,7 +51,7 @@ open "build/src/app/MusicStudio_artefacts/Release/Music Studio.app"
 ```bash
 sudo apt install cmake ninja-build g++ libasound2-dev libjack-jackd2-dev libfreetype-dev \
   libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
-  libxrandr-dev libxrender-dev libgl1-mesa-dev
+  libxrandr-dev libxrender-dev libgl1-mesa-dev libcurl4-openssl-dev
 cmake --preset default && cmake --build --preset default && ctest --preset default
 "./build/src/app/MusicStudio_artefacts/Release/Music Studio"
 ```

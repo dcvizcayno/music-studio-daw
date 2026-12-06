@@ -4,8 +4,6 @@ namespace ms::assistant
 {
     namespace
     {
-        constexpr size_t maxHistoryMessages = 60;
-
         bool isPlainUserMessage (const Message& m)
         {
             return m.role == Message::Role::user && ! m.content.empty() && m.content.front().type == Block::Type::text;
@@ -54,12 +52,10 @@ namespace ms::assistant
     int Conversation::send (ModelClient& model, const juce::String& userText, const ToolExecutor& executeTool,
                             const ActivityCallback& report, const std::atomic<bool>& cancel, int maxModelCalls)
     {
-        // Trim old history, always restarting at a plain user message.
-        while (messages.size() > maxHistoryMessages)
+        if (messages.size() > maxHistoryMessages)
         {
-            messages.erase (messages.begin());
-            while (! messages.empty() && ! isPlainUserMessage (messages.front()))
-                messages.erase (messages.begin());
+            messages.clear();
+            report ({ Activity::Kind::assistantText, "(This chat got long, so I started a fresh one. I'll re-read the song.)" });
         }
 
         messages.push_back ({ Message::Role::user, { Block::makeText (userText) } });
@@ -81,6 +77,13 @@ namespace ms::assistant
             {
                 dropTrailingIncompleteTurn();
                 report ({ Activity::Kind::error, response.error });
+                return edits;
+            }
+
+            if (response.truncated)
+            {
+                dropTrailingIncompleteTurn();
+                report ({ Activity::Kind::error, "The reply was cut off before it finished. Try a smaller request, or split it in two." });
                 return edits;
             }
 

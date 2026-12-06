@@ -1,4 +1,4 @@
-#include <ms/assistant/Conversation.h>
+#include <ms/assistant/AnthropicClient.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -31,7 +31,7 @@ namespace
         {
             requests.push_back (r);
             if (script.empty())
-                return { { Block::makeText ("done") }, false, {} };
+                return { { Block::makeText ("done") }, false, false, {} };
             auto next = script.front();
             script.pop_front();
             return next;
@@ -44,7 +44,7 @@ namespace
             b.toolId = id;
             b.toolName = name;
             b.input = std::move (input);
-            script.push_back ({ { Block::makeText ("Working on it."), b }, true, {} });
+            script.push_back ({ { Block::makeText ("Working on it."), b }, true, false, {} });
         }
     };
 }
@@ -168,7 +168,7 @@ TEST_CASE ("Conversation runs the tool loop and keeps a valid transcript", "[ass
     model.toolCall ("t1", "set_song", json (R"({"bpm": 140})"));
     model.toolCall ("t2", "add_instrument", json (R"({"name": "Lead", "type": "theremin"})"));  // fails, model sees the error
     model.toolCall ("t3", "add_instrument", json (R"({"name": "Lead", "type": "synth", "preset": "lead"})"));
-    model.script.push_back ({ { Block::makeText ("Set the tempo to 140 and added a lead synth.") }, false, {} });
+    model.script.push_back ({ { Block::makeText ("Set the tempo to 140 and added a lead synth.") }, false, false, {} });
 
     Conversation convo (Conversation::defaultSystemPrompt());
     std::vector<Activity> log;
@@ -204,7 +204,7 @@ TEST_CASE ("A model error leaves the transcript as it was", "[assistant]")
     model::Project p;
     ScriptedModel model;
     model.toolCall ("t1", "set_song", json (R"({"bpm": 100})"));
-    model.script.push_back ({ {}, false, "Network unreachable" });
+    model.script.push_back ({ {}, false, false, "Network unreachable" });
 
     Conversation convo ("test");
     std::vector<Activity> log;
@@ -231,4 +231,80 @@ TEST_CASE ("The step budget stops a runaway loop", "[assistant]")
 
     CHECK (model.requests.size() == 3);
     CHECK (convo.transcript().back().role == Message::Role::assistant);
+}
+
+TEST_CASE ("Claude request and response mapping", "[assistant][anthropic]")
+{
+    AnthropicSettings s;
+    s.apiKey = "test";
+    ModelRequest req;
+    req.system = "sys";
+    req.tools = &SongTools::specs();
+
+    Block use;
+    use.type = Block::Type::toolUse;
+    use.toolId = "toolu_1";
+    use.toolName = "set_song";
+    use.input = json (R"({"bpm": 99})");
+    Block thinking;
+    thinking.type = Block::Type::opaque;
+    thinking.raw = json (R"({"type": "thinking", "thinking": "", "signature": "abc"})");
+
+    req.messages.push_back ({ Message::Role::user, { Block::makeText ("hi") } });
+    req.messages.push_back ({ Message::Role::assistant, { thinking, use } });
+    req.messages.push_back ({ Message::Role::user, { Block::makeToolResult ("toolu_1", "Error: nope", true) } });
+
+    const auto body = juce::JSON::parse (AnthropicClient::buildRequestBody (req, s));
+    CHECK (body["model"] == juce::var ("claude-opus-5-5"));
+    CHECK (body["output_config"]["effort"] == juce::var ("medium"));
+    CHECK (body["fallbacks"] == juce::var ("default"));
+    CHECK (body["tools"].size() == static_cast<int> (SongTools::specs().size()));
+    CHECK (body["tools"][0]["input_schema"]["type"] == juce::var ("object"));
+    CHECK (! body.hasProperty ("thinking"));
+    CHECK (body["messages"][1]["content"][0]["signature"] == juce::var ("abc"));   // echoed unchanged
+    CHECK (body["messages"][1]["content"][1]["type"] == juce::var ("tool_use"));
+    CHECK (body["messages"][2]["content"][0]["is_error"] == juce::var (true));
+
+    s.model = "claude-haiku-5-5";
+    CHECK (! juce::JSON::parse (AnthropicClient::buildRequestBody (req, s)).hasProperty ("fallbacks"));
+
+    const auto ok = AnthropicClient::parseResponse (200, R"({"content": [
+        {"type": "thinking", "thinking": "", "signature": "s1"},
+        {"type": "text", "text": "On it."},
+        {"type": "tool_use", "id": "toolu_9", "name": "get_song", "input": {}}],
+        "stop_reason": "tool_use"})");
+    CHECK (ok.error.isEmpty());
+    CHECK (ok.wantsTools);
+    REQUIRE (ok.content.size() == 3);
+    CHECK (ok.content[0].type == Block::Type::opaque);
+    CHECK (ok.content[2].toolName == "get_song");
+
+    CHECK (AnthropicClient::parseResponse (200, R"({"content": [], "stop_reason": "refusal"})").error.isNotEmpty());
+    CHECK (AnthropicClient::parseResponse (200, R"({"content": [], "stop_reason": "max_tokens"})").truncated);
+    const auto bad = AnthropicClient::parseResponse (401, R"({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})");
+    CHECK (bad.error.contains ("API key"));
+    CHECK (bad.error.contains ("invalid x-api-key"));
+}
+
+TEST_CASE ("Claude client refuses to run without a key", "[assistant][anthropic]")
+{
+    AnthropicClient client ({});
+    ModelRequest req;
+    std::atomic<bool> cancel { false };
+    CHECK (client.complete (req, cancel).error.contains ("API key"));
+}
+
+// Hidden: reaches api.anthropic.com with a deliberately invalid key to check the HTTPS path
+// end to end (expects HTTP 401). Run with: ms_assistant_tests "[.network]"
+TEST_CASE ("Claude client reaches the API", "[.network]")
+{
+    AnthropicSettings s;
+    s.apiKey = "invalid-key-for-transport-test";
+    AnthropicClient client (s);
+    ModelRequest req;
+    req.messages.push_back ({ Message::Role::user, { Block::makeText ("hi") } });
+    std::atomic<bool> cancel { false };
+    const auto r = client.complete (req, cancel);
+    INFO (r.error.toStdString());
+    CHECK (r.error.contains ("HTTP 401"));
 }

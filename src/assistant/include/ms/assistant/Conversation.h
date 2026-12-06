@@ -12,7 +12,7 @@ namespace ms::assistant
     /** A provider-neutral chat transcript. Providers translate it to their wire format. */
     struct Block
     {
-        enum class Type { text, toolUse, toolResult };
+        enum class Type { text, toolUse, toolResult, opaque };
 
         Type type = Type::text;
         juce::String text;       ///< text, or tool result content
@@ -20,6 +20,7 @@ namespace ms::assistant
         juce::String toolName;   ///< toolUse only
         juce::var input;         ///< toolUse only
         bool isError = false;    ///< toolResult only
+        juce::var raw;           ///< opaque only: a provider block (thinking, fallback marker...) echoed back unchanged
 
         static Block makeText (juce::String t) { Block b; b.text = std::move (t); return b; }
         static Block makeToolResult (juce::String id, juce::String content, bool error)
@@ -51,6 +52,7 @@ namespace ms::assistant
     {
         std::vector<Block> content;
         bool wantsTools = false;   ///< the model stopped to call tools
+        bool truncated = false;    ///< the model ran out of output tokens mid-reply
         juce::String error;        ///< transport or API error, shown to the user
     };
 
@@ -88,6 +90,10 @@ namespace ms::assistant
             budget runs out, the model errors or cancel is set. Returns the number of edits made. */
         int send (ModelClient&, const juce::String& userText, const ToolExecutor&, const ActivityCallback&,
                   const std::atomic<bool>& cancel, int maxModelCalls = defaultMaxModelCalls);
+
+        /** History is append-only (providers may validate replayed reasoning against it), so a
+            long chat is never trimmed: once it passes this size the next request starts afresh. */
+        static constexpr size_t maxHistoryMessages = 160;
 
         void clear() { messages.clear(); }
         [[nodiscard]] const std::vector<Message>& transcript() const noexcept { return messages; }
