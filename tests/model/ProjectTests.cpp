@@ -176,3 +176,46 @@ TEST_CASE ("tracks can be reordered", "[model][tracks]")
     CHECK (p.moveTrack (b, 99));                  // clamped to the bottom
     CHECK (p.tracks.back().id == b);
 }
+
+TEST_CASE ("automation lanes interpolate and keep their points sorted", "[model][automation]")
+{
+    ms::model::AutomationLane lane;
+    lane.setPoint ({ 8.0, 0.0f });
+    lane.setPoint ({ 0.0, 1.0f });
+    lane.setPoint ({ 4.0, 0.5f });
+    REQUIRE (lane.points.size() == 3);
+    CHECK (lane.points[0].beat == 0.0);
+    CHECK (lane.points[2].beat == 8.0);
+
+    CHECK (lane.valueAt (-1.0) == 1.0f);   // flat before the first point
+    CHECK (lane.valueAt (2.0) == 0.75f);
+    CHECK (lane.valueAt (6.0) == 0.25f);
+    CHECK (lane.valueAt (100.0) == 0.0f);  // flat after the last
+
+    CHECK (lane.setPoint ({ 4.0, 0.9f }) == 1);  // same beat replaces
+    CHECK (lane.points.size() == 3);
+    CHECK (lane.valueAt (4.0) == 0.9f);
+}
+
+TEST_CASE ("automation lanes target real controls, once each, and follow their effect", "[model][automation]")
+{
+    auto p = mixerWith (3);
+    const auto fx = p.addEffect (2, "eq");
+    const auto vol = p.addAutomationLane (ms::model::AutomationTarget::volume, 1);
+    REQUIRE (vol != ms::model::invalidId);
+    CHECK (p.addAutomationLane (ms::model::AutomationTarget::volume, 1) == vol);   // one lane per control
+    CHECK (p.addAutomationLane (ms::model::AutomationTarget::volume, 9) == ms::model::invalidId);
+    CHECK (p.addAutomationLane (ms::model::AutomationTarget::effectParam, 1, fx, "highCut") == ms::model::invalidId);  // wrong channel
+    const auto cut = p.addAutomationLane (ms::model::AutomationTarget::effectParam, 2, fx, "highCut");
+    REQUIRE (cut != ms::model::invalidId);
+    CHECK (p.findLaneFor (ms::model::AutomationTarget::effectParam, 2, fx, "highCut")->id == cut);
+    CHECK (p.automation.size() == 2);
+
+    p.mixer[2].effects.clear();   // the effect goes, its lane goes with it
+    p.pruneAutomation();
+    REQUIRE (p.automation.size() == 1);
+    CHECK (p.automation.front().id == vol);
+
+    p.removeAutomationLane (vol);
+    CHECK (p.automation.empty());
+}

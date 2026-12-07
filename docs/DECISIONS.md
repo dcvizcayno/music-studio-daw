@@ -116,6 +116,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Privacy:** recovery files are local only. Nothing is uploaded.
 - **Known limits:** undo history is not part of the recovery copy. Audio files recorded in the crashed session are recovered only if their clips were in the last autosave (the WAV files themselves are already on disk in the recordings folder). On Linux and macOS JUCE leaves an empty lock file per session in `/var/tmp` or `~/Library/Caches/com.juce.locks`; the app deletes it when the session ends cleanly or its recovery copy is removed.
 
+## ADR-0013: Automation lanes
+
+- **Status:** Accepted (7 Dec 2026, increment 2 part C)
+- **Model:** song-level `automation` lanes, one per control: a mixer channel's volume, pan, or a built-in effect parameter. Points are (beat, value) in the control's own units, kept sorted; linear between points, flat before the first and after the last. At most 64 lanes and 4096 points per lane. Lanes whose channel or effect is removed are pruned.
+- **Song file version 3:** an `automation` array. Effect ids are not stored, so a lane names its effect by its position in the channel's chain. The loader drops lanes that point at nothing, malformed points and duplicate lanes. Version 1 and 2 songs still load.
+- **Engine:** each lane is copied into the snapshot. At the start of every audio chunk (at most one device block), the player evaluates each lane at the playhead (also when stopped, so what you hear matches the curve) and sets the fader gain (the existing per-chunk ramp smooths it) or the effect's atomic parameter. No locks or allocation on the audio thread.
+- **UI:** lanes sit below the tracks in the arrangement, with their own header (name, value under the playhead, on/off). "+ Automation" lists every control by channel. Volume is drawn on a dB scale and frequencies and times on a log scale, like their knobs. Points snap to the grid (bar snap becomes beat snap for points); Shift moves freely.
+- **Co-producer:** `add_automation`, `set_automation`, `remove_automation`; volume values in dB, positions in bars; `get_song` lists lanes.
+- **Known limits:** no plugin parameter or send-level automation yet (plugin state comes in part E). Effect parameters change once per chunk with no extra smoothing, so very fast sweeps of some parameters can be slightly stepped. Faders and knobs do not move with their automation yet. No curve shapes other than straight lines.
+
 ---
 
 ## Dependency and licence register

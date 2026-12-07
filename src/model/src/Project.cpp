@@ -1,6 +1,7 @@
 #include "ms/model/Project.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cstring>
 
@@ -302,6 +303,121 @@ namespace ms::model
         return tracks.back().id;
     }
 
+    // Automation ----------------------------------------------------------------------
+    float AutomationLane::valueAt (double beat) const noexcept
+    {
+        if (points.empty())
+            return 0.0f;
+        if (beat <= points.front().beat)
+            return points.front().value;
+        if (beat >= points.back().beat)
+            return points.back().value;
+
+        const auto next = std::upper_bound (points.begin(), points.end(), beat,
+                                            [] (double b, const AutomationPoint& p) { return b < p.beat; });
+        const auto& b = *next;
+        const auto& a = *(next - 1);
+        const auto span = b.beat - a.beat;
+        if (span <= 0.0)
+            return b.value;
+        const auto t = static_cast<float> ((beat - a.beat) / span);
+        return a.value + (b.value - a.value) * t;
+    }
+
+    int AutomationLane::setPoint (AutomationPoint p)
+    {
+        p.beat = std::max (0.0, p.beat);
+        auto it = std::lower_bound (points.begin(), points.end(), p.beat,
+                                    [] (const AutomationPoint& q, double b) { return q.beat < b; });
+        if (it != points.end() && std::abs (it->beat - p.beat) < 1.0e-9)
+        {
+            it->value = p.value;
+            return static_cast<int> (it - points.begin());
+        }
+        if (points.size() >= maxPoints)
+            return -1;
+        it = points.insert (it, p);
+        return static_cast<int> (it - points.begin());
+    }
+
+    void AutomationLane::sortPoints()
+    {
+        std::stable_sort (points.begin(), points.end(), [] (const AutomationPoint& a, const AutomationPoint& b) { return a.beat < b.beat; });
+    }
+
+    AutomationLane* Project::findLane (Id laneId)
+    {
+        for (auto& l : automation)
+            if (l.id == laneId)
+                return &l;
+        return nullptr;
+    }
+
+    const AutomationLane* Project::findLane (Id laneId) const
+    {
+        return const_cast<Project*> (this)->findLane (laneId);
+    }
+
+    const AutomationLane* Project::findLaneFor (AutomationTarget target, int channel, Id effectId, const std::string& param) const
+    {
+        for (const auto& l : automation)
+            if (l.target == target && l.channel == channel
+                && (target != AutomationTarget::effectParam || (l.effectId == effectId && l.param == param)))
+                return &l;
+        return nullptr;
+    }
+
+    Id Project::addAutomationLane (AutomationTarget target, int channel, Id effectId, std::string param)
+    {
+        if (channel < 0 || channel >= static_cast<int> (mixer.size()))
+            return invalidId;
+        if (target == AutomationTarget::effectParam)
+        {
+            int owner = -1;
+            if (findEffect (effectId, &owner) == nullptr || owner != channel || param.empty())
+                return invalidId;
+        }
+        if (const auto* existing = findLaneFor (target, channel, effectId, param))
+            return existing->id;
+        if (automation.size() >= maxAutomationLanes)
+            return invalidId;
+
+        AutomationLane lane;
+        lane.id = newId();
+        lane.target = target;
+        lane.channel = channel;
+        if (target == AutomationTarget::effectParam)
+        {
+            lane.effectId = effectId;
+            lane.param = std::move (param);
+        }
+        automation.push_back (std::move (lane));
+        changed();
+        return automation.back().id;
+    }
+
+    void Project::removeAutomationLane (Id laneId)
+    {
+        const auto before = automation.size();
+        automation.erase (std::remove_if (automation.begin(), automation.end(), [laneId] (const AutomationLane& l) { return l.id == laneId; }),
+                          automation.end());
+        if (automation.size() != before)
+            changed();
+    }
+
+    void Project::pruneAutomation()
+    {
+        automation.erase (std::remove_if (automation.begin(), automation.end(), [this] (const AutomationLane& l)
+        {
+            if (l.channel < 0 || l.channel >= static_cast<int> (mixer.size()))
+                return true;
+            if (l.target != AutomationTarget::effectParam)
+                return false;
+            int owner = -1;
+            return findEffect (l.effectId, &owner) == nullptr || owner != l.channel;
+        }), automation.end());
+    }
+
     bool Project::moveTrack (Id trackId, int newIndex)
     {
         const auto from = trackIndex (trackId);
@@ -535,6 +651,13 @@ namespace ms::model
         p.findEffect (duck)->sidechain = ch (kick);
         const auto eq = p.addEffect (ch (keys), "eq");
         p.findEffect (eq)->params = { { "lowCut", 180.0f }, { "highGain", 2.0f } };
+        // Automation: the keys open up over the first four bars (a high-cut sweep).
+        if (const auto sweep = p.addAutomationLane (AutomationTarget::effectParam, ch (keys), eq, "highCut"); sweep != invalidId)
+        {
+            auto* lane = p.findLane (sweep);
+            lane->setPoint ({ 0.0, 1200.0f });
+            lane->setPoint ({ 4.0 * p.beatsPerBar(), 18000.0f });
+        }
         const auto glue = p.addEffect (0, "compressor");
         p.findEffect (glue)->params = { { "threshold", -12.0f }, { "ratio", 2.0f }, { "attack", 20.0f }, { "release", 200.0f }, { "knee", 8.0f } };
         const auto limiter = p.addEffect (0, "limiter");

@@ -37,6 +37,9 @@ namespace ms::app
         void addTrack();
         /** Moves a track to another row as one undo step. */
         void moveTrack (model::Id trackId, int newIndex);
+        /** Adds (or reveals) the automation lane for a control. Lanes sit below the tracks. */
+        void addAutomationLane (model::AutomationTarget, int channel, model::Id effectId, std::string param);
+        void showAutomationMenu();
 
         /** Double-clicking a pattern clip asks to show that pattern. */
         std::function<void (model::Id)> onOpenPattern;
@@ -46,6 +49,7 @@ namespace ms::app
         class Lanes;
         class Headers;
         class TrackHeader;
+        class LaneHeader;
 
         void projectChanged() override;
         void selectionChanged() override;
@@ -58,6 +62,10 @@ namespace ms::app
         [[nodiscard]] double beatToX (double beat) const noexcept { return (beat - viewStart) * pxPerBeat; }
         [[nodiscard]] double xToBeat (double x) const noexcept { return viewStart + x / pxPerBeat; }
         [[nodiscard]] int trackAtY (int yInLanes) const noexcept;
+        /** Index into project().automation for an automation row, or -1. */
+        [[nodiscard]] int laneAtY (int yInLanes) const noexcept;
+        [[nodiscard]] int rowCount() const noexcept;
+        [[nodiscard]] int laneRowY (int laneIndex) const noexcept;
         [[nodiscard]] double visibleBeats() const noexcept;
         [[nodiscard]] double songLengthForScrolling() const noexcept;
 
@@ -70,6 +78,7 @@ namespace ms::app
         double dropHighlightBeat = -1.0;
 
         ui::IconButton addTrackButton { "Add track", ui::icons::plus() };
+        ui::IconButton automationButton { "Automate a mixer control: volume, pan or an effect parameter", ui::icons::plus() };
         ui::IconButton zoomInButton { "Zoom in (Ctrl + wheel)", ui::icons::plus() };
         ui::IconButton zoomOutButton { "Zoom out (Ctrl + wheel)", ui::icons::minus() };
         ui::IconButton followButton { "Follow playhead", ui::icons::follow() };

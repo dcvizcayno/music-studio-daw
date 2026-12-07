@@ -799,8 +799,162 @@ namespace ms::assistant
             const auto type = utf8 (e->type);
             auto& list = p.mixer[static_cast<size_t> (ch)].effects;
             list.erase (std::remove_if (list.begin(), list.end(), [&] (const model::Effect& x) { return x.id == *id; }), list.end());
+            p.pruneAutomation();   // lanes that drove this effect go with it
             p.changed();
             return ToolResult::success (var ("ok"), "Removed " + type + " from " + channelLabel (p, ch));
+        }
+
+        // ---- automation
+        juce::String targetName (const model::Project& p, const model::AutomationLane& l)
+        {
+            if (l.target == model::AutomationTarget::volume) return channelLabel (p, l.channel) + " volume";
+            if (l.target == model::AutomationTarget::pan) return channelLabel (p, l.channel) + " pan";
+            auto* e = const_cast<model::Project&> (p).findEffect (l.effectId);
+            return channelLabel (p, l.channel) + " " + (e != nullptr ? utf8 (e->type) : juce::String ("effect")) + " " + utf8 (l.param);
+        }
+
+        /** Tool values: volume in dB, pan -1..1, an effect parameter in its own units. */
+        juce::String toLaneValue (const model::Project& p, const model::AutomationLane& l, double v, float& out)
+        {
+            if (! std::isfinite (v)) return "values must be numbers";
+            switch (l.target)
+            {
+                case model::AutomationTarget::volume:
+                    if (v > 1.9) return "volume values are in dB, at most +1.9";
+                    out = v <= -60.0 ? 0.0f : static_cast<float> (std::pow (10.0, v / 20.0));
+                    return {};
+                case model::AutomationTarget::pan:
+                    if (v < -1.0 || v > 1.0) return "pan values must be between -1 (left) and 1 (right)";
+                    out = static_cast<float> (v);
+                    return {};
+                case model::AutomationTarget::effectParam:
+                {
+                    auto* e = const_cast<model::Project&> (p).findEffect (l.effectId);
+                    const auto type = e != nullptr ? dsp::effectTypeFromString (e->type) : std::nullopt;
+                    const auto index = type ? dsp::paramIndex (*type, l.param) : -1;
+                    if (index < 0) return "the automated effect no longer exists";
+                    const auto& spec = dsp::paramSpecs (*type)[static_cast<size_t> (index)];
+                    if (v < spec.min || v > spec.max)
+                        return utf8 (l.param) + " values must be between " + juce::String (spec.min) + " and " + juce::String (spec.max);
+                    out = static_cast<float> (v);
+                    return {};
+                }
+            }
+            return "unknown target";
+        }
+
+        double fromLaneValue (const model::AutomationLane& l, float v)
+        {
+            if (l.target == model::AutomationTarget::volume)
+                return v <= 0.001f ? -60.0 : round2 (20.0 * std::log10 (static_cast<double> (v)));
+            return round2 (v);
+        }
+
+        juce::String readPoints (const model::Project& p, model::AutomationLane& l, const var& points)
+        {
+            const auto* arr = points.getArray();
+            if (arr == nullptr || arr->isEmpty()) return "'points' must be a non-empty array of {bar, value}";
+            if (arr->size() > 512) return "at most 512 points per call";
+            std::vector<model::AutomationPoint> next;
+            for (const auto& pv : *arr)
+            {
+                if (! isNumber (pv["bar"]) || ! isNumber (pv["value"])) return "each point needs a number 'bar' and 'value'";
+                const auto bar = static_cast<double> (pv["bar"]);
+                if (! std::isfinite (bar) || bar < 1.0 || bar > maxSongBars + 1.0) return "bars run from 1 to " + juce::String (maxSongBars + 1.0);
+                float value = 0.0f;
+                if (const auto problem = toLaneValue (p, l, static_cast<double> (pv["value"]), value); problem.isNotEmpty())
+                    return problem;
+                next.push_back ({ barToBeat (p, bar), value });
+            }
+            l.points.clear();
+            for (const auto& pt : next)
+                l.setPoint (pt);
+            return {};
+        }
+
+        ToolResult addAutomation (model::Project& p, Args& a)
+        {
+            const auto ch = a.integer ("channel", 0, model::Project::maxMixerChannels - 1, true);
+            const auto target = a.text ("target", 20, true);
+            const auto effectId = a.id ("effect_id", false);
+            const auto param = a.text ("param", 40);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            if (! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
+
+            model::AutomationTarget t;
+            if (*target == "volume") t = model::AutomationTarget::volume;
+            else if (*target == "pan") t = model::AutomationTarget::pan;
+            else if (*target == "effect") t = model::AutomationTarget::effectParam;
+            else return ToolResult::failure ("target must be volume, pan or effect");
+            if (t == model::AutomationTarget::pan && *ch == 0) return ToolResult::failure ("the master has no pan");
+
+            std::string paramId;
+            model::Id fx = model::invalidId;
+            if (t == model::AutomationTarget::effectParam)
+            {
+                if (! effectId || ! param) return ToolResult::failure ("effect automation needs effect_id and param");
+                int owner = -1;
+                const auto* e = p.findEffect (*effectId, &owner);
+                if (e == nullptr || owner != *ch) return ToolResult::failure ("no effect with that id on this channel");
+                const auto type = dsp::effectTypeFromString (e->type);
+                if (! type) return ToolResult::failure ("plugin effects cannot be automated yet");
+                if (dsp::paramIndex (*type, param->toStdString()) < 0) return ToolResult::failure ("'" + *param + "' is not a parameter of " + utf8 (e->type));
+                paramId = param->toStdString();
+                fx = *effectId;
+            }
+
+            const auto existed = p.findLaneFor (t, *ch, fx, paramId) != nullptr;
+            model::AutomationLane lane;   // validate the points before changing the song
+            lane.target = t;
+            lane.channel = *ch;
+            lane.effectId = fx;
+            lane.param = paramId;
+            if (const auto problem = readPoints (p, lane, a.raw ("points")); problem.isNotEmpty())
+                return ToolResult::failure (problem);
+
+            const auto id = p.addAutomationLane (t, *ch, fx, paramId);
+            if (id == model::invalidId) return ToolResult::failure ("the song already has the maximum of " + juce::String (static_cast<int> (model::Project::maxAutomationLanes)) + " lanes");
+            auto* l = p.findLane (id);
+            l->points = lane.points;
+            l->enabled = true;
+            p.changed();
+            auto o = obj();
+            put (o, "lane_id", idVar (id));
+            return ToolResult::success (o, juce::String (existed ? "Replaced" : "Added") + " automation for " + targetName (p, *l)
+                                           + " (" + juce::String (static_cast<int> (l->points.size())) + " points)");
+        }
+
+        ToolResult setAutomation (model::Project& p, Args& a)
+        {
+            const auto id = a.id ("lane_id");
+            const auto enabled = a.boolean ("enabled");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            auto* l = p.findLane (*id);
+            if (l == nullptr) return ToolResult::failure ("no automation lane with id " + juce::String (static_cast<juce::int64> (*id)));
+            juce::StringArray changes;
+            if (! a.raw ("points").isVoid())
+            {
+                auto edited = *l;
+                if (const auto problem = readPoints (p, edited, a.raw ("points")); problem.isNotEmpty())
+                    return ToolResult::failure (problem);
+                l->points = std::move (edited.points);
+                changes.add (juce::String (static_cast<int> (l->points.size())) + " points");
+            }
+            if (enabled) { l->enabled = *enabled; changes.add (*enabled ? "on" : "off"); }
+            if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
+            p.changed();
+            return ToolResult::success (var ("ok"), "Automation for " + targetName (p, *l) + ": " + changes.joinIntoString (", "));
+        }
+
+        ToolResult removeAutomation (model::Project& p, Args& a)
+        {
+            const auto id = a.id ("lane_id");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto* l = p.findLane (*id);
+            if (l == nullptr) return ToolResult::failure ("no automation lane with id " + juce::String (static_cast<juce::int64> (*id)));
+            const auto name = targetName (p, *l);
+            p.removeAutomationLane (*id);
+            return ToolResult::success (var ("ok"), "Removed automation for " + name);
         }
 
         ToolResult setSend (model::Project& p, Args& a)
@@ -863,6 +1017,12 @@ namespace ms::assistant
                                         { "key", "start_beat", "length_beats" });
                 auto notesProp = prop ("array", "Notes to add.");
                 put (notesProp, "items", noteItem);
+
+                auto pointItem = schema ({ { "bar", prop ("number", "1-based bar, fractions allowed: 3.5 is the middle of bar 3.") },
+                                           { "value", prop ("number", "Volume in dB (-60 = silent, 0 = unity, max +1.9), pan -1..1, or the effect parameter's own value.") } },
+                                         { "bar", "value" });
+                auto pointsProp = prop ("array", "Breakpoints, any order. Replaces the lane's existing points.");
+                put (pointsProp, "items", pointItem);
 
                 auto stepsProp = prop ("array", "0-based step numbers to switch on. One step is a 16th note; a 4/4 bar has steps 0..15.");
                 auto intItem = obj();
@@ -964,6 +1124,20 @@ namespace ms::assistant
                                   { "bypassed", prop ("boolean", "Bypass the effect.") },
                                   { "sidechain_channel", prop ("integer", "Channel that triggers it; 0 removes the sidechain.") } },
                                 { "effect_id" }) }, setEffect },
+                    { { "add_automation", "Draw an automation curve for a mixer control over the song: channel volume (values in dB), pan (-1 left .. 1 right) or a built-in effect parameter (its own units, see get_song). Linear between points, flat before the first and after the last. Replaces the points if the control already has a lane. Returns lane_id.",
+                        schema ({ { "channel", prop ("integer", "Mixer channel, 0 = master.") },
+                                  { "target", prop ("string", "volume, pan or effect.") },
+                                  { "effect_id", idProp ("For target effect: the effect id from get_song.") },
+                                  { "param", prop ("string", "For target effect: the parameter id, e.g. cutoff, mix, threshold.") },
+                                  { "points", pointsProp } },
+                                { "channel", "target", "points" }) }, addAutomation },
+                    { { "set_automation", "Replace a lane's points, or switch the lane on or off.",
+                        schema ({ { "lane_id", idProp ("Lane id from get_song.") },
+                                  { "enabled", prop ("boolean", "Off keeps the curve but stops it driving the control.") },
+                                  { "points", pointsProp } },
+                                { "lane_id" }) }, setAutomation },
+                    { { "remove_automation", "Delete an automation lane. The control keeps its fader or knob value.",
+                        schema ({ { "lane_id", idProp ("Lane id from get_song.") } }, { "lane_id" }) }, removeAutomation },
                     { { "remove_effect", "Remove an effect from its channel.",
                         schema ({ { "effect_id", idProp ("Effect id from get_song.") } }, { "effect_id" }) }, removeEffect },
                     { { "set_send", "Create, change or remove a send from one channel to another (an aux or bus, never the master). Max 4 per channel.",
@@ -1107,6 +1281,38 @@ namespace ms::assistant
             mixer.add (o);
         }
         put (root, "mixer", mixer);
+
+        if (! p.automation.empty())
+        {
+            juce::Array<var> lanes;
+            for (const auto& l : p.automation)
+            {
+                auto o = obj();
+                put (o, "lane_id", idVar (l.id));
+                put (o, "controls", targetName (p, l));
+                put (o, "channel", l.channel);
+                put (o, "target", l.target == model::AutomationTarget::volume ? "volume"
+                                 : l.target == model::AutomationTarget::pan ? "pan" : "effect");
+                if (l.target == model::AutomationTarget::effectParam)
+                {
+                    put (o, "effect_id", idVar (l.effectId));
+                    put (o, "param", utf8 (l.param));
+                }
+                if (! l.enabled) put (o, "enabled", false);
+                juce::Array<var> pts;
+                for (const auto& pt : l.points)
+                {
+                    if (pts.size() >= 64) { put (o, "points_truncated", true); break; }
+                    auto po = obj();
+                    put (po, "bar", beatToBar (p, pt.beat));
+                    put (po, "value", fromLaneValue (l, pt.value));
+                    pts.add (po);
+                }
+                put (o, "points", pts);
+                lanes.add (o);
+            }
+            put (root, "automation", lanes);
+        }
         return root;
     }
 

@@ -334,3 +334,55 @@ TEST_CASE ("Soloing a track silences the other tracks", "[player][tracks]")
     CHECK (render (player, 50).peak() < 1.0e-4f);
     player.collectGarbage();
 }
+
+TEST_CASE ("Volume automation drives a channel's level over the song", "[player][automation]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto project = model::Project::createDemo();
+    project.loopEnabled = false;
+    project.automation.clear();
+    const auto lane = project.addAutomationLane (model::AutomationTarget::volume, 0);   // the master
+    project.findLane (lane)->setPoint ({ 0.0, 0.0f });    // silent for the first bar...
+    project.findLane (lane)->setPoint ({ 4.0, 0.0f });
+    project.findLane (lane)->setPoint ({ 4.01, 1.0f });   // ...then full level
+    player.setProject (project);
+    player.setPlayheadBeat (0.0);
+    player.play();
+
+    const auto oneBeat = static_cast<int> (sr * 60.0 / project.bpm / block);
+    CHECK (render (player, oneBeat * 3).peak() == 0.0f);   // beats 0..3: silent
+    render (player, oneBeat + 4);                          // past beat 4, gain ramps up
+    CHECK (render (player, oneBeat * 2).peak() > 0.01f);
+
+    project.findLane (lane)->enabled = false;              // off: the fader rules again
+    player.setProject (project);
+    player.setPlayheadBeat (0.0);
+    render (player, 4);
+    CHECK (render (player, oneBeat).peak() > 0.0f);
+    player.collectGarbage();
+}
+
+TEST_CASE ("Effect automation sets the effect's parameter at the playhead", "[player][automation]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto project = model::Project::createDemo();
+    project.automation.clear();
+    const auto fx = project.addEffect (1, "delay");
+    const auto lane = project.addAutomationLane (model::AutomationTarget::effectParam, 1, fx, "mix");
+    project.findLane (lane)->setPoint ({ 0.0, 0.0f });
+    project.findLane (lane)->setPoint ({ 8.0, 0.8f });
+    player.setProject (project);
+
+    auto* effect = player.builtInEffect (fx);
+    REQUIRE (effect != nullptr);
+    const auto index = dsp::paramIndex (effect->type(), "mix");
+    player.setPlayheadBeat (4.0);   // stopped: automation still follows the playhead
+    render (player, 2);
+    CHECK_THAT (effect->param (index), Catch::Matchers::WithinAbs (0.4, 1.0e-4));
+    player.setPlayheadBeat (8.0);
+    render (player, 2);
+    CHECK_THAT (effect->param (index), Catch::Matchers::WithinAbs (0.8, 1.0e-4));
+    player.collectGarbage();
+}

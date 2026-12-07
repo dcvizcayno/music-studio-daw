@@ -122,3 +122,57 @@ TEST_CASE ("Track solo and order are saved", "[songfile]")
     CHECK (loaded.tracks[1].solo);
     CHECK_FALSE (loaded.tracks[0].solo);
 }
+
+TEST_CASE ("Automation survives a save and load, with its effect found by position", "[songfile][automation]")
+{
+    auto original = model::Project::createDemo();
+    REQUIRE (! original.automation.empty());   // the demo's high-cut sweep
+    const auto first = original.addEffect (3, "saturator");
+    const auto second = original.addEffect (3, "delay");
+    (void) first;
+    const auto mix = original.addAutomationLane (model::AutomationTarget::effectParam, 3, second, "mix");
+    original.findLane (mix)->setPoint ({ 2.0, 0.1f });
+    original.findLane (mix)->setPoint ({ 6.0, 0.6f });
+    original.findLane (mix)->enabled = false;
+    const auto pan = original.addAutomationLane (model::AutomationTarget::pan, 2);
+    original.findLane (pan)->setPoint ({ 0.0, -0.5f });
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    REQUIRE (loaded.automation.size() == original.automation.size());
+
+    const auto& delayInLoaded = loaded.mixer[3].effects.back();
+    const auto* l = loaded.findLaneFor (model::AutomationTarget::effectParam, 3, delayInLoaded.id, "mix");
+    REQUIRE (l != nullptr);
+    CHECK_FALSE (l->enabled);
+    REQUIRE (l->points.size() == 2);
+    CHECK (l->points[1].beat == 6.0);
+    CHECK (l->points[1].value == 0.6f);
+    REQUIRE (loaded.findLaneFor (model::AutomationTarget::pan, 2) != nullptr);
+    CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->points[0].value == -0.5f);
+}
+
+TEST_CASE ("Bad automation in a file is dropped", "[songfile][automation]")
+{
+    const auto json = R"({ "format": "music-studio-song", "version": 3, "bpm": 120,
+        "mixer": [ { "name": "Master" }, { "name": "A", "effects": [ { "type": "eq" } ] } ],
+        "automation": [
+            { "target": "volume", "channel": 7, "points": [[0, 1]] },
+            { "target": "effect", "channel": 1, "effect": 4, "param": "mix", "points": [[0, 1]] },
+            { "target": "wobble", "channel": 1, "points": [[0, 1]] },
+            { "target": "pan", "channel": 1, "points": [[8, 0.5], [2, -0.5], ["x", 1], [4]] },
+            { "target": "pan", "channel": 1, "points": [[0, 0]] }
+        ] })";
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.automation.size() == 1);          // only the first valid pan lane
+    const auto& lane = loaded.automation.front();
+    REQUIRE (lane.points.size() == 2);                // malformed points skipped
+    CHECK (lane.points[0].beat == 2.0);               // and sorted
+}
+
+TEST_CASE ("Songs from a newer version are refused", "[songfile]")
+{
+    model::Project loaded;
+    CHECK (app::projectFromJson (R"({ "format": "music-studio-song", "version": 99 })", loaded).failed());
+}
