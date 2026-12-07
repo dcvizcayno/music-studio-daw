@@ -60,7 +60,7 @@ namespace
 
     struct TempDir
     {
-        juce::File dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("ms-export", "");
+        juce::File dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-export-" + juce::Uuid().toString());
         TempDir() { dir.createDirectory(); }
         ~TempDir() { dir.deleteRecursively(); }
     };
