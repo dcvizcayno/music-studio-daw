@@ -157,6 +157,22 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path score()
+        {
+            // Three staff lines with a note and its stem across them.
+            juce::Path lines;
+            for (const auto y : { 7.0f, 12.0f, 17.0f })
+            {
+                lines.startNewSubPath (3.0f, y);
+                lines.lineTo (21.0f, y);
+            }
+            lines.startNewSubPath (15.6f, 15.0f);
+            lines.lineTo (15.6f, 4.0f);
+            auto out = stroked (lines, 1.4f);
+            out.addEllipse (10.0f, 13.0f, 6.4f, 4.6f);
+            return out;
+        }
+
         juce::Path pads()
         {
             // Four pads, one lit (drawn solid), the others as outlines.
