@@ -1,0 +1,37 @@
+Music Studio
+Copyright (c) 2026 Daniel Vizcayno. All rights reserved.
+
+This repository is published so that its source code can be viewed. Publishing it
+does not grant a licence to use it.
+
+You may view and read the source code and documentation in this repository.
+
+Without the prior written permission of the copyright holder, you may not:
+
+  - copy, reproduce or download the source code, in whole or in part, other than
+    as needed to view it;
+  - modify it or create derivative works based on it;
+  - distribute, publish, sublicense, sell or otherwise make it, or any build of
+    it, available to anyone else;
+  - use it, or any build of it, for any commercial purpose.
+
+GitHub's Terms of Service allow GitHub users to view and fork public repositories
+on GitHub. That is the only permission given beyond viewing, and a fork receives
+no other rights under this notice.
+
+Third-party components keep their own licences. They are not covered by this
+notice and are listed in docs/DECISIONS.md (dependency and licence register),
+including:
+
+  - third_party/tinysoundfont (MIT licence, see the notice in tsf.h)
+  - third_party/generaluser-gs (its own licence, see LICENSE.txt in that folder)
+  - resources/fonts (SIL Open Font License 1.1, see the *-OFL.txt files)
+  - JUCE, Catch2, the CLAP headers and any other library downloaded at build time,
+    under their own licences
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
+
+For permission requests, contact the copyright holder through GitHub
+(github.com/dcvizcayno).
