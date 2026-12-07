@@ -2,6 +2,10 @@
 
 #include "ViewUtils.h"
 
+#include <ms/model/Editing.h>
+
+#include <optional>
+
 namespace ms::app
 {
     /** The song timeline: ruler with loop range, track headers, and lanes holding
@@ -31,8 +35,35 @@ namespace ms::app
         void fileDragExit (const juce::StringArray&) override;
         void filesDropped (const juce::StringArray&, int x, int y) override;
 
-        /** Removes the selected clip (Delete key). */
-        bool deleteSelection();
+        /** The arrangement's edit tools (keys 1 to 5 while the timeline has focus). */
+        enum class Tool { smart, range, razor, pen, eraser };
+        void setTool (Tool);
+        [[nodiscard]] Tool currentTool() const noexcept { return tool; }
+        /** Ripple editing: deleting clips or a range pulls later clips on those tracks earlier. */
+        void setRipple (bool);
+        [[nodiscard]] bool rippleEnabled() const noexcept { return ripple; }
+
+        /** Removes the time range if there is one, else the selected clips (Delete key).
+            rippleOverride decides ripple instead of the ripple setting (Shift+Delete: true). */
+        bool deleteSelection (std::optional<bool> rippleOverride = {});
+        bool copySelection();
+        bool cutSelection();
+        /** Pastes a copied range over the destination, or copied clips at the playhead. */
+        bool pasteAtPlayhead();
+        bool duplicateSelection();
+        /** Moves the selected clips (or the range, when no clip is selected) by one grid step,
+            or a quarter of one when fine. */
+        bool nudge (int direction, bool fine);
+        void selectAllClips();
+        void selectClipsAfterPlayhead();
+        void clearRange();
+        /** Cuts every clip on the range's tracks at both range edges. */
+        bool splitRangeEdges();
+        [[nodiscard]] bool hasRange() const noexcept { return range.valid(); }
+        /** Sets the loop (and, with punch, turns punch on) to the range. */
+        bool rangeToLoop (bool punch);
+        [[nodiscard]] bool isClipSelected (model::Id) const noexcept;
+        [[nodiscard]] const std::vector<model::Id>& selectedClips() const noexcept { return clipSelection; }
         /** Cuts the selected clip at the playhead, or every clip on the selected track there. */
         bool splitAtPlayhead();
         void zoomBy (double factor, double anchorBeat);
@@ -75,9 +106,18 @@ namespace ms::app
         [[nodiscard]] double visibleBeats() const noexcept;
         [[nodiscard]] double songLengthForScrolling() const noexcept;
 
+        void setSelection (std::vector<model::Id>);
+        void toggleInSelection (model::Id);
+        [[nodiscard]] double gridStep() const noexcept;
+
         Studio& studio;
         Snap snap = Snap::bar;
-        bool splitTool = false;
+        Tool tool = Tool::smart;
+        bool ripple = false;
+        std::vector<model::Id> clipSelection;
+        model::editing::Range range;
+        model::editing::Clipboard board;   ///< last Copy or Cut from this view
+        bool boardIsRange = false;
         double pxPerBeat = 22.0;
         double viewStart = 0.0;
         int scrollY = 0;
@@ -85,7 +125,12 @@ namespace ms::app
         double dropHighlightBeat = -1.0;
 
         ui::IconButton addTrackButton { "Add track", ui::icons::plus() };
-        ui::IconButton splitButton { "Split tool: click a clip to cut it (S cuts the selected clip at the playhead)", ui::icons::split() };
+        ui::IconButton smartButton { "Smart tool (1): move, trim, fade; Ctrl-click to select several", ui::icons::pointer() };
+        ui::IconButton rangeButton { "Range tool (2): drag across tracks to select time; S splits, Delete removes", ui::icons::range() };
+        ui::IconButton splitButton { "Razor tool (3): click a clip to cut it, Shift-click cuts every track", ui::icons::split() };
+        ui::IconButton penButton { "Pen tool (4): drag on an empty lane to draw a new MIDI clip", ui::icons::pen() };
+        ui::IconButton eraserButton { "Eraser tool (5): click or drag over clips to delete them", ui::icons::eraser() };
+        ui::IconButton rippleButton { "Ripple editing: deleting pulls later clips on the same tracks earlier", ui::icons::ripple() };
         ui::IconButton automationButton { "Automate a mixer control: volume, pan or an effect parameter", ui::icons::plus() };
         ui::IconButton zoomInButton { "Zoom in (Ctrl + wheel)", ui::icons::plus() };
         ui::IconButton zoomOutButton { "Zoom out (Ctrl + wheel)", ui::icons::minus() };

@@ -282,6 +282,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** JUCE's ApplicationCommandManager (more machinery than this app needs; one `perform` function serves the menu and tests); a third-party crash reporter (network and dependencies).
 - **Known limits:** no minidump on macOS or Linux (the system crash reporter covers them); the menu is in English only.
 
+## ADR-0030: Arrangement edit tools, ranges, ripple and multi-clip editing
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part C)
+- **Tools** (toolbar, Edit > Tool, keys 1 to 5 while the timeline has focus): Smart (move, trim, fades, gain; Ctrl or Shift-click adds clips to the selection, dragging one moves the whole selection in time), Range (drag across tracks to select a time span, Alt for no snap), Razor (click cuts a clip, Shift-click cuts every track at that point, Alt for no snap), Pen (drag on an empty lane to draw a new empty MIDI clip of that length), Eraser (click or drag over clips to delete them, one undo step per stroke).
+- **Range commands:** S splits at both edges; Ctrl+C copies the clip parts inside; Ctrl+V pastes them at the playhead on the range's tracks, replacing what is there for the copied length; Ctrl+X cuts; Delete leaves a gap; Shift+Delete (or Delete with ripple on) closes it; Esc clears; right-click offers loop or punch over the range. Clips selection: Ctrl+A, Edit > Select clips after the playhead, Ctrl+C/X/V keep spacing across tracks, Ctrl+D duplicates after the selection.
+- **Ripple editing** (toolbar toggle and Edit menu): deleting clips or a range moves later clips on the same tracks earlier by the removed length. Other tracks and markers stay.
+- **Nudge:** Left and Right move the selected clips by one grid step, with Ctrl (Cmd) by a quarter step; with no clip selected they move the range.
+- **Model:** `ms::model::editing` (pure, tested): trim, split at edges, copy, erase with ripple, paste with replace, copy whole clips, remove with ripple, nudge (stops at zero), duplicate, selection helpers.
+- **Alternatives rejected:** a separate razor-edit mode like some DAWs (the range tool covers it); ripple across all tracks (moves material the user did not touch).
+- **Known limits:** comp pieces (clips built from takes) are skipped by these tools: edit their takes. Automation does not move with ripple. Clip colour, slip editing, loop-extending edges and crossfade shapes follow in the next part.
+
 ---
 
 ## Dependency and licence register
