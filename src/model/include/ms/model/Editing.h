@@ -58,4 +58,30 @@ namespace ms::model::editing
     [[nodiscard]] std::vector<Id> allClips (const Project&);
     /** The track ids in song order between two rows (inclusive, either order). */
     [[nodiscard]] std::vector<Id> tracksBetween (const Project&, int rowA, int rowB);
+
+    // ---- Clip edges and contents (ADR-0031) ---------------------------------------------
+
+    /** Automatic crossfade lengths, in beats, for one track's clips (same order as `clips`).
+        Where an audio clip starts inside another and runs past its end, the earlier one fades
+        out and the later one fades in over the overlap. Only clips with `crossfade` set take
+        part; pattern clips and clips that sit wholly inside another are left alone. */
+    struct Crossfade
+    {
+        double inBeats = 0.0, outBeats = 0.0;
+    };
+    [[nodiscard]] std::vector<Crossfade> autoCrossfades (const std::vector<Clip>& clips);
+
+    /** The longest an audio clip can be: up to the end of its file, unless it loops (then no
+        limit). `sourceSeconds` <= 0 means the file length is unknown (no limit). */
+    [[nodiscard]] double maxLengthBeats (const Project&, const Clip&, double sourceSeconds);
+
+    /** Moves a clip's left edge to `newStart`, keeping its right edge and what plays under it:
+        the audio or pattern offset follows. A non-looping audio clip cannot start before its
+        file does. Returns the start actually used. */
+    double trimStart (const Project&, Clip&, double newStart);
+
+    /** Slip edit: slides the contents by `deltaBeats` (positive = later) while the clip's edges
+        stay put. A non-looping audio clip stays within its file (`sourceSeconds`, if known);
+        looping audio and pattern clips wrap. Returns the delta actually applied. */
+    double slip (const Project&, Clip&, double deltaBeats, double sourceSeconds);
 }

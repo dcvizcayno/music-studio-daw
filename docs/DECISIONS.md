@@ -291,7 +291,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Nudge:** Left and Right move the selected clips by one grid step, with Ctrl (Cmd) by a quarter step; with no clip selected they move the range.
 - **Model:** `ms::model::editing` (pure, tested): trim, split at edges, copy, erase with ripple, paste with replace, copy whole clips, remove with ripple, nudge (stops at zero), duplicate, selection helpers.
 - **Alternatives rejected:** a separate razor-edit mode like some DAWs (the range tool covers it); ripple across all tracks (moves material the user did not touch).
-- **Known limits:** comp pieces (clips built from takes) are skipped by these tools: edit their takes. Automation does not move with ripple. Clip colour, slip editing, loop-extending edges and crossfade shapes follow in the next part.
+- **Known limits:** comp pieces (clips built from takes) are skipped by these tools: edit their takes. Automation does not move with ripple. Clip colour, slip editing, loop-extending edges and crossfade shapes: ADR-0031.
+
+## ADR-0031: Clip edges, slip, looping audio, fade shapes, crossfades, clip colour and gain handle
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part C2)
+- **Gestures (Smart tool):** both clip edges trim; the left edge moves the audio or pattern offset so what plays under the clip stays put. A plain audio clip cannot be trimmed past either end of its file. Ctrl (Cmd) on the right edge turns on looping and extends the clip, repeating the file on time. Alt-drag slips the contents under fixed edges (free of the grid; looping clips and pattern clips wrap). Ctrl (Cmd)-drag on a clip leaves a copy behind (the whole selection when the clip is part of it); a Ctrl (Cmd)-click without a drag adds or removes the clip from the selection on mouse-up. This replaces the old Alt-drag copy, so Alt means "slip" in the arrangement as it does in most DAWs. The gain readout in an audio clip's title bar (shown on selected clips and on clips not at 0 dB) drags up and down at 0.25 dB per pixel (Shift 0.05 dB), from -48 dB to +12 dB; a double-click resets it to 0 dB.
+- **Clip fields** (saved as optional keys, so song format version stays 3 and older files load with defaults): `loop` (audio), `fadeInShape` and `fadeOutShape` (linear, fast, slow, s-curve), `crossfade` (audio, default on), `colour` (ARGB, 0 = pattern or track colour). Clip menu: fade-in and fade-out shape, Loop file, Crossfade overlaps, Clip colour (palette or default; applies to the selection).
+- **Automatic crossfades:** where an audio clip starts inside another on the same track and runs past its end, the earlier clip fades out and the later one fades in over the overlap with equal-power curves, on top of any drawn fades. Either clip turning `crossfade` off leaves a plain sum. Computed when the player takes its snapshot (`model::editing::autoCrossfades`), so nothing is stored and editing never leaves stale fades behind.
+- **Loops from the browser:** a dropped audio file starts as a looping clip when its WAV ACID chunk says it is a loop (not one-shot) or its name contains "loop". Sampler-chunk loop points are ignored: instrument samples carry them for sustain.
+- **Command line:** the app opens a `.mssong` file given as an argument (also how the OS opens a double-clicked song once file associations ship with the installers).
+- **Co-producer:** `edit_audio_clips` takes `fade_shape`, `loop` and `crossfade`; `get_song` reports them.
+- **Alternatives rejected:** storing crossfades as fades on the clips (they go stale when clips move); time-stretching loops to the song tempo (needs a stretch engine: a later increment).
+- **Known limits:** looping repeats the whole file from its start, not a chosen loop region; loops do not follow tempo changes; slipping a non-looping clip is limited to the file's length.
 
 ---
 

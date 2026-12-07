@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <set>
 
 namespace ms::model::editing
@@ -292,5 +293,105 @@ namespace ms::model::editing
         for (int i = std::min (a, b); i <= std::max (a, b) && n > 0; ++i)
             ids.push_back (p.tracks[static_cast<size_t> (i)].id);
         return ids;
+    }
+
+    std::vector<Crossfade> autoCrossfades (const std::vector<Clip>& clips)
+    {
+        std::vector<Crossfade> out (clips.size());
+        for (size_t a = 0; a < clips.size(); ++a)
+        {
+            const auto& first = clips[a];
+            if (first.kind != ClipKind::audio || ! first.crossfade)
+                continue;
+            for (size_t b = 0; b < clips.size(); ++b)
+            {
+                const auto& second = clips[b];
+                if (a == b || second.kind != ClipKind::audio || ! second.crossfade)
+                    continue;
+                // `second` starts strictly inside `first` and ends after it.
+                if (second.startBeat <= first.startBeat + eps || second.startBeat >= first.endBeat() - eps
+                    || second.endBeat() <= first.endBeat() + eps)
+                    continue;
+                const auto overlap = first.endBeat() - second.startBeat;
+                out[a].outBeats = std::max (out[a].outBeats, overlap);
+                out[b].inBeats = std::max (out[b].inBeats, overlap);
+            }
+        }
+        return out;
+    }
+
+    double maxLengthBeats (const Project& p, const Clip& clip, double sourceSeconds)
+    {
+        if (clip.kind != ClipKind::audio || clip.loop || sourceSeconds <= 0.0)
+            return std::numeric_limits<double>::infinity();
+        return std::max (minPart, (sourceSeconds - std::max (0.0, clip.audioOffsetSeconds)) / secondsPerBeat (p));
+    }
+
+    double trimStart (const Project& p, Clip& clip, double newStart)
+    {
+        const auto end = clip.endBeat();
+        newStart = std::clamp (newStart, 0.0, end - minPart);
+        if (clip.kind == ClipKind::audio && ! clip.loop)
+            newStart = std::max (newStart, clip.startBeat - std::max (0.0, clip.audioOffsetSeconds) / secondsPerBeat (p));
+        const auto delta = newStart - clip.startBeat;
+        if (std::abs (delta) < eps)
+            return clip.startBeat;
+
+        if (clip.kind == ClipKind::audio)
+        {
+            clip.audioOffsetSeconds += delta * secondsPerBeat (p);
+            if (clip.audioOffsetSeconds < 0.0 && ! clip.loop)
+                clip.audioOffsetSeconds = 0.0;
+        }
+        else
+        {
+            const auto* pattern = p.findPattern (clip.patternId);
+            const auto length = pattern != nullptr ? pattern->lengthBeats() : 0.0;
+            if (length > 0.0)
+            {
+                clip.patternOffsetBeats = std::fmod (clip.patternOffsetBeats + delta, length);
+                if (clip.patternOffsetBeats < 0.0)
+                    clip.patternOffsetBeats += length;
+            }
+        }
+        clip.startBeat = newStart;
+        clip.lengthBeats = end - newStart;
+        clip.clampFades();
+        return newStart;
+    }
+
+    double slip (const Project& p, Clip& clip, double deltaBeats, double sourceSeconds)
+    {
+        if (clip.kind == ClipKind::audio)
+        {
+            const auto spb = secondsPerBeat (p);
+            auto offset = clip.audioOffsetSeconds - deltaBeats * spb;
+            if (clip.loop && sourceSeconds > 0.0)
+            {
+                offset = std::fmod (offset, sourceSeconds);
+                if (offset < 0.0)
+                    offset += sourceSeconds;
+            }
+            else
+            {
+                // The clip window has to stay inside the file: [0, file length - clip length].
+                const auto most = sourceSeconds > 0.0 ? std::max (0.0, sourceSeconds - clip.lengthBeats * spb)
+                                                      : std::numeric_limits<double>::infinity();
+                offset = std::clamp (offset, 0.0, most);
+            }
+            const auto applied = (clip.audioOffsetSeconds - offset) / spb;
+            clip.audioOffsetSeconds = offset;
+            return applied;
+        }
+
+        const auto* pattern = p.findPattern (clip.patternId);
+        const auto length = pattern != nullptr ? pattern->lengthBeats() : 0.0;
+        if (length <= 0.0)
+            return 0.0;
+        auto offset = std::fmod (clip.patternOffsetBeats - deltaBeats, length);
+        if (offset < 0.0)
+            offset += length;
+        clip.patternOffsetBeats = offset;
+        return deltaBeats;
     }
 }

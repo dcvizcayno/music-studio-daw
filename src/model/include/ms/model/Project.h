@@ -88,6 +88,16 @@ namespace ms::model
 
     enum class ClipKind { pattern, audio };
 
+    /** How an audio clip's fade ramps (ADR-0031). */
+    enum class FadeShape { linear, fast, slow, sCurve };
+
+    /** A fade's gain at `t` (0 = the silent end, 1 = full level), clamped to [0, 1]. */
+    [[nodiscard]] float fadeCurve (FadeShape, double t) noexcept;
+    /** Equal-power gain for an automatic crossfade at `t` (0 = silent, 1 = full). */
+    [[nodiscard]] float crossfadeCurve (double t) noexcept;
+    [[nodiscard]] const char* fadeShapeName (FadeShape) noexcept;
+    [[nodiscard]] FadeShape fadeShapeFromName (const std::string&) noexcept;
+
     struct Clip
     {
         Id id = invalidId;
@@ -100,6 +110,10 @@ namespace ms::model
         float gain = 1.0f;          ///< audio clips, linear
         double patternOffsetBeats = 0.0;   ///< pattern clips: where in the pattern the clip starts
         double fadeInBeats = 0.0, fadeOutBeats = 0.0;   ///< audio clips
+        FadeShape fadeInShape = FadeShape::linear, fadeOutShape = FadeShape::linear;
+        bool loop = false;          ///< audio clips: the file repeats past its end (from 0)
+        bool crossfade = true;      ///< audio clips: fade automatically where another audio clip overlaps it
+        std::uint32_t colour = 0;   ///< ARGB; 0 = the pattern's or track's colour
         Id takeGroup = invalidId;   ///< set on clips built from a take group's comp (rebuilt, not edited)
         Id sourceTake = invalidId;  ///< which take a comp piece comes from (not saved: rebuilt)
 

@@ -194,12 +194,17 @@ namespace ms::app
                     set (cv, "gain", c.gain);
                     if (c.fadeInBeats > 0.0) set (cv, "fadeIn", c.fadeInBeats);
                     if (c.fadeOutBeats > 0.0) set (cv, "fadeOut", c.fadeOutBeats);
+                    if (c.fadeInShape != model::FadeShape::linear) set (cv, "fadeInShape", model::fadeShapeName (c.fadeInShape));
+                    if (c.fadeOutShape != model::FadeShape::linear) set (cv, "fadeOutShape", model::fadeShapeName (c.fadeOutShape));
+                    if (c.loop) set (cv, "loop", true);
+                    if (! c.crossfade) set (cv, "crossfade", false);
                 }
                 else
                 {
                     set (cv, "pattern", idText (c.patternId));
                     if (c.patternOffsetBeats > 0.0) set (cv, "patternOffset", c.patternOffsetBeats);
                 }
+                if (c.colour != 0) set (cv, "colour", colourText (c.colour));
                 return cv;
             };
 
@@ -522,6 +527,12 @@ namespace ms::app
                     c.patternOffsetBeats = std::max (0.0, num (cv["patternOffset"], 0.0));
                     c.fadeInBeats = num (cv["fadeIn"], 0.0);
                     c.fadeOutBeats = num (cv["fadeOut"], 0.0);
+                    c.fadeInShape = model::fadeShapeFromName (str (cv["fadeInShape"]));
+                    c.fadeOutShape = model::fadeShapeFromName (str (cv["fadeOutShape"]));
+                    c.loop = c.kind == model::ClipKind::audio && flag (cv["loop"], false);
+                    c.crossfade = flag (cv["crossfade"], true);
+                    if (cv.hasProperty ("colour"))
+                        c.colour = colourFrom (cv["colour"], 0);
                     c.clampFades();
                     return c;
                 };

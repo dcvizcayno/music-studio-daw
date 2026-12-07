@@ -6,6 +6,7 @@
 #include <ms/core/Paths.h>
 #include <ms/dsp/Effects.h>
 #include <ms/model/Controls.h>
+#include <ms/model/Editing.h>
 
 #include <algorithm>
 #include <bitset>
@@ -183,6 +184,9 @@ namespace ms::engine
             double startBeat = 0.0, endBeat = 0.0, offsetSeconds = 0.0;
             float gain = 1.0f;
             double fadeInBeats = 0.0, fadeOutBeats = 0.0;
+            model::FadeShape fadeInShape = model::FadeShape::linear, fadeOutShape = model::FadeShape::linear;
+            double crossfadeInBeats = 0.0, crossfadeOutBeats = 0.0;   // automatic, over overlaps
+            bool loop = false;
             const AudioAsset* asset = nullptr;
             int channel = 0;
         };
@@ -497,6 +501,13 @@ namespace ms::engine
 
         auto asset = std::make_shared<AudioAsset>();
         asset->sampleRate = reader->sampleRate;
+        {
+            // A loop file says so in its ACID chunk (not marked one-shot). Sampler-chunk loop
+            // points are left out: instrument samples carry them for sustain, not as music loops.
+            const auto& meta = reader->metadataValues;
+            asset->loopHint = meta.containsKey (juce::WavAudioFormat::acidOneShot)
+                              && meta[juce::WavAudioFormat::acidOneShot].getIntValue() == 0;
+        }
         asset->buffer.setSize (channels, frames);
         reader->read (&asset->buffer, 0, frames, 0, true, channels > 1);
 
@@ -817,8 +828,10 @@ namespace ms::engine
                     snap->keepAudio.push_back (asset);
                 }
 
-            for (const auto& clip : track.clips)
+            const auto crossfades = model::editing::autoCrossfades (track.clips);
+            for (size_t clipIndex = 0; clipIndex < track.clips.size(); ++clipIndex)
             {
+                const auto& clip = track.clips[clipIndex];
                 if (frozen && clip.kind == model::ClipKind::pattern)
                 {
                     if (const auto* pattern = project.findPattern (clip.patternId))
@@ -849,6 +862,11 @@ namespace ms::engine
                     play.gain = clip.gain;
                     play.fadeInBeats = clip.fadeInBeats;
                     play.fadeOutBeats = clip.fadeOutBeats;
+                    play.fadeInShape = clip.fadeInShape;
+                    play.fadeOutShape = clip.fadeOutShape;
+                    play.crossfadeInBeats = crossfades[clipIndex].inBeats;
+                    play.crossfadeOutBeats = crossfades[clipIndex].outBeats;
+                    play.loop = clip.loop;
                     play.asset = it->second.get();
                     play.channel = validChannel (track.mixerChannel);
                     snap->audioClips.push_back (play);
@@ -1915,21 +1933,32 @@ namespace ms::engine
             {
                 const auto beat = fromBeat + i * beatsPerSample;
                 const auto seconds = clip.offsetSeconds + (beat - clip.startBeat) * secondsPerBeat;
-                const auto pos = seconds * ratio;
+                auto pos = seconds * ratio;
+                if (clip.loop && srcFrames > 1)
+                {
+                    pos = std::fmod (pos, static_cast<double> (srcFrames));   // the file repeats from its start
+                    if (pos < 0.0)
+                        pos += srcFrames;
+                }
                 if (pos < 0.0)
                     continue;
                 const auto i0 = static_cast<int> (pos);
-                if (i0 + 1 >= srcFrames)
+                if (i0 >= srcFrames || (! clip.loop && i0 + 1 >= srcFrames))
                     break;
+                const auto i1 = i0 + 1 < srcFrames ? i0 + 1 : 0;   // a loop reads its last sample into its first
                 const auto frac = static_cast<float> (pos - i0);
-                auto gain = clip.gain;   // fades: linear ramps at the clip's edges
+                auto gain = clip.gain;
                 if (clip.fadeInBeats > 0.0 && beat < clip.startBeat + clip.fadeInBeats)
-                    gain *= static_cast<float> ((beat - clip.startBeat) / clip.fadeInBeats);
+                    gain *= model::fadeCurve (clip.fadeInShape, (beat - clip.startBeat) / clip.fadeInBeats);
                 if (clip.fadeOutBeats > 0.0 && beat > clip.endBeat - clip.fadeOutBeats)
-                    gain *= static_cast<float> ((clip.endBeat - beat) / clip.fadeOutBeats);
+                    gain *= model::fadeCurve (clip.fadeOutShape, (clip.endBeat - beat) / clip.fadeOutBeats);
+                if (clip.crossfadeInBeats > 0.0 && beat < clip.startBeat + clip.crossfadeInBeats)
+                    gain *= model::crossfadeCurve ((beat - clip.startBeat) / clip.crossfadeInBeats);
+                if (clip.crossfadeOutBeats > 0.0 && beat > clip.endBeat - clip.crossfadeOutBeats)
+                    gain *= model::crossfadeCurve ((clip.endBeat - beat) / clip.crossfadeOutBeats);
                 gain = std::max (0.0f, gain);
-                outL[i] += gain * (srcL[i0] + frac * (srcL[i0 + 1] - srcL[i0]));
-                outR[i] += gain * (srcR[i0] + frac * (srcR[i0 + 1] - srcR[i0]));
+                outL[i] += gain * (srcL[i0] + frac * (srcL[i1] - srcL[i0]));
+                outR[i] += gain * (srcR[i0] + frac * (srcR[i1] - srcR[i0]));
             }
         }
     }

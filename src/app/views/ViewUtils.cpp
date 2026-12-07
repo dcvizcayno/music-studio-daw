@@ -2,6 +2,7 @@
 
 #include <ms/model/GeneralMidi.h>
 
+#include <cmath>
 #include <map>
 
 namespace ms::app
@@ -98,7 +99,9 @@ namespace ms::app
         g.setColour (c.brighter (0.5f).withAlpha (0.85f));
         for (int px = 0; px < static_cast<int> (area.getWidth()); ++px)
         {
-            const auto t0 = clip.audioOffsetSeconds + px * secondsPerPixel;
+            auto t0 = clip.audioOffsetSeconds + px * secondsPerPixel;
+            if (clip.loop && asset.lengthSeconds() > 0.0)   // a looping clip draws its file again and again
+                t0 = std::fmod (t0, asset.lengthSeconds());
             const auto t1 = t0 + secondsPerPixel;
             auto p0 = static_cast<int> (t0 * asset.sampleRate / engine::AudioAsset::framesPerPeak);
             auto p1 = std::max (p0 + 1, static_cast<int> (t1 * asset.sampleRate / engine::AudioAsset::framesPerPeak));

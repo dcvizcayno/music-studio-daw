@@ -204,6 +204,44 @@ TEST_CASE ("Clip offsets and fades are saved", "[songfile][clips]")
     CHECK (it->gain == 0.5f);
 }
 
+TEST_CASE ("Clip colour, loop, fade shapes and crossfade are saved", "[songfile][clips]")
+{
+    auto original = model::Project::createDemo();
+    const auto track = original.tracks.front().id;
+    const auto audio = original.addAudioClip (track, "/audio/loop.wav", 40.0, 8.0);
+    auto& c = *original.findClip (audio);
+    c.loop = true;
+    c.crossfade = false;
+    c.fadeInBeats = 1.0;
+    c.fadeOutBeats = 1.0;
+    c.fadeInShape = model::FadeShape::sCurve;
+    c.fadeOutShape = model::FadeShape::fast;
+    c.colour = 0xff336699u;
+    original.tracks.front().clips.front().colour = 0xffaa5500u;   // a pattern clip
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    const auto& clips = loaded.tracks.front().clips;
+    const auto it = std::find_if (clips.begin(), clips.end(), [] (const model::Clip& x) { return x.kind == model::ClipKind::audio; });
+    REQUIRE (it != clips.end());
+    CHECK (it->loop);
+    CHECK_FALSE (it->crossfade);
+    CHECK (it->fadeInShape == model::FadeShape::sCurve);
+    CHECK (it->fadeOutShape == model::FadeShape::fast);
+    CHECK (it->colour == 0xff336699u);
+    CHECK (clips.front().colour == 0xffaa5500u);
+
+    // Older files: defaults.
+    model::Project plain;
+    REQUIRE (app::projectFromJson (app::projectToJson (model::Project::createDemo()), plain).ok());
+    for (const auto& x : plain.tracks.front().clips)
+    {
+        CHECK (x.colour == 0u);
+        CHECK_FALSE (x.loop);
+        CHECK (x.crossfade);
+    }
+}
+
 TEST_CASE ("Plugin state is saved with plugin instruments and effects", "[songfile][plugins]")
 {
     model::Project original;

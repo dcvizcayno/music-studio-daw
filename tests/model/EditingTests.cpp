@@ -121,3 +121,94 @@ TEST_CASE ("Ripple delete of clips, nudge, duplicate and selection helpers", "[m
     CHECK (editing::tracksBetween (p, 2, 0).size() == 3);
     CHECK (editing::allClips (p).size() == 7);
 }
+
+TEST_CASE ("Fade curves have their shape and end points", "[model][editing][clips]")
+{
+    for (const auto shape : { FadeShape::linear, FadeShape::fast, FadeShape::slow, FadeShape::sCurve })
+    {
+        CHECK (fadeCurve (shape, 0.0) == 0.0f);
+        CHECK (std::abs (fadeCurve (shape, 1.0) - 1.0f) < 1.0e-6f);
+        CHECK (fadeCurve (shape, -1.0) == 0.0f);
+        CHECK (fadeShapeFromName (fadeShapeName (shape)) == shape);
+    }
+    CHECK (fadeCurve (FadeShape::fast, 0.5) > fadeCurve (FadeShape::linear, 0.5));
+    CHECK (fadeCurve (FadeShape::slow, 0.5) < fadeCurve (FadeShape::linear, 0.5));
+    CHECK (std::abs (crossfadeCurve (0.5) * crossfadeCurve (0.5) * 2.0f - 1.0f) < 1.0e-5f);   // equal power
+}
+
+TEST_CASE ("Automatic crossfades cover partial overlaps of audio clips", "[model][editing][clips]")
+{
+    std::vector<Clip> clips (4);
+    for (auto& c : clips) c.kind = ClipKind::audio;
+    clips[0].startBeat = 0.0;  clips[0].lengthBeats = 8.0;
+    clips[1].startBeat = 6.0;  clips[1].lengthBeats = 8.0;   // overlaps the first by 2
+    clips[2].startBeat = 1.0;  clips[2].lengthBeats = 2.0;   // inside the first: left alone
+    clips[3].startBeat = 20.0; clips[3].lengthBeats = 2.0;   // on its own
+
+    auto x = editing::autoCrossfades (clips);
+    CHECK (x[0].outBeats == 2.0);
+    CHECK (x[1].inBeats == 2.0);
+    CHECK (x[0].inBeats == 0.0);
+    CHECK (x[2].inBeats == 0.0);
+    CHECK (x[2].outBeats == 0.0);
+    CHECK (x[3].inBeats == 0.0);
+
+    clips[1].crossfade = false;   // either clip opting out stops it
+    x = editing::autoCrossfades (clips);
+    CHECK (x[0].outBeats == 0.0);
+    CHECK (x[1].inBeats == 0.0);
+
+    clips[1].crossfade = true;
+    clips[1].kind = ClipKind::pattern;
+    CHECK (editing::autoCrossfades (clips)[0].outBeats == 0.0);
+}
+
+TEST_CASE ("Left-edge trims, slip edits and file-length limits", "[model][editing][clips]")
+{
+    Project p;
+    p.bpm = 120.0;   // half a second per beat
+    const auto t = p.addTrack ("A");
+    const auto id = p.addAudioClip (t, "/file.wav", 4.0, 4.0);
+    auto& clip = *p.findClip (id);
+    clip.audioOffsetSeconds = 1.0;   // starts 2 beats into its file
+
+    // A plain audio clip ends with its file (10 s = 20 beats, minus the 2-beat offset).
+    CHECK (editing::maxLengthBeats (p, clip, 10.0) == 18.0);
+    CHECK (std::isinf (editing::maxLengthBeats (p, clip, 0.0)));   // unknown length: no limit
+    clip.loop = true;
+    CHECK (std::isinf (editing::maxLengthBeats (p, clip, 10.0)));
+    clip.loop = false;
+
+    // Pulling the left edge out stops where the file starts.
+    CHECK (editing::trimStart (p, clip, 0.0) == 2.0);
+    CHECK (clip.audioOffsetSeconds == 0.0);
+    CHECK (clip.endBeat() == 8.0);
+    CHECK (editing::trimStart (p, clip, 5.0) == 5.0);
+    CHECK (clip.audioOffsetSeconds == 1.5);
+    CHECK (clip.lengthBeats == 3.0);
+
+    // Slip moves the contents, never the edges, and stays inside the file.
+    const auto start = clip.startBeat, length = clip.lengthBeats;
+    CHECK (editing::slip (p, clip, 1.0, 10.0) == 1.0);    // contents later = offset earlier
+    CHECK (clip.audioOffsetSeconds == 1.0);
+    CHECK (clip.startBeat == start);
+    CHECK (clip.lengthBeats == length);
+    CHECK (editing::slip (p, clip, 10.0, 10.0) == 2.0);   // stops at the file start
+    CHECK (clip.audioOffsetSeconds == 0.0);
+    (void) editing::slip (p, clip, -100.0, 10.0);         // and at its end: 10 s - 1.5 s of clip
+    CHECK (clip.audioOffsetSeconds == 8.5);
+    clip.loop = true;
+    (void) editing::slip (p, clip, -4.0, 10.0);           // a loop wraps around
+    CHECK (std::abs (clip.audioOffsetSeconds - 0.5) < 1.0e-9);
+
+    // Pattern clips wrap within their pattern.
+    const auto pat = p.addPattern ("P");
+    const auto pc = p.addPatternClip (t, pat, 0.0);
+    auto& pclip = *p.findClip (pc);
+    const auto plen = p.findPattern (pat)->lengthBeats();
+    CHECK (editing::slip (p, pclip, 1.0, 0.0) == 1.0);
+    CHECK (std::abs (pclip.patternOffsetBeats - (plen - 1.0)) < 1.0e-9);
+    (void) editing::trimStart (p, pclip, 2.0);
+    CHECK (pclip.startBeat == 2.0);
+    CHECK (std::abs (pclip.patternOffsetBeats - 1.0) < 1.0e-9);
+}

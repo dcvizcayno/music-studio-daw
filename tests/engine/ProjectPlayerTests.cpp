@@ -827,3 +827,112 @@ TEST_CASE ("A song without controller lanes sounds as it did before them", "[pla
     CHECK (a.peak() > 0.01f);
     CHECK (maxDiff < 1.0e-5f);
 }
+
+namespace
+{
+    /** Writes a mono WAV of `seconds` at a constant `level`, for clip tests. */
+    juce::File writeConstantWav (const juce::File& folder, const juce::String& name, double seconds, float level)
+    {
+        const auto file = folder.getChildFile (name);
+        juce::AudioBuffer<float> buffer (1, static_cast<int> (seconds * sr));
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            buffer.setSample (0, i, level);
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> out = std::make_unique<juce::FileOutputStream> (file);
+        auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (1).withBitsPerSample (32));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples()));
+        writer.reset();
+        return file;
+    }
+
+    /** Level at `beat` (120 bpm: half a second per beat) in a render that started at beat 0. */
+    float levelAt (const Render& r, double beat)
+    {
+        return r.left[static_cast<size_t> (beat * 0.5 * sr)];
+    }
+}
+
+TEST_CASE ("A looping audio clip repeats its file, a plain one stops where the file ends", "[player][clips]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-loop-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto wav = writeConstantWav (folder, "one-second.wav", 1.0, 0.5f).getFullPathName().toStdString();
+
+    model::Project song;
+    song.bpm = 120.0;
+    song.loopEnabled = false;
+    const auto track = song.addTrack ("Audio");
+    const auto clip = song.addAudioClip (track, wav, 0.0, 8.0);   // 4 seconds of a 1 second file
+
+    auto renderSong = [&] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.setPlayheadBeat (0.0);
+        player.play();
+        return render (player, static_cast<int> (4.5 * sr / block));
+    };
+
+    const auto plain = renderSong (song);
+    CHECK_THAT (levelAt (plain, 1.0), Catch::Matchers::WithinAbs (0.5, 0.01));
+    CHECK (std::abs (levelAt (plain, 5.0)) < 1.0e-6f);         // past the file: silence
+
+    song.findClip (clip)->loop = true;
+    const auto looped = renderSong (song);
+    for (const double beat : { 1.0, 3.0, 5.0, 7.5 })            // every pass of the file plays
+        CHECK_THAT (levelAt (looped, beat), Catch::Matchers::WithinAbs (0.5, 0.01));
+    CHECK (std::abs (levelAt (looped, 8.5)) < 1.0e-6f);         // and stops at the clip end
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Overlapping audio clips crossfade unless one opts out, and fade shapes apply", "[player][clips]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-xfade-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto wav = writeConstantWav (folder, "long.wav", 4.0, 0.5f).getFullPathName().toStdString();
+
+    model::Project song;
+    song.bpm = 120.0;
+    song.loopEnabled = false;
+    const auto track = song.addTrack ("Audio");
+    const auto a = song.addAudioClip (track, wav, 0.0, 4.0);
+    const auto b = song.addAudioClip (track, wav, 2.0, 4.0);     // overlaps beats 2-4
+
+    auto renderSong = [&] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.setPlayheadBeat (0.0);
+        player.play();
+        return render (player, static_cast<int> (3.5 * sr / block));
+    };
+
+    // Equal-power crossfade: in the middle each clip is at sin(45 deg), together about 0.707.
+    const auto crossfaded = renderSong (song);
+    CHECK_THAT (levelAt (crossfaded, 3.0), Catch::Matchers::WithinAbs (0.5 * 2.0 * std::sin (juce::MathConstants<double>::pi / 4.0), 0.01));
+    CHECK_THAT (levelAt (crossfaded, 1.0), Catch::Matchers::WithinAbs (0.5, 0.01));
+    CHECK_THAT (levelAt (crossfaded, 5.0), Catch::Matchers::WithinAbs (0.5, 0.01));
+
+    song.findClip (b)->crossfade = false;
+    const auto summed = renderSong (song);
+    CHECK_THAT (levelAt (summed, 3.0), Catch::Matchers::WithinAbs (1.0, 0.01));   // both at full level
+
+    // Fade shapes: halfway through a 2-beat fade-in, linear = 0.5, slow = 0.25, fast = 0.75 of the level.
+    song.findClip (b)->crossfade = true;
+    song.removeClip (b);
+    auto* first = song.findClip (a);
+    first->fadeInBeats = 2.0;
+    for (const auto& [shape, expected] : { std::pair { model::FadeShape::linear, 0.5 }, std::pair { model::FadeShape::slow, 0.25 },
+                                           std::pair { model::FadeShape::fast, 0.75 }, std::pair { model::FadeShape::sCurve, 0.5 } })
+    {
+        song.findClip (a)->fadeInShape = shape;
+        const auto faded = renderSong (song);
+        CHECK_THAT (levelAt (faded, 1.0), Catch::Matchers::WithinAbs (0.5 * expected, 0.01));
+    }
+    folder.deleteRecursively();
+}

@@ -27,6 +27,7 @@ namespace ms::engine
         juce::AudioBuffer<float> buffer;   ///< 1 or 2 channels
         double sampleRate = 44100.0;
         std::vector<float> peaks;          ///< pairs of (min, max) per framesPerPeak, mono mix
+        bool loopHint = false;             ///< the file says it is a loop (ACID or sampler loop chunk)
 
         [[nodiscard]] double lengthSeconds() const noexcept
         {
