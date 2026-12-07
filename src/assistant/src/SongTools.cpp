@@ -586,11 +586,13 @@ namespace ms::assistant
             {
                 pat->steps.erase (*iid);
                 pat->notes.erase (*iid);
+                pat->controls.erase (*iid);
             }
             else
             {
                 pat->steps.clear();
                 pat->notes.clear();
+                pat->controls.clear();
             }
             p.changed();
             return ToolResult::success (var ("ok"), "Cleared pattern '" + utf8 (pat->name) + "'" + (iid ? " for one instrument" : ""));

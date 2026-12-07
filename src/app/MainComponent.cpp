@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 
+#include <ms/model/Controls.h>
 #include <ms/model/Takes.h>
 
 #include "ProjectFile.h"
@@ -688,6 +689,28 @@ namespace ms::app
             shoot ("17-takes-comping");
             studio.undo();
         }
+
+        // Controller lane: a mod wheel swell drawn under the bassline.
+        for (const auto& p : studio.project().patterns)
+            if (p.name == "Bassline")
+            {
+                studio.selectPattern (p.id);
+                studio.checkpoint();
+                auto* pattern = studio.project().findPattern (p.id);
+                auto& lane = pattern->controls[studio.selectedInstrument()][1];
+                const auto length = pattern->lengthBeats();
+                lane = model::controlLine (0.0, 0.0f, length * 0.5, 0.85f, 0.25);
+                const auto fall = model::controlLine (length * 0.5, 0.85f, length, 0.2f, 0.25);
+                model::replaceControlRange (lane, length * 0.5, length + 1.0, fall);
+                studio.changed();
+                pianoRoll.showLane (1);
+                showDock (Dock::pianoRoll);
+                render (12.0, 0.4);
+                shoot ("18-cc-lane");
+                pianoRoll.showLane (-1);
+                studio.undo();
+                break;
+            }
 
         if (offline)
             player.stop();

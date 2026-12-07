@@ -295,3 +295,43 @@ TEST_CASE ("Take groups and their comp are saved", "[songfile][takes]")
     CHECK (std::count_if (t.clips.begin(), t.clips.end(), [] (const auto& c) { return c.takeGroup != model::invalidId; }) == 3);
     CHECK (t.clips.size() == 3);
 }
+
+TEST_CASE ("Controller lanes survive a save and load", "[songfile][controls]")
+{
+    auto original = model::Project::createDemo();
+    auto& pattern = original.patterns.front();
+    const auto inst = original.instruments.front().id;
+    pattern.controls[inst][1] = { { 0.0, 0.25f }, { 2.5, 1.0f } };
+    pattern.controls[inst][model::pitchBendLane] = { { 1.0, 0.75f } };
+    pattern.controls[inst][7] = {};   // empty lanes are not saved
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    const auto& lanes = loaded.findPattern (pattern.id)->controls.at (inst);
+    CHECK (lanes.size() == 2);
+    REQUIRE (lanes.at (1).size() == 2);
+    CHECK (lanes.at (1)[1].beat == 2.5);
+    CHECK (lanes.at (1)[1].value == 1.0f);
+    CHECK (lanes.at (model::pitchBendLane)[0].value == 0.75f);
+    CHECK (loaded.freezeSignature (loaded.tracks.front()) == original.freezeSignature (original.tracks.front()));
+}
+
+TEST_CASE ("Bad controller data in a file is dropped", "[songfile][controls]")
+{
+    auto song = model::Project::createDemo();
+    const auto inst = song.instruments.front().id;
+    auto json = app::projectToJson (song);
+    // Hand-edit: a lane out of range, a malformed point and a value out of range.
+    json = json.replace ("\"notes\"", "\"controls\": {\"" + juce::String (static_cast<juce::int64> (inst))
+                         + "\": {\"300\": [[0, 1]], \"1\": [[1, 5], \"x\", [-2, 0.5]]}}, \"notes\"", false);
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    for (const auto& p : loaded.patterns)
+        if (const auto it = p.controls.find (inst); it != p.controls.end())
+        {
+            CHECK (it->second.count (300) == 0);
+            REQUIRE (it->second.at (1).size() == 2);
+            CHECK (it->second.at (1)[0].beat == 0.0);   // clamped from -2
+            CHECK (it->second.at (1)[1].value == 1.0f);  // clamped from 5
+        }
+}
