@@ -84,6 +84,30 @@ namespace ms::app
         }
         [[nodiscard]] juce::File audioEditsFolder() const { return recordingsFolder().getChildFile ("Edits"); }
 
+        // Looper (ADR-0023)
+        /** The pad's button: an empty pad records a loop (starting the transport), a playing
+            pad stops, any other pad starts. While a recording is armed or running on this pad,
+            pressing it cancels the recording. */
+        void looperPress (int pad);
+        /** Layers a new pass onto a pad with audio, from its next loop start (starts it if needed). */
+        void looperOverdub (int pad);
+        /** Records a fresh loop into the pad, replacing what it held once the take is done. */
+        void looperRecord (int pad);
+        void looperCancelRecording();
+        void looperStopAll();
+        /** Puts an audio file on a pad; its length is rounded to whole bars at the song tempo. */
+        core::Result looperLoadFile (int pad, const juce::File&);
+        void looperClear (int pad);
+        void looperSetGain (int pad, float gain);
+        void looperSetChannel (int pad, int channel);
+        void looperRename (int pad, const std::string& name);
+        void looperSetRecordBars (int bars);
+        void looperSetQuantize (model::LaunchQuantize);
+        /** Copies the pad's loop into the arrangement: a new track with the loop repeated
+            over the loop range (or four times when looping is off). Returns the track. */
+        model::Id looperToArrangement (int pad);
+        [[nodiscard]] juce::File looperFolder() const { return recordingsFolder().getChildFile ("Looper"); }
+
         // MIDI files
         /** Imports a MIDI file as new tracks at `atBeat` (one undo step). */
         core::Result importMidi (const juce::File&, double atBeat);
@@ -166,6 +190,7 @@ namespace ms::app
         void replaceProject (model::Project&&);
         void validateSelection();
         void finishRecording();
+        void pollLooper();
         /** Loop and punch recordings: one take per pass, added to the range's take group. */
         void finishAsTakes (model::Id trackId, double endBeat, int wraps);
         void clearAutosave();
