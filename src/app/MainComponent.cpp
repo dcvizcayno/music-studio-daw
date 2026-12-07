@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "views/ExportDialog.h"
 
 #include <ms/model/Controls.h>
 #include <ms/model/Takes.h>
@@ -450,20 +451,7 @@ namespace ms::app
 
     void MainComponent::exportSong()
     {
-        const auto folder = studio.userLibraryFolder().getChildFile ("Exports");
-        folder.createDirectory();
-        chooser = std::make_unique<juce::FileChooser> ("Export audio", folder.getChildFile (studio.songTitle() + ".wav"), "*.wav");
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this] (const juce::FileChooser& fc)
-                              {
-                                  const auto file = fc.getResult();
-                                  if (file == juce::File())
-                                      return;
-                                  const auto result = studio.exportWav (file.withFileExtension (".wav"));
-                                  if (result.failed())
-                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Export failed",
-                                                                              juce::String::fromUTF8 (result.message().c_str()));
-                              });
+        ExportDialog::show (studio, appSettings.get());
     }
 
     void MainComponent::importMidi()

@@ -183,6 +183,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Song file:** still version 3. A pattern may have `controls`: instrument id, then lane number, then `[[beat, value], ...]`. Empty lanes are not saved; bad lanes and values are dropped or clamped on load. Older versions ignore the key and lose the lanes but keep the song. The freeze signature covers lanes, so a frozen track falls back to live when they change.
 - **Known limits:** controller moves recorded with no notes in the same take are not kept yet (a take is made from notes). Lanes cannot yet be copied between patterns or instruments on their own, and points cannot be selected and moved; you redraw. Aftertouch and NRPN are not covered. The co-producer cannot edit lanes yet. Live recording of controllers was not run with a real device here; recording, import, playback and chase are covered by tests.
 
+## ADR-0020: Export formats, stems, normalizing and the Release Check
+
+- **Status:** Accepted (7 Dec 2026, increment 4 part A)
+- **Module:** `ms_export` (`src/app/Export.h`) renders offline through a private `ProjectPlayer` from a copy of the song, so playback and editing are untouched; the dialog runs it on a background thread and can cancel. Writes go to a temporary file first. The CLI `--render` and the old WAV path use the same code.
+- **Formats:** WAV 16, 24 or 32-bit float; FLAC 16 or 24-bit; Ogg Vorbis (JUCE's bundled encoders, BSD-style licences); MP3 at 320 kbps CBR by running the LAME encoder as a separate program when it is installed (found on PATH or the usual install folders, absolute paths only). We do not bundle LAME (LGPL), which keeps the licence choice open (ADR-0001). Without LAME the MP3 option is disabled and says why.
+- **Dither:** TPDF, one LSB either side, for 16 and 24-bit integer output, with a fixed seed so the same song exports the same bytes.
+- **Normalizing:** two passes (measure, then write). Peak: to the target's true-peak ceiling. Loudness: to the target LUFS, but never past the ceiling; there is no hidden limiter, so when the peaks stop it the report says so and suggests a master limiter.
+- **Stems:** each unmuted track with clips, soloed through the same mixer and master, with the mix's normalizing gain so the stems add up to the mix.
+- **Release Check:** integrated loudness, short-term and momentary maxima (full windows only), true peak (4x oversampled estimate), sample peak and clipped samples, compared with a target in plain words. Targets: Streaming -14 LUFS / -1 dBTP (Spotify's published guidance), Apple Music -16 LUFS / -1 dBTP, Loud master -9 LUFS / -1 dBTP. These are reference levels, not rules.
+- **Known limits:** no sample-rate conversion of audio files beyond what the player already does, no metadata tags yet, no MP3 encoder of our own. Export of the selected time range only (no region list).
+
 ---
 
 ## Dependency and licence register
