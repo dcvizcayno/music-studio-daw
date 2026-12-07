@@ -108,7 +108,7 @@ namespace ms::model
     struct RecordedControl
     {
         double beat = 0.0;
-        int lane = 0;        ///< CC number, or pitchBendLane
+        int lane = 0;        ///< CC number, pitchBendLane or programLane
         float value = 0.0f;
     };
 

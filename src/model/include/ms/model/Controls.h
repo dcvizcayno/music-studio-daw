@@ -47,10 +47,11 @@ namespace ms::model
     /** Drops points that repeat the value before them. Returns how many were dropped. */
     int simplifyControls (std::vector<ControlPoint>&);
 
-    /** A lane value as a MIDI message on channel 1 (CC: 0xB0, pitch bend: 0xE0 with 14 bits). */
+    /** A lane value as a MIDI message on channel 1 (CC: 0xB0, pitch bend: 0xE0 with 14 bits,
+        program: 0xC0 with value * 127). */
     void controlToMidi (int lane, float value, std::uint8_t& status, std::uint8_t& data1, std::uint8_t& data2) noexcept;
 
-    /** The lane and value of a MIDI CC or pitch bend message; false for anything else. */
+    /** The lane and value of a MIDI CC, pitch bend or program change; false for anything else. */
     [[nodiscard]] bool midiToControl (std::uint8_t status, std::uint8_t data1, std::uint8_t data2, int& lane, float& value) noexcept;
 
     /** The lane of one instrument in a pattern, created on demand. nullptr without the pattern. */

@@ -825,6 +825,11 @@ namespace ms::app
             }
             if (model::isSwitchController (owner.lane))
                 return v >= 0.5f ? "on" : "off";
+            if (owner.lane == model::programLane)
+            {
+                const auto program = juce::roundToInt (v * 127.0f);
+                return juce::String (program + 1) + " " + juce::String (std::string (model::gm::soundName (0, program)));
+            }
             return juce::String (juce::roundToInt (v * 127.0f));
         }
 
@@ -1184,6 +1189,8 @@ namespace ms::app
             laneBox.addItem (label (c.lane, c.name), controllerIdBase + c.lane);
             listed.insert (c.lane);
         }
+        laneBox.addItem (label (model::programLane, "Program change"), controllerIdBase + model::programLane);
+        listed.insert (model::programLane);
         juce::PopupMenu other;
         for (int group = 0; group < 120; group += 20)
         {
@@ -1200,7 +1207,7 @@ namespace ms::app
 
     void PianoRollView::showLane (int laneNumber)
     {
-        lane = laneNumber < 0 || laneNumber > model::pitchBendLane ? -1 : laneNumber;
+        lane = laneNumber < 0 || laneNumber > model::lastControlLane ? -1 : laneNumber;
         refreshLaneBox();
         velocity->repaint();
         repaint();
@@ -1214,7 +1221,7 @@ namespace ms::app
         g.fillRect (corner);
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption, Weight::semibold));
-        const juce::String name = lane < 0 ? "VELOCITY" : lane == model::pitchBendLane ? "BEND" : "CC " + juce::String (lane);
+        const juce::String name = lane < 0 ? "VELOCITY" : lane == model::pitchBendLane ? "BEND" : lane == model::programLane ? "PROGRAM" : "CC " + juce::String (lane);
         g.drawText (name, corner.withTrimmedBottom (10), juce::Justification::centred);
     }
 

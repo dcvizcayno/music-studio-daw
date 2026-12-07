@@ -350,6 +350,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** a separate MIDI channel model with 16 channels per clip (our patterns already hold one note list per instrument, and the ghost notes show the others); transforms as UI-only code (untestable).
 - **Known limits:** musical typing and step record could not be heard or checked on screen here, because the test machine has no audio device (the tap is covered by an engine test).
 
+## ADR-0036: Program changes and the MIDI channel to plugins
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part F2)
+- **Program lane:** program changes are a controller lane (`model::programLane` = 129, value = program / 127) beside CC and pitch bend, so they reuse drawing, recording, import, chasing and saving. The piano roll offers it as "Program change" and shows the General MIDI name of each value.
+- **Follow:** `Instrument::followProgramChanges` (default on, saved as `followPrograms` only when off). When on, the player sends the lane as 0xC0 messages; SoundFont instruments switch preset (kits stay kits), plugins get the message. Playing from the middle chases the program in force, and before the first change the instrument's own program. When off, the lane is ignored and the chosen sound stays.
+- **MIDI import:** the program before a part's first note picks the instrument's sound (as before); later program changes become the part's program lane.
+- **MIDI channel:** `Instrument::midiChannel` (1..16, saved only when not 1). Plugin instruments get every channel message moved to that channel, using a scratch buffer sized at prepare (no allocation on the audio thread). Built-in instruments ignore channels. The choice is in the instrument's menu in the rack rather than on the mixer strip, because our strips are mixer channels, not instruments.
+- **Alternatives rejected:** a separate program-change event list per pattern (a second editing path); per-note channels (patterns already hold one note list per instrument).
+- **Known limits:** the channel move was not checked with a channel-aware plugin here (no such plugin on the test machine); the step-record tap and capture ignore the incoming channel.
+
 ---
 
 ## Dependency and licence register
