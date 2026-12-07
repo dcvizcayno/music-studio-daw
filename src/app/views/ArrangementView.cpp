@@ -1905,7 +1905,7 @@ namespace ms::app
     bool ArrangementView::isInterestedInDragSource (const SourceDetails& d)
     {
         const auto kind = drag::kindOf (d.description);
-        return kind == "pattern" || kind == "audio";
+        return kind == "pattern" || kind == "audio" || kind == "midi";
     }
 
     void ArrangementView::itemDragMove (const SourceDetails& d)
@@ -1932,7 +1932,7 @@ namespace ms::app
     bool ArrangementView::isInterestedInFileDrag (const juce::StringArray& files)
     {
         for (const auto& f : files)
-            if (isAudioFile (juce::File (f)))
+            if (isAudioFile (juce::File (f)) || juce::File (f).hasFileExtension ("mid;midi"))
                 return true;
         return false;
     }
@@ -1957,8 +1957,12 @@ namespace ms::app
         fileDragExit (files);
         int offsetRows = 0;
         for (const auto& f : files)
+        {
             if (isAudioFile (juce::File (f)))
                 dropAt ("audio", f, { x, y + (offsetRows++) * size::trackHeight });
+            else if (juce::File (f).hasFileExtension ("mid;midi"))
+                dropAt ("midi", f, { x, y });
+        }
     }
 
     void ArrangementView::dropAt (const juce::String& kind, const juce::String& payload, juce::Point<int> posInThis)
@@ -1966,6 +1970,12 @@ namespace ms::app
         auto& song = studio.project();
         const auto p = posInThis - lanes->getPosition();
         const auto beat = std::max (0.0, snapDown (xToBeat (p.x), snap == Snap::off ? Snap::beat : snap, song.beatsPerBar()));
+
+        if (kind == "midi")   // new tracks at the drop position, its own undo step
+        {
+            (void) studio.importMidi (juce::File (payload), snapDown (beat, Snap::bar, song.beatsPerBar()));
+            return;
+        }
 
         studio.checkpoint();
         auto row = trackAtY (p.y);

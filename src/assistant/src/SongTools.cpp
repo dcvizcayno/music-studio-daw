@@ -1,9 +1,12 @@
 #include "ms/assistant/SongTools.h"
 
+#include <ms/model/Recording.h>
+
 #include <ms/dsp/Effects.h>
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <optional>
 
 namespace ms::assistant
@@ -699,6 +702,24 @@ namespace ms::assistant
             return ToolResult::success (var (split), "Split " + juce::String (split) + " clip(s) on '" + name + "' at bar " + juce::String (*at));
         }
 
+        ToolResult quantize (model::Project& p, Args& a)
+        {
+            const auto pid = a.id ("pattern_id");
+            const auto iid = a.id ("instrument_id");
+            const auto grid = a.text ("grid", 8, true);
+            const auto strength = a.number ("strength_percent", 0.0, 100.0);
+            const auto lengths = a.boolean ("lengths");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            static const std::map<juce::String, double> grids { { "1/4", 1.0 }, { "1/8", 0.5 }, { "1/16", 0.25 }, { "1/32", 0.125 },
+                                                                { "1/8T", 1.0 / 3.0 }, { "1/16T", 1.0 / 6.0 } };
+            const auto g = grids.find (*grid);
+            if (g == grids.end()) return ToolResult::failure ("grid must be one of 1/4, 1/8, 1/16, 1/32, 1/8T, 1/16T");
+            if (p.findPattern (*pid) == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*pid)));
+            const auto moved = model::quantizeNotes (p, *pid, *iid, g->second, static_cast<float> (strength.value_or (100.0) / 100.0),
+                                                     {}, lengths.value_or (false));
+            return ToolResult::success (var (moved), "Quantized " + juce::String (moved) + " note(s) to " + *grid);
+        }
+
         ToolResult editAudioClips (model::Project& p, Args& a)
         {
             const auto tid = a.id ("track_id");
@@ -1187,6 +1208,13 @@ namespace ms::assistant
                         schema ({ { "track_id", idProp ("Track id.") },
                                   { "at_bar", prop ("number", "1-based bar, fractions allowed (5.5 = the middle of bar 5).") } },
                                 { "track_id", "at_bar" }) }, splitClips },
+                    { { "quantize_notes", "Move an instrument's notes in a pattern onto a grid (piano-roll notes only, not steps). Keeps note lengths unless lengths is true.",
+                        schema ({ { "pattern_id", idProp ("Pattern id.") },
+                                  { "instrument_id", idProp ("Instrument id.") },
+                                  { "grid", prop ("string", "1/4, 1/8, 1/16, 1/32, 1/8T or 1/16T.") },
+                                  { "strength_percent", prop ("number", "0..100, default 100. Lower keeps some human feel.") },
+                                  { "lengths", prop ("boolean", "Also snap note ends.") } },
+                                { "pattern_id", "instrument_id", "grid" }) }, quantize },
                     { { "edit_audio_clips", "Set clip gain and fades on the audio clips of a track that start in a bar range (all of them without a range).",
                         schema ({ { "track_id", idProp ("Track id.") },
                                   { "from_bar", prop ("number", "1-based bar, inclusive.") },

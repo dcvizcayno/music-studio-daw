@@ -478,3 +478,18 @@ TEST_CASE ("Clip tools split clips and set audio clip gain and fades", "[assista
     CHECK_FALSE (SongTools::run (p, "edit_audio_clips", json (("{\"track_id\": " + idText + ", \"gain_db\": 40}").toRawUTF8())).ok);
     CHECK (juce::JSON::toString (SongTools::run (p, "get_song", json ("{}")).data).contains ("fade_in_beats"));
 }
+
+TEST_CASE ("The co-producer can quantize notes", "[assistant][recording]")
+{
+    model::Project p;
+    const auto inst = p.addInstrument ("Keys", model::InstrumentKind::synth);
+    const auto pat = p.addPattern ("A");
+    p.addNote (pat, inst, { model::invalidId, 0.1, 0.5, 60, 0.8f });
+    const auto args = "{\"pattern_id\": \"" + std::to_string (pat) + "\", \"instrument_id\": \"" + std::to_string (inst) + "\", \"grid\": \"1/16\"}";
+    auto r = SongTools::run (p, "quantize_notes", juce::JSON::parse (juce::String (args)));
+    REQUIRE (r.ok);
+    CHECK (p.findPattern (pat)->notes[inst][0].startBeat == 0.0);
+
+    const auto bad = "{\"pattern_id\": \"" + std::to_string (pat) + "\", \"instrument_id\": \"" + std::to_string (inst) + "\", \"grid\": \"1/5\"}";
+    CHECK_FALSE (SongTools::run (p, "quantize_notes", juce::JSON::parse (juce::String (bad))).ok);
+}

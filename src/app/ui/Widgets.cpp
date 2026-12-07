@@ -110,6 +110,22 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path quantize()
+        {
+            // Notes sitting on grid lines.
+            juce::Path grid;
+            for (const auto x : { 4.0f, 10.0f, 16.0f })
+            {
+                grid.startNewSubPath (x, 3.0f);
+                grid.lineTo (x, 21.0f);
+            }
+            auto out = stroked (grid, 1.0f);
+            out.addRoundedRectangle (4.0f, 6.0f, 5.0f, 3.5f, 1.0f);
+            out.addRoundedRectangle (10.0f, 11.0f, 8.0f, 3.5f, 1.0f);
+            out.addRoundedRectangle (16.0f, 16.0f, 4.5f, 3.5f, 1.0f);
+            return out;
+        }
+
         juce::Path follow()
         {
             juce::Path p;

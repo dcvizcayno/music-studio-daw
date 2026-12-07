@@ -628,3 +628,44 @@ TEST_CASE ("Freezing a track without notes fails cleanly", "[player][freeze]")
     CHECK_FALSE (engine::renderFrozenStems (song, 987654, sr, folder).ok());
     folder.deleteRecursively();
 }
+
+TEST_CASE ("Live MIDI is captured with its song position while recording", "[player][recording]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto song = model::Project::createDemo();
+    player.setProject (song);
+
+    juce::MidiBuffer live;
+    live.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+    std::vector<float> l (block), r (block);
+    float* outs[2] { l.data(), r.data() };
+
+    // Not captured while capture is off, or while stopped.
+    player.play();
+    player.process (outs, 2, block, live);
+    player.stop();
+    player.setMidiCapture (true);
+    player.process (outs, 2, block, live);
+    std::vector<engine::ProjectPlayer::CapturedMidi> got;
+    player.takeCapturedMidi (got);
+    CHECK (got.empty());
+
+    // Playing from beat 8: captured at about beat 8.
+    player.setPlayheadBeat (8.0);
+    player.play();
+    const juce::MidiBuffer none;
+    player.process (outs, 2, block, none);   // applies the seek
+    player.process (outs, 2, block, live);
+    player.takeCapturedMidi (got);
+    REQUIRE (got.size() == 1);
+    CHECK (got[0].data[0] == 0x90);
+    CHECK (got[0].data[1] == 60);
+    CHECK_THAT (got[0].beat, Catch::Matchers::WithinAbs (8.0, 0.05));
+
+    player.setMidiCapture (false);
+    player.process (outs, 2, block, live);
+    got.clear();
+    player.takeCapturedMidi (got);
+    CHECK (got.empty());
+}

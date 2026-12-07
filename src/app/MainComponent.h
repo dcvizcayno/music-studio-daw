@@ -59,6 +59,7 @@ namespace ms::app
         void showSettings();
     public:
         void exportSong();
+        void importMidi();
     private:
 
         Studio studio;

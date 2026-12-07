@@ -883,6 +883,26 @@ namespace ms::engine
         blocksDone.fetch_add (1);
     }
 
+    void ProjectPlayer::setMidiCapture (bool on) noexcept
+    {
+        if (on)
+        {
+            std::vector<CapturedMidi> stale;
+            takeCapturedMidi (stale);
+        }
+        capturing.store (on);
+    }
+
+    void ProjectPlayer::takeCapturedMidi (std::vector<CapturedMidi>& out)
+    {
+        const auto ready = captureFifo.getNumReady();
+        if (ready <= 0)
+            return;
+        const auto scope = captureFifo.read (ready);
+        for (int i = 0; i < scope.blockSize1; ++i) out.push_back (captured[static_cast<size_t> (scope.startIndex1 + i)]);
+        for (int i = 0; i < scope.blockSize2; ++i) out.push_back (captured[static_cast<size_t> (scope.startIndex2 + i)]);
+    }
+
     void ProjectPlayer::releaseHeldNotes (Snapshot& snap) noexcept
     {
         for (auto& slot : snap.instruments)
@@ -924,9 +944,30 @@ namespace ms::engine
         }
 
         if (liveMidi != nullptr && ! liveMidi->isEmpty())
+        {
             if (auto* slot = snap.findInstrument (liveInstrument.load()))
                 for (const auto meta : *liveMidi)
                     slot->runtime->midi.addEvent (meta.data, meta.numBytes, std::min (meta.samplePosition, n - 1));
+
+            // Recording: keep channel messages with their song position (dropped if the FIFO is full).
+            if (capturing.load (std::memory_order_relaxed) && playing.load())
+            {
+                const auto beatsPerSample = snap.bpm / 60.0 / sampleRate;
+                for (const auto meta : *liveMidi)
+                {
+                    if (meta.numBytes < 2 || meta.numBytes > 3 || (meta.data[0] & 0xf0) < 0x80 || (meta.data[0] & 0xf0) == 0xf0)
+                        continue;
+                    const auto scope = captureFifo.write (1);
+                    if (scope.blockSize1 + scope.blockSize2 != 1)
+                        break;
+                    auto& e = captured[static_cast<size_t> (scope.blockSize1 == 1 ? scope.startIndex1 : scope.startIndex2)];
+                    e.beat = playhead.load() + std::clamp (meta.samplePosition, 0, n - 1) * beatsPerSample;
+                    e.data[0] = meta.data[0];
+                    e.data[1] = meta.data[1];
+                    e.data[2] = meta.numBytes == 3 ? meta.data[2] : 0;
+                }
+            }
+        }
 
         // 3. Clear the buses
         for (int c = 0; c < numChannels; ++c)

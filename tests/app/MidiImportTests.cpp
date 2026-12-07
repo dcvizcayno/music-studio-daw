@@ -1,0 +1,107 @@
+#include "MidiImport.h"
+
+#include <juce_audio_basics/juce_audio_basics.h>
+
+#include <algorithm>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+using namespace ms;
+using Catch::Matchers::WithinAbs;
+
+namespace
+{
+    juce::MemoryBlock makeMidiFile()
+    {
+        constexpr int ppq = 480;
+        juce::MidiMessageSequence tempo;
+        tempo.addEvent (juce::MidiMessage::tempoMetaEvent (600000), 0);   // 100 BPM
+
+        juce::MidiMessageSequence piano;
+        piano.addEvent (juce::MidiMessage::textMetaEvent (3, "Piano"), 0);
+        piano.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), 0);
+        piano.addEvent (juce::MidiMessage::noteOff (1, 64), ppq);            // one beat
+        piano.addEvent (juce::MidiMessage::noteOn (1, 67, (juce::uint8) 90), 2 * ppq);
+        piano.addEvent (juce::MidiMessage::noteOff (1, 67), 3 * ppq);
+        piano.updateMatchedPairs();
+
+        juce::MidiMessageSequence drums;
+        drums.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 110), 0);         // kick
+        drums.addEvent (juce::MidiMessage::noteOff (10, 36), ppq / 4);
+        drums.addEvent (juce::MidiMessage::noteOn (10, 38, (juce::uint8) 100), ppq);       // snare
+        drums.addEvent (juce::MidiMessage::noteOff (10, 38), ppq + ppq / 4);
+        drums.addEvent (juce::MidiMessage::noteOn (10, 56, (juce::uint8) 100), 2 * ppq);   // cowbell: no sound
+        drums.addEvent (juce::MidiMessage::noteOff (10, 56), 2 * ppq + ppq / 4);
+
+        juce::MidiFile file;
+        file.setTicksPerQuarterNote (ppq);
+        file.addTrack (tempo);
+        file.addTrack (piano);
+        file.addTrack (drums);
+        juce::MemoryOutputStream out;
+        REQUIRE (file.writeTo (out, 1));
+        return out.getMemoryBlock();
+    }
+}
+
+TEST_CASE ("A MIDI file imports as tracks, instruments and patterns", "[midi][import]")
+{
+    const auto bytes = makeMidiFile();
+
+    model::Project song;   // empty arrangement: the file's tempo is adopted
+    song.bpm = 120.0;
+    app::MidiImportResult info;
+    const auto r = app::importMidiData (bytes.getData(), bytes.getSize(), "Song", song, 4.0, info);
+    INFO (r.message());
+    REQUIRE (r.ok());
+    CHECK (info.tracks == 2);
+    CHECK (info.notes == 4);
+    CHECK (info.skippedDrumNotes == 1);
+    CHECK (info.tempoAdopted);
+    CHECK_THAT (song.bpm, WithinAbs (100.0, 1e-6));
+
+    REQUIRE (song.tracks.size() == 2);
+    const auto& piano = song.tracks[0];
+    CHECK (piano.name == "Piano");
+    REQUIRE (piano.clips.size() == 1);
+    CHECK_THAT (piano.clips[0].startBeat, WithinAbs (4.0, 1e-9));   // bar 2
+    const auto* pattern = song.findPattern (piano.clips[0].patternId);
+    REQUIRE (pattern != nullptr);
+    REQUIRE (pattern->notes.size() == 1);
+    const auto& notes = pattern->notes.begin()->second;
+    REQUIRE (notes.size() == 2);
+    CHECK (notes[0].key == 64);
+    CHECK_THAT (notes[0].lengthBeats, WithinAbs (1.0, 1e-9));
+    CHECK_THAT (notes[1].startBeat, WithinAbs (2.0, 1e-9));
+    const auto* keys = song.findInstrument (pattern->notes.begin()->first);
+    CHECK (keys->kind == model::InstrumentKind::synth);
+    CHECK (keys->preset == "keys");
+
+    // Drums map onto built-in voices.
+    const auto& drums = song.tracks[1];
+    CHECK (drums.name == "Drums");   // an unnamed channel 10 part
+    const auto* drumPattern = song.findPattern (drums.clips.at (0).patternId);
+    REQUIRE (drumPattern->notes.size() == 2);
+    for (const auto& [id, lane] : drumPattern->notes)
+        CHECK (model::isDrum (song.findInstrument (id)->kind));
+
+    // A second import into a song with clips keeps the song's tempo, and reuses the drum voices.
+    song.bpm = 90.0;
+    const auto drumsBefore = std::count_if (song.instruments.begin(), song.instruments.end(), [] (const auto& i) { return model::isDrum (i.kind); });
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "Song", song, 0.0, info).ok());
+    CHECK_FALSE (info.tempoAdopted);
+    CHECK (song.bpm == 90.0);
+    CHECK (std::count_if (song.instruments.begin(), song.instruments.end(), [] (const auto& i) { return model::isDrum (i.kind); }) == drumsBefore);
+}
+
+TEST_CASE ("Bad MIDI data is refused", "[midi][import]")
+{
+    model::Project song;
+    app::MidiImportResult info;
+    const char junk[] = "this is not a midi file";
+    CHECK_FALSE (app::importMidiData (junk, sizeof (junk), "x", song, 0.0, info).ok());
+    CHECK_FALSE (app::importMidiData (nullptr, 0, "x", song, 0.0, info).ok());
+    CHECK (song.tracks.empty());
+    CHECK_FALSE (app::importMidiFile (juce::File ("/no/such/file.mid"), song, 0.0, info).ok());
+}

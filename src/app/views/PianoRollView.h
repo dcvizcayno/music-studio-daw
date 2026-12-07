@@ -40,6 +40,9 @@ namespace ms::app
         void refreshHeader();
         void centreOnNotes();
         void zoomBy (double factor, double anchorBeat);
+        /** Quantizes the selected notes (or all) to the snap grid (a 16th when snap is off). */
+        void quantize (float strength, bool lengths);
+        void showQuantizeMenu();
 
         [[nodiscard]] model::Pattern* pattern() const;
         [[nodiscard]] std::vector<model::Note>* notes() const;  ///< of the selected instrument, or nullptr
@@ -60,6 +63,7 @@ namespace ms::app
         model::Id shownPattern = model::invalidId;
 
         juce::ComboBox snapBox, instrumentBox;
+        ui::IconButton quantizeButton { "Quantize", ui::icons::quantize() };
         juce::Label patternLabel;
         std::unique_ptr<Keyboard> keyboard;
         std::unique_ptr<Grid> grid;

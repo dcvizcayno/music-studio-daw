@@ -26,11 +26,12 @@ namespace ms::app
         /** Double-click actions, wired by the main window. */
         std::function<void (const juce::String& spec)> onAddInstrument;
         std::function<void (const juce::File&)> onAddAudio;
+        std::function<void (const juce::File&)> onImportMidi;
 
     private:
         struct Item
         {
-            enum class Type { header, builtin, pattern, plugin, audio, folderAction };
+            enum class Type { header, builtin, pattern, plugin, audio, midi, folderAction };
             Type type = Type::header;
             juce::String label, detail, payload;
             juce::Path icon;

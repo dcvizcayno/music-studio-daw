@@ -39,6 +39,7 @@ namespace ms::ui
         juce::Path send();
         juce::Path look();      ///< appearance / theme
         juce::Path split();     ///< the split (blade) tool
+        juce::Path quantize();  ///< notes snapping to grid lines
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */

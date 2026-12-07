@@ -1,5 +1,6 @@
 #include "Studio.h"
 
+#include "MidiImport.h"
 #include "ProjectFile.h"
 
 #include <ms/engine/TrackFreeze.h>
@@ -350,14 +351,18 @@ namespace ms::app
             return;
         }
 
+        // Audio from the input and, at the same time, MIDI played on the selected instrument.
+        // Whatever actually arrives is kept: notes become a pattern, sound becomes an audio clip.
         const auto folder = recordingsFolder();
         recordingFile = folder.getNonexistentChildFile (juce::String (target->name) + " "
                                                         + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
-
         const auto started = audio.startRecording (core::pathFromUtf8 (recordingFile.getFullPathName().toStdString()));
-        if (started.failed())
+        recordingAudio = started.ok();
+        recordingInstrument = song.findInstrument (instrumentSel) != nullptr ? instrumentSel : model::invalidId;
+        if (! recordingAudio && recordingInstrument == model::invalidId)
         {
-            setMessage ("Cannot record: " + juce::String::fromUTF8 (started.message().c_str()));
+            setMessage ("Cannot record: " + juce::String::fromUTF8 (started.message().c_str())
+                        + ". Select an instrument to record MIDI instead.");
             return;
         }
 
@@ -370,44 +375,151 @@ namespace ms::app
 
         recordingTrack = target->id;
         recordStartFallback = playhead();
+        recordMidiFrom = playhead();
+        recordedMidi.clear();
+        audio.projectPlayer().setMidiCapture (recordingInstrument != model::invalidId);
         if (! isPlaying())
             audio.projectPlayer().play();
-        setMessage ("Recording onto " + juce::String (target->name) + "...");
+
+        juce::String what = recordingAudio ? "audio" : "";
+        if (recordingInstrument != model::invalidId)
+            what << (recordingAudio ? " and " : "") << "MIDI for " << juce::String::fromUTF8 (song.findInstrument (recordingInstrument)->name.c_str());
+        setMessage ("Recording " + what + " onto " + juce::String::fromUTF8 (target->name.c_str())
+                    + (recordingAudio ? juce::String() : " (no audio input: " + juce::String::fromUTF8 (started.message().c_str()) + ")") + "...");
         listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::drainRecordedMidi()
+    {
+        std::vector<engine::ProjectPlayer::CapturedMidi> fresh;
+        audio.projectPlayer().takeCapturedMidi (fresh);
+        for (const auto& e : fresh)
+            recordedMidi.push_back ({ e.beat, e.data[0], e.data[1], e.data[2] });
     }
 
     void Studio::finishRecording()
     {
-        audio.stopRecording();
+        if (recordingAudio)
+            audio.stopRecording();
+        drainRecordedMidi();
+        audio.projectPlayer().setMidiCapture (false);
         const auto trackId = recordingTrack;
         recordingTrack = model::invalidId;
+        const auto endBeat = playhead();
 
-        auto startBeat = audio.recordingStartBeat();
-        if (startBeat < 0.0)
-            startBeat = recordStartFallback;
+        const auto status = audio.deviceStatus();
+        const auto bps = song.bpm / 60.0;
 
-        const auto path = recordingFile.getFullPathName().toStdString();
-        const auto asset = audio.projectPlayer().loadAudio (path);
-        if (asset == nullptr || asset->buffer.getNumSamples() == 0)
+        // MIDI: shift by the output latency (you play to what you hear, which is that late),
+        // wrap positions that ran past a loop end, then pair notes into a pattern take.
+        std::vector<model::RecordedNote> notes;
+        double loopEnd = 0.0;
+        if (recordingInstrument != model::invalidId && ! recordedMidi.empty())
         {
-            setMessage ("The recording was empty and has been discarded.");
+            const auto outLatencyBeats = status.sampleRate > 0.0 ? status.reportedOutputLatencySamples / status.sampleRate * bps : 0.0;
+            const bool looping = song.loopEnabled && song.loopEndBeat > song.loopStartBeat;
+            if (looping)
+                loopEnd = song.loopEndBeat;
+            for (auto& e : recordedMidi)
+            {
+                e.beat = std::max (0.0, e.beat - outLatencyBeats);
+                if (looping && e.beat >= song.loopEndBeat)
+                    e.beat = song.loopStartBeat + std::fmod (e.beat - song.loopStartBeat, song.loopEndBeat - song.loopStartBeat);
+            }
+            notes = model::pairNotes (recordedMidi, endBeat, loopEnd);
+        }
+        recordedMidi.clear();
+
+        // Audio: keep it only if something was actually heard (above -60 dBFS).
+        std::shared_ptr<const engine::AudioAsset> asset;
+        double latencySeconds = 0.0, seconds = 0.0, audioStart = 0.0;
+        const auto path = recordingFile.getFullPathName().toStdString();
+        if (recordingAudio)
+        {
+            audioStart = audio.recordingStartBeat();
+            if (audioStart < 0.0)
+                audioStart = recordStartFallback;
+            asset = audio.projectPlayer().loadAudio (path);
+            if (asset != nullptr && asset->buffer.getMagnitude (0, asset->buffer.getNumSamples()) < 0.001f)
+                asset.reset();
+            if (asset != nullptr && asset->buffer.getNumSamples() > 0)
+            {
+                // Latency compensation: skip what the round trip delayed, using the driver's report.
+                latencySeconds = status.sampleRate > 0.0
+                    ? (status.reportedInputLatencySamples + status.reportedOutputLatencySamples) / status.sampleRate
+                    : 0.0;
+                seconds = std::max (0.05, asset->lengthSeconds() - latencySeconds);
+            }
+            else
+            {
+                asset.reset();
+                recordingFile.deleteFile();   // silent or empty: nothing worth keeping
+            }
+        }
+
+        if (asset == nullptr && notes.empty())
+        {
+            setMessage ("Nothing was recorded (no notes and no sound), so nothing was added.");
             return;
         }
 
-        // Latency compensation: skip what the round trip delayed, using the driver's report.
-        const auto status = audio.deviceStatus();
-        const auto latencySeconds = status.sampleRate > 0.0
-            ? (status.reportedInputLatencySamples + status.reportedOutputLatencySamples) / status.sampleRate
-            : 0.0;
-        const auto seconds = std::max (0.05, asset->lengthSeconds() - latencySeconds);
-
-        checkpoint();
-        const auto clipId = song.addAudioClip (trackId, path, startBeat, seconds * song.bpm / 60.0);
-        if (auto* clip = song.findClip (clipId))
-            clip->audioOffsetSeconds = latencySeconds;
+        checkpoint();   // audio and notes together are one undo step
+        juce::StringArray made;
+        model::Id select = model::invalidId;
+        if (asset != nullptr)
+        {
+            const auto clipId = song.addAudioClip (trackId, path, audioStart, seconds * bps);
+            if (auto* clip = song.findClip (clipId))
+                clip->audioOffsetSeconds = latencySeconds;
+            select = clipId;
+            made.add (juce::String (seconds, 1) + " s of audio");
+        }
+        if (! notes.empty())
+        {
+            int takes = 0;
+            for (const auto& p : song.patterns)
+                if (juce::String::fromUTF8 (p.name.c_str()).startsWith ("Take "))
+                    ++takes;
+            const auto take = model::addRecordedTake (song, trackId, recordingInstrument, notes, recordMidiFrom, endBeat,
+                                                      "Take " + std::to_string (takes + 1));
+            if (! take.clips.empty())
+            {
+                select = take.clips.front();
+                patternSel = take.patterns.front();
+            }
+            made.add (juce::String (take.notes) + (take.notes == 1 ? " note" : " notes"));
+        }
         changed();
-        selectClip (clipId);
-        setMessage ("Recorded " + juce::String (seconds, 1) + " s to " + recordingFile.getFileName());
+        if (select != model::invalidId)
+            selectClip (select);
+        setMessage ("Recorded " + made.joinIntoString (" and "));
+    }
+
+    // MIDI files ------------------------------------------------------------------------
+    core::Result Studio::importMidi (const juce::File& file, double atBeat)
+    {
+        auto before = song;
+        MidiImportResult info;
+        auto result = importMidiFile (file, song, atBeat, info);
+        if (result.failed())
+        {
+            song = std::move (before);   // nothing half-imported
+            attachToSong();
+            pushToEngine();
+            setMessage (juce::String::fromUTF8 (result.message().c_str()));
+            return result;
+        }
+        checkpointFrom (std::move (before));
+        juce::String text = "Imported " + file.getFileName() + ": " + juce::String (info.tracks) + (info.tracks == 1 ? " track, " : " tracks, ")
+                          + juce::String (info.notes) + " notes";
+        if (info.tempoAdopted)
+            text << ", tempo " << juce::String (song.bpm, 1) << " BPM from the file";
+        else if (info.fileBpm > 0.0 && std::abs (info.fileBpm - song.bpm) > 0.01)
+            text << " (the file was " << juce::String (info.fileBpm, 1) << " BPM; the song keeps its tempo)";
+        if (info.skippedDrumNotes > 0)
+            text << ". " << info.skippedDrumNotes << " percussion notes have no built-in sound and were skipped";
+        setMessage (text);
+        return result;
     }
 
     // Track freeze ---------------------------------------------------------------------
@@ -619,6 +731,8 @@ namespace ms::app
     void Studio::timerCallback()
     {
         audio.projectPlayer().collectGarbage();
+        if (isRecording())
+            drainRecordedMidi();   // keeps the capture FIFO from filling on long takes
 
         if (recovery != nullptr && ! isRecording()
             && juce::Time::getMillisecondCounter() - lastAutosaveCheck >= static_cast<juce::uint32> (autosaveIntervalMs))

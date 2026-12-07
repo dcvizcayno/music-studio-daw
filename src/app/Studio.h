@@ -4,6 +4,7 @@
 
 #include <ms/engine/JuceAudioEngine.h>
 #include <ms/model/Project.h>
+#include <ms/model/Recording.h>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -66,6 +67,10 @@ namespace ms::app
         /** Pastes on a track at a beat, as one undo step. Returns the new clip, or invalidId. */
         model::Id pasteClip (model::Id trackId, double beat);
         [[nodiscard]] bool canPaste() const noexcept { return clipboard.has_value(); }
+
+        // MIDI files
+        /** Imports a MIDI file as new tracks at `atBeat` (one undo step). */
+        core::Result importMidi (const juce::File&, double atBeat);
 
         // Track freeze
         /** Renders the track's pattern clips to audio and plays that instead of the
@@ -145,6 +150,11 @@ namespace ms::app
                   trackSel = model::invalidId, clipSel = model::invalidId;
 
         model::Id recordingTrack = model::invalidId;
+        model::Id recordingInstrument = model::invalidId;   // MIDI goes to this instrument's take
+        bool recordingAudio = false;                         // false: MIDI only (no audio input)
+        double recordMidiFrom = 0.0;
+        std::vector<model::MidiEventAt> recordedMidi;        // drained from the engine while recording
+        void drainRecordedMidi();
         juce::File recordingFile;
         double recordStartFallback = 0.0;
         bool lastPlaying = false;

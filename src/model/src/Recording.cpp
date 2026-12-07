@@ -1,0 +1,170 @@
+#include "ms/model/Recording.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace ms::model
+{
+    namespace
+    {
+        constexpr double minNoteBeats = 1.0 / 16.0;   // a 64th note
+        constexpr int maxPatternBars = 16;
+    }
+
+    std::vector<RecordedNote> pairNotes (const std::vector<MidiEventAt>& events, double endBeat, double loopEnd)
+    {
+        std::vector<RecordedNote> out;
+        struct Open { bool on = false; double beat = 0.0; float velocity = 0.0f; };
+        std::array<std::array<Open, 128>, 16> open {};   // per channel and key
+
+        auto close = [&] (Open& o, int key, double offBeat)
+        {
+            if (! o.on)
+                return;
+            auto end = offBeat;
+            if (end < o.beat)   // the loop wrapped while the key was down
+                end = loopEnd > o.beat ? loopEnd : o.beat + minNoteBeats;
+            out.push_back ({ o.beat, std::max (minNoteBeats, end - o.beat), key, o.velocity });
+            o.on = false;
+        };
+
+        for (const auto& e : events)
+        {
+            const auto type = e.status & 0xf0;
+            const auto channel = e.status & 0x0f;
+            const int key = e.data1 & 0x7f;
+            auto& o = open[static_cast<size_t> (channel)][static_cast<size_t> (key)];
+            if (type == 0x90 && e.data2 > 0)
+            {
+                close (o, key, e.beat);   // a repeated note-on ends the previous one
+                o = { true, std::max (0.0, e.beat), std::clamp (e.data2 / 127.0f, 0.0f, 1.0f) };
+            }
+            else if (type == 0x80 || (type == 0x90 && e.data2 == 0))
+            {
+                close (o, key, e.beat);
+            }
+        }
+
+        for (auto& channel : open)
+            for (int key = 0; key < 128; ++key)
+                close (channel[static_cast<size_t> (key)], key, std::max (endBeat, channel[static_cast<size_t> (key)].beat));
+
+        std::stable_sort (out.begin(), out.end(), [] (const auto& a, const auto& b) { return a.startBeat < b.startBeat; });
+        return out;
+    }
+
+    TakeResult addRecordedTake (Project& song, Id trackId, Id instrumentId, const std::vector<RecordedNote>& notes,
+                                double fromBeat, double toBeat, const std::string& name)
+    {
+        return addRecordedTake (song, trackId, std::map<Id, std::vector<RecordedNote>> { { instrumentId, notes } },
+                                fromBeat, toBeat, name);
+    }
+
+    TakeResult addRecordedTake (Project& song, Id trackId, const std::map<Id, std::vector<RecordedNote>>& notesByInstrument,
+                                double fromBeat, double toBeat, const std::string& name)
+    {
+        TakeResult result;
+        if (song.findTrack (trackId) == nullptr)
+            return result;
+
+        bool any = false;
+        auto lastEnd = toBeat;
+        auto firstStart = fromBeat;
+        for (const auto& [instrumentId, notes] : notesByInstrument)
+        {
+            if (song.findInstrument (instrumentId) == nullptr)
+                continue;
+            for (const auto& n : notes)
+            {
+                any = true;
+                lastEnd = std::max (lastEnd, n.startBeat + n.lengthBeats);
+                firstStart = std::min (firstStart, n.startBeat);
+            }
+        }
+        if (! any)
+            return result;
+
+        const auto bar = std::max (0.25, song.beatsPerBar());
+        const auto start = std::floor (std::max (0.0, firstStart) / bar + 1.0e-9) * bar;
+        const auto end = std::max (start + bar, std::ceil (lastEnd / bar - 1.0e-9) * bar);
+        const auto stepsPerBar = std::max (1, static_cast<int> (std::lround (bar / beatsPerStep)));
+
+        int part = 1;
+        for (auto chunk = start; chunk < end - 1.0e-9; chunk += maxPatternBars * bar)
+        {
+            const auto chunkEnd = std::min (end, chunk + maxPatternBars * bar);
+            auto starts = [&] (const RecordedNote& n) { return n.startBeat >= chunk - 1.0e-9 && n.startBeat < chunkEnd - 1.0e-9; };
+            bool hasNotes = false;
+            for (const auto& [instrumentId, notes] : notesByInstrument)
+                if (song.findInstrument (instrumentId) != nullptr)
+                    hasNotes = hasNotes || std::any_of (notes.begin(), notes.end(), starts);
+            if (! hasNotes)
+                continue;   // silent stretches get no pattern
+
+            const auto patternId = song.addPattern (part == 1 ? name : name + " " + std::to_string (part));
+            ++part;
+            auto* pattern = song.findPattern (patternId);
+            const auto bars = static_cast<int> (std::lround ((chunkEnd - chunk) / bar));
+            pattern->lengthSteps = std::max (1, bars) * stepsPerBar;
+            for (const auto& [instrumentId, notes] : notesByInstrument)
+            {
+                if (song.findInstrument (instrumentId) == nullptr)
+                    continue;
+                for (const auto& n : notes)
+                {
+                    if (! starts (n))
+                        continue;
+                    Note note;
+                    note.id = song.newId();
+                    note.startBeat = std::max (0.0, n.startBeat - chunk);
+                    note.lengthBeats = std::clamp (n.lengthBeats, minNoteBeats, std::max (minNoteBeats, chunkEnd - n.startBeat));
+                    note.key = std::clamp (n.key, 0, 127);
+                    note.velocity = std::clamp (n.velocity, 0.01f, 1.0f);
+                    pattern->notes[instrumentId].push_back (note);
+                    ++result.notes;
+                }
+            }
+            result.patterns.push_back (patternId);
+            result.clips.push_back (song.addPatternClip (trackId, patternId, chunk));
+        }
+        song.changed();
+        return result;
+    }
+
+    int quantizeNotes (Project& song, Id patternId, Id instrumentId, double gridBeats, float strength,
+                       const std::vector<Id>& only, bool lengths)
+    {
+        auto* pattern = song.findPattern (patternId);
+        if (pattern == nullptr || gridBeats <= 0.0)
+            return 0;
+        const auto it = pattern->notes.find (instrumentId);
+        if (it == pattern->notes.end())
+            return 0;
+
+        strength = std::clamp (strength, 0.0f, 1.0f);
+        const auto patternLength = pattern->lengthBeats();
+        int moved = 0;
+        for (auto& note : it->second)
+        {
+            if (! only.empty() && std::find (only.begin(), only.end(), note.id) == only.end())
+                continue;
+            const auto oldStart = note.startBeat, oldLength = note.lengthBeats;
+            const auto end = note.startBeat + note.lengthBeats;   // with `lengths` the end snaps too, else the length is kept
+            const auto target = std::round (note.startBeat / gridBeats) * gridBeats;
+            note.startBeat = std::clamp (note.startBeat + (target - note.startBeat) * strength, 0.0,
+                                         std::max (0.0, patternLength - minNoteBeats));
+            if (lengths)
+            {
+                const auto endTarget = std::max (target + gridBeats, std::round (end / gridBeats) * gridBeats);
+                const auto newEnd = end + (endTarget - end) * strength;
+                note.lengthBeats = std::max (minNoteBeats, newEnd - note.startBeat);
+            }
+            if (std::abs (note.startBeat - oldStart) > 1.0e-9 || std::abs (note.lengthBeats - oldLength) > 1.0e-9)
+                ++moved;
+        }
+        if (moved > 0)
+            song.changed();
+        return moved;
+    }
+}
