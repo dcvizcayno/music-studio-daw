@@ -244,6 +244,26 @@ namespace ms::ui
         label.setFont (getComboBoxFont (box));
     }
 
+    void StudioLookAndFeel::drawMenuBarBackground (juce::Graphics& g, int w, int h, bool, juce::MenuBarComponent&)
+    {
+        g.fillAll (colour::panel);
+        g.setColour (colour::hairline);
+        g.fillRect (0, h - 1, w, 1);
+    }
+
+    void StudioLookAndFeel::drawMenuBarItem (juce::Graphics& g, int w, int h, int index, const juce::String& text, bool over,
+                                             bool open, bool, juce::MenuBarComponent& bar)
+    {
+        if (open || over)
+        {
+            g.setColour (open ? colour::controlDown : colour::controlHover);
+            g.fillRoundedRectangle (juce::Rectangle<float> (0.0f, 2.0f, static_cast<float> (w), static_cast<float> (h - 4)), 4.0f);
+        }
+        g.setColour (open || over ? colour::text : colour::textDim);
+        g.setFont (getMenuBarFont (bar, index, text));
+        g.drawText (text, 0, 0, w, h, juce::Justification::centred, false);
+    }
+
     void StudioLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int w, int h)
     {
         g.fillAll (colour::raised);

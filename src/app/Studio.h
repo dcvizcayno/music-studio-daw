@@ -114,6 +114,14 @@ namespace ms::app
         // MIDI files
         /** Imports a MIDI file as new tracks at `atBeat` (one undo step). */
         core::Result importMidi (const juce::File&, double atBeat);
+        /** Adds an audio file as a clip at `atBeat` on the track (a new track named after the
+            file when the track does not exist). One undo step; nothing changes if it cannot be read. */
+        core::Result importAudio (const juce::File&, double atBeat, model::Id trackId = model::invalidId);
+
+        // Audio engine
+        /** False after setEngineRunning (false): the device is closed and free for other apps. */
+        [[nodiscard]] bool engineRunning() const;
+        void setEngineRunning (bool);
 
         // Track freeze
         /** Renders the track's pattern clips to audio and plays that instead of the
