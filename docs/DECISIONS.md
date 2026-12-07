@@ -225,6 +225,13 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** recording through the existing track recorder (writes to disk on a background thread with no bar-accurate start or seamless hand-over); loops tied to song positions (they would jump at every arrangement loop or seek).
 - **Known limits:** one recording at a time; a tempo change during a recording is not followed; stopping the transport stops every pad; loops copied to the arrangement play at the file's speed, so they are rendered to the song tempo first and do not follow later tempo changes; no MIDI pads (audio only); recorded loops are not cleaned up when a pad is cleared.
 
+## ADR-0026: CI minutes budget
+
+- **Status:** Accepted (7 Dec 2026, after the 3,000 included minutes ran out)
+- **Why:** GitHub bills hosted runners per OS: Linux x1, Windows x2, macOS x10. One full build was about 90 billed minutes, and every pull request built twice (the PR and the merge to main), so roughly 17 pull requests used the whole monthly allowance.
+- **What:** pull requests and pushes to `main` build and test on Linux only. The full Linux + Windows + macOS build, with the downloadable app packages, runs on demand (Actions > CI > Run workflow) or for a `v*` tag, once per increment. Documentation-only changes do not build. A compiler cache (ccache, restored across runs) skips unchanged files, JUCE above all, on Linux and macOS. Pull requests are merged in batches, each batch checked once on all three systems.
+- **Known limits:** a Windows- or Mac-only break is found at the batch build, not on the pull request that caused it; the planning job adds one billed minute per run.
+
 ---
 
 ## Dependency and licence register
