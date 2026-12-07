@@ -418,6 +418,64 @@ namespace ms::model
         }), automation.end());
     }
 
+    void Clip::clampFades() noexcept
+    {
+        const auto len = std::max (0.0, lengthBeats);
+        fadeInBeats = std::clamp (fadeInBeats, 0.0, len);
+        fadeOutBeats = std::clamp (fadeOutBeats, 0.0, len - fadeInBeats);
+    }
+
+    Id Project::splitClip (Id clipId, double beat)
+    {
+        Track* owner = nullptr;
+        auto* clip = findClip (clipId, &owner);
+        constexpr double minPart = 1.0 / 64.0;   // a 256th note at 4/4: no zero-length slivers
+        if (clip == nullptr || beat <= clip->startBeat + minPart || beat >= clip->endBeat() - minPart)
+            return invalidId;
+
+        auto right = *clip;
+        right.id = newId();
+        const auto cut = beat - clip->startBeat;
+        right.startBeat = beat;
+        right.lengthBeats = clip->endBeat() - beat;
+        clip->lengthBeats = cut;
+
+        if (clip->kind == ClipKind::audio)
+        {
+            right.audioOffsetSeconds += cut * 60.0 / std::max (1.0, bpm);
+            clip->fadeOutBeats = 0.0;   // fades stay on the outer edges
+            right.fadeInBeats = 0.0;
+            clip->clampFades();
+            right.clampFades();
+        }
+        else
+        {
+            const auto* pattern = findPattern (clip->patternId);
+            const auto length = pattern != nullptr ? pattern->lengthBeats() : 0.0;
+            right.patternOffsetBeats = length > 0.0 ? std::fmod (clip->patternOffsetBeats + cut, length) : clip->patternOffsetBeats + cut;
+        }
+
+        owner->clips.push_back (std::move (right));
+        changed();
+        return owner->clips.back().id;
+    }
+
+    int Project::splitTrackAt (Id trackId, double beat)
+    {
+        auto* track = findTrack (trackId);
+        if (track == nullptr)
+            return 0;
+        std::vector<Id> crossing;
+        for (const auto& c : track->clips)
+            if (beat > c.startBeat && beat < c.endBeat())
+                crossing.push_back (c.id);
+        int split = 0;
+        for (const auto id : crossing)
+            if (splitClip (id, beat) != invalidId)
+                ++split;
+        return split;
+    }
+
     bool Project::moveTrack (Id trackId, int newIndex)
     {
         const auto from = trackIndex (trackId);

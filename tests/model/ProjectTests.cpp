@@ -1,5 +1,6 @@
 #include <ms/model/Project.h>
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -218,4 +219,68 @@ TEST_CASE ("automation lanes target real controls, once each, and follow their e
 
     p.removeAutomationLane (vol);
     CHECK (p.automation.empty());
+}
+
+TEST_CASE ("splitting a pattern clip keeps its place in the pattern", "[model][clips]")
+{
+    auto p = ms::model::Project::createDemo();
+    auto& track = p.tracks.front();
+    const auto clip = track.clips.front();   // a 1-bar pattern clip
+    const auto pattern = p.findPattern (clip.patternId);
+    REQUIRE (pattern != nullptr);
+
+    // Stretch it to 2 bars, then cut it 1.5 bars in.
+    p.findClip (clip.id)->lengthBeats = 8.0;
+    const auto right = p.splitClip (clip.id, clip.startBeat + 6.0);
+    REQUIRE (right != ms::model::invalidId);
+    const auto* left = p.findClip (clip.id);
+    const auto* r = p.findClip (right);
+    CHECK (left->lengthBeats == 6.0);
+    CHECK (r->startBeat == clip.startBeat + 6.0);
+    CHECK (r->lengthBeats == 2.0);
+    CHECK (r->patternOffsetBeats == std::fmod (6.0, pattern->lengthBeats()));
+
+    CHECK (p.splitClip (clip.id, clip.startBeat) == ms::model::invalidId);        // at the edge
+    CHECK (p.splitClip (clip.id, clip.startBeat + 50.0) == ms::model::invalidId); // outside
+}
+
+TEST_CASE ("splitting an audio clip moves the audio offset and keeps outer fades", "[model][clips]")
+{
+    ms::model::Project p;
+    p.bpm = 120.0;   // 0.5 s per beat
+    const auto t = p.addTrack ("Audio");
+    const auto c = p.addAudioClip (t, "/audio/take.wav", 4.0, 8.0);
+    auto* clip = p.findClip (c);
+    clip->audioOffsetSeconds = 1.0;
+    clip->fadeInBeats = 1.0;
+    clip->fadeOutBeats = 2.0;
+    clip->gain = 0.5f;
+
+    const auto right = p.splitClip (c, 7.0);
+    REQUIRE (right != ms::model::invalidId);
+    const auto* l = p.findClip (c);
+    const auto* r = p.findClip (right);
+    CHECK (l->fadeInBeats == 1.0);
+    CHECK (l->fadeOutBeats == 0.0);
+    CHECK (r->fadeInBeats == 0.0);
+    CHECK (r->fadeOutBeats == 2.0);
+    CHECK (r->audioOffsetSeconds == 2.5);   // 1 s + 3 beats at 0.5 s
+    CHECK (r->gain == 0.5f);
+
+    CHECK (p.splitTrackAt (t, 9.0) == 1);   // the right part crosses beat 9
+    CHECK (p.findTrack (t)->clips.size() == 3);
+}
+
+TEST_CASE ("fades stay inside their clip", "[model][clips]")
+{
+    ms::model::Clip c;
+    c.lengthBeats = 4.0;
+    c.fadeInBeats = 3.0;
+    c.fadeOutBeats = 3.0;
+    c.clampFades();
+    CHECK (c.fadeInBeats == 3.0);
+    CHECK (c.fadeOutBeats == 1.0);
+    c.fadeInBeats = -1.0;
+    c.clampFades();
+    CHECK (c.fadeInBeats == 0.0);
 }

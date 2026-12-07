@@ -1,4 +1,5 @@
 #include <ProjectFile.h>
+#include <algorithm>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -175,4 +176,29 @@ TEST_CASE ("Songs from a newer version are refused", "[songfile]")
 {
     model::Project loaded;
     CHECK (app::projectFromJson (R"({ "format": "music-studio-song", "version": 99 })", loaded).failed());
+}
+
+TEST_CASE ("Clip offsets and fades are saved", "[songfile][clips]")
+{
+    auto original = model::Project::createDemo();
+    const auto drums = original.tracks.front().id;
+    const auto audio = original.addAudioClip (drums, "/audio/take.wav", 40.0, 8.0);
+    original.findClip (audio)->fadeInBeats = 1.5;
+    original.findClip (audio)->fadeOutBeats = 2.0;
+    original.findClip (audio)->gain = 0.5f;
+    auto& first = original.tracks.front().clips.front();
+    first.lengthBeats = 8.0;
+    const auto right = original.splitClip (first.id, first.startBeat + 2.0);
+    REQUIRE (right != model::invalidId);
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    const auto& clips = loaded.tracks.front().clips;
+    const auto hasOffset = std::any_of (clips.begin(), clips.end(), [] (const model::Clip& c) { return c.patternOffsetBeats == 2.0; });
+    CHECK (hasOffset);
+    const auto it = std::find_if (clips.begin(), clips.end(), [] (const model::Clip& c) { return c.kind == model::ClipKind::audio; });
+    REQUIRE (it != clips.end());
+    CHECK (it->fadeInBeats == 1.5);
+    CHECK (it->fadeOutBeats == 2.0);
+    CHECK (it->gain == 0.5f);
 }
