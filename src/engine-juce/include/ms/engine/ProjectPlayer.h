@@ -71,6 +71,10 @@ namespace ms::engine
         /** Beats of count-in still to go (0 when none is running). */
         [[nodiscard]] double countInBeatsLeft() const noexcept { return countIn.load (std::memory_order_relaxed); }
         void stop() noexcept;
+        /** MIDI panic: on the next block every instrument gets sustain off, all sound off,
+            all notes off and pitch bend centre (plugins on all 16 channels). The transport
+            keeps running. */
+        void panic() noexcept { pendingPanic.store (true); }
         void setPlayheadBeat (double beat) noexcept;
         [[nodiscard]] double playheadBeat() const noexcept { return playhead.load (std::memory_order_relaxed); }
         [[nodiscard]] bool isPlaying() const noexcept      { return playing.load (std::memory_order_relaxed); }
@@ -232,6 +236,7 @@ namespace ms::engine
         std::atomic<double> playhead { 0.0 };
         std::atomic<double> pendingSeek { -1.0 };
         std::atomic<bool> pendingStopRelease { false };
+        std::atomic<bool> pendingPanic { false };
         std::atomic<bool> chasePending { false };
         std::atomic<model::Id> liveInstrument { model::invalidId };
 

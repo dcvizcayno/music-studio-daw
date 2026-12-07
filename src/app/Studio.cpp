@@ -386,7 +386,10 @@ namespace ms::app
         if (p.isPlaying())
             p.stop();
         else
+        {
             p.setPlayheadBeat (song.loopEnabled ? song.loopStartBeat : 0.0);
+            p.panic();   // a second Stop also silences anything stuck (a plugin that missed a note off)
+        }
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
@@ -409,6 +412,83 @@ namespace ms::app
         auto& p = audio.projectPlayer();
         p.setMetronome (! p.metronome());
         listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::panic()
+    {
+        audio.projectPlayer().panic();
+    }
+
+    // Markers ---------------------------------------------------------------------------------
+    model::Id Studio::addMarker (double beat, std::string name)
+    {
+        if (song.markers.size() >= model::Project::maxMarkers)
+            return model::invalidId;
+        if (name.empty())
+            name = "Marker " + std::to_string (song.markers.size() + 1);
+        checkpoint();
+        const auto id = song.addMarker (beat, std::move (name));
+        changed();
+        return id;
+    }
+
+    void Studio::renameMarker (model::Id id, const std::string& name)
+    {
+        auto* m = song.findMarker (id);
+        if (m == nullptr || m->name == name)
+            return;
+        checkpoint();
+        song.findMarker (id)->name = name;
+        changed();
+    }
+
+    void Studio::moveMarker (model::Id id, double beat)
+    {
+        if (const auto* m = song.findMarker (id); m == nullptr || std::abs (m->beat - std::max (0.0, beat)) < 1.0e-9)
+            return;
+        checkpoint();
+        song.moveMarker (id, beat);
+        changed();
+    }
+
+    void Studio::removeMarker (model::Id id)
+    {
+        if (song.findMarker (id) == nullptr)
+            return;
+        checkpoint();
+        song.removeMarker (id);
+        changed();
+    }
+
+    bool Studio::goToMarker (int index)
+    {
+        if (index < 0 || index >= static_cast<int> (song.markers.size()))
+            return false;
+        setPlayhead (song.markers[static_cast<size_t> (index)].beat);
+        return true;
+    }
+
+    bool Studio::goToNextMarker()
+    {
+        if (const auto* m = song.nextMarker (playhead()))
+        {
+            setPlayhead (m->beat);
+            return true;
+        }
+        return false;
+    }
+
+    bool Studio::goToPreviousMarker()
+    {
+        // While playing, the playhead has already moved on: a small grace jumps past the marker just left.
+        const auto grace = isPlaying() ? 0.5 : 0.0;
+        if (const auto* m = song.previousMarker (playhead() - grace))
+        {
+            setPlayhead (m->beat);
+            return true;
+        }
+        setPlayhead (0.0);
+        return true;
     }
 
     juce::File Studio::recordingsFolder() const

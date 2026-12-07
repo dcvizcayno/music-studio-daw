@@ -264,6 +264,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - MIT (TinySoundFont, CLAP headers, VST3 SDK), ISC (LV2), BSL-1.0 (Catch2, tests only) and SIL OFL 1.1 (fonts) allow a closed app; their notices must ship with it.
   - GeneralUser GS allows use in software, including commercial; its sample-origin caveat still needs review before a commercial release.
 
+## ADR-0028: Song markers, recent songs and MIDI panic
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part A)
+- **Markers:** named places in the song (`Project::markers`, sorted by beat, at most 256), saved under an optional `markers` key (format version stays 3). In the ruler: double-click to add one on the bar, right-click for Add here / at the playhead, drag a flag to move it (snaps unless Alt), click to jump, double-click to rename, right-click to rename, delete or loop to the next marker. Keys: Ctrl+M adds at the playhead, Ctrl+1..9 jump to markers 1 to 9, [ and ] go to the previous and next marker. The co-producer reads markers in `get_song` and edits them with `set_marker`. The demo song has Intro and Verse markers.
+- **Recent songs:** the Open button lists the last ten songs opened or saved (kept in the app settings; missing files are hidden) with Clear recent songs; Ctrl+O still opens the file picker.
+- **MIDI panic:** Ctrl+., or pressing Stop while stopped, sends sustain off, all sound off, all notes off and pitch bend centre to every instrument (plugins on all 16 channels) on the next audio block, without stopping the transport.
+- **Alternatives rejected:** markers as clips on a marker track (heavier, and a track can be deleted by mistake); JUCE's RecentlyOpenedFilesList (needs the juce_gui_extra module only for this).
+- **Known limits:** no tempo or time-signature changes at markers (single tempo); markers do not move with ripple edits.
+
 ---
 
 ## Dependency and licence register

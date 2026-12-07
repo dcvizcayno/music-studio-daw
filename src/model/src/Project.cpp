@@ -472,6 +472,64 @@ namespace ms::model
         return nullptr;
     }
 
+    // Markers ---------------------------------------------------------------------------------
+    void Project::sortMarkers()
+    {
+        std::stable_sort (markers.begin(), markers.end(), [] (const Marker& a, const Marker& b) { return a.beat < b.beat; });
+    }
+
+    Id Project::addMarker (double beat, std::string name)
+    {
+        if (markers.size() >= maxMarkers || ! std::isfinite (beat))
+            return invalidId;
+        Marker m;
+        m.id = newId();
+        m.beat = std::max (0.0, beat);
+        m.name = std::move (name);
+        markers.push_back (std::move (m));
+        const auto id = markers.back().id;
+        sortMarkers();
+        return id;
+    }
+
+    Marker* Project::findMarker (Id id)
+    {
+        for (auto& m : markers)
+            if (m.id == id)
+                return &m;
+        return nullptr;
+    }
+
+    void Project::removeMarker (Id id)
+    {
+        markers.erase (std::remove_if (markers.begin(), markers.end(), [id] (const Marker& m) { return m.id == id; }), markers.end());
+    }
+
+    void Project::moveMarker (Id id, double beat)
+    {
+        if (auto* m = findMarker (id); m != nullptr && std::isfinite (beat))
+        {
+            m->beat = std::max (0.0, beat);
+            sortMarkers();
+        }
+    }
+
+    const Marker* Project::nextMarker (double beat) const
+    {
+        for (const auto& m : markers)
+            if (m.beat > beat + 1.0e-6)
+                return &m;
+        return nullptr;
+    }
+
+    const Marker* Project::previousMarker (double beat) const
+    {
+        for (auto it = markers.rbegin(); it != markers.rend(); ++it)
+            if (it->beat < beat - 1.0e-6)
+                return &*it;
+        return nullptr;
+    }
+
     Id Project::addAutomationLane (AutomationTarget target, int channel, Id effectId, std::string param)
     {
         if (channel < 0 || channel >= static_cast<int> (mixer.size()))
@@ -825,6 +883,9 @@ namespace ms::model
         p.findEffect (glue)->params = { { "threshold", -12.0f }, { "ratio", 2.0f }, { "attack", 20.0f }, { "release", 200.0f }, { "knee", 8.0f } };
         const auto limiter = p.addEffect (0, "limiter");
         p.findEffect (limiter)->params = { { "ceiling", -1.0f } };
+
+        p.addMarker (0.0, "Intro");
+        p.addMarker (4.0 * p.beatsPerBar(), "Verse");
 
         return p;
     }

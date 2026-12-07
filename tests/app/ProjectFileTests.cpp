@@ -410,3 +410,20 @@ TEST_CASE ("Bad looper data in a file is clamped or dropped", "[songfile][looper
     CHECK (p.looper.pads[1].gain == 2.0f);
     CHECK (p.looper.pads[1].mixerChannel == 0);
 }
+
+TEST_CASE ("Markers survive a save and load", "[songfile][markers]")
+{
+    model::Project p;
+    p.addMarker (16.0, "Chorus");
+    p.addMarker (0.0, "Intro \xc3\xa9");
+    const auto json = app::projectToJson (p);
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    REQUIRE (back.markers.size() == 2);
+    CHECK (back.markers[0].name == "Intro \xc3\xa9");
+    CHECK (back.markers[0].beat == 0.0);
+    CHECK (back.markers[1].name == "Chorus");
+    CHECK (back.markers[1].beat == 16.0);
+    CHECK (back.markers[0].id != back.markers[1].id);
+    CHECK_FALSE (app::projectToJson (model::Project {}).contains ("\"markers\""));
+}
