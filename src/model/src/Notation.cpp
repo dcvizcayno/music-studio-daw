@@ -78,6 +78,8 @@ namespace ms::model::notation
         {
             int start = 0, end = 0;
             std::vector<int> keys;   // empty = rest
+            std::vector<int> sources, spellings;
+            std::uint8_t artic = 0;
         };
     }
 
@@ -134,7 +136,36 @@ namespace ms::model::notation
         return 0;
     }
 
-    Pitch spell (int midiKey, Key k)
+    const char* articulationName (Articulation a) noexcept
+    {
+        switch (a)
+        {
+            case staccato:      return "Staccato";
+            case tenuto:        return "Tenuto";
+            case accent:        return "Accent";
+            case marcato:       return "Marcato";
+            case fermata:       return "Fermata";
+            case staccatissimo: return "Staccatissimo";
+        }
+        return "";
+    }
+
+    bool applyAccidental (Note& n, AccidentalEdit edit, Key k, bool preferFlats)
+    {
+        int key = n.key;
+        std::int8_t spelling = 0;
+        if (edit == AccidentalEdit::sharp)      { key += 1; spelling = 1; }
+        else if (edit == AccidentalEdit::flat)  { key -= 1; spelling = -1; }
+        else
+            key -= spell (n.key, k, n.spelling != 0 ? n.spelling : (preferFlats ? -1 : 0)).accidental;
+        if (key < 0 || key > 127)
+            return false;
+        n.key = key;
+        n.spelling = spelling;
+        return true;
+    }
+
+    Pitch spell (int midiKey, Key k, int preference)
     {
         const auto fifths = std::clamp (k.fifths, -7, 7);
         const auto pc = mod (midiKey, 12);
@@ -168,7 +199,8 @@ namespace ms::model::notation
         {
             constexpr std::array<int, 12> sharpLetter { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 };
             constexpr std::array<int, 12> flatLetter { 0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6 };
-            p.letter = (fifths >= 0 ? sharpLetter : flatLetter)[static_cast<size_t> (pc)];
+            const bool sharps = preference != 0 ? preference > 0 : fifths >= 0;
+            p.letter = (sharps ? sharpLetter : flatLetter)[static_cast<size_t> (pc)];
             p.accidental = accidentalBetween (pc, p.letter);
         }
 
@@ -183,8 +215,9 @@ namespace ms::model::notation
         return p.diatonic() - (staff == Staff::treble ? trebleBottom : bassBottom);
     }
 
-    std::vector<Note> arrangedNotes (const Project& project, Id instrument)
+    std::vector<Note> arrangedNotes (const Project& project, Id instrument, std::vector<NoteOrigin>* origins)
     {
+        std::vector<NoteOrigin> from;
         std::vector<Note> out;
         for (const auto& track : project.tracks)
             for (const auto& clip : track.clips)
@@ -201,8 +234,9 @@ namespace ms::model::notation
                 const auto clipEnd = clip.endBeat();
                 const auto offset = std::fmod (std::max (0.0, clip.patternOffsetBeats), patternLength);
                 for (double repeat = clip.startBeat - offset; repeat < clipEnd - 1.0e-9 && out.size() < 100000; repeat += patternLength)
-                    for (const auto& n : it->second)
+                    for (size_t index = 0; index < it->second.size(); ++index)
                     {
+                        const auto& n = it->second[index];
                         if (n.startBeat >= patternLength)
                             continue;
                         const auto on = repeat + n.startBeat;
@@ -212,10 +246,23 @@ namespace ms::model::notation
                         copy.startBeat = on;
                         copy.lengthBeats = std::min ({ on + std::max (0.01, n.lengthBeats), clipEnd, repeat + patternLength }) - on;
                         out.push_back (copy);
+                        from.push_back ({ pattern->id, index });
                     }
             }
-        std::stable_sort (out.begin(), out.end(), [] (const Note& a, const Note& b) { return a.startBeat < b.startBeat; });
-        return out;
+        std::vector<size_t> order (out.size());
+        std::iota (order.begin(), order.end(), size_t { 0 });
+        std::stable_sort (order.begin(), order.end(), [&out] (size_t a, size_t b) { return out[a].startBeat < out[b].startBeat; });
+        std::vector<Note> sorted;
+        sorted.reserve (out.size());
+        if (origins != nullptr)
+            origins->clear();
+        for (const auto i : order)
+        {
+            sorted.push_back (out[i]);
+            if (origins != nullptr)
+                origins->push_back (from[i]);
+        }
+        return sorted;
     }
 
     Score layout (const std::vector<Note>& notes, int timeSigNumerator, int timeSigDenominator, double lengthBeats, const Options& options)
@@ -231,7 +278,7 @@ namespace ms::model::notation
         const auto total = score.bars * score.sixteenthsPerBar;
 
         // Notes per staff, snapped to sixteenths, as (start, end, key).
-        struct Snapped { int start, end, key; };
+        struct Snapped { int start, end, key, source; int spelling; std::uint8_t artic; };
         std::array<std::vector<Snapped>, 2> perStaff;
         const bool useHands = options.rightHand.size() == notes.size();
         for (size_t i = 0; i < notes.size(); ++i)
@@ -244,7 +291,7 @@ namespace ms::model::notation
                 continue;
             const auto end = std::clamp (static_cast<int> (std::lround ((n.startBeat + n.lengthBeats) * 4.0)), start + 1, total);
             const bool right = useHands ? options.rightHand[i] : n.key >= options.splitKey;
-            perStaff[right ? 0 : 1].push_back ({ start, end, n.key });
+            perStaff[right ? 0 : 1].push_back ({ start, end, n.key, static_cast<int> (i), n.spelling, n.articulations });
         }
 
         for (size_t s = 0; s < 2; ++s)
@@ -258,24 +305,29 @@ namespace ms::model::notation
             for (size_t i = 0; i < list.size();)
             {
                 const auto start = list[i].start;
-                Span chord { start, start, {} };
+                Span chord { start, start, {}, {}, {}, 0 };
                 size_t j = i;
                 for (; j < list.size() && list[j].start == start; ++j)
                 {
                     chord.end = std::max (chord.end, list[j].end);
+                    chord.artic |= list[j].artic;
                     if (std::find (chord.keys.begin(), chord.keys.end(), list[j].key) == chord.keys.end())
+                    {
                         chord.keys.push_back (list[j].key);
+                        chord.sources.push_back (list[j].source);
+                        chord.spellings.push_back (list[j].spelling);
+                    }
                 }
                 if (j < list.size())
                     chord.end = std::min (chord.end, list[j].start);
                 if (start > cursor)
-                    spans.push_back ({ cursor, start, {} });
+                    spans.push_back ({ cursor, start, {}, {}, {}, 0 });
                 spans.push_back (chord);
                 cursor = chord.end;
                 i = j;
             }
             if (cursor < total)
-                spans.push_back ({ cursor, total, {} });
+                spans.push_back ({ cursor, total, {}, {}, {}, 0 });
 
             // Split into bars and written values.
             auto& events = score.staves[s];
@@ -305,11 +357,19 @@ namespace ms::model::notation
                             }
                     if (! rest)
                     {
-                        auto keys = span.keys;
-                        std::sort (keys.begin(), keys.end());
-                        for (const auto k : keys)
-                            e.pitches.push_back (spell (k, score.key));
+                        std::vector<size_t> order (span.keys.size());
+                        std::iota (order.begin(), order.end(), size_t { 0 });
+                        std::sort (order.begin(), order.end(), [&span] (size_t a, size_t b) { return span.keys[a] < span.keys[b]; });
+                        for (const auto k : order)
+                        {
+                            const auto pref = span.spellings[k] != 0 ? span.spellings[k] : (options.preferFlats ? -1 : 0);
+                            auto pitch = spell (span.keys[k], score.key, pref);
+                            pitch.source = span.sources[k];
+                            e.pitches.push_back (pitch);
+                        }
                         e.tiedToNext = pos + e.sixteenths < span.end;
+                        if (pos == span.start)
+                            e.articulations = span.artic;
                     }
                     events.push_back (std::move (e));
                     pos += events.back().sixteenths;
