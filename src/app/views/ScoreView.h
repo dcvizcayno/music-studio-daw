@@ -4,6 +4,8 @@
 
 #include <ms/model/Notation.h>
 
+#include <set>
+
 namespace ms::app
 {
     /** Draws a laid-out score (model::notation::Score) on grand staves, wrapping bars into
@@ -14,6 +16,7 @@ namespace ms::app
         struct Palette
         {
             juce::Colour background, ink, staff, faint, playhead;
+            juce::Colour selected = juce::Colours::transparentBlack;   ///< selected noteheads (transparent: ink)
         };
 
         ScoreCanvas();
@@ -26,11 +29,30 @@ namespace ms::app
         void setChords (std::vector<ChordSymbol>);
         [[nodiscard]] const std::vector<ChordSymbol>& chordSymbols() const noexcept { return chords; }
         void setPalette (Palette);
-        /** Lays out for a width and returns the height the score needs. */
+        /** Lays out for a width (in pixels, zoom included) and returns the height the score needs. */
         int layoutFor (int width);
+
+        /** Notes shown selected: indices of the notes the score was laid out from. */
+        void setSelection (std::set<int>);
+        /** 0.5 .. 3: the size of everything on the score. */
+        void setZoom (float);
+        [[nodiscard]] float zoom() const noexcept { return scale; }
+        /** The note under a point (component pixels), as the index of its source note, or -1. */
+        [[nodiscard]] int sourceAt (juce::Point<float>) const;
+        /** y (unzoomed) of the gaps between systems, for page breaks. */
+        [[nodiscard]] std::vector<int> systemBreaks() const;
+
+        /** Click on a note (its source index), or on paper (-1). */
+        std::function<void (int source, const juce::ModifierKeys&)> onNoteClick;
+        /** Ctrl/Cmd + wheel: zoom in (> 0) or out. */
+        std::function<void (float delta)> onZoomWheel;
 
         void paint (juce::Graphics&) override;
         void resized() override { layoutFor (getWidth()); }
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
         /** Staff space in pixels (the gap between two staff lines). */
         static constexpr float space = 8.0f;
@@ -47,6 +69,9 @@ namespace ms::app
         void drawSystem (juce::Graphics&, const System&, bool first) const;
         void drawStaffEvents (juce::Graphics&, const System&, model::notation::Staff) const;
         void glyph (juce::Graphics&, juce::juce_wchar, float x, float y) const;
+        void glyphCentred (juce::Graphics&, juce::juce_wchar, float cx, float cy) const;
+        void drawArticulations (juce::Graphics&, const System&, model::notation::Staff, const model::notation::Event&,
+                                float x, float headWidth, bool stemUp) const;
         [[nodiscard]] float glyphWidth (juce::juce_wchar) const;
         [[nodiscard]] float staffTop (const System&, model::notation::Staff) const noexcept;
         [[nodiscard]] float yFor (const System&, model::notation::Staff, int position) const noexcept;
@@ -60,11 +85,18 @@ namespace ms::app
         juce::Font music;
         std::vector<System> systems;
         std::vector<ChordSymbol> chords;
+        std::set<int> selection;
+        float scale = 1.0f;
+        bool panning = false;
+        juce::Point<int> panStartView, panStartMouse;
     };
 
     /** The Score dock tab (F3): the selected instrument's notes as sheet music, from the
         selected pattern or across the whole song. The key is detected (or chosen), notes are
-        split between the hands at a key, and the score can be saved as a PNG image. */
+        split between the hands at a key. Click notes to select them, then write them sharp,
+        flat or natural, add or clear articulations, or delete them (Delete): edits change the
+        piano-roll notes. Zoom with Ctrl+wheel or the buttons, drag the paper to pan. Export
+        as PDF (and print it from the system viewer) or as a PNG image. ADR-0038. */
     class ScoreView final : public juce::Component,
                             private Studio::Listener,
                             private juce::Timer
@@ -78,6 +110,10 @@ namespace ms::app
 
         /** Renders the current score on white paper (for printing), `width` pixels wide at 2x. */
         [[nodiscard]] juce::Image renderForPrint (int width) const;
+        /** Writes the score as an A4 PDF, systems kept whole across page breaks. */
+        core::Result exportPdf (const juce::File&) const;
+        bool keyPressed (const juce::KeyPress&) override;
+        [[nodiscard]] const std::set<int>& selectedNotes() const noexcept { return selected; }
 
         [[nodiscard]] ScoreCanvas& canvas() noexcept { return scoreCanvas; }
 
@@ -87,11 +123,31 @@ namespace ms::app
         void refresh();
         void timerCallback() override;
         void saveImage();
+        void savePdf();
+        void printScore();
+        void showExportMenu();
+        void showMarksMenu();
+        void noteClicked (int source, const juce::ModifierKeys&);
+        /** Runs `edit` on each selected note (once per pattern note), as one undo step. */
+        void editSelected (const std::function<bool (model::Note&)>& edit, const juce::String& done);
+        void deleteSelected();
+        void setZoom (float);
 
         Studio& studio;
         juce::ComboBox sourceBox, keyBox, splitBox, chordBox;
         juce::Label titleLabel;
-        ui::IconButton saveButton { "Save the score as a PNG image (black on white, for printing)", ui::icons::save() };
+        ui::IconButton saveButton { "Export the score: PDF, print, or a PNG image (black on white)", ui::icons::exportAudio() };
+        juce::TextButton sharpButton { "Sharp" }, flatButton { "Flat" }, naturalButton { "Natural" },
+                         marksButton { "Marks" }, clearMarksButton { "Clear marks" }, deleteButton { "Delete" },
+                         zoomOutButton { "-" }, zoomInButton { "+" };
+        juce::ToggleButton flatsToggle { "Prefer flats" };
+        juce::Label zoomLabel;
+        std::vector<model::Note> shownNotes;                    // what the score was laid out from
+        std::vector<model::notation::NoteOrigin> origins;      // where each came from
+        model::Id shownInstrument = model::invalidId;
+        model::notation::Key shownKey {};
+        std::set<int> selected;
+        juce::String selectionContext;
         juce::Viewport viewport;
         ScoreCanvas scoreCanvas;
         juce::String emptyText;

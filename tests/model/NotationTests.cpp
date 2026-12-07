@@ -208,3 +208,97 @@ TEST_CASE ("The arrangement's notes for one instrument, at song positions", "[no
     CHECK (notes[2].startBeat == 8.0);
     CHECK (arrangedNotes (p, inst + 1000).empty());
 }
+
+// ADR-0038: prefer flats, accidental edits, articulations and note sources.
+
+TEST_CASE ("Notes outside the key follow a flat or sharp preference", "[notation]")
+{
+    const Key c {};
+    CHECK (spell (61, c).letter == 0);         // C sharp by default in C
+    CHECK (spell (61, c).accidental == 1);
+    const auto flat = spell (61, c, -1);       // D flat
+    CHECK (flat.letter == 1);
+    CHECK (flat.accidental == -1);
+    CHECK (spell (64, c, -1).accidental == 0); // scale notes ignore the preference
+
+    // A layout with preferFlats writes the black keys as flats.
+    Options o;
+    o.autoKey = false;
+    o.preferFlats = true;
+    const auto s = layout ({ note (0.0, 4.0, 70) }, 4, 4, 4.0, o);
+    REQUIRE (s.staves[0].size() == 1);
+    CHECK (s.staves[0][0].pitches[0].letter == 6);     // B flat
+    CHECK (s.staves[0][0].pitches[0].accidental == -1);
+}
+
+TEST_CASE ("Sharp, flat and natural change the written pitch", "[notation]")
+{
+    const Key c {};
+    auto n = note (0.0, 1.0, 65);   // F
+    REQUIRE (applyAccidental (n, AccidentalEdit::sharp, c));
+    CHECK (n.key == 66);
+    CHECK (n.spelling == 1);
+    REQUIRE (applyAccidental (n, AccidentalEdit::natural, c));
+    CHECK (n.key == 65);
+    CHECK (n.spelling == 0);
+    REQUIRE (applyAccidental (n, AccidentalEdit::flat, c));
+    CHECK (n.key == 64);
+    CHECK (n.spelling == -1);
+
+    // In G major, F sharp is in the key: natural writes F natural.
+    auto f = note (0.0, 1.0, 66);
+    REQUIRE (applyAccidental (f, AccidentalEdit::natural, Key { 1, false }));
+    CHECK (f.key == 65);
+
+    // A note spelled flat (D flat) goes to D natural, not C.
+    auto d = note (0.0, 1.0, 61);
+    d.spelling = -1;
+    REQUIRE (applyAccidental (d, AccidentalEdit::natural, c));
+    CHECK (d.key == 62);
+
+    auto top = note (0.0, 1.0, 127);
+    CHECK_FALSE (applyAccidental (top, AccidentalEdit::sharp, c));
+    CHECK (top.key == 127);
+}
+
+TEST_CASE ("Articulations and sources reach the laid-out events", "[notation]")
+{
+    auto a = note (0.0, 6.0, 72);   // tied over the bar line
+    a.articulations = staccato | fermata;
+    auto b = note (0.0, 6.0, 76);
+    b.articulations = accent;
+    Options o;
+    o.autoKey = false;
+    const auto s = layout ({ a, b }, 4, 4, 8.0, o);
+    const auto& treble = s.staves[0];
+    REQUIRE (treble.size() >= 2);
+    CHECK (treble[0].articulations == (staccato | fermata | accent));
+    CHECK (treble[0].pitches[0].source == 0);
+    CHECK (treble[0].pitches[1].source == 1);
+    CHECK (treble[1].articulations == 0);       // the tied continuation carries no marks
+    CHECK (treble[1].pitches[0].source == 0);   // but still points at its note
+    CHECK (std::string (articulationName (marcato)) == "Marcato");
+}
+
+TEST_CASE ("Arranged notes remember the pattern note they came from", "[notation]")
+{
+    Project p;
+    const auto inst = p.addInstrument ("Piano", InstrumentKind::synth);
+    const auto pat = p.addPattern ("A");
+    p.findPattern (pat)->lengthSteps = 16;
+    p.addNote (pat, inst, note (1.0, 1.0, 64));
+    p.addNote (pat, inst, note (0.0, 1.0, 60));
+    const auto track = p.addTrack ("T");
+    const auto clip = p.addPatternClip (track, pat, 0.0);
+    p.findClip (clip)->lengthBeats = 8.0;
+    std::vector<NoteOrigin> origins;
+    const auto notes = arrangedNotes (p, inst, &origins);
+    REQUIRE (notes.size() == 4);
+    REQUIRE (origins.size() == 4);
+    const auto& list = p.findPattern (pat)->notes.at (inst);
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        CHECK (origins[i].pattern == pat);
+        CHECK (list[origins[i].index].key == notes[i].key);
+    }
+}

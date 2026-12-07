@@ -220,3 +220,66 @@ TEST_CASE ("Short-term maximum counts only full 3 second windows", "[export]")
     CHECK (out.report.maxShortTermLufs >= out.report.integratedLufs - 0.5f);
     CHECK (out.report.maxShortTermLufs - out.report.integratedLufs < 4.0f);
 }
+
+// ---------------------------------------------------------------------------------------
+// Sheet music PDF (ADR-0038): a hand-built PDF of page images, and page breaks.
+#include "PdfWriter.h"
+
+TEST_CASE ("Page images become a valid PDF with one page each", "[pdf]")
+{
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-pdf-" + juce::Uuid().toString());
+    dir.createDirectory();
+    const auto file = dir.getChildFile ("score.pdf");
+
+    std::vector<juce::Image> pages;
+    for (int i = 0; i < 2; ++i)
+    {
+        juce::Image page (juce::Image::RGB, 120, 170, true);
+        juce::Graphics g (page);
+        g.fillAll (juce::Colours::white);
+        g.setColour (juce::Colours::black);
+        g.fillRect (10 + i * 50, 10, 20, 20);   // a black square, moved on page 2
+        pages.push_back (page);
+    }
+    REQUIRE (app::writeImagesAsPdf (file, pages).ok());
+    juce::MemoryBlock data;
+    REQUIRE (file.loadFileAsData (data));
+    // Read as raw bytes: the image streams are binary.
+    const std::string text (static_cast<const char*> (data.getData()), data.getSize());
+    CHECK (text.rfind ("%PDF-1.4", 0) == 0);
+    CHECK (text.find ("/Count 2") != std::string::npos);
+    CHECK (text.size() > 6);
+    CHECK (text.substr (text.size() - 6) == "%%EOF\n");
+
+    // Every xref entry points at its object.
+    const auto marker = text.rfind ("startxref\n");
+    REQUIRE (marker != std::string::npos);
+    const auto xrefAt = std::stoll (text.substr (marker + 10));
+    REQUIRE (xrefAt > 0);
+    juce::StringArray lines;
+    lines.addLines (juce::String (text.substr (static_cast<size_t> (xrefAt))));
+    REQUIRE (lines.size() > 3);
+    const auto objects = lines[1].fromFirstOccurrenceOf (" ", false, false).getIntValue();
+    CHECK (objects == 1 + 2 + 2 * 3);   // free entry, catalog, page tree, three objects per page
+    for (int i = 1; i < objects; ++i)
+    {
+        const auto offset = static_cast<size_t> (lines[2 + i].substring (0, 10).getLargeIntValue());
+        CHECK (text.substr (offset, 12).rfind (std::to_string (i) + " 0 obj", 0) == 0);
+    }
+    CHECK_FALSE (dir.getChildFile ("score.pdf.part").exists());
+
+    CHECK_FALSE (app::writeImagesAsPdf (file, {}).ok());
+    dir.deleteRecursively();
+}
+
+TEST_CASE ("A tall score splits into pages at system breaks", "[pdf]")
+{
+    juce::Image tall (juce::Image::RGB, 50, 1000, true);
+    const auto pages = app::paginate (tall, 400, { 150, 300, 450, 600, 750, 900 });
+    // Breaks that fit: 0-300, 300-600, then 600-1000 fits whole.
+    REQUIRE (pages.size() == 3);
+    for (const auto& p : pages)
+        CHECK (p.getHeight() == 400);
+    // No break inside a page: cut at the page height.
+    CHECK (app::paginate (tall, 400, {}).size() == 3);
+}

@@ -1,6 +1,11 @@
 #include "ScoreView.h"
 
+#include "PdfWriter.h"
+
 #include <ms/model/Analysis.h>
+#include <functional>
+#include <map>
+#include <set>
 
 namespace ms::app
 {
@@ -30,6 +35,9 @@ namespace ms::app
             constexpr juce::juce_wchar accidentalFlat = 0xE260, accidentalNatural = 0xE261, accidentalSharp = 0xE262,
                                        accidentalDoubleSharp = 0xE263, accidentalDoubleFlat = 0xE264;
             constexpr juce::juce_wchar restWhole = 0xE4E3, restHalf = 0xE4E4, restQuarter = 0xE4E5, rest8th = 0xE4E6, rest16th = 0xE4E7;
+            // Articulations: the "above" glyph; the "below" one is the next code point.
+            constexpr juce::juce_wchar articAccent = 0xE4A0, articStaccato = 0xE4A2, articTenuto = 0xE4A4,
+                                       articStaccatissimo = 0xE4A6, articMarcato = 0xE4AC, fermataAbove = 0xE4C0;
         }
 
         // Key signature positions on the treble staff (0 = bottom line); the bass staff is two lower.
@@ -103,6 +111,51 @@ namespace ms::app
         g.drawSingleLineText (juce::String::charToString (c), juce::roundToInt (x), juce::roundToInt (y));
     }
 
+    void ScoreCanvas::glyphCentred (juce::Graphics& g, juce::juce_wchar c, float cx, float cy) const
+    {
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (music, juce::String::charToString (c), 0.0f, 0.0f);
+        juce::Path path;
+        ga.createPath (path);
+        const auto b = path.getBounds();
+        path.applyTransform (juce::AffineTransform::translation (cx - b.getCentreX(), cy - b.getCentreY()));
+        g.fillPath (path);
+    }
+
+    void ScoreCanvas::drawArticulations (juce::Graphics& g, const System& s, nt::Staff staff, const nt::Event& e,
+                                         float x, float headWidth, bool stemUp) const
+    {
+        if (e.articulations == 0 || e.pitches.empty())
+            return;
+        int lowest = 1000, highest = -1000;
+        for (const auto& p : e.pitches)
+        {
+            lowest = std::min (lowest, nt::staffPosition (p, staff));
+            highest = std::max (highest, nt::staffPosition (p, staff));
+        }
+        const auto cx = x + headWidth * 0.5f;
+        // Marks sit on the notehead side, away from the stem; the fermata always goes on top.
+        const bool above = ! stemUp;
+        auto y = above ? std::min (yFor (s, staff, highest) - 1.3f * sp, staffTop (s, staff) - 0.8f * sp)
+                       : std::max (yFor (s, staff, lowest) + 1.3f * sp, staffTop (s, staff) + 4.8f * sp);
+        const std::array<std::pair<nt::Articulation, juce::juce_wchar>, 5> marks {{
+            { nt::staccato, smufl::articStaccato }, { nt::staccatissimo, smufl::articStaccatissimo },
+            { nt::tenuto, smufl::articTenuto }, { nt::accent, smufl::articAccent }, { nt::marcato, smufl::articMarcato } }};
+        for (const auto& [bit, code] : marks)
+            if ((e.articulations & bit) != 0)
+            {
+                glyphCentred (g, above ? code : static_cast<juce::juce_wchar> (code + 1), cx, y);
+                y += above ? -1.1f * sp : 1.1f * sp;
+            }
+        if ((e.articulations & nt::fermata) != 0)
+        {
+            auto top = std::min (yFor (s, staff, highest), staffTop (s, staff)) - 1.6f * sp;
+            if (above)
+                top = std::min (top, y - 0.4f * sp);
+            glyphCentred (g, smufl::fermataAbove, cx, top);
+        }
+    }
+
     float ScoreCanvas::glyphWidth (juce::juce_wchar c) const
     {
         juce::GlyphArrangement ga;
@@ -120,8 +173,28 @@ namespace ms::app
         return w;
     }
 
-    int ScoreCanvas::layoutFor (int width)
+    void ScoreCanvas::setSelection (std::set<int> notes)
     {
+        selection = std::move (notes);
+        repaint();
+    }
+
+    void ScoreCanvas::setZoom (float z)
+    {
+        scale = juce::jlimit (0.5f, 3.0f, z);
+    }
+
+    std::vector<int> ScoreCanvas::systemBreaks() const
+    {
+        std::vector<int> out;
+        for (size_t i = 1; i < systems.size(); ++i)
+            out.push_back (static_cast<int> (systems[i].top - marginAbove * sp));
+        return out;
+    }
+
+    int ScoreCanvas::layoutFor (int pixelWidth)
+    {
+        const auto width = static_cast<int> (static_cast<float> (pixelWidth) / scale);
         systems.clear();
         const auto perBar = std::max (1, current.sixteenthsPerBar);
         const auto minBar = static_cast<float> (perBar) * 1.6f * sp + 3.0f * sp;
@@ -143,7 +216,81 @@ namespace ms::app
             y += systemHeight;
             first = false;
         }
-        return static_cast<int> (std::ceil (y)) + static_cast<int> (sp * 2.0f);
+        return static_cast<int> (std::ceil ((y + sp * 2.0f) * scale));
+    }
+
+    int ScoreCanvas::sourceAt (juce::Point<float> pixel) const
+    {
+        const auto p = pixel / scale;
+        const auto headW = glyphWidth (smufl::noteheadBlack);
+        for (const auto& s : systems)
+        {
+            if (p.y < s.top - marginAbove * sp || p.y > s.top + systemHeight - marginAbove * sp)
+                continue;
+            int best = -1;
+            float bestDistance = 1.0e9f;
+            for (const auto staff : { nt::Staff::treble, nt::Staff::bass })
+                for (const auto& e : current.staves[static_cast<size_t> (staff)])
+                {
+                    if (e.rest || e.bar < s.firstBar || e.bar >= s.firstBar + s.bars)
+                        continue;
+                    const auto cx = xFor (s, e.bar, e.position) + headW * 0.5f;
+                    if (std::abs (p.x - cx) > headW)
+                        continue;
+                    for (const auto& pitch : e.pitches)
+                    {
+                        const auto dy = std::abs (p.y - yFor (s, staff, nt::staffPosition (pitch, staff)));
+                        const auto d = dy + std::abs (p.x - cx) * 0.25f;
+                        if (dy <= 0.7f * sp && d < bestDistance && pitch.source >= 0)
+                        {
+                            bestDistance = d;
+                            best = pitch.source;
+                        }
+                    }
+                }
+            return best;
+        }
+        return -1;
+    }
+
+    void ScoreCanvas::mouseDown (const juce::MouseEvent& e)
+    {
+        const auto source = sourceAt (e.position);
+        panning = false;
+        if (source < 0)
+            if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+            {
+                panning = true;
+                panStartView = vp->getViewPosition();
+                panStartMouse = e.getScreenPosition();
+            }
+        if (onNoteClick)
+            onNoteClick (source, e.mods);
+    }
+
+    void ScoreCanvas::mouseDrag (const juce::MouseEvent& e)
+    {
+        if (! panning)
+            return;
+        if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+        {
+            vp->setViewPosition (panStartView - (e.getScreenPosition() - panStartMouse));
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        }
+    }
+
+    void ScoreCanvas::mouseUp (const juce::MouseEvent&)
+    {
+        panning = false;
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+    }
+
+    void ScoreCanvas::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+    {
+        if ((e.mods.isCommandDown() || e.mods.isCtrlDown()) && onZoomWheel)
+            onZoomWheel (w.deltaY);
+        else
+            Component::mouseWheelMove (e, w);   // the viewport scrolls
     }
 
     float ScoreCanvas::staffTop (const System& s, nt::Staff staff) const noexcept
@@ -166,6 +313,7 @@ namespace ms::app
     void ScoreCanvas::paint (juce::Graphics& g)
     {
         g.fillAll (palette.background);
+        g.addTransform (juce::AffineTransform::scale (scale));
         for (size_t i = 0; i < systems.size(); ++i)
         {
             const auto& s = systems[i];
@@ -399,7 +547,10 @@ namespace ms::app
             for (size_t k = p.size(); k-- > 0;)
             {
                 const auto y = yFor (s, staff, p[k]);
+                const bool picked = ! palette.selected.isTransparent() && selection.count (e.pitches[k].source) > 0;
+                g.setColour (picked ? palette.selected : palette.ink);
                 glyph (g, head, x, y);
+                g.setColour (palette.ink);
                 if (k < e.shownAccidental.size() && e.shownAccidental[k] != nt::noAccidental)
                 {
                     const auto c = accidentalGlyph (e.shownAccidental[k]);
@@ -416,7 +567,10 @@ namespace ms::app
 
             // Stem, flag
             if (v >= 16)
+            {
+                drawArticulations (g, s, staff, e, x, w, false);
                 continue;
+            }
             const auto gi = groupOf[i];
             const bool beamed = gi >= 0 && groups[static_cast<size_t> (gi)].size() > 1;
             const bool up = beamed ? groupUp[static_cast<size_t> (gi)] : lowest + highest < 8;
@@ -429,6 +583,7 @@ namespace ms::app
             g.fillRect (juce::Rectangle<float> (stemX - 0.6f, std::min (fromY, toY), 1.2f, std::abs (toY - fromY)));
             drawn[i].up = up;
             drawn[i].stemX = stemX;
+            drawArticulations (g, s, staff, e, x, w, up);
             if (! beamed && v <= 2)
                 glyph (g, v == 2 ? (up ? smufl::flag8thUp : smufl::flag8thDown) : (up ? smufl::flag16thUp : smufl::flag16thDown),
                        stemX - 0.6f, toY);
@@ -536,9 +691,40 @@ namespace ms::app
         titleLabel.setColour (juce::Label::textColourId, colour::textDim);
         addAndMakeVisible (titleLabel);
 
-        saveButton.setLabel ("Save");
-        saveButton.onClick = [this] { saveImage(); };
+        saveButton.setLabel ("Export");
+        saveButton.onClick = [this] { showExportMenu(); };
         addAndMakeVisible (saveButton);
+
+        // The edit row: accidentals, marks and delete work on the notes selected on the score.
+        sharpButton.setTooltip ("Raise the selected notes a semitone, written with a sharp");
+        flatButton.setTooltip ("Lower the selected notes a semitone, written with a flat");
+        naturalButton.setTooltip ("Move the selected notes to their letter without an accidental");
+        marksButton.setTooltip ("Add or remove staccato, tenuto, accent, marcato, fermata or staccatissimo on the selected notes");
+        clearMarksButton.setTooltip ("Remove every articulation from the selected notes");
+        deleteButton.setTooltip ("Delete the selected notes (Delete)");
+        sharpButton.onClick = [this] { editSelected ([this] (model::Note& n) { return nt::applyAccidental (n, nt::AccidentalEdit::sharp, shownKey, flatsToggle.getToggleState()); }, "Sharp"); };
+        flatButton.onClick = [this] { editSelected ([this] (model::Note& n) { return nt::applyAccidental (n, nt::AccidentalEdit::flat, shownKey, flatsToggle.getToggleState()); }, "Flat"); };
+        naturalButton.onClick = [this] { editSelected ([this] (model::Note& n) { return nt::applyAccidental (n, nt::AccidentalEdit::natural, shownKey, flatsToggle.getToggleState()); }, "Natural"); };
+        marksButton.onClick = [this] { showMarksMenu(); };
+        clearMarksButton.onClick = [this] { editSelected ([] (model::Note& n) { const bool had = n.articulations != 0; n.articulations = 0; return had; }, "Marks cleared"); };
+        deleteButton.onClick = [this] { deleteSelected(); };
+        zoomOutButton.setTooltip ("Zoom out (Ctrl+wheel)");
+        zoomInButton.setTooltip ("Zoom in (Ctrl+wheel)");
+        zoomOutButton.onClick = [this] { setZoom (scoreCanvas.zoom() / 1.25f); };
+        zoomInButton.onClick = [this] { setZoom (scoreCanvas.zoom() * 1.25f); };
+        for (auto* b : { &sharpButton, &flatButton, &naturalButton, &marksButton, &clearMarksButton, &deleteButton, &zoomOutButton, &zoomInButton })
+            addAndMakeVisible (*b);
+        flatsToggle.setTooltip ("Write notes outside the key as flats (a note you made sharp stays sharp)");
+        flatsToggle.onClick = [this] { refresh(); };
+        addAndMakeVisible (flatsToggle);
+        zoomLabel.setFont (monoFont (type::caption));
+        zoomLabel.setColour (juce::Label::textColourId, colour::textDim);
+        zoomLabel.setJustificationType (juce::Justification::centred);
+        addAndMakeVisible (zoomLabel);
+
+        scoreCanvas.onNoteClick = [this] (int source, const juce::ModifierKeys& mods) { noteClicked (source, mods); };
+        scoreCanvas.onZoomWheel = [this] (float delta) { setZoom (scoreCanvas.zoom() * (delta > 0.0f ? 1.1f : 1.0f / 1.1f)); };
+        setWantsKeyboardFocus (true);
 
         viewport.setViewedComponent (&scoreCanvas, false);
         viewport.setScrollBarsShown (true, false);
@@ -557,17 +743,18 @@ namespace ms::app
     void ScoreView::refresh()
     {
         const auto& song = studio.project();
-        scoreCanvas.setPalette ({ colour::panel, colour::text, colour::textDim, colour::textFaint, colour::playhead });
+        scoreCanvas.setPalette ({ colour::panel, colour::text, colour::textDim, colour::textFaint, colour::playhead, colour::accent });
 
         const auto* inst = song.findInstrument (studio.selectedInstrument());
         const auto* pattern = song.findPattern (studio.selectedPattern());
         std::vector<model::Note> notes;
+        origins.clear();
         double length = 0.0;
         startBeat = 0.0;
         juce::String where;
         if (inst != nullptr && wholeSong)
         {
-            notes = nt::arrangedNotes (song, inst->id);
+            notes = nt::arrangedNotes (song, inst->id, &origins);
             length = song.contentEndBeat();
             for (const auto& n : notes)
                 length = std::max (length, n.startBeat + n.lengthBeats);
@@ -577,6 +764,8 @@ namespace ms::app
         {
             if (const auto it = pattern->notes.find (inst->id); it != pattern->notes.end())
                 notes = it->second;
+            for (size_t i = 0; i < notes.size(); ++i)
+                origins.push_back ({ pattern->id, i });
             length = pattern->lengthBeats();
             where = "in " + juce::String::fromUTF8 (pattern->name.c_str());
         }
@@ -597,6 +786,7 @@ namespace ms::app
             options.key = { keyId - 9, false };
         const auto split = splitBox.getSelectedId();
         options.splitKey = split == 2 ? 55 : split == 3 ? 72 : split == 4 ? 0 : split == 5 ? 128 : 60;
+        options.preferFlats = flatsToggle.getToggleState();
         if (split == 6)
             options.rightHand = model::analysis::splitHands (notes);
 
@@ -622,9 +812,24 @@ namespace ms::app
             }
         }
         titleLabel.setText (inst != nullptr ? juce::String::fromUTF8 (inst->name.c_str()) + " " + where + ", " + keyText
-                                                  + ". One voice per staff: notes snap to sixteenths."
+                                                  + ". One voice per staff: notes snap to sixteenths. Click notes to select (Shift adds), drag the paper to pan."
                                             : juce::String(),
                             juce::dontSendNotification);
+        // The selection survives edits to the same notes, not a change of what is shown.
+        const auto context = juce::String (inst != nullptr ? inst->id : 0) + (wholeSong ? "/song" : "/" + juce::String (pattern != nullptr ? pattern->id : 0));
+        if (context != selectionContext)
+            selected.clear();
+        selectionContext = context;
+        for (auto it = selected.begin(); it != selected.end();)
+            it = *it >= static_cast<int> (notes.size()) ? selected.erase (it) : std::next (it);
+        shownNotes = notes;
+        shownInstrument = inst != nullptr ? inst->id : model::invalidId;
+        shownKey = score.key;
+        scoreCanvas.setSelection (selected);
+        for (auto* b : { &sharpButton, &flatButton, &naturalButton, &marksButton, &clearMarksButton, &deleteButton })
+            b->setEnabled (! selected.empty() && emptyText.isEmpty());
+        zoomLabel.setText (juce::String (juce::roundToInt (scoreCanvas.zoom() * 100.0f)) + "%", juce::dontSendNotification);
+
         scoreCanvas.setChords (std::move (symbols));
         scoreCanvas.setScore (emptyText.isEmpty() ? std::move (score) : nt::Score {}, startBeat);
         scoreCanvas.setVisible (emptyText.isEmpty());
@@ -655,6 +860,23 @@ namespace ms::app
     {
         auto r = getLocalBounds();
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
+        auto edit = r.removeFromTop (32).reduced (space::lg, 4);
+        for (auto* b : { &sharpButton, &flatButton, &naturalButton })
+        {
+            b->setBounds (edit.removeFromLeft (72));
+            edit.removeFromLeft (space::xs);
+        }
+        edit.removeFromLeft (space::md);
+        marksButton.setBounds (edit.removeFromLeft (72));
+        edit.removeFromLeft (space::xs);
+        clearMarksButton.setBounds (edit.removeFromLeft (96));
+        edit.removeFromLeft (space::xs);
+        deleteButton.setBounds (edit.removeFromLeft (72));
+        edit.removeFromLeft (space::md);
+        flatsToggle.setBounds (edit.removeFromLeft (120));
+        zoomInButton.setBounds (edit.removeFromRight (28));
+        zoomLabel.setBounds (edit.removeFromRight (52));
+        zoomOutButton.setBounds (edit.removeFromRight (28));
         bar.removeFromLeft (dockTabsWidth + 28);
         saveButton.setBounds (bar.removeFromRight (76));
         bar.removeFromRight (space::sm);
@@ -669,7 +891,10 @@ namespace ms::app
 
         titleLabel.setBounds (r.removeFromBottom (24).reduced (space::lg, 0));
         viewport.setBounds (r);
-        const auto width = r.getWidth() - viewport.getScrollBarThickness();
+        // Zoomed in, the paper gets wider than the view and pans sideways too.
+        const auto viewWidth = r.getWidth() - viewport.getScrollBarThickness();
+        const auto width = scoreCanvas.zoom() > 1.0f ? static_cast<int> (static_cast<float> (viewWidth) * std::min (scoreCanvas.zoom(), 1.6f)) : viewWidth;
+        viewport.setScrollBarsShown (true, width > viewWidth);
         scoreCanvas.setSize (width, std::max (r.getHeight(), scoreCanvas.layoutFor (width)));
     }
 
@@ -677,7 +902,7 @@ namespace ms::app
     {
         ScoreCanvas paper;
         paper.setPalette ({ juce::Colours::white, juce::Colours::black, juce::Colour (0xff333333), juce::Colour (0xff666666),
-                            juce::Colours::transparentBlack });
+                            juce::Colours::transparentBlack, juce::Colours::transparentBlack });
         paper.setChords (scoreCanvas.chordSymbols());
         paper.setScore (scoreCanvas.score(), 0.0);
         const auto height = paper.layoutFor (width);
@@ -715,5 +940,271 @@ namespace ms::app
                                   else
                                       safe->studio.setMessage ("Score saved as " + file.getFileName());
                               });
+    }
+}
+
+namespace ms::app
+{
+    void ScoreView::setZoom (float z)
+    {
+        scoreCanvas.setZoom (z);
+        zoomLabel.setText (juce::String (juce::roundToInt (scoreCanvas.zoom() * 100.0f)) + "%", juce::dontSendNotification);
+        resized();
+        scoreCanvas.repaint();
+    }
+
+    void ScoreView::noteClicked (int source, const juce::ModifierKeys& mods)
+    {
+        grabKeyboardFocus();
+        if (source < 0)
+        {
+            if (! mods.isShiftDown() && ! selected.empty())
+                selected.clear();
+            else
+                return;
+        }
+        else if (mods.isShiftDown() || mods.isCommandDown())
+        {
+            if (! selected.erase (source))
+                selected.insert (source);
+        }
+        else
+            selected = { source };
+
+        scoreCanvas.setSelection (selected);
+        for (auto* b : { &sharpButton, &flatButton, &naturalButton, &marksButton, &clearMarksButton, &deleteButton })
+            b->setEnabled (! selected.empty());
+
+        // Name what was picked, as it is written.
+        if (source >= 0 && static_cast<size_t> (source) < shownNotes.size())
+        {
+            const auto& n = shownNotes[static_cast<size_t> (source)];
+            const auto pref = n.spelling != 0 ? n.spelling : (flatsToggle.getToggleState() ? -1 : 0);
+            const auto p = nt::spell (n.key, shownKey, pref);
+            juce::String name = juce::String::charToString (static_cast<juce::juce_wchar> ("CDEFGAB"[p.letter]));
+            name << (p.accidental == 1 ? "#" : p.accidental == -1 ? "b" : p.accidental == 2 ? "x" : p.accidental == -2 ? "bb" : "")
+                 << juce::String (p.octave);
+            juce::StringArray marks;
+            for (const auto a : nt::allArticulations)
+                if ((n.articulations & a) != 0)
+                    marks.add (juce::String (nt::articulationName (a)).toLowerCase());
+            studio.setMessage ("Selected " + name + (marks.isEmpty() ? juce::String() : " (" + marks.joinIntoString (", ") + ")")
+                               + (selected.size() > 1 ? ", " + juce::String (static_cast<int> (selected.size())) + " notes in all." : "."));
+        }
+    }
+
+    void ScoreView::editSelected (const std::function<bool (model::Note&)>& edit, const juce::String& done)
+    {
+        if (selected.empty())
+        {
+            studio.setMessage ("Click a note on the score first.");
+            return;
+        }
+        auto before = studio.project();
+        auto& song = studio.project();
+        std::set<std::pair<model::Id, size_t>> seen;
+        int changedCount = 0;
+        for (const auto source : selected)
+        {
+            if (source < 0 || static_cast<size_t> (source) >= origins.size())
+                continue;
+            const auto& o = origins[static_cast<size_t> (source)];
+            if (! seen.insert ({ o.pattern, o.index }).second)
+                continue;   // a pattern note repeated across the song changes once
+            auto* pattern = song.findPattern (o.pattern);
+            if (pattern == nullptr)
+                continue;
+            const auto it = pattern->notes.find (shownInstrument);
+            if (it == pattern->notes.end() || o.index >= it->second.size())
+                continue;
+            if (edit (it->second[o.index]))
+                ++changedCount;
+        }
+        if (changedCount == 0)
+        {
+            studio.setMessage (done + ": nothing to change.");
+            return;
+        }
+        studio.checkpointFrom (std::move (before));
+        studio.changed();
+        studio.setMessage (done + ": " + juce::String (changedCount) + (changedCount == 1 ? " note." : " notes."));
+    }
+
+    void ScoreView::deleteSelected()
+    {
+        if (selected.empty())
+            return;
+        std::map<model::Id, std::vector<size_t>> doomed;
+        for (const auto source : selected)
+            if (source >= 0 && static_cast<size_t> (source) < origins.size())
+                doomed[origins[static_cast<size_t> (source)].pattern].push_back (origins[static_cast<size_t> (source)].index);
+        studio.checkpoint();
+        int removed = 0;
+        for (auto& [patternId, indices] : doomed)
+            if (auto* pattern = studio.project().findPattern (patternId))
+                if (const auto it = pattern->notes.find (shownInstrument); it != pattern->notes.end())
+                {
+                    std::sort (indices.begin(), indices.end());
+                    indices.erase (std::unique (indices.begin(), indices.end()), indices.end());
+                    for (auto k = indices.rbegin(); k != indices.rend(); ++k)
+                        if (*k < it->second.size())
+                        {
+                            it->second.erase (it->second.begin() + static_cast<std::ptrdiff_t> (*k));
+                            ++removed;
+                        }
+                }
+        selected.clear();
+        studio.changed();
+        studio.setMessage ("Deleted " + juce::String (removed) + (removed == 1 ? " note." : " notes."));
+    }
+
+    void ScoreView::showMarksMenu()
+    {
+        // Ticked when every selected note has the mark; choosing it toggles it on all of them.
+        juce::PopupMenu menu;
+        for (size_t i = 0; i < nt::allArticulations.size(); ++i)
+        {
+            const auto a = nt::allArticulations[i];
+            bool all = ! selected.empty();
+            for (const auto source : selected)
+                if (source >= 0 && static_cast<size_t> (source) < shownNotes.size())
+                    all = all && (shownNotes[static_cast<size_t> (source)].articulations & a) != 0;
+            menu.addItem (static_cast<int> (i) + 1, nt::articulationName (a), true, all);
+        }
+        juce::Component::SafePointer<ScoreView> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&marksButton), [safe] (int result)
+        {
+            if (safe == nullptr || result <= 0)
+                return;
+            const auto a = nt::allArticulations[static_cast<size_t> (result - 1)];
+            bool all = true;
+            for (const auto source : safe->selected)
+                if (source >= 0 && static_cast<size_t> (source) < safe->shownNotes.size())
+                    all = all && (safe->shownNotes[static_cast<size_t> (source)].articulations & a) != 0;
+            safe->editSelected ([a, all] (model::Note& n)
+                                {
+                                    const auto was = n.articulations;
+                                    n.articulations = all ? static_cast<std::uint8_t> (n.articulations & ~a)
+                                                          : static_cast<std::uint8_t> (n.articulations | a);
+                                    return n.articulations != was;
+                                },
+                                juce::String (nt::articulationName (a)) + (all ? " removed" : " added"));
+        });
+    }
+
+    bool ScoreView::keyPressed (const juce::KeyPress& key)
+    {
+        if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && ! selected.empty())
+        {
+            deleteSelected();
+            return true;
+        }
+        if (key == juce::KeyPress::escapeKey && ! selected.empty())
+        {
+            selected.clear();
+            refresh();
+            return true;
+        }
+        if (key.getModifiers().isCommandDown() && (key.getTextCharacter() == '=' || key.getTextCharacter() == '+'))
+        {
+            setZoom (scoreCanvas.zoom() * 1.25f);
+            return true;
+        }
+        if (key.getModifiers().isCommandDown() && key.getTextCharacter() == '-')
+        {
+            setZoom (scoreCanvas.zoom() / 1.25f);
+            return true;
+        }
+        return false;
+    }
+
+    core::Result ScoreView::exportPdf (const juce::File& file) const
+    {
+        if (emptyText.isNotEmpty())
+            return core::Result::failure ("There is no score to export.");
+        // A4 at about 150 dpi: 1240 x 1754 pixels, drawn at 2x from a 620-pixel-wide layout.
+        constexpr int layoutWidth = 620;
+        ScoreCanvas paper;
+        paper.setPalette ({ juce::Colours::white, juce::Colours::black, juce::Colour (0xff333333), juce::Colour (0xff666666),
+                            juce::Colours::transparentBlack, juce::Colours::transparentBlack });
+        paper.setChords (scoreCanvas.chordSymbols());
+        paper.setScore (scoreCanvas.score(), 0.0);
+        const auto height = paper.layoutFor (layoutWidth - 40);
+        paper.setSize (layoutWidth - 40, height);
+        juce::Image tall (juce::Image::RGB, layoutWidth * 2, height * 2 + 4, true);
+        {
+            juce::Graphics g (tall);
+            g.fillAll (juce::Colours::white);
+            g.addTransform (juce::AffineTransform::scale (2.0f).translated (40.0f, 0.0f));
+            paper.paint (g);
+        }
+        std::vector<int> breaks;
+        for (const auto b : paper.systemBreaks())
+            breaks.push_back (b * 2);
+        const auto pageHeight = static_cast<int> (std::round (layoutWidth * 2 * 841.89 / 595.276)) - 120;   // less top/bottom margins
+        auto pages = paginate (tall, pageHeight, breaks);
+        // Margins: each page image sits 60 px below the top.
+        for (auto& page : pages)
+        {
+            juce::Image framed (juce::Image::RGB, page.getWidth(), pageHeight + 120, true);
+            juce::Graphics g (framed);
+            g.fillAll (juce::Colours::white);
+            g.drawImageAt (page, 0, 60);
+            page = framed;
+        }
+        return writeImagesAsPdf (file, pages);
+    }
+
+    void ScoreView::savePdf()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Export the score as PDF",
+                                                       juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Score.pdf"),
+                                                       "*.pdf");
+        juce::Component::SafePointer<ScoreView> safe (this);
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [safe] (const juce::FileChooser& fc)
+                              {
+                                  if (safe == nullptr || fc.getResult() == juce::File())
+                                      return;   // cancelled: nothing written
+                                  const auto file = fc.getResult().withFileExtension ("pdf");
+                                  if (const auto r = safe->exportPdf (file); r.failed())
+                                      safe->studio.setMessage ("Cannot export the PDF: " + juce::String::fromUTF8 (r.message().c_str()));
+                                  else
+                                      safe->studio.setMessage ("Score exported as " + file.getFileName());
+                              });
+    }
+
+    void ScoreView::printScore()
+    {
+        // JUCE has no print dialog on every system: the PDF opens in the system viewer, whose
+        // Print command sends it to a printer (or a PDF printer) with the usual dialog.
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio score.pdf");
+        if (const auto r = exportPdf (file); r.failed())
+        {
+            studio.setMessage ("Cannot prepare the score for printing: " + juce::String::fromUTF8 (r.message().c_str()));
+            return;
+        }
+        if (! file.startAsProcess())
+            studio.setMessage ("The score is ready at " + file.getFullPathName() + ". Open it and print from there.");
+        else
+            studio.setMessage ("The score opened in your PDF viewer: print it from there.");
+    }
+
+    void ScoreView::showExportMenu()
+    {
+        juce::PopupMenu menu;
+        menu.addItem (1, "Export PDF...");
+        menu.addItem (2, "Print (opens the PDF in your viewer)");
+        menu.addItem (3, "Save PNG image...");
+        juce::Component::SafePointer<ScoreView> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&saveButton), [safe] (int result)
+        {
+            if (safe == nullptr)
+                return;
+            if (result == 1)      safe->savePdf();
+            else if (result == 2) safe->printScore();
+            else if (result == 3) safe->saveImage();
+        });
     }
 }
