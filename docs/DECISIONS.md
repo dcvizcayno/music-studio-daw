@@ -273,6 +273,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** markers as clips on a marker track (heavier, and a track can be deleted by mistake); JUCE's RecentlyOpenedFilesList (needs the juce_gui_extra module only for this).
 - **Known limits:** no tempo or time-signature changes at markers (single tempo); markers do not move with ripple edits.
 
+## ADR-0029: Menu bar, session logs and audio engine switch
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part B)
+- **Menu bar:** File (new, open, open recent, save, save as, import audio, import MIDI, export, quit), Edit (undo, redo, split, delete, add marker, split piano hands, audio and MIDI settings), View (browser, co-producer, every dock view, larger dock, look), Transport (play, stop, record, start, markers, loop, metronome, MIDI panic, audio engine on) and Help (about, keyboard shortcuts, show log files). On macOS it is the system menu bar with About in the app menu; on Windows and Linux it is a 26 px bar above the transport, drawn with the look's tokens. Menu items show the same shortcuts the keyboard uses. New keys: Ctrl+Shift+P (MIDI panic, as well as Ctrl+.), Ctrl+Shift+I (import audio), Ctrl+Q (quit with the save prompt).
+- **Logs:** every start moves `Music Studio.log` to `Music Studio.prev.log` and starts a new log, so two sessions are always kept. The folder is `Logs` next to the app for a portable copy (a writable app folder with a file named `portable`), else `~/Library/Logs/Music Studio` on macOS and the per-user app-data folder elsewhere. Status messages (file names, never song or file contents, never keys) are logged. A crash writes `Music Studio-crash.txt` (time, version, OS, CPU, stack) and on Windows a minidump `Music Studio-crash.dmp`.
+- **Audio engine switch:** Transport > Audio engine on closes the audio device (stopping playback and finishing a recording first) so another app can use it, even in exclusive mode, and reopens the last device without a restart.
+- **Alternatives rejected:** JUCE's ApplicationCommandManager (more machinery than this app needs; one `perform` function serves the menu and tests); a third-party crash reporter (network and dependencies).
+- **Known limits:** no minidump on macOS or Linux (the system crash reporter covers them); the menu is in English only.
+
 ---
 
 ## Dependency and licence register

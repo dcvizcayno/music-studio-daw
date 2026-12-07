@@ -19,6 +19,7 @@ namespace ms::app
         dock that shows the instrument rack, piano roll or mixer, and a status bar. */
     class MainComponent final : public juce::Component,
                                 public juce::DragAndDropContainer,
+                                public juce::MenuBarModel,
                                 private Studio::Listener,
                                 private juce::Timer
     {
@@ -50,6 +51,13 @@ namespace ms::app
 
         /** Asks to save unsaved changes. Calls back with true when it is fine to continue. */
         void confirmDiscard (std::function<void (bool)> then);
+
+        // The menu bar (in the window on Windows and Linux, the system menu bar on macOS).
+        juce::StringArray getMenuBarNames() override;
+        juce::PopupMenu getMenuForIndex (int index, const juce::String& name) override;
+        void menuItemSelected (int itemId, int topLevelMenuIndex) override;
+        /** Runs one menu command (tests and the co-producer use the same ids). */
+        void perform (int commandId);
 
     private:
         void projectChanged() override;
@@ -111,6 +119,11 @@ namespace ms::app
         void rememberRecent();
         void showOpenMenu();
         void openFile (const juce::File&);
+        void importAudio();
+        void showAbout();
+        void showShortcuts();
+        std::unique_ptr<juce::MenuBarComponent> menuBar;
+        juce::PopupMenu appleMenu;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
     };

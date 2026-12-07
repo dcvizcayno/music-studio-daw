@@ -6,6 +6,7 @@
 #include <ms/model/Takes.h>
 
 #include "ProjectFile.h"
+#include "AppLog.h"
 #include "ui/LookAndFeel.h"
 #include "views/EffectEditor.h"
 
@@ -15,12 +16,50 @@ namespace ms::app
 {
     using namespace ui;
 
+    namespace
+    {
+        constexpr int menuBarHeight = 26;
+
+        enum Command
+        {
+            cmdNew = 1, cmdOpen, cmdSave, cmdSaveAs, cmdImportAudio, cmdImportMidi, cmdExport, cmdClearRecent, cmdQuit,
+            cmdUndo = 20, cmdRedo, cmdDelete, cmdSplit, cmdAddMarker, cmdSplitHands, cmdSettings,
+            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock,
+            cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
+            cmdAbout = 80, cmdShortcuts, cmdLogs,
+            cmdRecentBase = 100,   // + index
+            cmdLookBase = 200      // + index
+        };
+
+        juce::String keys (int key, juce::ModifierKeys mods = {})
+        {
+            return juce::KeyPress (key, mods, 0).getTextDescriptionWithIcons();
+        }
+
+        juce::PopupMenu::Item item (int id, const juce::String& text, const juce::String& shortcut = {}, bool enabled = true, bool ticked = false)
+        {
+            juce::PopupMenu::Item i (text);
+            i.itemID = id;
+            i.shortcutKeyDescription = shortcut;
+            i.isEnabled = enabled;
+            i.isTicked = ticked;
+            return i;
+        }
+    }
+
     MainComponent::MainComponent()
     {
         setOpaque (true);
         setWantsKeyboardFocus (true);
 
         addAndMakeVisible (transport);
+       #if JUCE_MAC
+        appleMenu.addItem (cmdAbout, "About Music Studio");
+        juce::MenuBarModel::setMacMainMenu (this, &appleMenu);
+       #else
+        menuBar = std::make_unique<juce::MenuBarComponent> (this);
+        addAndMakeVisible (*menuBar);
+       #endif
         addAndMakeVisible (browser);
         addAndMakeVisible (arrangement);
         addAndMakeVisible (splitBar);
@@ -130,6 +169,9 @@ namespace ms::app
 
     MainComponent::~MainComponent()
     {
+       #if JUCE_MAC
+        juce::MenuBarModel::setMacMainMenu (nullptr);
+       #endif
         studio.removeListener (this);
         closeAllPluginEditors();
     }
@@ -263,6 +305,8 @@ namespace ms::app
     void MainComponent::resized()
     {
         auto r = getLocalBounds();
+        if (menuBar != nullptr)
+            menuBar->setBounds (r.removeFromTop (menuBarHeight));
         transport.setBounds (r.removeFromTop (size::transportHeight));
         r.removeFromBottom (size::statusBarHeight);
         if (browserVisible)
@@ -285,7 +329,9 @@ namespace ms::app
         if (key == juce::KeyPress ('m', cmd, 0))                   { studio.addMarker (studio.playhead()); return true; }
         if (key == juce::KeyPress (']'))                           { studio.goToNextMarker(); return true; }
         if (key == juce::KeyPress ('['))                           { studio.goToPreviousMarker(); return true; }
-        if (key == juce::KeyPress ('.', cmd, 0))                   { studio.panic(); return true; }
+        if (key == juce::KeyPress ('.', cmd, 0)
+            || key == juce::KeyPress ('p', cmd | shift, 0))        { studio.panic(); return true; }
+        if (key == juce::KeyPress ('q', cmd, 0))                   { perform (cmdQuit); return true; }
         if (key.getModifiers() == juce::ModifierKeys (cmd) && key.getKeyCode() >= '1' && key.getKeyCode() <= '9')
         {
             studio.goToMarker (key.getKeyCode() - '1');
@@ -310,6 +356,7 @@ namespace ms::app
         if (key == juce::KeyPress ('o', cmd, 0))                   { openSong(); return true; }
         if (key == juce::KeyPress ('e', cmd, 0))                   { exportSong(); return true; }
         if (key == juce::KeyPress ('i', cmd, 0))                   { importMidi(); return true; }
+        if (key == juce::KeyPress ('i', cmd | shift, 0))           { importAudio(); return true; }
         if (key == juce::KeyPress ('n', cmd, 0))                   { newSong(); return true; }
         if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
             return arrangement.deleteSelection();
@@ -319,6 +366,7 @@ namespace ms::app
     void MainComponent::projectChanged()
     {
         rememberRecent();
+        menuItemsChanged();
         closePluginEditorsExcept (studio.player().plugins());
         repaint (getLocalBounds().removeFromBottom (size::statusBarHeight));
         if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
@@ -435,6 +483,239 @@ namespace ms::app
                                                                                   juce::String::fromUTF8 (result.message().c_str()));
                                   });
         });
+    }
+
+    // Menu bar ---------------------------------------------------------------------------------
+    juce::StringArray MainComponent::getMenuBarNames()
+    {
+        return { "File", "Edit", "View", "Transport", "Help" };
+    }
+
+    juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
+    {
+        const auto cmd = juce::ModifierKeys::commandModifier;
+        const auto shift = juce::ModifierKeys::shiftModifier;
+        juce::PopupMenu m;
+        if (index == 0)
+        {
+            m.addItem (item (cmdNew, "New song", keys ('n', cmd)));
+            m.addItem (item (cmdOpen, "Open...", keys ('o', cmd)));
+            juce::PopupMenu recent;
+            for (int i = 0; i < recentSongs.size() && i < 10; ++i)
+            {
+                const juce::File f (recentSongs[i]);
+                recent.addItem (item (cmdRecentBase + i, f.getFileNameWithoutExtension() + "   " + f.getParentDirectory().getFileName(), {},
+                                      f.existsAsFile()));
+            }
+            if (recentSongs.isEmpty())
+                recent.addItem (item (0, "No recent songs", {}, false));
+            recent.addSeparator();
+            recent.addItem (item (cmdClearRecent, "Clear recent songs", {}, ! recentSongs.isEmpty()));
+            m.addSubMenu ("Open recent", recent);
+            m.addSeparator();
+            m.addItem (item (cmdSave, "Save", keys ('s', cmd)));
+            m.addItem (item (cmdSaveAs, "Save as...", keys ('s', cmd | shift)));
+            m.addSeparator();
+            m.addItem (item (cmdImportAudio, "Import audio...", keys ('i', cmd | shift)));
+            m.addItem (item (cmdImportMidi, "Import MIDI...", keys ('i', cmd)));
+            m.addItem (item (cmdExport, "Export...", keys ('e', cmd)));
+           #if ! JUCE_MAC
+            m.addSeparator();
+            m.addItem (item (cmdQuit, "Quit", keys ('q', cmd)));
+           #endif
+        }
+        else if (index == 1)
+        {
+            m.addItem (item (cmdUndo, "Undo", keys ('z', cmd), studio.canUndo()));
+            m.addItem (item (cmdRedo, "Redo", keys ('z', cmd | shift), studio.canRedo()));
+            m.addSeparator();
+            m.addItem (item (cmdSplit, "Split clip at the playhead", "S"));
+            m.addItem (item (cmdDelete, "Delete selection", keys (juce::KeyPress::deleteKey)));
+            m.addItem (item (cmdAddMarker, "Add marker at the playhead", keys ('m', cmd)));
+            m.addItem (item (cmdSplitHands, "Split piano into left and right hands", {}, studio.project().findInstrument (studio.selectedInstrument()) != nullptr));
+            m.addSeparator();
+            m.addItem (item (cmdSettings, "Audio and MIDI settings..."));
+        }
+        else if (index == 2)
+        {
+            m.addItem (item (cmdBrowser, "Browser", "B", true, browserVisible));
+            m.addItem (item (cmdAssistant, "Co-producer", keys (juce::KeyPress::spaceKey, cmd | shift), true, assistantVisible));
+            m.addSeparator();
+            m.addItem (item (cmdRack, "Instrument rack", keys (juce::KeyPress::F6Key), true, currentDock == Dock::rack));
+            m.addItem (item (cmdPiano, "Piano roll", keys (juce::KeyPress::F7Key), true, currentDock == Dock::pianoRoll));
+            m.addItem (item (cmdScore, "Sheet music", keys (juce::KeyPress::F3Key), true, currentDock == Dock::score));
+            m.addItem (item (cmdLooper, "Looper", keys (juce::KeyPress::F4Key), true, currentDock == Dock::looper));
+            m.addItem (item (cmdAudio, "Audio editor", keys (juce::KeyPress::F5Key), true, currentDock == Dock::audio));
+            m.addItem (item (cmdTakes, "Takes", keys (juce::KeyPress::F8Key), true, currentDock == Dock::takes));
+            m.addItem (item (cmdMixer, "Mixer", keys (juce::KeyPress::F9Key), true, currentDock == Dock::mixer));
+            m.addItem (item (cmdBigDock, "Larger dock", {}, true, dockLarge));
+            m.addSeparator();
+            juce::PopupMenu lookMenu;
+            const auto current = appSettings != nullptr ? appSettings->getValue ("look", looks().front().id) : juce::String();
+            for (size_t i = 0; i < looks().size(); ++i)
+                lookMenu.addItem (item (cmdLookBase + static_cast<int> (i), looks()[i].name, {}, true, looks()[i].id == current));
+            m.addSubMenu ("Look", lookMenu);
+        }
+        else if (index == 3)
+        {
+            m.addItem (item (cmdPlay, studio.isPlaying() ? "Stop playing" : "Play", "Space"));
+            m.addItem (item (cmdStop, "Stop (again: back to start and silence notes)"));
+            m.addItem (item (cmdRecord, "Record", "R", true, studio.isRecording()));
+            m.addItem (item (cmdStart, "Go to start", keys (juce::KeyPress::homeKey)));
+            m.addItem (item (cmdPrevMarker, "Previous marker", "["));
+            m.addItem (item (cmdNextMarker, "Next marker", "]"));
+            m.addSeparator();
+            m.addItem (item (cmdLoop, "Loop", "L", true, studio.project().loopEnabled));
+            m.addItem (item (cmdMetronome, "Metronome", "M", true, studio.player().metronome()));
+            m.addSeparator();
+            m.addItem (item (cmdPanic, "MIDI panic", keys ('p', cmd | shift)));
+            m.addItem (item (cmdEngine, "Audio engine on", {}, true, studio.engineRunning()));
+        }
+        else if (index == 4)
+        {
+           #if ! JUCE_MAC
+            m.addItem (item (cmdAbout, "About Music Studio"));
+           #endif
+            m.addItem (item (cmdShortcuts, "Keyboard shortcuts"));
+            m.addItem (item (cmdLogs, "Show log files"));
+        }
+        return m;
+    }
+
+    void MainComponent::menuItemSelected (int itemId, int)
+    {
+        perform (itemId);
+    }
+
+    void MainComponent::perform (int c)
+    {
+        if (c >= cmdLookBase && c < cmdLookBase + static_cast<int> (looks().size()))
+        {
+            setLook (looks()[static_cast<size_t> (c - cmdLookBase)].id);
+            return;
+        }
+        if (c >= cmdRecentBase && c < cmdRecentBase + recentSongs.size())
+        {
+            const juce::File f (recentSongs[c - cmdRecentBase]);
+            if (f.existsAsFile())
+                openFile (f);
+            else
+                studio.setMessage ("That song is no longer at " + f.getFullPathName());
+            return;
+        }
+
+        switch (c)
+        {
+            case cmdNew:          newSong(); break;
+            case cmdOpen:         openSong(); break;
+            case cmdSave:         saveSong (false); break;
+            case cmdSaveAs:       saveSong (true); break;
+            case cmdImportAudio:  importAudio(); break;
+            case cmdImportMidi:   importMidi(); break;
+            case cmdExport:       exportSong(); break;
+            case cmdClearRecent:
+                recentSongs.clear();
+                if (appSettings != nullptr)
+                {
+                    appSettings->setValue ("recentSongs", juce::String());
+                    appSettings->saveIfNeeded();
+                }
+                menuItemsChanged();
+                break;
+            case cmdQuit:         juce::JUCEApplication::getInstance()->systemRequestedQuit(); break;
+            case cmdUndo:         studio.undo(); break;
+            case cmdRedo:         studio.redo(); break;
+            case cmdDelete:       arrangement.deleteSelection(); break;
+            case cmdSplit:        arrangement.splitAtPlayhead(); break;
+            case cmdAddMarker:    studio.addMarker (studio.playhead()); break;
+            case cmdSplitHands:   studio.splitIntoHands (studio.selectedInstrument()); break;
+            case cmdSettings:     showSettings(); break;
+            case cmdBrowser:      toggleBrowser(); break;
+            case cmdAssistant:    toggleAssistant(); break;
+            case cmdRack:         showDock (Dock::rack); break;
+            case cmdPiano:        showDock (Dock::pianoRoll); break;
+            case cmdMixer:        showDock (Dock::mixer); break;
+            case cmdTakes:        showDock (Dock::takes); break;
+            case cmdAudio:        showDock (Dock::audio); break;
+            case cmdLooper:       showDock (Dock::looper); break;
+            case cmdScore:        showDock (Dock::score); break;
+            case cmdBigDock:      if (maximiseDock.onClick) maximiseDock.onClick(); break;
+            case cmdPlay:         studio.togglePlay(); break;
+            case cmdStop:         studio.stop(); break;
+            case cmdRecord:       studio.toggleRecord(); break;
+            case cmdLoop:         studio.toggleLoop(); break;
+            case cmdMetronome:    studio.toggleMetronome(); break;
+            case cmdStart:        studio.setPlayhead (0.0); break;
+            case cmdPrevMarker:   studio.goToPreviousMarker(); break;
+            case cmdNextMarker:   studio.goToNextMarker(); break;
+            case cmdPanic:        studio.panic(); studio.setMessage ("MIDI panic: all notes off"); break;
+            case cmdEngine:       studio.setEngineRunning (! studio.engineRunning()); break;
+            case cmdAbout:        showAbout(); break;
+            case cmdShortcuts:    showShortcuts(); break;
+            case cmdLogs:         applog::folder().createDirectory(); applog::currentLog().revealToUser(); break;
+            default: break;
+        }
+    }
+
+    void MainComponent::showAbout()
+    {
+        juce::String text;
+        text << "Version " << juce::JUCEApplication::getInstance()->getApplicationVersion() << "\n"
+             << juce::SystemStats::getOperatingSystemName() << "\n\n"
+             << "Copyright (c) 2026 Daniel Vizcayno. All rights reserved.\n\n"
+             << "Built with JUCE. Uses TinySoundFont (MIT), GeneralUser GS (its own licence), the Inter, JetBrains Mono, "
+             << "Instrument Serif and Bravura fonts (SIL Open Font License 1.1) and the CLAP and VST3 SDKs (MIT).\n\n"
+             << "Logs: " << applog::folder().getFullPathName();
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::NoIcon)
+                                          .withTitle ("Music Studio")
+                                          .withMessage (text)
+                                          .withButton ("OK")
+                                          .withAssociatedComponent (this),
+                                      nullptr);
+    }
+
+    void MainComponent::showShortcuts()
+    {
+        const juce::String text =
+            "Transport\n"
+            "  Space  play or stop      R  record      L  loop      M  metronome\n"
+            "  Home  go to start      [ and ]  previous and next marker\n"
+            "  Ctrl+Shift+P or Ctrl+.  MIDI panic\n\n"
+            "Song\n"
+            "  Ctrl+N  new      Ctrl+O  open      Ctrl+S  save      Ctrl+Shift+S  save as\n"
+            "  Ctrl+I  import MIDI      Ctrl+Shift+I  import audio      Ctrl+E  export\n"
+            "  Ctrl+Z  undo      Ctrl+Shift+Z or Ctrl+Y  redo      Ctrl+Q  quit\n\n"
+            "Arrangement\n"
+            "  S  split at the playhead      Delete  delete selection\n"
+            "  Ctrl+M  add marker      Ctrl+1..9  go to marker 1..9\n\n"
+            "Views\n"
+            "  B  browser      F3  score      F4  looper      F5  audio editor      F6  rack\n"
+            "  F7  piano roll      F8  takes      F9  mixer      Ctrl+Shift+Space  co-producer\n\n"
+            "On macOS, Ctrl is the Command key.";
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::NoIcon)
+                                          .withTitle ("Keyboard shortcuts")
+                                          .withMessage (text)
+                                          .withButton ("OK")
+                                          .withAssociatedComponent (this),
+                                      nullptr);
+    }
+
+    void MainComponent::importAudio()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Import audio", studio.userLibraryFolder(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::canSelectMultipleItems,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  const auto bar = studio.project().beatsPerBar();
+                                  const auto at = std::floor (studio.playhead() / bar) * bar;
+                                  for (const auto& file : fc.getResults())
+                                      if (const auto r = studio.importAudio (file, at); r.failed())
+                                          juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import failed",
+                                                                                  juce::String::fromUTF8 (r.message().c_str()));
+                              });
     }
 
     void MainComponent::rememberRecent()

@@ -15,6 +15,8 @@ const PAIRS = [
   ["text", "canvas", 4.5, "body text"],
   ["text", "panel", 4.5, "body text"],
   ["text", "control", 4.5, "button labels"],
+  ["text", "controlHover", 4.5, "menu bar item under the pointer"],
+  ["text", "controlDown", 4.5, "open menu bar item"],
   ["textDim", "panel", 4.5, "secondary text"],
   ["textDim", "control", 4.5, "secondary text on controls"],
   ["textFaint", "panel", 3.0, "hints and meta (large or non-essential)"],
