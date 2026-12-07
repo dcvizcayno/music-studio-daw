@@ -129,6 +129,8 @@ namespace ms::ui
 
     /** Display serif (Instrument Serif) for editorial headings in web-style looks. */
     [[nodiscard]] juce::Font displayFont (float height);
+    /** Music notation glyphs (Bravura, SMuFL code points). */
+    [[nodiscard]] juce::Font musicFont (float height);
 
     /** Shared drawing helpers so every surface is drawn the same way. */
     void drawPanelHeader (juce::Graphics&, juce::Rectangle<int> area, const juce::String& title);

@@ -33,13 +33,14 @@ namespace ms::app
         dockHolder.addChildComponent (takes);
         dockHolder.addChildComponent (audioEditor);
         dockHolder.addChildComponent (looper);
+        dockHolder.addChildComponent (score);
         dockHolder.addAndMakeVisible (dockTabs);
         dockHolder.addAndMakeVisible (maximiseDock);
         dockHolder.onResize = [this]
         {
             // The switcher sits over the left part of the docked view's header row.
             auto r = dockHolder.getLocalBounds();
-            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &mixer, &takes, &audioEditor, &looper })
+            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &mixer, &takes, &audioEditor, &looper, &score })
                 view->setBounds (r);
             auto tabs = r.removeFromTop (size::panelHeaderHeight + 4).reduced (space::sm, 4);
             dockTabs.setBounds (tabs.removeFromLeft (dockTabsWidth - space::sm * 2));
@@ -141,6 +142,7 @@ namespace ms::app
         takes.setVisible (d == Dock::takes);
         audioEditor.setVisible (d == Dock::audio);
         looper.setVisible (d == Dock::looper);
+        score.setVisible (d == Dock::score);
         dockTabs.toFront (false);
         maximiseDock.toFront (false);
     }
@@ -247,7 +249,7 @@ namespace ms::app
         g.drawText (deviceText, status.removeFromLeft (deviceWidth), juce::Justification::centredLeft, true);
 
         g.setColour (colour::textFaint);
-        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F8 takes   F9 mixer   F5 audio   F4 looper   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
+        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F8 takes   F9 mixer   F5 audio   F4 looper   F3 score   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
         const auto hintWidth = static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), hints)) + 8;
         if (status.getWidth() > hintWidth + 200)
             g.drawText (hints, status.removeFromRight (hintWidth), juce::Justification::centredRight, true);
@@ -286,6 +288,7 @@ namespace ms::app
         if (key == juce::KeyPress (juce::KeyPress::F7Key))         { showDock (Dock::pianoRoll); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F8Key))         { showDock (Dock::takes); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F5Key))         { showDock (Dock::audio); return true; }
+        if (key == juce::KeyPress (juce::KeyPress::F3Key))         { showDock (Dock::score); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F4Key))         { showDock (Dock::looper); looper.grabKeyboardFocus(); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F9Key))         { showDock (Dock::mixer); return true; }
         if (key == juce::KeyPress ('z', cmd, 0))                   { studio.undo(); return true; }
@@ -832,6 +835,46 @@ namespace ms::app
                 studio.undo();   // back to the song as it was
             }
             loopFolder.deleteRecursively();
+        }
+
+        // Score: a four-bar piano part (melody with beams, ties and accidentals over left-hand chords).
+        {
+            auto& s = studio.project();
+            const auto before = s;
+            const auto piano = s.addInstrument ("Piano", model::InstrumentKind::synth);
+            const auto patternId = s.addPattern ("Piano part");
+            if (auto* pat = s.findPattern (patternId))
+            {
+                pat->lengthSteps = 64;
+                auto& partNotes = pat->notes[piano];
+                auto add = [&partNotes, &s] (double start, double length, int key)
+                {
+                    model::Note note;
+                    note.id = s.newId();
+                    note.startBeat = start;
+                    note.lengthBeats = length;
+                    note.key = key;
+                    partNotes.push_back (note);
+                };
+                // Right hand
+                const double melody[][3] { { 0, 1.5, 76 }, { 1.5, 0.5, 74 }, { 2, 0.5, 72 }, { 2.5, 0.5, 74 }, { 3, 1.5, 76 },
+                                           { 4.5, 0.25, 79 }, { 4.75, 0.25, 78 }, { 5, 0.5, 76 }, { 5.5, 0.5, 74 }, { 6, 2, 72 },
+                                           { 8, 0.5, 69 }, { 8.5, 0.5, 71 }, { 9, 0.5, 72 }, { 9.5, 0.5, 74 }, { 10, 1, 76 }, { 11, 1, 80 },
+                                           { 12, 3, 81 }, { 15, 1, 79 } };
+                for (const auto& m : melody)
+                    add (m[0], m[1], static_cast<int> (m[2]));
+                // Left hand
+                const int leftHand[][3] { { 48, 55, 64 }, { 43, 50, 59 }, { 45, 52, 60 }, { 41, 48, 57 } };
+                for (int b = 0; b < 4; ++b)
+                    for (const auto k : leftHand[b])
+                        add (b * 4.0, 4.0, k);
+            }
+            studio.checkpointFrom (before);
+            studio.selectPattern (patternId);
+            studio.selectInstrument (piano);
+            showDock (Dock::score);
+            shoot ("24-score");
+            studio.undo();
         }
 
         if (offline)

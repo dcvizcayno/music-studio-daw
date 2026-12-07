@@ -43,6 +43,7 @@ namespace ms::ui
         juce::Path punch();     ///< recording options: a dot between punch brackets
         juce::Path takes();     ///< stacked take lanes, one picked
         juce::Path pads();      ///< the looper: a grid of pads
+        juce::Path score();     ///< sheet music: staff lines and a note
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */
