@@ -8,6 +8,7 @@
 #include "views/MixerView.h"
 #include "views/PatternView.h"
 #include "views/PianoRollView.h"
+#include "views/LooperView.h"
 #include "views/TakesView.h"
 #include "views/TransportBar.h"
 
@@ -21,7 +22,7 @@ namespace ms::app
                                 private juce::Timer
     {
     public:
-        enum class Dock { rack = 0, pianoRoll = 1, mixer = 2, takes = 3, audio = 4 };
+        enum class Dock { rack = 0, pianoRoll = 1, mixer = 2, takes = 3, audio = 4, looper = 5 };
 
         MainComponent();
         ~MainComponent() override;
@@ -73,13 +74,15 @@ namespace ms::app
         MixerView mixer { studio };
         TakesView takes { studio };
         AudioEditorView audioEditor { studio };
+        LooperView looper { studio };
         AssistantPanel assistant { studio };
 
         ui::Segmented dockTabs { { { "Rack", ui::icons::steps(), "Instrument rack: step sequencer and instruments (F6)" },
-                                   { "Piano roll", ui::icons::piano(), "Notes of the selected instrument (F7)" },
+                                   { "Piano", ui::icons::piano(), "Notes of the selected instrument (F7)" },
                                    { "Mixer", ui::icons::mixer(), "Channel strips and effects (F9)" },
                                    { "Takes", ui::icons::takes(), "Comp the selected track's takes (F8)" },
-                                   { "Audio", ui::icons::wave(), "Edit the selected audio clip's sound (F5)" } } };
+                                   { "Audio", ui::icons::wave(), "Edit the selected audio clip's sound (F5)" },
+                                   { "Looper", ui::icons::pads(), "Record and launch loops in time with the song (F4)" } } };
         ui::IconButton maximiseDock { "Give the dock more room", ui::icons::arrange() };
 
         struct DockHolder final : juce::Component

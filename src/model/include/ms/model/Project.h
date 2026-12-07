@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -243,6 +244,42 @@ namespace ms::model
         static constexpr size_t maxPoints = 4096;
     };
 
+    /** When a looper pad starts or stops after you press it. */
+    enum class LaunchQuantize { bar, beat, off };
+
+    /** One looper pad: an audio loop that plays in time with the song, independent of
+        the arrangement. An empty pad has no audio file. */
+    struct LooperPad
+    {
+        std::string name;
+        std::string audioFile;      ///< empty = nothing recorded or loaded yet
+        double lengthBeats = 0.0;   ///< the loop's length; the file is stretched to fit (varispeed)
+        float gain = 1.0f;          ///< linear, 0..2
+        int mixerChannel = 0;       ///< 0 = master
+
+        [[nodiscard]] bool empty() const noexcept { return audioFile.empty() || lengthBeats <= 0.0; }
+    };
+
+    /** The live looper: a grid of pads you record into or load files onto, then launch,
+        stop and layer while the transport runs. See ADR-0023. */
+    struct Looper
+    {
+        static constexpr int numPads = 16;
+        static constexpr int maxRecordBars = 16;
+
+        std::array<LooperPad, numPads> pads {};
+        int recordBars = 2;                              ///< length of a new recording, 1..maxRecordBars
+        LaunchQuantize quantize = LaunchQuantize::bar;
+
+        [[nodiscard]] bool isDefault() const noexcept
+        {
+            for (const auto& pad : pads)
+                if (! pad.empty() || ! pad.name.empty())
+                    return false;
+            return recordBars == 2 && quantize == LaunchQuantize::bar;
+        }
+    };
+
     /** How the mixer channels connect, after cycles are removed. */
     struct MixGraph
     {
@@ -273,6 +310,7 @@ namespace ms::model
         std::vector<Track> tracks;
         std::vector<MixerChannel> mixer;   ///< [0] is master
         std::vector<AutomationLane> automation;
+        Looper looper;
 
         static constexpr size_t maxAutomationLanes = 64;
 

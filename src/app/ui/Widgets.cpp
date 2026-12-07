@@ -157,6 +157,18 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path pads()
+        {
+            // Four pads, one lit (drawn solid), the others as outlines.
+            juce::Path outlines;
+            outlines.addRoundedRectangle (13.0f, 4.0f, 7.0f, 7.0f, 1.5f);
+            outlines.addRoundedRectangle (4.0f, 13.0f, 7.0f, 7.0f, 1.5f);
+            outlines.addRoundedRectangle (13.0f, 13.0f, 7.0f, 7.0f, 1.5f);
+            auto out = stroked (outlines, 1.6f);
+            out.addRoundedRectangle (4.0f, 4.0f, 7.0f, 7.0f, 1.5f);
+            return out;
+        }
+
         juce::Path follow()
         {
             juce::Path p;

@@ -42,6 +42,7 @@ namespace ms::ui
         juce::Path quantize();  ///< notes snapping to grid lines
         juce::Path punch();     ///< recording options: a dot between punch brackets
         juce::Path takes();     ///< stacked take lanes, one picked
+        juce::Path pads();      ///< the looper: a grid of pads
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */

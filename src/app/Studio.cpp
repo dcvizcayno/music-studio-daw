@@ -979,6 +979,7 @@ namespace ms::app
     void Studio::timerCallback()
     {
         audio.projectPlayer().collectGarbage();
+        pollLooper();
         if (isRecording())
             drainRecordedMidi();   // keeps the capture FIFO from filling on long takes
 
@@ -992,5 +993,309 @@ namespace ms::app
             lastPlaying = playing;
             listeners.call ([] (Listener& l) { l.transportChanged(); });
         }
+    }
+}
+
+// -------------------------------------------------------------------------------------
+// Looper (ADR-0023)
+namespace ms::app
+{
+    namespace
+    {
+        bool validPad (int pad) noexcept { return pad >= 0 && pad < model::Looper::numPads; }
+        juce::String padLabel (int pad) { return "Pad " + juce::String (pad + 1); }
+    }
+
+    void Studio::looperPress (int pad)
+    {
+        if (! validPad (pad))
+            return;
+        auto& player = audio.projectPlayer();
+        using Phase = engine::ProjectPlayer::LoopRecordPhase;
+        const auto phase = player.looperRecordPhase();
+        if (player.looperRecordPad() == pad && (phase == Phase::armed || phase == Phase::recording))
+        {
+            looperCancelRecording();
+            return;
+        }
+
+        const auto& slot = song.looper.pads[static_cast<size_t> (pad)];
+        if (slot.empty())
+        {
+            looperRecord (pad);
+            return;
+        }
+
+        const auto state = player.looperPadState (pad);
+        using State = engine::ProjectPlayer::PadState;
+        if (state == State::playing || state == State::queuedPlay)
+        {
+            player.looperStop (pad);
+            return;
+        }
+        player.looperLaunch (pad);
+        if (! player.isPlaying())
+        {
+            player.play();
+            listeners.call ([] (Listener& l) { l.transportChanged(); });
+        }
+    }
+
+    void Studio::looperRecord (int pad)
+    {
+        if (! validPad (pad))
+            return;
+        auto& player = audio.projectPlayer();
+        const auto status = audio.deviceStatus();
+        if (! status.isOpen || status.activeInputChannels <= 0)
+        {
+            setMessage ("The looper records from the audio input: turn on an input in Settings first.");
+            return;
+        }
+        if (player.looperRecordPhase() != engine::ProjectPlayer::LoopRecordPhase::none)
+        {
+            setMessage ("The looper is already recording. Press the recording pad to cancel it.");
+            return;
+        }
+        const auto beats = song.looper.recordBars * song.beatsPerBar();
+        if (! player.looperRecord (pad, beats, status.reportedInputLatencySamples + status.reportedOutputLatencySamples))
+        {
+            setMessage ("The looper could not start recording.");
+            return;
+        }
+        player.looperStop (pad);
+        if (! player.isPlaying())
+        {
+            player.play();
+            listeners.call ([] (Listener& l) { l.transportChanged(); });
+        }
+        setMessage (padLabel (pad) + ": recording " + juce::String (song.looper.recordBars)
+                    + (song.looper.recordBars == 1 ? " bar" : " bars") + " from the next bar.");
+    }
+
+    void Studio::looperOverdub (int pad)
+    {
+        if (! validPad (pad))
+            return;
+        const auto& slot = song.looper.pads[static_cast<size_t> (pad)];
+        if (slot.empty())
+        {
+            looperRecord (pad);
+            return;
+        }
+        auto& player = audio.projectPlayer();
+        const auto status = audio.deviceStatus();
+        if (! status.isOpen || status.activeInputChannels <= 0)
+        {
+            setMessage ("The looper records from the audio input: turn on an input in Settings first.");
+            return;
+        }
+        if (player.looperRecordPhase() != engine::ProjectPlayer::LoopRecordPhase::none)
+        {
+            setMessage ("The looper is already recording. Press the recording pad to cancel it.");
+            return;
+        }
+        const auto base = player.loadAudio (slot.audioFile);
+        if (base == nullptr || ! player.looperRecord (pad, slot.lengthBeats,
+                                                      status.reportedInputLatencySamples + status.reportedOutputLatencySamples, base))
+        {
+            setMessage ("The looper could not start the overdub.");
+            return;
+        }
+        player.looperLaunch (pad);
+        if (! player.isPlaying())
+        {
+            player.play();
+            listeners.call ([] (Listener& l) { l.transportChanged(); });
+        }
+        setMessage (padLabel (pad) + ": overdub from the loop start.");
+    }
+
+    void Studio::looperCancelRecording()
+    {
+        audio.projectPlayer().looperCancelRecording();
+    }
+
+    void Studio::looperStopAll()
+    {
+        auto& player = audio.projectPlayer();
+        player.looperStopAll();
+        player.looperCancelRecording();
+    }
+
+    core::Result Studio::looperLoadFile (int pad, const juce::File& file)
+    {
+        if (! validPad (pad))
+            return core::Result::failure ("No such pad.");
+        juce::AudioBuffer<float> buffer;
+        double rate = 0.0;
+        if (const auto r = readAudioFile (file, buffer, rate); r.failed())
+            return r;
+        if (buffer.getNumSamples() < 2 || rate <= 0.0)
+            return core::Result::failure ("The file holds no audio.");
+
+        const auto seconds = buffer.getNumSamples() / rate;
+        const auto barBeats = song.beatsPerBar();
+        const auto bars = std::clamp (std::round (seconds * song.bpm / 60.0 / barBeats), 1.0, 64.0);
+
+        checkpoint();
+        auto& slot = song.looper.pads[static_cast<size_t> (pad)];
+        slot.audioFile = file.getFullPathName().toStdString();
+        slot.lengthBeats = bars * barBeats;
+        slot.name = file.getFileNameWithoutExtension().toStdString();
+        changed();
+        setMessage (padLabel (pad) + ": " + file.getFileName() + " as " + juce::String (static_cast<int> (bars))
+                    + (bars == 1.0 ? " bar." : " bars."));
+        return core::Result::success();
+    }
+
+    void Studio::looperClear (int pad)
+    {
+        if (! validPad (pad))
+            return;
+        auto& player = audio.projectPlayer();
+        if (player.looperRecordPad() == pad)
+            player.looperCancelRecording();
+        player.looperStop (pad);
+        checkpoint();
+        song.looper.pads[static_cast<size_t> (pad)] = model::LooperPad {};
+        changed();
+    }
+
+    void Studio::looperSetGain (int pad, float gain)
+    {
+        if (! validPad (pad))
+            return;
+        checkpoint();
+        song.looper.pads[static_cast<size_t> (pad)].gain = std::clamp (gain, 0.0f, 2.0f);
+        changed();
+    }
+
+    void Studio::looperSetChannel (int pad, int channel)
+    {
+        if (! validPad (pad) || channel < 0 || channel >= static_cast<int> (song.mixer.size()))
+            return;
+        checkpoint();
+        song.looper.pads[static_cast<size_t> (pad)].mixerChannel = channel;
+        changed();
+    }
+
+    void Studio::looperRename (int pad, const std::string& name)
+    {
+        if (! validPad (pad))
+            return;
+        checkpoint();
+        song.looper.pads[static_cast<size_t> (pad)].name = name;
+        changed();
+    }
+
+    void Studio::looperSetRecordBars (int bars)
+    {
+        checkpoint();
+        song.looper.recordBars = std::clamp (bars, 1, model::Looper::maxRecordBars);
+        changed();
+    }
+
+    void Studio::looperSetQuantize (model::LaunchQuantize q)
+    {
+        checkpoint();
+        song.looper.quantize = q;
+        changed();
+    }
+
+    model::Id Studio::looperToArrangement (int pad)
+    {
+        if (! validPad (pad))
+            return model::invalidId;
+        const auto slot = song.looper.pads[static_cast<size_t> (pad)];
+        if (slot.empty())
+        {
+            setMessage ("That pad is empty.");
+            return model::invalidId;
+        }
+        juce::AudioBuffer<float> buffer;
+        double rate = 0.0;
+        if (const auto r = readAudioFile (juce::File (juce::String::fromUTF8 (slot.audioFile.c_str())), buffer, rate);
+            r.failed() || buffer.getNumSamples() < 2)
+        {
+            setMessage ("Cannot read the pad's audio.");
+            return model::invalidId;
+        }
+
+        // Arrangement clips play at the file's own speed, so fit the loop to the song tempo first.
+        auto file = slot.audioFile;
+        const auto wanted = static_cast<int> (std::llround (slot.lengthBeats * 60.0 / song.bpm * rate));
+        if (std::abs (wanted - buffer.getNumSamples()) > static_cast<int> (rate * 0.0005))
+        {
+            const auto fitted = resampled (buffer, static_cast<double> (buffer.getNumSamples()), static_cast<double> (wanted));
+            const auto out = looperFolder().getNonexistentChildFile (padLabel (pad) + " fitted", ".wav");
+            if (const auto r = writeFloatWav (out, fitted, rate); r.failed())
+            {
+                setMessage ("Cannot write the fitted loop: " + juce::String::fromUTF8 (r.message().c_str()));
+                return model::invalidId;
+            }
+            file = out.getFullPathName().toStdString();
+        }
+
+        const auto from = song.loopEnabled && song.loopEndBeat > song.loopStartBeat ? song.loopStartBeat : 0.0;
+        const auto to = song.loopEnabled && song.loopEndBeat > song.loopStartBeat ? song.loopEndBeat : 4.0 * slot.lengthBeats;
+
+        checkpoint();
+        const auto name = slot.name.empty() ? padLabel (pad).toStdString() : slot.name;
+        const auto trackId = song.addTrack (name);
+        if (auto* track = song.findTrack (trackId))
+            track->mixerChannel = slot.mixerChannel;
+        int clips = 0;
+        for (double at = from; at < to - 1.0e-6 && clips < 512; at += slot.lengthBeats, ++clips)
+        {
+            const auto id = song.addAudioClip (trackId, file, at, std::min (slot.lengthBeats, to - at));
+            if (auto* clip = song.findClip (id))
+                clip->gain = slot.gain;
+        }
+        selectTrack (trackId);
+        changed();
+        setMessage (juce::String::fromUTF8 (name.c_str()) + ": " + juce::String (clips) + " copies on a new track.");
+        return trackId;
+    }
+
+    void Studio::pollLooper()
+    {
+        auto& player = audio.projectPlayer();
+        using Phase = engine::ProjectPlayer::LoopRecordPhase;
+        const auto phase = player.looperRecordPhase();
+        if (phase == Phase::cancelled)
+        {
+            player.looperReleaseRecording();
+            setMessage ("Looper recording cancelled.");
+            return;
+        }
+        if (phase != Phase::done)
+            return;
+
+        int pad = 0;
+        double beats = 0.0, rate = 0.0;
+        juce::AudioBuffer<float> loop;
+        const bool overdub = player.looperRecordIsOverdub();
+        if (! player.copyFinishedLoop (pad, beats, loop, rate))
+            return;
+
+        const auto file = looperFolder().getNonexistentChildFile (padLabel (pad) + " "
+                                                                  + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
+        if (const auto r = writeFloatWav (file, loop, rate); r.failed())
+        {
+            player.looperReleaseRecording();
+            setMessage ("Cannot save the loop: " + juce::String::fromUTF8 (r.message().c_str()));
+            return;
+        }
+
+        checkpoint();   // one undo step per take
+        auto& slot = song.looper.pads[static_cast<size_t> (pad)];
+        slot.audioFile = file.getFullPathName().toStdString();
+        slot.lengthBeats = beats;
+        if (slot.name.empty())
+            slot.name = padLabel (pad).toStdString();
+        changed();                       // publishes the song with the new file...
+        player.looperReleaseRecording(); // ...then playback moves over to it without a gap
+        setMessage (padLabel (pad) + (overdub ? ": overdub added." : ": loop recorded."));
     }
 }

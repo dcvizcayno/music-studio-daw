@@ -528,3 +528,40 @@ TEST_CASE ("The co-producer adds and changes General MIDI sounds", "[assistant][
     REQUIRE (r.ok);
     CHECK_FALSE (SongTools::run (p, "set_instrument", juce::JSON::parse ("{\"instrument_id\": " + r.data["id"].toString() + ", \"sound\": \"Violin\"}")).ok);
 }
+
+TEST_CASE ("The co-producer arranges looper pads but cannot record them", "[assistant][looper]")
+{
+    model::Project p;
+    p.mixer.push_back ({ "Loops", 1.0f, 0.0f, false, false, {}, {}, 0 });
+    p.looper.pads[2].audioFile = "/loops/keys.wav";
+    p.looper.pads[2].lengthBeats = 8.0;
+
+    auto song = SongTools::describeSong (p);
+    const auto* pads = song["looper"]["pads"].getArray();
+    REQUIRE (pads != nullptr);
+    REQUIRE (pads->size() == 1);
+    CHECK (static_cast<int> ((*pads)[0]["pad"]) == 3);
+    CHECK (static_cast<double> ((*pads)[0]["length_bars"]) == 2.0);
+
+    auto r = SongTools::run (p, "set_looper_pad", json (R"({"pad": 3, "name": "Keys", "level_db": -6, "channel": 1, "length_bars": 4})"));
+    REQUIRE (r.ok);
+    const auto& slot = p.looper.pads[2];
+    CHECK (slot.name == "Keys");
+    CHECK (std::abs (slot.gain - juce::Decibels::decibelsToGain (-6.0f)) < 1.0e-4f);
+    CHECK (slot.mixerChannel == 1);
+    CHECK (slot.lengthBeats == 16.0);
+
+    CHECK_FALSE (SongTools::run (p, "set_looper_pad", json (R"({"pad": 17, "name": "X"})")).ok);
+    CHECK_FALSE (SongTools::run (p, "set_looper_pad", json (R"({"pad": 1, "length_bars": 2})")).ok);   // empty pad
+    CHECK_FALSE (SongTools::run (p, "set_looper_pad", json (R"({"pad": 3, "channel": 5})")).ok);
+
+    r = SongTools::run (p, "set_looper", json (R"({"record_bars": 4, "launch": "beat"})"));
+    REQUIRE (r.ok);
+    CHECK (p.looper.recordBars == 4);
+    CHECK (p.looper.quantize == model::LaunchQuantize::beat);
+    CHECK_FALSE (SongTools::run (p, "set_looper", json (R"({"launch": "whenever"})")).ok);
+
+    r = SongTools::run (p, "set_looper_pad", json (R"({"pad": 3, "clear": true})"));
+    REQUIRE (r.ok);
+    CHECK (p.looper.pads[2].empty());
+}

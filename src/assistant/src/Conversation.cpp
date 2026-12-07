@@ -23,6 +23,8 @@ namespace ms::assistant
                "- Mixer channels have insert effects (built-in or plugin), sends to other channels, and an output that "
                "is the master or another channel (a bus). Use a bus with a reverb and sends for shared space; "
                "a compressor keyed by the kick channel (sidechain) for pumping.\n"
+               "- The looper holds 16 pads of audio loops the user records or launches live. You can name pads, set "
+               "their level, channel and length, or clear them (set_looper_pad), but never record or launch them.\n"
                "- Automation lanes move a channel's volume, pan or a built-in effect parameter over the song "
                "(fades, filter sweeps, builds). Points are in bars; volume values are in dB.\n"
                "- Tracks can be muted or soloed (while any track is soloed only soloed tracks play) and reordered.\n"
