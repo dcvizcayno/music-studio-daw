@@ -86,9 +86,32 @@ jobs:
           path: screenshots/
           retention-days: 14
 
+      # upload-artifact drops Unix file permissions, so the Mac and Linux apps go in a
+      # tar.gz that keeps the executable bit. The Mac app gets an ad-hoc signature
+      # (Apple Silicon refuses unsigned code); it is not notarised.
+      - name: Package app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --deep -s - "build/src/app/MusicStudio_artefacts/Release/Music Studio.app"
+          mkdir -p package
+          tar -czf package/MusicStudio-macOS.tar.gz -C build/src/app/MusicStudio_artefacts/Release "Music Studio.app"
+
+      - name: Package app (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p package
+          tar -czf package/MusicStudio-Linux.tar.gz -C build/src/app/MusicStudio_artefacts/Release "Music Studio"
+
+      - name: Package app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item "build/src/app/MusicStudio_artefacts/Release/Music Studio.exe" package/
+
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
           name: MusicStudio-${{ runner.os }}
-          path: build/src/app/MusicStudio_artefacts/Release/
-          retention-days: 7
+          path: package/
+          retention-days: 14
