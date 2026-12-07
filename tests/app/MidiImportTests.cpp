@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -196,4 +197,37 @@ TEST_CASE ("With General MIDI sounds, imported parts keep their programs and dru
                 keys.push_back (n.key);
     std::sort (keys.begin(), keys.end());
     CHECK (keys == std::vector<int> { 36, 38, 49, 56 });
+}
+
+TEST_CASE ("Program changes after the first note become the pattern's program lane", "[midi][import][program]")
+{
+    constexpr int ppq = 480;
+    juce::MidiMessageSequence part;
+    part.addEvent (juce::MidiMessage::programChange (1, 0), 0);                     // piano: the instrument's sound
+    part.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+    part.addEvent (juce::MidiMessage::noteOff (1, 60), ppq);
+    part.addEvent (juce::MidiMessage::programChange (1, 48), ppq * 2);              // strings from beat 2
+    part.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 100), ppq * 2);
+    part.addEvent (juce::MidiMessage::noteOff (1, 64), ppq * 3);
+    part.updateMatchedPairs();
+    juce::MidiFile file;
+    file.setTicksPerQuarterNote (ppq);
+    file.addTrack (part);
+    juce::MemoryOutputStream out;
+    REQUIRE (file.writeTo (out, 1));
+
+    model::Project song;
+    app::MidiImportResult info;
+    REQUIRE (app::importMidiData (out.getData(), out.getDataSize(), "Song", song, 0.0, info, true).ok());
+    REQUIRE (song.instruments.size() == 1);
+    const auto& inst = song.instruments[0];
+    CHECK (inst.program == 0);
+    CHECK (inst.followProgramChanges);
+    REQUIRE (song.patterns.size() == 1);
+    const auto& lanes = song.patterns[0].controls.at (inst.id);
+    REQUIRE (lanes.count (model::programLane) == 1);
+    const auto& lane = lanes.at (model::programLane);
+    REQUIRE_FALSE (lane.empty());
+    CHECK_THAT (lane.back().beat, WithinAbs (2.0, 1e-9));
+    CHECK (std::lround (lane.back().value * 127.0f) == 48);
 }

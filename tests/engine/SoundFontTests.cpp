@@ -147,3 +147,33 @@ TEST_CASE ("A missing SoundFont is reported, not fatal", "[gm][soundfont]")
     CHECK (error.find ("not a SoundFont") != std::string::npos);
     junk.deleteFile();
 }
+
+TEST_CASE ("A program lane changes the sound when the instrument follows it", "[gm][soundfont][program]")
+{
+    if (! haveSoundFont())
+        SKIP ("built without the General MIDI SoundFont");
+
+    auto withLane = [] (bool follow)
+    {
+        auto song = songWith (0, 0);   // piano
+        const auto inst = song.instruments.back().id;
+        song.findInstrument (inst)->followProgramChanges = follow;
+        song.patterns.back().controls[inst][model::programLane] = { { 0.0, 48.0f / 127.0f } };   // strings from the start
+        return song;
+    };
+    auto distance = [] (const std::vector<float>& a, const std::vector<float>& b)
+    {
+        double d = 0.0;
+        for (size_t i = 0; i < std::min (a.size(), b.size()); ++i)
+            d += std::fabs (a[i] - b[i]);
+        return d / static_cast<double> (a.size());
+    };
+
+    const auto piano = play (songWith (0, 0), 1.0);
+    const auto strings = play (songWith (0, 48), 1.0);
+    const auto following = play (withLane (true), 1.0);
+    const auto fixed = play (withLane (false), 1.0);
+    CHECK (distance (following, strings) < 1.0e-4);   // the lane switched it to strings
+    CHECK (distance (fixed, piano) < 1.0e-4);         // not following: it stays a piano
+    CHECK (distance (following, piano) > 1.0e-3);
+}

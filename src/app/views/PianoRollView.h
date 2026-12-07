@@ -2,6 +2,8 @@
 
 #include "ViewUtils.h"
 
+#include <functional>
+#include <map>
 #include <set>
 
 namespace ms::app
@@ -10,10 +12,13 @@ namespace ms::app
         velocity or a MIDI controller (mod wheel, pitch bend, sustain, any CC), and ghost notes
         from the pattern's other instruments.
 
-        Mouse: click to add, drag to move, drag the right edge to resize, right-click
-        (or right-drag) to delete, Ctrl-drag to select an area, Shift-click to add to the
-        selection. Keys: Delete, Ctrl+A, Ctrl+D (duplicate), Up/Down (semitone),
-        Shift+Up/Down (octave). */
+        Mouse: click to add, drag to move, drag the right edge to resize, right-drag to
+        delete, right-click for the note menu (add, paste, transforms, other instruments),
+        Ctrl-drag to select an area, Shift-click to add to the selection. Keys: Delete,
+        Ctrl+A, Ctrl+C/X/V, Ctrl+D (duplicate), Up/Down (semitone), Shift+Up/Down (octave).
+        Musical typing plays the selected instrument from the letter keys (A is C, W is C#,
+        Z and X change octave); step record writes each played note (or chord) at the step
+        cursor and moves it on by the snap (ADR-0035). */
     class PianoRollView final : public juce::Component,
                                 private Studio::Listener,
                                 private juce::ScrollBar::Listener,
@@ -46,6 +51,21 @@ namespace ms::app
         /** Quantizes the selected notes (or all) to the snap grid (a 16th when snap is off). */
         void quantize (float strength, bool lengths);
         void showQuantizeMenu();
+        /** Quantize, swing and transform items, shared by the Quantize button and the note menu. */
+        void addEditItems (juce::PopupMenu&);
+        void performEdit (int itemId);
+        void showNoteMenu (juce::Point<int> gridPosition, double beat, int key, model::Id noteUnderMouse);
+        /** Applies a transform to the selected notes (or all), as one undo step. */
+        void transform (const juce::String& what, const std::function<int (std::vector<model::Note>&, const std::set<model::Id>&)>& fn);
+        void copySelection (bool cut);
+        void paste (double atBeat);
+        void setTyping (bool on);
+        void setStepRecord (bool on);
+        void typeKey (int key, bool down);
+        void releaseTypedKeys();
+        void pollStepRecord();
+        [[nodiscard]] double stepBeats() const;
+        void extendPatternToFit (double endBeat);
         void refreshLaneBox();
 
         [[nodiscard]] model::Pattern* pattern() const;
@@ -67,8 +87,17 @@ namespace ms::app
         model::Id shownPattern = model::invalidId;
 
         int lane = -1;   ///< bottom lane: -1 velocity, else a controller
+        std::vector<model::Note> noteClipboard;   ///< starts relative to the first copied note
+        double pasteBeat = 0.0;                   ///< where the last click in the grid was (snapped)
+        std::set<model::Id> hiddenGhosts;         ///< other instruments whose notes are not drawn
+        bool typing = false, stepRecord = false;
+        int typingBase = 60;                      ///< the key A plays (C4)
+        std::map<int, int> typedKeys;             ///< key code held -> MIDI key sounding
+        double stepCursor = 0.0;
         juce::ComboBox snapBox, instrumentBox, laneBox;
         ui::IconButton quantizeButton { "Quantize", ui::icons::quantize() };
+        ui::IconButton typingButton { "Musical typing", ui::icons::keys() };
+        ui::IconButton stepButton { "Step record", ui::icons::record(), ui::colour::record };
         juce::Label patternLabel;
         std::unique_ptr<Keyboard> keyboard;
         std::unique_ptr<Grid> grid;

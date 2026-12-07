@@ -23,6 +23,8 @@ namespace ms::engine
         /** The song player. Message-thread API; see ProjectPlayer for threading rules. */
         [[nodiscard]] ProjectPlayer& projectPlayer() noexcept { return processor.projectPlayer(); }
         [[nodiscard]] double recordingStartBeat() const noexcept { return processor.recordingStartBeat(); }
+        /** Plays a MIDI message as if it came from an input device (musical typing). */
+        bool queueMidi (const juce::MidiMessage& m) noexcept { return processor.queueMidi (m); }
 
         core::Result openDefaultDevice (int numInputChannels, int numOutputChannels) override;
         void closeDevice() override;

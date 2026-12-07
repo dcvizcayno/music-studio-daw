@@ -16,7 +16,8 @@ add_executable(ms_model_tests
     model/GeneralMidiTests.cpp
     model/NotationTests.cpp
     model/AnalysisTests.cpp
-    model/EditingTests.cpp)
+    model/EditingTests.cpp
+    model/NoteToolsTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 

@@ -211,6 +211,12 @@ namespace ms::engine
             tsf_channel_midi_control (voice, 0, d1, d2);
         else if (status == 0xe0)
             tsf_channel_set_pitchwheel (voice, 0, (d2 << 7) | d1);
+        else if (status == 0xc0 && bankNumber != model::gm::drumBank)   // follow program changes (ADR-0036); kits stay kits
+        {
+            bool exactMatch = false;
+            if (const auto index = presetIndexFor (voice, bankNumber, d1, exactMatch); index >= 0)
+                tsf_channel_set_presetindex (voice, 0, index);
+        }
     }
 
     void SoundFontInstrument::renderSpan (float* left, float* right, int numSamples) noexcept

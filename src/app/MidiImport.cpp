@@ -130,12 +130,12 @@ namespace ms::app
                     parts.push_back ({ {}, channel, {}, false });
                 }
                 auto& part = parts[it->second];
-                if (m.isProgramChange())
+                if (m.isProgramChange() && ! part.hasNotes)
                 {
-                    if (! part.hasNotes)
-                        part.program = m.getProgramChangeNumber();
+                    part.program = m.getProgramChangeNumber();   // the instrument's own sound
                     continue;
                 }
+                // Later program changes become the pattern's program lane (ADR-0036).
                 const auto* raw = m.getRawData();
                 part.events.push_back ({ atBeat + m.getTimeStamp() / ppq, raw[0], raw[1], m.getRawDataSize() > 2 ? raw[2] : std::uint8_t (0) });
                 part.hasNotes = part.hasNotes || m.isNoteOn();

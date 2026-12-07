@@ -51,6 +51,10 @@ namespace ms::model
 
     /** Pattern::controls key for pitch bend. Keys 0..127 are MIDI CC numbers. */
     inline constexpr int pitchBendLane = 128;
+    /** A lane of MIDI program changes (value = program / 127), played when the instrument
+        follows program changes (ADR-0036). */
+    inline constexpr int programLane = 129;
+    inline constexpr int lastControlLane = programLane;
 
     /** A sound source in the instrument rack. Each routes to one mixer channel. */
     struct Instrument
@@ -69,6 +73,8 @@ namespace ms::model
         float pan = 0.0f;           ///< -1..1
         bool muted = false;
         int mixerChannel = 1;       ///< 0 = master
+        bool followProgramChanges = true;   ///< play the program lane of its patterns (ADR-0036)
+        int midiChannel = 1;        ///< 1..16: the channel a plugin instrument receives its notes on
     };
 
     /** A reusable block of steps and notes for any number of instruments. */
@@ -80,7 +86,7 @@ namespace ms::model
         int lengthSteps = 16;
         std::map<Id, std::vector<std::uint8_t>> steps;  ///< instrument -> velocity per step (0 = off)
         std::map<Id, std::vector<Note>> notes;          ///< instrument -> notes
-        /** instrument -> controller (CC 0..127 or pitchBendLane) -> points, sorted by beat. See Controls.h. */
+        /** instrument -> controller (CC 0..127, pitchBendLane or programLane) -> points, sorted by beat. See Controls.h. */
         std::map<Id, std::map<int, std::vector<ControlPoint>>> controls;
 
         [[nodiscard]] double lengthBeats() const noexcept { return lengthSteps * beatsPerStep; }

@@ -2,7 +2,10 @@
 
 #include <ms/model/GeneralMidi.h>
 #include <ms/model/Controls.h>
+#include <ms/model/NoteTools.h>
 #include <ms/model/Recording.h>
+
+#include <random>
 
 namespace ms::app
 {
@@ -16,6 +19,13 @@ namespace ms::app
         constexpr int velocityLaneId = 1;
         constexpr int controllerIdBase = 1000;   // laneBox id = base + CC number (or pitch bend lane)
         constexpr int resizeHandle = 6;
+
+        /** Musical typing: the home row plays white keys from C, the row above the black keys. */
+        int typedSemitone (juce::juce_wchar c)
+        {
+            static const juce::String keys ("awsedftgyhujkolp;'");
+            return keys.indexOfChar (juce::CharacterFunctions::toLowerCase (c));
+        }
 
         bool isBlackKey (int key)
         {
@@ -151,14 +161,17 @@ namespace ms::app
                 g.fillRect (0, y + owner.rowHeight - 1, getWidth(), 1);
             }
 
-            // Vertical grid
-            const auto step = owner.pxPerBeat >= 40.0 ? 0.25 : 1.0;
-            const auto first = std::floor (owner.viewStart / step) * step;
-            for (double b = first; owner.beatToX (b) < getWidth(); b += step)
+            // Vertical grid: the snap's own lines (triplets too) when they are far enough apart
+            const auto snapStep = snapBeats (owner.snap, bpb);
+            const auto step = snapStep > 0.0 && snapStep * owner.pxPerBeat >= 6.0 ? snapStep
+                            : owner.pxPerBeat >= 40.0 ? 0.25 : 1.0;
+            const auto first = std::floor (owner.viewStart / step);
+            for (double i = first; owner.beatToX (i * step) < getWidth(); i += 1.0)
             {
+                const auto b = i * step;
                 const auto x = static_cast<float> (owner.beatToX (b));
-                const bool bar = std::fmod (b, bpb) < 1.0e-6;
-                const bool beat = std::fmod (b, 1.0) < 1.0e-6;
+                const bool bar = std::abs (b / bpb - std::round (b / bpb)) < 1.0e-6;
+                const bool beat = std::abs (b - std::round (b)) < 1.0e-6;
                 g.setColour (bar ? colour::lineStrong : beat ? colour::gridBar : colour::gridBeat);
                 g.fillRect (x, 0.0f, 1.0f, static_cast<float> (getHeight()));
             }
@@ -201,7 +214,7 @@ namespace ms::app
             // Ghost notes from other instruments
             for (const auto& [instId, list] : pattern->notes)
             {
-                if (instId == owner.studio.selectedInstrument())
+                if (instId == owner.studio.selectedInstrument() || owner.hiddenGhosts.count (instId) > 0)
                     continue;
                 g.setColour (colour::textFaint.withAlpha (0.28f));
                 for (const auto& n : list)
@@ -229,6 +242,17 @@ namespace ms::app
                         g.drawText (keyLabel (inst, n.key), r.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
                     }
                 }
+
+            // Step record cursor
+            if (owner.stepRecord)
+            {
+                const auto x = static_cast<float> (owner.beatToX (owner.stepCursor));
+                const auto w = static_cast<float> (owner.stepBeats() * owner.pxPerBeat);
+                g.setColour (colour::record.withAlpha (0.12f));
+                g.fillRect (x, 0.0f, std::max (2.0f, w), static_cast<float> (getHeight()));
+                g.setColour (colour::record);
+                g.fillRect (x - 1.0f, 0.0f, 2.0f, static_cast<float> (getHeight()));
+            }
 
             // Marquee
             if (! marquee.isEmpty())
@@ -293,11 +317,13 @@ namespace ms::app
 
             checkpointTaken = false;
             mode = Mode::none;
+            owner.pasteBeat = std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
+            if (owner.stepRecord)
+                owner.stepCursor = owner.pasteBeat;
 
             if (e.mods.isPopupMenu())
             {
-                mode = Mode::erase;
-                eraseAt (e.getPosition());
+                mode = Mode::erasePending;   // a click opens the menu, a drag erases
                 return;
             }
 
@@ -355,6 +381,11 @@ namespace ms::app
         void mouseDrag (const juce::MouseEvent& e) override
         {
             auto& song = owner.studio.project();
+            if (mode == Mode::erasePending && e.getDistanceFromDragStart() >= 3)
+            {
+                mode = Mode::erase;
+                eraseAt (e.getMouseDownPosition());
+            }
             if (mode == Mode::erase)
             {
                 eraseAt (e.getPosition());
@@ -423,8 +454,16 @@ namespace ms::app
             owner.studio.changed();
         }
 
-        void mouseUp (const juce::MouseEvent&) override
+        void mouseUp (const juce::MouseEvent& e) override
         {
+            if (mode == Mode::erasePending)
+            {
+                mode = Mode::none;
+                const auto* n = noteAt (e.getMouseDownPosition());
+                owner.showNoteMenu (e.getMouseDownPosition(), owner.xToBeat (e.getMouseDownX()), owner.yToKey (e.getMouseDownY()),
+                                    n != nullptr ? n->id : model::invalidId);
+                return;
+            }
             stopPreview();
             marquee = {};
             lastPreviewDelta = 0;
@@ -456,9 +495,50 @@ namespace ms::app
 
         bool keyPressed (const juce::KeyPress& key) override
         {
+            // Musical typing takes plain letter keys (Z and X shift the octave).
+            if (owner.typing && ! key.getModifiers().isAnyModifierKeyDown())
+            {
+                const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+                if (c == 'z' || c == 'x')
+                {
+                    owner.releaseTypedKeys();
+                    owner.typingBase = juce::jlimit (0, 108, owner.typingBase + (c == 'x' ? 12 : -12));
+                    owner.studio.setMessage ("Musical typing: A plays " + noteName (owner.typingBase));
+                    return true;
+                }
+                if (const auto semi = typedSemitone (c); semi >= 0)
+                {
+                    owner.typeKey (key.getKeyCode(), true);
+                    return true;
+                }
+            }
+
+            if (owner.stepRecord && ! key.getModifiers().isAnyModifierKeyDown()
+                && (key.isKeyCode (juce::KeyPress::rightKey) || key.isKeyCode (juce::KeyPress::leftKey)))
+            {
+                const auto dir = key.isKeyCode (juce::KeyPress::rightKey) ? 1.0 : -1.0;
+                owner.stepCursor = std::max (0.0, owner.stepCursor + dir * owner.stepBeats());
+                repaint();
+                return true;
+            }
+
+            if (key == juce::KeyPress ('v', juce::ModifierKeys::commandModifier, 0))
+            {
+                owner.paste (owner.pasteBeat);
+                return true;
+            }
+
             auto* list = owner.notes();
             if (list == nullptr)
                 return false;
+
+            if (key == juce::KeyPress ('c', juce::ModifierKeys::commandModifier, 0) || key == juce::KeyPress ('x', juce::ModifierKeys::commandModifier, 0))
+            {
+                if (owner.selection.empty())
+                    return false;
+                owner.copySelection (key.getKeyCode() == 'x' || key.getKeyCode() == 'X');
+                return true;
+            }
 
             if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
             {
@@ -501,10 +581,24 @@ namespace ms::app
             return false;
         }
 
+        bool keyStateChanged (bool) override
+        {
+            // Musical typing: a released letter stops its note.
+            std::vector<int> released;
+            for (const auto& [code, midiKey] : owner.typedKeys)
+                if (! juce::KeyPress::isKeyCurrentlyDown (code))
+                    released.push_back (code);
+            for (const auto code : released)
+                owner.typeKey (code, false);
+            return ! released.empty();
+        }
+
+        void focusLost (FocusChangeType) override { owner.releaseTypedKeys(); }
+
         double playheadBeat = -1.0;
 
     private:
-        enum class Mode { none, move, resize, erase, marquee };
+        enum class Mode { none, move, resize, erase, erasePending, marquee };
 
         model::Note* findNote (model::Id id)
         {
@@ -572,16 +666,7 @@ namespace ms::app
             owner.studio.changed();
         }
 
-        void extendPatternToFit (double endBeat)
-        {
-            auto* pattern = owner.pattern();
-            if (pattern == nullptr || endBeat <= pattern->lengthBeats())
-                return;
-            const auto steps = static_cast<int> (std::ceil (endBeat / model::beatsPerStep / 16.0)) * 16;
-            pattern->lengthSteps = juce::jlimit (16, 256, steps);
-            for (auto& [inst, lane] : pattern->steps)
-                lane.resize (static_cast<size_t> (pattern->lengthSteps), 0);
-        }
+        void extendPatternToFit (double endBeat) { owner.extendPatternToFit (endBeat); }
 
         void preview (int key)
         {
@@ -740,6 +825,11 @@ namespace ms::app
             }
             if (model::isSwitchController (owner.lane))
                 return v >= 0.5f ? "on" : "off";
+            if (owner.lane == model::programLane)
+            {
+                const auto program = juce::roundToInt (v * 127.0f);
+                return juce::String (program + 1) + " " + juce::String (std::string (model::gm::soundName (0, program)));
+            }
             return juce::String (juce::roundToInt (v * 127.0f));
         }
 
@@ -946,9 +1036,21 @@ namespace ms::app
         addAndMakeVisible (laneBox);
 
         quantizeButton.setLabel ("Quantize");
-        quantizeButton.setTooltip ("Move notes onto the grid (Q). Works on the selected notes, or all of them");
+        quantizeButton.setTooltip ("Quantize (Q), swing, transpose, reverse, legato and humanize. Works on the selected notes, or all of them");
         quantizeButton.onClick = [this] { showQuantizeMenu(); };
         addAndMakeVisible (quantizeButton);
+
+        typingButton.setClickingTogglesState (false);
+        typingButton.setTooltip ("Musical typing: play the selected instrument from the computer keyboard "
+                                 "(A S D F ... white keys, W E T Y U black keys, Z and X octave)");
+        typingButton.onClick = [this] { setTyping (! typing); };
+        addAndMakeVisible (typingButton);
+
+        stepButton.setClickingTogglesState (false);
+        stepButton.setTooltip ("Step record: each note or chord you play is written at the red cursor, which then moves on "
+                               "by the snap. Click to place the cursor, Left and Right move it");
+        stepButton.onClick = [this] { setStepRecord (! stepRecord); };
+        addAndMakeVisible (stepButton);
 
         instrumentBox.setTooltip ("Instrument whose notes you are editing");
         instrumentBox.onChange = [this]
@@ -1087,6 +1189,8 @@ namespace ms::app
             laneBox.addItem (label (c.lane, c.name), controllerIdBase + c.lane);
             listed.insert (c.lane);
         }
+        laneBox.addItem (label (model::programLane, "Program change"), controllerIdBase + model::programLane);
+        listed.insert (model::programLane);
         juce::PopupMenu other;
         for (int group = 0; group < 120; group += 20)
         {
@@ -1103,7 +1207,7 @@ namespace ms::app
 
     void PianoRollView::showLane (int laneNumber)
     {
-        lane = laneNumber < 0 || laneNumber > model::pitchBendLane ? -1 : laneNumber;
+        lane = laneNumber < 0 || laneNumber > model::lastControlLane ? -1 : laneNumber;
         refreshLaneBox();
         velocity->repaint();
         repaint();
@@ -1117,7 +1221,7 @@ namespace ms::app
         g.fillRect (corner);
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption, Weight::semibold));
-        const juce::String name = lane < 0 ? "VELOCITY" : lane == model::pitchBendLane ? "BEND" : "CC " + juce::String (lane);
+        const juce::String name = lane < 0 ? "VELOCITY" : lane == model::pitchBendLane ? "BEND" : lane == model::programLane ? "PROGRAM" : "CC " + juce::String (lane);
         g.drawText (name, corner.withTrimmedBottom (10), juce::Justification::centred);
     }
 
@@ -1136,20 +1240,370 @@ namespace ms::app
                                      : juce::String ("Every note is already on the grid"));
     }
 
-    void PianoRollView::showQuantizeMenu()
+    namespace
+    {
+        enum EditItem
+        {
+            quantizeFull = 1, quantizeHalf, quantizeEnds,
+            swingBase = 10,            // + percent index
+            transposeUp = 30, transposeDown, octaveUp, octaveDown, reverseNotes, legatoNotes,
+            humanizeLight = 40, humanizeMore,
+            addNoteHere = 50, pasteHere, selectAll, deleteNote, duplicateNotes, copyNotes, cutNotes,
+            showAllGhosts = 70, hideAllGhosts, ghostBase = 100   // + instrument index
+        };
+        constexpr int swingPercents[] { 55, 60, 67, 75 };
+    }
+
+    void PianoRollView::addEditItems (juce::PopupMenu& m)
     {
         const juce::String scope = selection.empty() ? "all notes" : "selected notes";
-        juce::PopupMenu m;
-        m.addSectionHeader ("Quantize " + scope + " to " + (snap == Snap::off ? juce::String ("1/16") : snapBox.getText()));
-        m.addItem (1, "Starts, fully (Q)");
-        m.addItem (2, "Starts, 50% (keeps some feel)");
-        m.addItem (3, "Starts and ends, fully");
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&quantizeButton), [this] (int r)
+        m.addSectionHeader ("Quantize " + scope + " to " + (snap == Snap::off ? juce::String ("1/16") : snapBox.getText().fromFirstOccurrenceOf (": ", false, false)));
+        m.addItem (quantizeFull, "Starts, fully (Q)");
+        m.addItem (quantizeHalf, "Starts, 50% (keeps some feel)");
+        m.addItem (quantizeEnds, "Starts and ends, fully");
+        juce::PopupMenu swingMenu;
+        for (size_t i = 0; i < std::size (swingPercents); ++i)
+            swingMenu.addItem (swingBase + static_cast<int> (i), juce::String (swingPercents[i]) + "%" + (swingPercents[i] == 67 ? " (triplet feel)" : ""));
+        m.addSubMenu ("Swing (offbeats of the snap; 50% is straight)", swingMenu);
+        m.addSeparator();
+        m.addSectionHeader ("Transform " + scope);
+        m.addItem (transposeUp, "Transpose up a semitone (Up)");
+        m.addItem (transposeDown, "Transpose down a semitone (Down)");
+        m.addItem (octaveUp, "Transpose up an octave (Shift+Up)");
+        m.addItem (octaveDown, "Transpose down an octave (Shift+Down)");
+        m.addItem (reverseNotes, "Reverse");
+        m.addItem (legatoNotes, "Legato (each note lasts until the next)");
+        m.addItem (humanizeLight, "Humanize lightly (timing 1/64, velocity 5%)");
+        m.addItem (humanizeMore, "Humanize more (timing 1/32, velocity 12%)");
+    }
+
+    void PianoRollView::performEdit (int r)
+    {
+        const auto bpb = studio.project().beatsPerBar();
+        const auto grid = snap == Snap::off ? 0.25 : snapBeats (snap, bpb);
+        if (r == quantizeFull) quantize (1.0f, false);
+        else if (r == quantizeHalf) quantize (0.5f, false);
+        else if (r == quantizeEnds) quantize (1.0f, true);
+        else if (r >= swingBase && r < swingBase + static_cast<int> (std::size (swingPercents)))
         {
-            if (r == 1) quantize (1.0f, false);
-            else if (r == 2) quantize (0.5f, false);
-            else if (r == 3) quantize (1.0f, true);
+            const auto pct = swingPercents[r - swingBase];
+            transform ("Swing " + juce::String (pct) + "%", [grid, pct] (auto& l, const auto& ids)
+                       { return model::notes::swing (l, ids, grid, pct / 100.0); });
+        }
+        else if (r >= transposeUp && r <= octaveDown)
+        {
+            const int amount = r == transposeUp ? 1 : r == transposeDown ? -1 : r == octaveUp ? 12 : -12;
+            transform ("Transposed", [amount] (auto& l, const auto& ids) { return model::notes::transpose (l, ids, amount); });
+        }
+        else if (r == reverseNotes)
+            transform ("Reversed", [] (auto& l, const auto& ids) { return model::notes::reverse (l, ids); });
+        else if (r == legatoNotes)
+            transform ("Legato on", [] (auto& l, const auto& ids) { return model::notes::legato (l, ids); });
+        else if (r == humanizeLight || r == humanizeMore)
+        {
+            const auto timing = r == humanizeLight ? 1.0 / 16.0 : 1.0 / 8.0;   // 1/64 and 1/32 note, in beats
+            const auto vel = r == humanizeLight ? 0.05f : 0.12f;
+            const auto seed = static_cast<std::uint32_t> (juce::Random::getSystemRandom().nextInt());
+            transform ("Humanized", [timing, vel, seed] (auto& l, const auto& ids) { return model::notes::humanize (l, ids, timing, vel, seed); });
+        }
+    }
+
+    void PianoRollView::transform (const juce::String& what, const std::function<int (std::vector<model::Note>&, const std::set<model::Id>&)>& fn)
+    {
+        auto* list = notes();
+        if (list == nullptr || list->empty())
+        {
+            studio.setMessage ("No notes to change.");
+            return;
+        }
+        const auto before = studio.project();
+        auto copy = *list;
+        const auto changedCount = fn (copy, selection);
+        if (changedCount < 0)
+        {
+            studio.setMessage (what + ": not done, some notes would leave the MIDI range (0 to 127).");
+            return;
+        }
+        if (changedCount == 0)
+        {
+            studio.setMessage (what + ": no notes needed to change.");
+            return;
+        }
+        *list = std::move (copy);
+        double end = 0.0;
+        for (const auto& n : *list)
+            end = std::max (end, n.startBeat + n.lengthBeats);
+        extendPatternToFit (end);
+        studio.checkpointFrom (before);
+        studio.changed();
+        studio.setMessage (what + " " + juce::String (changedCount) + (changedCount == 1 ? " note" : " notes"));
+    }
+
+    void PianoRollView::showQuantizeMenu()
+    {
+        juce::PopupMenu m;
+        addEditItems (m);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&quantizeButton), [this] (int r) { performEdit (r); });
+    }
+
+    void PianoRollView::showNoteMenu (juce::Point<int> gridPosition, double beat, int key, model::Id noteUnderMouse)
+    {
+        auto* p = pattern();
+        if (p == nullptr)
+            return;
+        auto& song = studio.project();
+        const auto start = std::max (0.0, snapDown (beat, snap, song.beatsPerBar()));
+        if (noteUnderMouse != model::invalidId && selection.count (noteUnderMouse) == 0)
+        {
+            selection = { noteUnderMouse };
+            grid->repaint();
+        }
+
+        juce::PopupMenu m;
+        m.addItem (addNoteHere, "Add note here (" + noteName (key) + ")");
+        m.addItem (pasteHere, "Paste here", ! noteClipboard.empty());
+        if (noteUnderMouse != model::invalidId || ! selection.empty())
+        {
+            m.addItem (copyNotes, "Copy");
+            m.addItem (cutNotes, "Cut");
+            m.addItem (duplicateNotes, "Duplicate (repeat after the selection)");
+            m.addItem (deleteNote, selection.size() > 1 ? "Delete selected notes" : "Delete note");
+        }
+        m.addItem (selectAll, "Select all");
+        m.addSeparator();
+        addEditItems (m);
+
+        // Other instruments of the pattern: whether their notes show behind these.
+        juce::PopupMenu ghosts;
+        int index = 0;
+        bool any = false;
+        for (const auto& inst : song.instruments)
+        {
+            ++index;
+            if (inst.id == studio.selectedInstrument() || p->notes.count (inst.id) == 0 || p->notes.at (inst.id).empty())
+                continue;
+            any = true;
+            ghosts.addItem (ghostBase + index - 1, juce::String::fromUTF8 (inst.name.c_str()), true, hiddenGhosts.count (inst.id) == 0);
+        }
+        if (any)
+        {
+            ghosts.addSeparator();
+            ghosts.addItem (showAllGhosts, "Show all");
+            ghosts.addItem (hideAllGhosts, "Hide all");
+            m.addSeparator();
+            m.addSubMenu ("Other instruments' notes", ghosts);
+        }
+
+        juce::Component::SafePointer<PianoRollView> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (grid->localPointToGlobal (gridPosition))),
+                         [safe, start, key] (int r)
+        {
+            if (safe == nullptr || r == 0)
+                return;
+            auto& v = *safe;
+            auto& songNow = v.studio.project();
+            auto* pat = v.pattern();
+            if (pat == nullptr)
+                return;
+            if (r == addNoteHere)
+            {
+                v.studio.checkpoint();
+                const auto id = songNow.addNote (pat->id, v.studio.selectedInstrument(), model::Note { model::invalidId, start, v.lastLength, key, 0.8f });
+                v.extendPatternToFit (start + v.lastLength);
+                v.selection = { id };
+                v.studio.changed();
+            }
+            else if (r == pasteHere) v.paste (start);
+            else if (r == copyNotes || r == cutNotes) v.copySelection (r == cutNotes);
+            else if (r == duplicateNotes)
+            {
+                v.copySelection (false);
+                double end = 0.0;
+                if (auto* list = v.notes())
+                    for (const auto& n : *list)
+                        if (v.selection.count (n.id) > 0)
+                            end = std::max (end, n.startBeat + n.lengthBeats);
+                v.paste (std::ceil (end - 1.0e-9));
+            }
+            else if (r == deleteNote)
+            {
+                if (auto* list = v.notes())
+                {
+                    v.studio.checkpoint();
+                    list->erase (std::remove_if (list->begin(), list->end(), [&v] (const auto& n) { return v.selection.count (n.id) > 0; }), list->end());
+                    v.selection.clear();
+                    v.studio.changed();
+                }
+            }
+            else if (r == selectAll)
+            {
+                v.selection.clear();
+                if (auto* list = v.notes())
+                    for (const auto& n : *list)
+                        v.selection.insert (n.id);
+                v.grid->repaint();
+            }
+            else if (r == showAllGhosts) { v.hiddenGhosts.clear(); v.grid->repaint(); }
+            else if (r == hideAllGhosts)
+            {
+                for (const auto& [instId, list] : pat->notes)
+                    if (instId != v.studio.selectedInstrument())
+                        v.hiddenGhosts.insert (instId);
+                v.grid->repaint();
+            }
+            else if (r >= ghostBase)
+            {
+                const auto i = static_cast<size_t> (r - ghostBase);
+                if (i < songNow.instruments.size())
+                {
+                    const auto id = songNow.instruments[i].id;
+                    if (v.hiddenGhosts.count (id) > 0) v.hiddenGhosts.erase (id); else v.hiddenGhosts.insert (id);
+                    v.grid->repaint();
+                }
+            }
+            else
+                v.performEdit (r);
         });
+    }
+
+    void PianoRollView::copySelection (bool cut)
+    {
+        auto* list = notes();
+        if (list == nullptr || selection.empty())
+            return;
+        noteClipboard.clear();
+        double first = 1.0e18;
+        for (const auto& n : *list)
+            if (selection.count (n.id) > 0)
+            {
+                noteClipboard.push_back (n);
+                first = std::min (first, n.startBeat);
+            }
+        for (auto& n : noteClipboard)
+            n.startBeat -= first;
+        if (cut)
+        {
+            studio.checkpoint();
+            list->erase (std::remove_if (list->begin(), list->end(), [this] (const auto& n) { return selection.count (n.id) > 0; }), list->end());
+            selection.clear();
+            studio.changed();
+        }
+        studio.setMessage ((cut ? "Cut " : "Copied ") + juce::String (noteClipboard.size()) + (noteClipboard.size() == 1 ? " note" : " notes"));
+    }
+
+    void PianoRollView::paste (double atBeat)
+    {
+        auto* p = pattern();
+        if (p == nullptr || noteClipboard.empty() || studio.selectedInstrument() == model::invalidId)
+            return;
+        studio.checkpoint();
+        selection.clear();
+        double end = 0.0;
+        for (auto n : noteClipboard)
+        {
+            n.id = model::invalidId;
+            n.startBeat += std::max (0.0, atBeat);
+            end = std::max (end, n.startBeat + n.lengthBeats);
+            selection.insert (studio.project().addNote (p->id, studio.selectedInstrument(), n));
+        }
+        extendPatternToFit (end);
+        studio.changed();
+        studio.setMessage ("Pasted " + juce::String (noteClipboard.size()) + (noteClipboard.size() == 1 ? " note" : " notes"));
+    }
+
+    void PianoRollView::extendPatternToFit (double endBeat)
+    {
+        auto* p = pattern();
+        if (p == nullptr || endBeat <= p->lengthBeats())
+            return;
+        const auto steps = static_cast<int> (std::ceil (endBeat / model::beatsPerStep / 16.0)) * 16;
+        p->lengthSteps = juce::jlimit (16, 256, steps);
+        for (auto& [inst, lane] : p->steps)
+            lane.resize (static_cast<size_t> (p->lengthSteps), 0);
+    }
+
+    double PianoRollView::stepBeats() const
+    {
+        return snap == Snap::off ? 0.25 : snapBeats (snap, studio.project().beatsPerBar());
+    }
+
+    void PianoRollView::setTyping (bool on)
+    {
+        if (! on)
+            releaseTypedKeys();
+        typing = on;
+        typingButton.setToggleState (on, juce::dontSendNotification);
+        studio.setMessage (on ? "Musical typing on: A plays " + noteName (typingBase) + ", Z and X change octave. Letter shortcuts wait until it is off"
+                              : juce::String ("Musical typing off"));
+        if (on)
+            grid->grabKeyboardFocus();
+    }
+
+    void PianoRollView::setStepRecord (bool on)
+    {
+        stepRecord = on;
+        studio.player().setNoteTap (on);
+        stepButton.setToggleState (on, juce::dontSendNotification);
+        if (on)
+        {
+            // Start after the selected notes, or at the last click.
+            double end = -1.0;
+            if (auto* list = notes())
+                for (const auto& n : *list)
+                    if (selection.count (n.id) > 0)
+                        end = std::max (end, n.startBeat + n.lengthBeats);
+            stepCursor = end >= 0.0 ? end : pasteBeat;
+            grid->grabKeyboardFocus();
+        }
+        studio.setMessage (on ? juce::String ("Step record on: play a note or chord to write it at the red cursor")
+                              : juce::String ("Step record off"));
+        grid->repaint();
+    }
+
+    void PianoRollView::typeKey (int keyCode, bool down)
+    {
+        if (down)
+        {
+            if (typedKeys.count (keyCode) > 0)
+                return;   // key repeat
+            const auto semi = typedSemitone (static_cast<juce::juce_wchar> (keyCode));
+            const auto midiKey = typingBase + semi;
+            if (semi < 0 || midiKey > 127)
+                return;
+            typedKeys[keyCode] = midiKey;
+            studio.engine().queueMidi (juce::MidiMessage::noteOn (1, midiKey, static_cast<juce::uint8> (100)));
+        }
+        else if (const auto it = typedKeys.find (keyCode); it != typedKeys.end())
+        {
+            studio.engine().queueMidi (juce::MidiMessage::noteOff (1, it->second));
+            typedKeys.erase (it);
+        }
+    }
+
+    void PianoRollView::releaseTypedKeys()
+    {
+        for (const auto& [code, midiKey] : typedKeys)
+            studio.engine().queueMidi (juce::MidiMessage::noteOff (1, midiKey));
+        typedKeys.clear();
+    }
+
+    void PianoRollView::pollStepRecord()
+    {
+        std::vector<engine::ProjectPlayer::TappedNote> played;
+        studio.player().takeTappedNotes (played);
+        auto* p = pattern();
+        if (played.empty() || p == nullptr || studio.selectedInstrument() == model::invalidId)
+            return;
+        // Notes that arrive together (one poll, 25 ms) form a chord on one step.
+        studio.checkpoint();
+        const auto length = stepBeats();
+        selection.clear();
+        for (const auto& t : played)
+            selection.insert (studio.project().addNote (p->id, studio.selectedInstrument(),
+                                                        model::Note { model::invalidId, stepCursor, length, t.key, t.velocity / 127.0f }));
+        stepCursor += length;
+        extendPatternToFit (stepCursor);
+        studio.changed();
     }
 
     void PianoRollView::resized()
@@ -1159,9 +1613,13 @@ namespace ms::app
         bar.removeFromLeft (dockTabsWidth + 28);
         instrumentBox.setBounds (bar.removeFromLeft (170));
         bar.removeFromLeft (space::sm);
-        snapBox.setBounds (bar.removeFromRight (118));
+        snapBox.setBounds (bar.removeFromRight (150));
         bar.removeFromRight (space::sm);
         quantizeButton.setBounds (bar.removeFromRight (104));
+        bar.removeFromRight (space::sm);
+        stepButton.setBounds (bar.removeFromRight (bar.getHeight()));
+        bar.removeFromRight (space::xs);
+        typingButton.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (space::sm);
         laneBox.setBounds (bar.removeFromRight (176));
         bar.removeFromRight (space::sm);
@@ -1228,6 +1686,8 @@ namespace ms::app
 
     void PianoRollView::timerCallback()
     {
+        if (stepRecord)
+            pollStepRecord();
         double beat = -1.0;
         if (studio.isPlaying())
             if (const auto* p = pattern())

@@ -967,3 +967,39 @@ TEST_CASE ("The metronome follows tempo changes", "[player][tempo]")
     for (size_t i = 0; i < expected.size(); ++i)
         CHECK (std::abs (onsets[i] - expected[i]) < 0.002);
 }
+
+TEST_CASE ("Step recording taps live note-ons while stopped", "[player][midi]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project song;
+    const auto synth = song.addInstrument ("Keys", model::InstrumentKind::synth);
+    player.setProject (song);
+    player.setLiveInstrument (synth);
+
+    auto feed = [&player] (std::initializer_list<juce::MidiMessage> messages)
+    {
+        juce::MidiBuffer live;
+        for (const auto& m : messages)
+            live.addEvent (m, 0);
+        std::vector<float> l (block), r (block);
+        float* outs[2] { l.data(), r.data() };
+        player.process (outs, 2, block, live);
+    };
+
+    feed ({ juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100) });   // not tapping yet
+    player.setNoteTap (true);
+    feed ({ juce::MidiMessage::noteOff (1, 60), juce::MidiMessage::noteOn (1, 64, (juce::uint8) 90),
+            juce::MidiMessage::controllerEvent (1, 1, 20), juce::MidiMessage::noteOn (1, 67, (juce::uint8) 0) });   // velocity 0 is an off
+    std::vector<engine::ProjectPlayer::TappedNote> got;
+    player.takeTappedNotes (got);
+    REQUIRE (got.size() == 1);
+    CHECK (got[0].key == 64);
+    CHECK (got[0].velocity == 90);
+
+    player.setNoteTap (false);
+    feed ({ juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100) });
+    got.clear();
+    player.takeTappedNotes (got);
+    CHECK (got.empty());
+}
