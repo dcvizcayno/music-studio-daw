@@ -13,6 +13,49 @@ namespace ms::model
         constexpr int maxPatternBars = 16;
     }
 
+    double countInBeats (CountIn c, double beatsPerBar) noexcept
+    {
+        switch (c)
+        {
+            case CountIn::oneBeat:  return 1.0;
+            case CountIn::twoBeats: return 2.0;
+            case CountIn::oneBar:   return beatsPerBar;
+            case CountIn::twoBars:  return 2.0 * beatsPerBar;
+            case CountIn::fourBars: return 4.0 * beatsPerBar;
+            case CountIn::off:      break;
+        }
+        return 0.0;
+    }
+
+    const char* countInName (CountIn c) noexcept
+    {
+        switch (c)
+        {
+            case CountIn::oneBeat:  return "1 beat";
+            case CountIn::twoBeats: return "2 beats";
+            case CountIn::oneBar:   return "1 bar";
+            case CountIn::twoBars:  return "2 bars";
+            case CountIn::fourBars: return "4 bars";
+            case CountIn::off:      break;
+        }
+        return "off";
+    }
+
+    CountIn countInFromName (const std::string& name) noexcept
+    {
+        for (const auto c : { CountIn::oneBeat, CountIn::twoBeats, CountIn::oneBar, CountIn::twoBars, CountIn::fourBars })
+            if (name == countInName (c))
+                return c;
+        return CountIn::off;
+    }
+
+    AudioPlacement placeRecordedAudio (const Project& song, double startBeat, double latencySeconds)
+    {
+        if (latencySeconds >= 0.0)
+            return { startBeat, latencySeconds };
+        return { startBeat + song.beatsForSeconds (startBeat, -latencySeconds), 0.0 };
+    }
+
     std::vector<RecordedNote> pairNotes (const std::vector<MidiEventAt>& events, double endBeat, double loopEnd)
     {
         std::vector<RecordedNote> out;

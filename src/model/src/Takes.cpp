@@ -129,9 +129,11 @@ namespace ms::model
         }
     }
 
-    Id addTakes (Project& song, Id trackId, double from, double to, std::vector<Take> takes)
+    Id addTakes (Project& song, Id trackId, double from, double to, std::vector<Take> takes, bool lastIsPartial)
     {
         auto* track = trackOf (song, trackId);
+        if (! takes.empty() && takes.back().clips.empty())
+            lastIsPartial = false;   // the short pass held nothing: the newest kept take is a full one
         takes.erase (std::remove_if (takes.begin(), takes.end(), [] (const Take& t) { return t.clips.empty(); }), takes.end());
         if (track == nullptr || takes.empty() || to - from < minPiece)
             return invalidId;
@@ -158,7 +160,8 @@ namespace ms::model
             }
             group->takes.push_back (std::move (t));
         }
-        group->comp = { { group->fromBeat, group->toBeat, group->takes.back().id } };
+        const auto& playing = lastIsPartial && group->takes.size() >= 2 ? group->takes[group->takes.size() - 2] : group->takes.back();
+        group->comp = { { group->fromBeat, group->toBeat, playing.id } };
         const auto id = group->id;
         rebuildComp (song, trackId, id);
         song.changed();
@@ -221,6 +224,27 @@ namespace ms::model
         rebuildComp (song, trackId, groupId);
         song.changed();
         return true;
+    }
+
+    std::vector<Id> unusedTakes (const TakeGroup& group)
+    {
+        std::vector<Id> unused;
+        for (const auto& t : group.takes)
+            if (std::none_of (group.comp.begin(), group.comp.end(), [&t] (const CompSegment& s) { return s.takeId == t.id; }))
+                unused.push_back (t.id);
+        return unused;
+    }
+
+    int deleteUnusedTakes (Project& song, Id trackId, Id groupId)
+    {
+        const auto* group = findTakeGroup (song, trackId, groupId);
+        if (group == nullptr)
+            return 0;
+        int removed = 0;
+        for (const auto id : unusedTakes (*group))
+            if (deleteTake (song, trackId, groupId, id))
+                ++removed;
+        return removed;
     }
 
     bool flattenTakes (Project& song, Id trackId, Id groupId)

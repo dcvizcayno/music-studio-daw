@@ -1,5 +1,6 @@
 #include "ArrangementView.h"
 #include "AutomationUi.h"
+#include <map>
 
 namespace ms::app
 {
@@ -906,7 +907,7 @@ namespace ms::app
             juce::PopupMenu monitor;
             const auto mode = song.findTrack (trackId)->monitor;
             monitor.addItem (300, "Off", true, mode == model::InputMonitor::off);
-            monitor.addItem (301, "When armed", true, mode == model::InputMonitor::armed);
+            monitor.addItem (301, "Auto (when armed)", true, mode == model::InputMonitor::armed);
             monitor.addItem (302, "Always", true, mode == model::InputMonitor::always);
             monitor.addSeparator();
             monitor.addSectionHeader ("Use headphones: speakers and a mic can feed back");
@@ -1308,6 +1309,15 @@ namespace ms::app
                 g.fillRect (x0, 0.0f, x1 - x0, static_cast<float> (getHeight()));
             }
 
+            // Punch range (Loop is off while Punch is on)
+            if (owner.studio.punchEnabled() && song.loopEndBeat > song.loopStartBeat)
+            {
+                const auto x0 = static_cast<float> (owner.beatToX (song.loopStartBeat));
+                const auto x1 = static_cast<float> (owner.beatToX (song.loopEndBeat));
+                g.setColour (colour::record.withAlpha (0.05f));
+                g.fillRect (x0, 0.0f, x1 - x0, static_cast<float> (getHeight()));
+            }
+
             // Clips (a folder row shows where its tracks have clips; a bus row names its channel)
             for (const auto index : owner.shownTracks())
             {
@@ -1380,10 +1390,89 @@ namespace ms::app
                 g.drawRoundedRectangle (ghost, size::radiusSmall, 1.0f);
             }
 
+            drawLivePreview (g, song);
+
             // Playhead
             const auto px = static_cast<float> (owner.beatToX (owner.studio.playhead()));
             g.setColour (colour::playhead.withAlpha (0.9f));
             g.fillRect (px - 0.5f, 0.0f, 1.0f, static_cast<float> (getHeight()));
+        }
+
+        /** What is being recorded, drawn as it arrives (ADR-0034): the input level as a
+            waveform and played notes as dashes; the previous loop pass shows faint. */
+        void drawLivePreview (juce::Graphics& g, const model::Project& song)
+        {
+            const auto& live = owner.studio.livePreview();
+            if (! owner.studio.isRecording() || live.trackId == model::invalidId)
+                return;
+            const auto row = song.trackIndex (live.trackId);
+            if (row < 0 || ! owner.isTrackRowShown (row))
+                return;
+            const auto area = juce::Rectangle<float> (0.0f, static_cast<float> (owner.trackRowY (row)) + 2.0f,
+                                                      static_cast<float> (getWidth()), static_cast<float> (size::trackHeight) - 5.0f);
+            const auto mid = area.getCentreY();
+            const auto half = area.getHeight() * 0.42f;
+
+            auto drawPeaks = [&] (const std::vector<std::pair<double, float>>& peaks, juce::Colour c)
+            {
+                if (peaks.size() < 2)
+                    return;
+                const auto x0 = static_cast<float> (owner.beatToX (peaks.front().first));
+                const auto x1 = static_cast<float> (owner.beatToX (peaks.back().first));
+                g.setColour (c.withAlpha (0.12f));
+                g.fillRoundedRectangle (juce::Rectangle<float> (x0, area.getY(), std::max (1.0f, x1 - x0), area.getHeight()), size::radiusSmall);
+                juce::Path wave;
+                for (size_t i = 0; i < peaks.size(); ++i)
+                {
+                    const auto x = static_cast<float> (owner.beatToX (peaks[i].first));
+                    const auto h = std::max (0.5f, std::min (1.0f, std::sqrt (peaks[i].second)) * half);   // sqrt: quiet input stays visible
+                    if (i == 0) wave.startNewSubPath (x, mid - h); else wave.lineTo (x, mid - h);
+                }
+                for (size_t i = peaks.size(); i-- > 0;)
+                {
+                    const auto x = static_cast<float> (owner.beatToX (peaks[i].first));
+                    const auto h = std::max (0.5f, std::min (1.0f, std::sqrt (peaks[i].second)) * half);
+                    wave.lineTo (x, mid + h);
+                }
+                wave.closeSubPath();
+                g.setColour (c);
+                g.fillPath (wave);
+            };
+            drawPeaks (live.ghost, colour::record.withAlpha (0.3f));
+            drawPeaks (live.peaks, colour::record.withAlpha (0.85f));
+
+            if (! live.midi.empty())
+            {
+                const auto lastPass = live.midi.back().pass;
+                std::map<int, double> held;   // key -> start beat, for the current pass
+                auto dash = [&] (int key, double from, double to, bool current)
+                {
+                    const auto y = area.getBottom() - 3.0f - (static_cast<float> (key) / 127.0f) * (area.getHeight() - 6.0f);
+                    const auto x0 = static_cast<float> (owner.beatToX (from));
+                    const auto x1 = static_cast<float> (owner.beatToX (to));
+                    g.setColour (colour::record.withAlpha (current ? 0.9f : 0.3f));
+                    g.fillRect (x0, y - 1.0f, std::max (2.0f, x1 - x0), 2.0f);
+                };
+                const auto now = owner.studio.playhead();
+                for (const auto& e : live.midi)
+                {
+                    if (e.pass + 1 < lastPass)
+                        continue;
+                    const bool current = e.pass == lastPass;
+                    const bool on = (e.status & 0xf0) == 0x90 && e.data2 > 0;
+                    const int key = e.data1 + (current ? 0 : 1000);   // keep the passes apart
+                    if (on)
+                        held[key] = e.beat;
+                    else if (const auto it = held.find (key); it != held.end())
+                    {
+                        dash (e.data1, it->second, e.beat, current);
+                        held.erase (it);
+                    }
+                }
+                for (const auto& [key, from] : held)
+                    if (key < 1000)
+                        dash (key, from, std::max (from, now), true);
+            }
         }
 
         // ---- automation lanes
@@ -3057,9 +3146,9 @@ namespace ms::app
         studio.checkpoint();
         song.loopStartBeat = range.fromBeat;
         song.loopEndBeat = range.toBeat;
-        song.loopEnabled = true;
+        song.loopEnabled = ! punch;   // Loop and Punch exclude each other (ADR-0034)
         studio.changed();
-        if (punch && ! studio.punchEnabled())
+        if (punch != studio.punchEnabled())
             studio.togglePunch();
         return true;
     }
@@ -3321,6 +3410,13 @@ namespace ms::app
                 lastPlayheadX = beatToX (beat);
                 return;
             }
+        }
+
+        if (studio.isRecording())
+        {
+            const auto row = studio.project().trackIndex (studio.livePreview().trackId);
+            if (row >= 0 && isTrackRowShown (row))
+                lanes->repaint (0, trackRowY (row), lanes->getWidth(), size::trackHeight);
         }
 
         const auto x = beatToX (beat);
