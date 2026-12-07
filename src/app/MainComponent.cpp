@@ -30,13 +30,14 @@ namespace ms::app
         dockHolder.addChildComponent (pianoRoll);
         dockHolder.addChildComponent (mixer);
         dockHolder.addChildComponent (takes);
+        dockHolder.addChildComponent (audioEditor);
         dockHolder.addAndMakeVisible (dockTabs);
         dockHolder.addAndMakeVisible (maximiseDock);
         dockHolder.onResize = [this]
         {
             // The switcher sits over the left part of the docked view's header row.
             auto r = dockHolder.getLocalBounds();
-            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &mixer, &takes })
+            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &mixer, &takes, &audioEditor })
                 view->setBounds (r);
             auto tabs = r.removeFromTop (size::panelHeaderHeight + 4).reduced (space::sm, 4);
             dockTabs.setBounds (tabs.removeFromLeft (dockTabsWidth - space::sm * 2));
@@ -96,6 +97,7 @@ namespace ms::app
             showDock (Dock::pianoRoll);
         };
         arrangement.onOpenTakes = [this] { showDock (Dock::takes); };
+        arrangement.onOpenAudio = [this] { showDock (Dock::audio); audioEditor.grabKeyboardFocus(); };
         arrangement.onOpenPattern = [this] (model::Id pattern)
         {
             studio.selectPattern (pattern);
@@ -135,6 +137,7 @@ namespace ms::app
         pianoRoll.setVisible (d == Dock::pianoRoll);
         mixer.setVisible (d == Dock::mixer);
         takes.setVisible (d == Dock::takes);
+        audioEditor.setVisible (d == Dock::audio);
         dockTabs.toFront (false);
         maximiseDock.toFront (false);
     }
@@ -241,7 +244,7 @@ namespace ms::app
         g.drawText (deviceText, status.removeFromLeft (deviceWidth), juce::Justification::centredLeft, true);
 
         g.setColour (colour::textFaint);
-        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F8 takes   F9 mixer   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
+        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F8 takes   F9 mixer   F5 audio   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
         const auto hintWidth = static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), hints)) + 8;
         if (status.getWidth() > hintWidth + 200)
             g.drawText (hints, status.removeFromRight (hintWidth), juce::Justification::centredRight, true);
@@ -279,6 +282,7 @@ namespace ms::app
         if (key == juce::KeyPress (juce::KeyPress::F6Key))         { showDock (Dock::rack); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F7Key))         { showDock (Dock::pianoRoll); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F8Key))         { showDock (Dock::takes); return true; }
+        if (key == juce::KeyPress (juce::KeyPress::F5Key))         { showDock (Dock::audio); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F9Key))         { showDock (Dock::mixer); return true; }
         if (key == juce::KeyPress ('z', cmd, 0))                   { studio.undo(); return true; }
         if (key == juce::KeyPress ('z', cmd | shift, 0)
@@ -699,6 +703,44 @@ namespace ms::app
                 studio.undo();
                 break;
             }
+
+        // Audio editor: a short guitar-like phrase on its own track, a range selected.
+        {
+            const auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio screenshot phrase.wav");
+            constexpr double rate = 48000.0;
+            juce::AudioBuffer<float> phrase (2, static_cast<int> (rate * 4.0));
+            phrase.clear();
+            const double onsets[] { 0.0, 0.5, 0.75, 1.25, 2.0, 2.5, 3.0 };
+            const double pitch[] { 196.0, 246.9, 293.7, 246.9, 220.0, 261.6, 329.6 };
+            for (size_t k = 0; k < std::size (onsets); ++k)
+            {
+                const auto start = static_cast<int> (onsets[k] * rate);
+                for (int i = start; i < phrase.getNumSamples(); ++i)
+                {
+                    const auto t = (i - start) / rate;
+                    const auto v = static_cast<float> (0.55 * std::exp (-t * 3.2) * std::sin (juce::MathConstants<double>::twoPi * pitch[k] * t)
+                                                       * (1.0 + 0.3 * std::sin (juce::MathConstants<double>::twoPi * pitch[k] * 2.0 * t)));
+                    phrase.addSample (0, i, v);
+                    phrase.addSample (1, i, v * 0.92f);
+                }
+            }
+            if (writeFloatWav (wav, phrase, rate).ok())
+            {
+                auto& s = studio.project();
+                const auto before = s;
+                const auto trackId = s.addTrack ("Guitar");
+                const auto clipId = s.addAudioClip (trackId, wav.getFullPathName().toStdString(), 0.0, 4.0 * s.bpm / 60.0);
+                studio.checkpointFrom (before);
+                studio.selectTrack (trackId);
+                studio.selectClip (clipId);
+                showDock (Dock::audio);
+                audioEditor.setSelection (2.0, 2.9);
+                render (0.0, 0.2);
+                shoot ("20-audio-editor");
+                studio.undo();
+                wav.deleteFile();
+            }
+        }
 
         if (offline)
             player.stop();

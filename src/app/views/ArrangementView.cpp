@@ -1412,6 +1412,11 @@ namespace ms::app
                 {
                     if (owner.onOpenPattern) owner.onOpenPattern (clip->patternId);
                 }
+                else if (clip != nullptr && clip->kind == model::ClipKind::audio)
+                {
+                    owner.studio.selectClip (clip->id);
+                    if (owner.onOpenAudio) owner.onOpenAudio();
+                }
                 return;
             }
             if (h.row < 0 || owner.studio.selectedPattern() == model::invalidId)
@@ -1502,6 +1507,8 @@ namespace ms::app
             m.addItem (2, "Duplicate", true, false);
             m.addItem (6, "Copy");
             m.addItem (7, "Cut");
+            if (clip->kind == model::ClipKind::audio && clip->takeGroup == model::invalidId)
+                m.addItem (10, "Edit audio...");
             if (clip->kind == model::ClipKind::audio)
             {
                 juce::PopupMenu gain;
@@ -1522,6 +1529,11 @@ namespace ms::app
                 if (r == 9)
                 {
                     if (owner.onOpenTakes) owner.onOpenTakes();
+                }
+                else if (r == 10)
+                {
+                    owner.studio.selectClip (clipId);
+                    if (owner.onOpenAudio) owner.onOpenAudio();
                 }
                 else if (r == 5)
                 {

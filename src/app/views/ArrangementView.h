@@ -47,6 +47,8 @@ namespace ms::app
         std::function<void (model::Id)> onOpenPattern;
         /** Double-clicking a comp piece (a clip built from takes) asks to show the take editor. */
         std::function<void()> onOpenTakes;
+        /** Opens the audio editor on the selected audio clip. */
+        std::function<void()> onOpenAudio;
 
     private:
         class Ruler;

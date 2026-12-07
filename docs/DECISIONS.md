@@ -194,6 +194,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Release Check:** integrated loudness, short-term and momentary maxima (full windows only), true peak (4x oversampled estimate), sample peak and clipped samples, compared with a target in plain words. Targets: Streaming -14 LUFS / -1 dBTP (Spotify's published guidance), Apple Music -16 LUFS / -1 dBTP, Loud master -9 LUFS / -1 dBTP. These are reference levels, not rules.
 - **Known limits:** no sample-rate conversion of audio files beyond what the player already does, no metadata tags yet, no MP3 encoder of our own. Export of the selected time range only (no region list).
 
+## ADR-0021: Audio clip editor that never changes a recording
+
+- **Status:** Accepted (7 Dec 2026, increment 4 part B)
+- **What:** an Audio tab in the dock (F5, or double-click an audio clip, or its menu's Edit audio) shows the clip's sound as a large waveform. Drag to select; Cut, Copy, Paste, Delete, Silence, Crop, Fade in and Fade out (smooth, linear, fast or slow curve), Normalize (peak to 0, -1, -3, -6 or -12 dB), Gain (+6 to -12 dB), Reverse and Invert polarity. Ctrl+X, C, V, A, Delete and Escape work while the editor has focus. A plain click moves the song playhead there.
+- **Decision: edits write new files.** Every edit reads the clip's file, applies the change in memory (`ms_audioedit`, `src/app/AudioEdit.h`, pure and unit tested) and writes the result as a 32-bit float WAV to `<song> Audio/Edits/` (or `Music Studio/Recordings/Edits/` before the song is saved). The clip then points at the new file. The original is never touched, so Undo (which restores the clip) always brings back the exact sound, other clips that share the file keep theirs, and a crash mid-write cannot damage a recording.
+- **Clip window:** the editor works on the part of the file the clip plays. Ranges are clamped to it. Delete and Paste change the clip's length (later audio moves); Crop moves the clip's offset into the file; the others keep the timing. Clip fades and clip gain stay non-destructive on top.
+- **Paste between files:** pasted audio is resampled (linear) to the target file's rate; a mono file pasted with stereo audio becomes stereo.
+- **Comp pieces:** clips built from a take comp are rebuilt from the takes, so they cannot be edited; the editor says to flatten first.
+- **Alternative rejected:** a non-destructive edit list replayed at playback. It keeps files small but makes playback, freeze, export and the take system all understand edits. New files are simpler and cost disk space only.
+- **Known limits:** edits run on the message thread (a few hundred milliseconds for a long take); one clipboard; no spectral view, no time stretch or pitch shift; old edit files are not cleaned up automatically (a later "Clean up unused audio" command).
+
 ---
 
 ## Dependency and licence register

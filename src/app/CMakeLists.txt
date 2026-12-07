@@ -10,6 +10,12 @@ target_include_directories(ms_export PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_export PUBLIC ms_engine_juce ms_dsp ms_model ms_core ms_juce)
 ms_enable_warnings(ms_export)
 
+# Audio clip editor operations (delete, crop, fades, normalize, reverse, paste), separate so tests can use them.
+add_library(ms_audioedit STATIC AudioEdit.cpp)
+target_include_directories(ms_audioedit PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_audioedit PUBLIC ms_model ms_core ms_juce)
+ms_enable_warnings(ms_audioedit)
+
 juce_add_binary_data(ms_app_fonts
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData
@@ -38,6 +44,7 @@ target_sources(MusicStudio PRIVATE
     views/ViewUtils.cpp
     views/ArrangementView.cpp
     views/AssistantPanel.cpp
+    views/AudioEditorView.cpp
     views/BrowserPanel.cpp
     views/EffectEditor.cpp
     views/ExportDialog.cpp
@@ -49,7 +56,7 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_export ms_songfile ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_export ms_audioedit ms_songfile ms_model ms_juce ms_app_fonts)
 
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
 

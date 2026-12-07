@@ -259,6 +259,67 @@ namespace ms::app
         return clip.id;
     }
 
+    core::Result Studio::editAudio (model::Id clipId, const AudioEditRequest& request)
+    {
+        const auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip to edit.");
+        if (clip->takeGroup != model::invalidId)
+            return core::Result::failure ("This clip is part of a comp. Flatten its takes (Takes tab) before editing the audio.");
+
+        auto edited = *clip;
+        auto result = editAudioClip (edited, song.bpm, request, audioEditsFolder());
+        if (! result.ok())
+        {
+            setMessage (juce::String::fromUTF8 (result.message().c_str()));
+            return result;
+        }
+        checkpoint();
+        *song.findClip (clipId) = edited;
+        changed();
+        setMessage (juce::String (editName (request.op)) + " done. The original recording is kept, so Undo brings it back.");
+        return result;
+    }
+
+    core::Result Studio::copyAudio (model::Id clipId, double fromSeconds, double toSeconds)
+    {
+        const auto* clip = song.findClip (clipId);
+        if (clip == nullptr)
+            return core::Result::failure ("Select an audio clip.");
+        AudioClipboard board;
+        auto result = copyAudioRange (*clip, song.bpm, fromSeconds, toSeconds, board);
+        if (result.ok())
+        {
+            audioBoard = std::move (board);
+            setMessage ("Copied " + juce::String (audioClipboardSeconds(), 2) + " s of audio.");
+        }
+        else
+        {
+            setMessage (juce::String::fromUTF8 (result.message().c_str()));
+        }
+        return result;
+    }
+
+    core::Result Studio::cutAudio (model::Id clipId, double fromSeconds, double toSeconds)
+    {
+        if (auto copied = copyAudio (clipId, fromSeconds, toSeconds); ! copied.ok())
+            return copied;
+        AudioEditRequest r;
+        r.op = AudioEdit::remove;
+        r.fromSeconds = fromSeconds;
+        r.toSeconds = toSeconds;
+        return editAudio (clipId, r);
+    }
+
+    core::Result Studio::pasteAudio (model::Id clipId, double atSeconds)
+    {
+        AudioEditRequest r;
+        r.op = AudioEdit::paste;
+        r.fromSeconds = r.toSeconds = atSeconds;
+        r.insertion = &audioBoard;
+        return editAudio (clipId, r);
+    }
+
     void Studio::selectClip (model::Id id)
     {
         if (id == clipSel)

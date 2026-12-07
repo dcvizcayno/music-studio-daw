@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioEdit.h"
 #include "SessionRecovery.h"
 
 #include <ms/engine/JuceAudioEngine.h>
@@ -67,6 +68,21 @@ namespace ms::app
         /** Pastes on a track at a beat, as one undo step. Returns the new clip, or invalidId. */
         model::Id pasteClip (model::Id trackId, double beat);
         [[nodiscard]] bool canPaste() const noexcept { return clipboard.has_value(); }
+
+        // Audio clip editor (every edit writes a new file in audioEditsFolder(); one undo step each)
+        core::Result editAudio (model::Id clipId, const AudioEditRequest&);
+        /** Copies a range (seconds of the clip's file) to the audio clipboard. */
+        core::Result copyAudio (model::Id clipId, double fromSeconds, double toSeconds);
+        /** Copy, then delete the range. */
+        core::Result cutAudio (model::Id clipId, double fromSeconds, double toSeconds);
+        /** Inserts the audio clipboard at a point (seconds of the clip's file). */
+        core::Result pasteAudio (model::Id clipId, double atSeconds);
+        [[nodiscard]] bool canPasteAudio() const noexcept { return audioBoard.audio.getNumSamples() > 0; }
+        [[nodiscard]] double audioClipboardSeconds() const noexcept
+        {
+            return audioBoard.sampleRate > 0.0 ? audioBoard.audio.getNumSamples() / audioBoard.sampleRate : 0.0;
+        }
+        [[nodiscard]] juce::File audioEditsFolder() const { return recordingsFolder().getChildFile ("Edits"); }
 
         // MIDI files
         /** Imports a MIDI file as new tracks at `atBeat` (one undo step). */
@@ -180,6 +196,7 @@ namespace ms::app
         juce::ListenerList<Listener> listeners;
 
         std::optional<model::Clip> clipboard;
+        AudioClipboard audioBoard;
         std::unique_ptr<SessionRecovery> recovery;
         std::uint64_t editCount = 0, autosavedEdit = 0;   // edits since start, and the one autosaved
         bool autosaveHasCopy = false;

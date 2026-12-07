@@ -54,3 +54,8 @@ catch_discover_tests(ms_dsp_tests)
 add_executable(ms_export_tests app/ExportTests.cpp)
 target_link_libraries(ms_export_tests PRIVATE ms_export Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
+
+# Audio clip editor: edits in memory, clip window maths and new files on disk.
+add_executable(ms_audioedit_tests app/AudioEditTests.cpp)
+target_link_libraries(ms_audioedit_tests PRIVATE ms_audioedit Catch2::Catch2WithMain)
+catch_discover_tests(ms_audioedit_tests)
