@@ -1,5 +1,6 @@
 #include "ms/assistant/SongTools.h"
 
+#include <ms/model/Analysis.h>
 #include <ms/model/GeneralMidi.h>
 #include <ms/model/Recording.h>
 
@@ -1111,6 +1112,95 @@ namespace ms::assistant
             return ToolResult::success (var ("ok"), "Removed automation for " + name);
         }
 
+        // ---- analysis (ADR-0025)
+        ToolResult analyzeNotes (model::Project& p, Args& a)
+        {
+            const auto instId = a.id ("instrument_id");
+            const auto patId = a.id ("pattern_id", false);
+            const auto per = a.number ("chord_every_beats", 0.5, 64.0);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto* inst = p.findInstrument (*instId);
+            if (inst == nullptr) return ToolResult::failure ("no instrument with id " + juce::String (static_cast<juce::int64> (*instId)));
+
+            std::vector<model::Note> notes;
+            double length = 0.0, offset = 0.0;
+            if (patId)
+            {
+                const auto* pat = p.findPattern (*patId);
+                if (pat == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*patId)));
+                if (const auto it = pat->notes.find (*instId); it != pat->notes.end())
+                    notes = it->second;
+                length = pat->lengthBeats();
+            }
+            else
+            {
+                notes = model::notation::arrangedNotes (p, *instId);
+                for (const auto& n : notes)
+                    length = std::max (length, n.startBeat + n.lengthBeats);
+                offset = 1.0;   // song positions are reported as bars
+            }
+            if (notes.empty())
+                return ToolResult::failure (juce::String::fromUTF8 (inst->name.c_str()) + " has no piano-roll notes there");
+
+            const auto key = model::notation::detectKey (notes);
+            auto o = obj();
+            put (o, "instrument", juce::String::fromUTF8 (inst->name.c_str()));
+            put (o, "notes", static_cast<int> (notes.size()));
+            put (o, "key", juce::String::fromUTF8 (model::notation::keyName (key).c_str()));
+            int low = 127, high = 0;
+            double velocity = 0.0;
+            for (const auto& n : notes)
+            {
+                low = std::min (low, n.key);
+                high = std::max (high, n.key);
+                velocity += n.velocity;
+            }
+            put (o, "lowest", juce::String::fromUTF8 (model::analysis::noteName (low, key).c_str()));
+            put (o, "highest", juce::String::fromUTF8 (model::analysis::noteName (high, key).c_str()));
+            put (o, "average_velocity", round2 (velocity / static_cast<double> (notes.size())));
+            put (o, "notes_per_bar", round2 (static_cast<double> (notes.size()) / std::max (1.0, length / p.beatsPerBar())));
+
+            const auto hands = model::analysis::splitHands (notes);
+            const auto right = static_cast<int> (std::count (hands.begin(), hands.end(), true));
+            put (o, "right_hand_notes", right);
+            put (o, "left_hand_notes", static_cast<int> (notes.size()) - right);
+
+            const auto window = per ? *per : p.beatsPerBar();
+            const auto chords = model::analysis::chordsOver (notes, length, window);
+            juce::Array<var> list;
+            std::string last;
+            for (size_t w = 0; w < chords.size() && list.size() < 256; ++w)
+            {
+                const auto name = chords[w].strength >= 0.6 ? model::analysis::chordName (chords[w], key) : std::string();
+                if (name == last)
+                    continue;
+                last = name;
+                auto c = obj();
+                const auto beat = static_cast<double> (w) * window;
+                if (patId) put (c, "beat", round2 (beat));
+                else       put (c, "bar", round2 (beat / p.beatsPerBar() + offset));
+                put (c, "chord", name.empty() ? var ("none") : var (juce::String::fromUTF8 (name.c_str())));
+                list.add (c);
+            }
+            put (o, "chords", list);
+            return ToolResult::success (o, {});
+        }
+
+        ToolResult splitHandsTool (model::Project& p, Args& a)
+        {
+            const auto instId = a.id ("instrument_id");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto* inst = p.findInstrument (*instId);
+            if (inst == nullptr) return ToolResult::failure ("no instrument with id " + juce::String (static_cast<juce::int64> (*instId)));
+            const auto name = juce::String::fromUTF8 (inst->name.c_str());
+            const auto left = model::analysis::splitIntoHands (p, *instId);
+            if (left == model::invalidId)
+                return ToolResult::failure (name + " is a drum kit or has no notes for a left hand");
+            auto o = obj();
+            put (o, "left_hand_instrument_id", static_cast<juce::int64> (left));
+            return ToolResult::success (o, "Split " + name + " into right and left hands");
+        }
+
         // ---- looper (ADR-0023): the co-producer arranges pads; recording and launching stay with the user
         ToolResult setLooper (model::Project& p, Args& a)
         {
@@ -1345,6 +1435,13 @@ namespace ms::assistant
                                 { "lane_id" }) }, setAutomation },
                     { { "remove_automation", "Delete an automation lane. The control keeps its fader or knob value.",
                         schema ({ { "lane_id", idProp ("Lane id from get_song.") } }, { "lane_id" }) }, removeAutomation },
+                    { { "analyze_notes", "Analyse an instrument's notes in one pattern (pattern_id) or across the whole song: key, range, density, velocity, how a pianist would share them between the hands, and the chords (named for the key) every chord_every_beats beats. Read-only.",
+                        schema ({ { "instrument_id", idProp ("Instrument id.") },
+                                  { "pattern_id", idProp ("Optional: one pattern instead of the whole song.") },
+                                  { "chord_every_beats", prop ("number", "Chord window in beats, default one bar.") } },
+                                { "instrument_id" }), false }, analyzeNotes },
+                    { { "split_hands", "Split a piano part into two instruments: the left-hand notes of every pattern move to a copy of the instrument named '<name> left hand' (same sound and channel); the right hand stays.",
+                        schema ({ { "instrument_id", idProp ("Instrument id.") } }, { "instrument_id" }) }, splitHandsTool },
                     { { "set_looper", "Looper settings: how many bars a new loop recording lasts, and when pads start and stop after a press.",
                         schema ({ { "record_bars", prop ("integer", "1..16 bars.") },
                                   { "launch", prop ("string", "bar, beat or off (at once).") } },
@@ -1556,6 +1653,19 @@ namespace ms::assistant
                 lanes.add (o);
             }
             put (root, "automation", lanes);
+        }
+
+        {
+            // The song's key, from every pitched instrument's notes.
+            std::vector<model::Note> all;
+            for (const auto& i : p.instruments)
+                if (! model::isDrum (i.kind) && ! (i.kind == model::InstrumentKind::soundfont && i.bank == 128))
+                {
+                    auto notes = model::notation::arrangedNotes (p, i.id);
+                    all.insert (all.end(), notes.begin(), notes.end());
+                }
+            if (! all.empty())
+                put (root, "detected_key", juce::String::fromUTF8 (model::notation::keyName (model::notation::detectKey (all)).c_str()));
         }
 
         if (! p.looper.isDefault())
