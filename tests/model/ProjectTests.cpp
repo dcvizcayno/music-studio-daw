@@ -130,3 +130,49 @@ TEST_CASE ("effects get ids and chains have a limit", "[model][mixer]")
     REQUIRE (p.findEffect (id, &channel) != nullptr);
     CHECK (channel == 1);
 }
+
+TEST_CASE ("track solo and mute decide which tracks play", "[model][tracks]")
+{
+    ms::model::Project p;
+    const auto a = p.addTrack ("A");
+    const auto b = p.addTrack ("B");
+    const auto c = p.addTrack ("C");
+    CHECK_FALSE (p.anyTrackSoloed());
+    for (const auto& t : p.tracks)
+        CHECK (p.isTrackAudible (t));
+
+    p.findTrack (b)->solo = true;
+    CHECK (p.anyTrackSoloed());
+    CHECK_FALSE (p.isTrackAudible (*p.findTrack (a)));
+    CHECK (p.isTrackAudible (*p.findTrack (b)));
+    CHECK_FALSE (p.isTrackAudible (*p.findTrack (c)));
+
+    p.findTrack (c)->solo = true;                 // solos add up
+    CHECK (p.isTrackAudible (*p.findTrack (c)));
+    p.findTrack (c)->muted = true;                // mute wins over solo
+    CHECK_FALSE (p.isTrackAudible (*p.findTrack (c)));
+}
+
+TEST_CASE ("tracks can be reordered", "[model][tracks]")
+{
+    ms::model::Project p;
+    const auto a = p.addTrack ("A");
+    const auto b = p.addTrack ("B");
+    const auto c = p.addTrack ("C");
+    const auto before = p.revision();
+
+    CHECK (p.moveTrack (a, 2));
+    CHECK (p.tracks[0].id == b);
+    CHECK (p.tracks[1].id == c);
+    CHECK (p.tracks[2].id == a);
+    CHECK (p.revision() > before);
+    CHECK (p.trackIndex (a) == 2);
+
+    CHECK (p.moveTrack (a, -5));                  // clamped to the top
+    CHECK (p.tracks[0].id == a);
+    CHECK_FALSE (p.moveTrack (a, 0));             // no move
+    CHECK_FALSE (p.moveTrack (999, 1));           // unknown track
+    CHECK (p.trackIndex (999) == -1);
+    CHECK (p.moveTrack (b, 99));                  // clamped to the bottom
+    CHECK (p.tracks.back().id == b);
+}

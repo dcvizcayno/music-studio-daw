@@ -66,7 +66,10 @@ namespace
                     content->saveScreenshots (folder);
                     quit();
                 });
+                return;
             }
+
+            content->startSession();
         }
 
         void shutdown() override

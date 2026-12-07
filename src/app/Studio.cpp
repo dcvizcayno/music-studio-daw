@@ -28,6 +28,75 @@ namespace ms::app
         if (isRecording())
             audio.stopRecording();
         audio.closeDevice();
+        if (recovery != nullptr)
+            recovery->discard();  // a clean exit: the user already chose to save or discard
+    }
+
+    // Autosave and recovery -------------------------------------------------------------
+    void Studio::enableAutosave (juce::File folder)
+    {
+        recovery = std::make_unique<SessionRecovery> (std::move (folder));
+        autosaveHasCopy = false;
+        lastAutosaveCheck = juce::Time::getMillisecondCounter();
+    }
+
+    void Studio::autosaveNow()
+    {
+        lastAutosaveCheck = juce::Time::getMillisecondCounter();
+        if (recovery == nullptr || ! dirty)
+            return;
+        if (autosaveHasCopy && autosavedEdit == editCount)
+            return;
+
+        if (const auto r = recovery->save (song, currentFile); r.ok())
+        {
+            autosavedEdit = editCount;
+            autosaveHasCopy = true;
+            listeners.call ([] (Listener& l) { l.transportChanged(); });
+        }
+        else
+        {
+            setMessage ("Autosave failed: " + juce::String::fromUTF8 (r.message().c_str()));
+        }
+    }
+
+    juce::Time Studio::lastAutosave() const noexcept
+    {
+        return recovery != nullptr && autosaveHasCopy ? recovery->lastSaved() : juce::Time();
+    }
+
+    void Studio::clearAutosave()
+    {
+        if (recovery != nullptr)
+            recovery->discard();
+        autosaveHasCopy = false;
+    }
+
+    std::vector<SessionRecovery::Entry> Studio::recoverableSessions() const
+    {
+        return recovery != nullptr ? recovery->orphans() : std::vector<SessionRecovery::Entry> {};
+    }
+
+    core::Result Studio::recover (const SessionRecovery::Entry& e)
+    {
+        model::Project p;
+        auto result = SessionRecovery::restore (e, p);
+        if (result.failed())
+            return result;
+
+        replaceProject (std::move (p));
+        currentFile = e.original;
+        dirty = true;  // the recovered work is not in any song file yet
+        SessionRecovery::remove (e);
+        autosaveNow();  // this session now owns the recovered work
+        setMessage ("Recovered unsaved work from " + e.savedAt.formatted ("%d %b %Y, %H:%M") + ". Save to keep it.");
+        listeners.call ([] (Listener& l) { l.projectChanged(); });
+        return result;
+    }
+
+    void Studio::discardRecovered (const SessionRecovery::Entry& e)
+    {
+        SessionRecovery::remove (e);
     }
 
     // Editing ------------------------------------------------------------------------
@@ -63,6 +132,7 @@ namespace ms::app
     void Studio::songChanged()
     {
         dirty = true;
+        ++editCount;
         validateSelection();
         pushToEngine();
         listeners.call ([] (Listener& l) { l.projectChanged(); });
@@ -366,6 +436,7 @@ namespace ms::app
         pushToEngine();
         audio.projectPlayer().setPlayheadBeat (0.0);
         dirty = false;
+        clearAutosave();
         listeners.call ([] (Listener& l) { l.projectChanged(); });
         listeners.call ([] (Listener& l) { l.selectionChanged(); });
         listeners.call ([] (Listener& l) { l.transportChanged(); });
@@ -405,6 +476,7 @@ namespace ms::app
         {
             currentFile = target;
             dirty = false;
+            clearAutosave();
             setMessage ("Saved " + target.getFileName());
             listeners.call ([] (Listener& l) { l.projectChanged(); });
         }
@@ -452,6 +524,10 @@ namespace ms::app
     void Studio::timerCallback()
     {
         audio.projectPlayer().collectGarbage();
+
+        if (recovery != nullptr && ! isRecording()
+            && juce::Time::getMillisecondCounter() - lastAutosaveCheck >= static_cast<juce::uint32> (autosaveIntervalMs))
+            autosaveNow();
 
         const auto playing = isPlaying();
         if (playing != lastPlaying)
