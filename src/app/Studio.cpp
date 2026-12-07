@@ -1315,6 +1315,12 @@ namespace ms::app
         const auto phase = player.looperRecordPhase();
         if (player.looperRecordPad() == pad && (phase == Phase::armed || phase == Phase::recording))
         {
+            if (phase == Phase::recording && player.looperRecordIsOpen())
+            {
+                player.looperCloseRecording();   // a free-length loop ends here (or on the next bar)
+                setMessage (padLabel (pad) + (looperFreeTake ? ": loop closed." : ": loop closes on the next bar."));
+                return;
+            }
             looperCancelRecording();
             return;
         }
@@ -1357,20 +1363,35 @@ namespace ms::app
             setMessage ("The looper is already recording. Press the recording pad to cancel it.");
             return;
         }
-        const auto beats = song.looper.recordBars * song.beatsPerBar();
-        if (! player.looperRecord (pad, beats, status.reportedInputLatencySamples + status.reportedOutputLatencySamples))
+        // A free first loop starts at once and sets the tempo; otherwise a loop starts on a
+        // bar (after the count-in when the transport was stopped), fixed or until pressed again.
+        const bool free = song.looper.firstLoopSetsTempo && song.looper.allEmpty();
+        const bool open = free || song.looper.recordBars <= 0;
+        const auto beats = open ? 0.0 : song.looper.recordBars * song.beatsPerBar();
+        engine::ProjectPlayer::LoopRecordStart start;
+        start.atOnce = free;
+        start.countInBeats = ! free && ! player.isPlaying() ? model::countInBeats (countInSetting, song.beatsPerBar()) : 0.0;
+        const auto latency = static_cast<int> (std::lround (std::max (0.0, recordLatencySeconds()) * std::max (1.0, status.sampleRate)));
+        if (! player.looperRecord (pad, beats, latency, start))
         {
             setMessage ("The looper could not start recording.");
             return;
         }
+        looperFreeTake = free;
         player.looperStop (pad);
         if (! player.isPlaying())
         {
             player.play();
             listeners.call ([] (Listener& l) { l.transportChanged(); });
         }
-        setMessage (padLabel (pad) + ": recording " + juce::String (song.looper.recordBars)
-                    + (song.looper.recordBars == 1 ? " bar" : " bars") + " from the next bar.");
+        if (free)
+            setMessage (padLabel (pad) + ": recording. Press the pad again to close the loop; its length sets the tempo.");
+        else if (open)
+            setMessage (padLabel (pad) + ": recording from the next bar. Press the pad again to close it on a bar.");
+        else
+            setMessage (padLabel (pad) + ": recording " + juce::String (song.looper.recordBars)
+                        + (song.looper.recordBars == 1 ? " bar" : " bars")
+                        + (start.countInBeats > 0.0 ? " after the count-in." : " from the next bar."));
     }
 
     void Studio::looperOverdub (int pad)
@@ -1396,8 +1417,9 @@ namespace ms::app
             return;
         }
         const auto base = player.loadAudio (slot.audioFile);
-        if (base == nullptr || ! player.looperRecord (pad, slot.lengthBeats,
-                                                      status.reportedInputLatencySamples + status.reportedOutputLatencySamples, base))
+        const auto latency = static_cast<int> (std::lround (std::max (0.0, recordLatencySeconds()) * std::max (1.0, status.sampleRate)));
+        looperFreeTake = false;
+        if (base == nullptr || ! player.looperRecord (pad, slot.lengthBeats, latency, base))
         {
             setMessage ("The looper could not start the overdub.");
             return;
@@ -1513,29 +1535,9 @@ namespace ms::app
             setMessage ("That pad is empty.");
             return model::invalidId;
         }
-        juce::AudioBuffer<float> buffer;
-        double rate = 0.0;
-        if (const auto r = readAudioFile (juce::File (juce::String::fromUTF8 (slot.audioFile.c_str())), buffer, rate);
-            r.failed() || buffer.getNumSamples() < 2)
-        {
-            setMessage ("Cannot read the pad's audio.");
+        const auto file = fittedPadFile (pad, slot);
+        if (file.empty())
             return model::invalidId;
-        }
-
-        // Arrangement clips play at the file's own speed, so fit the loop to the song tempo first.
-        auto file = slot.audioFile;
-        const auto wanted = static_cast<int> (std::llround (slot.lengthBeats * 60.0 / song.bpm * rate));
-        if (std::abs (wanted - buffer.getNumSamples()) > static_cast<int> (rate * 0.0005))
-        {
-            const auto fitted = resampled (buffer, static_cast<double> (buffer.getNumSamples()), static_cast<double> (wanted));
-            const auto out = looperFolder().getNonexistentChildFile (padLabel (pad) + " fitted", ".wav");
-            if (const auto r = writeFloatWav (out, fitted, rate); r.failed())
-            {
-                setMessage ("Cannot write the fitted loop: " + juce::String::fromUTF8 (r.message().c_str()));
-                return model::invalidId;
-            }
-            file = out.getFullPathName().toStdString();
-        }
 
         const auto from = song.loopEnabled && song.loopEndBeat > song.loopStartBeat ? song.loopStartBeat : 0.0;
         const auto to = song.loopEnabled && song.loopEndBeat > song.loopStartBeat ? song.loopEndBeat : 4.0 * slot.lengthBeats;
@@ -1558,9 +1560,180 @@ namespace ms::app
         return trackId;
     }
 
+    std::string Studio::fittedPadFile (int pad, const model::LooperPad& slot)
+    {
+        juce::AudioBuffer<float> buffer;
+        double rate = 0.0;
+        if (const auto r = readAudioFile (juce::File (juce::String::fromUTF8 (slot.audioFile.c_str())), buffer, rate);
+            r.failed() || buffer.getNumSamples() < 2)
+        {
+            setMessage ("Cannot read the pad's audio.");
+            return {};
+        }
+
+        // Arrangement clips play at the file's own speed, so fit the loop to the song tempo first.
+        const auto wanted = static_cast<int> (std::llround (slot.lengthBeats * 60.0 / song.bpm * rate));
+        if (std::abs (wanted - buffer.getNumSamples()) <= static_cast<int> (rate * 0.0005))
+            return slot.audioFile;
+        const auto fitted = resampled (buffer, static_cast<double> (buffer.getNumSamples()), static_cast<double> (wanted));
+        const auto out = looperFolder().getNonexistentChildFile (padLabel (pad) + " fitted", ".wav");
+        if (const auto r = writeFloatWav (out, fitted, rate); r.failed())
+        {
+            setMessage ("Cannot write the fitted loop: " + juce::String::fromUTF8 (r.message().c_str()));
+            return {};
+        }
+        return out.getFullPathName().toStdString();
+    }
+
+    void Studio::looperSetGroup (int pad, int group)
+    {
+        if (! validPad (pad))
+            return;
+        checkpoint();
+        song.looper.pads[static_cast<size_t> (pad)].group = std::clamp (group, 0, model::LooperPad::numGroups);
+        changed();
+    }
+
+    void Studio::looperSetOneShot (int pad, bool on)
+    {
+        if (! validPad (pad))
+            return;
+        checkpoint();
+        song.looper.pads[static_cast<size_t> (pad)].oneShot = on;
+        changed();
+    }
+
+    bool Studio::looperUndoLayer (int pad)
+    {
+        if (! validPad (pad) || song.looper.pads[static_cast<size_t> (pad)].undoLayers.empty())
+            return false;
+        checkpoint();
+        model::looper::undoLayer (song.looper.pads[static_cast<size_t> (pad)]);
+        changed();
+        setMessage (padLabel (pad) + ": layer undone.");
+        return true;
+    }
+
+    bool Studio::looperRedoLayer (int pad)
+    {
+        if (! validPad (pad) || song.looper.pads[static_cast<size_t> (pad)].redoLayers.empty())
+            return false;
+        checkpoint();
+        model::looper::redoLayer (song.looper.pads[static_cast<size_t> (pad)]);
+        changed();
+        setMessage (padLabel (pad) + ": layer redone.");
+        return true;
+    }
+
+    void Studio::looperSetBankSize (int pads)
+    {
+        checkpoint();
+        song.looper.bankSize = pads == 8 ? 8 : 16;
+        changed();
+    }
+
+    void Studio::looperSetHearInput (bool on)
+    {
+        checkpoint();
+        song.looper.hearInput = on;
+        changed();
+        setMessage (on ? "Hear Input on: the audio input plays to the master." : "Hear Input off.");
+    }
+
+    void Studio::looperSetCapturePerformance (bool on)
+    {
+        checkpoint();
+        song.looper.capturePerformance = on;
+        changed();
+    }
+
+    void Studio::looperSetFirstLoopSetsTempo (bool on)
+    {
+        checkpoint();
+        song.looper.firstLoopSetsTempo = on;
+        changed();
+    }
+
+    void Studio::commitLooperPerformance()
+    {
+        const auto endBeat = audio.projectPlayer().looperClockBeat();
+        auto events = std::move (perfEvents);
+        auto files = std::move (perfFiles);
+        perfEvents.clear();
+        perfFiles.clear();
+        if (! song.looper.capturePerformance || events.empty())
+            return;
+        const auto windows = model::looper::windows (events, files, endBeat, perfInitialFiles);
+        if (windows.empty())
+            return;
+
+        checkpoint();   // the whole performance is one undo step
+        std::map<int, model::Id> trackFor;
+        std::map<std::string, std::string> fitted;
+        int clips = 0;
+        for (const auto& w : windows)
+        {
+            if (! validPad (w.pad))
+                continue;
+            auto slot = song.looper.pads[static_cast<size_t> (w.pad)];
+            if (slot.lengthBeats <= 0.0)
+                continue;
+            slot.audioFile = w.file;
+            auto& file = fitted[w.file];
+            if (file.empty())
+                file = fittedPadFile (w.pad, slot);
+            if (file.empty())
+                continue;
+
+            auto& trackId = trackFor[w.pad];
+            if (trackId == model::invalidId)
+            {
+                trackId = song.addTrack (slot.name.empty() ? padLabel (w.pad).toStdString() : slot.name);
+                if (auto* track = song.findTrack (trackId))
+                    track->mixerChannel = slot.mixerChannel;
+            }
+            const auto id = song.addAudioClip (trackId, file, w.fromBeat, w.toBeat - w.fromBeat);
+            if (auto* clip = song.findClip (id))
+            {
+                clip->loop = true;
+                clip->gain = slot.gain;
+                const auto phase = std::fmod (std::max (0.0, w.fromBeat - w.anchorBeat), slot.lengthBeats);
+                clip->audioOffsetSeconds = phase * 60.0 / song.bpm;
+                ++clips;
+            }
+        }
+        changed();
+        setMessage ("Looper performance captured: " + juce::String (static_cast<int> (trackFor.size()))
+                    + (trackFor.size() == 1 ? " track, " : " tracks, ") + juce::String (clips)
+                    + (clips == 1 ? " clip. Undo removes it." : " clips. Undo removes them."));
+    }
+
     void Studio::pollLooper()
     {
         auto& player = audio.projectPlayer();
+
+        // Performance capture: what the pads play from transport start to stop.
+        const bool playing = player.isPlaying();
+        std::vector<engine::ProjectPlayer::LooperEvent> events;
+        player.takeLooperEvents (events);
+        if (playing && ! perfRunning)
+        {
+            perfRunning = true;
+            perfEvents.clear();
+            perfFiles.clear();
+            perfInitialFiles.clear();
+            for (const auto& pad : song.looper.pads)
+                perfInitialFiles.push_back (pad.audioFile);
+        }
+        if (perfRunning)
+            for (const auto& e : events)
+                perfEvents.push_back ({ e.pad, e.started, e.beat, e.anchorBeat });
+        if (! playing && perfRunning)
+        {
+            perfRunning = false;
+            commitLooperPerformance();
+        }
+
         using Phase = engine::ProjectPlayer::LoopRecordPhase;
         const auto phase = player.looperRecordPhase();
         if (phase == Phase::cancelled)
@@ -1588,14 +1761,42 @@ namespace ms::app
             return;
         }
 
+        const auto startBeat = player.looperRecordStartBeat();
+        const auto path = file.getFullPathName().toStdString();
         checkpoint();   // one undo step per take
         auto& slot = song.looper.pads[static_cast<size_t> (pad)];
-        slot.audioFile = file.getFullPathName().toStdString();
+        if (overdub)
+            model::looper::pushLayer (slot, path);   // Undo Layer goes back to the audio before it
+        else
+        {
+            slot.audioFile = path;
+            slot.undoLayers.clear();
+            slot.redoLayers.clear();
+        }
         slot.lengthBeats = beats;
         if (slot.name.empty())
             slot.name = padLabel (pad).toStdString();
+
+        juce::String note = overdub ? ": overdub added." : ": loop recorded.";
+        if (looperFreeTake && ! overdub && rate > 0.0)
+        {
+            // The first loop sets the tempo: count it in the fewest whole bars at 80 BPM or more.
+            const auto guess = model::looper::inferTempo (loop.getNumSamples() / rate, song.beatsPerBar());
+            song.bpm = std::clamp (guess.bpm, 20.0, 999.0);
+            slot.lengthBeats = guess.bars * song.beatsPerBar();
+            player.looperKeepTimeOnTempoChange();
+            perfEvents.clear();   // the clock is re-timed: the capture starts again from here
+            perfFiles.clear();
+            if (static_cast<size_t> (pad) < perfInitialFiles.size())
+                perfInitialFiles[static_cast<size_t> (pad)] = path;
+            note = ": loop recorded, tempo set to " + juce::String (song.bpm, 1) + " BPM (" + juce::String (guess.bars)
+                 + (guess.bars == 1 ? " bar)." : " bars).");
+        }
+        else if (perfRunning)
+            perfFiles.push_back ({ pad, startBeat, path });
+        looperFreeTake = false;
         changed();                       // publishes the song with the new file...
         player.looperReleaseRecording(); // ...then playback moves over to it without a gap
-        setMessage (padLabel (pad) + (overdub ? ": overdub added." : ": loop recorded."));
+        setMessage (padLabel (pad) + note);
     }
 }

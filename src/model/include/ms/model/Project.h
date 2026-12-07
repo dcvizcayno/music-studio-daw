@@ -277,8 +277,9 @@ namespace ms::model
         static constexpr size_t maxPoints = 4096;
     };
 
-    /** When a looper pad starts or stops after you press it. */
-    enum class LaunchQuantize { bar, beat, off };
+    /** When a looper pad starts or stops after you press it. `loop` waits for the start of
+        the longest playing loop (a bar when none plays). See ADR-0037. */
+    enum class LaunchQuantize { bar, beat, off, loop };
 
     /** One looper pad: an audio loop that plays in time with the song, independent of
         the arrangement. An empty pad has no audio file. */
@@ -289,6 +290,13 @@ namespace ms::model
         double lengthBeats = 0.0;   ///< the loop's length; the file is stretched to fit (varispeed)
         float gain = 1.0f;          ///< linear, 0..2
         int mixerChannel = 0;       ///< 0 = master
+        int group = 0;              ///< 0 = none, 1..4 = groups A..D: one member plays at a time
+        bool oneShot = false;       ///< plays its loop once, then stops
+        std::vector<std::string> undoLayers;   ///< earlier files, newest last (each overdub pushes one)
+        std::vector<std::string> redoLayers;   ///< files undone, newest last
+
+        static constexpr int numGroups = 4;
+        static constexpr size_t maxLayers = 32;
 
         [[nodiscard]] bool empty() const noexcept { return audioFile.empty() || lengthBeats <= 0.0; }
     };
@@ -301,15 +309,28 @@ namespace ms::model
         static constexpr int maxRecordBars = 16;
 
         std::array<LooperPad, numPads> pads {};
-        int recordBars = 2;                              ///< length of a new recording, 1..maxRecordBars
+        int recordBars = 2;              ///< length of a new recording, 1..maxRecordBars; 0 = until you press again
         LaunchQuantize quantize = LaunchQuantize::bar;
+        int bankSize = 16;               ///< pads shown: 8 or 16 (hidden pads keep their audio)
+        bool hearInput = false;          ///< the audio input plays to the master while the looper runs
+        bool capturePerformance = true;  ///< on transport stop, what the pads played lands on tracks
+        bool firstLoopSetsTempo = false; ///< the first loop is recorded free and sets the song tempo
 
         [[nodiscard]] bool isDefault() const noexcept
         {
             for (const auto& pad : pads)
                 if (! pad.empty() || ! pad.name.empty())
                     return false;
-            return recordBars == 2 && quantize == LaunchQuantize::bar;
+            return recordBars == 2 && quantize == LaunchQuantize::bar && bankSize == 16 && ! hearInput
+                && capturePerformance && ! firstLoopSetsTempo;
+        }
+        /** True when no pad holds audio (the next recording is the first loop). */
+        [[nodiscard]] bool allEmpty() const noexcept
+        {
+            for (const auto& pad : pads)
+                if (! pad.empty())
+                    return false;
+            return true;
         }
     };
 

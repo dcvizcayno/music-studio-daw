@@ -360,6 +360,20 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** a separate program-change event list per pattern (a second editing path); per-note channels (patterns already hold one note list per instrument).
 - **Known limits:** the channel move was not checked with a channel-aware plugin here (no such plugin on the test machine); the step-record tap and capture ignore the incoming channel.
 
+## ADR-0037: Looper performance tools
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part G)
+- **Groups and one-shots:** a pad can join group A to D (`LooperPad::group`); starting one member stops the others at the same instant. A one-shot pad (`oneShot`) plays its loop once and stops itself at the loop end.
+- **Launch:** besides next bar, next beat and at once, "Loop start" waits for the start of the longest playing loop (a bar when none plays). A press up to 80 ms after a launch point (`lateTapGraceSeconds`) still counts for that point: the pad starts in phase, a few milliseconds into its loop, instead of waiting a whole bar.
+- **Recording:** "Free" record length runs until the pad is pressed again and closes on the next bar. With "First loop sets the tempo", the first loop (all pads empty) starts at once, closes where you press, and sets the song tempo from its length: the fewest bars (1, 2, 4, 8, 16) that give 80 BPM or more. The playing pad keeps its place in time across the tempo change (`looperKeepTimeOnTempoChange`). When the transport was stopped, a new loop waits for the song's count-in setting. Loop recordings use the recording offset from ADR-0034 (negative totals clamp to 0).
+- **Layers:** each overdub pushes the pad's previous file onto `undoLayers` (32 kept). Undo Layer and Redo Layer (pad menu, or Ctrl+Z / Ctrl+Y with the looper focused on the last pad pressed) swap files, each one song undo step. With no layer to undo, Ctrl+Z falls through to the song's undo.
+- **Performance capture:** the player reports every pad start and stop on the looper clock (a straight timeline from where the transport started). When the transport stops, `commitLooperPerformance` writes one track per pad that sounded, with a looping clip over each window, in phase, using the file that played (split where an overdub or new take changed it). It is one undo step and can be turned off in the looper options. Pad audio is fitted to the song tempo first, as "Copy to the arrangement" already did.
+- **Bank and keys:** 8 or 16 pads shown (`bankSize`; hidden pads keep their loops and keep playing). Keys 1 to 9 and 0 press pads 1 to 10, Q to Y pads 11 to 16, Shift+number overdubs, Esc stops all pads and cancels a recording, Space stays the transport.
+- **Hear Input:** sends the audio input to the master while on (not doubled when a master-routed track already monitors it). The looper header shows an input meter under the button whether or not it is on.
+- **Song file:** new optional keys `bankSize`, `hearInput`, `capturePerformance`, `firstLoopSetsTempo`, quantize `"loop"`, `recordBars` 0, and per pad `group`, `oneShot`, `undoLayers`, `redoLayers`. Old files load with today's behaviour. The co-producer's `set_looper` and `set_looper_pad` tools cover the new settings.
+- **Alternatives rejected:** recording the performance as audio (doubles disk use and loses the pad files); a separate looper tempo (the looper stays on the song clock, so captured tracks line up).
+- **Known limits:** the free-tempo first loop is timed to the block (a few milliseconds at usual buffer sizes); a tempo map is not followed by captured clips (they are fitted to the base tempo); nothing here was heard on a real audio device (no device on the build machine): the engine behaviour is covered by tests, the view was checked on screen.
+
 ---
 
 ## Dependency and licence register

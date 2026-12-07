@@ -262,9 +262,13 @@ namespace ms::engine
             double lengthBeats = 0.0;
             float gain = 1.0f;
             int channel = 0;
+            int group = 0;
+            bool oneShot = false;
         };
         std::array<PadPlay, model::Looper::numPads> pads {};
         double launchQuantum = 4.0;   // beats between launch boundaries; 0 = at once
+        bool launchOnLoop = false;    // launch points are the longest playing loop's starts
+        bool hearInput = false;       // the input plays to the master (the looper's monitor)
 
         // Ownership: keeps everything above alive for as long as this snapshot lives.
         std::vector<std::shared_ptr<InstrumentRuntime>> keepInstruments;
@@ -293,8 +297,16 @@ namespace ms::engine
         std::atomic<int> phase { static_cast<int> (LoopRecordPhase::armed) };
         std::atomic<int> written { 0 };
         double startBeat = 0.0;      // looper clock beat the recording started on (audio thread)
+        double bpm = 120.0;          // the tempo it was armed at
+        bool open = false;           // length decided when it is closed
+        bool atOnce = false;         // starts on the next block (a free loop)
+        double countInBeats = 0.0;
+        double notBefore = -1.0;     // audio thread: earliest start beat, set when first seen
+        int capacity = 0;            // open recordings: most loop frames the buffer holds
+        double capacityBeats = 0.0;
+        std::atomic<bool> closeRequested { false };
 
-        [[nodiscard]] int total() const noexcept { return latency + lengthSamples; }
+        [[nodiscard]] int total() const noexcept { return latency + (open && lengthSamples == 0 ? capacity : lengthSamples); }
         [[nodiscard]] LoopRecordPhase state() const noexcept { return static_cast<LoopRecordPhase> (phase.load()); }
         bool advance (LoopRecordPhase from, LoopRecordPhase to) noexcept
         {
@@ -576,8 +588,10 @@ namespace ms::engine
         auto validChannel = [numMixer] (int c) { return c >= 0 && c < numMixer ? c : 0; };
 
         // Looper pads
-        snap->launchQuantum = project.looper.quantize == model::LaunchQuantize::bar ? snap->beatsPerBar
-                            : project.looper.quantize == model::LaunchQuantize::beat ? 1.0 : 0.0;
+        snap->launchQuantum = project.looper.quantize == model::LaunchQuantize::beat ? 1.0
+                            : project.looper.quantize == model::LaunchQuantize::off ? 0.0 : snap->beatsPerBar;
+        snap->launchOnLoop = project.looper.quantize == model::LaunchQuantize::loop;
+        snap->hearInput = project.looper.hearInput;
         for (size_t i = 0; i < snap->pads.size(); ++i)
         {
             const auto& pad = project.looper.pads[i];
@@ -594,6 +608,8 @@ namespace ms::engine
             play.lengthBeats = pad.lengthBeats;
             play.gain = std::clamp (pad.gain, 0.0f, 2.0f);
             play.channel = validChannel (pad.mixerChannel);
+            play.group = std::clamp (pad.group, 0, model::LooperPad::numGroups);
+            play.oneShot = pad.oneShot;
             snap->keepAudio.push_back (it->second);
         }
 
@@ -1143,6 +1159,73 @@ namespace ms::engine
         return validPad (pad) ? padProgress[static_cast<size_t> (pad)].load (std::memory_order_relaxed) : 0.0f;
     }
 
+    bool ProjectPlayer::looperRecord (int pad, double lengthBeats, int latencySamples, LoopRecordStart start)
+    {
+        if (! validPad (pad) || sampleRate <= 0.0 || ownedRecording != nullptr)
+            return false;
+        if (lengthBeats > 0.0)
+        {
+            nextRecordStart = start;   // applied before the recording is published
+            const auto ok = looperRecord (pad, lengthBeats, latencySamples, nullptr);
+            nextRecordStart = {};
+            return ok;
+        }
+        else
+        {
+            const auto* snap = owned.get();
+            const auto bpm = snap != nullptr ? snap->bpm : 120.0;
+            const auto barBeats = snap != nullptr ? snap->beatsPerBar : 4.0;
+            auto rec = std::make_unique<LoopRecording>();
+            rec->pad = pad;
+            rec->open = true;
+            rec->bpm = bpm;
+            rec->rate = sampleRate;
+            rec->latency = std::clamp (latencySamples, 0, static_cast<int> (sampleRate));
+            rec->capacityBeats = 2.0 * model::Looper::maxRecordBars * barBeats;
+            rec->capacity = static_cast<int> (std::ceil (rec->capacityBeats * 60.0 / bpm * sampleRate)) + 2;
+            if (rec->capacity > static_cast<int> (sampleRate * 600.0))
+            {
+                rec->capacity = static_cast<int> (sampleRate * 600.0);
+                rec->capacityBeats = std::floor ((rec->capacity - 2) / sampleRate * bpm / 60.0 / barBeats) * barBeats;
+            }
+            rec->buffer.setSize (2, rec->latency + rec->capacity);
+            rec->buffer.clear();
+            rec->atOnce = start.atOnce;
+            rec->countInBeats = std::max (0.0, start.countInBeats);
+            ownedRecording = std::move (rec);
+        }
+        loopRecording.store (ownedRecording.get(), std::memory_order_release);
+        return true;
+    }
+
+    void ProjectPlayer::looperCloseRecording() noexcept
+    {
+        if (auto* rec = ownedRecording.get(); rec != nullptr && rec->open)
+            rec->closeRequested.store (true);
+    }
+
+    bool ProjectPlayer::looperRecordIsOpen() const noexcept
+    {
+        const auto* rec = ownedRecording.get();
+        return rec != nullptr && rec->open && rec->lengthSamples == 0 && ! rec->closeRequested.load();
+    }
+
+    double ProjectPlayer::looperRecordStartBeat() const noexcept
+    {
+        const auto* rec = ownedRecording.get();
+        return rec != nullptr ? rec->startBeat : 0.0;
+    }
+
+    void ProjectPlayer::takeLooperEvents (std::vector<LooperEvent>& out)
+    {
+        const auto ready = looperEventFifo.getNumReady();
+        if (ready <= 0)
+            return;
+        const auto scope = looperEventFifo.read (ready);
+        for (int i = 0; i < scope.blockSize1; ++i) out.push_back (looperEvents[static_cast<size_t> (scope.startIndex1 + i)]);
+        for (int i = 0; i < scope.blockSize2; ++i) out.push_back (looperEvents[static_cast<size_t> (scope.startIndex2 + i)]);
+    }
+
     bool ProjectPlayer::looperRecord (int pad, double lengthBeats, int latencySamples, std::shared_ptr<const AudioAsset> overdubBase)
     {
         if (! validPad (pad) || ! (lengthBeats > 0.0) || sampleRate <= 0.0)
@@ -1156,6 +1239,7 @@ namespace ms::engine
         rec->pad = pad;
         rec->overdub = overdubBase != nullptr;
         rec->lengthBeats = lengthBeats;
+        rec->bpm = bpm;
         rec->latency = std::clamp (latencySamples, 0, static_cast<int> (sampleRate));   // at most a second
         rec->lengthSamples = static_cast<int> (std::llround (lengthBeats * 60.0 / bpm * sampleRate));
         rec->rate = sampleRate;
@@ -1185,6 +1269,11 @@ namespace ms::engine
             }
         }
 
+        if (! rec->overdub)
+        {
+            rec->atOnce = nextRecordStart.atOnce;
+            rec->countInBeats = std::max (0.0, nextRecordStart.countInBeats);
+        }
         ownedRecording = std::move (rec);
         loopRecording.store (ownedRecording.get(), std::memory_order_release);
         return true;
@@ -1222,6 +1311,14 @@ namespace ms::engine
         const auto* rec = ownedRecording.get();
         if (rec == nullptr || rec->state() == LoopRecordPhase::armed)
             return 0.0f;
+        if (rec->open && rec->lengthSamples == 0)
+        {
+            // Open length: the position in the current bar.
+            const auto* snap = owned.get();
+            const auto barBeats = snap != nullptr ? snap->beatsPerBar : 4.0;
+            const auto beats = rec->written.load() / rec->rate * rec->bpm / 60.0;
+            return static_cast<float> (std::fmod (beats, barBeats) / barBeats);
+        }
         return std::clamp (static_cast<float> (rec->written.load()) / static_cast<float> (std::max (1, rec->total())), 0.0f, 1.0f);
     }
 
@@ -1446,6 +1543,24 @@ namespace ms::engine
         for (int c = 0; c < numChannels; ++c)
             if (snap.channels[static_cast<size_t> (c)].active)
                 buses[static_cast<size_t> (c)].clear (0, n);
+
+        if (blockNumInputs > 0 && blockInputs[0] != nullptr)
+        {
+            // The looper's input meter, and Hear Input (the input to the master).
+            const auto* inL = blockInputs[0] + offset;
+            const auto* inR = blockNumInputs > 1 && blockInputs[1] != nullptr ? blockInputs[1] + offset : inL;
+            float peak = 0.0f;
+            for (int i = 0; i < n; ++i)
+                peak = std::max ({ peak, std::abs (inL[i]), std::abs (inR[i]) });
+            if (peak > inputLevel.load (std::memory_order_relaxed))
+                inputLevel.store (peak, std::memory_order_relaxed);
+            const bool masterMonitors = std::find (snap.monitorChannels.begin(), snap.monitorChannels.end(), 0) != snap.monitorChannels.end();
+            if (snap.hearInput && ! masterMonitors && snap.channels[0].active)
+            {
+                buses[0].addFrom (0, 0, inL, n);
+                buses[0].addFrom (1, 0, inR, n);
+            }
+        }
 
         if (blockNumInputs > 0 && ! snap.monitorChannels.empty())
         {
@@ -1779,21 +1894,46 @@ namespace ms::engine
 
     // Looper, audio thread
 
+    void ProjectPlayer::pushLooperEvent (int pad, bool started, double beat, double anchor) noexcept
+    {
+        const auto scope = looperEventFifo.write (1);
+        if (scope.blockSize1 + scope.blockSize2 != 1)
+            return;
+        looperEvents[static_cast<size_t> (scope.blockSize1 == 1 ? scope.startIndex1 : scope.startIndex2)] = { pad, started, beat, anchor };
+    }
+
+    void ProjectPlayer::stopPad (size_t pad, double beat) noexcept
+    {
+        const auto was = static_cast<PadState> (padStates[pad].exchange (static_cast<int> (PadState::stopped)));
+        if (was == PadState::playing || was == PadState::queuedStop)
+            pushLooperEvent (static_cast<int> (pad), false, beat, 0.0);
+    }
+
+    void ProjectPlayer::startPad (Snapshot& snap, size_t pad, double anchor, double beat) noexcept
+    {
+        // A group lets one member play at a time.
+        if (const auto group = snap.pads[pad].group; group > 0)
+            for (size_t j = 0; j < snap.pads.size(); ++j)
+                if (j != pad && snap.pads[j].group == group)
+                    stopPad (j, beat);
+
+        padAnchor[pad] = anchor;
+        padStates[pad].store (static_cast<int> (PadState::playing));
+        pushLooperEvent (static_cast<int> (pad), true, beat, anchor);
+    }
+
     void ProjectPlayer::applyLaunches (Snapshot& snap, double beat) noexcept
     {
+        lastLaunchBeat = beat;
+        for (size_t i = 0; i < padStates.size(); ++i)
+            if (static_cast<PadState> (padStates[i].load()) == PadState::queuedStop)
+                stopPad (i, beat);
         for (size_t i = 0; i < padStates.size(); ++i)
         {
-            auto& state = padStates[i];
             auto expected = static_cast<int> (PadState::queuedPlay);
-            if (state.compare_exchange_strong (expected, static_cast<int> (PadState::playing)))
-            {
-                padAnchor[i] = beat;
-                continue;
-            }
-            expected = static_cast<int> (PadState::queuedStop);
-            state.compare_exchange_strong (expected, static_cast<int> (PadState::stopped));
+            if (padStates[i].compare_exchange_strong (expected, static_cast<int> (PadState::playing)))
+                startPad (snap, i, beat, beat);
         }
-        (void) snap;
     }
 
     void ProjectPlayer::renderLooper (Snapshot& snap, double songBeat, int sampleOffset, int numSamples,
@@ -1803,48 +1943,151 @@ namespace ms::engine
         {
             looperBeat = songBeat;   // the clock starts on the song's bar grid
             looperRunning = true;
+            lastLaunchBeat = -1.0e300;
+            lastLooperBpm = snap.bpm;
+        }
+
+        auto* rec = loopRecording.load (std::memory_order_acquire);
+        if (rec != nullptr && ! validPad (rec->pad))
+            rec = nullptr;
+        auto isPlaying = [this] (size_t i)
+        {
+            const auto st = static_cast<PadState> (padStates[i].load (std::memory_order_relaxed));
+            return st == PadState::playing || st == PadState::queuedStop;
+        };
+        auto padLength = [&snap, rec] (size_t i)
+        {
+            if (rec != nullptr && static_cast<size_t> (rec->pad) == i
+                && (rec->state() == LoopRecordPhase::tail || rec->state() == LoopRecordPhase::done))
+                return rec->lengthBeats;
+            return snap.pads[i].lengthBeats;
+        };
+
+        // A free first loop has just set the tempo: the pads keep their place in time.
+        if (snap.bpm != lastLooperBpm)   // NOLINT: exact compare on purpose
+        {
+            if (keepTimeOnTempo.exchange (false) && lastLooperBpm > 0.0)
+            {
+                const auto ratio = snap.bpm / lastLooperBpm;
+                for (size_t i = 0; i < padStates.size(); ++i)
+                    if (isPlaying (i))
+                    {
+                        padAnchor[i] = looperBeat - (looperBeat - padAnchor[i]) * ratio;
+                        pushLooperEvent (static_cast<int> (i), false, looperBeat, 0.0);
+                        pushLooperEvent (static_cast<int> (i), true, padAnchor[i], padAnchor[i]);
+                    }
+                if (rec != nullptr && (rec->state() == LoopRecordPhase::tail || rec->state() == LoopRecordPhase::done))
+                    rec->lengthBeats *= ratio;
+                lastLaunchBeat = -1.0e300;
+            }
+            lastLooperBpm = snap.bpm;
         }
 
         const auto b0 = looperBeat;
         const auto b1 = b0 + numSamples * beatsPerSample;
-        auto* rec = loopRecording.load (std::memory_order_acquire);
-        if (rec != nullptr && ! validPad (rec->pad))
-            rec = nullptr;
-        auto firstAtOrAfter = [b0] (double grid, double origin)
+        auto atOrAfter = [] (double from, double grid, double origin)
         {
-            auto b = origin + std::ceil ((b0 - origin) / grid) * grid;
-            while (b < b0)
+            auto b = origin + std::ceil ((from - origin) / grid) * grid;
+            while (b < from)
                 b += grid;
             return b;
         };
 
-        // Points in this chunk where something happens, in order: launch boundaries, bars
-        // (a new recording starts), the overdubbed pad's loop start, and a recording's end.
-        std::array<double, 5> points {};
+        // The launch grid: bars, beats, or the starts of the longest playing loop.
+        auto quantum = snap.launchQuantum;
+        auto origin = 0.0;
+        if (snap.launchOnLoop)
+        {
+            double longest = 0.0;
+            for (size_t i = 0; i < padStates.size(); ++i)
+                if (isPlaying (i) && ! snap.pads[i].oneShot && padLength (i) > longest)
+                {
+                    longest = padLength (i);
+                    origin = padAnchor[i];
+                }
+            if (longest <= 0.0)
+            {
+                longest = snap.beatsPerBar;
+                origin = 0.0;
+            }
+            quantum = longest;
+        }
+
+        // A tap that lands just after a launch point still counts for it: the pad starts
+        // in phase, a few milliseconds into its loop.
+        if (quantum > 0.0 && b0 > lastLaunchBeat && b0 - lastLaunchBeat <= lateTapGraceSeconds * snap.bpm / 60.0)
+        {
+            for (size_t i = 0; i < padStates.size(); ++i)
+                if (static_cast<PadState> (padStates[i].load()) == PadState::queuedStop)
+                    stopPad (i, b0);
+            for (size_t i = 0; i < padStates.size(); ++i)
+            {
+                auto expected = static_cast<int> (PadState::queuedPlay);
+                if (padStates[i].compare_exchange_strong (expected, static_cast<int> (PadState::playing)))
+                    startPad (snap, i, lastLaunchBeat, b0);
+            }
+        }
+
+        // An open recording gets its length when it is closed (or full).
+        if (rec != nullptr && rec->open && rec->lengthSamples == 0 && rec->state() == LoopRecordPhase::recording)
+        {
+            double end = -1.0;
+            if (rec->closeRequested.load())
+            {
+                end = rec->atOnce ? b0 : atOrAfter (b0, snap.beatsPerBar, 0.0);
+                if (! rec->atOnce && end <= rec->startBeat + 1.0e-9)
+                    end += snap.beatsPerBar;
+                if (end <= rec->startBeat + 1.0e-9)
+                    end = -1.0;
+            }
+            if (end < 0.0 && b1 - rec->startBeat >= rec->capacityBeats)
+                end = rec->startBeat + rec->capacityBeats;
+            if (end > 0.0)
+            {
+                rec->lengthBeats = end - rec->startBeat;
+                rec->lengthSamples = std::clamp (static_cast<int> (std::llround (rec->lengthBeats * 60.0 / rec->bpm * rec->rate)),
+                                                 2, rec->capacity);
+            }
+        }
+
+        // Points in this chunk where something happens, in order: launch points, where an
+        // armed recording starts, a recording's end and one-shots' ends.
+        std::array<double, 5 + numPads> points {};
         int count = 0;
         auto add = [&] (double b) { if (b >= b0 && b < b1 && count < static_cast<int> (points.size())) points[static_cast<size_t> (count++)] = b; };
-        if (snap.launchQuantum > 0.0)
-            add (firstAtOrAfter (snap.launchQuantum, 0.0));
+        if (quantum > 0.0)
+            add (atOrAfter (b0, quantum, origin));
         else
             add (b0);
+
+        double startAt = -1.0;   // where an armed recording starts, when it is in this chunk
         if (rec != nullptr)
         {
             const auto phase = rec->state();
             if (phase == LoopRecordPhase::armed)
             {
+                if (rec->notBefore < 0.0)
+                    rec->notBefore = b0 + rec->countInBeats;
+                const auto earliest = std::max (b0, rec->notBefore);
                 if (! rec->overdub)
-                    add (firstAtOrAfter (snap.beatsPerBar, 0.0));
+                    startAt = rec->atOnce ? earliest : atOrAfter (earliest, snap.beatsPerBar, 0.0);
                 else
                 {
                     const auto pad = static_cast<size_t> (rec->pad);
-                    const auto st = static_cast<PadState> (padStates[pad].load());
-                    if ((st == PadState::playing || st == PadState::queuedStop) && rec->lengthBeats > 0.0)
-                        add (firstAtOrAfter (rec->lengthBeats, padAnchor[pad]));
+                    if (isPlaying (pad) && rec->lengthBeats > 0.0)
+                        startAt = atOrAfter (earliest, rec->lengthBeats, padAnchor[pad]);
                 }
+                if (startAt >= b1)
+                    startAt = -1.0;
+                if (startAt >= 0.0)
+                    add (startAt);
             }
-            else if (phase == LoopRecordPhase::recording)
+            else if (phase == LoopRecordPhase::recording && rec->lengthBeats > 0.0)
                 add (rec->startBeat + rec->lengthBeats);
         }
+        for (size_t i = 0; i < padStates.size(); ++i)
+            if (snap.pads[i].oneShot && isPlaying (i))
+                add (padAnchor[i] + padLength (i));
         std::sort (points.begin(), points.begin() + count);
 
         int done = 0;
@@ -1856,8 +2099,13 @@ namespace ms::engine
             renderPads (snap, b0 + done * beatsPerSample, sampleOffset + done, at - done, beatsPerSample);
             done = at;
 
-            const bool onLaunch = snap.launchQuantum <= 0.0 ? p == 0 && beat == b0   // NOLINT: exact
-                                                            : std::abs (std::remainder (beat, snap.launchQuantum)) < 1.0e-9;
+            // One-shots stop after one pass.
+            for (size_t i = 0; i < padStates.size(); ++i)
+                if (snap.pads[i].oneShot && isPlaying (i) && std::abs (beat - (padAnchor[i] + padLength (i))) < 1.0e-9)
+                    stopPad (i, beat);
+
+            const bool onLaunch = quantum <= 0.0 ? p == 0 && beat == b0   // NOLINT: exact
+                                                 : std::abs (std::remainder (beat - origin, quantum)) < 1.0e-9;
             if (onLaunch)
                 applyLaunches (snap, beat);
 
@@ -1867,28 +2115,27 @@ namespace ms::engine
             const auto phase = rec->state();
             if (phase == LoopRecordPhase::armed)
             {
-                bool start = false;
-                if (! rec->overdub)
-                    start = std::abs (std::remainder (beat, snap.beatsPerBar)) < 1.0e-9;
-                else
-                {
-                    const auto st = static_cast<PadState> (padStates[pad].load());
-                    start = (st == PadState::playing || st == PadState::queuedStop)
-                         && std::abs (std::remainder (beat - padAnchor[pad], rec->lengthBeats)) < 1.0e-9;
-                }
-                if (start && rec->advance (LoopRecordPhase::armed, LoopRecordPhase::recording))
+                if (startAt >= 0.0 && std::abs (beat - startAt) < 1.0e-9
+                    && (! rec->overdub || isPlaying (pad))
+                    && rec->advance (LoopRecordPhase::armed, LoopRecordPhase::recording))
                 {
                     rec->startBeat = beat;
                     recordFrom = at;
                     if (! rec->overdub)
-                        padStates[pad].store (static_cast<int> (PadState::stopped));
+                        stopPad (pad, beat);
                 }
             }
-            else if (phase == LoopRecordPhase::recording && std::abs (beat - (rec->startBeat + rec->lengthBeats)) < 1.0e-9)
+            else if (phase == LoopRecordPhase::recording && rec->lengthBeats > 0.0
+                     && std::abs (beat - (rec->startBeat + rec->lengthBeats)) < 1.0e-9)
             {
                 // The loop is complete: the pad plays it from here, while the latency tail fills.
-                padAnchor[pad] = rec->startBeat;
-                padStates[pad].store (static_cast<int> (PadState::playing));
+                if (rec->overdub)
+                {
+                    padAnchor[pad] = rec->startBeat;
+                    padStates[pad].store (static_cast<int> (PadState::playing));
+                }
+                else
+                    startPad (snap, pad, rec->startBeat, rec->startBeat);   // it sounded from its first pass
                 rec->advance (LoopRecordPhase::recording, LoopRecordPhase::tail);
             }
         }
@@ -1911,22 +2158,20 @@ namespace ms::engine
                 }
                 if (todo > 0)
                     rec->written.store (written + todo, std::memory_order_release);
-                if (written + std::max (0, todo) >= rec->total())
+                if (phase == LoopRecordPhase::tail && written + std::max (0, todo) >= rec->total())
                     rec->advance (LoopRecordPhase::tail, LoopRecordPhase::done);
             }
         }
 
         looperBeat = b1;
+        looperClock.store (b1, std::memory_order_relaxed);
 
         // Progress for the UI
         for (size_t i = 0; i < padProgress.size(); ++i)
         {
-            const auto st = static_cast<PadState> (padStates[i].load (std::memory_order_relaxed));
-            const auto length = rec != nullptr && static_cast<size_t> (rec->pad) == i
-                                && (rec->state() == LoopRecordPhase::tail || rec->state() == LoopRecordPhase::done)
-                                    ? rec->lengthBeats : snap.pads[i].lengthBeats;
+            const auto length = padLength (i);
             float progress = 0.0f;
-            if ((st == PadState::playing || st == PadState::queuedStop) && length > 0.0)
+            if (isPlaying (i) && length > 0.0)
                 progress = static_cast<float> (std::fmod (std::max (0.0, b1 - padAnchor[i]), length) / length);
             padProgress[i].store (progress, std::memory_order_relaxed);
         }
@@ -1968,7 +2213,7 @@ namespace ms::engine
             }
             if (srcL == nullptr || frames < 2 || length <= 0.0)
             {
-                padStates[i].store (static_cast<int> (PadState::stopped));   // nothing to play (the pad was cleared)
+                stopPad (i, fromBeat);   // nothing to play (the pad was cleared)
                 continue;
             }
 
