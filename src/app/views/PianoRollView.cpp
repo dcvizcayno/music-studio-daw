@@ -1,5 +1,7 @@
 #include "PianoRollView.h"
 
+#include <ms/model/Recording.h>
+
 namespace ms::app
 {
     using namespace ui;
@@ -437,6 +439,11 @@ namespace ms::app
                 repaint();
                 return true;
             }
+            if (key == juce::KeyPress ('q'))
+            {
+                owner.quantize (1.0f, false);
+                return true;
+            }
             if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0) && ! owner.selection.empty())
             {
                 duplicateSelection();
@@ -644,6 +651,11 @@ namespace ms::app
         snapBox.onChange = [this] { snap = snapFromMenu (snapBox.getSelectedId()); };
         addAndMakeVisible (snapBox);
 
+        quantizeButton.setLabel ("Quantize");
+        quantizeButton.setTooltip ("Move notes onto the grid (Q). Works on the selected notes, or all of them");
+        quantizeButton.onClick = [this] { showQuantizeMenu(); };
+        addAndMakeVisible (quantizeButton);
+
         instrumentBox.setTooltip ("Instrument whose notes you are editing");
         instrumentBox.onChange = [this]
         {
@@ -759,6 +771,37 @@ namespace ms::app
         g.drawText ("VELOCITY", corner.withTrimmedBottom (10), juce::Justification::centred);
     }
 
+    void PianoRollView::quantize (float strength, bool lengths)
+    {
+        auto* p = pattern();
+        if (p == nullptr || notes() == nullptr)
+            return;
+        const auto gridBeats = snap == Snap::off ? 0.25 : snapBeats (snap, studio.project().beatsPerBar());
+        const std::vector<model::Id> only (selection.begin(), selection.end());
+        const auto before = studio.project();
+        const auto moved = model::quantizeNotes (studio.project(), p->id, shownInstrument, gridBeats, strength, only, lengths);
+        if (moved > 0)
+            studio.checkpointFrom (before);
+        studio.setMessage (moved > 0 ? "Quantized " + juce::String (moved) + (moved == 1 ? " note" : " notes")
+                                     : juce::String ("Every note is already on the grid"));
+    }
+
+    void PianoRollView::showQuantizeMenu()
+    {
+        const juce::String scope = selection.empty() ? "all notes" : "selected notes";
+        juce::PopupMenu m;
+        m.addSectionHeader ("Quantize " + scope + " to " + (snap == Snap::off ? juce::String ("1/16") : snapBox.getText()));
+        m.addItem (1, "Starts, fully (Q)");
+        m.addItem (2, "Starts, 50% (keeps some feel)");
+        m.addItem (3, "Starts and ends, fully");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&quantizeButton), [this] (int r)
+        {
+            if (r == 1) quantize (1.0f, false);
+            else if (r == 2) quantize (0.5f, false);
+            else if (r == 3) quantize (1.0f, true);
+        });
+    }
+
     void PianoRollView::resized()
     {
         auto r = getLocalBounds();
@@ -768,6 +811,8 @@ namespace ms::app
         bar.removeFromLeft (space::sm);
         patternLabel.setBounds (bar.removeFromLeft (200));
         snapBox.setBounds (bar.removeFromRight (118));
+        bar.removeFromRight (space::sm);
+        quantizeButton.setBounds (bar.removeFromRight (104));
 
         hScroll.setBounds (r.removeFromBottom (10).withTrimmedLeft (keyboardWidth).withTrimmedRight (10));
         auto velocityRow = r.removeFromBottom (velocityHeight);

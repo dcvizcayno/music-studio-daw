@@ -86,9 +86,51 @@ jobs:
           path: screenshots/
           retention-days: 14
 
+      # upload-artifact drops Unix file permissions, so the Mac app ships as a disk image
+      # and the Linux app as a tar.gz, which keep the executable bit. The Mac app gets an
+      # ad-hoc signature (Apple Silicon refuses unsigned code). It is not notarised yet, so
+      # the first launch needs right-click > Open (or Privacy & Security > Open Anyway).
+      - name: Package app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app="build/src/app/MusicStudio_artefacts/Release/Music Studio.app"
+          bin="$app/Contents/MacOS/Music Studio"
+          # The binary must run on macOS 11 and later, not only on this runner's version.
+          vtool -show-build "$bin"
+          minos=$(vtool -show-build "$bin" | awk '/minos/ {print $2; exit}')
+          test "$minos" = "11.0" || { echo "minos is $minos, expected 11.0"; exit 1; }
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --deep -s - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # A disk image keeps the app bundle intact through GitHub's artifact zip.
+          mkdir -p package dmgroot
+          cp -R "$app" dmgroot/
+          ln -s /Applications dmgroot/Applications
+          hdiutil create -volname "Music Studio" -srcfolder dmgroot -ov -format UDZO package/MusicStudio-macOS.dmg
+          # Open it the way a user does: mount, copy out, verify, launch.
+          hdiutil attach package/MusicStudio-macOS.dmg -nobrowse -mountpoint /tmp/msdmg
+          cp -R "/tmp/msdmg/Music Studio.app" /tmp/
+          hdiutil detach /tmp/msdmg
+          codesign --verify --deep --strict "/tmp/Music Studio.app"
+          "/tmp/Music Studio.app/Contents/MacOS/Music Studio" --render /tmp/launch-check.wav
+          test -s /tmp/launch-check.wav
+
+      - name: Package app (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p package
+          tar -czf package/MusicStudio-Linux.tar.gz -C build/src/app/MusicStudio_artefacts/Release "Music Studio"
+
+      - name: Package app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item "build/src/app/MusicStudio_artefacts/Release/Music Studio.exe" package/
+
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
           name: MusicStudio-${{ runner.os }}
-          path: build/src/app/MusicStudio_artefacts/Release/
-          retention-days: 7
+          path: package/
+          retention-days: 14

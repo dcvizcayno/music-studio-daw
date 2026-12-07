@@ -198,6 +198,7 @@ namespace ms::app
                 case Item::Type::pattern: description = "pattern:" + item.payload; break;
                 case Item::Type::plugin:  description = "plugin:" + item.payload; break;
                 case Item::Type::audio:   description = "audio:" + item.payload; break;
+                case Item::Type::midi:    description = "midi:" + item.payload; break;
                 case Item::Type::header:
                 case Item::Type::folderAction: return;
             }
@@ -237,6 +238,8 @@ namespace ms::app
                 owner.studio.selectPattern (static_cast<model::Id> (item.payload.getLargeIntValue()));
             else if (item.type == Item::Type::audio && owner.onAddAudio)
                 owner.onAddAudio (juce::File (item.payload));
+            else if (item.type == Item::Type::midi && owner.onImportMidi)
+                owner.onImportMidi (juce::File (item.payload));
         }
 
         void mouseUp (const juce::MouseEvent&) override { pressed = -1; previewing = false; }
@@ -304,7 +307,7 @@ namespace ms::app
         {
             if (! dir.isDirectory())
                 continue;
-            for (const auto& entry : juce::RangedDirectoryIterator (dir, true, "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3"))
+            for (const auto& entry : juce::RangedDirectoryIterator (dir, true, "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.mid;*.midi"))
             {
                 if (std::find (audioFiles.begin(), audioFiles.end(), entry.getFile()) == audioFiles.end())
                     audioFiles.push_back (entry.getFile());
@@ -415,12 +418,13 @@ namespace ms::app
             if (! matches (f.getFileName()))
                 continue;
             Item i;
-            i.type = Item::Type::audio;
+            const bool isMidi = f.hasFileExtension ("mid;midi");
+            i.type = isMidi ? Item::Type::midi : Item::Type::audio;
             i.label = f.getFileNameWithoutExtension();
-            i.detail = f.getFileExtension().substring (1).toUpperCase();
+            i.detail = isMidi ? juce::String ("MIDI") : f.getFileExtension().substring (1).toUpperCase();
             i.payload = f.getFullPathName();
-            i.icon = icons::wave();
-            i.colour = juce::Colour (model::paletteColour (1));
+            i.icon = isMidi ? icons::piano() : icons::wave();
+            i.colour = juce::Colour (model::paletteColour (isMidi ? 4 : 1));
             section.push_back (i);
         }
         if (addSection (3, static_cast<int> (section.size())))
@@ -428,7 +432,7 @@ namespace ms::app
             items.insert (items.end(), section.begin(), section.end());
             Item i;
             i.type = Item::Type::folderAction;
-            i.label = section.empty() ? "Put audio in Music/Music Studio. Rescan" : "Rescan library";
+            i.label = section.empty() ? "Put audio or MIDI files in Music/Music Studio. Rescan" : "Rescan library";
             i.icon = icons::folder();
             i.colour = colour::textFaint;
             items.push_back (i);

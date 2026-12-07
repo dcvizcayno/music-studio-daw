@@ -78,6 +78,13 @@ namespace ms::app
                                                   std::floor (studio.playhead()), asset->lengthSeconds() * song.bpm / 60.0));
         };
 
+        browser.onImportMidi = [this] (const juce::File& file)
+        {
+            const auto bar = studio.project().beatsPerBar();
+            (void) studio.importMidi (file, std::floor (studio.playhead() / bar) * bar);
+            showDock (Dock::rack);
+        };
+
         rack.onOpenPianoRoll = [this] (model::Id instrument)
         {
             pianoRoll.showInstrument (instrument);
@@ -270,6 +277,7 @@ namespace ms::app
         if (key == juce::KeyPress ('s', cmd | shift, 0))           { saveSong (true); return true; }
         if (key == juce::KeyPress ('o', cmd, 0))                   { openSong(); return true; }
         if (key == juce::KeyPress ('e', cmd, 0))                   { exportSong(); return true; }
+        if (key == juce::KeyPress ('i', cmd, 0))                   { importMidi(); return true; }
         if (key == juce::KeyPress ('n', cmd, 0))                   { newSong(); return true; }
         if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
             return arrangement.deleteSelection();
@@ -445,6 +453,23 @@ namespace ms::app
                                   const auto result = studio.exportWav (file.withFileExtension (".wav"));
                                   if (result.failed())
                                       juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Export failed",
+                                                                              juce::String::fromUTF8 (result.message().c_str()));
+                              });
+    }
+
+    void MainComponent::importMidi()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Import a MIDI file", studio.userLibraryFolder(), "*.mid;*.midi");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  const auto file = fc.getResult();
+                                  if (file == juce::File())
+                                      return;
+                                  const auto bar = studio.project().beatsPerBar();
+                                  const auto result = studio.importMidi (file, std::floor (studio.playhead() / bar) * bar);
+                                  if (result.failed())
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import failed",
                                                                               juce::String::fromUTF8 (result.message().c_str()));
                               });
     }
