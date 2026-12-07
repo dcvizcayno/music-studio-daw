@@ -1,0 +1,5 @@
+# ms_dsp: built-in effects and metering. Pure C++20, no JUCE, real-time safe after prepare().
+add_library(ms_dsp STATIC src/Effects.cpp src/Loudness.cpp)
+target_include_directories(ms_dsp PUBLIC include)
+set_target_properties(ms_dsp PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+ms_enable_warnings(ms_dsp)

@@ -1,5 +1,7 @@
 #include "ms/assistant/SongTools.h"
 
+#include <ms/dsp/Effects.h>
+
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -175,6 +177,79 @@ namespace ms::assistant
         double beatToBar (const model::Project& p, double beat) { return round2 (beat / p.beatsPerBar() + 1.0); }
 
         bool validMixerChannel (const model::Project& p, int ch) { return ch >= 0 && ch < static_cast<int> (p.mixer.size()); }
+
+        var describeEffect (const model::Effect& e)
+        {
+            auto o = obj();
+            put (o, "effect_id", idVar (e.id));
+            put (o, "type", utf8 (e.type));
+            if (e.isPlugin())
+                put (o, "plugin", juce::File (utf8 (e.pluginPath)).getFileNameWithoutExtension());
+            else if (const auto type = dsp::effectTypeFromString (e.type))
+            {
+                auto params = obj();
+                for (const auto& spec : dsp::paramSpecs (*type))
+                {
+                    const auto it = e.params.find (spec.id);
+                    put (params, spec.id, round2 (it != e.params.end() ? it->second : spec.defaultValue));
+                }
+                put (o, "params", params);
+            }
+            if (e.bypassed) put (o, "bypassed", true);
+            if (e.sidechain > 0) put (o, "sidechain_channel", e.sidechain);
+            return o;
+        }
+
+        /** "eq: lowCut (Hz 20..1000, default 20), ..." for the add_effect description. */
+        juce::String effectCatalogue()
+        {
+            juce::StringArray lines;
+            for (const auto t : dsp::allEffectTypes)
+            {
+                juce::StringArray params;
+                for (const auto& sp : dsp::paramSpecs (t))
+                    params.add (juce::String (sp.id) + " (" + (juce::String (sp.unit).isEmpty() ? juce::String() : juce::String (sp.unit) + " ")
+                                + juce::String (sp.min) + ".." + juce::String (sp.max) + ", default " + juce::String (sp.defaultValue) + ")");
+                lines.add (juce::String (dsp::toString (t)) + ": " + dsp::describe (t) + " Params: " + params.joinIntoString (", ") + ".");
+            }
+            return lines.joinIntoString ("\n");
+        }
+
+        /** Validates and applies a params object to a built-in effect. Returns an error or empty. */
+        juce::String applyParams (model::Effect& e, const var& params, juce::StringArray& changes)
+        {
+            if (params.isVoid())
+                return {};
+            auto* object = params.getDynamicObject();
+            if (object == nullptr)
+                return "'params' must be an object of parameter id to number";
+            const auto type = dsp::effectTypeFromString (e.type);
+            if (! type)
+                return "plugin effects have no parameters here; open the plugin window instead";
+            std::map<std::string, float> next = e.params;
+            for (const auto& prop : object->getProperties())
+            {
+                const auto id = prop.name.toString();
+                const auto index = dsp::paramIndex (*type, id.toStdString());
+                if (index < 0)
+                    return "'" + id + "' is not a parameter of " + utf8 (e.type);
+                const auto& spec = dsp::paramSpecs (*type)[static_cast<size_t> (index)];
+                if (! isNumber (prop.value))
+                    return "'" + id + "' must be a number";
+                const auto v = static_cast<double> (prop.value);
+                if (! std::isfinite (v) || v < spec.min || v > spec.max)
+                    return "'" + id + "' must be between " + juce::String (spec.min) + " and " + juce::String (spec.max);
+                next[id.toStdString()] = static_cast<float> (v);
+                changes.add (id + " " + juce::String (v, 2));
+            }
+            e.params = std::move (next);
+            return {};
+        }
+
+        juce::String channelLabel (const model::Project& p, int ch)
+        {
+            return ch == 0 ? juce::String ("master") : "'" + utf8 (p.mixer[static_cast<size_t> (ch)].name) + "'";
+        }
 
         juce::String instrumentLabel (const model::Instrument& i) { return "'" + utf8 (i.name) + "'"; }
 
@@ -606,9 +681,17 @@ namespace ms::assistant
             const auto pan = a.number ("pan", -1.0, 1.0);
             const auto muted = a.boolean ("muted");
             const auto solo = a.boolean ("solo");
+            const auto output = a.integer ("output", 0, model::Project::maxMixerChannels - 1);
             if (! a.ok()) return ToolResult::failure (a.error);
             if (! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
-            if (*ch == 0 && (solo || name)) return ToolResult::failure ("the master channel cannot be renamed or soloed");
+            if (*ch == 0 && (solo || name || output)) return ToolResult::failure ("the master channel cannot be renamed, soloed or routed");
+            if (output && *output != 0)
+            {
+                if (! validMixerChannel (p, *output)) return ToolResult::failure ("output channel " + juce::String (*output) + " does not exist");
+                auto test = p;
+                test.mixer[static_cast<size_t> (*ch)].output = 0;
+                if (! test.canRoute (*ch, *output)) return ToolResult::failure ("routing channel " + juce::String (*ch) + " into " + juce::String (*output) + " would create a loop");
+            }
 
             auto& m = p.mixer[static_cast<size_t> (*ch)];
             juce::StringArray changes;
@@ -617,10 +700,133 @@ namespace ms::assistant
             if (pan) { m.pan = static_cast<float> (*pan); changes.add ("pan " + juce::String (*pan, 2)); }
             if (muted) { m.muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
             if (solo) { m.solo = *solo; changes.add (*solo ? "solo on" : "solo off"); }
+            if (output) { m.output = *output; changes.add ("output to " + channelLabel (p, *output)); }
             if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
             p.changed();
             return ToolResult::success (var ("ok"), "Mixer " + (*ch == 0 ? juce::String ("master") : "'" + utf8 (m.name) + "'") + ": "
                                                          + changes.joinIntoString (", "));
+        }
+
+        ToolResult addEffect (model::Project& p, Args& a)
+        {
+            const auto ch = a.integer ("channel", 0, model::Project::maxMixerChannels - 1, true);
+            const auto type = a.text ("type", 20, true);
+            const auto key = a.integer ("sidechain_channel", 1, model::Project::maxMixerChannels - 1);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            if (! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
+            const auto fxType = dsp::effectTypeFromString (type->toStdString());
+            if (! fxType) return ToolResult::failure ("unknown effect type '" + *type + "'");
+            if (static_cast<int> (p.mixer[static_cast<size_t> (*ch)].effects.size()) >= model::MixerChannel::maxEffects)
+                return ToolResult::failure ("this channel already has the maximum of " + juce::String (model::MixerChannel::maxEffects) + " effects");
+            if (key)
+            {
+                if (! dsp::supportsSidechain (*fxType)) return ToolResult::failure (*type + " cannot use a sidechain");
+                if (! validMixerChannel (p, *key)) return ToolResult::failure ("sidechain channel " + juce::String (*key) + " does not exist");
+                if (*ch == 0 || ! p.canRoute (*key, *ch)) return ToolResult::failure ("that sidechain would create a loop");
+            }
+
+            model::Effect e;
+            e.type = type->toStdString();
+            juce::StringArray changes;
+            if (const auto problem = applyParams (e, a.raw ("params"), changes); problem.isNotEmpty())
+                return ToolResult::failure (problem);
+            if (key) e.sidechain = *key;
+            e.id = p.newId();
+            p.mixer[static_cast<size_t> (*ch)].effects.push_back (e);
+            p.changed();
+            return ToolResult::success (describeEffect (e), "Added " + juce::String (dsp::displayName (*fxType)) + " on " + channelLabel (p, *ch)
+                                                                + (changes.isEmpty() ? juce::String() : " (" + changes.joinIntoString (", ") + ")"));
+        }
+
+        ToolResult setEffect (model::Project& p, Args& a)
+        {
+            const auto id = a.id ("effect_id");
+            const auto bypassed = a.boolean ("bypassed");
+            const auto key = a.integer ("sidechain_channel", 0, model::Project::maxMixerChannels - 1);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            int ch = -1;
+            auto* e = p.findEffect (*id, &ch);
+            if (e == nullptr) return ToolResult::failure ("no effect with id " + juce::String (static_cast<juce::int64> (*id)));
+
+            auto edited = *e;
+            juce::StringArray changes;
+            if (const auto problem = applyParams (edited, a.raw ("params"), changes); problem.isNotEmpty())
+                return ToolResult::failure (problem);
+            if (bypassed) { edited.bypassed = *bypassed; changes.add (*bypassed ? "bypassed" : "active"); }
+            if (key)
+            {
+                const auto t = dsp::effectTypeFromString (edited.type);
+                if (*key == 0)
+                    edited.sidechain = -1;
+                else if (! t || ! dsp::supportsSidechain (*t))
+                    return ToolResult::failure (utf8 (edited.type) + " cannot use a sidechain");
+                else
+                {
+                    if (! validMixerChannel (p, *key)) return ToolResult::failure ("sidechain channel " + juce::String (*key) + " does not exist");
+                    auto test = p;
+                    test.findEffect (*id)->sidechain = -1;
+                    if (ch == 0 || ! test.canRoute (*key, ch)) return ToolResult::failure ("that sidechain would create a loop");
+                    edited.sidechain = *key;
+                }
+                changes.add (*key == 0 ? juce::String ("no sidechain") : "sidechain from " + channelLabel (p, *key));
+            }
+            if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
+            *e = edited;
+            p.changed();
+            return ToolResult::success (describeEffect (*e), utf8 (e->type) + " on " + channelLabel (p, ch) + ": " + changes.joinIntoString (", "));
+        }
+
+        ToolResult removeEffect (model::Project& p, Args& a)
+        {
+            const auto id = a.id ("effect_id");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            int ch = -1;
+            const auto* e = p.findEffect (*id, &ch);
+            if (e == nullptr) return ToolResult::failure ("no effect with id " + juce::String (static_cast<juce::int64> (*id)));
+            const auto type = utf8 (e->type);
+            auto& list = p.mixer[static_cast<size_t> (ch)].effects;
+            list.erase (std::remove_if (list.begin(), list.end(), [&] (const model::Effect& x) { return x.id == *id; }), list.end());
+            p.changed();
+            return ToolResult::success (var ("ok"), "Removed " + type + " from " + channelLabel (p, ch));
+        }
+
+        ToolResult setSend (model::Project& p, Args& a)
+        {
+            const auto ch = a.integer ("channel", 1, model::Project::maxMixerChannels - 1, true);
+            const auto target = a.integer ("target", 1, model::Project::maxMixerChannels - 1, true);
+            const auto level = a.number ("level_db", -100.0, 2.0);
+            const auto pre = a.boolean ("pre_fader");
+            const auto remove = a.boolean ("remove");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            if (! validMixerChannel (p, *ch) || ! validMixerChannel (p, *target)) return ToolResult::failure ("both channels must exist");
+
+            auto& sends = p.mixer[static_cast<size_t> (*ch)].sends;
+            const auto it = std::find_if (sends.begin(), sends.end(), [&] (const model::Send& sd) { return sd.target == *target; });
+            if (remove.value_or (false))
+            {
+                if (it == sends.end()) return ToolResult::failure ("there is no send from " + juce::String (*ch) + " to " + juce::String (*target));
+                sends.erase (it);
+                p.changed();
+                return ToolResult::success (var ("ok"), "Removed the send from " + channelLabel (p, *ch) + " to " + channelLabel (p, *target));
+            }
+            float finalLevel = 0.0f;
+            if (it == sends.end())
+            {
+                if (static_cast<int> (sends.size()) >= model::MixerChannel::maxSends)
+                    return ToolResult::failure ("this channel already has the maximum of " + juce::String (model::MixerChannel::maxSends) + " sends");
+                if (! p.canRoute (*ch, *target)) return ToolResult::failure ("that send would create a loop");
+                sends.push_back ({ *target, dbToGain (level.value_or (-6.0)), pre.value_or (false) });
+                finalLevel = sends.back().level;
+            }
+            else
+            {
+                if (level) it->level = dbToGain (*level);
+                if (pre) it->preFader = *pre;
+                finalLevel = it->level;
+            }
+            p.changed();
+            return ToolResult::success (var ("ok"), "Send from " + channelLabel (p, *ch) + " to " + channelLabel (p, *target) + " at "
+                                                         + juce::String (gainToDb (finalLevel), 1) + " dB");
         }
 
         // ---------------------------------------------------------------- registry
@@ -728,8 +934,30 @@ namespace ms::assistant
                                   { "name", prop ("string", "New name (not master).") },
                                   { "volume_db", volProp }, { "pan", panProp },
                                   { "muted", prop ("boolean", "Mute.") },
-                                  { "solo", prop ("boolean", "Solo (not master).") } },
+                                  { "solo", prop ("boolean", "Solo (not master).") },
+                                  { "output", prop ("integer", "Where the channel goes: 0 = master, or another channel number to use it as a bus.") } },
                                 { "channel" }) }, setMixerChannel },
+                    { { "add_effect", ("Add a built-in effect at the end of a mixer channel's chain (max 8). Effect types and their params:\n" + effectCatalogue()),
+                        schema ({ { "channel", prop ("integer", "Mixer channel; 0 is master.") },
+                                  { "type", enumProp ([] { juce::StringArray t; for (const auto x : dsp::allEffectTypes) t.add (dsp::toString (x)); return t; }(), "Effect type.") },
+                                  { "params", prop ("object", "Optional parameter id to number, within the ranges listed.") },
+                                  { "sidechain_channel", prop ("integer", "Compressor or gate only: the channel that triggers it (for example the kick).") } },
+                                { "channel", "type" }) }, addEffect },
+                    { { "set_effect", "Change an effect: params, bypass, or its sidechain (0 removes the sidechain).",
+                        schema ({ { "effect_id", idProp ("Effect id from get_song.") },
+                                  { "params", prop ("object", "Parameter id to number.") },
+                                  { "bypassed", prop ("boolean", "Bypass the effect.") },
+                                  { "sidechain_channel", prop ("integer", "Channel that triggers it; 0 removes the sidechain.") } },
+                                { "effect_id" }) }, setEffect },
+                    { { "remove_effect", "Remove an effect from its channel.",
+                        schema ({ { "effect_id", idProp ("Effect id from get_song.") } }, { "effect_id" }) }, removeEffect },
+                    { { "set_send", "Create, change or remove a send from one channel to another (an aux or bus, never the master). Max 4 per channel.",
+                        schema ({ { "channel", prop ("integer", "Source channel, 1 or more.") },
+                                  { "target", prop ("integer", "Destination channel, 1 or more.") },
+                                  { "level_db", prop ("number", "Send level in dB, -100..+2. Default -6 for a new send.") },
+                                  { "pre_fader", prop ("boolean", "Tap before the source's fader.") },
+                                  { "remove", prop ("boolean", "Remove this send.") } },
+                                { "channel", "target" }) }, setSend },
                 };
             }();
             return list;
@@ -840,11 +1068,25 @@ namespace ms::assistant
             put (o, "pan", round2 (m.pan));
             if (m.muted) put (o, "muted", true);
             if (m.solo) put (o, "solo", true);
-            if (! m.inserts.empty())
+            if (c > 0) put (o, "output", m.output);
+            if (! m.effects.empty())
             {
-                juce::StringArray names;
-                for (const auto& path : m.inserts) names.add (juce::File (utf8 (path)).getFileNameWithoutExtension());
-                put (o, "inserts", names.joinIntoString (", "));
+                juce::Array<var> effects;
+                for (const auto& e : m.effects) effects.add (describeEffect (e));
+                put (o, "effects", effects);
+            }
+            if (! m.sends.empty())
+            {
+                juce::Array<var> sends;
+                for (const auto& sd : m.sends)
+                {
+                    auto so = obj();
+                    put (so, "target", sd.target);
+                    put (so, "level_db", round2 (gainToDb (sd.level)));
+                    if (sd.preFader) put (so, "pre_fader", true);
+                    sends.add (so);
+                }
+                put (o, "sends", sends);
             }
             mixer.add (o);
         }

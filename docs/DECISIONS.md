@@ -96,6 +96,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Why a separate role:** QA checks behaviour; nobody checked design. A dedicated reviewer with its own rules keeps the app from drifting back to a typical DAW look.
 - **Known limits:** the pack only runs inside Claude Code; `runs/` records are committed only when a run is worth keeping.
 
+## ADR-0011: Mixing core (built-in effects, buses, sends, sidechain, loudness)
+
+- **Status:** Accepted (7 Dec 2026, increment 2 part A; Daniel said "start it")
+- **Effects:** eight built-in effects in a new pure C++ library, `src/dsp` (`ms_dsp`, no JUCE): EQ, compressor, gate, limiter, reverb, delay, chorus, saturator. Written from textbook designs (RBJ cookbook biquads, a Schroeder-Moorer reverb with the widely published public-domain comb and allpass lengths, a look-ahead limiter). No third-party code. Parameters are atomics, so the UI and the co-producer change them without locks.
+- **Song model:** each mixer channel has an effect chain (built-in or plugin, max 8), sends (max 4, pre or post fader), and an output (the master or another channel, which makes it a bus). Compressor and gate can be keyed from another channel. Song file format version 2; version 1 files still load (their plugin inserts become plugin effects).
+- **Routing safety:** `Project::mixGraph()` builds the routing graph, drops any connection that would close a loop, orders channels so every source is mixed before the bus it feeds, and computes solo-in-place (a soloed channel's whole audio path stays audible; a sidechain key source stays silent but still keys).
+- **Loudness:** the master has an ITU-R BS.1770-4 / EBU R 128 meter: momentary, short-term, gated integrated and a 4x oversampled true-peak estimate. Tested against the standard's reference values (a 0 dBFS 997 Hz sine on one channel reads -3.01 LUFS). The K-weighting coefficients come from the standard's analog prototype, re-derived for any sample rate (the same published constants that libebur128, MIT, uses).
+- **Known limits:** no plugin delay compensation yet (only the limiter adds latency, 1.5 ms). No oversampling in the saturator. Plugin effect state is not saved in the song yet (part E). Effect parameters are not automatable yet (part C).
+
 ---
 
 ## Dependency and licence register

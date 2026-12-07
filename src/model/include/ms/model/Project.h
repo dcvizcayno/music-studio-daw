@@ -90,6 +90,29 @@ namespace ms::model
         std::vector<Clip> clips;
     };
 
+    /** One insert effect: a built-in effect (type = its id, e.g. "compressor") or a hosted
+        plugin (type = "plugin", pluginPath set). Parameters are stored by id so songs stay
+        readable when an effect gains parameters. */
+    struct Effect
+    {
+        Id id = invalidId;
+        std::string type = "eq";
+        std::string pluginPath;              ///< UTF-8, only for type "plugin"
+        std::map<std::string, float> params; ///< missing ids use the effect's defaults
+        bool bypassed = false;
+        int sidechain = -1;                  ///< mixer channel that keys this effect, -1 = itself
+
+        [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
+    };
+
+    /** A copy of a channel's signal sent to another channel (an aux or bus). */
+    struct Send
+    {
+        int target = 0;                      ///< mixer channel, never 0 (master)
+        float level = 0.5f;                  ///< linear 0..1.25
+        bool preFader = false;               ///< tap before the fader and pan
+    };
+
     struct MixerChannel
     {
         std::string name;
@@ -97,7 +120,22 @@ namespace ms::model
         float pan = 0.0f;
         bool muted = false;
         bool solo = false;
-        std::vector<std::string> inserts;  ///< effect plugin paths, UTF-8, processed in order
+        std::vector<Effect> effects;   ///< processed in order
+        std::vector<Send> sends;
+        int output = 0;                ///< 0 = master, or another channel (a bus)
+
+        static constexpr int maxEffects = 8;
+        static constexpr int maxSends = 4;
+    };
+
+    /** How the mixer channels connect, after cycles are removed. */
+    struct MixGraph
+    {
+        std::vector<int> order;                     ///< channels 1..N-1, each after everything that feeds it
+        std::vector<std::pair<int, int>> edges;     ///< accepted (from, to): outputs, sends, sidechain keys
+        std::vector<bool> audible;                  ///< per channel, after mute and solo-in-place
+
+        [[nodiscard]] bool hasEdge (int from, int to) const noexcept;
     };
 
     /** The whole song. Edited on the message thread only; the engine receives compiled
@@ -133,6 +171,15 @@ namespace ms::model
         [[nodiscard]] const Pattern* findPattern (Id) const;
         [[nodiscard]] Track* findTrack (Id);
         [[nodiscard]] Clip* findClip (Id clipId, Track** owner = nullptr);
+        [[nodiscard]] Effect* findEffect (Id effectId, int* channel = nullptr);
+
+        // Mixer routing
+        /** True when sending or routing channel `from` into `to` would not create a loop. */
+        [[nodiscard]] bool canRoute (int from, int to) const;
+        /** Processing order, accepted connections and audibility (mute, solo-in-place). */
+        [[nodiscard]] MixGraph mixGraph() const;
+        /** Adds an effect at the end of a channel's chain. invalidId if the chain is full. */
+        Id addEffect (int channel, std::string type, std::string pluginPath = {});
 
         // Editing helpers (each calls changed())
         Id addInstrument (std::string name, InstrumentKind kind, std::string pluginPath = {});

@@ -39,3 +39,8 @@ add_executable(ms_assistant_tests
     assistant/AssistantTests.cpp)
 target_link_libraries(ms_assistant_tests PRIVATE ms_assistant Catch2::Catch2WithMain)
 catch_discover_tests(ms_assistant_tests)
+
+add_executable(ms_dsp_tests
+    dsp/DspTests.cpp)
+target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
+catch_discover_tests(ms_dsp_tests)

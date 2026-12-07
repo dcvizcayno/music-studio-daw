@@ -1,0 +1,273 @@
+#include <ms/dsp/Effects.h>
+#include <ms/dsp/Loudness.h>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+using namespace ms::dsp;
+using Catch::Approx;
+
+namespace
+{
+    constexpr double twoPi = 2.0 * std::numbers::pi;
+
+    struct Stereo
+    {
+        std::vector<float> l, r;
+        explicit Stereo (size_t n) : l (n, 0.0f), r (n, 0.0f) {}
+    };
+
+    Stereo sine (double sampleRate, double seconds, double freq, float amplitude, double phase = 0.0)
+    {
+        Stereo s (static_cast<size_t> (sampleRate * seconds));
+        for (size_t i = 0; i < s.l.size(); ++i)
+            s.l[i] = s.r[i] = amplitude * static_cast<float> (std::sin (twoPi * freq * static_cast<double> (i) / sampleRate + phase));
+        return s;
+    }
+
+    /** Runs an effect in 512-sample blocks, like an audio callback. */
+    void run (Effect& fx, Stereo& s, double bpm = 120.0, const Stereo* key = nullptr)
+    {
+        for (size_t at = 0; at < s.l.size(); at += 512)
+        {
+            const auto n = static_cast<int> (std::min<size_t> (512, s.l.size() - at));
+            fx.process (s.l.data() + at, s.r.data() + at, n,
+                        key ? key->l.data() + at : nullptr, key ? key->r.data() + at : nullptr, bpm);
+        }
+    }
+
+    float peakDb (const std::vector<float>& x, size_t from = 0)
+    {
+        float p = 0.0f;
+        for (size_t i = from; i < x.size(); ++i) p = std::max (p, std::fabs (x[i]));
+        return 20.0f * std::log10 (std::max (p, 1.0e-9f));
+    }
+
+    std::unique_ptr<Effect> make (EffectType t, double sr = 48000.0)
+    {
+        auto fx = createEffect (t);
+        fx->prepare (sr, 512);
+        return fx;
+    }
+
+    void set (Effect& fx, const char* id, float v) { fx.setParam (paramIndex (fx.type(), id), v); }
+}
+
+TEST_CASE ("effect catalogue is consistent", "[dsp]")
+{
+    std::set<std::string> names;
+    for (const auto t : allEffectTypes)
+    {
+        CHECK (effectTypeFromString (toString (t)) == t);
+        CHECK (names.insert (toString (t)).second);
+        const auto& specs = paramSpecs (t);
+        REQUIRE (! specs.empty());
+        REQUIRE (specs.size() <= static_cast<size_t> (maxParams));
+        std::set<std::string> ids;
+        for (const auto& p : specs)
+        {
+            CHECK (ids.insert (p.id).second);
+            CHECK (p.min < p.max);
+            CHECK (p.defaultValue >= p.min);
+            CHECK (p.defaultValue <= p.max);
+        }
+    }
+    CHECK_FALSE (effectTypeFromString ("fuzz").has_value());
+}
+
+TEST_CASE ("parameters are clamped and non-finite values ignored", "[dsp]")
+{
+    auto fx = make (EffectType::compressor);
+    set (*fx, "ratio", 1000.0f);
+    CHECK (fx->param (paramIndex (EffectType::compressor, "ratio")) == Approx (20.0f));
+    set (*fx, "ratio", std::nanf (""));
+    CHECK (fx->param (paramIndex (EffectType::compressor, "ratio")) == Approx (20.0f));
+    fx->setParam (99, 1.0f);   // out of range: ignored, no crash
+}
+
+TEST_CASE ("every effect stays finite and bounded on noise at 44.1, 48 and 96 kHz", "[dsp]")
+{
+    for (const double sr : { 44100.0, 48000.0, 96000.0 })
+        for (const auto t : allEffectTypes)
+        {
+            auto fx = make (t, sr);
+            std::mt19937 rng (7);
+            std::uniform_real_distribution<float> d (-0.5f, 0.5f);
+            Stereo s (static_cast<size_t> (sr));
+            for (size_t i = 0; i < s.l.size(); ++i) { s.l[i] = d (rng); s.r[i] = d (rng); }
+            run (*fx, s);
+            bool finite = true;
+            float peak = 0.0f;
+            for (size_t i = 0; i < s.l.size(); ++i)
+            {
+                finite = finite && std::isfinite (s.l[i]) && std::isfinite (s.r[i]);
+                peak = std::max ({ peak, std::fabs (s.l[i]), std::fabs (s.r[i]) });
+            }
+            INFO (toString (t) << " at " << sr);
+            CHECK (finite);
+            CHECK (peak < 8.0f);
+        }
+}
+
+TEST_CASE ("limiter never lets a sample past the ceiling", "[dsp]")
+{
+    auto fx = make (EffectType::limiter);
+    set (*fx, "ceiling", -1.0f);
+    auto s = sine (48000.0, 1.0, 997.0, 2.0f);   // +6 dBFS in
+    for (size_t i = 0; i < s.l.size(); i += 4000) s.l[i] = 4.0f;  // and sharp spikes
+    run (*fx, s);
+    CHECK (peakDb (s.l) <= -1.0f + 0.01f);
+    CHECK (peakDb (s.r) <= -1.0f + 0.01f);
+    CHECK (fx->latencySamples() == 72);
+}
+
+TEST_CASE ("compressor settles at threshold plus over divided by ratio", "[dsp]")
+{
+    auto fx = make (EffectType::compressor);
+    set (*fx, "threshold", -18.0f);
+    set (*fx, "ratio", 4.0f);
+    set (*fx, "knee", 0.0f);
+    set (*fx, "attack", 1.0f);
+    set (*fx, "release", 200.0f);
+    auto s = sine (48000.0, 2.0, 997.0, 0.5f);   // -6 dBFS peak, 12 dB over
+    run (*fx, s);
+    CHECK (peakDb (s.l, 48000) == Approx (-15.0f).margin (1.0f));
+    CHECK (fx->gainReductionDb() < -7.0f);
+}
+
+TEST_CASE ("compressor follows its sidechain key", "[dsp]")
+{
+    auto fx = make (EffectType::compressor);
+    set (*fx, "threshold", -30.0f);
+    set (*fx, "ratio", 20.0f);
+    auto quiet = sine (48000.0, 1.0, 220.0, 0.05f);   // -26 dBFS: barely over on its own
+    auto keyed = quiet;
+    auto key = sine (48000.0, 1.0, 60.0, 0.9f);       // loud kick-like key
+    run (*fx, keyed, 120.0, &key);
+    CHECK (peakDb (keyed.l, 24000) < peakDb (quiet.l, 24000) - 10.0f);
+}
+
+TEST_CASE ("gate closes below the threshold and opens above it", "[dsp]")
+{
+    auto fx = make (EffectType::gate);
+    set (*fx, "threshold", -40.0f);
+    set (*fx, "range", -60.0f);
+    auto soft = sine (48000.0, 1.0, 440.0, 0.001f);   // -60 dBFS
+    run (*fx, soft);
+    CHECK (peakDb (soft.l, 24000) < -100.0f);
+    fx->reset();
+    auto loud = sine (48000.0, 1.0, 440.0, 0.5f);
+    run (*fx, loud);
+    CHECK (peakDb (loud.l, 24000) == Approx (-6.02f).margin (0.2f));
+}
+
+TEST_CASE ("EQ bell boosts its centre frequency by its gain", "[dsp]")
+{
+    auto fx = make (EffectType::eq);
+    set (*fx, "midFreq", 1000.0f);
+    set (*fx, "midGain", 12.0f);
+    auto s = sine (48000.0, 1.0, 1000.0, 0.1f);
+    run (*fx, s);
+    CHECK (peakDb (s.l, 24000) == Approx (-20.0f + 12.0f).margin (0.3f));
+
+    auto flat = make (EffectType::eq);
+    auto t = sine (48000.0, 1.0, 1000.0, 0.1f);
+    run (*flat, t);
+    CHECK (peakDb (t.l, 24000) == Approx (-20.0f).margin (0.05f));
+}
+
+TEST_CASE ("delay repeats after its tempo-synced time", "[dsp]")
+{
+    auto fx = make (EffectType::delay);
+    set (*fx, "time", 1.0f);       // one beat at 120 bpm = 0.5 s
+    set (*fx, "feedback", 0.0f);
+    set (*fx, "mix", 1.0f);
+    set (*fx, "tone", 20000.0f);
+    Stereo s (48000);
+    s.l[0] = s.r[0] = 1.0f;
+    run (*fx, s, 120.0);
+    const auto it = std::max_element (s.l.begin(), s.l.end(), [] (float a, float b) { return std::fabs (a) < std::fabs (b); });
+    CHECK (std::abs (static_cast<int> (it - s.l.begin()) - 24000) <= 3);
+}
+
+TEST_CASE ("reverb leaves a decaying tail", "[dsp]")
+{
+    auto fx = make (EffectType::reverb);
+    set (*fx, "mix", 1.0f);
+    Stereo s (96000);
+    s.l[0] = s.r[0] = 1.0f;
+    run (*fx, s);
+    CHECK (peakDb (s.l, 24000) > -60.0f);              // still ringing after 0.5 s
+    CHECK (peakDb (s.l, 72000) < peakDb (s.l, 24000));  // and decaying
+}
+
+TEST_CASE ("loudness of a -20 dBFS 1 kHz stereo sine is -20 LUFS", "[dsp][loudness]")
+{
+    for (const double sr : { 44100.0, 48000.0, 96000.0 })
+    {
+        LoudnessMeter m;
+        m.prepare (sr);
+        const auto s = sine (sr, 10.0, 997.0, 0.1f);
+        m.process (s.l.data(), s.r.data(), static_cast<int> (s.l.size()));
+        const auto r = m.reading();
+        INFO ("sample rate " << sr);
+        CHECK (r.integrated == Approx (-20.0f).margin (0.1f));
+        CHECK (r.momentary == Approx (-20.0f).margin (0.1f));
+        CHECK (r.shortTerm == Approx (-20.0f).margin (0.1f));
+    }
+}
+
+TEST_CASE ("one channel at 0 dBFS reads -3.01 LUFS (BS.1770 reference)", "[dsp][loudness]")
+{
+    LoudnessMeter m;
+    m.prepare (48000.0);
+    auto s = sine (48000.0, 5.0, 997.0, 1.0f);
+    std::fill (s.r.begin(), s.r.end(), 0.0f);
+    m.process (s.l.data(), s.r.data(), static_cast<int> (s.l.size()));
+    CHECK (m.reading().integrated == Approx (-3.01f).margin (0.1f));
+}
+
+TEST_CASE ("integrated loudness ignores passages below the relative gate", "[dsp][loudness]")
+{
+    LoudnessMeter m;
+    m.prepare (48000.0);
+    const auto loud = sine (48000.0, 10.0, 997.0, 0.1f);    // -20 LUFS
+    const auto soft = sine (48000.0, 10.0, 997.0, 0.001f);  // -60 LUFS, 40 LU below
+    m.process (loud.l.data(), loud.r.data(), static_cast<int> (loud.l.size()));
+    m.process (soft.l.data(), soft.r.data(), static_cast<int> (soft.l.size()));
+    CHECK (m.reading().integrated == Approx (-20.0f).margin (0.15f));
+    CHECK (m.reading().momentary == Approx (-60.0f).margin (0.2f));
+
+    m.requestReset();
+    m.process (soft.l.data(), soft.r.data(), 4800);
+    CHECK (m.reading().truePeakDb < -39.0f);
+}
+
+TEST_CASE ("true peak finds the peak between samples", "[dsp][loudness]")
+{
+    LoudnessMeter m;
+    m.prepare (48000.0);
+    // fs/4 sine with a 45 degree phase: every sample is at 0.707 of the real peak.
+    const auto s = sine (48000.0, 1.0, 12000.0, 0.5f, std::numbers::pi / 4);
+    m.process (s.l.data(), s.r.data(), static_cast<int> (s.l.size()));
+    CHECK (peakDb (s.l) == Approx (-9.03f).margin (0.05f));
+    CHECK (m.reading().truePeakDb == Approx (-6.02f).margin (0.6f));
+}
+
+TEST_CASE ("silence reads as the meter floor", "[dsp][loudness]")
+{
+    LoudnessMeter m;
+    m.prepare (48000.0);
+    Stereo s (48000);
+    m.process (s.l.data(), s.r.data(), 48000);
+    CHECK (m.reading().integrated == Approx (LoudnessReading::silence));
+    CHECK (m.reading().momentary == Approx (LoudnessReading::silence));
+}
