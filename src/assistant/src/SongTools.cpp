@@ -614,6 +614,8 @@ namespace ms::assistant
             const auto tid = a.id ("track_id");
             const auto name = a.text ("name", 40);
             const auto muted = a.boolean ("muted");
+            const auto solo = a.boolean ("solo");
+            const auto position = a.integer ("position", 1, 1000);
             const auto ch = a.integer ("mixer_channel", 0, model::Project::maxMixerChannels - 1);
             if (! a.ok()) return ToolResult::failure (a.error);
             auto* t = p.findTrack (*tid);
@@ -623,10 +625,21 @@ namespace ms::assistant
             juce::StringArray changes;
             if (name) { t->name = name->toStdString(); changes.add ("renamed"); }
             if (muted) { t->muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
+            if (solo) { t->solo = *solo; changes.add (*solo ? "soloed" : "unsoloed"); }
             if (ch) { t->mixerChannel = *ch; changes.add ("to mixer " + juce::String (*ch)); }
+            const auto trackName = utf8 (t->name);  // t may move below
+            if (position)
+            {
+                const auto target = std::min (*position, static_cast<int> (p.tracks.size()));
+                if (p.trackIndex (*tid) + 1 != target)
+                {
+                    p.moveTrack (*tid, target - 1);
+                    changes.add ("moved to position " + juce::String (target));
+                }
+            }
             if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
             p.changed();
-            return ToolResult::success (var ("ok"), "Track '" + utf8 (t->name) + "': " + changes.joinIntoString (", "));
+            return ToolResult::success (var ("ok"), "Track '" + trackName + "': " + changes.joinIntoString (", "));
         }
 
         ToolResult placePattern (model::Project& p, Args& a)
@@ -912,10 +925,12 @@ namespace ms::assistant
                         schema ({ { "name", prop ("string", "Display name.") },
                                   { "mixer_channel", prop ("integer", "Mixer channel for audio on this track, default 0 (master).") } },
                                 { "name" }) }, addTrack },
-                    { { "set_track", "Rename, mute or reroute a track.",
+                    { { "set_track", "Rename, mute, solo, reorder or reroute a track.",
                         schema ({ { "track_id", idProp ("Track id.") },
                                   { "name", prop ("string", "New name.") },
                                   { "muted", prop ("boolean", "Mute the track.") },
+                                  { "solo", prop ("boolean", "Solo the track: while any track is soloed, only soloed tracks play.") },
+                                  { "position", prop ("integer", "Move the track to this 1-based position, top to bottom.") },
                                   { "mixer_channel", prop ("integer", "Mixer channel for audio on this track.") } },
                                 { "track_id" }) }, setTrack },
                     { { "place_pattern", "Put a pattern on a track at a bar, optionally repeated back to back. Returns the new clip ids.",
@@ -1039,6 +1054,7 @@ namespace ms::assistant
             put (o, "id", idVar (t.id));
             put (o, "name", utf8 (t.name));
             put (o, "muted", t.muted);
+            if (t.solo) put (o, "solo", true);
             put (o, "mixer_channel", t.mixerChannel);
             juce::Array<var> clips;
             for (const auto& c : t.clips)

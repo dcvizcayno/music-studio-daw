@@ -562,7 +562,7 @@ namespace ms::engine
 
         for (const auto& track : project.tracks)
         {
-            if (track.muted)
+            if (! project.isTrackAudible (track))   // mute and track solo
                 continue;
 
             for (const auto& clip : track.clips)

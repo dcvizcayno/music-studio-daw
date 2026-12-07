@@ -302,6 +302,40 @@ namespace ms::model
         return tracks.back().id;
     }
 
+    bool Project::moveTrack (Id trackId, int newIndex)
+    {
+        const auto from = trackIndex (trackId);
+        if (from < 0 || tracks.empty())
+            return false;
+        const auto to = std::clamp (newIndex, 0, static_cast<int> (tracks.size()) - 1);
+        if (to == from)
+            return false;
+
+        auto moving = std::move (tracks[static_cast<size_t> (from)]);
+        tracks.erase (tracks.begin() + from);
+        tracks.insert (tracks.begin() + to, std::move (moving));
+        changed();
+        return true;
+    }
+
+    int Project::trackIndex (Id trackId) const noexcept
+    {
+        for (size_t i = 0; i < tracks.size(); ++i)
+            if (tracks[i].id == trackId)
+                return static_cast<int> (i);
+        return -1;
+    }
+
+    bool Project::anyTrackSoloed() const noexcept
+    {
+        return std::any_of (tracks.begin(), tracks.end(), [] (const Track& t) { return t.solo; });
+    }
+
+    bool Project::isTrackAudible (const Track& t) const noexcept
+    {
+        return ! t.muted && (t.solo || ! anyTrackSoloed());
+    }
+
     Id Project::addPatternClip (Id trackId, Id patternId, double startBeat)
     {
         auto* track = findTrack (trackId);

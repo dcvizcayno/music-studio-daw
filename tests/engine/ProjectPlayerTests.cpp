@@ -306,3 +306,31 @@ TEST_CASE ("The master loudness meter reads the song and resets", "[player][loud
     render (player, 4);
     CHECK (player.loudnessReading().integrated == dsp::LoudnessReading::silence);
 }
+
+TEST_CASE ("Soloing a track silences the other tracks", "[player][tracks]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto project = model::Project::createDemo();
+    project.loopEnabled = false;
+    const auto empty = project.addTrack ("Empty");
+    project.findTrack (empty)->solo = true;
+    player.setProject (project);
+    player.setPlayheadBeat (0.0);
+    player.play();
+    CHECK (render (player, 200).peak() == 0.0f);
+
+    project.findTrack (empty)->solo = false;      // back to everything
+    player.setProject (project);
+    player.setPlayheadBeat (0.0);
+    render (player, 4);
+    CHECK (render (player, 200).peak() > 0.0f);
+
+    for (auto& t : project.tracks)                // every track muted: silence again
+        t.muted = true;
+    player.setProject (project);
+    player.setPlayheadBeat (0.0);
+    render (player, static_cast<int> (sr / block) * 4);  // let tails (reverb, delay) die
+    CHECK (render (player, 50).peak() < 1.0e-4f);
+    player.collectGarbage();
+}

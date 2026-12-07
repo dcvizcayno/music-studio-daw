@@ -372,3 +372,30 @@ TEST_CASE ("Effect and send tools edit the mixer and refuse bad input", "[assist
     REQUIRE (SongTools::run (p, "set_send", json (("{\"channel\": 2, \"target\": " + juce::String (busChannel) + ", \"remove\": true}").toRawUTF8())).ok);
     CHECK (p.mixer[2].sends.empty());
 }
+
+TEST_CASE ("set_track solos and reorders tracks", "[assistant][tracks]")
+{
+    auto p = model::Project::createDemo();
+    REQUIRE (p.tracks.size() >= 2);
+    const auto first = p.tracks.front().id;
+    const auto args = [first] (const char* rest)
+    {
+        return json (("{\"track_id\": " + juce::String (static_cast<juce::int64> (first)) + ", " + rest + "}").toRawUTF8());
+    };
+
+    auto r = SongTools::run (p, "set_track", args ("\"solo\": true, \"position\": 2"));
+    REQUIRE (r.ok);
+    CHECK (p.tracks[1].id == first);
+    CHECK (p.tracks[1].solo);
+    CHECK (p.anyTrackSoloed());
+    CHECK (r.summary.contains ("soloed"));
+    CHECK (r.summary.contains ("position 2"));
+
+    CHECK (SongTools::run (p, "set_track", args ("\"position\": 999")).ok);  // clamped to the last row
+    CHECK (p.tracks.back().id == first);
+    CHECK_FALSE (SongTools::run (p, "set_track", args ("\"position\": 0")).ok);
+
+    const auto song = SongTools::run (p, "get_song", json ("{}"));
+    REQUIRE (song.ok);
+    CHECK (juce::JSON::toString (song.data).contains ("\"solo\": true"));
+}

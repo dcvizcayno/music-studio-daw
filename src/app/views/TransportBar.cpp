@@ -120,7 +120,11 @@ namespace ms::app
         g.drawText (studio.songTitle(), title.withTrimmedBottom (getHeight() / 2 - 2).withTrimmedTop (9), juce::Justification::bottomLeft, true);
         g.setColour (studio.isDirty() ? colour::warning : colour::textFaint);
         g.setFont (font (type::caption));
-        g.drawText (studio.isDirty() ? "Unsaved changes" : (studio.file() == juce::File() ? "Not saved yet" : "Saved"),
+        const auto autosaved = studio.lastAutosave();
+        const auto state = ! studio.isDirty() ? (studio.file() == juce::File() ? juce::String ("Not saved yet") : juce::String ("Saved"))
+                         : autosaved.toMilliseconds() > 0 ? "Unsaved, autosaved " + autosaved.formatted ("%H:%M")
+                                                          : juce::String ("Unsaved changes");
+        g.drawText (state,
                     title.withTrimmedTop (getHeight() / 2 + 1), juce::Justification::topLeft, true);
 
         // Position display

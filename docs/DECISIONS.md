@@ -105,6 +105,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Loudness:** the master has an ITU-R BS.1770-4 / EBU R 128 meter: momentary, short-term, gated integrated and a 4x oversampled true-peak estimate. Tested against the standard's reference values (a 0 dBFS 997 Hz sine on one channel reads -3.01 LUFS). The K-weighting coefficients come from the standard's analog prototype, re-derived for any sample rate (the same published constants that libebur128, MIT, uses).
 - **Known limits:** no plugin delay compensation yet (only the limiter adds latency, 1.5 ms). No oversampling in the saturator. Plugin effect state is not saved in the song yet (part E). Effect parameters are not automatable yet (part C).
 
+## ADR-0012: Track solo, track order, autosave and crash recovery
+
+- **Status:** Accepted (7 Dec 2026, increment 2 part B)
+- **Track solo:** a `solo` flag per arrangement track, separate from mixer solo. While any track is soloed, only soloed tracks play; mute wins over solo. The engine skips clips of tracks that are not audible (`Project::isTrackAudible`), so effect tails on buses still ring out naturally. Saved in the song (written only when set, so version 2 files stay valid without a format bump).
+- **Track order:** `Project::moveTrack` moves a track as one undo step: drag a header (an accent line shows the drop gap), use Move up / Move down in its menu, or the co-producer's `set_track` `position`.
+- **Autosave:** while the song has unsaved changes, the app writes a recovery copy every 30 seconds (never while recording) to the app data folder (`Music Studio/Recovery`). It is a normal song file written through a temporary file, plus a small JSON note naming the song file it came from. It never overwrites the user's own song file. Autosave is off for `--render` and `--screenshots` runs.
+- **Sessions and locking:** each running window owns one session id and holds an inter-process lock while it runs (`juce::InterProcessLock`: a named mutex on Windows, an `fcntl` lock elsewhere, released by the OS when a process dies). On start, any session files whose lock is free belong to an app that crashed or was killed; they are offered back, newest first. A sibling window in the same process is recognised through an in-process registry, because POSIX record locks never conflict inside one process.
+- **Clean exit:** saving, opening or starting a song, or quitting after the save prompt deletes the session's files. Recovering opens the copy as unsaved changes on top of the original file name, so the next save goes where the user expects. Escape or "Later" deletes nothing.
+- **Privacy:** recovery files are local only. Nothing is uploaded.
+- **Known limits:** undo history is not part of the recovery copy. Audio files recorded in the crashed session are recovered only if their clips were in the last autosave (the WAV files themselves are already on disk in the recordings folder). On Linux and macOS JUCE leaves an empty lock file per session in `/var/tmp` or `~/Library/Caches/com.juce.locks`; the app deletes it when the session ends cleanly or its recovery copy is removed.
+
 ---
 
 ## Dependency and licence register

@@ -286,11 +286,27 @@ namespace ms::app
             name.setInterceptsMouseClicks (false, false);
 
             muteButton.setTooltip ("Mute track");
+            soloButton.setTooltip ("Solo track (Ctrl-click: only this one). Drag the header to reorder.");
             armButton.setTooltip ("Arm for recording (R records here)");
-            for (auto* b : { &muteButton, &armButton })
+            for (auto* b : { &muteButton, &soloButton, &armButton })
                 addAndMakeVisible (*b);
 
             muteButton.onClick = [this] { toggle ([] (model::Track& t) { t.muted = ! t.muted; }); };
+            soloButton.onClick = [this]
+            {
+                const bool exclusive = juce::ModifierKeys::currentModifiers.isCommandDown();
+                auto& song = owner.studio.project();
+                auto* t = song.findTrack (trackId);
+                if (t == nullptr)
+                    return;
+                owner.studio.checkpoint();
+                const bool newState = exclusive ? true : ! t->solo;
+                if (exclusive)
+                    for (auto& other : song.tracks)
+                        other.solo = false;
+                t->solo = newState;
+                owner.studio.changed();
+            };
             armButton.onClick = [this]
             {
                 auto& song = owner.studio.project();
@@ -311,6 +327,7 @@ namespace ms::app
                 return;
             name.setText (juce::String::fromUTF8 (t->name.c_str()), juce::dontSendNotification);
             muteButton.setToggleState (t->muted, juce::dontSendNotification);
+            soloButton.setToggleState (t->solo, juce::dontSendNotification);
             armButton.setToggleState (t->armed, juce::dontSendNotification);
             repaint();
         }
@@ -344,7 +361,7 @@ namespace ms::app
             const auto clips = static_cast<int> (t->clips.size());
             g.drawText (juce::String (clips) + (clips == 1 ? " clip" : " clips") + "   Audio to " + routing,
                         info, juce::Justification::centredLeft, true);
-            if (t->muted)
+            if (! song.isTrackAudible (*t))   // muted, or another track is soloed
             {
                 g.setColour (colour::canvas.withAlpha (0.35f));
                 g.fillRect (getLocalBounds());
@@ -357,6 +374,8 @@ namespace ms::app
             auto top = r.removeFromTop (30).withTrimmedTop (6);
             armButton.setBounds (top.removeFromRight (20).withHeight (18));
             top.removeFromRight (4);
+            soloButton.setBounds (top.removeFromRight (20).withHeight (18));
+            top.removeFromRight (4);
             muteButton.setBounds (top.removeFromRight (20).withHeight (18));
             top.removeFromRight (4);
             name.setBounds (top.withTrimmedLeft (-4));
@@ -364,10 +383,15 @@ namespace ms::app
 
         void mouseDown (const juce::MouseEvent& e) override
         {
+            dragging = false;
             owner.studio.selectTrack (trackId);
             if (e.mods.isPopupMenu())
                 showMenu();
         }
+
+        // Drag a header up or down to reorder tracks (defined after Headers).
+        void mouseDrag (const juce::MouseEvent& e) override;
+        void mouseUp (const juce::MouseEvent& e) override;
 
         void mouseDoubleClick (const juce::MouseEvent&) override { name.showEditor(); }
 
@@ -397,10 +421,14 @@ namespace ms::app
             for (int i = 0; i < 10; ++i)
                 colours.addColouredItem (200 + i, "Colour " + juce::String (i + 1), juce::Colour (model::paletteColour (i)));
 
+            const auto index = song.trackIndex (trackId);
             juce::PopupMenu m;
             m.addItem (1, "Rename");
             m.addSubMenu ("Audio output", route);
             m.addSubMenu ("Colour", colours);
+            m.addSeparator();
+            m.addItem (3, "Move up", index > 0);
+            m.addItem (4, "Move down", index >= 0 && index + 1 < static_cast<int> (song.tracks.size()));
             m.addSeparator();
             m.addItem (2, "Delete track");
 
@@ -408,6 +436,8 @@ namespace ms::app
             {
                 auto& s = owner.studio.project();
                 if (r == 1) name.showEditor();
+                else if (r == 3 || r == 4)
+                    owner.moveTrack (trackId, s.trackIndex (trackId) + (r == 3 ? -1 : 1));  // may delete this header
                 else if (r == 2)
                 {
                     owner.studio.checkpoint();
@@ -425,7 +455,8 @@ namespace ms::app
         ArrangementView& owner;
         model::Id trackId;
         juce::Label name;
-        PillToggle muteButton { "M", colour::mute }, armButton { "R", colour::record };
+        PillToggle muteButton { "M", colour::mute }, soloButton { "S", colour::solo }, armButton { "R", colour::record };
+        bool dragging = false;
     };
 
     // =================================================================================
@@ -484,11 +515,60 @@ namespace ms::app
             owner.vScroll.setCurrentRangeStart (owner.vScroll.getCurrentRangeStart() - w.deltaY * 120.0);
         }
 
+        // Reordering: a line shows where the dragged track will land.
+        /** Row index a track dropped at `y` moves to (a gap between rows, 0..N). */
+        [[nodiscard]] int gapAt (int y) const noexcept
+        {
+            const auto gap = juce::roundToInt (static_cast<double> (y + owner.scrollY) / size::trackHeight);
+            return std::clamp (gap, 0, static_cast<int> (rows.size()));
+        }
+
+        void showDropGap (int gap)
+        {
+            if (gap != dropGap)
+            {
+                dropGap = gap;
+                repaint();
+            }
+        }
+
+        void paintOverChildren (juce::Graphics& g) override
+        {
+            if (dropGap < 0)
+                return;
+            const auto y = dropGap * size::trackHeight - owner.scrollY;
+            g.setColour (colour::accent);
+            g.fillRect (0, std::clamp (y - 1, 0, getHeight() - 2), getWidth(), 2);
+        }
+
     private:
         ArrangementView& owner;
         std::vector<std::unique_ptr<TrackHeader>> rows;
         std::vector<model::Id> rowIds;
+        int dropGap = -1;
     };
+
+    void ArrangementView::TrackHeader::mouseDrag (const juce::MouseEvent& e)
+    {
+        if (e.mods.isPopupMenu() || (! dragging && std::abs (e.getDistanceFromDragStartY()) < 6))
+            return;
+        dragging = true;
+        auto& h = *owner.headers;
+        h.showDropGap (h.gapAt (e.getEventRelativeTo (&h).y));
+    }
+
+    void ArrangementView::TrackHeader::mouseUp (const juce::MouseEvent& e)
+    {
+        if (! dragging)
+            return;
+        dragging = false;
+        auto& h = *owner.headers;
+        const auto gap = h.gapAt (e.getEventRelativeTo (&h).y);
+        h.showDropGap (-1);
+        const auto from = owner.studio.project().trackIndex (trackId);
+        if (from >= 0)
+            owner.moveTrack (trackId, gap > from ? gap - 1 : gap);  // may delete this header
+    }
 
     // =================================================================================
     class ArrangementView::Lanes final : public juce::Component
@@ -596,7 +676,7 @@ namespace ms::app
 
             const auto* pattern = clip.kind == model::ClipKind::pattern ? song.findPattern (clip.patternId) : nullptr;
             auto c = contentColour (pattern != nullptr ? pattern->colour : track.colour);
-            if (track.muted)
+            if (! song.isTrackAudible (track))
                 c = c.withSaturation (0.1f).darker (0.3f);
             const bool selected = owner.studio.selectedClip() == clip.id;
 
@@ -986,6 +1066,17 @@ namespace ms::app
         studio.checkpoint();
         const auto id = song.addTrack ("Track " + std::to_string (song.tracks.size() + 1));
         studio.selectTrack (id);
+    }
+
+    void ArrangementView::moveTrack (model::Id trackId, int newIndex)
+    {
+        auto& song = studio.project();
+        const auto from = song.trackIndex (trackId);
+        const auto to = std::clamp (newIndex, 0, static_cast<int> (song.tracks.size()) - 1);
+        if (from < 0 || from == to)
+            return;
+        studio.checkpoint();
+        song.moveTrack (trackId, to);
     }
 
     double ArrangementView::visibleBeats() const noexcept

@@ -41,6 +41,9 @@ namespace ms::app
         /** Headless screenshots of every dock view (used for docs and reviews). */
         void saveScreenshots (const juce::File& folder);
 
+        /** Interactive start: turns on autosave and offers back work left by a crash. */
+        void startSession();
+
         /** Asks to save unsaved changes. Calls back with true when it is fine to continue. */
         void confirmDiscard (std::function<void (bool)> then);
 
@@ -51,6 +54,7 @@ namespace ms::app
 
         void newSong();
         void openSong();
+        void offerRecovery();
         void saveSong (bool saveAs, std::function<void (bool)> then = {});
         void showSettings();
     public:
