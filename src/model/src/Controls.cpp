@@ -25,6 +25,8 @@ namespace ms::model
     {
         if (lane == pitchBendLane)
             return "Pitch bend";
+        if (lane == programLane)
+            return "Program change";
         for (const auto& c : commonControllers())
             if (c.lane == lane)
                 return std::string (c.name) + " (CC " + std::to_string (lane) + ")";
@@ -123,6 +125,13 @@ namespace ms::model
     void controlToMidi (int lane, float value, std::uint8_t& status, std::uint8_t& data1, std::uint8_t& data2) noexcept
     {
         value = std::clamp (value, 0.0f, 1.0f);
+        if (lane == programLane)
+        {
+            status = 0xc0;
+            data1 = static_cast<std::uint8_t> (std::lround (value * 127.0f));
+            data2 = 0;
+            return;
+        }
         if (lane == pitchBendLane)
         {
             const auto v = static_cast<int> (std::lround (value * 16383.0f));
@@ -145,6 +154,12 @@ namespace ms::model
             value = static_cast<float> ((data2 & 0x7f) << 7 | (data1 & 0x7f)) / 16383.0f;
             return true;
         }
+        if (type == 0xc0)
+        {
+            lane = programLane;
+            value = static_cast<float> (data1 & 0x7f) / 127.0f;
+            return true;
+        }
         // CC 120 to 127 are channel mode messages (all notes off and so on), not controllers.
         if (type == 0xb0 && (data1 & 0x7f) < 120)
         {
@@ -158,7 +173,7 @@ namespace ms::model
     std::vector<ControlPoint>* controlLane (Project& song, Id patternId, Id instrumentId, int lane)
     {
         auto* pattern = song.findPattern (patternId);
-        if (pattern == nullptr || lane < 0 || lane > pitchBendLane)
+        if (pattern == nullptr || lane < 0 || lane > lastControlLane)
             return nullptr;
         return &pattern->controls[instrumentId][lane];
     }

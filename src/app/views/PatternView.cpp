@@ -353,6 +353,15 @@ namespace ms::app
             }
             if (inst->kind == model::InstrumentKind::plugin)
                 m.addItem (2, "Show plugin window", owner.studio.player().instrumentPlugin (instrumentId) != nullptr);
+            if (inst->kind == model::InstrumentKind::soundfont || inst->kind == model::InstrumentKind::plugin)
+                m.addItem (40, "Follow program changes in patterns", true, inst->followProgramChanges);
+            if (inst->kind == model::InstrumentKind::plugin)
+            {
+                juce::PopupMenu channels;
+                for (int ch = 1; ch <= 16; ++ch)
+                    channels.addItem (60 + ch, "Channel " + juce::String (ch), true, inst->midiChannel == ch);
+                m.addSubMenu ("MIDI channel to the plugin", channels);
+            }
             m.addItem (3, "Open piano roll");
             if (! model::isDrum (inst->kind) && ! (inst->kind == model::InstrumentKind::soundfont && inst->bank == 128))
                 m.addItem (5, "Split into left and right hands");
@@ -426,6 +435,14 @@ namespace ms::app
                     const char* names[] { "bass", "keys", "lead", "pad" };
                     edit ([p = names[r - 10]] (model::Instrument& target) { target.preset = p; });
                 }
+                else if (r == 40)
+                {
+                    const bool follow = ! i->followProgramChanges;
+                    edit ([follow] (model::Instrument& target) { target.followProgramChanges = follow; });
+                    owner.studio.setMessage (follow ? "Following program changes in patterns" : "Program changes ignored: the chosen sound stays");
+                }
+                else if (r > 60 && r <= 76)
+                    edit ([ch = r - 60] (model::Instrument& target) { target.midiChannel = ch; });
                 else if (r == 2)
                     showPluginEditor (owner.studio.player().instrumentPlugin (instrumentId), juce::String::fromUTF8 (i->name.c_str()));
                 else if (r == 3 && owner.onOpenPianoRoll)

@@ -92,9 +92,10 @@ namespace ms::engine
         bool pluginPrepared = false;
 
         juce::MidiBuffer midi;
+        juce::MidiBuffer channelScratch;   // audio thread: midi moved to the plugin's MIDI channel
         juce::AudioBuffer<float> buffer;
         std::bitset<128> held;  // audio thread: notes started by the song and not yet ended
-        std::array<std::int16_t, model::pitchBendLane + 1> chase {};   // audio thread: controller scratch for chasing
+        std::array<std::int16_t, model::lastControlLane + 1> chase {};   // audio thread: controller scratch for chasing
         int awakeSamples = 0;   // audio thread: an idle instrument keeps running this long after MIDI
 
         ~InstrumentRuntime()
@@ -106,6 +107,7 @@ namespace ms::engine
         void prepare (double sr, int block)
         {
             midi.ensureSize (midiBytesPerRuntime);
+            channelScratch.ensureSize (midiBytesPerRuntime);
             buffer.setSize (2, block);
             buffer.clear();
             held.reset();
@@ -200,7 +202,8 @@ namespace ms::engine
             StereoGain gain;
             bool muted = false;
             bool idle = false;       // only frozen tracks use it: it runs only for previews and live play
-            std::bitset<model::pitchBendLane + 1> controlLanes;   // controller lanes the song plays on it
+            int midiChannel = 1;     // plugins get their MIDI on this channel (ADR-0036)
+            std::bitset<model::lastControlLane + 1> controlLanes;   // controller lanes the song plays on it
         };
 
         struct EffectSlot
@@ -775,7 +778,8 @@ namespace ms::engine
             newInstruments[inst.id] = runtime;
             snap->keepInstruments.push_back (runtime);
             snap->instruments.push_back ({ inst.id, runtime.get(), validChannel (inst.mixerChannel),
-                                           panGains (std::clamp (inst.volume, 0.0f, 2.0f), inst.pan), inst.muted, false, {} });
+                                           panGains (std::clamp (inst.volume, 0.0f, 2.0f), inst.pan), inst.muted, false,
+                                           std::clamp (inst.midiChannel, 1, 16), {} });
         }
         instrumentCache = std::move (newInstruments);
 
@@ -931,9 +935,12 @@ namespace ms::engine
                         auto* rt = runtimeFor (instrumentId);
                         if (rt == nullptr)
                             continue;
+                        const auto* owner = project.findInstrument (instrumentId);
+                        const bool followsPrograms = owner != nullptr && owner->followProgramChanges;
                         for (const auto& [lane, points] : lanes)
                         {
-                            if (points.empty() || lane < 0 || lane > model::pitchBendLane)
+                            if (points.empty() || lane < 0 || lane > model::lastControlLane
+                                || (lane == model::programLane && ! followsPrograms))
                                 continue;
                             // A clip that starts part-way into its pattern starts with the value in force there.
                             if (repeat < clipStart - 1.0e-9 && repeat + patternLength > clipStart + 1.0e-9)
@@ -981,11 +988,12 @@ namespace ms::engine
             for (auto& slot : snap->instruments)
                 slots[slot.runtime] = &slot;
             for (const auto& e : snap->events)
-                if (e.status == 0xb0 || e.status == 0xe0)
+                if (e.status == 0xb0 || e.status == 0xe0 || e.status == 0xc0)
                 {
                     snap->controlEvents.push_back (e);
                     if (const auto it = slots.find (e.instrument); it != slots.end())
-                        it->second->controlLanes.set (e.status == 0xe0 ? static_cast<size_t> (model::pitchBendLane) : e.key);
+                        it->second->controlLanes.set (e.status == 0xe0 ? static_cast<size_t> (model::pitchBendLane)
+                                                      : e.status == 0xc0 ? static_cast<size_t> (model::programLane) : e.key);
                 }
         }
 
@@ -1264,6 +1272,26 @@ namespace ms::engine
         for (int i = 0; i < scope.blockSize2; ++i) out.push_back (captured[static_cast<size_t> (scope.startIndex2 + i)]);
     }
 
+    void ProjectPlayer::setNoteTap (bool on) noexcept
+    {
+        if (on)
+        {
+            std::vector<TappedNote> stale;
+            takeTappedNotes (stale);
+        }
+        tapping.store (on);
+    }
+
+    void ProjectPlayer::takeTappedNotes (std::vector<TappedNote>& out)
+    {
+        const auto ready = tapFifo.getNumReady();
+        if (ready <= 0)
+            return;
+        const auto scope = tapFifo.read (ready);
+        for (int i = 0; i < scope.blockSize1; ++i) out.push_back (tapped[static_cast<size_t> (scope.startIndex1 + i)]);
+        for (int i = 0; i < scope.blockSize2; ++i) out.push_back (tapped[static_cast<size_t> (scope.startIndex2 + i)]);
+    }
+
     void ProjectPlayer::releaseHeldNotes (Snapshot& snap) noexcept
     {
         for (auto& slot : snap.instruments)
@@ -1291,6 +1319,8 @@ namespace ms::engine
                     break;
                 if (e.status == 0xe0)
                     e.instrument->chase[model::pitchBendLane] = static_cast<std::int16_t> (e.velocity << 7 | e.key);
+                else if (e.status == 0xc0)
+                    e.instrument->chase[model::programLane] = e.key;
                 else
                     e.instrument->chase[e.key] = e.velocity;
             }
@@ -1301,12 +1331,19 @@ namespace ms::engine
             if (slot.controlLanes.none())
                 continue;
             auto& rt = *slot.runtime;
-            for (int lane = 0; lane <= model::pitchBendLane; ++lane)
+            for (int lane = 0; lane <= model::lastControlLane; ++lane)
             {
                 if (! slot.controlLanes.test (static_cast<size_t> (lane)))
                     continue;
                 std::uint8_t data[3] {};
                 const auto v = rt.chase[static_cast<size_t> (lane)];
+                if (lane == model::programLane)
+                {
+                    // Before its first program change the instrument plays its own sound.
+                    const std::uint8_t pc[2] { 0xc0, static_cast<std::uint8_t> (v < 0 ? std::clamp (rt.program, 0, 127) : v) };
+                    rt.midi.addEvent (pc, 2, pos);
+                    continue;
+                }
                 if (v < 0)
                     model::controlToMidi (lane, model::controllerDefault (lane), data[0], data[1], data[2]);
                 else if (lane == model::pitchBendLane)
@@ -1370,10 +1407,23 @@ namespace ms::engine
                 for (const auto meta : *liveMidi)
                     slot->runtime->midi.addEvent (meta.data, meta.numBytes, std::min (meta.samplePosition, n - 1));
 
+            // Step recording: keep note-ons, playing or not (dropped if the FIFO is full).
+            if (tapping.load (std::memory_order_relaxed))
+                for (const auto meta : *liveMidi)
+                    if (meta.numBytes == 3 && (meta.data[0] & 0xf0) == 0x90 && meta.data[2] > 0)
+                    {
+                        const auto scope = tapFifo.write (1);
+                        if (scope.blockSize1 + scope.blockSize2 != 1)
+                            break;
+                        auto& t = tapped[static_cast<size_t> (scope.blockSize1 == 1 ? scope.startIndex1 : scope.startIndex2)];
+                        t.key = meta.data[1];
+                        t.velocity = meta.data[2];
+                    }
+
             // Recording: keep channel messages with their song position (dropped if the FIFO is full).
             if (capturing.load (std::memory_order_relaxed) && playing.load())
             {
-                const auto beatsPerSample = snap.bpm / 60.0 / sampleRate;
+                const auto beatsPerSample = snap.tempoAt (playhead.load()) / 60.0 / sampleRate;
                 for (const auto meta : *liveMidi)
                 {
                     if (meta.numBytes < 2 || meta.numBytes > 3 || (meta.data[0] & 0xf0) < 0x80 || (meta.data[0] & 0xf0) == 0xf0)
@@ -1550,7 +1600,24 @@ namespace ms::engine
             if (rt.builtIn != nullptr)
                 rt.builtIn->render (left, right, n, rt.midi);
             else
+            {
+                if (slot.midiChannel > 1 && ! rt.midi.isEmpty())
+                {
+                    // The plugin listens on another channel: move every channel message there.
+                    rt.channelScratch.clear();
+                    for (const auto meta : rt.midi)
+                    {
+                        std::uint8_t bytes[3] {};
+                        const auto size = std::min (meta.numBytes, 3);
+                        std::copy (meta.data, meta.data + size, bytes);
+                        if (bytes[0] >= 0x80 && bytes[0] < 0xf0)
+                            bytes[0] = static_cast<std::uint8_t> ((bytes[0] & 0xf0) | (slot.midiChannel - 1));
+                        rt.channelScratch.addEvent (bytes, size, meta.samplePosition);
+                    }
+                    rt.midi.swapWith (rt.channelScratch);
+                }
                 rt.plugin->process (rt.buffer.getArrayOfWritePointers(), 2, n, rt.midi);
+            }
 
             const auto& channel = snap.channels[static_cast<size_t> (slot.channel)];
             if (slot.muted || ! channel.active)
@@ -1687,6 +1754,11 @@ namespace ms::engine
             if (it->status == 0xb0 || it->status == 0xe0)
             {
                 rt.midi.addEvent (data, 3, pos);
+                continue;
+            }
+            if (it->status == 0xc0)
+            {
+                rt.midi.addEvent (data, 2, pos);
                 continue;
             }
             if (it->status == 0x90)

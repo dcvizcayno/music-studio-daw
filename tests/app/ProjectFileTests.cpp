@@ -2,6 +2,7 @@
 #include <ms/model/Takes.h>
 #include <algorithm>
 
+#include <cmath>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ms;
@@ -518,4 +519,24 @@ TEST_CASE ("Tempo changes survive a save and load", "[songfile][tempo]")
     REQUIRE (app::projectFromJson (R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":120,"tempoPoints": [ { "beat": 0, "bpm": 90 }, { "beat": 8, "bpm": 60 } ] })", bad).ok());
     REQUIRE (bad.tempoPoints.size() == 1);
     CHECK (bad.tempoPoints[0].beat == 8.0);
+}
+
+TEST_CASE ("Program lanes, follow and MIDI channel survive a save and load", "[songfile][program]")
+{
+    model::Project p;
+    const auto inst = p.addInstrument ("GM", model::InstrumentKind::soundfont);
+    p.findInstrument (inst)->followProgramChanges = false;
+    p.findInstrument (inst)->midiChannel = 16;
+    const auto pat = p.addPattern ("A");
+    p.findPattern (pat)->controls[inst][model::programLane] = { { 2.0, 40.0f / 127.0f } };
+    model::Project back;
+    REQUIRE (app::projectFromJson (app::projectToJson (p), back).ok());
+    const auto* i = back.findInstrument (inst);
+    REQUIRE (i != nullptr);
+    CHECK_FALSE (i->followProgramChanges);
+    CHECK (i->midiChannel == 16);
+    const auto& lane = back.findPattern (pat)->controls.at (inst).at (model::programLane);
+    REQUIRE (lane.size() == 1);
+    CHECK (lane[0].beat == 2.0);
+    CHECK (std::lround (lane[0].value * 127.0f) == 40);
 }

@@ -107,6 +107,17 @@ namespace ms::engine
         /** Message thread: moves everything captured so far into `out` (appends). */
         void takeCapturedMidi (std::vector<CapturedMidi>& out);
 
+        /** Step recording (ADR-0035): while on, every live note-on (devices and musical
+            typing) is kept, playing or not. Message thread; turning it on clears old ones. */
+        struct TappedNote
+        {
+            std::uint8_t key = 0, velocity = 0;
+        };
+        void setNoteTap (bool on) noexcept;
+        [[nodiscard]] bool noteTap() const noexcept { return tapping.load(); }
+        /** Message thread: moves the tapped note-ons into `out` (appends). */
+        void takeTappedNotes (std::vector<TappedNote>& out);
+
         /** Returns and resets the held peak of one mixer channel (0 = master). */
         [[nodiscard]] LevelReading takeChannelPeak (int channel) noexcept;
 
@@ -248,6 +259,10 @@ namespace ms::engine
         std::atomic<std::uint32_t> loopWraps { 0 };
         juce::AbstractFifo captureFifo { captureCapacity };
         std::array<CapturedMidi, captureCapacity> captured {};
+        static constexpr int tapCapacity = 256;
+        std::atomic<bool> tapping { false };
+        juce::AbstractFifo tapFifo { tapCapacity };
+        std::array<TappedNote, tapCapacity> tapped {};
 
         juce::AbstractFifo previewFifo { previewCapacity };
         std::array<PreviewEvent, previewCapacity> previewEvents {};

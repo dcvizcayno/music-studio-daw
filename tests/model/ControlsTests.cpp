@@ -1,5 +1,6 @@
 #include <ms/model/Controls.h>
 #include <ms/model/Recording.h>
+#include <cmath>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -131,4 +132,24 @@ TEST_CASE ("Loop-recorded controllers split by pass", "[model][controls][recordi
     REQUIRE (passes.at (1).size() == 2);
     CHECK_THAT (passes.at (1)[0].beat, WithinAbs (4.2, 1e-9));
     CHECK (passes.at (1)[1].lane == pitchBendLane);
+}
+
+TEST_CASE ("Program changes are a controller lane", "[model][controls]")
+{
+    std::uint8_t status = 0, d1 = 0, d2 = 0;
+    controlToMidi (programLane, 48.0f / 127.0f, status, d1, d2);
+    CHECK (status == 0xc0);
+    CHECK (d1 == 48);
+    int lane = -1;
+    float value = 0.0f;
+    REQUIRE (midiToControl (0xc5, 73, 0, lane, value));
+    CHECK (lane == programLane);
+    CHECK (std::lround (value * 127.0f) == 73);
+    CHECK (controllerName (programLane) == "Program change");
+
+    Project p;
+    const auto inst = p.addInstrument ("GM", InstrumentKind::soundfont);
+    const auto pat = p.addPattern ("A");
+    CHECK (controlLane (p, pat, inst, programLane) != nullptr);
+    CHECK (controlLane (p, pat, inst, programLane + 1) == nullptr);
 }

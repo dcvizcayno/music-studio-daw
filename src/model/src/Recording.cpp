@@ -385,7 +385,7 @@ namespace ms::model
             std::map<int, float> before;   // the value each lane had when the clip starts
             for (const auto& c : sorted)
             {
-                if (c.lane < 0 || c.lane > pitchBendLane)
+                if (c.lane < 0 || c.lane > lastControlLane)
                     continue;
                 if (c.beat < from)
                     before[c.lane] = c.value;

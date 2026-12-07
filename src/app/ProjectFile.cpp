@@ -81,6 +81,10 @@ namespace ms::app
             set (o, "pan", i.pan);
             set (o, "muted", i.muted);
             set (o, "mixerChannel", i.mixerChannel);
+            if (! i.followProgramChanges)
+                set (o, "followPrograms", false);
+            if (i.midiChannel != 1)
+                set (o, "midiChannel", i.midiChannel);
             instruments.add (o);
         }
         set (root, "instruments", instruments);
@@ -443,6 +447,8 @@ namespace ms::app
                 i.pan = static_cast<float> (num (v["pan"], 0.0));
                 i.muted = flag (v["muted"], false);
                 i.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
+                i.followProgramChanges = flag (v["followPrograms"], true);
+                i.midiChannel = std::clamp (static_cast<int> (num (v["midiChannel"], 1)), 1, 16);
                 p.instruments.push_back (i);
             }
 
@@ -486,7 +492,7 @@ namespace ms::app
                             {
                                 const auto number = lane.name.toString().getIntValue();
                                 const auto* values = lane.value.getArray();
-                                if (number < 0 || number > model::pitchBendLane || values == nullptr)
+                                if (number < 0 || number > model::lastControlLane || values == nullptr)
                                     continue;
                                 std::vector<model::ControlPoint> points;
                                 for (const auto& pv : *values)
