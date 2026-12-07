@@ -379,6 +379,19 @@ namespace ms::app
             set (root, "markers", markers);
         }
 
+        if (! p.tempoPoints.empty())
+        {
+            juce::Array<var> points;
+            for (const auto& pt : p.tempoPoints)
+            {
+                auto po = obj();
+                set (po, "beat", pt.beat);
+                set (po, "bpm", pt.bpm);
+                points.add (po);
+            }
+            set (root, "tempoPoints", points);
+        }
+
         return juce::JSON::toString (root, false, 6);
     }
 
@@ -770,6 +783,15 @@ namespace ms::app
                 const auto beat = num (v["beat"], 0.0);
                 if (std::isfinite (beat))
                     p.addMarker (std::clamp (beat, 0.0, 1.0e6), str (v["name"]));
+            }
+
+        if (const auto* arr = root["tempoPoints"].getArray())
+            for (const auto& v : *arr)
+            {
+                const auto beat = num (v["beat"], 0.0);
+                const auto bpm = num (v["bpm"], 0.0);
+                if (std::isfinite (beat) && std::isfinite (bpm) && bpm > 0.0)
+                    (void) p.setTempoPoint (std::clamp (beat, 0.0, 1.0e6), bpm);   // drops beat 0 and extras past the limit
             }
 
         // Comp pieces are not stored: build them from the takes.

@@ -14,7 +14,8 @@ namespace ms::model::editing
 
         bool isCompPiece (const Clip& c) noexcept { return c.takeGroup != invalidId; }
 
-        double secondsPerBeat (const Project& p) noexcept { return 60.0 / std::max (1.0, p.bpm); }
+        /** Seconds per beat where the clip starts (slip moves contents at that tempo). */
+        double secondsPerBeatAt (const Project& p, double beat) noexcept { return 60.0 / p.tempoAt (beat); }
     }
 
     bool trimTo (const Project& p, Clip& clip, double fromBeat, double toBeat)
@@ -30,7 +31,7 @@ namespace ms::model::editing
         {
             if (clip.kind == ClipKind::audio)
             {
-                clip.audioOffsetSeconds += cutLeft * secondsPerBeat (p);
+                clip.audioOffsetSeconds += p.secondsBetween (clip.startBeat, start);
                 clip.fadeInBeats = 0.0;
             }
             else
@@ -325,7 +326,7 @@ namespace ms::model::editing
     {
         if (clip.kind != ClipKind::audio || clip.loop || sourceSeconds <= 0.0)
             return std::numeric_limits<double>::infinity();
-        return std::max (minPart, (sourceSeconds - std::max (0.0, clip.audioOffsetSeconds)) / secondsPerBeat (p));
+        return std::max (minPart, p.beatsForSeconds (clip.startBeat, sourceSeconds - std::max (0.0, clip.audioOffsetSeconds)));
     }
 
     double trimStart (const Project& p, Clip& clip, double newStart)
@@ -333,14 +334,14 @@ namespace ms::model::editing
         const auto end = clip.endBeat();
         newStart = std::clamp (newStart, 0.0, end - minPart);
         if (clip.kind == ClipKind::audio && ! clip.loop)
-            newStart = std::max (newStart, clip.startBeat - std::max (0.0, clip.audioOffsetSeconds) / secondsPerBeat (p));
+            newStart = std::max (newStart, p.beatAt (p.secondsAt (clip.startBeat) - std::max (0.0, clip.audioOffsetSeconds)));
         const auto delta = newStart - clip.startBeat;
         if (std::abs (delta) < eps)
             return clip.startBeat;
 
         if (clip.kind == ClipKind::audio)
         {
-            clip.audioOffsetSeconds += delta * secondsPerBeat (p);
+            clip.audioOffsetSeconds += p.secondsBetween (clip.startBeat, newStart);
             if (clip.audioOffsetSeconds < 0.0 && ! clip.loop)
                 clip.audioOffsetSeconds = 0.0;
         }
@@ -365,7 +366,7 @@ namespace ms::model::editing
     {
         if (clip.kind == ClipKind::audio)
         {
-            const auto spb = secondsPerBeat (p);
+            const auto spb = secondsPerBeatAt (p, clip.startBeat);
             auto offset = clip.audioOffsetSeconds - deltaBeats * spb;
             if (clip.loop && sourceSeconds > 0.0)
             {
@@ -376,7 +377,7 @@ namespace ms::model::editing
             else
             {
                 // The clip window has to stay inside the file: [0, file length - clip length].
-                const auto most = sourceSeconds > 0.0 ? std::max (0.0, sourceSeconds - clip.lengthBeats * spb)
+                const auto most = sourceSeconds > 0.0 ? std::max (0.0, sourceSeconds - p.secondsBetween (clip.startBeat, clip.endBeat()))
                                                       : std::numeric_limits<double>::infinity();
                 offset = std::clamp (offset, 0.0, most);
             }

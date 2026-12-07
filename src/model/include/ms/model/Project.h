@@ -316,6 +316,24 @@ namespace ms::model
         std::string name;
     };
 
+    /** A tempo change: from `beat` on, the song runs at `bpm` (until the next point).
+        Before the first point the song's own `bpm` applies. See ADR-0033. */
+    struct TempoPoint
+    {
+        double beat = 0.0;
+        double bpm = 120.0;
+    };
+
+    /** Tempo-map arithmetic on a base tempo plus sorted points (used by Project and the player). */
+    namespace tempo
+    {
+        [[nodiscard]] double at (double baseBpm, const std::vector<TempoPoint>&, double beat) noexcept;
+        [[nodiscard]] double secondsAt (double baseBpm, const std::vector<TempoPoint>&, double beat) noexcept;
+        [[nodiscard]] double beatAt (double baseBpm, const std::vector<TempoPoint>&, double seconds) noexcept;
+        /** The first tempo point after `beat`, or +infinity. */
+        [[nodiscard]] double nextChangeAfter (const std::vector<TempoPoint>&, double beat) noexcept;
+    }
+
     /** How the mixer channels connect, after cycles are removed. */
     struct MixGraph
     {
@@ -348,9 +366,27 @@ namespace ms::model
         std::vector<AutomationLane> automation;
         Looper looper;
         std::vector<Marker> markers;   ///< sorted by beat
+        std::vector<TempoPoint> tempoPoints;   ///< sorted by beat, all after beat 0
 
         static constexpr size_t maxAutomationLanes = 64;
         static constexpr size_t maxMarkers = 256;
+        static constexpr size_t maxTempoPoints = 256;
+
+        // Tempo map (ADR-0033): the song's bpm until the first point, then each point's.
+        /** Tempo in effect at a beat. */
+        [[nodiscard]] double tempoAt (double beat) const noexcept;
+        /** Seconds from the song start to a beat (negative beats run at the song's bpm). */
+        [[nodiscard]] double secondsAt (double beat) const noexcept;
+        /** The beat reached after `seconds` from the song start. */
+        [[nodiscard]] double beatAt (double seconds) const noexcept;
+        [[nodiscard]] double secondsBetween (double fromBeat, double toBeat) const noexcept { return secondsAt (toBeat) - secondsAt (fromBeat); }
+        /** How many beats `seconds` of audio covers when it starts at `startBeat`. */
+        [[nodiscard]] double beatsForSeconds (double startBeat, double seconds) const noexcept { return beatAt (secondsAt (startBeat) + seconds) - startBeat; }
+        /** Adds a tempo point, or changes the one already at that beat. False when the beat is
+            not after 0 or the map is full. bpm is clamped to 20..999. */
+        bool setTempoPoint (double beat, double bpm);
+        void removeTempoPoint (size_t index);
+        void sortTempoPoints();
 
         // Markers
         /** Adds a marker (kept sorted). invalidId when the song already has maxMarkers. */

@@ -9,6 +9,8 @@ namespace ms::app
     {
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int loopStripHeight = 10;
+        constexpr int tempoStripHeight = 16;   // tempo map strip under the bar numbers (ADR-0033)
+        constexpr int rulerTotalHeight = size::rulerHeight + tempoStripHeight;
         constexpr int clipTitleHeight = 16;
         constexpr int resizeHandle = 6;
 
@@ -150,14 +152,14 @@ namespace ms::app
                         g.setColour (colour::textDim);
                         g.setFont (monoFont (type::caption));
                         g.drawText (juce::String (bar + 1), juce::Rectangle<float> (x + 4.0f, static_cast<float> (loopStripHeight), 40.0f,
-                                                                                    static_cast<float> (getHeight() - loopStripHeight)),
+                                                                                    static_cast<float> (tempoStripTop() - loopStripHeight)),
                                     juce::Justification::centredLeft);
                     }
                 }
                 else if (owner.pxPerBeat > 10.0)
                 {
                     g.setColour (colour::line);
-                    g.fillRect (x, static_cast<float> (getHeight() - 6), 1.0f, 6.0f);
+                    g.fillRect (x, static_cast<float> (tempoStripTop() - 6), 1.0f, 6.0f);
                 }
             }
 
@@ -188,6 +190,8 @@ namespace ms::app
             g.fillPath (tri);
             g.fillRect (px - 0.5f, static_cast<float> (loopStripHeight), 1.0f, static_cast<float> (getHeight() - loopStripHeight));
 
+            paintTempoStrip (g, song);
+
             g.setColour (colour::hairline);
             g.fillRect (0, getHeight() - 1, getWidth(), 1);
         }
@@ -198,6 +202,13 @@ namespace ms::app
             const auto beat = owner.xToBeat (e.x);
             draggedMarker = model::invalidId;
             markerMoved = false;
+            draggedTempo = -1;
+
+            if (e.y >= tempoStripTop())
+            {
+                tempoMouseDown (e);
+                return;
+            }
 
             if (e.y >= loopStripHeight && ! e.mods.isShiftDown())
             {
@@ -239,6 +250,11 @@ namespace ms::app
         void mouseDrag (const juce::MouseEvent& e) override
         {
             auto& song = owner.studio.project();
+            if (draggedTempo >= 0)
+            {
+                tempoMouseDrag (e);
+                return;
+            }
             if (draggedMarker != model::invalidId)
             {
                 if (! markerMoved && e.getDistanceFromDragStart() < 3)
@@ -277,6 +293,7 @@ namespace ms::app
 
         void mouseUp (const juce::MouseEvent&) override
         {
+            draggedTempo = -1;
             if (draggedMarker != model::invalidId)
             {
                 // A click without a drag jumps to the marker.
@@ -290,6 +307,14 @@ namespace ms::app
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
+            if (e.y >= tempoStripTop())
+            {
+                if (const auto index = tempoAt (e.position); index >= 0)
+                    editTempo (index);
+                else
+                    addTempoAt (owner.xToBeat (e.x));
+                return;
+            }
             if (e.y < loopStripHeight)
             {
                 owner.studio.toggleLoop();
@@ -304,7 +329,8 @@ namespace ms::app
         juce::String getTooltip() override
         {
             return "Click to move the playhead. Drag the top strip (or Shift-drag) to set the loop. "
-                   "Double-click to add a marker; drag a marker to move it, right-click it to rename or delete.";
+                   "Double-click to add a marker; drag a marker to move it, right-click it to rename or delete. "
+                   "Bottom strip: the tempo map. Double-click it to add a tempo change, drag one to move it, right-click to edit or remove.";
         }
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
@@ -313,12 +339,205 @@ namespace ms::app
         }
 
     private:
+        // ---- tempo strip (ADR-0033)
+        int tempoStripTop() const noexcept { return getHeight() - tempoStripHeight; }
+
+        juce::Rectangle<float> tempoBounds (const model::TempoPoint& pt) const
+        {
+            const auto x = static_cast<float> (owner.beatToX (pt.beat));
+            const auto w = juce::GlyphArrangement::getStringWidth (monoFont (type::caption), tempoText (pt.bpm)) + 10.0f;
+            return { x, static_cast<float> (tempoStripTop()) + 1.0f, w, static_cast<float> (tempoStripHeight) - 3.0f };
+        }
+
+        static juce::String tempoText (double bpm)
+        {
+            return juce::String (bpm, std::abs (bpm - std::round (bpm)) < 0.005 ? 0 : 2);
+        }
+
+        void paintTempoStrip (juce::Graphics& g, const model::Project& song)
+        {
+            const auto top = static_cast<float> (tempoStripTop());
+            g.setColour (colour::panel);
+            g.fillRect (0.0f, top, static_cast<float> (getWidth()), static_cast<float> (tempoStripHeight));
+            g.setColour (colour::hairline);
+            g.fillRect (0.0f, top, static_cast<float> (getWidth()), 1.0f);
+            g.setFont (monoFont (type::caption));
+
+            // The song's own tempo, from the start.
+            if (const auto x0 = static_cast<float> (owner.beatToX (0.0)); x0 > -60.0f)
+            {
+                g.setColour (colour::textFaint);
+                g.drawText (tempoText (song.bpm), juce::Rectangle<float> (x0 + 5.0f, top, 60.0f, static_cast<float> (tempoStripHeight)),
+                            juce::Justification::centredLeft, false);
+            }
+            for (size_t i = 0; i < song.tempoPoints.size(); ++i)
+            {
+                const auto r = tempoBounds (song.tempoPoints[i]);
+                if (r.getRight() < 0.0f || r.getX() > static_cast<float> (getWidth()))
+                    continue;
+                const bool active = static_cast<int> (i) == draggedTempo;
+                g.setColour (active ? colour::controlHover : colour::control);
+                g.fillRoundedRectangle (r, 3.0f);
+                g.setColour (colour::warning);
+                g.fillRect (r.getX(), top, 2.0f, static_cast<float> (tempoStripHeight));
+                g.setColour (colour::text);
+                g.drawText (tempoText (song.tempoPoints[i].bpm), r.withTrimmedLeft (5.0f), juce::Justification::centredLeft, false);
+            }
+        }
+
+        int tempoAt (juce::Point<float> p) const
+        {
+            const auto& points = owner.studio.project().tempoPoints;
+            for (int i = static_cast<int> (points.size()) - 1; i >= 0; --i)
+                if (tempoBounds (points[static_cast<size_t> (i)]).expanded (3.0f, 2.0f).contains (p))
+                    return i;
+            return -1;
+        }
+
+        double snapTempoBeat (double beat, bool free) const
+        {
+            auto& song = owner.studio.project();
+            beat = std::max (0.0, beat);
+            return free || owner.snap == Snap::off ? beat : snapBeat (beat, owner.snap, song.beatsPerBar());
+        }
+
+        void tempoMouseDown (const juce::MouseEvent& e)
+        {
+            const auto index = tempoAt (e.position);
+            if (e.mods.isPopupMenu())
+            {
+                juce::PopupMenu menu;
+                const auto beat = snapTempoBeat (owner.xToBeat (e.x), false);
+                if (index >= 0)
+                {
+                    menu.addItem (1, "Change tempo...");
+                    menu.addItem (2, "Remove tempo change");
+                }
+                else
+                {
+                    menu.addItem (3, "Add tempo change here...", beat > 0.0);
+                }
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, index, beat] (int r)
+                {
+                    if (r == 1) editTempo (index);
+                    if (r == 2) removeTempo (index);
+                    if (r == 3) addTempoAt (beat);
+                });
+                return;
+            }
+            if (index >= 0)
+            {
+                draggedTempo = index;
+                tempoMoved = false;
+                tempoGrab = owner.xToBeat (e.x) - owner.studio.project().tempoPoints[static_cast<size_t> (index)].beat;
+                repaint();
+            }
+        }
+
+        void tempoMouseDrag (const juce::MouseEvent& e)
+        {
+            auto& song = owner.studio.project();
+            if (draggedTempo < 0 || draggedTempo >= static_cast<int> (song.tempoPoints.size()))
+                return;
+            if (! tempoMoved && e.getDistanceFromDragStart() < 3)
+                return;
+            const auto beat = snapTempoBeat (owner.xToBeat (e.x) - tempoGrab, e.mods.isAltDown());
+            if (beat <= 0.0)
+                return;
+            if (! tempoMoved)
+            {
+                owner.studio.checkpoint();
+                tempoMoved = true;
+            }
+            auto& pt = song.tempoPoints[static_cast<size_t> (draggedTempo)];
+            pt.beat = beat;
+            const auto moved = pt;
+            song.sortTempoPoints();
+            for (size_t i = 0; i < song.tempoPoints.size(); ++i)   // follow it through the sort
+                if (song.tempoPoints[i].beat == moved.beat && song.tempoPoints[i].bpm == moved.bpm)
+                    draggedTempo = static_cast<int> (i);
+            owner.studio.changed();
+        }
+
+        void askTempo (const juce::String& title, double initial, std::function<void (double)> then)
+        {
+            auto* box = new juce::AlertWindow (title, "Beats per minute, 20 to 999", juce::MessageBoxIconType::NoIcon, this);
+            box->addTextEditor ("bpm", tempoText (initial));
+            box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            juce::Component::SafePointer<Ruler> safe (this);
+            box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box, then] (int r)
+            {
+                if (r != 1 || safe == nullptr)
+                    return;
+                const auto value = box->getTextEditorContents ("bpm").trim().getDoubleValue();
+                if (value >= 20.0 && value <= 999.0)
+                    then (value);
+                else
+                    safe->owner.studio.setMessage ("Tempo must be between 20 and 999 BPM");
+            }), true);
+        }
+
+        void addTempoAt (double beat)
+        {
+            beat = snapTempoBeat (beat, false);
+            if (beat <= 0.0)
+            {
+                owner.studio.setMessage ("The tempo at the start is the song tempo: change it in the transport bar");
+                return;
+            }
+            const auto current = owner.studio.project().tempoAt (beat);
+            const auto perBar = owner.studio.project().beatsPerBar();
+            const auto bar = static_cast<int> (std::floor (beat / perBar));
+            const auto beatInBar = beat - bar * perBar;
+            askTempo ("Tempo change at " + juce::String (bar + 1) + "." + juce::String (beatInBar + 1.0, std::abs (beatInBar - std::round (beatInBar)) < 1.0e-6 ? 0 : 2), current, [this, beat] (double bpm)
+            {
+                auto& song = owner.studio.project();
+                const auto before = song;
+                if (song.setTempoPoint (beat, bpm))
+                {
+                    owner.studio.checkpointFrom (before);
+                    owner.studio.changed();
+                }
+                else
+                    owner.studio.setMessage ("This song already has the most tempo changes it can hold");
+            });
+        }
+
+        void editTempo (int index)
+        {
+            const auto& points = owner.studio.project().tempoPoints;
+            if (index < 0 || index >= static_cast<int> (points.size()))
+                return;
+            const auto pt = points[static_cast<size_t> (index)];
+            askTempo ("Change tempo", pt.bpm, [this, pt] (double bpm)
+            {
+                auto& song = owner.studio.project();
+                const auto before = song;
+                if (song.setTempoPoint (pt.beat, bpm))
+                {
+                    owner.studio.checkpointFrom (before);
+                    owner.studio.changed();
+                }
+            });
+        }
+
+        void removeTempo (int index)
+        {
+            auto& song = owner.studio.project();
+            if (index < 0 || index >= static_cast<int> (song.tempoPoints.size()))
+                return;
+            owner.studio.checkpoint();
+            song.removeTempoPoint (static_cast<size_t> (index));
+            owner.studio.changed();
+        }
+
         juce::Rectangle<float> markerBounds (const model::Marker& m, const juce::Font& f) const
         {
             const auto x = static_cast<float> (owner.beatToX (m.beat)) + markerLabelOffset;
             const auto width = std::clamp (juce::GlyphArrangement::getStringWidth (f, juce::String::fromUTF8 (m.name.c_str())) + 12.0f,
                                            16.0f, 140.0f);
-            return { x, static_cast<float> (loopStripHeight) + 2.0f, width, static_cast<float> (getHeight() - loopStripHeight) - 5.0f };
+            return { x, static_cast<float> (loopStripHeight) + 2.0f, width, static_cast<float> (tempoStripTop() - loopStripHeight) - 5.0f };
         }
 
         const model::Marker* markerAt (juce::Point<float> p) const
@@ -409,6 +628,9 @@ namespace ms::app
         double markerGrab = 0.0;
         static constexpr float markerLabelOffset = 24.0f;   // clears a bar number of up to three digits
         bool markerMoved = false;
+        int draggedTempo = -1;
+        double tempoGrab = 0.0;
+        bool tempoMoved = false;
     };
 
     // =================================================================================
@@ -1596,7 +1818,7 @@ namespace ms::app
                 else if (clip.kind == model::ClipKind::audio)
                 {
                     if (const auto asset = owner.studio.player().loadAudio (clip.audioFile))
-                        drawWaveform (g, *asset, clip, song.bpm, body, c);
+                        drawWaveform (g, *asset, clip, song.tempoAt (clip.startBeat), body, c);
                     else
                     {
                         g.setColour (colour::danger);
@@ -2978,7 +3200,7 @@ namespace ms::app
         drawPanelHeader (g, top, "Arrangement");
 
         // Corner above the track headers, left of the ruler.
-        auto corner = getLocalBounds().withTrimmedTop (headerBarHeight).removeFromTop (size::rulerHeight).removeFromLeft (size::trackHeaderWidth);
+        auto corner = getLocalBounds().withTrimmedTop (headerBarHeight).removeFromTop (rulerTotalHeight).removeFromLeft (size::trackHeaderWidth);
         g.setColour (colour::raised);
         g.fillRect (corner);
         g.setColour (colour::hairline);
@@ -2987,7 +3209,9 @@ namespace ms::app
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption, Weight::semibold));
         g.drawText (juce::String (static_cast<int> (studio.project().tracks.size())) + " TRACKS",
-                    corner.reduced (space::md, 0), juce::Justification::centredLeft);
+                    corner.withTrimmedBottom (tempoStripHeight).reduced (space::md, 0), juce::Justification::centredLeft);
+        g.setFont (font (type::caption));
+        g.drawText ("TEMPO", corner.removeFromBottom (tempoStripHeight).reduced (space::md, 0), juce::Justification::centredLeft);
     }
 
     void ArrangementView::resized()
@@ -3009,7 +3233,7 @@ namespace ms::app
         for (auto* b : { &eraserButton, &penButton, &splitButton, &rangeButton, &smartButton })
             b->setBounds (bar.removeFromRight (28));
 
-        auto rulerRow = r.removeFromTop (size::rulerHeight);
+        auto rulerRow = r.removeFromTop (rulerTotalHeight);
         rulerRow.removeFromLeft (size::trackHeaderWidth);
         rulerRow.removeFromRight (10);
         ruler->setBounds (rulerRow);
@@ -3219,7 +3443,7 @@ namespace ms::app
                 studio.setMessage ("Cannot read audio file: " + juce::File (payload).getFileName());
                 return;
             }
-            const auto lengthBeats = asset->lengthSeconds() * song.bpm / 60.0;
+            const auto lengthBeats = song.beatsForSeconds (beat, asset->lengthSeconds());
             const auto clipId = song.addAudioClip (trackId, path, beat, lengthBeats);
             // Loops from the browser extend by their edge: ACID-tagged files, or "loop" in the name.
             if (auto* clip = song.findClip (clipId); clip != nullptr
