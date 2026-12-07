@@ -86,15 +86,21 @@ jobs:
           path: screenshots/
           retention-days: 14
 
-      # upload-artifact drops Unix file permissions, so the Mac and Linux apps go in a
-      # tar.gz that keeps the executable bit. The Mac app gets an ad-hoc signature
-      # (Apple Silicon refuses unsigned code); it is not notarised.
+      # upload-artifact drops Unix file permissions, so the Mac app goes in a ditto zip
+      # and the Linux app in a tar.gz, which keep the executable bit. The Mac app gets an
+      # ad-hoc signature (Apple Silicon refuses unsigned code). It is not notarised yet, so
+      # the first launch needs right-click > Open (or Privacy & Security > Open Anyway).
       - name: Package app (macOS)
         if: runner.os == 'macOS'
         run: |
-          codesign --force --deep -s - "build/src/app/MusicStudio_artefacts/Release/Music Studio.app"
+          app="build/src/app/MusicStudio_artefacts/Release/Music Studio.app"
+          codesign --force --deep -s - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
           mkdir -p package
-          tar -czf package/MusicStudio-macOS.tar.gz -C build/src/app/MusicStudio_artefacts/Release "Music Studio.app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" package/MusicStudio-macOS.zip
+          # The zip must unpack to an app whose signature still holds.
+          mkdir -p /tmp/unpack && ditto -x -k package/MusicStudio-macOS.zip /tmp/unpack
+          codesign --verify --deep --strict "/tmp/unpack/Music Studio.app"
 
       - name: Package app (Linux)
         if: runner.os == 'Linux'
