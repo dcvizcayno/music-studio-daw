@@ -493,3 +493,38 @@ TEST_CASE ("The co-producer can quantize notes", "[assistant][recording]")
     const auto bad = "{\"pattern_id\": \"" + std::to_string (pat) + "\", \"instrument_id\": \"" + std::to_string (inst) + "\", \"grid\": \"1/5\"}";
     CHECK_FALSE (SongTools::run (p, "quantize_notes", juce::JSON::parse (juce::String (bad))).ok);
 }
+
+TEST_CASE ("The co-producer adds and changes General MIDI sounds", "[assistant][gm]")
+{
+    model::Project p;
+    auto r = SongTools::run (p, "add_instrument", json (R"({"name": "Sax", "type": "gm", "sound": "alto sax"})"));
+    REQUIRE (r.ok);
+    const auto* sax = p.findInstrument (static_cast<model::Id> (static_cast<juce::int64> (r.data["id"])));
+    REQUIRE (sax != nullptr);
+    CHECK (sax->kind == model::InstrumentKind::soundfont);
+    CHECK (sax->program == 65);
+    CHECK (r.data["type"].toString() == "gm");
+    CHECK (r.data["sound"].toString() == "Alto Sax");
+
+    r = SongTools::run (p, "add_instrument", json (R"({"name": "Pno", "type": "gm", "sound": "1"})"));
+    REQUIRE (r.ok);
+    CHECK (r.data["sound"].toString() == "Acoustic Grand Piano");
+
+    r = SongTools::run (p, "add_instrument", json (R"({"name": "Beat", "type": "gm_drums", "kit": "TR-808 kit"})"));
+    REQUIRE (r.ok);
+    const auto kitId = r.data["id"].toString();
+    CHECK (r.data["kit"].toString() == "TR-808 kit");
+
+    CHECK_FALSE (SongTools::run (p, "add_instrument", json (R"({"name": "X", "type": "gm", "sound": "theremin"})")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_instrument", json (R"({"name": "X", "type": "gm", "sound": "129"})")).ok);
+    CHECK_FALSE (SongTools::run (p, "add_instrument", json (R"({"name": "X", "type": "gm_drums", "kit": "Bongo kit"})")).ok);
+
+    r = SongTools::run (p, "set_instrument", juce::JSON::parse ("{\"instrument_id\": " + kitId + ", \"kit\": \"Jazz kit\"}"));
+    REQUIRE (r.ok);
+    CHECK (r.data["kit"].toString() == "Jazz kit");
+    CHECK_FALSE (SongTools::run (p, "set_instrument", juce::JSON::parse ("{\"instrument_id\": " + kitId + ", \"sound\": \"Violin\"}")).ok);
+
+    r = SongTools::run (p, "add_instrument", json (R"({"name": "Keys", "type": "synth"})"));
+    REQUIRE (r.ok);
+    CHECK_FALSE (SongTools::run (p, "set_instrument", juce::JSON::parse ("{\"instrument_id\": " + r.data["id"].toString() + ", \"sound\": \"Violin\"}")).ok);
+}

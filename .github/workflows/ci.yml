@@ -52,6 +52,12 @@ jobs:
           path: build/_deps/*-src
           key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
+      - name: Cache the General MIDI SoundFont
+        uses: actions/cache@v4
+        with:
+          path: build/sounds
+          key: gm-sounds-${{ hashFiles('cmake/Sounds.cmake') }}
+
       - name: Configure
         run: cmake -S . -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release
 
@@ -100,6 +106,7 @@ jobs:
           minos=$(vtool -show-build "$bin" | awk '/minos/ {print $2; exit}')
           test "$minos" = "11.0" || { echo "minos is $minos, expected 11.0"; exit 1; }
           plutil -lint "$app/Contents/Info.plist"
+          test -s "$app/Contents/Resources/Sounds/GeneralUser-GS.sf2"
           codesign --force --deep -s - "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
           # A disk image keeps the app bundle intact through GitHub's artifact zip.
@@ -119,7 +126,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir -p package
-          tar -czf package/MusicStudio-Linux.tar.gz -C build/src/app/MusicStudio_artefacts/Release "Music Studio"
+          test -s "build/src/app/MusicStudio_artefacts/Release/Sounds/GeneralUser-GS.sf2"
+          tar -czf package/MusicStudio-Linux.tar.gz -C build/src/app/MusicStudio_artefacts/Release "Music Studio" Sounds
 
       - name: Package app (Windows)
         if: runner.os == 'Windows'
@@ -127,6 +135,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force package | Out-Null
           Copy-Item "build/src/app/MusicStudio_artefacts/Release/Music Studio.exe" package/
+          Copy-Item -Recurse "build/src/app/MusicStudio_artefacts/Release/Sounds" package/
+          if (-not (Test-Path "package/Sounds/GeneralUser-GS.sf2")) { throw "General MIDI SoundFont missing from the package" }
 
       - name: Upload app
         uses: actions/upload-artifact@v4

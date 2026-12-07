@@ -154,6 +154,9 @@ namespace ms::app
 
         // Library
         [[nodiscard]] juce::File userLibraryFolder() const;
+        /** The General MIDI SoundFont: $MS_SOUNDFONT, the copy bundled with the app, or the
+            first .sf2 in Music/Music Studio/Sounds. Invalid when there is none. */
+        [[nodiscard]] static juce::File findGeneralMidiSoundFont();
 
     private:
         void timerCallback() override;

@@ -19,12 +19,17 @@ namespace ms::model
     {
         kick, snare, hat, openHat, clap, tom,  // built-in drum voices
         synth,                                 // built-in polyphonic synth
-        plugin                                 // a hosted VST3/CLAP/AU/LV2 instrument
+        plugin,                                // a hosted VST3/CLAP/AU/LV2 instrument
+        soundfont                              // a General MIDI sound from a SoundFont (GeneralMidi.h)
     };
 
     [[nodiscard]] const char* toString (InstrumentKind) noexcept;
     [[nodiscard]] std::optional<InstrumentKind> instrumentKindFromString (const std::string&) noexcept;
-    [[nodiscard]] inline bool isDrum (InstrumentKind k) noexcept { return k != InstrumentKind::synth && k != InstrumentKind::plugin; }
+    /** The single built-in drum voices (kick, snare and so on), not drum kits. */
+    [[nodiscard]] inline bool isDrum (InstrumentKind k) noexcept
+    {
+        return k != InstrumentKind::synth && k != InstrumentKind::plugin && k != InstrumentKind::soundfont;
+    }
 
     struct Note
     {
@@ -55,6 +60,9 @@ namespace ms::model
         std::string pluginPath;     ///< UTF-8, only for InstrumentKind::plugin
         std::string pluginState;    ///< the plugin's own saved state, base64 (empty = its defaults)
         std::string preset = "keys";  ///< built-in synth sound: "bass", "keys", "lead", "pad"
+        int bank = 0;               ///< soundfont: 0 = melodic sounds, 128 = drum kits
+        int program = 0;            ///< soundfont: General MIDI program 0..127 (or the kit number)
+        std::string soundFont;      ///< soundfont: UTF-8 path of the .sf2; empty = the bundled General MIDI set
         std::uint32_t colour = 0xff7c5cffu;
         float volume = 0.8f;        ///< linear 0..1.25
         float pan = 0.0f;           ///< -1..1

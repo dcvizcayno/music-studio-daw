@@ -24,6 +24,7 @@ option(MS_BUILD_TESTS "Build unit and engine tests" ON)
 include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
 include(cmake/JuceShared.cmake)
+include(cmake/Sounds.cmake)
 
 add_subdirectory(src/core)
 add_subdirectory(src/model)
