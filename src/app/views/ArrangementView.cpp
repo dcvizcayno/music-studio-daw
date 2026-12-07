@@ -1264,20 +1264,29 @@ namespace ms::app
             auto body = r.withTrimmedTop (static_cast<float> (clipTitleHeight));
             const auto px = static_cast<float> (owner.pxPerBeat);
             juce::Path shade, line;
+            // A fade's curve: gain 0 at the bottom of the body, full at the top.
+            auto addFade = [&] (float silentX, float fullX, model::FadeShape shape)
+            {
+                constexpr int steps = 24;
+                juce::Path curve;
+                for (int i = 0; i <= steps; ++i)
+                {
+                    const auto t = static_cast<float> (i) / steps;
+                    const auto x = silentX + (fullX - silentX) * t;
+                    const auto y = body.getBottom() - body.getHeight() * model::fadeCurve (shape, t);
+                    if (i == 0) curve.startNewSubPath (x, y); else curve.lineTo (x, y);
+                }
+                line.addPath (curve);
+                auto area = curve;
+                area.lineTo (fullX, body.getY());
+                area.lineTo (silentX, body.getY());
+                area.closeSubPath();
+                shade.addPath (area);
+            };
             if (clip.fadeInBeats > 0.0)
-            {
-                const auto x1 = body.getX() + static_cast<float> (clip.fadeInBeats) * px;
-                shade.addTriangle (body.getX(), body.getY(), x1, body.getY(), body.getX(), body.getBottom());
-                line.startNewSubPath (body.getX(), body.getBottom());
-                line.lineTo (x1, body.getY());
-            }
+                addFade (body.getX(), body.getX() + static_cast<float> (clip.fadeInBeats) * px, clip.fadeInShape);
             if (clip.fadeOutBeats > 0.0)
-            {
-                const auto x0 = body.getRight() - static_cast<float> (clip.fadeOutBeats) * px;
-                shade.addTriangle (x0, body.getY(), body.getRight(), body.getY(), body.getRight(), body.getBottom());
-                line.startNewSubPath (x0, body.getY());
-                line.lineTo (body.getRight(), body.getBottom());
-            }
+                addFade (body.getRight(), body.getRight() - static_cast<float> (clip.fadeOutBeats) * px, clip.fadeOutShape);
             g.setColour (colour::canvas.withAlpha (0.45f));
             g.fillPath (shade);
             g.setColour (c.brighter (0.6f));
@@ -1297,6 +1306,46 @@ namespace ms::app
             }
         }
 
+        static juce::String gainText (float gain)
+        {
+            const auto db = juce::Decibels::gainToDecibels (gain, -100.0f);
+            return (db > 0.05f ? "+" : "") + juce::String (db, 1) + " dB";
+        }
+
+        /** Where an audio clip's gain readout sits in its title bar (empty when the clip is too
+            narrow, or for pattern clips). Shown at 0 dB too on selected clips, so it can be grabbed. */
+        juce::Rectangle<float> gainArea (const model::Clip& clip, juce::Rectangle<float> r, const juce::String& label) const
+        {
+            if (clip.kind != model::ClipKind::audio)
+                return {};
+            if (std::abs (clip.gain - 1.0f) <= 0.001f && ! owner.isClipSelected (clip.id) && ! (mode == Mode::gain && dragClipId == clip.id))
+                return {};
+            auto titleText = r.withHeight (static_cast<float> (clipTitleHeight)).reduced (6.0f, 0.0f);
+            const auto gainWidth = juce::GlyphArrangement::getStringWidth (monoFont (type::caption), gainText (clip.gain)) + 8.0f;
+            const auto nameWidth = juce::GlyphArrangement::getStringWidth (font (type::caption, Weight::semibold), label);
+            if (titleText.getWidth() < gainWidth + juce::jmin (nameWidth, 48.0f))
+                return {};
+            return titleText.removeFromRight (gainWidth);
+        }
+
+        static juce::String clipLabel (const model::Project& song, const model::Clip& clip)
+        {
+            if (clip.kind == model::ClipKind::audio)
+                return juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())).getFileNameWithoutExtension();
+            if (const auto* pattern = song.findPattern (clip.patternId))
+                return juce::String::fromUTF8 (pattern->name.c_str());
+            return "Missing pattern";
+        }
+
+        /** Length of the clip's file in seconds (0 when unknown or a pattern clip). */
+        double sourceSeconds (const model::Clip& clip) const
+        {
+            if (clip.kind != model::ClipKind::audio)
+                return 0.0;
+            const auto asset = owner.studio.player().loadAudio (clip.audioFile);
+            return asset != nullptr ? asset->lengthSeconds() : 0.0;
+        }
+
         juce::Rectangle<float> clipBounds (const model::Clip& clip, int row) const
         {
             const auto x0 = owner.beatToX (clip.startBeat);
@@ -1312,7 +1361,7 @@ namespace ms::app
                 return;
 
             const auto* pattern = clip.kind == model::ClipKind::pattern ? song.findPattern (clip.patternId) : nullptr;
-            auto c = contentColour (pattern != nullptr ? pattern->colour : track.colour);
+            auto c = contentColour (clip.colour != 0 ? clip.colour : pattern != nullptr ? pattern->colour : track.colour);
             if (clip.takeGroup != model::invalidId)   // comp pieces wear their take's colour, as in the take editor
                 for (const auto& grp : track.takeGroups)
                     if (grp.id == clip.takeGroup)
@@ -1347,21 +1396,30 @@ namespace ms::app
             else
                 label = "Missing pattern";
 
-            // Clip gain sits at the right of the title bar. It gives way to the name on narrow clips.
+            // Clip gain sits at the right of the title bar: drag it up or down, double-click to reset.
+            // It gives way to the name on narrow clips.
             auto titleText = title.reduced (6.0f, 0.0f);
-            if (clip.kind == model::ClipKind::audio && std::abs (clip.gain - 1.0f) > 0.001f)
+            if (const auto gainBox = gainArea (clip, r, label); ! gainBox.isEmpty())
             {
-                const auto db = juce::Decibels::gainToDecibels (clip.gain, -100.0f);
-                const auto gainText = (db > 0.0f ? "+" : "") + juce::String (db, 1) + " dB";
-                const auto gainFont = monoFont (type::caption);
-                const auto gainWidth = juce::GlyphArrangement::getStringWidth (gainFont, gainText) + 6.0f;
-                const auto nameWidth = juce::GlyphArrangement::getStringWidth (font (type::caption, Weight::semibold), label);
-                if (titleText.getWidth() >= gainWidth + juce::jmin (nameWidth, 48.0f))
+                const bool active = mode == Mode::gain && dragClipId == clip.id;
+                if (active)
                 {
-                    g.setColour (colour::canvas.withAlpha (0.9f));
-                    g.setFont (gainFont);
-                    g.drawText (gainText, titleText.removeFromRight (gainWidth), juce::Justification::centredRight, false);
+                    g.setColour (colour::canvas.withAlpha (0.35f));
+                    g.fillRoundedRectangle (gainBox.reduced (0.0f, 2.0f), size::radiusSmall);
                 }
+                g.setColour (colour::canvas.withAlpha (0.9f));
+                g.setFont (monoFont (type::caption));
+                g.drawText (gainText (clip.gain), gainBox.withTrimmedRight (2.0f), juce::Justification::centredRight, false);
+                titleText.setRight (gainBox.getX());
+            }
+            if (clip.kind == model::ClipKind::audio && clip.loop)
+            {
+                // A small loop mark after the name: the clip repeats its file.
+                const auto mark = titleText.removeFromRight (14.0f).withSizeKeepingCentre (10.0f, 10.0f);
+                juce::Path loopMark;
+                loopMark.addCentredArc (mark.getCentreX(), mark.getCentreY(), 4.0f, 4.0f, 0.0f, 0.6f, 5.6f, true);
+                g.setColour (colour::canvas.withAlpha (0.9f));
+                g.strokePath (loopMark, juce::PathStrokeType (1.3f));
             }
 
             g.setColour (colour::canvas.withAlpha (0.9f));
@@ -1399,7 +1457,8 @@ namespace ms::app
         {
             int row = -1;
             model::Id clipId = model::invalidId;
-            bool rightEdge = false;
+            bool rightEdge = false, leftEdge = false;
+            bool gain = false;  // on the gain readout (audio clips)
             int fade = 0;   // 1 = fade-in handle, 2 = fade-out handle (audio clips)
         };
 
@@ -1422,8 +1481,13 @@ namespace ms::app
                         const auto [inHandle, outHandle] = fadeHandles (*it, r);
                         if (inHandle.getDistanceFrom (p.toFloat()) <= fadeHandleHit) { h.fade = 1; return h; }
                         if (outHandle.getDistanceFrom (p.toFloat()) <= fadeHandleHit) { h.fade = 2; return h; }
+                        if (gainArea (*it, r, clipLabel (song, *it)).contains (p.toFloat())) { h.gain = true; return h; }
                     }
-                    h.rightEdge = static_cast<float> (p.x) > r.getRight() - static_cast<float> (resizeHandle) && r.getWidth() > 16.0f;
+                    if (it->takeGroup == model::invalidId && r.getWidth() > 16.0f)
+                    {
+                        h.rightEdge = static_cast<float> (p.x) > r.getRight() - static_cast<float> (resizeHandle);
+                        h.leftEdge = ! h.rightEdge && static_cast<float> (p.x) < r.getX() + static_cast<float> (resizeHandle);
+                    }
                     return h;
                 }
             }
@@ -1450,9 +1514,10 @@ namespace ms::app
                 setMouseCursor (h.clipId != model::invalidId ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
                 return;
             }
-            setMouseCursor (h.rightEdge || h.fade != 0 ? juce::MouseCursor::LeftRightResizeCursor
-                                        : h.clipId != model::invalidId ? juce::MouseCursor::DraggingHandCursor
-                                                                       : juce::MouseCursor::NormalCursor);
+            setMouseCursor (h.gain ? juce::MouseCursor::UpDownResizeCursor
+                            : h.rightEdge || h.leftEdge || h.fade != 0 ? juce::MouseCursor::LeftRightResizeCursor
+                            : h.clipId != model::invalidId ? juce::MouseCursor::DraggingHandCursor
+                                                           : juce::MouseCursor::NormalCursor);
         }
 
         void mouseDown (const juce::MouseEvent& e) override
@@ -1529,16 +1594,20 @@ namespace ms::app
                 return;
             }
 
-            // Ctrl/Cmd-click or Shift-click adds a clip to the selection or takes it out.
-            if ((e.mods.isCommandDown() || e.mods.isShiftDown()) && owner.tool == Tool::smart && ! e.mods.isPopupMenu())
+            // Shift-click adds a clip to the selection or takes it out. Ctrl/Cmd-click does the same
+            // when the mouse comes up without a drag; Ctrl/Cmd-drag copies instead.
+            if (e.mods.isShiftDown() && ! e.mods.isCommandDown() && owner.tool == Tool::smart && ! e.mods.isPopupMenu())
             {
                 owner.toggleInSelection (h.clipId);
                 return;
             }
+            const bool commandHeld = e.mods.isCommandDown() && ! e.mods.isPopupMenu();
+            pendingToggle = commandHeld && owner.tool == Tool::smart && ! h.rightEdge && ! h.leftEdge && h.fade == 0 && ! h.gain;
 
-            if (! owner.isClipSelected (h.clipId))
+            if (! owner.isClipSelected (h.clipId) && ! pendingToggle)
                 owner.setSelection ({ h.clipId });
-            owner.studio.selectClip (h.clipId);
+            if (! pendingToggle)   // a Ctrl/Cmd-click decides on mouse-up (toggle) or drag (copy)
+                owner.studio.selectClip (h.clipId);
             if (e.mods.isPopupMenu())
             {
                 showClipMenu (h.clipId);
@@ -1577,18 +1646,25 @@ namespace ms::app
                 return;
             }
 
-            // Alt-drag duplicates (common DAW gesture).
+            // Edges trim (Ctrl/Cmd on the right edge loops the file), Alt-drag slips the contents
+            // under fixed edges, Ctrl/Cmd-drag leaves a copy behind, the gain readout drags up/down.
             dragClipId = h.clipId;
-            mode = h.rightEdge ? Mode::resize : Mode::move;
+            copyOnDrag = commandHeld && ! h.rightEdge && ! h.leftEdge && ! h.gain;
+            mode = h.gain ? Mode::gain
+                 : h.rightEdge ? (commandHeld ? Mode::loopResize : Mode::resize)
+                 : h.leftEdge ? Mode::resizeLeft
+                 : e.mods.isAltDown() ? Mode::slip
+                                      : Mode::move;
             if (auto* clip = song.findClip (dragClipId))
             {
                 originalStart = clip->startBeat;
                 originalLength = clip->lengthBeats;
                 originalRow = h.row;
                 grabOffsetBeats = owner.xToBeat (e.x) - clip->startBeat;
+                originalClip = *clip;
             }
             groupStarts.clear();
-            if (owner.clipSelection.size() > 1)
+            if (owner.clipSelection.size() > 1 && owner.isClipSelected (h.clipId) && mode == Mode::move)
                 for (const auto id : owner.clipSelection)
                     if (const auto* c = song.findClip (id))
                         groupStarts.emplace_back (id, c->startBeat);
@@ -1617,19 +1693,30 @@ namespace ms::app
             {
                 owner.studio.checkpoint();
                 checkpointTaken = true;
-                if (e.mods.isAltDown() && mode == Mode::move)
+                if (copyOnDrag && mode == Mode::move)
                 {
-                    // Leave a copy behind, keep dragging the original.
-                    model::Track* owning = nullptr;
-                    if (auto* clip = song.findClip (dragClipId, &owning))
+                    // Leave copies behind, keep dragging the originals.
+                    std::vector<model::Id> ids;
+                    for (const auto& [id, start] : groupStarts)
+                        ids.push_back (id);
+                    if (ids.empty())
+                        ids.push_back (dragClipId);
+                    for (const auto id : ids)
                     {
-                        auto copy = *clip;
-                        copy.id = song.newId();
-                        owning->clips.push_back (copy);
+                        model::Track* owning = nullptr;
+                        if (auto* clip = song.findClip (id, &owning))
+                        {
+                            auto copy = *clip;
+                            copy.id = song.newId();
+                            owning->clips.push_back (copy);
+                        }
                     }
+                    if (! owner.isClipSelected (dragClipId))
+                        owner.setSelection ({ dragClipId });
                 }
             }
             dragging = true;
+            pendingToggle = false;
 
             model::Track* owning = nullptr;
             auto* clip = song.findClip (dragClipId, &owning);
@@ -1647,10 +1734,37 @@ namespace ms::app
                     clip->fadeOutBeats = std::max (0.0, clip->endBeat() - beat);
                 clip->clampFades();
             }
-            else if (mode == Mode::resize)
+            else if (mode == Mode::resize || mode == Mode::loopResize)
             {
+                if (mode == Mode::loopResize && clip->kind == model::ClipKind::audio)
+                    clip->loop = true;
                 const auto end = snapBeat (owner.xToBeat (e.x), snapMode, bpb);
-                clip->lengthBeats = std::max (std::max (0.25, snapBeats (snapMode, bpb)), end - clip->startBeat);
+                auto length = std::max (std::max (0.25, snapBeats (snapMode, bpb)), end - clip->startBeat);
+                // Without looping, a clip ends where its audio does.
+                length = std::min (length, model::editing::maxLengthBeats (song, *clip, sourceSeconds (*clip)));
+                clip->lengthBeats = length;
+                clip->clampFades();
+            }
+            else if (mode == Mode::resizeLeft)
+            {
+                *clip = originalClip;
+                const auto start = snapBeat (owner.xToBeat (e.x) - grabOffsetBeats, snapMode, bpb);
+                (void) model::editing::trimStart (song, *clip, start);
+            }
+            else if (mode == Mode::slip)
+            {
+                // Edges stay, the contents slide, free of the grid (Alt already means "off grid").
+                const auto deltaBeats = (e.x - e.getMouseDownX()) / owner.pxPerBeat;
+                *clip = originalClip;
+                (void) model::editing::slip (song, *clip, deltaBeats, sourceSeconds (*clip));
+            }
+            else if (mode == Mode::gain)
+            {
+                // 0.25 dB per pixel up or down, Shift for 0.05 dB. -48 dB to +12 dB.
+                const auto perPixel = e.mods.isShiftDown() ? 0.05f : 0.25f;
+                const auto startDb = juce::Decibels::gainToDecibels (originalClip.gain, -48.0f);
+                const auto db = juce::jlimit (-48.0f, 12.0f, startDb + perPixel * static_cast<float> (e.getMouseDownY() - e.y));
+                clip->gain = db <= -47.99f ? 0.0f : juce::Decibels::decibelsToGain (db);
             }
             else if (groupStarts.size() > 1)
             {
@@ -1682,6 +1796,14 @@ namespace ms::app
 
         void mouseUp (const juce::MouseEvent& e) override
         {
+            if (pendingToggle && ! dragging && dragClipId != model::invalidId)
+                owner.toggleInSelection (dragClipId);
+            pendingToggle = false;
+            copyOnDrag = false;
+            const bool wasGain = mode == Mode::gain;
+            mode = Mode::move;
+            if (wasGain)
+                repaint();
             if (toolDrag.kind == ToolDrag::pen)
                 finishPen (e);
             else if (toolDrag.kind == ToolDrag::range && ! owner.range.valid())
@@ -1706,6 +1828,16 @@ namespace ms::app
             }
             auto& song = owner.studio.project();
             const auto h = hitTest (e.getPosition());
+            if (h.gain)
+            {
+                if (auto* clip = song.findClip (h.clipId); clip != nullptr && std::abs (clip->gain - 1.0f) > 1.0e-6f)
+                {
+                    owner.studio.checkpoint();
+                    clip->gain = 1.0f;
+                    owner.studio.changed();
+                }
+                return;
+            }
             if (h.clipId != model::invalidId)
             {
                 auto* clip = song.findClip (h.clipId);
@@ -1785,7 +1917,7 @@ namespace ms::app
         }
 
     private:
-        enum class Mode { move, resize, fadeIn, fadeOut };
+        enum class Mode { move, resize, resizeLeft, loopResize, slip, gain, fadeIn, fadeOut };
 
         struct ToolDrag
         {
@@ -1953,6 +2085,26 @@ namespace ms::app
                     gain.addItem (100 + db + 50, (db > 0 ? "+" : "") + juce::String (db) + " dB", true, currentDb == db);
                 m.addSubMenu ("Clip gain", gain);
                 m.addItem (8, "Remove fades", clip->fadeInBeats > 0.0 || clip->fadeOutBeats > 0.0);
+                juce::PopupMenu inShape, outShape;
+                const std::array shapes { model::FadeShape::linear, model::FadeShape::fast, model::FadeShape::slow, model::FadeShape::sCurve };
+                const std::array shapeNames { "Linear", "Fast", "Slow", "S-curve" };
+                for (size_t i = 0; i < shapes.size(); ++i)
+                {
+                    inShape.addItem (400 + static_cast<int> (i), shapeNames[i], true, clip->fadeInShape == shapes[i]);
+                    outShape.addItem (410 + static_cast<int> (i), shapeNames[i], true, clip->fadeOutShape == shapes[i]);
+                }
+                m.addSubMenu ("Fade-in shape", inShape);
+                m.addSubMenu ("Fade-out shape", outShape);
+                m.addItem (420, "Loop file", clip->takeGroup == model::invalidId, clip->loop);
+                m.addItem (421, "Crossfade overlaps", true, clip->crossfade);
+            }
+            {
+                juce::PopupMenu colours;
+                colours.addItem (300, "Default", true, clip->colour == 0);
+                for (int i = 0; i < 8; ++i)
+                    colours.addColouredItem (301 + i, "Colour " + juce::String (i + 1), juce::Colour (model::paletteColour (i)),
+                                             true, clip->colour == model::paletteColour (i));
+                m.addSubMenu ("Clip colour", colours, clip->takeGroup == model::invalidId);
             }
             m.addSeparator();
             m.addItem (3, "Delete");
@@ -1984,7 +2136,37 @@ namespace ms::app
                     owner.studio.selectClip (clipId);
                     owner.deleteSelection();
                 }
-                else if (r == 8 || r >= 100)
+                else if (r >= 300 && r < 430)
+                {
+                    // Colour applies to the whole selection when this clip is part of it.
+                    std::vector<model::Id> targets { clipId };
+                    if (r < 400 && owner.isClipSelected (clipId))
+                        targets = owner.selectedClips();
+                    owner.studio.checkpoint();
+                    for (const auto id : targets)
+                    {
+                        auto* t = s.findClip (id);
+                        if (t == nullptr)
+                            continue;
+                        if (r >= 300 && r < 310)
+                            t->colour = r == 300 ? 0u : model::paletteColour (r - 301);
+                        else if (r >= 400 && r < 404)
+                            t->fadeInShape = static_cast<model::FadeShape> (r - 400);
+                        else if (r >= 410 && r < 414)
+                            t->fadeOutShape = static_cast<model::FadeShape> (r - 410);
+                        else if (r == 420)
+                        {
+                            t->loop = ! t->loop;
+                            if (! t->loop)   // back to one pass: the clip ends where the file does
+                                t->lengthBeats = std::min (t->lengthBeats, model::editing::maxLengthBeats (s, *t, sourceSeconds (*t)));
+                            t->clampFades();
+                        }
+                        else if (r == 421)
+                            t->crossfade = ! t->crossfade;
+                    }
+                    owner.studio.changed();
+                }
+                else if (r == 8 || (r >= 100 && r < 200))
                 {
                     owner.studio.checkpoint();
                     if (r == 8)
@@ -2064,8 +2246,10 @@ namespace ms::app
         Mode mode = Mode::move;
         model::Id dragClipId = model::invalidId;
         double originalStart = 0.0, originalLength = 0.0, grabOffsetBeats = 0.0;
+        model::Clip originalClip;   // as it was when the drag began (trims and slips start from it)
         int originalRow = -1;
         bool dragging = false, checkpointTaken = false;
+        bool pendingToggle = false, copyOnDrag = false;
     };
 
     // =================================================================================
@@ -2718,7 +2902,12 @@ namespace ms::app
                 return;
             }
             const auto lengthBeats = asset->lengthSeconds() * song.bpm / 60.0;
-            studio.selectClip (song.addAudioClip (trackId, path, beat, lengthBeats));
+            const auto clipId = song.addAudioClip (trackId, path, beat, lengthBeats);
+            // Loops from the browser extend by their edge: ACID-tagged files, or "loop" in the name.
+            if (auto* clip = song.findClip (clipId); clip != nullptr
+                && (asset->loopHint || juce::File (payload).getFileNameWithoutExtension().containsIgnoreCase ("loop")))
+                clip->loop = true;
+            studio.selectClip (clipId);
             studio.setMessage ("Added " + juce::File (payload).getFileName() + " (" + juce::String (asset->lengthSeconds(), 1) + " s)");
         }
         studio.selectTrack (trackId);

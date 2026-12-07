@@ -48,6 +48,8 @@ namespace ms::app
 
         /** Interactive start: turns on autosave and offers back work left by a crash. */
         void startSession();
+        /** Opens a song (asking about unsaved changes first), as File > Open does. */
+        void openSongFile (const juce::File& f) { openFile (f); }
 
         /** Asks to save unsaved changes. Calls back with true when it is fine to continue. */
         void confirmDiscard (std::function<void (bool)> then);

@@ -72,6 +72,17 @@ namespace
             }
 
             content->startSession();
+
+            // A song given on the command line (or by the system when a .mssong file is opened).
+            for (const auto& a : args)
+            {
+                const juce::File song (juce::File::getCurrentWorkingDirectory().getChildFile (a.unquoted()));
+                if (! a.startsWith ("-") && song.hasFileExtension ("mssong") && song.existsAsFile())
+                {
+                    juce::MessageManager::callAsync ([this, song] { content->openSongFile (song); });
+                    break;
+                }
+            }
         }
 
         void shutdown() override
