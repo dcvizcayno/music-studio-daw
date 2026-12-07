@@ -160,4 +160,26 @@ namespace ms::engine
             return nullptr;
         return std::unique_ptr<juce::Component> (instance->createEditorIfNeeded());
     }
+
+    bool JucePluginHost::saveState (std::vector<std::uint8_t>& out)
+    {
+        juce::MemoryBlock block;
+        instance->getStateInformation (block);
+        if (block.getSize() > maxStateBytes)
+        {
+            out.clear();
+            return false;
+        }
+        const auto* p = static_cast<const std::uint8_t*> (block.getData());
+        out.assign (p, p + block.getSize());
+        return true;
+    }
+
+    bool JucePluginHost::loadState (const std::vector<std::uint8_t>& data)
+    {
+        if (data.empty() || data.size() > maxStateBytes)
+            return false;
+        instance->setStateInformation (data.data(), static_cast<int> (data.size()));
+        return true;
+    }
 }

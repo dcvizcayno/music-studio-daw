@@ -2,6 +2,8 @@
 
 #include "ProjectFile.h"
 
+#include <ms/engine/TrackFreeze.h>
+
 #include <ms/core/Paths.h>
 
 namespace ms::app
@@ -40,9 +42,20 @@ namespace ms::app
         lastAutosaveCheck = juce::Time::getMillisecondCounter();
     }
 
+    bool Studio::syncPluginStates()
+    {
+        if (audio.projectPlayer().capturePluginStates (song) == 0)
+            return false;
+        dirty = true;
+        ++editCount;
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+        return true;
+    }
+
     void Studio::autosaveNow()
     {
         lastAutosaveCheck = juce::Time::getMillisecondCounter();
+        syncPluginStates();
         if (recovery == nullptr || ! dirty)
             return;
         if (autosaveHasCopy && autosavedEdit == editCount)
@@ -397,6 +410,55 @@ namespace ms::app
         setMessage ("Recorded " + juce::String (seconds, 1) + " s to " + recordingFile.getFileName());
     }
 
+    // Track freeze ---------------------------------------------------------------------
+    juce::File Studio::freezeFolder()
+    {
+        return SessionRecovery::defaultFolder().getSiblingFile ("Freeze");
+    }
+
+    core::Result Studio::freezeTrack (model::Id trackId)
+    {
+        auto* track = song.findTrack (trackId);
+        if (track == nullptr)
+            return core::Result::failure ("That track no longer exists.");
+
+        syncPluginStates();   // the offline instruments must sound like the live ones
+        const auto status = audio.deviceStatus();
+        const auto rate = status.isOpen && status.sampleRate > 0.0 ? status.sampleRate : 48000.0;
+
+        juce::MouseCursor::showWaitCursor();
+        const auto rendered = engine::renderFrozenStems (song, trackId, rate, freezeFolder());
+        juce::MouseCursor::hideWaitCursor();
+        if (! rendered.ok())
+        {
+            setMessage (juce::String::fromUTF8 (rendered.error.c_str()));
+            return core::Result::failure (rendered.error);
+        }
+
+        checkpoint();
+        track = song.findTrack (trackId);
+        track->frozen = true;
+        track->frozenSignature = song.freezeSignature (*track);
+        track->frozenStems = rendered.stems;
+        changed();
+        setMessage ("Froze " + juce::String::fromUTF8 (track->name.c_str()) + " ("
+                    + juce::String (rendered.seconds, 1) + " s). Its instruments now rest unless you play them");
+        return core::Result::success();
+    }
+
+    void Studio::unfreezeTrack (model::Id trackId)
+    {
+        auto* track = song.findTrack (trackId);
+        if (track == nullptr || (! track->frozen && track->frozenStems.empty()))
+            return;
+        checkpoint();
+        track->frozen = false;
+        track->frozenSignature = 0;
+        track->frozenStems.clear();
+        changed();
+        setMessage ("Unfroze " + juce::String::fromUTF8 (track->name.c_str()));
+    }
+
     core::Result Studio::exportWav (const juce::File& target, double sampleRate)
     {
         constexpr int block = 512;
@@ -463,7 +525,9 @@ namespace ms::app
         redoStack.clear();
         patternSel = instrumentSel = trackSel = clipSel = model::invalidId;
         validateSelection();
+        audio.projectPlayer().forgetRuntimes();   // a new song loads its plugins with their own settings
         pushToEngine();
+        audio.projectPlayer().capturePluginStates (song);   // baseline, so opening never counts as a change
         audio.projectPlayer().setPlayheadBeat (0.0);
         dirty = false;
         clearAutosave();
@@ -501,6 +565,7 @@ namespace ms::app
     core::Result Studio::saveTo (const juce::File& f)
     {
         const auto target = f.withFileExtension (songFileExtension);
+        syncPluginStates();
         auto result = saveProject (song, target);
         if (result.ok())
         {

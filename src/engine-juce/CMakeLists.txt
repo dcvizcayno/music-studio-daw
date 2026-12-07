@@ -7,7 +7,8 @@ add_library(ms_engine_juce STATIC
     src/plugins/JucePluginHost.cpp
     src/plugins/PluginLoader.cpp
     src/project/BuiltInInstruments.cpp
-    src/project/ProjectPlayer.cpp)
+    src/project/ProjectPlayer.cpp
+    src/project/TrackFreeze.cpp)
 
 target_include_directories(ms_engine_juce PUBLIC include)
 target_link_libraries(ms_engine_juce PUBLIC ms_engine_api ms_core ms_model ms_dsp ms_juce PRIVATE clap)

@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -229,4 +230,68 @@ TEST_CASE ("Instruments can be swapped while the audio thread is running", "[plu
 
     processor.release();
     disk.stopThread (2000);
+}
+
+namespace
+{
+    std::vector<std::uint8_t> levelState (float level)
+    {
+        std::vector<std::uint8_t> bytes { 'M', 'S', 'v', '1', 0, 0, 0, 0 };
+        std::memcpy (bytes.data() + 4, &level, 4);
+        return bytes;
+    }
+
+    float noteRms (engine::HostedPlugin& plugin)
+    {
+        std::string error;
+        REQUIRE (plugin.prepare (sampleRate, blockSize, error));
+        const auto rendered = playNote (plugin, 69, 0.5);
+        plugin.release();
+        const auto n = static_cast<size_t> (0.5 * sampleRate / blockSize) * blockSize;
+        return rms (rendered.left.data(), n);
+    }
+}
+
+TEST_CASE ("CLAP plugin state saves and restores", "[plugins][clap][state]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    std::string error;
+    auto plugin = engine::loadPluginFile (testPlugin (MS_TEST_CLAP_PLUGIN), sampleRate, blockSize, error);
+    REQUIRE (plugin != nullptr);
+
+    std::vector<std::uint8_t> saved;
+    REQUIRE (plugin->saveState (saved));
+    CHECK (saved == levelState (0.5f));
+
+    // A fresh instance takes a stored state and sounds like it.
+    auto other = engine::loadPluginFile (testPlugin (MS_TEST_CLAP_PLUGIN), sampleRate, blockSize, error);
+    REQUIRE (other != nullptr);
+    REQUIRE (other->loadState (levelState (0.25f)));
+    CHECK (std::abs (noteRms (*other) - 0.25f * 0.7071f) < 0.005f);
+    REQUIRE (other->saveState (saved));
+    CHECK (saved == levelState (0.25f));
+
+    // Rejected states leave the plugin as it was.
+    CHECK_FALSE (other->loadState ({ 'x', 'y' }));
+    CHECK_FALSE (other->loadState ({}));
+    REQUIRE (other->saveState (saved));
+    CHECK (saved == levelState (0.25f));
+}
+
+TEST_CASE ("VST3 plugin state round-trips through the host", "[plugins][vst3][state]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    std::string error;
+    auto plugin = engine::loadPluginFile (testPlugin (MS_TEST_VST3_PLUGIN), sampleRate, blockSize, error);
+    REQUIRE (plugin != nullptr);
+
+    std::vector<std::uint8_t> saved;
+    REQUIRE (plugin->saveState (saved));
+    CHECK_FALSE (saved.empty());
+
+    auto other = engine::loadPluginFile (testPlugin (MS_TEST_VST3_PLUGIN), sampleRate, blockSize, error);
+    REQUIRE (other != nullptr);
+    CHECK (other->loadState (saved));
+    CHECK (std::abs (noteRms (*other) - 0.5f * 0.7071f) < 0.005f);
+    CHECK_FALSE (other->loadState ({}));
 }

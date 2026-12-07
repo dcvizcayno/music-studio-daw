@@ -19,6 +19,8 @@ namespace ms::engine
         void release() override;
         void process (float* const* channels, int numChannels, int numSamples, const juce::MidiBuffer& midi) noexcept override;
         [[nodiscard]] std::unique_ptr<juce::Component> createEditor() override;
+        bool saveState (std::vector<std::uint8_t>& out) override;
+        bool loadState (const std::vector<std::uint8_t>& data) override;
 
     private:
         JucePluginHost (std::unique_ptr<juce::AudioPluginInstance>, juce::String formatName);

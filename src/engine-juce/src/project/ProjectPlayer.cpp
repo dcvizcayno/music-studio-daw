@@ -9,6 +9,7 @@
 #include <bitset>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 namespace ms::engine
 {
@@ -37,6 +38,37 @@ namespace ms::engine
             }
         }
 
+        constexpr double idleWakeSeconds = 10.0;
+
+        std::string encodeState (const std::vector<std::uint8_t>& bytes)
+        {
+            return juce::Base64::toBase64 (bytes.data(), bytes.size()).toStdString();
+        }
+
+        bool decodeState (const std::string& text, std::vector<std::uint8_t>& bytes)
+        {
+            juce::MemoryOutputStream out;
+            if (text.empty() || text.size() > HostedPlugin::maxStateBytes / 3 * 4 + 4
+                || ! juce::Base64::convertFromBase64 (out, juce::StringRef (text.c_str())))
+                return false;
+            const auto* p = static_cast<const std::uint8_t*> (out.getData());
+            bytes.assign (p, p + out.getDataSize());
+            return true;
+        }
+
+        /** Applies a song's stored state to a freshly loaded plugin. Returns an error or "". */
+        std::string restoreState (HostedPlugin& plugin, const std::string& stored)
+        {
+            if (stored.empty())
+                return {};
+            std::vector<std::uint8_t> bytes;
+            if (! decodeState (stored, bytes))
+                return "its saved settings are damaged, so it starts with its defaults";
+            if (! plugin.loadState (bytes))
+                return "it did not accept its saved settings, so it starts with its defaults";
+            return {};
+        }
+
         std::uint8_t toMidiVelocity (float v) noexcept
         {
             return static_cast<std::uint8_t> (std::clamp (static_cast<int> (std::lround (v * 127.0f)), 1, 127));
@@ -57,6 +89,7 @@ namespace ms::engine
         juce::MidiBuffer midi;
         juce::AudioBuffer<float> buffer;
         std::bitset<128> held;  // audio thread: notes started by the song and not yet ended
+        int awakeSamples = 0;   // audio thread: an idle instrument keeps running this long after MIDI
 
         ~InstrumentRuntime()
         {
@@ -156,6 +189,7 @@ namespace ms::engine
             int channel = 0;
             StereoGain gain;
             bool muted = false;
+            bool idle = false;       // only frozen tracks use it: it runs only for previews and live play
         };
 
         struct EffectSlot
@@ -312,6 +346,43 @@ namespace ms::engine
         return { p.left.exchange (0.0f, std::memory_order_relaxed), p.right.exchange (0.0f, std::memory_order_relaxed) };
     }
 
+    int ProjectPlayer::capturePluginStates (model::Project& project)
+    {
+        const std::lock_guard lock (runtimeMutex);
+        int changed = 0;
+        auto capture = [&changed] (HostedPlugin* plugin, std::string& stored)
+        {
+            std::vector<std::uint8_t> bytes;
+            if (plugin == nullptr || ! plugin->saveState (bytes) || bytes.empty())
+                return;  // keep whatever the song had: never replace settings with nothing
+            if (auto text = encodeState (bytes); text != stored)
+            {
+                stored = std::move (text);
+                ++changed;
+            }
+        };
+
+        for (auto& inst : project.instruments)
+            if (inst.kind == model::InstrumentKind::plugin)
+                if (const auto it = instrumentCache.find (inst.id); it != instrumentCache.end())
+                    capture (it->second->plugin.get(), inst.pluginState);
+
+        for (auto& channel : project.mixer)
+            for (auto& fx : channel.effects)
+                if (fx.isPlugin())
+                    if (const auto it = effectCache.find (fx.id); it != effectCache.end() && it->second->matches (fx))
+                        capture (it->second->plugin.get(), fx.pluginState);
+        return changed;
+    }
+
+    void ProjectPlayer::forgetRuntimes()
+    {
+        const std::lock_guard lock (runtimeMutex);
+        // Published snapshots keep their own references, so the audio thread is unaffected.
+        instrumentCache.clear();
+        effectCache.clear();
+    }
+
     std::vector<HostedPlugin*> ProjectPlayer::plugins() const
     {
         const std::lock_guard lock (runtimeMutex);
@@ -408,6 +479,11 @@ namespace ms::engine
             for (const auto& clip : track.clips)
                 if (clip.kind == model::ClipKind::audio && ! clip.audioFile.empty() && assets.count (clip.audioFile) == 0)
                     assets[clip.audioFile] = loadAudio (clip.audioFile);
+        for (const auto& track : project.tracks)
+            if (track.frozen)
+                for (const auto& stem : track.frozenStems)
+                    if (! stem.file.empty() && assets.count (stem.file) == 0)
+                        assets[stem.file] = loadAudio (stem.file);
 
         const std::lock_guard lock (runtimeMutex);
         loadProblems.clear();
@@ -475,6 +551,8 @@ namespace ms::engine
                             loadProblems.push_back (mc.name + ": " + error);
                             continue;
                         }
+                        if (const auto problem = restoreState (*runtime->plugin, fx.pluginState); ! problem.empty())
+                            loadProblems.push_back (mc.name + ": plugin effect loaded, but " + problem);
                     }
                     else if (const auto type = dsp::effectTypeFromString (fx.type))
                     {
@@ -561,6 +639,8 @@ namespace ms::engine
                                                       blockSize > 0 ? blockSize : 512, error);
                     if (runtime->plugin == nullptr)
                         loadProblems.push_back (inst.name + ": " + error);
+                    else if (const auto problem = restoreState (*runtime->plugin, inst.pluginState); ! problem.empty())
+                        loadProblems.push_back (inst.name + ": plugin loaded, but " + problem);
                 }
                 else
                 {
@@ -591,13 +671,54 @@ namespace ms::engine
             snap->events.push_back ({ off, rt, 0x80, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), 0 });
         };
 
+        std::set<model::Id> frozenOnly;   // instruments played by frozen tracks
         for (const auto& track : project.tracks)
         {
             if (! project.isTrackAudible (track))   // mute and track solo
                 continue;
 
+            // A frozen track plays its stems instead of its pattern clips (audio clips play as usual).
+            bool frozen = project.playsFrozen (track);
+            if (frozen)
+            {
+                for (const auto& stem : track.frozenStems)
+                {
+                    const auto it = assets.find (stem.file);
+                    if (it == assets.end() || it->second == nullptr)
+                    {
+                        loadProblems.push_back (track.name + ": frozen audio is missing, so the track plays live");
+                        frozen = false;
+                        break;
+                    }
+                }
+            }
+            if (frozen)
+                for (const auto& stem : track.frozenStems)
+                {
+                    const auto& asset = assets.at (stem.file);
+                    Snapshot::AudioClipPlay play;
+                    play.startBeat = std::max (0.0, stem.startBeat);
+                    play.endBeat = play.startBeat + asset->lengthSeconds() * snap->bpm / 60.0;
+                    play.asset = asset.get();
+                    play.channel = validChannel (stem.channel);
+                    snap->audioClips.push_back (play);
+                    snap->keepAudio.push_back (asset);
+                }
+
             for (const auto& clip : track.clips)
             {
+                if (frozen && clip.kind == model::ClipKind::pattern)
+                {
+                    if (const auto* pattern = project.findPattern (clip.patternId))
+                    {
+                        for (const auto& [instrumentId, lane] : pattern->steps)
+                            frozenOnly.insert (instrumentId);
+                        for (const auto& [instrumentId, notes] : pattern->notes)
+                            frozenOnly.insert (instrumentId);
+                    }
+                    continue;
+                }
+
                 const auto clipStart = clip.startBeat;
                 const auto clipEnd = clip.startBeat + std::max (0.0, clip.lengthBeats);
 
@@ -669,6 +790,17 @@ namespace ms::engine
                     }
                 }
             }
+        }
+
+        // Instruments that only frozen tracks play have nothing to do: they sleep (saving
+        // their CPU) and wake for previews and live MIDI.
+        if (! frozenOnly.empty())
+        {
+            std::set<const InstrumentRuntime*> scheduled;
+            for (const auto& e : snap->events)
+                scheduled.insert (e.instrument);
+            for (auto& slot : snap->instruments)
+                slot.idle = frozenOnly.count (slot.id) != 0 && scheduled.count (slot.runtime) == 0;
         }
 
         std::stable_sort (snap->events.begin(), snap->events.end(), [] (const auto& a, const auto& b)
@@ -879,6 +1011,15 @@ namespace ms::engine
             auto& rt = *slot.runtime;
             if (! rt.canRender() || rt.buffer.getNumSamples() < n)
                 continue;
+
+            if (slot.idle && rt.id != liveInstrument.load (std::memory_order_relaxed))
+            {
+                if (! rt.midi.isEmpty())
+                    rt.awakeSamples = static_cast<int> (sampleRate * idleWakeSeconds);  // previews and their tails
+                if (rt.awakeSamples <= 0)
+                    continue;
+                rt.awakeSamples -= n;
+            }
 
             rt.buffer.clear (0, n);
             auto* left = rt.buffer.getWritePointer (0);

@@ -1,6 +1,7 @@
 // Minimal CLAP instrument used only by the host tests. Not shipped.
 // Monophonic sine: note on -> 0.5 amplitude sine at the note's frequency, note off -> silence.
 // Accepts CLAP note events and raw MIDI. One stereo output port, one note input port.
+// State (clap.state): 4 magic bytes "MSv1" then the note level as a float (default 0.5).
 
 #include <clap/clap.h>
 
@@ -20,6 +21,7 @@ namespace
         double frequency = 0.0;
         int activeKey = -1;
         float amplitude = 0.0f;
+        float level = 0.5f;
     };
 
     const char* const features[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr };
@@ -41,7 +43,7 @@ namespace
     {
         s.activeKey = key;
         s.frequency = 440.0 * std::pow (2.0, (key - 69) / 12.0);
-        s.amplitude = 0.5f;
+        s.amplitude = s.level;
     }
 
     void noteOff (Synth& s, int key)
@@ -142,8 +144,38 @@ namespace
         return CLAP_PROCESS_CONTINUE;
     }
 
+    // State ------------------------------------------------------------------------
+    bool stateSave (const clap_plugin_t* p, const clap_ostream_t* stream)
+    {
+        unsigned char bytes[8] = { 'M', 'S', 'v', '1' };
+        std::memcpy (bytes + 4, &self (p).level, 4);
+        return stream->write (stream, bytes, sizeof (bytes)) == static_cast<int64_t> (sizeof (bytes));
+    }
+    bool stateLoad (const clap_plugin_t* p, const clap_istream_t* stream)
+    {
+        unsigned char bytes[8] {};
+        int64_t got = 0;
+        while (got < 8)
+        {
+            const auto n = stream->read (stream, bytes + got, static_cast<uint64_t> (8 - got));
+            if (n <= 0)
+                return false;
+            got += n;
+        }
+        if (std::memcmp (bytes, "MSv1", 4) != 0)
+            return false;
+        float level = 0.0f;
+        std::memcpy (&level, bytes + 4, 4);
+        if (! (level >= 0.0f && level <= 1.0f))
+            return false;
+        self (p).level = level;
+        return true;
+    }
+    const clap_plugin_state_t state = { stateSave, stateLoad };
+
     const void* getExtension (const clap_plugin_t*, const char* id)
     {
+        if (std::strcmp (id, CLAP_EXT_STATE) == 0) return &state;
         if (std::strcmp (id, CLAP_EXT_AUDIO_PORTS) == 0) return &audioPorts;
         if (std::strcmp (id, CLAP_EXT_NOTE_PORTS) == 0) return &notePorts;
         return nullptr;

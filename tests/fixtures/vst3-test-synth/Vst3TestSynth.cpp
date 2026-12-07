@@ -1,5 +1,6 @@
 // Minimal VST3 instrument used only by the host tests. Not shipped.
-// Same behaviour as the CLAP fixture: monophonic 0.5 amplitude sine, note off -> silence.
+// Same behaviour as the CLAP fixture: monophonic sine at the stored level (default 0.5),
+// note off -> silence. State: "MSv1" then the level as a float.
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -22,8 +23,21 @@ public:
     void changeProgramName (int, const juce::String&) override {}
     bool hasEditor() const override { return false; }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
-    void getStateInformation (juce::MemoryBlock&) override {}
-    void setStateInformation (const void*, int) override {}
+    void getStateInformation (juce::MemoryBlock& out) override
+    {
+        out.setSize (0);
+        out.append ("MSv1", 4);
+        out.append (&level, sizeof (level));
+    }
+    void setStateInformation (const void* data, int size) override
+    {
+        float v = 0.0f;
+        if (size != 8 || std::memcmp (data, "MSv1", 4) != 0)
+            return;
+        std::memcpy (&v, static_cast<const char*> (data) + 4, 4);
+        if (v >= 0.0f && v <= 1.0f)
+            level = v;
+    }
 
     void prepareToPlay (double sr, int) override { sampleRate = sr; phase = 0.0; amplitude = 0.0f; }
     void releaseResources() override {}
@@ -36,7 +50,7 @@ public:
             while (it != midi.end() && (*it).samplePosition <= i)
             {
                 const auto m = (*it).getMessage();
-                if (m.isNoteOn()) { key = m.getNoteNumber(); frequency = juce::MidiMessage::getMidiNoteInHertz (key); amplitude = 0.5f; }
+                if (m.isNoteOn()) { key = m.getNoteNumber(); frequency = juce::MidiMessage::getMidiNoteInHertz (key); amplitude = level; }
                 else if (m.isNoteOff() && m.getNoteNumber() == key) { amplitude = 0.0f; key = -1; }
                 ++it;
             }
@@ -57,7 +71,7 @@ public:
 
 private:
     double sampleRate = 48000.0, phase = 0.0, frequency = 440.0;
-    float amplitude = 0.0f;
+    float amplitude = 0.0f, level = 0.5f;
     int key = -1;
 };
 

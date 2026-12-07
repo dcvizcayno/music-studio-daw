@@ -46,6 +46,10 @@ namespace ms::app
         [[nodiscard]] bool canUndo() const noexcept { return ! undoStack.empty(); }
         [[nodiscard]] bool canRedo() const noexcept { return ! redoStack.empty(); }
         [[nodiscard]] bool isDirty() const noexcept { return dirty; }
+        /** Copies every plugin's current settings into the song. A plugin whose settings
+            changed since the last copy marks the song as changed (not an undo step).
+            Called before saving, autosaving and asking about unsaved changes. */
+        bool syncPluginStates();
 
         // Selection
         [[nodiscard]] model::Id selectedPattern() const noexcept { return patternSel; }
@@ -62,6 +66,14 @@ namespace ms::app
         /** Pastes on a track at a beat, as one undo step. Returns the new clip, or invalidId. */
         model::Id pasteClip (model::Id trackId, double beat);
         [[nodiscard]] bool canPaste() const noexcept { return clipboard.has_value(); }
+
+        // Track freeze
+        /** Renders the track's pattern clips to audio and plays that instead of the
+            instruments (one undo step). Blocks while it renders. */
+        core::Result freezeTrack (model::Id trackId);
+        /** Back to live instruments (one undo step). The rendered files stay on disk. */
+        void unfreezeTrack (model::Id trackId);
+        [[nodiscard]] static juce::File freezeFolder();
 
         // Transport
         void togglePlay();

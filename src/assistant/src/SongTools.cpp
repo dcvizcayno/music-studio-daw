@@ -1286,6 +1286,8 @@ namespace ms::assistant
             put (o, "name", utf8 (t.name));
             put (o, "muted", t.muted);
             if (t.solo) put (o, "solo", true);
+            if (t.frozen)   // the user freezes and unfreezes tracks; edits make a frozen track play live
+                put (o, "frozen", p.playsFrozen (t) ? "yes" : "changed since freezing, plays live");
             put (o, "mixer_channel", t.mixerChannel);
             juce::Array<var> clips;
             for (const auto& c : t.clips)

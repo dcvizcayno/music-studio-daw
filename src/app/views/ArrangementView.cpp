@@ -382,6 +382,19 @@ namespace ms::app
             g.setColour (colour::textFaint);
             g.setFont (font (type::caption));
             const auto clips = static_cast<int> (t->clips.size());
+            if (t->frozen)
+            {
+                // Frozen state first: it changes what you hear, so it gets the signal colour.
+                const auto current = song.playsFrozen (*t);
+                const juce::String state = current ? "Frozen" : "Changed, plays live";
+                const auto f = font (type::caption, Weight::semibold);
+                const auto w = juce::GlyphArrangement::getStringWidth (f, state) + 10.0f;
+                g.setColour (current ? colour::accent : colour::warning);
+                g.setFont (f);
+                g.drawText (state, info.removeFromLeft (static_cast<int> (w)), juce::Justification::centredLeft, false);
+                g.setFont (font (type::caption));
+                g.setColour (colour::textFaint);
+            }
             g.drawText (juce::String (clips) + (clips == 1 ? " clip" : " clips") + "   Audio to " + routing,
                         info, juce::Justification::centredLeft, true);
             if (! song.isTrackAudible (*t))   // muted, or another track is soloed
@@ -450,6 +463,17 @@ namespace ms::app
             m.addSubMenu ("Audio output", route);
             m.addSubMenu ("Colour", colours);
             m.addSeparator();
+            if (const auto* t = song.findTrack (trackId); t != nullptr && t->frozen)
+            {
+                if (! song.playsFrozen (*t))
+                    m.addItem (6, "Refreeze track");
+                m.addItem (5, "Unfreeze track");
+            }
+            else
+            {
+                m.addItem (6, "Freeze track", t != nullptr && t->hasPatternClips());
+            }
+            m.addSeparator();
             m.addItem (3, "Move up", index > 0);
             m.addItem (4, "Move down", index >= 0 && index + 1 < static_cast<int> (song.tracks.size()));
             m.addSeparator();
@@ -458,6 +482,17 @@ namespace ms::app
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
             {
                 auto& s = owner.studio.project();
+                if (r == 5 || r == 6)
+                {
+                    // The track list may be rebuilt while this runs, so do not touch `this` after.
+                    auto& studio = owner.studio;
+                    const auto id = trackId;
+                    if (r == 5)
+                        studio.unfreezeTrack (id);
+                    else
+                        (void) studio.freezeTrack (id);   // reports success or the reason in the status line
+                    return;
+                }
                 if (r == 1) name.showEditor();
                 else if (r == 3 || r == 4)
                     owner.moveTrack (trackId, s.trackIndex (trackId) + (r == 3 ? -1 : 1));  // may delete this header
@@ -1072,6 +1107,8 @@ namespace ms::app
             auto c = contentColour (pattern != nullptr ? pattern->colour : track.colour);
             if (! song.isTrackAudible (track))
                 c = c.withSaturation (0.1f).darker (0.3f);
+            else if (pattern != nullptr && track.frozen && song.playsFrozen (track))
+                c = c.withMultipliedSaturation (0.4f);   // frozen: plays from rendered audio
             const bool selected = owner.studio.selectedClip() == clip.id;
 
             g.setColour (c.withAlpha (0.22f).overlaidWith (colour::canvas.withAlpha (0.0f)));

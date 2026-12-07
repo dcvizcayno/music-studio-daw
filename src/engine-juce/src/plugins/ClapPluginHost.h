@@ -21,7 +21,7 @@ namespace ms::engine
 
         Scope (Phase 0 spike 2): load a .clap file, instantiate its first instrument (or
         first plugin), process audio with note/MIDI input, embed its editor, timers and
-        (on Linux) file descriptor callbacks. Not yet: parameters UI, state save/load,
+        (on Linux) file descriptor callbacks. Not yet: parameters UI,
         restart requests, multiple note/audio ports beyond the main ones, transport. */
     class ClapPluginHost final : public HostedPlugin
     {
@@ -35,6 +35,8 @@ namespace ms::engine
         void release() override;
         void process (float* const* channels, int numChannels, int numSamples, const juce::MidiBuffer& midi) noexcept override;
         [[nodiscard]] std::unique_ptr<juce::Component> createEditor() override;
+        bool saveState (std::vector<std::uint8_t>& out) override;
+        bool loadState (const std::vector<std::uint8_t>& data) override;
 
     private:
         struct Module;
@@ -66,6 +68,7 @@ namespace ms::engine
         const clap_plugin_latency_t* latencyExt = nullptr;
         const clap_plugin_timer_support_t* timerExt = nullptr;
         const clap_plugin_posix_fd_support_t* fdExt = nullptr;
+        const clap_plugin_state_t* stateExt = nullptr;
 
         // Activation state
         bool active = false;

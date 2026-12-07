@@ -42,6 +42,7 @@ namespace ms::model
         std::string name;
         InstrumentKind kind = InstrumentKind::synth;
         std::string pluginPath;     ///< UTF-8, only for InstrumentKind::plugin
+        std::string pluginState;    ///< the plugin's own saved state, base64 (empty = its defaults)
         std::string preset = "keys";  ///< built-in synth sound: "bass", "keys", "lead", "pad"
         std::uint32_t colour = 0xff7c5cffu;
         float volume = 0.8f;        ///< linear 0..1.25
@@ -83,6 +84,15 @@ namespace ms::model
         void clampFades() noexcept;
     };
 
+    /** Pre-rendered audio of what a frozen track's pattern clips play into one mixer
+        channel (instrument level and pan included, the channel itself still live). */
+    struct FrozenStem
+    {
+        int channel = 0;
+        std::string file;           ///< UTF-8 path of the rendered WAV
+        double startBeat = 0.0;     ///< song beat the file's first sample lines up with
+    };
+
     /** A lane in the arrangement. Holds pattern clips and/or audio clips. Audio clips
         play through this track's mixer channel; pattern clips play their instruments. */
     struct Track
@@ -95,6 +105,14 @@ namespace ms::model
         bool armed = false;         ///< record input onto this track
         int mixerChannel = 1;
         std::vector<Clip> clips;
+
+        /** Freeze: the pattern clips play from frozenStems instead of their instruments,
+            which saves the instruments' CPU. Audio clips always play as they are. */
+        bool frozen = false;
+        std::uint64_t frozenSignature = 0;   ///< Project::freezeSignature() when the stems were rendered
+        std::vector<FrozenStem> frozenStems;
+
+        [[nodiscard]] bool hasPatternClips() const noexcept;
     };
 
     /** One insert effect: a built-in effect (type = its id, e.g. "compressor") or a hosted
@@ -108,6 +126,7 @@ namespace ms::model
         std::map<std::string, float> params; ///< missing ids use the effect's defaults
         bool bypassed = false;
         int sidechain = -1;                  ///< mixer channel that keys this effect, -1 = itself
+        std::string pluginState;             ///< the plugin's own saved state, base64
 
         [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
     };
@@ -226,6 +245,17 @@ namespace ms::model
         void removeAutomationLane (Id laneId);
         /** Drops lanes whose channel or effect no longer exists. */
         void pruneAutomation();
+
+        // Track freeze
+        /** Fingerprint of everything that shapes what a track's pattern clips sound like:
+            tempo, the clips, their patterns, and the instruments they play (kind, preset,
+            plugin file, level, pan, mute, channel). A plugin's own settings are not part of
+            it (plugins may save identical settings as different bytes): refreeze after
+            changing them. */
+        [[nodiscard]] std::uint64_t freezeSignature (const Track&) const;
+        /** True when the track is frozen and nothing changed since: play the stems.
+            Otherwise the track plays live, so it never sounds wrong. */
+        [[nodiscard]] bool playsFrozen (const Track&) const;
 
         // Track playback
         [[nodiscard]] bool anyTrackSoloed() const noexcept;

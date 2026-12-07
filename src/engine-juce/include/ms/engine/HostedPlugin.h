@@ -5,7 +5,9 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace ms::engine
 {
@@ -20,6 +22,9 @@ namespace ms::engine
     class HostedPlugin
     {
     public:
+        /** Larger plugin states are refused (protects memory and song files). */
+        static constexpr std::uint64_t maxStateBytes = 64ull * 1024 * 1024;
+
         virtual ~HostedPlugin() = default;
 
         [[nodiscard]] virtual PluginInfo info() const = 0;
@@ -36,6 +41,14 @@ namespace ms::engine
         /** Returns nullptr if the plugin has no editor or it cannot be embedded.
             The editor must be destroyed before the plugin. */
         [[nodiscard]] virtual std::unique_ptr<juce::Component> createEditor() = 0;
+
+        /** Message thread. Writes the plugin's complete state (sound, settings) in the
+            plugin's own format. Returns false if the plugin cannot save its state. */
+        virtual bool saveState (std::vector<std::uint8_t>& out) = 0;
+
+        /** Message thread. Restores a state written by saveState() of the same plugin.
+            Returns false if the plugin rejected it. */
+        virtual bool loadState (const std::vector<std::uint8_t>& data) = 0;
     };
 
     /** Loads the plugin file and picks its first instrument (or first plugin).
