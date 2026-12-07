@@ -856,13 +856,16 @@ namespace ms::assistant
             const auto fadeShape = a.text ("fade_shape", 16);
             const auto loop = a.boolean ("loop");
             const auto crossfade = a.boolean ("crossfade");
+            const auto sourceBpm = a.number ("source_bpm", 0.0, 999.0);
             if (! a.ok()) return ToolResult::failure (a.error);
+            if (sourceBpm && *sourceBpm > 0.0 && *sourceBpm < 20.0)
+                return ToolResult::failure ("source_bpm must be 20 to 999, or 0 to turn tempo matching off");
             if (fadeShape && ! juce::StringArray { "linear", "fast", "slow", "s-curve" }.contains (*fadeShape))
                 return ToolResult::failure ("fade_shape must be linear, fast, slow or s-curve");
             auto* t = p.findTrack (*tid);
             if (t == nullptr) return ToolResult::failure ("no track with id " + juce::String (static_cast<juce::int64> (*tid)));
-            if (! gainDb && ! fadeIn && ! fadeOut && ! fadeShape && ! loop && ! crossfade)
-                return ToolResult::failure ("nothing to change: give gain_db, fade_in_beats, fade_out_beats, fade_shape, loop or crossfade");
+            if (! gainDb && ! fadeIn && ! fadeOut && ! fadeShape && ! loop && ! crossfade && ! sourceBpm)
+                return ToolResult::failure ("nothing to change: give gain_db, fade_in_beats, fade_out_beats, fade_shape, loop, crossfade or source_bpm");
             const auto s = from ? barToBeat (p, *from) : 0.0;
             const auto e = to ? barToBeat (p, *to) : 1.0e9;
             if (e <= s) return ToolResult::failure ("to_bar must be after from_bar");
@@ -878,6 +881,13 @@ namespace ms::assistant
                 if (fadeShape) c.fadeInShape = c.fadeOutShape = model::fadeShapeFromName (fadeShape->toStdString());
                 if (loop) c.loop = *loop;
                 if (crossfade) c.crossfade = *crossfade;
+                if (sourceBpm)
+                {
+                    if (*sourceBpm > 0.0)
+                        model::enableTempoMatch (c, *sourceBpm);   // the app stretches it to the song tempo
+                    else
+                        model::disableTempoMatch (c);
+                }
                 c.clampFades();
                 ++edited;
             }
@@ -1600,7 +1610,7 @@ namespace ms::assistant
                                   { "strength_percent", prop ("number", "0..100, default 100. Lower keeps some human feel.") },
                                   { "lengths", prop ("boolean", "Also snap note ends.") } },
                                 { "pattern_id", "instrument_id", "grid" }) }, quantize },
-                    { { "edit_audio_clips", "Set clip gain, fades, fade shape, looping and crossfading on the audio clips of a track that start in a bar range (all of them without a range).",
+                    { { "edit_audio_clips", "Set clip gain, fades, fade shape, looping, crossfading and tempo matching on the audio clips of a track that start in a bar range (all of them without a range).",
                         schema ({ { "track_id", idProp ("Track id.") },
                                   { "from_bar", prop ("number", "1-based bar, inclusive.") },
                                   { "to_bar", prop ("number", "1-based bar, exclusive.") },
@@ -1609,7 +1619,8 @@ namespace ms::assistant
                                   { "fade_out_beats", prop ("number", "Fade-out length in beats, 0 removes it.") },
                                   { "fade_shape", enumProp ({ "linear", "fast", "slow", "s-curve" }, "Curve of both fades.") },
                                   { "loop", prop ("boolean", "Repeat the file past its end, so the clip can be longer than the file.") },
-                                  { "crossfade", prop ("boolean", "Fade automatically where the clip overlaps another audio clip (default on).") } },
+                                  { "crossfade", prop ("boolean", "Fade automatically where the clip overlaps another audio clip (default on).") },
+                                  { "source_bpm", prop ("number", "Tempo the recording was played at: the clip is time-stretched (pitch kept) to the song tempo and follows tempo changes. 0 turns it off.") } },
                                 { "track_id" }) }, editAudioClips },
                     { { "remove_effect", "Remove an effect from its channel.",
                         schema ({ { "effect_id", idProp ("Effect id from get_song.") } }, { "effect_id" }) }, removeEffect },
@@ -1737,6 +1748,7 @@ namespace ms::assistant
                     && (c.fadeInShape != model::FadeShape::linear || c.fadeOutShape != model::FadeShape::linear))
                     put (co, "fade_shape", juce::String (model::fadeShapeName (c.fadeInShape)) + "/" + model::fadeShapeName (c.fadeOutShape));
                 if (c.loop) put (co, "loop", true);
+                if (c.sourceBpm > 0.0) put (co, "source_bpm", c.sourceBpm);
                 if (c.kind == model::ClipKind::audio && ! c.crossfade) put (co, "crossfade", false);
                 clips.add (co);
             }
