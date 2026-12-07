@@ -4,6 +4,7 @@
 #include "ProjectFile.h"
 
 #include <ms/engine/TrackFreeze.h>
+#include <ms/model/Takes.h>
 
 #include <ms/core/Paths.h>
 
@@ -380,6 +381,7 @@ namespace ms::app
             audio.projectPlayer().setPlayheadBeat (std::max (0.0, song.loopStartBeat - song.beatsPerBar()));
 
         recordingTrack = target->id;
+        audio.projectPlayer().resetLoopCount();
         recordStartFallback = playhead();
         recordMidiFrom = playhead();
         recordedMidi.clear();
@@ -432,7 +434,7 @@ namespace ms::app
         std::vector<engine::ProjectPlayer::CapturedMidi> fresh;
         audio.projectPlayer().takeCapturedMidi (fresh);
         for (const auto& e : fresh)
-            recordedMidi.push_back ({ e.beat, e.data[0], e.data[1], e.data[2] });
+            recordedMidi.push_back ({ e.beat, e.data[0], e.data[1], e.data[2], e.pass });
     }
 
     void Studio::finishRecording()
@@ -448,6 +450,15 @@ namespace ms::app
         const auto status = audio.deviceStatus();
         const auto bps = song.bpm / 60.0;
 
+        // Loop recording (the loop wrapped at least once) and punch recording make takes.
+        const bool looping = song.loopEnabled && song.loopEndBeat > song.loopStartBeat;
+        const auto wraps = looping ? static_cast<int> (audio.projectPlayer().loopCount()) : 0;
+        if (wraps > 0 || recordPunch)
+        {
+            finishAsTakes (trackId, endBeat, wraps);
+            return;
+        }
+
         // MIDI: shift by the output latency (you play to what you hear, which is that late),
         // wrap positions that ran past a loop end, then pair notes into a pattern take.
         std::vector<model::RecordedNote> notes;
@@ -455,7 +466,6 @@ namespace ms::app
         if (recordingInstrument != model::invalidId && ! recordedMidi.empty())
         {
             const auto outLatencyBeats = status.sampleRate > 0.0 ? status.reportedOutputLatencySamples / status.sampleRate * bps : 0.0;
-            const bool looping = song.loopEnabled && song.loopEndBeat > song.loopStartBeat;
             if (looping)
                 loopEnd = song.loopEndBeat;
             for (auto& e : recordedMidi)
@@ -465,8 +475,6 @@ namespace ms::app
                     e.beat = song.loopStartBeat + std::fmod (e.beat - song.loopStartBeat, song.loopEndBeat - song.loopStartBeat);
             }
             notes = model::pairNotes (recordedMidi, endBeat, loopEnd);
-            if (recordPunch)
-                notes = model::notesInRange (notes, song.loopStartBeat, song.loopEndBeat);
         }
         recordedMidi.clear();
 
@@ -490,8 +498,8 @@ namespace ms::app
                     : 0.0;
                 seconds = asset->lengthSeconds() - latencySeconds;
 
-                // Keep only what lies after the count-in (or inside the punch range).
-                const auto keepFrom = recordPunch ? song.loopStartBeat : recordMidiFrom;
+                // Keep only what lies after the count-in.
+                const auto keepFrom = recordMidiFrom;
                 if (audioStart < keepFrom)
                 {
                     const auto skip = (keepFrom - audioStart) / bps;
@@ -499,8 +507,6 @@ namespace ms::app
                     seconds -= skip;
                     audioStart = keepFrom;
                 }
-                if (recordPunch)
-                    seconds = std::min (seconds, (song.loopEndBeat - audioStart) / bps);
                 if (seconds < 0.05)
                     asset.reset();
             }
@@ -509,7 +515,7 @@ namespace ms::app
                 asset.reset();
             }
             if (asset == nullptr)
-                recordingFile.deleteFile();   // silent, empty or outside the punch range: nothing to keep
+                recordingFile.deleteFile();   // silent or empty: nothing to keep
         }
 
         if (asset == nullptr && notes.empty())
@@ -523,8 +529,6 @@ namespace ms::app
         model::Id select = model::invalidId;
         if (asset != nullptr)
         {
-            if (recordPunch)   // the new take replaces what the track had in the range
-                model::clearAudioRange (song, trackId, audioStart, audioStart + seconds * bps);
             const auto clipId = song.addAudioClip (trackId, path, audioStart, seconds * bps);
             if (auto* clip = song.findClip (clipId))
                 clip->audioOffsetSeconds = latencySeconds;
@@ -537,7 +541,7 @@ namespace ms::app
             for (const auto& p : song.patterns)
                 if (juce::String::fromUTF8 (p.name.c_str()).startsWith ("Take "))
                     ++takes;
-            const auto takeFrom = recordPunch ? song.loopStartBeat : std::min (recordMidiFrom, notes.front().startBeat);
+            const auto takeFrom = std::min (recordMidiFrom, notes.front().startBeat);
             const auto take = model::addRecordedTake (song, trackId, recordingInstrument, notes, takeFrom, endBeat,
                                                       "Take " + std::to_string (takes + 1));
             if (! take.clips.empty())
@@ -551,6 +555,127 @@ namespace ms::app
         if (select != model::invalidId)
             selectClip (select);
         setMessage ("Recorded " + made.joinIntoString (" and "));
+    }
+
+    void Studio::finishAsTakes (model::Id trackId, double endBeat, int wraps)
+    {
+        const auto status = audio.deviceStatus();
+        const auto bps = song.bpm / 60.0;
+        const auto from = song.loopStartBeat, to = song.loopEndBeat;
+        const bool looping = wraps > 0;
+
+        // MIDI: one set of notes per pass (latency moves events earlier, maybe into the pass before).
+        std::map<int, std::vector<model::RecordedNote>> midiPasses;
+        if (recordingInstrument != model::invalidId && ! recordedMidi.empty())
+        {
+            const auto outLatencyBeats = status.sampleRate > 0.0 ? status.reportedOutputLatencySamples / status.sampleRate * bps : 0.0;
+            std::vector<model::MidiEventAt> events;
+            for (auto e : recordedMidi)
+            {
+                e.beat = std::max (0.0, e.beat - outLatencyBeats);
+                if (! looping && e.beat >= to)
+                    continue;   // a punch ends at the punch-out
+                events.push_back (e);
+            }
+            midiPasses = model::notesByPass (std::move (events), from, to, endBeat, wraps);
+        }
+        recordedMidi.clear();
+
+        // Audio: one slice of the file per pass, if anything was heard.
+        std::vector<model::PassSlice> audioPasses;
+        double latencySeconds = 0.0;
+        const auto path = recordingFile.getFullPathName().toStdString();
+        if (recordingAudio)
+        {
+            auto fileStart = audio.recordingStartBeat();
+            if (fileStart <= engine::EngineProcessor::noRecordStart)
+                fileStart = recordStartFallback;
+            const auto asset = audio.projectPlayer().loadAudio (path);
+            if (asset != nullptr && asset->buffer.getNumSamples() > 0
+                && asset->buffer.getMagnitude (0, asset->buffer.getNumSamples()) >= 0.001f)
+            {
+                latencySeconds = status.sampleRate > 0.0
+                    ? (status.reportedInputLatencySamples + status.reportedOutputLatencySamples) / status.sampleRate
+                    : 0.0;
+                const auto fileBeats = (asset->lengthSeconds() - latencySeconds) * bps;
+                audioPasses = model::slicePasses (fileStart, fileBeats, from, to, looping, song.bpm);
+            }
+            if (audioPasses.empty())
+                recordingFile.deleteFile();
+        }
+
+        if (audioPasses.empty() && midiPasses.empty())
+        {
+            setMessage ("Nothing was recorded inside the loop range, so nothing was added.");
+            return;
+        }
+
+        checkpoint();   // every take of this recording is one undo step
+        const auto* existing = model::takeGroupAt (song, trackId, from, to);
+        const auto firstNumber = existing != nullptr ? static_cast<int> (existing->takes.size()) + 1 : 1;
+
+        // A take per pass, holding that pass's audio slice and MIDI pattern.
+        std::map<int, model::Take> byPass;
+        for (const auto& slice : audioPasses)
+        {
+            model::Clip c;
+            c.kind = model::ClipKind::audio;
+            c.audioFile = path;
+            c.startBeat = slice.fromBeat;
+            c.lengthBeats = slice.toBeat - slice.fromBeat;
+            c.audioOffsetSeconds = latencySeconds + slice.fileSeconds;
+            byPass[slice.pass].clips.push_back (c);
+        }
+        int notes = 0;
+        std::map<int, std::vector<model::Id>> patternsByPass;
+        for (const auto& [pass, list] : midiPasses)
+        {
+            // Build the pattern through the usual take path, then move its clips into the take.
+            const auto made = model::addRecordedTake (song, trackId, recordingInstrument, list, from, to, "Take");
+            auto& clips = song.findTrack (trackId)->clips;
+            for (const auto clipId : made.clips)
+                if (const auto it = std::find_if (clips.begin(), clips.end(), [clipId] (const auto& c) { return c.id == clipId; });
+                    it != clips.end())
+                {
+                    byPass[pass].clips.push_back (*it);
+                    clips.erase (it);
+                }
+            patternsByPass[pass] = made.patterns;
+            notes += made.notes;
+        }
+
+        // Number the takes in pass order; their patterns carry the same name.
+        std::vector<model::Take> takes;
+        for (auto& [pass, take] : byPass)
+        {
+            const auto name = "Take " + std::to_string (firstNumber + static_cast<int> (takes.size()));
+            take.name = name;
+            for (const auto pid : patternsByPass[pass])
+                if (auto* p = song.findPattern (pid))
+                    p->name = name;
+            takes.push_back (std::move (take));
+        }
+        const auto count = static_cast<int> (takes.size());
+
+        // Audio takes replace plain audio the track had in the range (the files stay; undo restores it).
+        if (! audioPasses.empty())
+            model::clearAudioRange (song, trackId, from, to);
+
+        const auto group = model::addTakes (song, trackId, from, to, std::move (takes));
+        changed();
+        (void) group;
+        selectTrack (trackId);
+
+        juce::String text;
+        text << "Recorded " << count << (count == 1 ? " take" : " takes");
+        if (! audioPasses.empty() && notes > 0)
+            text << " of audio and MIDI (" << notes << " notes)";
+        else if (notes > 0)
+            text << " of MIDI (" << notes << " notes)";
+        else
+            text << " of audio";
+        text << ". The newest plays; open Takes to comp the best parts.";
+        setMessage (text);
     }
 
     // MIDI files ------------------------------------------------------------------------

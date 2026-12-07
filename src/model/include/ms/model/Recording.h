@@ -14,6 +14,7 @@ namespace ms::model
     {
         double beat = 0.0;
         std::uint8_t status = 0, data1 = 0, data2 = 0;
+        std::uint32_t pass = 0;   ///< loop pass it was played in (0 = first)
     };
 
     /** A note with absolute song beats. */
@@ -63,4 +64,27 @@ namespace ms::model
         Pattern clips are left alone. Returns how many clips were removed or shortened.
         Calls changed() if anything changed. */
     int clearAudioRange (Project&, Id trackId, double from, double to);
+
+    /** One loop pass of a continuous audio recording, placed in the song. */
+    struct PassSlice
+    {
+        int pass = 0;
+        double fromBeat = 0.0, toBeat = 0.0;   ///< where it plays in the song
+        double fileSeconds = 0.0;              ///< where it starts in the file (after the latency skip)
+    };
+
+    /** Cuts a recording that starts at song beat `fileStartBeat` and lasts `fileBeats`
+        (beats of transport time) into the passes over [rangeFrom, rangeTo). Looping, every
+        time the transport reached rangeTo it jumped back to rangeFrom; otherwise there is
+        one pass. Passes shorter than `minBeats` (an early stop) are left out. */
+    [[nodiscard]] std::vector<PassSlice> slicePasses (double fileStartBeat, double fileBeats, double rangeFrom, double rangeTo,
+                                                      bool looping, double bpm, double minBeats = 1.0);
+
+    /** Splits loop-recorded MIDI into one set of notes per pass, inside [rangeFrom, rangeTo).
+        Events carry their pass; an event stamped past the range end belongs to the next
+        pass, and one moved before the range start by latency to the previous. `lastPass`
+        ends at `endBeat`, earlier passes at the range end. */
+    [[nodiscard]] std::map<int, std::vector<RecordedNote>> notesByPass (std::vector<MidiEventAt> events, double rangeFrom,
+                                                                        double rangeTo, double endBeat, int lastPass);
 }
+

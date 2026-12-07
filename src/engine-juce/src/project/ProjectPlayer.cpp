@@ -911,6 +911,7 @@ namespace ms::engine
         {
             std::vector<CapturedMidi> stale;
             takeCapturedMidi (stale);
+            loopWraps.store (0);
         }
         capturing.store (on);
     }
@@ -988,6 +989,7 @@ namespace ms::engine
                     e.data[0] = meta.data[0];
                     e.data[1] = meta.data[1];
                     e.data[2] = meta.numBytes == 3 ? meta.data[2] : 0;
+                    e.pass = loopWraps.load (std::memory_order_relaxed);
                 }
             }
         }
@@ -1079,6 +1081,7 @@ namespace ms::engine
                         }
                 }
 
+                loopWraps.fetch_add (1, std::memory_order_relaxed);
                 const auto rest = songSamples - firstSamples;
                 const auto restEnd = snap.loopStart + rest * beatsPerSample;
                 scheduleSegment (snap, snap.loopStart, restEnd, start + firstSamples, beatsPerSample);

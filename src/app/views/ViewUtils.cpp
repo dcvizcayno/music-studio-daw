@@ -45,4 +45,39 @@ namespace ms::app
         for (auto it = all.begin(); it != all.end();)
             it = std::find (alive.begin(), alive.end(), it->first) == alive.end() ? all.erase (it) : std::next (it);
     }
+
+    void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,
+                       juce::Rectangle<float> area, juce::Colour c)
+    {
+        if (asset.peaks.empty() || area.getWidth() < 2.0f)
+            return;
+
+        const auto numPeaks = static_cast<int> (asset.peaks.size() / 2);
+        const auto secondsPerPixel = (clip.lengthBeats * 60.0 / bpm) / area.getWidth();
+        const auto mid = area.getCentreY();
+        const auto halfH = area.getHeight() * 0.5f;
+
+        juce::Path wave;
+        g.setColour (c.brighter (0.5f).withAlpha (0.85f));
+        for (int px = 0; px < static_cast<int> (area.getWidth()); ++px)
+        {
+            const auto t0 = clip.audioOffsetSeconds + px * secondsPerPixel;
+            const auto t1 = t0 + secondsPerPixel;
+            auto p0 = static_cast<int> (t0 * asset.sampleRate / engine::AudioAsset::framesPerPeak);
+            auto p1 = std::max (p0 + 1, static_cast<int> (t1 * asset.sampleRate / engine::AudioAsset::framesPerPeak));
+            if (p0 >= numPeaks)
+                break;
+            p1 = std::min (p1, numPeaks);
+            float lo = 0.0f, hi = 0.0f;
+            for (int p = p0; p < p1; ++p)
+            {
+                lo = std::min (lo, asset.peaks[static_cast<size_t> (p) * 2]);
+                hi = std::max (hi, asset.peaks[static_cast<size_t> (p) * 2 + 1]);
+            }
+            lo *= clip.gain;
+            hi *= clip.gain;
+            const auto x = area.getX() + static_cast<float> (px);
+            g.fillRect (x, mid - std::min (1.0f, hi) * halfH, 1.0f, std::max (1.0f, (std::min (1.0f, hi) - std::max (-1.0f, lo)) * halfH));
+        }
+    }
 }
