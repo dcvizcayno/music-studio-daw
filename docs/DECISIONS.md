@@ -248,6 +248,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Why:** GitHub bills hosted runners per OS: Linux x1, Windows x2, macOS x10. One full build was about 90 billed minutes, and every pull request built twice (the PR and the merge to main), so roughly 17 pull requests used the whole monthly allowance.
 - **What:** pull requests and pushes to `main` build and test on Linux only. The full Linux + Windows + macOS build, with the downloadable app packages, runs on demand (Actions > CI > Run workflow) or for a `v*` tag, once per increment. Documentation-only changes do not build. A compiler cache (ccache, restored across runs) skips unchanged files, JUCE above all, on Linux and macOS. Pull requests are merged in batches, each batch checked once on all three systems.
 - **Known limits:** a Windows- or Mac-only break is found at the batch build, not on the pull request that caused it; the planning job adds one billed minute per run.
+- **Update (7 Dec 2026):** the owner made the repository public, so standard hosted runners are free. Pull requests, `main` and tags build all three systems again; the planning job, path filters and compiler cache stay because they still save time. If the repository goes private again, restore the Linux-only rule for pull requests and `main`.
 
 ---
 
