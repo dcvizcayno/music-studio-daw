@@ -1,5 +1,7 @@
 #include "ProjectFile.h"
 
+#include <ms/model/Controls.h>
+
 #include <ms/model/Takes.h>
 
 #include <algorithm>
@@ -111,6 +113,32 @@ namespace ms::app
                 set (notes, idText (inst).toRawUTF8(), values);
             }
             set (o, "notes", notes);
+
+            // MIDI controllers: instrument -> lane ("1", "128" = pitch bend) -> [[beat, value], ...]
+            auto controls = obj();
+            bool anyControls = false;
+            for (const auto& [inst, lanes] : pat.controls)
+            {
+                auto byLane = obj();
+                bool any = false;
+                for (const auto& [lane, points] : lanes)
+                {
+                    if (points.empty())
+                        continue;
+                    juce::Array<var> values;
+                    for (const auto& pt : points)
+                        values.add (juce::Array<var> { pt.beat, pt.value });
+                    set (byLane, juce::String (lane).toRawUTF8(), values);
+                    any = true;
+                }
+                if (any)
+                {
+                    set (controls, idText (inst).toRawUTF8(), byLane);
+                    anyControls = true;
+                }
+            }
+            if (anyControls)
+                set (o, "controls", controls);
             patterns.add (o);
         }
         set (root, "patterns", patterns);
@@ -380,6 +408,23 @@ namespace ms::app
                                 list.push_back (n);
                             }
                     }
+                if (auto* controls = v["controls"].getDynamicObject())
+                    for (const auto& prop : controls->getProperties())
+                        if (auto* lanes = prop.value.getDynamicObject())
+                            for (const auto& lane : lanes->getProperties())
+                            {
+                                const auto number = lane.name.toString().getIntValue();
+                                const auto* values = lane.value.getArray();
+                                if (number < 0 || number > model::pitchBendLane || values == nullptr)
+                                    continue;
+                                std::vector<model::ControlPoint> points;
+                                for (const auto& pv : *values)
+                                    if (const auto* pair = pv.getArray(); pair != nullptr && pair->size() >= 2)
+                                        points.push_back ({ std::max (0.0, num ((*pair)[0], 0.0)),
+                                                            static_cast<float> (juce::jlimit (0.0, 1.0, num ((*pair)[1], 0.0))) });
+                                auto& target = pat.controls[static_cast<model::Id> (prop.name.toString().getLargeIntValue())][number];
+                                model::replaceControlRange (target, 0.0, 0.0, points);   // sorts and caps
+                            }
                 p.patterns.push_back (std::move (pat));
             }
 

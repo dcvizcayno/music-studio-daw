@@ -214,13 +214,18 @@ namespace ms::engine
                 allNotesOff();
                 for (auto& v : voices)
                     v = {};
+                resetControllers();
+                gain = targetGain();
             }
 
             void allNotesOff() noexcept override
             {
                 for (auto& v : voices)
+                {
+                    v.sustained = false;
                     if (v.stage != Stage::off)
                         v.stage = Stage::release;
+                }
             }
 
             void render (float* left, float* right, int numSamples, const juce::MidiBuffer& events) noexcept override
@@ -236,10 +241,17 @@ namespace ms::engine
                             const auto status = d[0] & 0xf0;
                             if (status == 0x90 && d[2] > 0)              noteOn (d[1], d[2] / 127.0f);
                             else if (status == 0x80 || status == 0x90)   noteOff (d[1]);
-                            else if (status == 0xb0 && (d[1] == 123 || d[1] == 120)) allNotesOff();
+                            else if (status == 0xb0)                     controller (d[1], d[2]);
+                            else if (status == 0xe0)                     setBend (((d[2] & 0x7f) << 7) | (d[1] & 0x7f));
                         }
                         ++it;
                     }
+
+                    // Mod wheel: vibrato up to half a semitone. Gains glide so moves never click.
+                    lfoPhase += 5.5f / sampleRate;
+                    if (lfoPhase >= 1.0f) lfoPhase -= 1.0f;
+                    pitch = bend * (modDepth > 0.0f ? std::pow (2.0f, std::sin (lfoPhase * twoPi) * modDepth * 0.5f / 12.0f) : 1.0f);
+                    gain += (targetGain() - gain) * 0.002f;
 
                     float l = 0.0f, r = 0.0f;
                     for (auto& v : voices)
@@ -250,8 +262,8 @@ namespace ms::engine
                             r += s * v.panR;
                         }
 
-                    left[i] += l;
-                    right[i] += r;
+                    left[i] += l * gain * panL;
+                    right[i] += r * gain * panR;
                 }
             }
 
@@ -272,6 +284,7 @@ namespace ms::engine
                 float level = 0.0f, velocity = 0.0f, freq = 440.0f;
                 float phaseA = 0.0f, phaseB = 0.25f, phaseSub = 0.0f;
                 float envFilter = 0.0f, age = 0.0f;
+                bool sustained = false;   // released while the sustain pedal was down
                 float panL = 0.707f, panR = 0.707f;
                 Svf filter;
             };
@@ -318,7 +331,74 @@ namespace ms::engine
             {
                 for (auto& v : voices)
                     if (v.key == key && v.stage != Stage::off && v.stage != Stage::release)
-                        v.stage = Stage::release;
+                    {
+                        if (sustainDown)
+                            v.sustained = true;   // the pedal holds it
+                        else
+                            v.stage = Stage::release;
+                    }
+            }
+
+            /** MIDI CC: 1 mod wheel, 7 volume, 10 pan, 11 expression, 64 sustain,
+                71 resonance, 74 brightness, 120/123 all off, 121 reset controllers. */
+            void controller (int number, int value) noexcept
+            {
+                const float v = static_cast<float> (value) / 127.0f;
+                switch (number)
+                {
+                    case 1:  modDepth = v; break;
+                    case 7:  volume = v; break;
+                    case 10: setPan (v); break;
+                    case 11: expression = v; break;
+                    case 64:
+                        sustainDown = value >= 64;
+                        if (! sustainDown)
+                            for (auto& voice : voices)
+                                if (voice.sustained)
+                                {
+                                    voice.sustained = false;
+                                    if (voice.stage != Stage::off)
+                                        voice.stage = Stage::release;
+                                }
+                        break;
+                    case 71:  resonanceScale = std::pow (2.0f, (v - 0.5f) * 2.0f); break;
+                    case 74:  cutoffScale = std::pow (2.0f, (v - 0.5f) * 4.0f); break;
+                    case 120: case 123: allNotesOff(); break;
+                    case 121: resetControllers(); break;
+                    default: break;
+                }
+            }
+
+            void setBend (int value14) noexcept
+            {
+                bend = std::pow (2.0f, static_cast<float> (value14 - 8192) / 8192.0f * bendRange / 12.0f);
+            }
+
+            void resetControllers() noexcept
+            {
+                modDepth = 0.0f;
+                volume = 100.0f / 127.0f;
+                expression = 1.0f;
+                cutoffScale = resonanceScale = 1.0f;
+                bend = pitch = 1.0f;
+                setPan (64.0f / 127.0f);
+                if (sustainDown)
+                    controller (64, 0);
+            }
+
+            void setPan (float v) noexcept
+            {
+                const float p = juce::jlimit (-1.0f, 1.0f, (v - 64.0f / 127.0f) / (63.0f / 127.0f));
+                // Balance: centre leaves both sides at unity.
+                panL = p > 0.0f ? 1.0f - p : 1.0f;
+                panR = p < 0.0f ? 1.0f + p : 1.0f;
+            }
+
+            /** Volume (CC 7) is relative to its default of 100, so a song without it sounds as before. */
+            [[nodiscard]] float targetGain() const noexcept
+            {
+                const float vol = volume / (100.0f / 127.0f);
+                return vol * vol * expression * expression;
             }
 
             float renderVoice (Voice& v) noexcept
@@ -345,24 +425,34 @@ namespace ms::engine
                 v.age += dt;
                 v.envFilter = std::exp (-v.age * 6.0f);
 
-                const float incA = v.freq * (1.0f + preset.detune) * dt;
-                const float incB = v.freq * (1.0f - preset.detune) * dt;
+                const float freq = v.freq * pitch;
+                const float incA = freq * (1.0f + preset.detune) * dt;
+                const float incB = freq * (1.0f - preset.detune) * dt;
                 float osc = (saw (v.phaseA, incA) + saw (v.phaseB, incB)) * 0.5f * preset.sawMix;
 
-                v.phaseSub += v.freq * 0.5f * dt;
+                v.phaseSub += freq * 0.5f * dt;
                 if (v.phaseSub >= 1.0f) v.phaseSub -= 1.0f;
                 osc += std::sin (v.phaseSub * twoPi) * preset.subMix;
 
                 if (++filterCounter >= 16)  // update coefficients at a control rate
                     filterCounter = 0;
                 if (filterCounter == 0 || v.age <= dt)
-                    v.filter.set (preset.cutoff + preset.envAmount * v.envFilter * v.velocity, preset.resonance, sampleRate);
+                    v.filter.set ((preset.cutoff + preset.envAmount * v.envFilter * v.velocity) * cutoffScale,
+                                  preset.resonance * resonanceScale, sampleRate);
 
                 return v.filter.process (osc) * v.level * v.velocity * 0.35f;
             }
 
             Preset preset {};
             float sampleRate = 48000.0f;
+
+            // Controllers (audio thread)
+            static constexpr float bendRange = 2.0f;   // semitones each way
+            float bend = 1.0f, pitch = 1.0f, modDepth = 0.0f, lfoPhase = 0.0f;
+            float volume = 100.0f / 127.0f, expression = 1.0f, gain = 1.0f;
+            float panL = 1.0f, panR = 1.0f;
+            float cutoffScale = 1.0f, resonanceScale = 1.0f;
+            bool sustainDown = false;
             std::array<Voice, 16> voices {};
             int filterCounter = 0;
         };

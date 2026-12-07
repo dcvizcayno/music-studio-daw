@@ -1,4 +1,5 @@
 #include "ms/model/Recording.h"
+#include "ms/model/Controls.h"
 
 #include <algorithm>
 #include <array>
@@ -248,6 +249,27 @@ namespace ms::model
         return out;
     }
 
+    namespace
+    {
+        // Events stamped past the range end belong to the next pass; one moved before the
+        // range start (by latency) to the previous.
+        std::map<int, std::vector<MidiEventAt>> splitPasses (std::vector<MidiEventAt> events, double rangeFrom, double rangeTo)
+        {
+            std::map<int, std::vector<MidiEventAt>> byPass;
+            const auto length = rangeTo - rangeFrom;
+            if (length <= 0.0)
+                return byPass;
+            for (auto e : events)
+            {
+                auto pass = static_cast<int> (e.pass);
+                while (e.beat >= rangeTo)   { e.beat -= length; ++pass; }
+                if (pass > 0 && e.beat < rangeFrom) { e.beat += length; --pass; }
+                byPass[pass].push_back (e);
+            }
+            return byPass;
+        }
+    }
+
     std::map<int, std::vector<RecordedNote>> notesByPass (std::vector<MidiEventAt> events, double rangeFrom,
                                                           double rangeTo, double endBeat, int lastPass)
     {
@@ -256,14 +278,7 @@ namespace ms::model
         if (length <= 0.0)
             return out;
 
-        std::map<int, std::vector<MidiEventAt>> byPass;
-        for (auto e : events)
-        {
-            auto pass = static_cast<int> (e.pass);
-            while (e.beat >= rangeTo)   { e.beat -= length; ++pass; }
-            if (pass > 0 && e.beat < rangeFrom) { e.beat += length; --pass; }
-            byPass[pass].push_back (e);
-        }
+        const auto byPass = splitPasses (std::move (events), rangeFrom, rangeTo);
         for (const auto& [pass, list] : byPass)
         {
             auto notes = notesInRange (pairNotes (list, pass >= lastPass ? std::min (endBeat, rangeTo) : rangeTo, rangeTo),
@@ -273,5 +288,81 @@ namespace ms::model
         }
         return out;
     }
-}
 
+    std::vector<RecordedControl> controlsFrom (const std::vector<MidiEventAt>& events)
+    {
+        std::vector<RecordedControl> out;
+        for (const auto& e : events)
+        {
+            RecordedControl c;
+            if (midiToControl (e.status, e.data1, e.data2, c.lane, c.value))
+            {
+                c.beat = e.beat;
+                out.push_back (c);
+            }
+        }
+        return out;
+    }
+
+    std::map<int, std::vector<RecordedControl>> controlsByPass (std::vector<MidiEventAt> events, double rangeFrom, double rangeTo)
+    {
+        std::map<int, std::vector<RecordedControl>> out;
+        for (const auto& [pass, list] : splitPasses (std::move (events), rangeFrom, rangeTo))
+        {
+            auto controls = controlsFrom (list);
+            controls.erase (std::remove_if (controls.begin(), controls.end(),
+                                            [rangeFrom, rangeTo] (const auto& c) { return c.beat < rangeFrom || c.beat >= rangeTo; }),
+                            controls.end());
+            if (! controls.empty())
+                out[pass] = std::move (controls);
+        }
+        return out;
+    }
+
+    int addRecordedControls (Project& song, const TakeResult& take, Id instrumentId, const std::vector<RecordedControl>& controls)
+    {
+        if (controls.empty() || song.findInstrument (instrumentId) == nullptr)
+            return 0;
+
+        auto sorted = controls;
+        std::stable_sort (sorted.begin(), sorted.end(), [] (const auto& a, const auto& b) { return a.beat < b.beat; });
+
+        int written = 0;
+        for (const auto clipId : take.clips)
+        {
+            const auto* clip = song.findClip (clipId);
+            if (clip == nullptr || clip->kind != ClipKind::pattern)
+                continue;
+            auto* pattern = song.findPattern (clip->patternId);
+            if (pattern == nullptr)
+                continue;
+            const auto from = clip->startBeat, to = clip->endBeat();
+
+            std::map<int, std::vector<ControlPoint>> lanes;
+            std::map<int, float> before;   // the value each lane had when the clip starts
+            for (const auto& c : sorted)
+            {
+                if (c.lane < 0 || c.lane > pitchBendLane)
+                    continue;
+                if (c.beat < from)
+                    before[c.lane] = c.value;
+                else if (c.beat < to)
+                    lanes[c.lane].push_back ({ c.beat - from, std::clamp (c.value, 0.0f, 1.0f) });
+            }
+            for (const auto& [lane, value] : before)
+                if (lanes.count (lane) != 0 && (lanes[lane].empty() || lanes[lane].front().beat > 1.0e-9))
+                    lanes[lane].insert (lanes[lane].begin(), ControlPoint { 0.0, value });
+
+            for (auto& [lane, points] : lanes)
+            {
+                simplifyControls (points);
+                auto& target = pattern->controls[instrumentId][lane];
+                replaceControlRange (target, 0.0, clip->lengthBeats, points);
+                written += static_cast<int> (points.size());
+            }
+        }
+        if (written > 0)
+            song.changed();
+        return written;
+    }
+}

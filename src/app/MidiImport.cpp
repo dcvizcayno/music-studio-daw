@@ -1,6 +1,7 @@
 #include "MidiImport.h"
 
 #include <ms/model/Recording.h>
+#include <ms/model/Controls.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -103,7 +104,7 @@ namespace ms::app
                 const auto& m = track->getEventPointer (i)->message;
                 if (m.isTrackNameEvent() && trackName.empty())
                     trackName = m.getTextFromTextMetaEvent().trim().toStdString();
-                if (! m.isNoteOnOrOff())
+                if (! m.isNoteOnOrOff() && ! m.isController() && ! m.isPitchWheel())
                     continue;
                 const auto channel = m.getChannel() - 1;
                 auto it = byChannel.find (channel);
@@ -152,6 +153,7 @@ namespace ms::app
             if (notes.empty())
                 continue;
 
+            const auto controls = model::controlsFrom (part.events);
             std::map<model::Id, std::vector<model::RecordedNote>> byInstrument;
             if (part.channel == 9)   // General MIDI drums
             {
@@ -188,6 +190,8 @@ namespace ms::app
             const auto trackId = song.addTrack (name);
             const auto take = model::addRecordedTake (song, trackId, byInstrument, atBeat, atBeat, name);
             out.notes += take.notes;
+            if (part.channel != 9)   // drum voices have no use for controllers
+                out.controlPoints += model::addRecordedControls (song, take, byInstrument.begin()->first, controls);
             ++out.tracks;
         }
         song.changed();

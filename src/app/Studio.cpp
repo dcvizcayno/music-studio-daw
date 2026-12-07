@@ -462,6 +462,7 @@ namespace ms::app
         // MIDI: shift by the output latency (you play to what you hear, which is that late),
         // wrap positions that ran past a loop end, then pair notes into a pattern take.
         std::vector<model::RecordedNote> notes;
+        std::vector<model::RecordedControl> controls;   // mod wheel, pedal, bend ... played with the notes
         double loopEnd = 0.0;
         if (recordingInstrument != model::invalidId && ! recordedMidi.empty())
         {
@@ -475,6 +476,7 @@ namespace ms::app
                     e.beat = song.loopStartBeat + std::fmod (e.beat - song.loopStartBeat, song.loopEndBeat - song.loopStartBeat);
             }
             notes = model::pairNotes (recordedMidi, endBeat, loopEnd);
+            controls = model::controlsFrom (recordedMidi);
         }
         recordedMidi.clear();
 
@@ -544,6 +546,7 @@ namespace ms::app
             const auto takeFrom = std::min (recordMidiFrom, notes.front().startBeat);
             const auto take = model::addRecordedTake (song, trackId, recordingInstrument, notes, takeFrom, endBeat,
                                                       "Take " + std::to_string (takes + 1));
+            model::addRecordedControls (song, take, recordingInstrument, controls);
             if (! take.clips.empty())
             {
                 select = take.clips.front();
@@ -566,6 +569,7 @@ namespace ms::app
 
         // MIDI: one set of notes per pass (latency moves events earlier, maybe into the pass before).
         std::map<int, std::vector<model::RecordedNote>> midiPasses;
+        std::map<int, std::vector<model::RecordedControl>> controlPasses;
         if (recordingInstrument != model::invalidId && ! recordedMidi.empty())
         {
             const auto outLatencyBeats = status.sampleRate > 0.0 ? status.reportedOutputLatencySamples / status.sampleRate * bps : 0.0;
@@ -577,6 +581,7 @@ namespace ms::app
                     continue;   // a punch ends at the punch-out
                 events.push_back (e);
             }
+            controlPasses = model::controlsByPass (events, from, to);
             midiPasses = model::notesByPass (std::move (events), from, to, endBeat, wraps);
         }
         recordedMidi.clear();
@@ -632,6 +637,7 @@ namespace ms::app
         {
             // Build the pattern through the usual take path, then move its clips into the take.
             const auto made = model::addRecordedTake (song, trackId, recordingInstrument, list, from, to, "Take");
+            model::addRecordedControls (song, made, recordingInstrument, controlPasses[pass]);
             auto& clips = song.findTrack (trackId)->clips;
             for (const auto clipId : made.clips)
                 if (const auto it = std::find_if (clips.begin(), clips.end(), [clipId] (const auto& c) { return c.id == clipId; });
@@ -695,6 +701,8 @@ namespace ms::app
         checkpointFrom (std::move (before));
         juce::String text = "Imported " + file.getFileName() + ": " + juce::String (info.tracks) + (info.tracks == 1 ? " track, " : " tracks, ")
                           + juce::String (info.notes) + " notes";
+        if (info.controlPoints > 0)
+            text << " and " << info.controlPoints << " controller moves";
         if (info.tempoAdopted)
             text << ", tempo " << juce::String (song.bpm, 1) << " BPM from the file";
         else if (info.fileBpm > 0.0 && std::abs (info.fileBpm - song.bpm) > 0.01)

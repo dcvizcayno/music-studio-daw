@@ -1,5 +1,6 @@
 #include "PianoRollView.h"
 
+#include <ms/model/Controls.h>
 #include <ms/model/Recording.h>
 
 namespace ms::app
@@ -10,7 +11,9 @@ namespace ms::app
     {
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int keyboardWidth = 64;
-        constexpr int velocityHeight = 72;
+        constexpr int velocityHeight = 96;
+        constexpr int velocityLaneId = 1;
+        constexpr int controllerIdBase = 1000;   // laneBox id = base + CC number (or pitch bend lane)
         constexpr int resizeHandle = 6;
 
         bool isBlackKey (int key)
@@ -572,6 +575,9 @@ namespace ms::app
     };
 
     // =================================================================================
+    /** The lane under the notes: note velocities, or one MIDI controller (CC or pitch bend)
+        drawn as held steps. Controllers: drag to draw (on the snap grid), Shift-drag for a
+        straight line, right-drag to erase. */
     class PianoRollView::VelocityLane final : public juce::Component
     {
     public:
@@ -580,13 +586,131 @@ namespace ms::app
         void paint (juce::Graphics& g) override
         {
             g.fillAll (colour::canvas);
-            g.setColour (colour::hairline);
-            g.fillRect (0, 0, getWidth(), 1);
 
             const auto* inst = owner.studio.project().findInstrument (owner.studio.selectedInstrument());
             const auto c = inst != nullptr ? contentColour (inst->colour) : colour::accent;
-            const auto area = getLocalBounds().reduced (0, 8).toFloat();
+            const auto area = valueArea();
 
+            if (owner.lane < 0)
+                paintVelocity (g, c, area);
+            else
+                paintController (g, c, area);
+
+            g.setColour (colour::hairline);
+            g.fillRect (0, 0, getWidth(), 1);
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            owner.studio.checkpoint();
+            if (owner.lane < 0)
+            {
+                applyVelocity (e);
+                return;
+            }
+            auto* points = lanePoints (true);
+            if (points == nullptr)
+                return;
+            pressPoints = *points;
+            pressBeat = gridBeat (e.x);
+            pressValue = valueAt (e.y);
+            lastBeat = pressBeat;
+            lastValue = pressValue;
+            erasing = e.mods.isPopupMenu();
+            drawController (e);
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (owner.lane < 0)
+                applyVelocity (e);
+            else
+                drawController (e);
+        }
+
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (owner.lane >= 0)
+                if (auto* points = lanePoints (false))
+                {
+                    model::simplifyControls (*points);
+                    owner.studio.changed();
+                }
+            readout.clear();
+            repaint();
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            if (owner.lane < 0)
+                return;
+            hoverBeat = owner.xToBeat (e.x);
+            repaint();
+        }
+
+        void mouseExit (const juce::MouseEvent&) override
+        {
+            hoverBeat = -1.0;
+            repaint();
+        }
+
+    private:
+        [[nodiscard]] juce::Rectangle<float> valueArea() const { return getLocalBounds().reduced (0, 8).toFloat(); }
+
+        [[nodiscard]] float valueAt (int y) const
+        {
+            const auto area = valueArea();
+            auto v = juce::jlimit (0.0f, 1.0f, (area.getBottom() - static_cast<float> (y)) / area.getHeight());
+            if (model::isSwitchController (owner.lane))
+                v = v >= 0.5f ? 1.0f : 0.0f;
+            return v;
+        }
+
+        [[nodiscard]] double stepBeats() const
+        {
+            return owner.snap == Snap::off ? 1.0 / 32.0 : snapBeats (owner.snap, owner.studio.project().beatsPerBar());
+        }
+
+        /** The grid position under x, kept inside the pattern (points past its end never play). */
+        [[nodiscard]] double gridBeat (int x) const
+        {
+            const auto step = stepBeats();
+            auto beat = std::max (0.0, std::floor (owner.xToBeat (x) / step + 1.0e-9) * step);
+            if (const auto* p = owner.pattern())
+                beat = std::min (beat, std::max (0.0, p->lengthBeats() - step));
+            return beat;
+        }
+
+        [[nodiscard]] std::vector<model::ControlPoint>* lanePoints (bool create) const
+        {
+            auto* p = owner.pattern();
+            if (p == nullptr || owner.studio.selectedInstrument() == model::invalidId)
+                return nullptr;
+            if (! create)
+            {
+                const auto inst = p->controls.find (owner.studio.selectedInstrument());
+                if (inst == p->controls.end())
+                    return nullptr;
+                const auto it = inst->second.find (owner.lane);
+                return it != inst->second.end() ? &it->second : nullptr;
+            }
+            return &p->controls[owner.studio.selectedInstrument()][owner.lane];
+        }
+
+        [[nodiscard]] juce::String valueText (float v) const
+        {
+            if (owner.lane == model::pitchBendLane)
+            {
+                const auto semis = (v - 0.5f) * 4.0f;   // the built-in synth bends 2 semitones each way
+                return std::abs (semis) < 0.005f ? juce::String ("centre") : (semis > 0 ? "+" : "") + juce::String (semis, 2) + " st";
+            }
+            if (model::isSwitchController (owner.lane))
+                return v >= 0.5f ? "on" : "off";
+            return juce::String (juce::roundToInt (v * 127.0f));
+        }
+
+        void paintVelocity (juce::Graphics& g, juce::Colour c, juce::Rectangle<float> area)
+        {
             if (const auto* list = owner.notes())
                 for (const auto& n : *list)
                 {
@@ -601,21 +725,106 @@ namespace ms::app
                 }
         }
 
-        void mouseDown (const juce::MouseEvent& e) override
+        void paintController (juce::Graphics& g, juce::Colour c, juce::Rectangle<float> area)
         {
-            owner.studio.checkpoint();
-            apply (e);
+            const auto* p = owner.pattern();
+            const auto width = static_cast<float> (getWidth());
+            auto yOf = [area] (float v) { return area.getBottom() - area.getHeight() * v; };
+
+            // Beat lines and the centre line (where pitch bend and pan rest).
+            const auto bpb = owner.studio.project().beatsPerBar();
+            for (double b = std::floor (std::max (0.0, owner.viewStart)); owner.beatToX (b) < width; b += 1.0)
+            {
+                g.setColour (std::fmod (b, bpb) < 1.0e-6 ? colour::gridBar : colour::gridBeat);
+                g.fillRect (static_cast<float> (owner.beatToX (b)), 1.0f, 1.0f, static_cast<float> (getHeight() - 1));
+            }
+            const auto rest = model::controllerDefault (owner.lane);
+            g.setColour (colour::gridBar);
+            g.fillRect (0.0f, std::round (yOf (rest)), width, 1.0f);
+
+            // Past the pattern's end nothing plays.
+            if (p != nullptr)
+            {
+                const auto endX = static_cast<float> (owner.beatToX (p->lengthBeats()));
+                if (endX < width)
+                {
+                    g.setColour (colour::raised.withAlpha (0.6f));
+                    g.fillRect (juce::jmax (0.0f, endX), 1.0f, width - juce::jmax (0.0f, endX), static_cast<float> (getHeight() - 1));
+                }
+            }
+
+            const auto* points = lanePoints (false);
+            if (points != nullptr && ! points->empty())
+            {
+                // Held steps: each value runs flat until the next point.
+                juce::Path line, fill;
+                const auto base = yOf (rest);
+                float x = static_cast<float> (owner.beatToX (points->front().beat));
+                float y = yOf (points->front().value);
+                line.startNewSubPath (x, y);
+                fill.startNewSubPath (x, base);
+                fill.lineTo (x, y);
+                for (size_t i = 1; i < points->size(); ++i)
+                {
+                    const auto nx = static_cast<float> (owner.beatToX ((*points)[i].beat));
+                    const auto ny = yOf ((*points)[i].value);
+                    line.lineTo (nx, y);
+                    line.lineTo (nx, ny);
+                    fill.lineTo (nx, y);
+                    fill.lineTo (nx, ny);
+                    x = nx;
+                    y = ny;
+                }
+                const auto endX = p != nullptr ? static_cast<float> (owner.beatToX (p->lengthBeats())) : width;
+                line.lineTo (juce::jmax (x, endX), y);
+                fill.lineTo (juce::jmax (x, endX), y);
+                fill.lineTo (juce::jmax (x, endX), base);
+                fill.closeSubPath();
+
+                g.setColour (c.withAlpha (0.22f));
+                g.fillPath (fill);
+                g.setColour (c);
+                g.strokePath (line, juce::PathStrokeType (1.5f));
+
+                // Dots where the points are far enough apart to read.
+                const auto spacing = owner.pxPerBeat * stepBeats();
+                if (spacing >= 8.0 || points->size() < 64)
+                    for (const auto& pt : *points)
+                    {
+                        const auto px = static_cast<float> (owner.beatToX (pt.beat));
+                        if (px >= -4.0f && px <= width + 4.0f)
+                            g.fillEllipse (px - 2.5f, yOf (pt.value) - 2.5f, 5.0f, 5.0f);
+                    }
+            }
+            else if (p != nullptr)
+            {
+                g.setColour (colour::textFaint);
+                g.setFont (font (type::caption));
+                g.drawText ("Drag to draw " + juce::String (model::controllerName (owner.lane)) + ". Shift-drag draws a line, right-drag erases.",
+                            getLocalBounds().reduced (space::sm, 0), juce::Justification::centredLeft);
+            }
+
+            // Value readout: while drawing, the drawn value; otherwise the value under the mouse.
+            juce::String text = readout;
+            if (text.isEmpty() && hoverBeat >= 0.0)
+                text = valueText (points != nullptr ? model::controlValueAt (*points, hoverBeat, rest) : rest);
+            if (text.isNotEmpty())
+            {
+                g.setFont (font (type::caption, Weight::semibold));
+                const auto box = juce::Rectangle<int> (getWidth() - 96, 4, 88, 16);
+                g.setColour (colour::raised);
+                g.fillRoundedRectangle (box.toFloat(), 3.0f);
+                g.setColour (colour::text);
+                g.drawText (text, box, juce::Justification::centred);
+            }
         }
 
-        void mouseDrag (const juce::MouseEvent& e) override { apply (e); }
-
-    private:
-        void apply (const juce::MouseEvent& e)
+        void applyVelocity (const juce::MouseEvent& e)
         {
             auto* list = owner.notes();
             if (list == nullptr)
                 return;
-            const auto area = getLocalBounds().reduced (0, 8).toFloat();
+            const auto area = valueArea();
             const auto value = juce::jlimit (0.02f, 1.0f, (area.getBottom() - static_cast<float> (e.y)) / area.getHeight());
             const auto beat = owner.xToBeat (e.x);
             const auto tolerance = 6.0 / owner.pxPerBeat;
@@ -633,7 +842,48 @@ namespace ms::app
                 owner.studio.changed();
         }
 
+        void drawController (const juce::MouseEvent& e)
+        {
+            auto* points = lanePoints (true);
+            if (points == nullptr)
+                return;
+            const auto step = stepBeats();
+            const auto beat = gridBeat (e.x);
+            const auto value = valueAt (e.y);
+
+            if (erasing)
+            {
+                const auto from = std::min (pressBeat, beat), to = std::max (pressBeat, beat) + step;
+                *points = pressPoints;
+                model::replaceControlRange (*points, from, to, {});
+                readout = "erase";
+            }
+            else if (e.mods.isShiftDown())
+            {
+                // A straight line from where the drag began, redrawn as the mouse moves.
+                *points = pressPoints;
+                const auto line = model::controlLine (pressBeat, pressValue, beat, value, step);
+                model::replaceControlRange (*points, std::min (pressBeat, beat), std::max (pressBeat, beat) + step * 0.5, line);
+                readout = valueText (value);
+            }
+            else
+            {
+                // Freehand: fill every grid step between the last position and this one.
+                const auto line = model::controlLine (lastBeat, lastValue, beat, value, step);
+                model::replaceControlRange (*points, std::min (lastBeat, beat), std::max (lastBeat, beat) + step * 0.5, line);
+                lastBeat = beat;
+                lastValue = value;
+                readout = valueText (value);
+            }
+            owner.studio.changed();
+        }
+
         PianoRollView& owner;
+        std::vector<model::ControlPoint> pressPoints;
+        double pressBeat = 0.0, lastBeat = 0.0, hoverBeat = -1.0;
+        float pressValue = 0.0f, lastValue = 0.0f;
+        bool erasing = false;
+        juce::String readout;
     };
 
     // =================================================================================
@@ -650,6 +900,16 @@ namespace ms::app
         snapBox.setSelectedId (menuFromSnap (snap), juce::dontSendNotification);
         snapBox.onChange = [this] { snap = snapFromMenu (snapBox.getSelectedId()); };
         addAndMakeVisible (snapBox);
+
+        laneBox.setTooltip ("What the lane under the notes edits: note velocity, or a MIDI controller such as the mod wheel, sustain pedal or pitch bend");
+        laneBox.onChange = [this]
+        {
+            if (updatingHeader)
+                return;
+            const auto id = laneBox.getSelectedId();
+            showLane (id >= controllerIdBase ? id - controllerIdBase : -1);
+        };
+        addAndMakeVisible (laneBox);
 
         quantizeButton.setLabel ("Quantize");
         quantizeButton.setTooltip ("Move notes onto the grid (Q). Works on the selected notes, or all of them");
@@ -745,6 +1005,7 @@ namespace ms::app
                 selected = i - 1;
         }
         instrumentBox.setSelectedItemIndex (selected, juce::dontSendNotification);
+        refreshLaneBox();
         const auto* p = pattern();
         patternLabel.setText (p != nullptr ? "in  " + juce::String::fromUTF8 (p->name.c_str()) : juce::String ("No pattern"),
                               juce::dontSendNotification);
@@ -760,6 +1021,53 @@ namespace ms::app
         }
     }
 
+    void PianoRollView::refreshLaneBox()
+    {
+        // Lanes with data in this pattern (for the selected instrument) are marked.
+        std::set<int> used;
+        if (const auto* p = pattern())
+            if (const auto it = p->controls.find (studio.selectedInstrument()); it != p->controls.end())
+                for (const auto& [number, points] : it->second)
+                    if (! points.empty())
+                        used.insert (number);
+        auto label = [&used] (int number, const juce::String& name)
+        {
+            return used.count (number) != 0 ? name + "  (in use)" : name;
+        };
+
+        const juce::ScopedValueSetter<bool> guard (updatingHeader, true);
+        laneBox.clear (juce::dontSendNotification);
+        laneBox.addItem ("Velocity", velocityLaneId);
+        laneBox.addSeparator();
+        std::set<int> listed;
+        for (const auto& c : model::commonControllers())
+        {
+            // Short names fit the box; the corner under the keys shows the CC number.
+            laneBox.addItem (label (c.lane, c.name), controllerIdBase + c.lane);
+            listed.insert (c.lane);
+        }
+        juce::PopupMenu other;
+        for (int group = 0; group < 120; group += 20)
+        {
+            juce::PopupMenu sub;
+            for (int cc = group; cc < std::min (group + 20, 120); ++cc)
+                sub.addItem (controllerIdBase + cc, label (cc, juce::String (juce::CharPointer_UTF8 (model::controllerName (cc).c_str()))));
+            other.addSubMenu ("CC " + juce::String (group) + " to " + juce::String (std::min (group + 19, 119)), sub);
+        }
+        laneBox.getRootMenu()->addSubMenu ("Other controller", other);
+        laneBox.setSelectedId (lane < 0 ? velocityLaneId : controllerIdBase + lane, juce::dontSendNotification);
+        if (lane >= 0 && listed.count (lane) == 0)
+            laneBox.setText (juce::String (juce::CharPointer_UTF8 (model::controllerName (lane).c_str())), juce::dontSendNotification);
+    }
+
+    void PianoRollView::showLane (int laneNumber)
+    {
+        lane = laneNumber < 0 || laneNumber > model::pitchBendLane ? -1 : laneNumber;
+        refreshLaneBox();
+        velocity->repaint();
+        repaint();
+    }
+
     void PianoRollView::paint (juce::Graphics& g)
     {
         drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
@@ -768,7 +1076,8 @@ namespace ms::app
         g.fillRect (corner);
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption, Weight::semibold));
-        g.drawText ("VELOCITY", corner.withTrimmedBottom (10), juce::Justification::centred);
+        const juce::String name = lane < 0 ? "VELOCITY" : lane == model::pitchBendLane ? "BEND" : "CC " + juce::String (lane);
+        g.drawText (name, corner.withTrimmedBottom (10), juce::Justification::centred);
     }
 
     void PianoRollView::quantize (float strength, bool lengths)
@@ -809,10 +1118,13 @@ namespace ms::app
         bar.removeFromLeft (dockTabsWidth + 28);
         instrumentBox.setBounds (bar.removeFromLeft (170));
         bar.removeFromLeft (space::sm);
-        patternLabel.setBounds (bar.removeFromLeft (200));
         snapBox.setBounds (bar.removeFromRight (118));
         bar.removeFromRight (space::sm);
         quantizeButton.setBounds (bar.removeFromRight (104));
+        bar.removeFromRight (space::sm);
+        laneBox.setBounds (bar.removeFromRight (176));
+        bar.removeFromRight (space::sm);
+        patternLabel.setBounds (bar.removeFromLeft (std::min (200, bar.getWidth())));   // the pattern name gives way first
 
         hScroll.setBounds (r.removeFromBottom (10).withTrimmedLeft (keyboardWidth).withTrimmedRight (10));
         auto velocityRow = r.removeFromBottom (velocityHeight);
