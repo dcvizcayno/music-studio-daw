@@ -333,3 +333,246 @@ TEST_CASE ("A missing pad file is reported, not played", "[looper]")
     run (player, 2);
     CHECK (player.looperPadState (5) == PadState::stopped);
 }
+
+// ---------------------------------------------------------------------------------------
+// ADR-0037: groups, one-shots, loop launch, late taps, Hear Input, open recordings,
+// count-in, a free first loop's tempo, and the pad events performance capture uses.
+
+namespace
+{
+    std::vector<engine::ProjectPlayer::LooperEvent> events (engine::ProjectPlayer& player)
+    {
+        std::vector<engine::ProjectPlayer::LooperEvent> out;
+        player.takeLooperEvents (out);
+        return out;
+    }
+
+    int blocksFor (double beats) { return static_cast<int> (std::ceil (beats * samplesPerBeat / block)); }
+}
+
+TEST_CASE ("A group lets one pad play at a time", "[looper]")
+{
+    TempDir t;
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto song = songWithPad (clickLoop (t, "a"), 4.0);
+    song.looper.pads[1] = song.looper.pads[0];
+    song.looper.pads[0].group = 1;
+    song.looper.pads[1].group = 1;
+    song.looper.quantize = model::LaunchQuantize::off;
+    player.setProject (song);
+
+    player.looperLaunch (0);
+    player.play();
+    run (player, 8);
+    CHECK (player.looperPadState (0) == PadState::playing);
+    player.looperLaunch (1);
+    run (player, 4);
+    CHECK (player.looperPadState (1) == PadState::playing);
+    CHECK (player.looperPadState (0) == PadState::stopped);
+
+    const auto e = events (player);
+    REQUIRE (e.size() == 3);
+    CHECK ((e[0].pad == 0 && e[0].started));
+    CHECK ((e[1].pad == 0 && ! e[1].started));
+    CHECK ((e[2].pad == 1 && e[2].started));
+    CHECK (e[1].beat == e[2].beat);   // the swap is instant
+}
+
+TEST_CASE ("A one-shot pad plays its loop once", "[looper]")
+{
+    TempDir t;
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto song = songWithPad (clickLoop (t, "a"), 4.0);
+    song.looper.pads[0].oneShot = true;
+    player.setProject (song);
+    player.looperLaunch (0);
+    player.play();
+    const auto at = clicks (run (player, (samplesPerBar * 3) / block));
+    REQUIRE (at.size() == 1);
+    CHECK (at[0] == clickOffset);
+    CHECK (player.looperPadState (0) == PadState::stopped);
+    const auto e = events (player);
+    REQUIRE (e.size() == 2);
+    CHECK_FALSE (e[1].started);
+    CHECK (std::abs (e[1].beat - 4.0) < 1.0e-9);
+}
+
+TEST_CASE ("Loop-start launch waits for the longest playing loop", "[looper]")
+{
+    TempDir t;
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto song = songWithPad (clickLoop (t, "a", samplesPerBar * 2), 8.0);   // a two-bar loop
+    song.looper.pads[1].audioFile = clickLoop (t, "b").getFullPathName().toStdString();
+    song.looper.pads[1].lengthBeats = 4.0;
+    song.looper.quantize = model::LaunchQuantize::loop;
+    player.setProject (song);
+
+    player.looperLaunch (0);   // nothing plays yet: the first pad waits for a bar (beat 0)
+    player.play();
+    run (player, blocksFor (2.5));
+    REQUIRE (player.looperPadState (0) == PadState::playing);
+    player.looperLaunch (1);   // past beat 2.5: the next bar is beat 4, the loop's start beat 8
+    run (player, blocksFor (4.0));
+    CHECK (player.looperPadState (1) == PadState::queuedPlay);
+    run (player, blocksFor (2.0));
+    CHECK (player.looperPadState (1) == PadState::playing);
+    const auto e = events (player);
+    REQUIRE (e.size() == 2);
+    CHECK (e[1].pad == 1);
+    CHECK (std::abs (e[1].beat - 8.0) < 1.0e-9);
+}
+
+TEST_CASE ("A tap just after a launch point counts for it", "[looper]")
+{
+    TempDir t;
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (songWithPad (clickLoop (t, "a"), 4.0));
+    player.play();
+    // 32 ms after bar 2 starts (beat 4): inside the grace window.
+    const auto late = (samplesPerBar + 1536 + block - 1) / block;
+    run (player, late);
+    player.looperLaunch (0);
+    const auto out = run (player, (samplesPerBar * 2) / block);
+    CHECK (player.looperPadState (0) == PadState::playing);
+    const auto e = events (player);
+    REQUIRE (e.size() == 1);
+    CHECK (e[0].anchorBeat == 4.0);   // in phase with the bar it was meant for
+    // Its next click is on bar 3, in time (the first one, before the tap, is lost).
+    const auto at = clicks (out);
+    REQUIRE_FALSE (at.empty());
+    CHECK (std::abs (at[0] - (2 * samplesPerBar + clickOffset - late * block)) <= 1);
+
+    // A tap well after the point waits for the next one.
+    player.looperStop (0);
+    run (player, blocksFor (4.0));
+    run (player, blocksFor (1.0));   // a beat into a bar
+    player.looperLaunch (0);
+    run (player, 2);
+    CHECK (player.looperPadState (0) == PadState::queuedPlay);
+}
+
+TEST_CASE ("Hear Input plays the input to the master and the meter reads it", "[looper]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project song;
+    player.setProject (song);
+    const std::vector<float> input (static_cast<size_t> (block * 8), 0.3f);
+    float quiet = 0.0f;
+    for (const auto v : run (player, 4, input))
+        quiet = std::max (quiet, std::fabs (v));
+    CHECK (quiet < 1.0e-6f);
+    CHECK (player.takeLooperInputLevel() > 0.29f);   // the meter shows it either way
+
+    song.looper.hearInput = true;
+    player.setProject (song);
+    run (player, 2, input);
+    float heard = 0.0f;
+    for (const auto v : run (player, 2, input))
+        heard = std::max (heard, std::fabs (v));
+    CHECK (heard > 0.1f);
+}
+
+TEST_CASE ("An open recording closes on the next bar", "[looper]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project song;
+    song.loopEnabled = false;
+    player.setProject (song);
+    REQUIRE (player.looperRecord (1, 0.0, 0, engine::ProjectPlayer::LoopRecordStart {}));
+    std::vector<float> input (static_cast<size_t> (samplesPerBar * 4), 0.0f);
+    input[static_cast<size_t> (samplesPerBeat)] = 0.8f;
+    player.play();
+    run (player, blocksFor (6.0), input);
+    CHECK (player.looperRecordPhase() == Phase::recording);
+    CHECK (player.looperRecordIsOpen());
+    player.looperCloseRecording();
+    run (player, blocksFor (2.5), input, blocksFor (6.0) * block);
+    REQUIRE (player.looperRecordPhase() == Phase::done);
+
+    int pad = -1;
+    double beats = 0.0, rate = 0.0;
+    juce::AudioBuffer<float> loop;
+    REQUIRE (player.copyFinishedLoop (pad, beats, loop, rate));
+    CHECK (pad == 1);
+    CHECK (beats == 8.0);
+    CHECK (loop.getNumSamples() == 2 * samplesPerBar);
+    CHECK (loop.getSample (0, samplesPerBeat) > 0.7f);
+    player.looperReleaseRecording();
+}
+
+TEST_CASE ("A free recording starts at once and closes where you press", "[looper]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project song;
+    song.loopEnabled = false;
+    player.setProject (song);
+    engine::ProjectPlayer::LoopRecordStart start;
+    start.atOnce = true;
+    REQUIRE (player.looperRecord (0, 0.0, 0, start));
+    player.play();
+    run (player, 300);   // it starts on the first block
+    player.looperCloseRecording();
+    run (player, 2);
+    REQUIRE (player.looperRecordPhase() == Phase::done);
+    int pad = -1;
+    double beats = 0.0, rate = 0.0;
+    juce::AudioBuffer<float> loop;
+    REQUIRE (player.copyFinishedLoop (pad, beats, loop, rate));
+    CHECK (loop.getNumSamples() == 300 * block);
+    CHECK (std::abs (beats - 300.0 * block / samplesPerBeat) < 1.0e-9);
+    CHECK (player.looperRecordStartBeat() == 0.0);
+    CHECK (player.looperPadState (0) == PadState::playing);
+    player.looperReleaseRecording();
+}
+
+TEST_CASE ("A count-in delays a new recording to the bar after it", "[looper]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project song;
+    song.loopEnabled = false;
+    player.setProject (song);
+    engine::ProjectPlayer::LoopRecordStart start;
+    start.countInBeats = 4.0;
+    REQUIRE (player.looperRecord (0, 4.0, 0, start));
+    player.play();
+    run (player, blocksFor (3.5));
+    CHECK (player.looperRecordPhase() == Phase::armed);
+    run (player, blocksFor (5.0));
+    REQUIRE (player.looperRecordPhase() == Phase::done);
+    CHECK (player.looperRecordStartBeat() == 4.0);
+    player.looperReleaseRecording();
+}
+
+TEST_CASE ("A tempo set by a free loop keeps the pads in time", "[looper]")
+{
+    TempDir t;
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto song = songWithPad (clickLoop (t, "a"), 4.0);   // two seconds at 120 BPM
+    song.looper.quantize = model::LaunchQuantize::off;
+    player.setProject (song);
+    player.looperLaunch (0);
+    player.play();
+    auto first = run (player, 100);
+
+    // The same two seconds now count as two beats at 60 BPM.
+    song.bpm = 60.0;
+    song.looper.pads[0].lengthBeats = 2.0;
+    player.looperKeepTimeOnTempoChange();
+    player.setProject (song);
+    const auto rest = run (player, (samplesPerBar * 2) / block);
+    first.insert (first.end(), rest.begin(), rest.end());
+    const auto at = clicks (first);
+    REQUIRE (at.size() >= 3);
+    CHECK (at[0] == clickOffset);
+    CHECK (std::abs (at[1] - samplesPerBar - clickOffset) <= 2);
+    CHECK (std::abs (at[2] - 2 * samplesPerBar - clickOffset) <= 2);
+}

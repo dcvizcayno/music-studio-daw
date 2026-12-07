@@ -1249,18 +1249,36 @@ namespace ms::assistant
         // ---- looper (ADR-0023): the co-producer arranges pads; recording and launching stay with the user
         ToolResult setLooper (model::Project& p, Args& a)
         {
-            const auto bars = a.integer ("record_bars", 1, model::Looper::maxRecordBars);
+            const auto bars = a.integer ("record_bars", 0, model::Looper::maxRecordBars);
             const auto launch = a.text ("launch", 8);
+            const auto bank = a.integer ("pads_shown", 8, 16);
+            const auto hear = a.boolean ("hear_input");
+            const auto capture = a.boolean ("capture_performance");
+            const auto freeTempo = a.boolean ("first_loop_sets_tempo");
             if (! a.ok()) return ToolResult::failure (a.error);
             juce::StringArray changes;
-            if (bars) { p.looper.recordBars = *bars; changes.add ("records " + juce::String (*bars) + " bars"); }
+            if (bars)
+            {
+                p.looper.recordBars = *bars;
+                changes.add (*bars == 0 ? juce::String ("records until pressed again") : "records " + juce::String (*bars) + " bars");
+            }
             if (launch)
             {
                 const auto q = launch->toLowerCase();
-                if (q != "bar" && q != "beat" && q != "off") return ToolResult::failure ("launch must be bar, beat or off");
-                p.looper.quantize = q == "beat" ? model::LaunchQuantize::beat : q == "off" ? model::LaunchQuantize::off : model::LaunchQuantize::bar;
+                if (q != "bar" && q != "beat" && q != "off" && q != "loop") return ToolResult::failure ("launch must be bar, beat, loop or off");
+                p.looper.quantize = q == "beat" ? model::LaunchQuantize::beat : q == "off" ? model::LaunchQuantize::off
+                                  : q == "loop" ? model::LaunchQuantize::loop : model::LaunchQuantize::bar;
                 changes.add ("launches on the next " + q);
             }
+            if (bank)
+            {
+                if (*bank != 8 && *bank != 16) return ToolResult::failure ("pads_shown must be 8 or 16");
+                p.looper.bankSize = *bank;
+                changes.add ("shows " + juce::String (*bank) + " pads");
+            }
+            if (hear)      { p.looper.hearInput = *hear; changes.add (*hear ? "hears the input" : "input not heard"); }
+            if (capture)   { p.looper.capturePerformance = *capture; changes.add (*capture ? "writes performances to tracks" : "keeps performances off the tracks"); }
+            if (freeTempo) { p.looper.firstLoopSetsTempo = *freeTempo; changes.add (*freeTempo ? "first loop sets the tempo" : "fixed tempo"); }
             if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
             p.changed();
             return ToolResult::success (var ("ok"), "Looper " + changes.joinIntoString (", "));
@@ -1311,6 +1329,8 @@ namespace ms::assistant
             const auto channel = a.integer ("channel", 0, static_cast<int> (p.mixer.size()) - 1);
             const auto bars = a.number ("length_bars", 0.25, 64.0);
             const auto clear = a.boolean ("clear");
+            const auto group = a.text ("group", 4);
+            const auto oneShot = a.boolean ("one_shot");
             if (! a.ok()) return ToolResult::failure (a.error);
             auto& slot = p.looper.pads[static_cast<size_t> (*pad - 1)];
             juce::StringArray changes;
@@ -1318,6 +1338,18 @@ namespace ms::assistant
             if (name) { slot.name = name->toStdString(); changes.add ("named " + *name); }
             if (level) { slot.gain = juce::Decibels::decibelsToGain (static_cast<float> (*level), -60.0f); changes.add (juce::String (*level, 1) + " dB"); }
             if (channel) { slot.mixerChannel = *channel; changes.add ("to channel " + juce::String (*channel)); }
+            if (group)
+            {
+                const auto g = group->trim().toUpperCase();
+                int index = 0;
+                if (g.length() == 1 && juce::String ("ABCD").contains (g))
+                    index = juce::String ("ABCD").indexOf (g) + 1;
+                else if (g != "NONE" && g.isNotEmpty())
+                    return ToolResult::failure ("group must be A, B, C, D or none");
+                slot.group = index;
+                changes.add (index == 0 ? juce::String ("no group") : "group " + g);
+            }
+            if (oneShot) { slot.oneShot = *oneShot; changes.add (*oneShot ? "one-shot" : "loops"); }
             if (bars)
             {
                 if (slot.audioFile.empty()) return ToolResult::failure ("pad " + juce::String (*pad) + " holds no audio");
@@ -1540,8 +1572,12 @@ namespace ms::assistant
                                   { "remove", prop ("boolean", "true deletes the marker.") } },
                                 {}) }, setMarker },
                     { { "set_looper", "Looper settings: how many bars a new loop recording lasts, and when pads start and stop after a press.",
-                        schema ({ { "record_bars", prop ("integer", "1..16 bars.") },
-                                  { "launch", prop ("string", "bar, beat or off (at once).") } },
+                        schema ({ { "record_bars", prop ("integer", "1..16 bars; 0 = records until the user presses the pad again.") },
+                                  { "launch", prop ("string", "bar, beat, loop (the longest playing loop's start) or off (at once).") },
+                                  { "pads_shown", prop ("integer", "8 or 16 pads in the view (hidden pads keep their audio).") },
+                                  { "hear_input", prop ("boolean", "The audio input plays to the master.") },
+                                  { "capture_performance", prop ("boolean", "On transport stop, what the pads played is written to tracks.") },
+                                  { "first_loop_sets_tempo", prop ("boolean", "The first loop is recorded free and sets the song tempo.") } },
                                 {}) }, setLooper },
                     { { "set_looper_pad", "Change a looper pad (1..16, see get_song): its name, level, mixer channel or loop length, or clear it. You cannot record or launch pads: the user does that live.",
                         schema ({ { "pad", prop ("integer", "Pad number, 1..16.") },
@@ -1549,6 +1585,8 @@ namespace ms::assistant
                                   { "level_db", prop ("number", "-60..+6 dB.") },
                                   { "channel", prop ("integer", "Mixer channel, 0 = master.") },
                                   { "length_bars", prop ("number", "Loop length in bars; the audio is stretched to fit.") },
+                                  { "group", prop ("string", "A, B, C, D (one pad of a group plays at a time) or none.") },
+                                  { "one_shot", prop ("boolean", "true: the pad plays once, then stops.") },
                                   { "clear", prop ("boolean", "true empties the pad.") } },
                                 { "pad" }) }, setLooperPad },
                     { { "split_clips", "Cut every clip on a track that crosses a bar position into two; the parts keep playing the same material.",
@@ -1806,7 +1844,12 @@ namespace ms::assistant
             auto lo = obj();
             put (lo, "record_bars", p.looper.recordBars);
             put (lo, "launch", juce::String (p.looper.quantize == model::LaunchQuantize::beat ? "beat"
-                                           : p.looper.quantize == model::LaunchQuantize::off ? "off" : "bar"));
+                                           : p.looper.quantize == model::LaunchQuantize::off ? "off"
+                                           : p.looper.quantize == model::LaunchQuantize::loop ? "loop" : "bar"));
+            put (lo, "pads_shown", p.looper.bankSize);
+            put (lo, "hear_input", p.looper.hearInput);
+            put (lo, "capture_performance", p.looper.capturePerformance);
+            put (lo, "first_loop_sets_tempo", p.looper.firstLoopSetsTempo);
             juce::Array<var> pads;
             for (size_t i = 0; i < p.looper.pads.size(); ++i)
             {
@@ -1822,6 +1865,9 @@ namespace ms::assistant
                     put (po, "length_bars", slot.lengthBeats / p.beatsPerBar());
                     put (po, "level_db", juce::Decibels::gainToDecibels (slot.gain, -60.0f));
                     put (po, "channel", slot.mixerChannel);
+                    if (slot.group > 0) put (po, "group", juce::String ("ABCD").substring (slot.group - 1, slot.group));
+                    if (slot.oneShot)   put (po, "one_shot", true);
+                    if (! slot.undoLayers.empty()) put (po, "layers", static_cast<int> (slot.undoLayers.size()) + 1);
                 }
                 pads.add (po);
             }

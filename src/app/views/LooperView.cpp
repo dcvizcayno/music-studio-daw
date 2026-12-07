@@ -11,7 +11,9 @@ namespace ms::app
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int footerHeight = 24;
         constexpr std::array<int, 5> lengthChoices { 1, 2, 4, 8, 16 };
-        const juce::String padKeys ("12345678qwertyui");   // top row, then the row below
+        const juce::String padKeys ("1234567890qwerty");    // pads 1-10 on the digits, 11-16 below
+        const juce::String shiftedDigits ("!@#$%^&*()");      // Shift+digit on a US layout
+        const juce::String groupNames (" ABCD");
 
         juce::String barsText (double beats, double beatsPerBar)
         {
@@ -38,24 +40,40 @@ namespace ms::app
 
         for (const auto bars : lengthChoices)
             lengthBox.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), bars);
-        lengthBox.setTooltip ("Length of a new loop recording");
-        lengthBox.onChange = [this] { studio.looperSetRecordBars (lengthBox.getSelectedId()); };
+        lengthBox.addItem ("Free", 100);
+        lengthBox.setTooltip ("Length of a new loop recording. Free: it runs until you press the pad again, then closes on the next bar");
+        lengthBox.onChange = [this] { const auto id = lengthBox.getSelectedId(); studio.looperSetRecordBars (id == 100 ? 0 : id); };
         addAndMakeVisible (lengthBox);
 
         quantizeBox.addItem ("Next bar", 1);
         quantizeBox.addItem ("Next beat", 2);
         quantizeBox.addItem ("At once", 3);
-        quantizeBox.setTooltip ("When a pad starts or stops after you press it");
+        quantizeBox.addItem ("Loop start", 4);
+        quantizeBox.setTooltip ("When a pad starts or stops after you press it. Loop start waits for the longest playing loop to come round. "
+                                "A press just after the point still counts for it");
         quantizeBox.onChange = [this]
         {
             const auto id = quantizeBox.getSelectedId();
-            studio.looperSetQuantize (id == 2 ? model::LaunchQuantize::beat : id == 3 ? model::LaunchQuantize::off : model::LaunchQuantize::bar);
+            studio.looperSetQuantize (id == 2 ? model::LaunchQuantize::beat : id == 3 ? model::LaunchQuantize::off
+                                    : id == 4 ? model::LaunchQuantize::loop : model::LaunchQuantize::bar);
         };
         addAndMakeVisible (quantizeBox);
 
         stopAllButton.setLabel ("Stop all");
         stopAllButton.onClick = [this] { studio.looperStopAll(); };
         addAndMakeVisible (stopAllButton);
+
+        bankButton.setClickingTogglesState (false);
+        bankButton.onClick = [this] { studio.looperSetBankSize (visiblePads() == 8 ? 16 : 8); };
+        addAndMakeVisible (bankButton);
+
+        hearButton.setClickingTogglesState (false);
+        hearButton.setLabel ("Hear input");
+        hearButton.onClick = [this] { studio.looperSetHearInput (! studio.project().looper.hearInput); };
+        addAndMakeVisible (hearButton);
+
+        optionsButton.onClick = [this] { showOptionsMenu(); };
+        addAndMakeVisible (optionsButton);
 
         studio.addListener (this);
         refresh();
@@ -73,8 +91,14 @@ namespace ms::app
         lengthBox.setSelectedId (looper.recordBars, juce::dontSendNotification);
         if (lengthBox.getSelectedId() == 0)
             lengthBox.setText (juce::String (looper.recordBars) + " bars", juce::dontSendNotification);
-        quantizeBox.setSelectedId (looper.quantize == model::LaunchQuantize::beat ? 2 : looper.quantize == model::LaunchQuantize::off ? 3 : 1,
+        if (looper.recordBars <= 0)
+            lengthBox.setSelectedId (100, juce::dontSendNotification);
+        quantizeBox.setSelectedId (looper.quantize == model::LaunchQuantize::beat ? 2 : looper.quantize == model::LaunchQuantize::off ? 3
+                                 : looper.quantize == model::LaunchQuantize::loop ? 4 : 1,
                                    juce::dontSendNotification);
+        bankButton.setLabel (juce::String (visiblePads()) + " pads");
+        hearButton.setToggleState (looper.hearInput, juce::dontSendNotification);
+        optionsButton.setToggleState (looper.firstLoopSetsTempo || ! looper.capturePerformance, juce::dontSendNotification);
         repaint();
     }
 
@@ -87,22 +111,44 @@ namespace ms::app
             blinkCounter = 0;
             blink = ! blink;
         }
+        meterLevel = std::max (studio.looperInputLevel(), meterLevel * 0.85f);
         repaint();
+    }
+
+    int LooperView::visiblePads() const
+    {
+        return studio.project().looper.bankSize == 8 ? 8 : model::Looper::numPads;
+    }
+
+    int LooperView::padForKey (const juce::KeyPress& key)
+    {
+        const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+        if (const auto shifted = shiftedDigits.indexOfChar (c); shifted >= 0)
+            return shifted;
+        if (auto pad = padKeys.indexOfChar (c); pad >= 0)
+            return pad;
+        const auto code = key.getKeyCode();   // some layouts report Shift+digit as the digit's key code only
+        if (code >= '0' && code <= '9')
+            return code == '0' ? 9 : code - '1';
+        return -1;
     }
 
     juce::Rectangle<int> LooperView::padBounds (int pad) const
     {
+        const auto cols = columns();
+        if (pad < 0 || pad >= visiblePads())
+            return {};
         const auto area = getLocalBounds().withTrimmedTop (headerBarHeight).withTrimmedBottom (footerHeight).reduced (space::lg, space::md);
-        const auto rows = (model::Looper::numPads + columns - 1) / columns;
-        const auto cellW = (area.getWidth() - space::sm * (columns - 1)) / columns;
+        const auto rows = (visiblePads() + cols - 1) / cols;
+        const auto cellW = (area.getWidth() - space::sm * (cols - 1)) / cols;
         const auto cellH = std::max (24, (area.getHeight() - space::sm * (rows - 1)) / rows);
-        const auto col = pad % columns, row = pad / columns;
+        const auto col = pad % cols, row = pad / cols;
         return { area.getX() + col * (cellW + space::sm), area.getY() + row * (cellH + space::sm), cellW, cellH };
     }
 
     int LooperView::padAt (juce::Point<int> p) const
     {
-        for (int i = 0; i < model::Looper::numPads; ++i)
+        for (int i = 0; i < visiblePads(); ++i)
             if (padBounds (i).contains (p))
                 return i;
         return -1;
@@ -111,15 +157,30 @@ namespace ms::app
     void LooperView::paint (juce::Graphics& g)
     {
         drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
-        for (int i = 0; i < model::Looper::numPads; ++i)
+        for (int i = 0; i < visiblePads(); ++i)
             paintPad (g, i);
+
+        // The input meter, under Hear input: it shows the input whether or not you hear it.
+        {
+            const auto b = hearButton.getBounds().toFloat();
+            auto meter = juce::Rectangle<float> (b.getX() + 4.0f, b.getBottom() + 1.0f, b.getWidth() - 8.0f, 2.0f);
+            g.setColour (colour::line);
+            g.fillRect (meter);
+            const auto db = juce::Decibels::gainToDecibels (meterLevel, -60.0f);
+            const auto fraction = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+            g.setColour (meterLevel >= 0.99f ? colour::record : colour::accent);
+            g.fillRect (meter.withWidth (meter.getWidth() * fraction));
+        }
 
         auto footer = getLocalBounds().removeFromBottom (footerHeight).reduced (space::lg, 0);
         g.setFont (font (type::caption));
         g.setColour (colour::textFaint);
-        g.drawText ("Click an empty pad to record from the input. Click to start or stop, Shift+click to overdub, right-click for more. "
-                    "Keys 1-8 and Q-I press the pads.",
-                    footer, juce::Justification::centredLeft);
+        juce::String help ("Click an empty pad to record. Click to start or stop, Shift+click to overdub, right-click for groups, one-shot and layers. "
+                           "Keys 1-9 and 0");
+        help << (visiblePads() > 10 ? ", Q-Y" : "") << " press pads, Esc stops all.";
+        if (studio.project().looper.capturePerformance)
+            help << " Stopping writes what played to tracks.";
+        g.drawText (help, footer, juce::Justification::centredLeft, true);
     }
 
     void LooperView::paintPad (juce::Graphics& g, int pad)
@@ -136,6 +197,8 @@ namespace ms::app
         const bool queued = state == PadState::queuedPlay || state == PadState::queuedStop;
 
         const auto r = padBounds (pad).toFloat();
+        if (r.isEmpty())
+            return;
         const auto radiusPx = size::radius;
 
         // Surface
@@ -176,6 +239,19 @@ namespace ms::app
         g.setFont (monoFont (type::caption));
         g.setColour (colour::textFaint);
         g.drawText (padKeys.substring (pad, pad + 1).toUpperCase(), top.removeFromRight (14), juce::Justification::centredRight);
+        juce::String badges;   // group, one-shot and layers, beside the key
+        if (slot.group > 0)
+            badges << groupNames.substring (slot.group, slot.group + 1);
+        if (slot.oneShot)
+            badges << (badges.isEmpty() ? "" : " ") << "1x";
+        if (! slot.undoLayers.empty())
+            badges << (badges.isEmpty() ? "" : " ") << "L" << juce::String (static_cast<int> (slot.undoLayers.size()) + 1);
+        if (badges.isNotEmpty())
+        {
+            g.setColour (colour::textDim);
+            g.drawText (badges, top.removeFromRight (juce::GlyphArrangement::getStringWidthInt (monoFont (type::caption), badges) + space::sm),
+                        juce::Justification::centredRight);
+        }
 
         g.setFont (font (type::label, Weight::medium));
         g.setColour (slot.empty() && ! recordingHere ? colour::textDim : colour::text);
@@ -187,7 +263,8 @@ namespace ms::app
         if (armed)
             detail = player.looperRecordIsOverdub() ? "Overdub waits for the loop start" : "Recording from the next bar";
         else if (capturing)
-            detail = player.looperRecordIsOverdub() ? "Overdubbing" : "Recording";
+            detail = player.looperRecordIsOverdub() ? "Overdubbing"
+                   : player.looperRecordIsOpen() ? "Recording: press to close" : "Recording";
         else if (slot.empty())
             detail = "Empty: click to record";
         else
@@ -207,7 +284,13 @@ namespace ms::app
     {
         auto bar = getLocalBounds().removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidth + 28);
+        optionsButton.setBounds (bar.removeFromRight (bar.getHeight()));
+        bar.removeFromRight (space::xs);
         stopAllButton.setBounds (bar.removeFromRight (84));
+        bar.removeFromRight (space::xs);
+        hearButton.setBounds (bar.removeFromRight (104));
+        bar.removeFromRight (space::xs);
+        bankButton.setBounds (bar.removeFromRight (84));
         bar.removeFromRight (space::md);
         quantizeBox.setBounds (bar.removeFromRight (104));
         bar.removeFromRight (space::xs);
@@ -224,6 +307,7 @@ namespace ms::app
         const auto pad = padAt (e.getPosition());
         if (pad < 0)
             return;
+        lastPad = pad;
         if (e.mods.isPopupMenu())
             showPadMenu (pad);
         else if (e.mods.isShiftDown())
@@ -251,12 +335,28 @@ namespace ms::app
 
     bool LooperView::keyPressed (const juce::KeyPress& key)
     {
-        if (key.getModifiers().isCommandDown() || key.getModifiers().isAltDown())
+        const auto mods = key.getModifiers();
+        if (key == juce::KeyPress::escapeKey)
+        {
+            studio.looperStopAll();
+            return true;
+        }
+        if (mods.isCommandDown() && ! mods.isAltDown() && lastPad >= 0)
+        {
+            // Layers first; with none to undo the song's own undo takes the key.
+            const auto code = juce::CharacterFunctions::toLowerCase (static_cast<juce::juce_wchar> (key.getKeyCode()));
+            if (code == 'z' && ! mods.isShiftDown())
+                return studio.looperUndoLayer (lastPad);
+            if (code == 'y' || (code == 'z' && mods.isShiftDown()))
+                return studio.looperRedoLayer (lastPad);
             return false;
-        const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
-        const auto pad = padKeys.indexOfChar (c);
-        if (pad < 0)
+        }
+        if (mods.isCommandDown() || mods.isAltDown())
             return false;
+        const auto pad = padForKey (key);
+        if (pad < 0 || pad >= visiblePads())
+            return false;
+        lastPad = pad;
         if (key.getModifiers().isShiftDown())
             studio.looperOverdub (pad);
         else
@@ -295,6 +395,15 @@ namespace ms::app
         menu.addSubMenu ("Level", levels, full);
         menu.addItem (4, "Rename...", full);
         menu.addSeparator();
+        juce::PopupMenu groups;
+        groups.addItem (300, "None", true, slot.group == 0);
+        for (int gi = 1; gi <= model::LooperPad::numGroups; ++gi)
+            groups.addItem (300 + gi, "Group " + groupNames.substring (gi, gi + 1), true, slot.group == gi);
+        menu.addSubMenu ("Group (one pad of a group plays at a time)", groups);
+        menu.addItem (7, "One-shot (plays once)", true, slot.oneShot);
+        menu.addItem (8, "Undo layer", ! slot.undoLayers.empty());
+        menu.addItem (9, "Redo layer", ! slot.redoLayers.empty());
+        menu.addSeparator();
         menu.addItem (5, "Copy to the arrangement", full);
         menu.addItem (6, "Clear pad", full || ! slot.name.empty());
 
@@ -332,8 +441,29 @@ namespace ms::app
             }
             else if (result == 5) s.looperToArrangement (pad);
             else if (result == 6) s.looperClear (pad);
+            else if (result == 7) s.looperSetOneShot (pad, ! s.project().looper.pads[static_cast<size_t> (pad)].oneShot);
+            else if (result == 8) s.looperUndoLayer (pad);
+            else if (result == 9) s.looperRedoLayer (pad);
+            else if (result >= 300) s.looperSetGroup (pad, result - 300);
             else if (result >= 200) s.looperSetGain (pad, juce::Decibels::decibelsToGain (std::array<float, 6> { 6.0f, 3.0f, 0.0f, -3.0f, -6.0f, -12.0f }[static_cast<size_t> (result - 200)]));
             else if (result >= 100) s.looperSetChannel (pad, result - 100);
+        });
+    }
+
+    void LooperView::showOptionsMenu()
+    {
+        const auto& looper = studio.project().looper;
+        juce::PopupMenu menu;
+        menu.addItem (1, "First loop sets the tempo (records at once, press again to close)", true, looper.firstLoopSetsTempo);
+        menu.addItem (2, "Write performances to tracks when the transport stops", true, looper.capturePerformance);
+        juce::Component::SafePointer<LooperView> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&optionsButton), [safe] (int result)
+        {
+            if (safe == nullptr || result == 0)
+                return;
+            const auto& lo = safe->studio.project().looper;
+            if (result == 1)      safe->studio.looperSetFirstLoopSetsTempo (! lo.firstLoopSetsTempo);
+            else if (result == 2) safe->studio.looperSetCapturePerformance (! lo.capturePerformance);
         });
     }
 
@@ -393,7 +523,7 @@ namespace ms::app
         auto pad = padAt ({ x, y });
         for (const auto& f : files)
         {
-            if (pad < 0 || pad >= model::Looper::numPads)
+            if (pad < 0 || pad >= visiblePads())
                 break;
             if (isAudioFile (juce::File (f)))
                 loadFile (pad++, juce::File (f));   // several files fill the following pads

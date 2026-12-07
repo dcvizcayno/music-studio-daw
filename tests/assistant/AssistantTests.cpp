@@ -561,6 +561,19 @@ TEST_CASE ("The co-producer arranges looper pads but cannot record them", "[assi
     CHECK (p.looper.quantize == model::LaunchQuantize::beat);
     CHECK_FALSE (SongTools::run (p, "set_looper", json (R"({"launch": "whenever"})")).ok);
 
+    r = SongTools::run (p, "set_looper", json (R"({"record_bars": 0, "launch": "loop", "pads_shown": 8, "hear_input": true})"));
+    REQUIRE (r.ok);
+    CHECK (p.looper.recordBars == 0);
+    CHECK (p.looper.quantize == model::LaunchQuantize::loop);
+    CHECK (p.looper.bankSize == 8);
+    CHECK (p.looper.hearInput);
+    CHECK_FALSE (SongTools::run (p, "set_looper", json (R"({"pads_shown": 12})")).ok);
+    r = SongTools::run (p, "set_looper_pad", json (R"({"pad": 3, "group": "b", "one_shot": true})"));
+    REQUIRE (r.ok);
+    CHECK (p.looper.pads[2].group == 2);
+    CHECK (p.looper.pads[2].oneShot);
+    CHECK_FALSE (SongTools::run (p, "set_looper_pad", json (R"({"pad": 3, "group": "E"})")).ok);
+
     r = SongTools::run (p, "set_looper_pad", json (R"({"pad": 3, "clear": true})"));
     REQUIRE (r.ok);
     CHECK (p.looper.pads[2].empty());

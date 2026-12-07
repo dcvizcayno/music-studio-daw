@@ -6,10 +6,12 @@
 #include <ms/engine/JuceAudioEngine.h>
 #include <ms/model/Project.h>
 #include <ms/model/Recording.h>
+#include <ms/model/Looper.h>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <deque>
+#include <map>
 #include <optional>
 
 namespace ms::app
@@ -109,6 +111,21 @@ namespace ms::app
         /** Copies the pad's loop into the arrangement: a new track with the loop repeated
             over the loop range (or four times when looping is off). Returns the track. */
         model::Id looperToArrangement (int pad);
+        // Looper, ADR-0037
+        void looperSetGroup (int pad, int group);          ///< 0 = none, 1..4 = A..D
+        void looperSetOneShot (int pad, bool);
+        /** Back to the pad's audio before its last overdub (one song undo step). */
+        bool looperUndoLayer (int pad);
+        bool looperRedoLayer (int pad);
+        void looperSetBankSize (int pads);                 ///< 8 or 16
+        void looperSetHearInput (bool);
+        void looperSetCapturePerformance (bool);
+        void looperSetFirstLoopSetsTempo (bool);
+        /** Peak of the audio input since the last call (the looper's meter). */
+        [[nodiscard]] float looperInputLevel() { return audio.projectPlayer().takeLooperInputLevel(); }
+        /** Writes what the pads played since the transport started onto new tracks, one per
+            pad, as looping clips over the times each pad sounded. One undo step. Called on stop. */
+        void commitLooperPerformance();
         [[nodiscard]] juce::File looperFolder() const { return recordingsFolder().getChildFile ("Looper"); }
 
         // MIDI files
@@ -242,6 +259,15 @@ namespace ms::app
         void validateSelection();
         void finishRecording();
         void pollLooper();
+        /** The pad's file stretched to the song tempo (arrangement clips play at the file's speed). */
+        std::string fittedPadFile (int pad, const model::LooperPad&);
+
+        // Looper performance capture (ADR-0037)
+        std::vector<model::looper::PadEvent> perfEvents;
+        std::vector<model::looper::FileChange> perfFiles;
+        std::vector<std::string> perfInitialFiles;
+        bool perfRunning = false;
+        bool looperFreeTake = false;   // the recording in progress is a free first loop
         /** Loop and punch recordings: one take per pass, added to the range's take group. */
         void finishAsTakes (model::Id trackId, double endBeat, int wraps);
         void clearAutosave();

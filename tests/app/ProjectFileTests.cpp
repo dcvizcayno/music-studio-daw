@@ -450,6 +450,48 @@ TEST_CASE ("Bad looper data in a file is clamped or dropped", "[songfile][looper
     CHECK (p.looper.pads[1].mixerChannel == 0);
 }
 
+TEST_CASE ("Looper groups, one-shots, layers and options survive a save and load", "[songfile][looper]")
+{
+    model::Project p;
+    p.looper.recordBars = 0;   // free length
+    p.looper.quantize = model::LaunchQuantize::loop;
+    p.looper.bankSize = 8;
+    p.looper.hearInput = true;
+    p.looper.capturePerformance = false;
+    p.looper.firstLoopSetsTempo = true;
+    auto& pad = p.looper.pads[2];
+    pad.audioFile = "/loops/two.wav";
+    pad.lengthBeats = 4.0;
+    pad.group = 3;
+    pad.oneShot = true;
+    pad.undoLayers = { "/loops/base.wav", "/loops/one.wav" };
+    pad.redoLayers = { "/loops/three.wav" };
+
+    model::Project back;
+    REQUIRE (app::projectFromJson (app::projectToJson (p), back).ok());
+    CHECK (back.looper.recordBars == 0);
+    CHECK (back.looper.quantize == model::LaunchQuantize::loop);
+    CHECK (back.looper.bankSize == 8);
+    CHECK (back.looper.hearInput);
+    CHECK_FALSE (back.looper.capturePerformance);
+    CHECK (back.looper.firstLoopSetsTempo);
+    const auto& b = back.looper.pads[2];
+    CHECK (b.group == 3);
+    CHECK (b.oneShot);
+    CHECK (b.undoLayers == pad.undoLayers);
+    CHECK (b.redoLayers == pad.redoLayers);
+    CHECK (back.looper.pads[0].group == 0);
+    CHECK_FALSE (back.looper.pads[0].oneShot);
+
+    // Old files (no new keys) keep today's defaults.
+    model::Project old;
+    REQUIRE (app::projectFromJson (R"({ "format": "music-studio-song", "version": 3, "bpm": 120,
+        "mixer": [ { "name": "Master" } ], "looper": { "recordBars": 2, "pads": [] } })", old).ok());
+    CHECK (old.looper.bankSize == 16);
+    CHECK (old.looper.capturePerformance);
+    CHECK_FALSE (old.looper.hearInput);
+}
+
 TEST_CASE ("Markers survive a save and load", "[songfile][markers]")
 {
     model::Project p;
