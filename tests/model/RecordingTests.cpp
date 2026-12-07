@@ -139,3 +139,49 @@ TEST_CASE ("Punching over audio replaces the audio inside the range", "[model][r
     CHECK (clearAudioRange (song, track, 39.0, 48.0) == 1);
     CHECK (song.findClip (other) == nullptr);
 }
+
+TEST_CASE ("A loop recording is cut into one slice per pass", "[model][recording][takes]")
+{
+    // Loop bars 2 to 3 (beats 4 to 12) at 120 BPM; recording starts at beat 0 (a bar of
+    // pre-roll) and runs 2.5 passes of the loop after it.
+    const auto slices = slicePasses (0.0, 4.0 + 8.0 * 2.5, 4.0, 12.0, true, 120.0);
+    REQUIRE (slices.size() == 3);
+    CHECK (slices[0].pass == 0);
+    CHECK_THAT (slices[0].fromBeat, WithinAbs (4.0, 1e-9));
+    CHECK_THAT (slices[0].toBeat, WithinAbs (12.0, 1e-9));
+    CHECK_THAT (slices[0].fileSeconds, WithinAbs (2.0, 1e-9));    // 4 beats of pre-roll
+    CHECK_THAT (slices[1].fromBeat, WithinAbs (4.0, 1e-9));
+    CHECK_THAT (slices[1].fileSeconds, WithinAbs (6.0, 1e-9));    // 12 beats in
+    CHECK_THAT (slices[2].toBeat, WithinAbs (8.0, 1e-9));         // the half pass at the end
+    CHECK_THAT (slices[2].fileSeconds, WithinAbs (10.0, 1e-9));
+
+    // A stop just after the wrap leaves no sliver of a take.
+    CHECK (slicePasses (4.0, 8.25, 4.0, 12.0, true, 120.0).size() == 1);
+    // Without looping there is one pass, cut to the range (punch).
+    const auto punch = slicePasses (0.0, 20.0, 4.0, 12.0, false, 120.0);
+    REQUIRE (punch.size() == 1);
+    CHECK_THAT (punch[0].toBeat, WithinAbs (12.0, 1e-9));
+}
+
+TEST_CASE ("Loop-recorded MIDI splits into one take per pass", "[model][recording][takes]")
+{
+    std::vector<MidiEventAt> events {
+        { 4.0, 0x90, 60, 100, 0 }, { 5.0, 0x80, 60, 0, 0 },        // pass 0
+        { 11.5, 0x90, 62, 100, 0 }, { 12.25, 0x80, 62, 0, 1 },     // held over the wrap: ends at the loop end
+        { 12.1, 0x90, 64, 100, 0 }, { 12.6, 0x80, 64, 0, 0 },      // stamped past the end in the wrapping block: pass 1
+        { 6.0, 0x90, 65, 100, 1 }, { 6.5, 0x80, 65, 0, 1 },        // pass 1
+        { 3.9, 0x90, 67, 100, 2 }, { 4.4, 0x80, 67, 0, 2 },        // pass 2, moved before the start by latency: pass 1 end
+    };
+    const auto byPass = notesByPass (events, 4.0, 12.0, 7.0, 2);
+    REQUIRE (byPass.count (0) == 1);
+    REQUIRE (byPass.at (0).size() == 2);
+    CHECK_THAT (byPass.at (0)[1].lengthBeats, WithinAbs (0.5, 1e-9));   // 62 cut at the loop end
+    REQUIRE (byPass.count (1) == 1);
+    const auto& second = byPass.at (1);
+    REQUIRE (second.size() == 3);
+    CHECK (second[0].key == 64);
+    CHECK_THAT (second[0].startBeat, WithinAbs (4.1, 1e-9));
+    CHECK (second[1].key == 65);
+    CHECK (second[2].key == 67);
+    CHECK_THAT (second[2].startBeat, WithinAbs (11.9, 1e-9));
+}

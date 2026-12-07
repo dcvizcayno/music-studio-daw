@@ -213,5 +213,65 @@ namespace ms::model
             song.removeClip (id);
         return static_cast<int> (std::max (inside.size(), crossing.size()));
     }
+
+    std::vector<PassSlice> slicePasses (double fileStartBeat, double fileBeats, double rangeFrom, double rangeTo,
+                                        bool looping, double bpm, double minBeats)
+    {
+        std::vector<PassSlice> out;
+        const auto length = rangeTo - rangeFrom;
+        if (length <= 0.0 || fileBeats <= 0.0 || bpm <= 0.0)
+            return out;
+        const auto bps = bpm / 60.0;
+        const auto rawEnd = fileStartBeat + fileBeats;
+        auto add = [&] (int pass, double rawFrom, double rawTo, double songFrom)
+        {
+            if (rawTo - rawFrom < std::min (minBeats, length) - 1.0e-9)
+                return;
+            out.push_back ({ pass, songFrom, songFrom + (rawTo - rawFrom), (rawFrom - fileStartBeat) / bps });
+        };
+
+        // Pass 0: in place, from where the file starts (or the range start) to the range end.
+        const auto first = std::max (fileStartBeat, rangeFrom);
+        if (first < rangeTo)
+            add (0, first, std::min (rawEnd, rangeTo), first);
+        if (! looping || fileStartBeat >= rangeTo)
+            return out;
+
+        // Later passes: transport time past the range end maps back onto the range.
+        for (int pass = 1; pass < 10000; ++pass)
+        {
+            const auto rawFrom = rangeTo + (pass - 1) * length;
+            if (rawFrom >= rawEnd)
+                break;
+            add (pass, rawFrom, std::min (rawEnd, rawFrom + length), rangeFrom);
+        }
+        return out;
+    }
+
+    std::map<int, std::vector<RecordedNote>> notesByPass (std::vector<MidiEventAt> events, double rangeFrom,
+                                                          double rangeTo, double endBeat, int lastPass)
+    {
+        std::map<int, std::vector<RecordedNote>> out;
+        const auto length = rangeTo - rangeFrom;
+        if (length <= 0.0)
+            return out;
+
+        std::map<int, std::vector<MidiEventAt>> byPass;
+        for (auto e : events)
+        {
+            auto pass = static_cast<int> (e.pass);
+            while (e.beat >= rangeTo)   { e.beat -= length; ++pass; }
+            if (pass > 0 && e.beat < rangeFrom) { e.beat += length; --pass; }
+            byPass[pass].push_back (e);
+        }
+        for (const auto& [pass, list] : byPass)
+        {
+            auto notes = notesInRange (pairNotes (list, pass >= lastPass ? std::min (endBeat, rangeTo) : rangeTo, rangeTo),
+                                       rangeFrom, rangeTo);
+            if (! notes.empty())
+                out[pass] = std::move (notes);
+        }
+        return out;
+    }
 }
 

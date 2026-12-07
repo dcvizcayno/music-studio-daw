@@ -38,6 +38,7 @@ target_sources(MusicStudio PRIVATE
     views/MixerView.cpp
     views/PatternView.cpp
     views/PianoRollView.cpp
+    views/TakesView.cpp
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

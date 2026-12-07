@@ -88,12 +88,17 @@ namespace ms::engine
         {
             double beat = 0.0;
             std::uint8_t data[3] {};
+            std::uint32_t pass = 0;   ///< loop passes completed since capture was turned on
         };
 
         /** While on and playing, live MIDI (devices and the computer keyboard) is captured
             with its song position. Message thread. Turning it on clears old captures. */
         void setMidiCapture (bool on) noexcept;
         [[nodiscard]] bool midiCapture() const noexcept { return capturing.load(); }
+        /** How many times playback jumped from the loop end back to its start since
+            resetLoopCount() (or since capture was turned on). */
+        [[nodiscard]] std::uint32_t loopCount() const noexcept { return loopWraps.load(); }
+        void resetLoopCount() noexcept { loopWraps.store (0); }
         /** Message thread: moves everything captured so far into `out` (appends). */
         void takeCapturedMidi (std::vector<CapturedMidi>& out);
 
@@ -190,6 +195,7 @@ namespace ms::engine
         static constexpr int previewCapacity = 512;
         static constexpr int captureCapacity = 8192;
         std::atomic<bool> capturing { false };
+        std::atomic<std::uint32_t> loopWraps { 0 };
         juce::AbstractFifo captureFifo { captureCapacity };
         std::array<CapturedMidi, captureCapacity> captured {};
 

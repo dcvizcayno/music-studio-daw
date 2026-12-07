@@ -102,41 +102,6 @@ namespace ms::app
             }
             (void) song;
         }
-
-        void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,
-                           juce::Rectangle<float> area, juce::Colour c)
-        {
-            if (asset.peaks.empty() || area.getWidth() < 2.0f)
-                return;
-
-            const auto numPeaks = static_cast<int> (asset.peaks.size() / 2);
-            const auto secondsPerPixel = (clip.lengthBeats * 60.0 / bpm) / area.getWidth();
-            const auto mid = area.getCentreY();
-            const auto halfH = area.getHeight() * 0.5f;
-
-            juce::Path wave;
-            g.setColour (c.brighter (0.5f).withAlpha (0.85f));
-            for (int px = 0; px < static_cast<int> (area.getWidth()); ++px)
-            {
-                const auto t0 = clip.audioOffsetSeconds + px * secondsPerPixel;
-                const auto t1 = t0 + secondsPerPixel;
-                auto p0 = static_cast<int> (t0 * asset.sampleRate / engine::AudioAsset::framesPerPeak);
-                auto p1 = std::max (p0 + 1, static_cast<int> (t1 * asset.sampleRate / engine::AudioAsset::framesPerPeak));
-                if (p0 >= numPeaks)
-                    break;
-                p1 = std::min (p1, numPeaks);
-                float lo = 0.0f, hi = 0.0f;
-                for (int p = p0; p < p1; ++p)
-                {
-                    lo = std::min (lo, asset.peaks[static_cast<size_t> (p) * 2]);
-                    hi = std::max (hi, asset.peaks[static_cast<size_t> (p) * 2 + 1]);
-                }
-                lo *= clip.gain;
-                hi *= clip.gain;
-                const auto x = area.getX() + static_cast<float> (px);
-                g.fillRect (x, mid - std::min (1.0f, hi) * halfH, 1.0f, std::max (1.0f, (std::min (1.0f, hi) - std::max (-1.0f, lo)) * halfH));
-            }
-        }
     }
 
     // =================================================================================
@@ -412,7 +377,12 @@ namespace ms::app
                 g.setFont (font (type::caption));
                 g.setColour (colour::textFaint);
             }
-            g.drawText (juce::String (clips) + (clips == 1 ? " clip" : " clips") + "   Audio to " + routing,
+            size_t takeCount = 0;
+            for (const auto& grp : t->takeGroups)
+                takeCount += grp.takes.size();
+            g.drawText (juce::String (clips) + (clips == 1 ? " clip" : " clips")
+                            + (takeCount > 0 ? "   " + juce::String (static_cast<int> (takeCount)) + " takes" : juce::String())
+                            + "   Audio to " + routing,
                         info, juce::Justification::centredLeft, true);
             if (! song.isTrackAudible (*t))   // muted, or another track is soloed
             {
@@ -1137,6 +1107,12 @@ namespace ms::app
 
             const auto* pattern = clip.kind == model::ClipKind::pattern ? song.findPattern (clip.patternId) : nullptr;
             auto c = contentColour (pattern != nullptr ? pattern->colour : track.colour);
+            if (clip.takeGroup != model::invalidId)   // comp pieces wear their take's colour, as in the take editor
+                for (const auto& grp : track.takeGroups)
+                    if (grp.id == clip.takeGroup)
+                        for (size_t i = 0; i < grp.takes.size(); ++i)
+                            if (grp.takes[i].id == clip.sourceTake)
+                                c = takeColour (i);
             if (! song.isTrackAudible (track))
                 c = c.withSaturation (0.1f).darker (0.3f);
             else if (pattern != nullptr && track.frozen && song.playsFrozen (track))
@@ -1427,8 +1403,15 @@ namespace ms::app
             const auto h = hitTest (e.getPosition());
             if (h.clipId != model::invalidId)
             {
-                if (auto* clip = song.findClip (h.clipId); clip != nullptr && clip->kind == model::ClipKind::pattern)
+                auto* clip = song.findClip (h.clipId);
+                if (clip != nullptr && clip->takeGroup != model::invalidId)
+                {
+                    if (owner.onOpenTakes) owner.onOpenTakes();   // a comp piece: comp it in the take editor
+                }
+                else if (clip != nullptr && clip->kind == model::ClipKind::pattern)
+                {
                     if (owner.onOpenPattern) owner.onOpenPattern (clip->patternId);
+                }
                 return;
             }
             if (h.row < 0 || owner.studio.selectedPattern() == model::invalidId)
@@ -1507,6 +1490,8 @@ namespace ms::app
             if (clip == nullptr)
                 return;
             juce::PopupMenu m;
+            if (clip->takeGroup != model::invalidId)
+                m.addItem (9, "Open takes (comp)");
             if (clip->kind == model::ClipKind::pattern)
             {
                 m.addItem (1, "Open pattern");
@@ -1534,7 +1519,11 @@ namespace ms::app
                 auto* c = s.findClip (clipId);
                 if (c == nullptr)
                     return;
-                if (r == 5)
+                if (r == 9)
+                {
+                    if (owner.onOpenTakes) owner.onOpenTakes();
+                }
+                else if (r == 5)
                 {
                     owner.studio.selectClip (clipId);
                     owner.splitAtPlayhead();

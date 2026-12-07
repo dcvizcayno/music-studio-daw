@@ -1,5 +1,7 @@
 #include "ProjectFile.h"
 
+#include <ms/model/Takes.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -144,8 +146,7 @@ namespace ms::app
                 set (o, "freeze", fo);
             }
 
-            juce::Array<var> clips;
-            for (const auto& c : t.clips)
+            auto clipVar = [] (const model::Clip& c)
             {
                 auto cv = obj();
                 set (cv, "kind", c.kind == model::ClipKind::audio ? "audio" : "pattern");
@@ -164,7 +165,47 @@ namespace ms::app
                     set (cv, "pattern", idText (c.patternId));
                     if (c.patternOffsetBeats > 0.0) set (cv, "patternOffset", c.patternOffsetBeats);
                 }
-                clips.add (cv);
+                return cv;
+            };
+
+            juce::Array<var> clips;
+            for (const auto& c : t.clips)
+                if (c.takeGroup == model::invalidId)   // comp pieces are rebuilt from the takes on load
+                    clips.add (clipVar (c));
+
+            if (! t.takeGroups.empty())
+            {
+                juce::Array<var> groups;
+                for (const auto& g : t.takeGroups)
+                {
+                    auto gv = obj();
+                    set (gv, "from", g.fromBeat);
+                    set (gv, "to", g.toBeat);
+                    juce::Array<var> takes;
+                    for (const auto& take : g.takes)
+                    {
+                        auto tv = obj();
+                        set (tv, "name", utf8 (take.name));
+                        juce::Array<var> tclips;
+                        for (const auto& c : take.clips)
+                            tclips.add (clipVar (c));
+                        set (tv, "clips", tclips);
+                        takes.add (tv);
+                    }
+                    set (gv, "takes", takes);
+                    juce::Array<var> comp;
+                    for (const auto& seg : g.comp)
+                    {
+                        const auto it = std::find_if (g.takes.begin(), g.takes.end(), [&seg] (const auto& tk) { return tk.id == seg.takeId; });
+                        if (it == g.takes.end())
+                            continue;
+                        juce::Array<var> triple { var (seg.fromBeat), var (seg.toBeat), var (static_cast<int> (it - g.takes.begin())) };
+                        comp.add (triple);
+                    }
+                    set (gv, "comp", comp);
+                    groups.add (gv);
+                }
+                set (o, "takeGroups", groups);
             }
             set (o, "clips", clips);
             tracks.add (o);
@@ -373,22 +414,61 @@ namespace ms::app
                         }
                     t.frozen = flag (fv["on"], false) && ! t.frozenStems.empty();
                 }
+                auto clipFrom = [] (const var& cv)
+                {
+                    model::Clip c;
+                    c.kind = cv["kind"].toString() == "audio" ? model::ClipKind::audio : model::ClipKind::pattern;
+                    c.startBeat = std::max (0.0, num (cv["start"], 0.0));
+                    c.lengthBeats = std::max (0.0625, num (cv["length"], 4.0));
+                    c.audioFile = str (cv["file"]);
+                    c.audioOffsetSeconds = num (cv["offsetSeconds"], 0.0);
+                    c.gain = static_cast<float> (juce::jlimit (0.0, 4.0, num (cv["gain"], 1.0)));
+                    c.patternId = idFrom (cv["pattern"]);
+                    c.patternOffsetBeats = std::max (0.0, num (cv["patternOffset"], 0.0));
+                    c.fadeInBeats = num (cv["fadeIn"], 0.0);
+                    c.fadeOutBeats = num (cv["fadeOut"], 0.0);
+                    c.clampFades();
+                    return c;
+                };
                 if (const auto* clips = v["clips"].getArray())
                     for (const auto& cv : *clips)
+                        t.clips.push_back (clipFrom (cv));
+
+                // Take groups (ids are given out below, once the id counter is known).
+                if (const auto* groups = v["takeGroups"].getArray())
+                    for (const auto& gv : *groups)
                     {
-                        model::Clip c;
-                        c.kind = cv["kind"].toString() == "audio" ? model::ClipKind::audio : model::ClipKind::pattern;
-                        c.startBeat = std::max (0.0, num (cv["start"], 0.0));
-                        c.lengthBeats = std::max (0.0625, num (cv["length"], 4.0));
-                        c.audioFile = str (cv["file"]);
-                        c.audioOffsetSeconds = num (cv["offsetSeconds"], 0.0);
-                        c.gain = static_cast<float> (juce::jlimit (0.0, 4.0, num (cv["gain"], 1.0)));
-                        c.patternId = idFrom (cv["pattern"]);
-                        c.patternOffsetBeats = std::max (0.0, num (cv["patternOffset"], 0.0));
-                        c.fadeInBeats = num (cv["fadeIn"], 0.0);
-                        c.fadeOutBeats = num (cv["fadeOut"], 0.0);
-                        c.clampFades();
-                        t.clips.push_back (c);
+                        model::TakeGroup g;
+                        g.fromBeat = std::max (0.0, num (gv["from"], 0.0));
+                        g.toBeat = num (gv["to"], 0.0);
+                        if (g.toBeat <= g.fromBeat || t.takeGroups.size() >= 64)
+                            continue;
+                        if (const auto* takes = gv["takes"].getArray())
+                            for (const auto& tv : *takes)
+                            {
+                                model::Take take;
+                                take.name = str (tv["name"]);
+                                if (const auto* tclips = tv["clips"].getArray())
+                                    for (const auto& cv : *tclips)
+                                        take.clips.push_back (clipFrom (cv));
+                                if (g.takes.size() < 256)
+                                    g.takes.push_back (std::move (take));
+                            }
+                        if (g.takes.empty())
+                            continue;
+                        if (const auto* comp = gv["comp"].getArray())
+                            for (const auto& sv : *comp)
+                                if (const auto* triple = sv.getArray(); triple != nullptr && triple->size() == 3
+                                    && isNumber ((*triple)[0]) && isNumber ((*triple)[1]) && isNumber ((*triple)[2]))
+                                {
+                                    const auto index = static_cast<int> ((*triple)[2]);
+                                    if (index < 0 || index >= static_cast<int> (g.takes.size()))
+                                        continue;
+                                    // The take index rides in takeId until real ids exist.
+                                    g.comp.push_back ({ static_cast<double> ((*triple)[0]), static_cast<double> ((*triple)[1]),
+                                                        static_cast<model::Id> (index) });
+                                }
+                        t.takeGroups.push_back (std::move (g));
                     }
                 p.tracks.push_back (std::move (t));
             }
@@ -448,8 +528,24 @@ namespace ms::app
         // Clip ids are not stored; give every clip and note a fresh id.
         p.setNextId (std::max (maxId + 1, idFrom (root["nextId"])));
         for (auto& t : p.tracks)
+        {
             for (auto& c : t.clips)
                 c.id = p.newId();
+            for (auto& g : t.takeGroups)
+            {
+                g.id = p.newId();
+                for (auto& take : g.takes)
+                {
+                    take.id = p.newId();
+                    for (auto& c : take.clips)
+                        c.id = p.newId();
+                }
+                for (auto& seg : g.comp)
+                    seg.takeId = g.takes[static_cast<size_t> (seg.takeId)].id;
+                if (g.comp.empty())
+                    g.comp = { { g.fromBeat, g.toBeat, g.takes.back().id } };
+            }
+        }
         for (auto& m : p.mixer)
             for (auto& e : m.effects)
                 e.id = p.newId();
@@ -514,6 +610,11 @@ namespace ms::app
                 l.id = p.newId();
                 p.automation.push_back (std::move (l));
             }
+
+        // Comp pieces are not stored: build them from the takes.
+        for (const auto& t : p.tracks)
+            for (const auto& g : t.takeGroups)
+                model::rebuildComp (p, t.id, g.id);
 
         out = std::move (p);
         return core::Result::success();

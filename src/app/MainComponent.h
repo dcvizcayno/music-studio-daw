@@ -7,6 +7,7 @@
 #include "views/MixerView.h"
 #include "views/PatternView.h"
 #include "views/PianoRollView.h"
+#include "views/TakesView.h"
 #include "views/TransportBar.h"
 
 namespace ms::app
@@ -19,7 +20,7 @@ namespace ms::app
                                 private juce::Timer
     {
     public:
-        enum class Dock { rack = 0, pianoRoll = 1, mixer = 2 };
+        enum class Dock { rack = 0, pianoRoll = 1, mixer = 2, takes = 3 };
 
         MainComponent();
         ~MainComponent() override;
@@ -69,11 +70,13 @@ namespace ms::app
         PatternView rack { studio };
         PianoRollView pianoRoll { studio };
         MixerView mixer { studio };
+        TakesView takes { studio };
         AssistantPanel assistant { studio };
 
         ui::Segmented dockTabs { { { "Instrument rack", ui::icons::steps(), "Step sequencer and instruments (F6)" },
                                    { "Piano roll", ui::icons::piano(), "Notes of the selected instrument (F7)" },
-                                   { "Mixer", ui::icons::mixer(), "Channel strips and effects (F9)" } } };
+                                   { "Mixer", ui::icons::mixer(), "Channel strips and effects (F9)" },
+                                   { "Takes", ui::icons::takes(), "Comp the selected track's takes (F8)" } } };
         ui::IconButton maximiseDock { "Give the dock more room", ui::icons::arrange() };
 
         struct DockHolder final : juce::Component
