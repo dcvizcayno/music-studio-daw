@@ -116,7 +116,7 @@ TEST_CASE ("ProjectPlayer mutes, solos and stops cleanly", "[player]")
     CHECK (soloRender.finite());
 
     player.stop();
-    render (player, static_cast<int> (sr / block));  // one second of release tails
+    render (player, static_cast<int> (sr / block) * 4);  // release and reverb-bus tails
     CHECK (render (player, 20).peak() < 1.0e-3f);
     player.collectGarbage();
 }
@@ -154,4 +154,155 @@ TEST_CASE ("The metronome clicks on beats", "[player]")
     player.setMetronome (true);
     player.play();
     CHECK (render (player, 20).peak() > 0.1f);
+}
+
+namespace
+{
+    /** Two synths (channels 1 and 2) plus an empty bus (channel 3). Notes come from previews. */
+    model::Project routingSong (model::Id& a, model::Id& b)
+    {
+        model::Project p;
+        a = p.addInstrument ("A", model::InstrumentKind::synth);
+        b = p.addInstrument ("B", model::InstrumentKind::synth);
+        p.mixer.push_back ({ "Bus", 1.0f, 0.0f, false, false, {}, {}, 0 });
+        for (auto& m : p.mixer)
+            m.volume = 1.0f;
+        return p;
+    }
+
+    Render hold (engine::ProjectPlayer& player, model::Id instrument, int blocks = 40, int key = 48)
+    {
+        render (player, 2);     // let fader changes finish their de-click ramp
+        player.previewNote (instrument, key, 1.0f, true);
+        auto r = render (player, blocks);
+        player.previewNote (instrument, key, 0.0f, false);
+        render (player, 400);   // let the note and any tails die away between checks
+        return r;
+    }
+}
+
+TEST_CASE ("Channels routed into a bus play through it", "[player][routing]")
+{
+    model::Id a, b;
+    auto song = routingSong (a, b);
+    song.mixer[1].output = 3;
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (song);
+
+    CHECK (hold (player, a).peak() > 0.01f);
+    CHECK (player.takeChannelPeak (3).left > 0.0f);
+
+    song.mixer[3].muted = true;            // muting the bus silences what feeds it
+    player.setProject (song);
+    CHECK (hold (player, a).peak() < 1.0e-4f);
+    CHECK (hold (player, b).peak() > 0.01f);   // B still goes straight to the master
+}
+
+TEST_CASE ("Post-fader sends follow the fader, pre-fader sends do not", "[player][routing]")
+{
+    model::Id a, b;
+    auto song = routingSong (a, b);
+    song.mixer[1].volume = 0.0f;
+    song.mixer[1].sends.push_back ({ 3, 1.0f, false });
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (song);
+    CHECK (hold (player, a).peak() < 1.0e-4f);
+
+    song.mixer[1].sends[0].preFader = true;
+    player.setProject (song);
+    CHECK (hold (player, a).peak() > 0.01f);
+
+    song.mixer[1].muted = true;            // a muted channel sends nothing
+    player.setProject (song);
+    CHECK (hold (player, a).peak() < 1.0e-4f);
+}
+
+TEST_CASE ("A master limiter holds the output under its ceiling", "[player][effects]")
+{
+    model::Id a, b;
+    auto song = routingSong (a, b);
+    song.mixer[1].volume = 1.25f;
+    song.mixer[2].volume = 1.25f;
+    const auto lim = song.addEffect (0, "limiter");
+    song.findEffect (lim)->params["ceiling"] = -6.0f;
+    song.findEffect (lim)->params["gain"] = 18.0f;
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (song);
+
+    player.previewNote (b, 52, 1.0f, true);
+    const auto r = hold (player, a, 80);
+    CHECK (r.finite());
+    CHECK (r.peak() > 0.3f);
+    CHECK (r.peak() <= 0.5012f);
+    CHECK (player.builtInEffect (lim) != nullptr);
+    CHECK (player.builtInEffect (lim)->gainReductionDb() <= 0.0f);
+
+    song.findEffect (lim)->bypassed = true;  // bypassed effects are skipped
+    player.setProject (song);
+    CHECK (player.builtInEffect (lim) == nullptr);
+}
+
+TEST_CASE ("A sidechained compressor ducks under its key", "[player][effects]")
+{
+    model::Id a, b;
+    auto song = routingSong (a, b);
+    const auto comp = song.addEffect (1, "compressor");
+    auto& fx = *song.findEffect (comp);
+    fx.params["threshold"] = -40.0f;
+    fx.params["ratio"] = 20.0f;
+    fx.params["attack"] = 0.5f;
+    fx.sidechain = 2;
+    song.mixer[2].muted = true;            // the key is processed but not heard
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (song);
+
+    const auto alone = hold (player, a).peak();
+    player.previewNote (b, 36, 1.0f, true);
+    const auto ducked = hold (player, a).peak();
+    player.previewNote (b, 36, 0.0f, false);
+    INFO ("alone " << alone << ", ducked " << ducked);
+    CHECK (alone > 0.01f);
+    CHECK (ducked < alone * 0.5f);
+}
+
+TEST_CASE ("Every built-in effect runs in the player", "[player][effects]")
+{
+    model::Id a, b;
+    auto song = routingSong (a, b);
+    for (const auto* type : { "eq", "compressor", "gate", "limiter", "reverb", "delay", "chorus", "saturator" })
+        song.addEffect (1, type);
+    REQUIRE (song.mixer[1].effects.size() == 8);
+    song.addEffect (2, "fuzzbox");
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (song);
+    const auto r = hold (player, a);
+    CHECK (r.finite());
+    CHECK (r.peak() > 0.001f);
+    CHECK (r.peak() < 4.0f);
+    const auto problems = player.problems();
+    REQUIRE (problems.size() == 1);
+    CHECK (problems[0].find ("fuzzbox") != std::string::npos);
+}
+
+TEST_CASE ("The master loudness meter reads the song and resets", "[player][loudness]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (model::Project::createDemo());
+    player.play();
+    render (player, static_cast<int> (sr * 4.0 / block));
+    const auto reading = player.loudnessReading();
+    CHECK (reading.integrated > -40.0f);
+    CHECK (reading.integrated < 0.0f);
+    CHECK (reading.truePeakDb > -40.0f);
+
+    player.stop();
+    player.resetLoudness();
+    render (player, 4);
+    CHECK (player.loudnessReading().integrated == dsp::LoudnessReading::silence);
 }

@@ -2,6 +2,8 @@
 
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/HostedPlugin.h>
+#include <ms/dsp/Effects.h>
+#include <ms/dsp/Loudness.h>
 #include <ms/model/Project.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -33,7 +35,8 @@ namespace ms::engine
     };
 
     /** Plays a model::Project: pattern clips through instruments, audio clips from
-        memory, a 16-channel mixer with inserts, metering and a metronome.
+        memory, a 16-channel mixer with effects, sends, buses and sidechain keys,
+        metering (peak per channel, EBU R 128 loudness on the master) and a metronome.
 
         Threading:
         - setProject() and every other public method except process() are for the
@@ -82,7 +85,14 @@ namespace ms::engine
 
         /** The hosted plugin behind an instrument or insert, for opening its editor. */
         [[nodiscard]] HostedPlugin* instrumentPlugin (model::Id instrument) const;
-        [[nodiscard]] HostedPlugin* insertPlugin (int channel, int slot) const;
+        [[nodiscard]] HostedPlugin* effectPlugin (model::Id effect) const;
+
+        /** The running built-in effect for a song effect id (for gain-reduction meters). */
+        [[nodiscard]] const dsp::Effect* builtInEffect (model::Id effect) const;
+
+        /** Master loudness (EBU R 128 momentary, short-term, integrated, true peak). */
+        [[nodiscard]] dsp::LoudnessReading loudnessReading() const noexcept { return loudness.reading(); }
+        void resetLoudness() noexcept { loudness.requestReset(); }
 
         /** Every hosted plugin currently owned by the song (instruments and inserts). */
         [[nodiscard]] std::vector<HostedPlugin*> plugins() const;
@@ -98,7 +108,7 @@ namespace ms::engine
 
     private:
         struct InstrumentRuntime;
-        struct InsertRuntime;
+        struct EffectRuntime;
         struct Snapshot;
 
         struct PeakHold
@@ -122,7 +132,7 @@ namespace ms::engine
         // Message-thread state, guarded by runtimeMutex (never taken on the audio thread).
         mutable std::mutex runtimeMutex;
         std::map<model::Id, std::shared_ptr<InstrumentRuntime>> instrumentCache;
-        std::map<std::string, std::shared_ptr<InsertRuntime>> insertCache;   // "channel:slot:path"
+        std::map<model::Id, std::shared_ptr<EffectRuntime>> effectCache;
         std::map<std::string, std::shared_ptr<const AudioAsset>> audioCache;
         std::vector<std::string> loadProblems;
         juce::AudioFormatManager formats;
@@ -151,6 +161,8 @@ namespace ms::engine
 
         // Audio-thread working memory (allocated in prepare)
         std::array<juce::AudioBuffer<float>, numChannels> buses;
+        std::array<juce::AudioBuffer<float>, numChannels> taps;   // post-effects, pre-fader copies
+        dsp::LoudnessMeter loudness;
         std::array<PeakHold, numChannels> peaks;
         std::array<float, numChannels> smoothedL {}, smoothedR {};
         Snapshot* lastSeen = nullptr;

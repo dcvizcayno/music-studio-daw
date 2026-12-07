@@ -10,7 +10,7 @@ namespace ms::app
     /** Song files (.mssong): human-readable JSON with a format version, so later
         versions can migrate old files. Audio stays in separate WAV files referenced
         by absolute path (relative paths and project bundles come later, ADR-0007). */
-    inline constexpr int songFormatVersion = 1;
+    inline constexpr int songFormatVersion = 2;  // 2: built-in effects, sends, channel outputs
     inline constexpr const char* songFileExtension = ".mssong";
 
     [[nodiscard]] juce::String projectToJson (const model::Project&);

@@ -2,6 +2,7 @@
 
 #include "ProjectFile.h"
 #include "ui/LookAndFeel.h"
+#include "views/EffectEditor.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -481,8 +482,24 @@ namespace ms::app
         shoot ("02-piano-roll");
 
         showDock (Dock::mixer);
-        render (13.0, 0.5);
+        player.resetLoudness();
+        render (13.0, 3.5);
         shoot ("03-mixer");
+
+        // The editor of the bass compressor (keyed by the kick), floating over the mixer.
+        for (const auto& m : studio.project().mixer)
+            for (const auto& fx : m.effects)
+                if (fx.type == "compressor" && fx.sidechain > 0)
+                {
+                    EffectEditor editor (studio, fx.id);
+                    addAndMakeVisible (editor);
+                    editor.setTopLeftPosition (mixer.getScreenX() - getScreenX() + 220, mixer.getScreenY() - getScreenY() + 40);
+                    render (13.0, 0.3);
+                    editor.repaint();
+                    shoot ("09-effect-editor");
+                    removeChildComponent (&editor);
+                    break;
+                }
 
         // The co-producer: first its empty state, then a scripted demo. The edits in the demo
         // are real tool calls on the song; the reply text is illustrative, not live model output.

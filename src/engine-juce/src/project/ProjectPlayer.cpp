@@ -3,6 +3,7 @@
 #include "BuiltInInstruments.h"
 
 #include <ms/core/Paths.h>
+#include <ms/dsp/Effects.h>
 
 #include <algorithm>
 #include <bitset>
@@ -95,23 +96,38 @@ namespace ms::engine
         }
     };
 
-    struct ProjectPlayer::InsertRuntime
+    struct ProjectPlayer::EffectRuntime
     {
+        std::string type, pluginPath;
+        std::unique_ptr<dsp::Effect> builtIn;
         std::unique_ptr<HostedPlugin> plugin;
         bool prepared = false;
 
-        ~InsertRuntime()
-        {
-            if (plugin != nullptr && prepared)
-                plugin->release();
-        }
+        ~EffectRuntime() { releaseResources(); }
 
         void prepare (double sr, int block)
         {
-            if (prepared)
-                plugin->release();
+            if (builtIn != nullptr)
+            {
+                builtIn->prepare (sr, block);
+                prepared = true;
+                return;
+            }
+            releaseResources();
             std::string error;
-            prepared = plugin->prepare (sr, block, error);
+            prepared = plugin != nullptr && plugin->prepare (sr, block, error);
+        }
+
+        void releaseResources()
+        {
+            if (plugin != nullptr && prepared)
+                plugin->release();
+            prepared = false;
+        }
+
+        [[nodiscard]] bool matches (const model::Effect& e) const noexcept
+        {
+            return e.type == type && (! e.isPlugin() || e.pluginPath == pluginPath);
         }
     };
 
@@ -141,12 +157,28 @@ namespace ms::engine
             bool muted = false;
         };
 
+        struct EffectSlot
+        {
+            EffectRuntime* runtime = nullptr;
+            int sidechain = -1;      // channel whose tap keys this effect, -1 = itself
+        };
+
+        struct SendPlay
+        {
+            int target = 0;
+            float level = 0.0f;
+            bool preFader = false;
+        };
+
         struct ChannelState
         {
             bool active = false;
             bool audible = true;
+            bool needsTap = false;   // keeps a post-effects, pre-fader copy (keys, pre-fader sends)
+            int output = 0;
             StereoGain gain;
-            std::vector<InsertRuntime*> inserts;
+            std::vector<EffectSlot> effects;
+            std::vector<SendPlay> sends;
         };
 
         std::uint64_t eventsHash = 0;
@@ -159,10 +191,11 @@ namespace ms::engine
         std::vector<AudioClipPlay> audioClips;
         std::vector<InstrumentSlot> instruments;
         std::array<ChannelState, ProjectPlayer::numChannels> channels {};
+        std::vector<int> order;   // channels 1..N in mixing order (sources before buses)
 
         // Ownership: keeps everything above alive for as long as this snapshot lives.
         std::vector<std::shared_ptr<InstrumentRuntime>> keepInstruments;
-        std::vector<std::shared_ptr<InsertRuntime>> keepInserts;
+        std::vector<std::shared_ptr<EffectRuntime>> keepEffects;
         std::vector<std::shared_ptr<const AudioAsset>> keepAudio;
 
         InstrumentSlot* findInstrument (model::Id id) noexcept
@@ -200,6 +233,12 @@ namespace ms::engine
             bus.setSize (2, blockSize);
             bus.clear();
         }
+        for (auto& tap : taps)
+        {
+            tap.setSize (2, blockSize);
+            tap.clear();
+        }
+        loudness.prepare (sampleRate);
         smoothedL.fill (0.0f);
         smoothedR.fill (0.0f);
 
@@ -214,8 +253,8 @@ namespace ms::engine
         for (auto& [id, runtime] : instrumentCache)
             runtime->prepare (sampleRate, blockSize);
 
-        for (auto& [key, insert] : insertCache)
-            insert->prepare (sampleRate, blockSize);
+        for (auto& [id, effect] : effectCache)
+            effect->prepare (sampleRate, blockSize);
     }
 
     void ProjectPlayer::release()
@@ -223,12 +262,8 @@ namespace ms::engine
         const std::lock_guard lock (runtimeMutex);
         for (auto& [id, runtime] : instrumentCache)
             runtime->releaseResources();
-        for (auto& [key, insert] : insertCache)
-            if (insert->prepared)
-            {
-                insert->plugin->release();
-                insert->prepared = false;
-            }
+        for (auto& [id, effect] : effectCache)
+            effect->releaseResources();
         sampleRate = 0.0;
     }
 
@@ -274,8 +309,9 @@ namespace ms::engine
         for (const auto& [id, runtime] : instrumentCache)
             if (runtime->plugin != nullptr)
                 out.push_back (runtime->plugin.get());
-        for (const auto& [key, insert] : insertCache)
-            out.push_back (insert->plugin.get());
+        for (const auto& [id, effect] : effectCache)
+            if (effect->plugin != nullptr)
+                out.push_back (effect->plugin.get());
         return out;
     }
 
@@ -292,14 +328,18 @@ namespace ms::engine
         return it != instrumentCache.end() ? it->second->plugin.get() : nullptr;
     }
 
-    HostedPlugin* ProjectPlayer::insertPlugin (int channel, int slot) const
+    HostedPlugin* ProjectPlayer::effectPlugin (model::Id effect) const
     {
         const std::lock_guard lock (runtimeMutex);
-        const auto prefix = std::to_string (channel) + ":" + std::to_string (slot) + ":";
-        for (const auto& [key, insert] : insertCache)
-            if (key.rfind (prefix, 0) == 0)
-                return insert->plugin.get();
-        return nullptr;
+        const auto it = effectCache.find (effect);
+        return it != effectCache.end() ? it->second->plugin.get() : nullptr;
+    }
+
+    const dsp::Effect* ProjectPlayer::builtInEffect (model::Id effect) const
+    {
+        const std::lock_guard lock (runtimeMutex);
+        const auto it = effectCache.find (effect);
+        return it != effectCache.end() ? it->second->builtIn.get() : nullptr;
     }
 
     std::shared_ptr<const AudioAsset> ProjectPlayer::loadAudio (const std::string& utf8Path)
@@ -371,56 +411,96 @@ namespace ms::engine
         const auto numMixer = std::min (static_cast<int> (project.mixer.size()), numChannels);
         auto validChannel = [numMixer] (int c) { return c >= 0 && c < numMixer ? c : 0; };
 
-        // Mixer
-        bool anySolo = false;
-        for (int c = 1; c < numMixer; ++c)
-            anySolo = anySolo || project.mixer[static_cast<size_t> (c)].solo;
+        // Mixer: routing graph (order, accepted connections, solo-in-place), then each channel.
+        auto routed = project;
+        routed.mixer.resize (static_cast<size_t> (numMixer));
+        const auto graph = routed.mixGraph();
+        for (const auto c : graph.order)
+            snap->order.push_back (c);
 
-        std::map<std::string, std::shared_ptr<InsertRuntime>> newInserts;
+        std::map<model::Id, std::shared_ptr<EffectRuntime>> newEffects;
         for (int c = 0; c < numMixer; ++c)
         {
             const auto& mc = project.mixer[static_cast<size_t> (c)];
             auto& state = snap->channels[static_cast<size_t> (c)];
             state.active = true;
-            state.audible = ! mc.muted && (c == 0 || ! anySolo || mc.solo);
+            state.audible = graph.audible[static_cast<size_t> (c)];
             state.gain = panGains (std::clamp (mc.volume, 0.0f, 2.0f), mc.pan);
+            state.output = c > 0 && graph.hasEdge (c, mc.output) ? mc.output : 0;
 
-            for (size_t slot = 0; slot < mc.inserts.size(); ++slot)
+            for (const auto& sd : mc.sends)
+                if (c > 0 && graph.hasEdge (c, sd.target) && sd.level > 0.0f)
+                {
+                    state.sends.push_back ({ sd.target, std::clamp (sd.level, 0.0f, 2.0f), sd.preFader });
+                    if (sd.preFader)
+                        state.needsTap = true;
+                }
+
+            for (const auto& fx : mc.effects)
             {
-                const auto& path = mc.inserts[slot];
-                if (path.empty())
+                if (fx.bypassed || fx.type.empty())
                     continue;
 
-                const auto key = std::to_string (c) + ":" + std::to_string (slot) + ":" + path;
-                std::shared_ptr<InsertRuntime> insert;
-
-                if (const auto it = insertCache.find (key); it != insertCache.end())
+                std::shared_ptr<EffectRuntime> runtime;
+                if (const auto it = effectCache.find (fx.id); it != effectCache.end() && it->second->matches (fx)
+                    && newEffects.count (fx.id) == 0)
                 {
-                    insert = it->second;
+                    runtime = it->second;
                 }
                 else
                 {
-                    std::string error;
-                    auto plugin = loadPluginFile (core::pathFromUtf8 (path),
-                                                  sampleRate > 0.0 ? sampleRate : 48000.0,
-                                                  blockSize > 0 ? blockSize : 512, error);
-                    if (plugin == nullptr)
+                    runtime = std::make_shared<EffectRuntime>();
+                    runtime->type = fx.type;
+                    runtime->pluginPath = fx.pluginPath;
+                    if (fx.isPlugin())
                     {
-                        loadProblems.push_back (mc.name + ": " + error);
+                        std::string error;
+                        runtime->plugin = loadPluginFile (core::pathFromUtf8 (fx.pluginPath),
+                                                          sampleRate > 0.0 ? sampleRate : 48000.0,
+                                                          blockSize > 0 ? blockSize : 512, error);
+                        if (runtime->plugin == nullptr)
+                        {
+                            loadProblems.push_back (mc.name + ": " + error);
+                            continue;
+                        }
+                    }
+                    else if (const auto type = dsp::effectTypeFromString (fx.type))
+                    {
+                        runtime->builtIn = dsp::createEffect (*type);
+                    }
+                    else
+                    {
+                        loadProblems.push_back (mc.name + ": unknown effect \"" + fx.type + "\"");
                         continue;
                     }
-                    insert = std::make_shared<InsertRuntime>();
-                    insert->plugin = std::move (plugin);
                     if (sampleRate > 0.0)
-                        insert->prepare (sampleRate, blockSize);
+                        runtime->prepare (sampleRate, blockSize);
                 }
 
-                newInserts[key] = insert;
-                state.inserts.push_back (insert.get());
-                snap->keepInserts.push_back (insert);
+                // Parameters: defaults, then the song's values (thread-safe stores).
+                if (runtime->builtIn != nullptr)
+                {
+                    const auto& specs = dsp::paramSpecs (runtime->builtIn->type());
+                    for (size_t i = 0; i < specs.size(); ++i)
+                    {
+                        const auto found = fx.params.find (specs[i].id);
+                        runtime->builtIn->setParam (static_cast<int> (i), found != fx.params.end() ? found->second : specs[i].defaultValue);
+                    }
+                }
+
+                Snapshot::EffectSlot slot { runtime.get(), -1 };
+                if (fx.sidechain > 0 && fx.sidechain < numMixer && graph.hasEdge (fx.sidechain, c))
+                {
+                    slot.sidechain = fx.sidechain;
+                    snap->channels[static_cast<size_t> (fx.sidechain)].needsTap = true;
+                }
+                state.effects.push_back (slot);
+                if (newEffects.count (fx.id) == 0)
+                    newEffects[fx.id] = runtime;
+                snap->keepEffects.push_back (runtime);
             }
         }
-        insertCache = std::move (newInserts);
+        effectCache = std::move (newEffects);
 
         // Instruments
         std::map<model::Id, std::shared_ptr<InstrumentRuntime>> newInstruments;
@@ -748,16 +828,53 @@ namespace ms::engine
             bus.addFrom (1, 0, right, n, slot.gain.right);
         }
 
-        // 6. Channels 1..16 into master, then master to the outputs
+        // 6. Channels in mixing order (sources before the buses they feed), then the master.
         static const juce::MidiBuffer noMidi;
         auto processChannel = [&] (int c, float* destL, float* destR)
         {
             auto& state = snap.channels[static_cast<size_t> (c)];
             auto& bus = buses[static_cast<size_t> (c)];
+            auto* l = bus.getWritePointer (0);
+            auto* r = bus.getWritePointer (1);
 
-            for (auto* insert : state.inserts)
-                if (insert->prepared)
-                    insert->plugin->process (bus.getArrayOfWritePointers(), 2, n, noMidi);
+            for (const auto& slot : state.effects)
+            {
+                auto& fx = *slot.runtime;
+                if (! fx.prepared)
+                    continue;
+                if (fx.builtIn != nullptr)
+                {
+                    const float* keyL = nullptr;
+                    const float* keyR = nullptr;
+                    if (slot.sidechain > 0)
+                    {
+                        keyL = taps[static_cast<size_t> (slot.sidechain)].getReadPointer (0);
+                        keyR = taps[static_cast<size_t> (slot.sidechain)].getReadPointer (1);
+                    }
+                    fx.builtIn->process (l, r, n, keyL, keyR, snap.bpm);
+                }
+                else
+                {
+                    fx.plugin->process (bus.getArrayOfWritePointers(), 2, n, noMidi);
+                }
+            }
+
+            if (state.needsTap)
+            {
+                auto& tap = taps[static_cast<size_t> (c)];
+                tap.copyFrom (0, 0, l, n);
+                tap.copyFrom (1, 0, r, n);
+            }
+
+            // Pre-fader sends (silent when the channel is muted or soloed out).
+            if (state.audible)
+                for (const auto& sd : state.sends)
+                    if (sd.preFader)
+                    {
+                        auto& target = buses[static_cast<size_t> (sd.target)];
+                        target.addFrom (0, 0, l, n, sd.level);
+                        target.addFrom (1, 0, r, n, sd.level);
+                    }
 
             const auto targetL = state.audible ? state.gain.left : 0.0f;
             const auto targetR = state.audible ? state.gain.right : 0.0f;
@@ -766,8 +883,6 @@ namespace ms::engine
             const auto stepL = (targetL - gl) / static_cast<float> (n);
             const auto stepR = (targetR - gr) / static_cast<float> (n);
 
-            auto* l = bus.getWritePointer (0);
-            auto* r = bus.getWritePointer (1);
             float peakL = 0.0f, peakR = 0.0f;
             for (int i = 0; i < n; ++i)
             {
@@ -784,15 +899,28 @@ namespace ms::engine
             storeMax (peaks[static_cast<size_t> (c)].left, peakL);
             storeMax (peaks[static_cast<size_t> (c)].right, peakR);
 
+            for (const auto& sd : state.sends)
+                if (! sd.preFader)
+                {
+                    auto& target = buses[static_cast<size_t> (sd.target)];
+                    target.addFrom (0, 0, l, n, sd.level);
+                    target.addFrom (1, 0, r, n, sd.level);
+                }
+
             if (destL != nullptr) juce::FloatVectorOperations::add (destL, l, n);
             if (destR != nullptr) juce::FloatVectorOperations::add (destR, r, n);
         };
 
-        auto& master = buses[0];
-        for (int c = 1; c < numChannels; ++c)
-            if (snap.channels[static_cast<size_t> (c)].active)
-                processChannel (c, master.getWritePointer (0), master.getWritePointer (1));
+        for (const auto c : snap.order)
+        {
+            const auto& state = snap.channels[static_cast<size_t> (c)];
+            if (! state.active)
+                continue;
+            auto& dest = buses[static_cast<size_t> (state.output)];
+            processChannel (c, dest.getWritePointer (0), dest.getWritePointer (1));
+        }
 
+        auto& master = buses[0];
         float* outL = outputs[0] != nullptr ? outputs[0] + offset : nullptr;
         float* outR = numOutputs > 1 && outputs[1] != nullptr ? outputs[1] + offset : nullptr;
 
@@ -807,6 +935,8 @@ namespace ms::engine
         {
             processChannel (0, outL, outR);
         }
+
+        loudness.process (master.getReadPointer (0), master.getReadPointer (1), n);
     }
 
     void ProjectPlayer::scheduleSegment (Snapshot& snap, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept

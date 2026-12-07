@@ -10,6 +10,6 @@ add_library(ms_engine_juce STATIC
     src/project/ProjectPlayer.cpp)
 
 target_include_directories(ms_engine_juce PUBLIC include)
-target_link_libraries(ms_engine_juce PUBLIC ms_engine_api ms_core ms_model ms_juce PRIVATE clap)
+target_link_libraries(ms_engine_juce PUBLIC ms_engine_api ms_core ms_model ms_dsp ms_juce PRIVATE clap)
 
 ms_enable_warnings(ms_engine_juce)

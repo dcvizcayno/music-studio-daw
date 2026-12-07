@@ -22,6 +22,7 @@ include(cmake/JuceShared.cmake)
 
 add_subdirectory(src/core)
 add_subdirectory(src/model)
+add_subdirectory(src/dsp)
 add_subdirectory(src/engine-api)
 add_subdirectory(src/engine-juce)
 add_subdirectory(src/assistant)

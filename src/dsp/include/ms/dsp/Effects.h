@@ -1,0 +1,76 @@
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ms::dsp
+{
+    /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
+    enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator };
+
+    inline constexpr std::array<EffectType, 8> allEffectTypes {
+        EffectType::eq, EffectType::compressor, EffectType::gate, EffectType::limiter,
+        EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::saturator };
+
+    [[nodiscard]] const char* toString (EffectType) noexcept;            ///< stable id, e.g. "compressor"
+    [[nodiscard]] const char* displayName (EffectType) noexcept;         ///< UI name, e.g. "Compressor"
+    [[nodiscard]] const char* describe (EffectType) noexcept;            ///< one line for tooltips and the co-producer
+    [[nodiscard]] std::optional<EffectType> effectTypeFromString (std::string_view) noexcept;
+    [[nodiscard]] bool supportsSidechain (EffectType) noexcept;          ///< only the compressor today
+
+    struct ParamSpec
+    {
+        const char* id;          ///< stable, stored in song files
+        const char* name;        ///< UI label
+        const char* unit;        ///< "dB", "Hz", "ms", "%", "beats", ":1" or ""
+        float min, max, defaultValue;
+        bool logarithmic = false;  ///< knob travel is logarithmic (frequencies, times)
+        bool toggle = false;       ///< 0 or 1
+    };
+
+    [[nodiscard]] const std::vector<ParamSpec>& paramSpecs (EffectType);
+    [[nodiscard]] int paramIndex (EffectType, std::string_view id) noexcept;  ///< -1 if unknown
+
+    inline constexpr int maxParams = 8;
+
+    /** One built-in effect instance.
+        Threading: prepare() and reset() on a non-audio thread while the effect is not processing.
+        setParam() from any thread (lock-free). process() on the audio thread, no allocation. */
+    class Effect
+    {
+    public:
+        explicit Effect (EffectType t);
+        virtual ~Effect() = default;
+
+        [[nodiscard]] EffectType type() const noexcept { return effectType; }
+
+        virtual void prepare (double sampleRate, int maximumBlockSize) = 0;
+        virtual void reset() noexcept = 0;
+
+        /** In-place stereo processing. sidechainL/R may be null (then the input keys itself).
+            bpm is the song tempo, used by tempo-synced effects. */
+        virtual void process (float* left, float* right, int numSamples,
+                              const float* sidechainL, const float* sidechainR, double bpm) noexcept = 0;
+
+        /** Extra delay this effect adds, in samples (the limiter's look-ahead). */
+        [[nodiscard]] virtual int latencySamples() const noexcept { return 0; }
+
+        void setParam (int index, float value) noexcept;
+        [[nodiscard]] float param (int index) const noexcept;
+
+        /** Gain reduction in dB (0 or negative) for meters; dynamics effects only. */
+        [[nodiscard]] float gainReductionDb() const noexcept { return reduction.load (std::memory_order_relaxed); }
+
+    protected:
+        EffectType effectType;
+        std::array<std::atomic<float>, maxParams> params;
+        std::atomic<float> reduction { 0.0f };
+    };
+
+    [[nodiscard]] std::unique_ptr<Effect> createEffect (EffectType);
+}

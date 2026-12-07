@@ -14,16 +14,16 @@ An original, local-first DAW for artists who write, produce and record their own
 | **Arrangement** | Tracks with pattern clips and audio clips. Move, resize, Alt-drag to copy, Ctrl+D duplicate, Delete, double-click to place the selected pattern. Ruler: click to move the playhead, drag the top strip to set the loop. Ctrl + wheel zooms. Track mute, record arm, output channel, colour, rename |
 | **Instrument rack** | Patterns of 1 to 16 bars. Step sequencer with velocity (mouse wheel on a step), paint by dragging. Per-instrument volume, pan, mute, mixer channel. Melodic lanes show their notes and open the piano roll |
 | **Piano roll** | Add, move, resize, delete notes, area select (Ctrl-drag), transpose with the arrow keys, duplicate, velocity lane, ghost notes of the pattern's other instruments, keyboard preview |
-| **Mixer** | 16 channels plus master: four insert slots per channel (VST3, CLAP, AU, LV2), pan, mute, solo (Ctrl-click for exclusive), fader in dB, stereo peak meters with hold |
+| **Mixer** | 16 channels plus master. Up to 8 effects per channel: built-in EQ, compressor, gate, limiter, reverb, delay (tempo-synced), chorus and saturator, or any VST3 / CLAP / AU / LV2 effect. Up to 4 sends per channel (pre or post fader), output to the master or another channel as a bus ("New bus" in any send or output menu), sidechain keys for compressor and gate, loop-safe routing, solo-in-place (Ctrl-click for exclusive), fader in dB, peak meters, gain-reduction bars, and EBU R 128 loudness on the master (short-term, integrated, true peak) |
 | **Sound** | Built-in drum kit (kick, snare, clap, hats, tom) and a polyphonic synth (bass, keys, lead, pad), all synthesised in code. Any VST3 / CLAP / AU / LV2 instrument |
 | **Recording** | Records the audio input onto the armed track as a new audio clip, compensating the latency the driver reports |
 | **Files** | Save and open songs (`.mssong`, readable JSON, written safely through a temporary file). Export the song or its loop to a 24-bit WAV (Ctrl+E). Unlimited undo / redo (200 steps) |
-| **Co-producer** | Describe a change ("8-bar lo-fi beat at 82 BPM", "pan the keys left") and Claude makes it: instruments, patterns, steps, notes, tracks, clips, mixer. One request is one undo step. Opt-in with your own Anthropic API key; sends song structure only, never audio. Ctrl+Shift+Space |
+| **Co-producer** | Describe a change ("8-bar lo-fi beat at 82 BPM", "pan the keys left") and Claude makes it: instruments, patterns, steps, notes, tracks, clips, mixer, effects, sends and buses. One request is one undo step. Opt-in with your own Anthropic API key; sends song structure only, never audio. Ctrl+Shift+Space |
 | **Browser** | Built-in instruments, the song's patterns, plugin files in the standard folders, audio files in `Music/Music Studio`. Drag into the rack, the arrangement or a mixer slot, or double-click |
 
 ### Not yet (planned)
 
-Tempo changes, audio clip editing (fades, stretch, split), automation, sends and buses, plugin state saved in the song, plugin delay compensation, take lanes and comping, MIDI recording, a full plugin scanner, plugin sandboxing, light theme, keyboard-shortcut editor, command palette, the Song Map and Release Check features from the concept.
+Tempo changes, audio clip editing (fades, stretch, split), automation, plugin state saved in the song, plugin delay compensation, take lanes and comping, MIDI recording, a full plugin scanner, plugin sandboxing, keyboard-shortcut editor, command palette, the Song Map and Release Check features from the concept.
 
 ## Build
 
@@ -64,6 +64,7 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 | `src/core` | Pure C++ utilities (time, paths, latency detector). No JUCE. |
 | `src/engine-api` | The engine interface the rest of the product depends on |
 | `src/engine-juce` | Phase 0 engine on JUCE audio devices |
+| `src/dsp` | Built-in effects (EQ, compressor, gate, limiter, reverb, delay, chorus, saturator) and the EBU R 128 loudness meter. Pure C++ |
 | `src/model` | The song document: tracks, clips, patterns, notes, mixer. Pure C++ |
 | `src/engine-juce/src/project` | Song player (scheduling, mixer, meters, metronome) and built-in instruments |
 | `src/assistant` | The co-producer: song tools, the tool-use loop, the Claude provider |
