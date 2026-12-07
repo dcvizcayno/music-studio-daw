@@ -242,6 +242,13 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** a fixed split note only (breaks on any left-hand melody or wide right-hand voicing); a trained model (needs data and a runtime we do not ship); sending notes to the co-producer to analyse (network, and slower than local maths).
 - **Known limits:** two hands only (no third staff), no fingering, chord detection knows triads, sixths, sevenths and sus chords, not altered or polychords; analysis ignores drum kits.
 
+## ADR-0026: CI minutes budget
+
+- **Status:** Accepted (7 Dec 2026, after the 3,000 included minutes ran out)
+- **Why:** GitHub bills hosted runners per OS: Linux x1, Windows x2, macOS x10. One full build was about 90 billed minutes, and every pull request built twice (the PR and the merge to main), so roughly 17 pull requests used the whole monthly allowance.
+- **What:** pull requests and pushes to `main` build and test on Linux only. The full Linux + Windows + macOS build, with the downloadable app packages, runs on demand (Actions > CI > Run workflow) or for a `v*` tag, once per increment. Documentation-only changes do not build. A compiler cache (ccache, restored across runs) skips unchanged files, JUCE above all, on Linux and macOS. Pull requests are merged in batches, each batch checked once on all three systems.
+- **Known limits:** a Windows- or Mac-only break is found at the batch build, not on the pull request that caused it; the planning job adds one billed minute per run.
+
 ---
 
 ## Dependency and licence register
