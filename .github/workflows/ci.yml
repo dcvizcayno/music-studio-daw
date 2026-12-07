@@ -86,9 +86,38 @@ jobs:
           path: screenshots/
           retention-days: 14
 
+      # upload-artifact drops Unix file permissions, so the Mac app goes in a ditto zip
+      # and the Linux app in a tar.gz, which keep the executable bit. The Mac app gets an
+      # ad-hoc signature (Apple Silicon refuses unsigned code). It is not notarised yet, so
+      # the first launch needs right-click > Open (or Privacy & Security > Open Anyway).
+      - name: Package app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app="build/src/app/MusicStudio_artefacts/Release/Music Studio.app"
+          codesign --force --deep -s - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          mkdir -p package
+          ditto -c -k --sequesterRsrc --keepParent "$app" package/MusicStudio-macOS.zip
+          # The zip must unpack to an app whose signature still holds.
+          mkdir -p /tmp/unpack && ditto -x -k package/MusicStudio-macOS.zip /tmp/unpack
+          codesign --verify --deep --strict "/tmp/unpack/Music Studio.app"
+
+      - name: Package app (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p package
+          tar -czf package/MusicStudio-Linux.tar.gz -C build/src/app/MusicStudio_artefacts/Release "Music Studio"
+
+      - name: Package app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item "build/src/app/MusicStudio_artefacts/Release/Music Studio.exe" package/
+
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
           name: MusicStudio-${{ runner.os }}
-          path: build/src/app/MusicStudio_artefacts/Release/
-          retention-days: 7
+          path: package/
+          retention-days: 14
