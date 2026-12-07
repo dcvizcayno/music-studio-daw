@@ -22,11 +22,12 @@ namespace ms::model
             0xff94a3b8u   // slate
         };
 
-        constexpr std::array<std::pair<InstrumentKind, const char*>, 8> kindNames { {
+        constexpr std::array<std::pair<InstrumentKind, const char*>, 9> kindNames { {
             { InstrumentKind::kick, "kick" }, { InstrumentKind::snare, "snare" },
             { InstrumentKind::hat, "hat" },   { InstrumentKind::openHat, "openHat" },
             { InstrumentKind::clap, "clap" }, { InstrumentKind::tom, "tom" },
-            { InstrumentKind::synth, "synth" }, { InstrumentKind::plugin, "plugin" } } };
+            { InstrumentKind::synth, "synth" }, { InstrumentKind::plugin, "plugin" },
+            { InstrumentKind::soundfont, "soundfont" } } };
     }
 
     std::uint32_t paletteColour (int index) noexcept
@@ -276,6 +277,12 @@ namespace ms::model
                     f.value (static_cast<int> (inst.kind));
                     f.text (inst.preset);
                     f.text (inst.pluginPath);   // not pluginState: plugins may re-save it differently after a reload
+                    if (inst.kind == InstrumentKind::soundfont)   // only here, so older frozen tracks stay frozen
+                    {
+                        f.value (inst.bank);
+                        f.value (inst.program);
+                        f.text (inst.soundFont);
+                    }
                     f.num (inst.volume);
                     f.num (inst.pan);
                     f.value (inst.muted);

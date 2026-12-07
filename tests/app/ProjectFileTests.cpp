@@ -335,3 +335,28 @@ TEST_CASE ("Bad controller data in a file is dropped", "[songfile][controls]")
             CHECK (it->second.at (1)[1].value == 1.0f);  // clamped from 5
         }
 }
+
+TEST_CASE ("General MIDI instruments keep their sound through a save and load", "[songfile][gm]")
+{
+    model::Project p;
+    const auto piano = p.addInstrument ("Piano", model::InstrumentKind::soundfont);
+    p.findInstrument (piano)->program = 4;
+    const auto kit = p.addInstrument ("Kit", model::InstrumentKind::soundfont);
+    p.findInstrument (kit)->bank = 128;
+    p.findInstrument (kit)->program = 25;
+    p.findInstrument (kit)->soundFont = "/sounds/Other kit.sf2";
+
+    model::Project back;
+    REQUIRE (app::projectFromJson (app::projectToJson (p), back).ok());
+    const auto* a = back.findInstrument (piano);
+    const auto* b = back.findInstrument (kit);
+    REQUIRE (a != nullptr);
+    REQUIRE (b != nullptr);
+    CHECK (a->kind == model::InstrumentKind::soundfont);
+    CHECK (a->bank == 0);
+    CHECK (a->program == 4);
+    CHECK (a->soundFont.empty());
+    CHECK (b->bank == 128);
+    CHECK (b->program == 25);
+    CHECK (b->soundFont == "/sounds/Other kit.sf2");
+}

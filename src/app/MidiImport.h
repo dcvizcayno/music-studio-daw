@@ -21,10 +21,15 @@ namespace ms::app
         snare, clap, hats and toms map to the built-in drum voices (reusing the song's own
         when it has them); other percussion is skipped and counted. Positions are in beats,
         so the song's tempo is kept, unless the arrangement is empty: then the file's first
-        tempo is adopted. Calls changed(). */
-    [[nodiscard]] core::Result importMidiFile (const juce::File&, model::Project&, double atBeat, MidiImportResult&);
+        tempo is adopted. Calls changed().
+
+        With `generalMidi` (the General MIDI sounds are installed), every part plays the
+        General MIDI sound its program change asks for instead, and channel 10 plays a drum
+        kit with every percussion note kept. */
+    [[nodiscard]] core::Result importMidiFile (const juce::File&, model::Project&, double atBeat, MidiImportResult&,
+                                               bool generalMidi = false);
 
     /** The same, from bytes already in memory (tests, drag and drop). */
     [[nodiscard]] core::Result importMidiData (const void* data, size_t size, const std::string& fallbackName,
-                                               model::Project&, double atBeat, MidiImportResult&);
+                                               model::Project&, double atBeat, MidiImportResult&, bool generalMidi = false);
 }

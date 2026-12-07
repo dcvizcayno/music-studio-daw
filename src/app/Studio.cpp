@@ -1,5 +1,7 @@
 #include "Studio.h"
 
+#include <ms/engine/SoundFonts.h>
+
 #include "Export.h"
 #include "MidiImport.h"
 #include "ProjectFile.h"
@@ -11,8 +13,35 @@
 
 namespace ms::app
 {
+    juce::File Studio::findGeneralMidiSoundFont()
+    {
+        if (const auto env = juce::SystemStats::getEnvironmentVariable ("MS_SOUNDFONT", {}); env.isNotEmpty())
+            if (const juce::File f (env); f.existsAsFile())
+                return f;
+
+        const auto name = juce::String ("GeneralUser-GS.sf2");
+       #if JUCE_MAC
+        const auto bundled = juce::File::getSpecialLocation (juce::File::currentApplicationFile)
+                                 .getChildFile ("Contents/Resources/Sounds").getChildFile (name);
+       #else
+        const auto bundled = juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+                                 .getParentDirectory().getChildFile ("Sounds").getChildFile (name);
+       #endif
+        if (bundled.existsAsFile())
+            return bundled;
+
+        // Any SoundFont the user placed in Music/Music Studio/Sounds.
+        auto found = juce::File::getSpecialLocation (juce::File::userMusicDirectory)
+                         .getChildFile ("Music Studio/Sounds").findChildFiles (juce::File::findFiles, false, "*.sf2");
+        std::sort (found.begin(), found.end());
+        return found.isEmpty() ? juce::File() : found.getFirst();
+    }
+
     Studio::Studio()
     {
+        if (const auto gm = findGeneralMidiSoundFont(); gm.existsAsFile())
+            engine::setDefaultSoundFont (gm.getFullPathName().toStdString());
+
         if (const auto opened = audio.openDefaultDevice (2, 2); opened.failed())
         {
             // No input (or no device at all): try output only, so playback still works.
@@ -751,7 +780,9 @@ namespace ms::app
     {
         auto before = song;
         MidiImportResult info;
-        auto result = importMidiFile (file, song, atBeat, info);
+        std::string noSounds;
+        const bool generalMidi = engine::soundFontAvailable ({}, noSounds);
+        auto result = importMidiFile (file, song, atBeat, info, generalMidi);
         if (result.failed())
         {
             song = std::move (before);   // nothing half-imported

@@ -2,6 +2,7 @@
 
 #include <ms/model/Recording.h>
 #include <ms/model/Controls.h>
+#include <ms/model/GeneralMidi.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
@@ -44,7 +45,8 @@ namespace ms::app
         }
     }
 
-    core::Result importMidiFile (const juce::File& file, model::Project& song, double atBeat, MidiImportResult& out)
+    core::Result importMidiFile (const juce::File& file, model::Project& song, double atBeat, MidiImportResult& out,
+                                 bool generalMidi)
     {
         if (! file.existsAsFile())
             return core::Result::failure ("File not found: " + file.getFullPathName().toStdString());
@@ -53,11 +55,12 @@ namespace ms::app
         juce::MemoryBlock bytes;
         if (! file.loadFileAsData (bytes))
             return core::Result::failure ("Could not read " + file.getFullPathName().toStdString());
-        return importMidiData (bytes.getData(), bytes.getSize(), file.getFileNameWithoutExtension().toStdString(), song, atBeat, out);
+        return importMidiData (bytes.getData(), bytes.getSize(), file.getFileNameWithoutExtension().toStdString(), song, atBeat, out,
+                               generalMidi);
     }
 
     core::Result importMidiData (const void* data, size_t size, const std::string& fallbackName,
-                                 model::Project& song, double atBeat, MidiImportResult& out)
+                                 model::Project& song, double atBeat, MidiImportResult& out, bool generalMidi)
     {
         out = {};
         if (data == nullptr || size == 0 || size > maxFileBytes)
@@ -91,6 +94,7 @@ namespace ms::app
             int channel = 0;
             std::vector<model::MidiEventAt> events;
             bool hasNotes = false;
+            int program = -1;   // the program in force at the first note (-1: none given)
         };
         std::vector<Part> parts;
         atBeat = std::max (0.0, atBeat);
@@ -104,7 +108,7 @@ namespace ms::app
                 const auto& m = track->getEventPointer (i)->message;
                 if (m.isTrackNameEvent() && trackName.empty())
                     trackName = m.getTextFromTextMetaEvent().trim().toStdString();
-                if (! m.isNoteOnOrOff() && ! m.isController() && ! m.isPitchWheel())
+                if (! m.isNoteOnOrOff() && ! m.isController() && ! m.isPitchWheel() && ! m.isProgramChange())
                     continue;
                 const auto channel = m.getChannel() - 1;
                 auto it = byChannel.find (channel);
@@ -116,6 +120,12 @@ namespace ms::app
                     parts.push_back ({ {}, channel, {}, false });
                 }
                 auto& part = parts[it->second];
+                if (m.isProgramChange())
+                {
+                    if (! part.hasNotes)
+                        part.program = m.getProgramChangeNumber();
+                    continue;
+                }
                 const auto* raw = m.getRawData();
                 part.events.push_back ({ atBeat + m.getTimeStamp() / ppq, raw[0], raw[1], m.getRawDataSize() > 2 ? raw[2] : std::uint8_t (0) });
                 part.hasNotes = part.hasNotes || m.isNoteOn();
@@ -155,7 +165,19 @@ namespace ms::app
 
             const auto controls = model::controlsFrom (part.events);
             std::map<model::Id, std::vector<model::RecordedNote>> byInstrument;
-            if (part.channel == 9)   // General MIDI drums
+            if (generalMidi)   // every part on a General MIDI sound, drums on a kit
+            {
+                const bool drums = part.channel == 9;
+                const auto bank = drums ? model::gm::drumBank : 0;
+                const auto program = std::max (0, part.program);
+                const auto instrument = song.addInstrument (part.name.empty() ? model::gm::soundName (bank, program) : name,
+                                                            model::InstrumentKind::soundfont);
+                auto* inst = song.findInstrument (instrument);
+                inst->bank = bank;
+                inst->program = program;
+                byInstrument[instrument] = notes;
+            }
+            else if (part.channel == 9)   // General MIDI drums on the built-in voices
             {
                 std::map<model::InstrumentKind, model::Id> kit;
                 for (const auto& inst : song.instruments)
@@ -190,7 +212,7 @@ namespace ms::app
             const auto trackId = song.addTrack (name);
             const auto take = model::addRecordedTake (song, trackId, byInstrument, atBeat, atBeat, name);
             out.notes += take.notes;
-            if (part.channel != 9)   // drum voices have no use for controllers
+            if (part.channel != 9 || generalMidi)   // single drum voices have no use for controllers
                 out.controlPoints += model::addRecordedControls (song, take, byInstrument.begin()->first, controls);
             ++out.tracks;
         }

@@ -1,6 +1,7 @@
 #include "ms/engine/ProjectPlayer.h"
 
 #include "BuiltInInstruments.h"
+#include "SoundFontInstrument.h"
 
 #include <ms/core/Paths.h>
 #include <ms/dsp/Effects.h>
@@ -82,6 +83,8 @@ namespace ms::engine
         model::Id id = model::invalidId;
         model::InstrumentKind kind = model::InstrumentKind::synth;
         std::string preset, pluginPath;
+        int bank = 0, program = 0;
+        std::string soundFont;
 
         std::unique_ptr<BuiltInInstrument> builtIn;
         std::unique_ptr<HostedPlugin> plugin;
@@ -642,7 +645,10 @@ namespace ms::engine
             std::shared_ptr<InstrumentRuntime> runtime;
             const auto it = instrumentCache.find (inst.id);
 
-            if (it != instrumentCache.end() && it->second->kind == inst.kind
+            const bool sameSound = inst.kind != model::InstrumentKind::soundfont
+                                   || (it != instrumentCache.end() && it->second->bank == inst.bank
+                                       && it->second->program == inst.program && it->second->soundFont == inst.soundFont);
+            if (it != instrumentCache.end() && it->second->kind == inst.kind && sameSound
                 && it->second->preset == inst.preset && it->second->pluginPath == inst.pluginPath)
             {
                 runtime = it->second;
@@ -654,8 +660,19 @@ namespace ms::engine
                 runtime->kind = inst.kind;
                 runtime->preset = inst.preset;
                 runtime->pluginPath = inst.pluginPath;
+                runtime->bank = inst.bank;
+                runtime->program = inst.program;
+                runtime->soundFont = inst.soundFont;
 
-                if (inst.kind == model::InstrumentKind::plugin)
+                if (inst.kind == model::InstrumentKind::soundfont)
+                {
+                    std::string error;
+                    if (auto bank = openSoundFont (inst.soundFont, error))
+                        runtime->builtIn = std::make_unique<SoundFontInstrument> (std::move (bank), inst.bank, inst.program);
+                    else
+                        loadProblems.push_back (inst.name + ": " + error);
+                }
+                else if (inst.kind == model::InstrumentKind::plugin)
                 {
                     std::string error;
                     runtime->plugin = loadPluginFile (core::pathFromUtf8 (inst.pluginPath),

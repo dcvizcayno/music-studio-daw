@@ -12,7 +12,8 @@ add_executable(ms_model_tests
     model/ProjectTests.cpp
     model/RecordingTests.cpp
     model/TakesTests.cpp
-    model/ControlsTests.cpp)
+    model/ControlsTests.cpp
+    model/GeneralMidiTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
@@ -32,12 +33,16 @@ add_executable(ms_engine_tests
     engine/EngineProcessorTests.cpp
     engine/MidiInputQueueTests.cpp
     engine/PluginHostingTests.cpp
-    engine/ProjectPlayerTests.cpp)
+    engine/ProjectPlayerTests.cpp
+    engine/SoundFontTests.cpp)
 target_link_libraries(ms_engine_tests PRIVATE ms_engine_juce Catch2::Catch2WithMain)
 add_dependencies(ms_engine_tests ms_clap_test_synth MSTestSineVST3_VST3)
 target_compile_definitions(ms_engine_tests PRIVATE
     MS_TEST_CLAP_PLUGIN="$<TARGET_FILE:ms_clap_test_synth>"
     MS_TEST_VST3_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:MSTestSineVST3_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
+if(MS_GM_SOUNDFONT)
+    target_compile_definitions(ms_engine_tests PRIVATE MS_TEST_SOUNDFONT="${MS_GM_SOUNDFONT}")
+endif()
 catch_discover_tests(ms_engine_tests)
 
 add_executable(ms_assistant_tests

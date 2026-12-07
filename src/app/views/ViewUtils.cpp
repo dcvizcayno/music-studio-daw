@@ -1,5 +1,7 @@
 #include "ViewUtils.h"
 
+#include <ms/model/GeneralMidi.h>
+
 #include <map>
 
 namespace ms::app
@@ -44,6 +46,41 @@ namespace ms::app
         auto& all = windows();
         for (auto it = all.begin(); it != all.end();)
             it = std::find (alive.begin(), alive.end(), it->first) == alive.end() ? all.erase (it) : std::next (it);
+    }
+
+    void addGeneralMidiItems (juce::PopupMenu& menu, int firstId, int currentBank, int currentProgram)
+    {
+        for (int family = 0; family < 16; ++family)
+        {
+            juce::PopupMenu sub;
+            bool holdsCurrent = false;
+            for (int p = family * 8; p < family * 8 + 8; ++p)
+            {
+                const bool ticked = currentBank == 0 && currentProgram == p;
+                holdsCurrent = holdsCurrent || ticked;
+                sub.addItem (firstId + p, juce::String (p + 1) + "  " + juce::String (std::string (model::gm::programName (p))), true, ticked);
+            }
+            menu.addSubMenu (juce::String (std::string (model::gm::familyName (family))), sub, true, nullptr, holdsCurrent);
+        }
+        juce::PopupMenu kits;
+        bool kitCurrent = false;
+        for (const auto& kit : model::gm::kits())
+        {
+            const bool ticked = currentBank == model::gm::drumBank && currentProgram == kit.program;
+            kitCurrent = kitCurrent || ticked;
+            kits.addItem (firstId + 128 + kit.program, juce::String (std::string (kit.name)), true, ticked);
+        }
+        menu.addSeparator();
+        menu.addSubMenu ("Drum kits", kits, true, nullptr, kitCurrent);
+    }
+
+    std::optional<std::pair<int, int>> generalMidiChoice (int r, int firstId) noexcept
+    {
+        if (r >= firstId && r < firstId + 128)
+            return std::pair { 0, r - firstId };
+        if (r >= firstId + 128 && r < firstId + 256)
+            return std::pair { model::gm::drumBank, r - firstId - 128 };
+        return std::nullopt;
     }
 
     void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,

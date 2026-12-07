@@ -5,6 +5,7 @@
 #include "../ui/Widgets.h"
 
 #include <cmath>
+#include <optional>
 
 namespace ms::app
 {
@@ -105,6 +106,13 @@ namespace ms::app
 
         void closeButtonPressed() override { setVisible (false); clearContentComponent(); }
     };
+
+    /** General MIDI sounds as submenus (16 families of 8, then the drum kits). Item ids are
+        `firstId + program` for sounds and `firstId + 128 + program` for kits; the current
+        sound is ticked. Decode a result with generalMidiChoice. */
+    void addGeneralMidiItems (juce::PopupMenu&, int firstId, int currentBank = -1, int currentProgram = -1);
+    /** {bank, program} for an id from addGeneralMidiItems, or nothing if it is not one. */
+    [[nodiscard]] std::optional<std::pair<int, int>> generalMidiChoice (int menuResult, int firstId) noexcept;
 
     /** Opens (or focuses) the editor window of a hosted plugin. One window per plugin. */
     /** The colour of the n-th take of a group (0-based), the same in the arrangement and

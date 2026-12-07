@@ -61,3 +61,17 @@ target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_export 
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
 
 ms_enable_warnings(MusicStudio)
+
+# The General MIDI SoundFont goes next to the app (inside the bundle on macOS).
+if(MS_GM_SOUNDFONT)
+    if(APPLE)
+        set(_ms_sounds_dir "$<TARGET_BUNDLE_CONTENT_DIR:MusicStudio>/Resources/Sounds")
+    else()
+        set(_ms_sounds_dir "$<TARGET_FILE_DIR:MusicStudio>/Sounds")
+    endif()
+    add_custom_command(TARGET MusicStudio POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_ms_sounds_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MS_GM_SOUNDFONT}" "${_ms_sounds_dir}/GeneralUser-GS.sf2"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/third_party/generaluser-gs/LICENSE.txt" "${_ms_sounds_dir}/GeneralUser-GS-LICENSE.txt"
+        VERBATIM)
+endif()

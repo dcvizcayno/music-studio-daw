@@ -69,6 +69,13 @@ namespace ms::app
             if (! i.pluginState.empty())
                 set (o, "pluginState", utf8 (i.pluginState));
             set (o, "preset", utf8 (i.preset));
+            if (i.kind == model::InstrumentKind::soundfont)
+            {
+                set (o, "bank", i.bank);
+                set (o, "program", i.program);
+                if (! i.soundFont.empty())
+                    set (o, "soundFont", utf8 (i.soundFont));
+            }
             set (o, "colour", colourText (i.colour));
             set (o, "volume", i.volume);
             set (o, "pan", i.pan);
@@ -367,6 +374,9 @@ namespace ms::app
                 if (i.kind == model::InstrumentKind::plugin)
                     i.pluginState = pluginState (v["pluginState"]);
                 i.preset = v["preset"].isVoid() ? "keys" : str (v["preset"]);
+                i.bank = std::clamp (static_cast<int> (num (v["bank"], 0)), 0, 128);
+                i.program = std::clamp (static_cast<int> (num (v["program"], 0)), 0, 127);
+                i.soundFont = str (v["soundFont"]);
                 i.colour = colourFrom (v["colour"], i.colour);
                 i.volume = static_cast<float> (num (v["volume"], 0.8));
                 i.pan = static_cast<float> (num (v["pan"], 0.0));

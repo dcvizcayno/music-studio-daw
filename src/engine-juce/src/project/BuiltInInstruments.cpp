@@ -462,8 +462,8 @@ namespace ms::engine
     {
         if (kind == model::InstrumentKind::synth)
             return std::make_unique<PolySynth> (preset);
-        if (kind == model::InstrumentKind::plugin)
-            return nullptr;
+        if (kind == model::InstrumentKind::plugin || kind == model::InstrumentKind::soundfont)
+            return nullptr;   // hosted plugins and SoundFonts are created by the player
         return std::make_unique<DrumInstrument> (kind);
     }
 }
