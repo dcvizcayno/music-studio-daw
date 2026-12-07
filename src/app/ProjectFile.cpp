@@ -123,6 +123,8 @@ namespace ms::app
             set (o, "muted", t.muted);
             if (t.solo) set (o, "solo", true);
             set (o, "armed", t.armed);
+            if (t.monitor != model::InputMonitor::off)
+                set (o, "monitor", t.monitor == model::InputMonitor::always ? "always" : "armed");
             set (o, "mixerChannel", t.mixerChannel);
             if (t.frozen || ! t.frozenStems.empty())
             {
@@ -350,6 +352,11 @@ namespace ms::app
                 t.muted = flag (v["muted"], false);
                 t.solo = flag (v["solo"], false);
                 t.armed = flag (v["armed"], false);
+                {
+                    const auto monitor = v["monitor"].toString();
+                    t.monitor = monitor == "always" ? model::InputMonitor::always
+                              : monitor == "armed"  ? model::InputMonitor::armed : model::InputMonitor::off;
+                }
                 t.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
                 if (const auto& fv = v["freeze"]; fv.isObject())
                 {

@@ -93,6 +93,10 @@ namespace ms::model
         double startBeat = 0.0;     ///< song beat the file's first sample lines up with
     };
 
+    /** When a track plays its audio input through its mixer channel (with the channel's
+        effects): never, while the track is armed, or always. */
+    enum class InputMonitor { off, armed, always };
+
     /** A lane in the arrangement. Holds pattern clips and/or audio clips. Audio clips
         play through this track's mixer channel; pattern clips play their instruments. */
     struct Track
@@ -103,6 +107,7 @@ namespace ms::model
         bool muted = false;
         bool solo = false;          ///< while any track is soloed, only soloed tracks play
         bool armed = false;         ///< record input onto this track
+        InputMonitor monitor = InputMonitor::off;   ///< hear the audio input through this track's channel
         int mixerChannel = 1;
         std::vector<Clip> clips;
 

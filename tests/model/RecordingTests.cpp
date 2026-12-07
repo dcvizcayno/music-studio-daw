@@ -93,3 +93,49 @@ TEST_CASE ("Quantize moves notes onto the grid", "[model][recording]")
     CHECK_THAT (notes[0].lengthBeats, WithinAbs (0.5, 1e-9));
     CHECK (quantizeNotes (p, pat, inst, 0.25, 1.0f) == 0);           // already on the grid
 }
+
+TEST_CASE ("Punch keeps only notes inside the range", "[model][recording]")
+{
+    const std::vector<RecordedNote> notes {
+        { 15.0, 0.5, 60, 0.8f },   // before the punch-in: dropped
+        { 16.0, 1.0, 62, 0.8f },   // inside
+        { 31.5, 2.0, 64, 0.8f },   // runs past the punch-out: cut there
+        { 32.0, 1.0, 65, 0.8f },   // at the punch-out: dropped
+    };
+    const auto kept = notesInRange (notes, 16.0, 32.0);
+    REQUIRE (kept.size() == 2);
+    CHECK (kept[0].key == 62);
+    CHECK (kept[1].key == 64);
+    CHECK_THAT (kept[1].lengthBeats, WithinAbs (0.5, 1e-9));
+    CHECK (notesInRange (notes, 8.0, 8.0).empty());
+}
+
+TEST_CASE ("Punching over audio replaces the audio inside the range", "[model][recording]")
+{
+    Project song;
+    song.bpm = 120.0;
+    const auto track = song.addTrack ("Vocals");
+    const auto take = song.addAudioClip (track, "/tmp/take1.wav", 0.0, 32.0);   // bars 1 to 8
+    const auto other = song.addAudioClip (track, "/tmp/later.wav", 40.0, 4.0);  // untouched, after the range
+
+    CHECK (clearAudioRange (song, track, 16.0, 24.0) > 0);
+
+    const auto* t = song.findTrack (track);
+    std::vector<const Clip*> audio;
+    for (const auto& c : t->clips)
+        audio.push_back (&c);
+    std::sort (audio.begin(), audio.end(), [] (auto* a, auto* b) { return a->startBeat < b->startBeat; });
+    REQUIRE (audio.size() == 3);
+    CHECK (audio[0]->id == take);
+    CHECK_THAT (audio[0]->endBeat(), WithinAbs (16.0, 1e-9));
+    CHECK_THAT (audio[1]->startBeat, WithinAbs (24.0, 1e-9));
+    CHECK_THAT (audio[1]->endBeat(), WithinAbs (32.0, 1e-9));
+    CHECK_THAT (audio[1]->audioOffsetSeconds, WithinAbs (12.0, 1e-9));   // 24 beats at 120 BPM
+    CHECK (audio[2]->id == other);
+
+    // Nothing in the range: nothing changes.
+    CHECK (clearAudioRange (song, track, 16.0, 24.0) == 0);
+    // A clip wholly inside goes away.
+    CHECK (clearAudioRange (song, track, 39.0, 48.0) == 1);
+    CHECK (song.findClip (other) == nullptr);
+}

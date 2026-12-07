@@ -105,6 +105,8 @@ namespace ms::app
             appSettings = std::make_unique<juce::PropertiesFile> (o);
         }
         transport.onPickLook = [this] { showLookMenu(); };
+        studio.setCountInBars (appSettings->getIntValue ("countInBars", 0));
+        transport.onCountInChanged = [this] (int bars) { appSettings->setValue ("countInBars", bars); appSettings->saveIfNeeded(); };
         setLook (appSettings->getValue ("look", looks().front().id));
 
         studio.addListener (this);

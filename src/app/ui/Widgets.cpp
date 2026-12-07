@@ -126,6 +126,23 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path punch()
+        {
+            // [ * ]: a record dot between the punch-in and punch-out brackets.
+            juce::Path brackets;
+            brackets.startNewSubPath (7.0f, 5.0f);
+            brackets.lineTo (4.0f, 5.0f);
+            brackets.lineTo (4.0f, 19.0f);
+            brackets.lineTo (7.0f, 19.0f);
+            brackets.startNewSubPath (17.0f, 5.0f);
+            brackets.lineTo (20.0f, 5.0f);
+            brackets.lineTo (20.0f, 19.0f);
+            brackets.lineTo (17.0f, 19.0f);
+            auto out = stroked (brackets, 1.6f);
+            out.addEllipse (8.5f, 8.5f, 7.0f, 7.0f);
+            return out;
+        }
+
         juce::Path follow()
         {
             juce::Path p;

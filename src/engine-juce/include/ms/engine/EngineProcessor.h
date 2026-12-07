@@ -61,8 +61,12 @@ namespace ms::engine
         [[nodiscard]] bool isRecording() const noexcept { return recording.load (std::memory_order_acquire); }
 
         /** Song beat at the start of the first block written by the current or last
-            recording, or a negative value if nothing has been written yet. */
+            recording (negative when it began during a count-in), or noRecordStart if nothing
+            has been written yet. */
         [[nodiscard]] double recordingStartBeat() const noexcept { return recordStartBeat.load(); }
+        /** recordingStartBeat() before anything was written. Real starts can be negative
+            (a count-in from bar 1), so this is far below any song position. */
+        static constexpr double noRecordStart = -1.0e9;
 
         /** The song player (arrangement, patterns, mixer). Its output is added after
             file playback. */
@@ -108,7 +112,7 @@ namespace ms::engine
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;  // guarded by writerLock
         int writerChannels = 0;                                            // guarded by writerLock
         std::atomic<bool> recording { false };
-        std::atomic<double> recordStartBeat { -1.0 };
+        std::atomic<double> recordStartBeat { noRecordStart };
         ProjectPlayer player;
 
         std::atomic<bool> monitoring { false };
