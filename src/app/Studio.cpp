@@ -8,6 +8,7 @@
 
 #include <ms/engine/TrackFreeze.h>
 #include <ms/model/Takes.h>
+#include <ms/model/Analysis.h>
 
 #include <ms/core/Paths.h>
 
@@ -1004,6 +1005,25 @@ namespace ms::app
     {
         bool validPad (int pad) noexcept { return pad >= 0 && pad < model::Looper::numPads; }
         juce::String padLabel (int pad) { return "Pad " + juce::String (pad + 1); }
+    }
+
+    model::Id Studio::splitIntoHands (model::Id instrumentId)
+    {
+        const auto* inst = song.findInstrument (instrumentId);
+        if (inst == nullptr)
+            return model::invalidId;
+        const auto name = juce::String::fromUTF8 (inst->name.c_str());
+        auto before = song;
+        const auto left = model::analysis::splitIntoHands (song, instrumentId);
+        if (left == model::invalidId)
+        {
+            setMessage (name + " has no notes for a left hand to take.");
+            return left;
+        }
+        checkpointFrom (std::move (before));
+        selectInstrument (left);
+        setMessage (name + " split: the left hand now plays on " + name + " left hand.");
+        return left;
     }
 
     void Studio::looperPress (int pad)

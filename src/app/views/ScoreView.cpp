@@ -1,5 +1,7 @@
 #include "ScoreView.h"
 
+#include <ms/model/Analysis.h>
+
 namespace ms::app
 {
     using namespace ui;
@@ -81,6 +83,12 @@ namespace ms::app
             playhead = songBeat;
             repaint();
         }
+    }
+
+    void ScoreCanvas::setChords (std::vector<ChordSymbol> c)
+    {
+        chords = std::move (c);
+        repaint();
     }
 
     void ScoreCanvas::setPalette (Palette p)
@@ -167,6 +175,13 @@ namespace ms::app
             drawSystem (g, s, i == 0);
             drawStaffEvents (g, s, nt::Staff::treble);
             drawStaffEvents (g, s, nt::Staff::bass);
+
+            g.setColour (palette.ink);
+            g.setFont (font (type::label, Weight::semibold));
+            for (const auto& c : chords)
+                if (c.bar >= s.firstBar && c.bar < s.firstBar + s.bars)
+                    g.drawText (c.name, juce::Rectangle<float> (xFor (s, c.bar, c.position) - 2.0f, s.top - 5.6f * sp, 90.0f, 16.0f),
+                                juce::Justification::centredLeft);
         }
 
         // Playhead (song positions only)
@@ -498,21 +513,30 @@ namespace ms::app
         keyBox.onChange = [this] { refresh(); };
         addAndMakeVisible (keyBox);
 
+        splitBox.addItem ("Hands: automatic", 6);
         splitBox.addItem ("Split at middle C", 1);
         splitBox.addItem ("Split at G3", 2);
         splitBox.addItem ("Split at C5", 3);
         splitBox.addItem ("Treble staff only", 4);
         splitBox.addItem ("Bass staff only", 5);
-        splitBox.setSelectedId (1, juce::dontSendNotification);
-        splitBox.setTooltip ("Which notes go to the upper (right hand) and lower (left hand) staff");
+        splitBox.setSelectedId (6, juce::dontSendNotification);
+        splitBox.setTooltip ("Which notes go to the upper (right hand) and lower (left hand) staff. Automatic follows how a pianist would share them.");
         splitBox.onChange = [this] { refresh(); };
         addAndMakeVisible (splitBox);
+
+        chordBox.addItem ("Chords: none", 1);
+        chordBox.addItem ("Chords per bar", 2);
+        chordBox.addItem ("Chords per beat", 3);
+        chordBox.setSelectedId (2, juce::dontSendNotification);
+        chordBox.setTooltip ("Chord names above the staff, worked out from the notes");
+        chordBox.onChange = [this] { refresh(); };
+        addAndMakeVisible (chordBox);
 
         titleLabel.setFont (font (type::caption));
         titleLabel.setColour (juce::Label::textColourId, colour::textDim);
         addAndMakeVisible (titleLabel);
 
-        saveButton.setLabel ("Save image");
+        saveButton.setLabel ("Save");
         saveButton.onClick = [this] { saveImage(); };
         addAndMakeVisible (saveButton);
 
@@ -573,13 +597,35 @@ namespace ms::app
             options.key = { keyId - 9, false };
         const auto split = splitBox.getSelectedId();
         options.splitKey = split == 2 ? 55 : split == 3 ? 72 : split == 4 ? 0 : split == 5 ? 128 : 60;
+        if (split == 6)
+            options.rightHand = model::analysis::splitHands (notes);
 
         auto score = nt::layout (notes, song.timeSigNumerator, song.timeSigDenominator, std::max (length, song.beatsPerBar()), options);
         const auto keyText = juce::String::fromUTF8 (nt::keyName (score.key).c_str());
+
+        // Chord symbols: one per window, shown when the chord changes.
+        std::vector<ScoreCanvas::ChordSymbol> symbols;
+        if (const auto mode = chordBox.getSelectedId(); mode >= 2 && emptyText.isEmpty())
+        {
+            const auto window = mode == 2 ? song.beatsPerBar() : 1.0;
+            const auto found = model::analysis::chordsOver (notes, static_cast<double> (score.bars) * song.beatsPerBar(), window);
+            std::string last;
+            for (size_t w = 0; w < found.size(); ++w)
+            {
+                const auto name = found[w].strength >= 0.6 ? model::analysis::chordName (found[w], score.key) : std::string();
+                if (name.empty() || name == last)
+                    continue;
+                last = name;
+                const auto sixteenths = static_cast<int> (std::lround (static_cast<double> (w) * window * 4.0));
+                symbols.push_back ({ sixteenths / score.sixteenthsPerBar, sixteenths % score.sixteenthsPerBar,
+                                     juce::String::fromUTF8 (name.c_str()) });
+            }
+        }
         titleLabel.setText (inst != nullptr ? juce::String::fromUTF8 (inst->name.c_str()) + " " + where + ", " + keyText
                                                   + ". One voice per staff: notes snap to sixteenths."
                                             : juce::String(),
                             juce::dontSendNotification);
+        scoreCanvas.setChords (std::move (symbols));
         scoreCanvas.setScore (emptyText.isEmpty() ? std::move (score) : nt::Score {}, startBeat);
         scoreCanvas.setVisible (emptyText.isEmpty());
         saveButton.setEnabled (emptyText.isEmpty());
@@ -610,13 +656,15 @@ namespace ms::app
         auto r = getLocalBounds();
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidth + 28);
-        saveButton.setBounds (bar.removeFromRight (104));
+        saveButton.setBounds (bar.removeFromRight (76));
         bar.removeFromRight (space::sm);
+        chordBox.setBounds (bar.removeFromRight (136));
+        bar.removeFromRight (space::xs);
         splitBox.setBounds (bar.removeFromRight (150));
-        bar.removeFromRight (space::sm);
-        keyBox.setBounds (bar.removeFromRight (150));
-        bar.removeFromRight (space::sm);
-        sourceBox.setBounds (bar.removeFromRight (150));
+        bar.removeFromRight (space::xs);
+        keyBox.setBounds (bar.removeFromRight (136));
+        bar.removeFromRight (space::xs);
+        sourceBox.setBounds (std::max (bar.getX(), bar.getRight() - 136), bar.getY(), std::min (136, bar.getWidth()), bar.getHeight());
 
 
         titleLabel.setBounds (r.removeFromBottom (24).reduced (space::lg, 0));
@@ -630,6 +678,7 @@ namespace ms::app
         ScoreCanvas paper;
         paper.setPalette ({ juce::Colours::white, juce::Colours::black, juce::Colour (0xff333333), juce::Colour (0xff666666),
                             juce::Colours::transparentBlack });
+        paper.setChords (scoreCanvas.chordSymbols());
         paper.setScore (scoreCanvas.score(), 0.0);
         const auto height = paper.layoutFor (width);
         paper.setSize (width, height);
