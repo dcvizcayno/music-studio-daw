@@ -107,6 +107,13 @@ namespace ms::app
     };
 
     /** Opens (or focuses) the editor window of a hosted plugin. One window per plugin. */
+    /** The colour of the n-th take of a group (0-based), the same in the arrangement and
+        the take editor. */
+    [[nodiscard]] inline juce::Colour takeColour (size_t index)
+    {
+        return ui::contentColour (model::paletteColour (static_cast<int> (index % 8) + 2));
+    }
+
     /** Min/max waveform of the part of `asset` that `clip` plays, filling `area`. */
     void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,
                        juce::Rectangle<float> area, juce::Colour c);

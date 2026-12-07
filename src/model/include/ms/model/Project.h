@@ -79,6 +79,7 @@ namespace ms::model
         double patternOffsetBeats = 0.0;   ///< pattern clips: where in the pattern the clip starts
         double fadeInBeats = 0.0, fadeOutBeats = 0.0;   ///< audio clips
         Id takeGroup = invalidId;   ///< set on clips built from a take group's comp (rebuilt, not edited)
+        Id sourceTake = invalidId;  ///< which take a comp piece comes from (not saved: rebuilt)
 
         [[nodiscard]] double endBeat() const noexcept { return startBeat + lengthBeats; }
         /** Keeps fades inside the clip and from overlapping each other. */

@@ -96,7 +96,7 @@ namespace ms::app
             for (size_t i = 0; i < t->takeGroups.size(); ++i)
             {
                 const auto& g = t->takeGroups[i];
-                groupBox.addItem ("Bars " + barText (g.fromBeat, bpb) + " to " + barText (g.toBeat - 1.0e-9, bpb).upToFirstOccurrenceOf (".", false, false)
+                groupBox.addItem ("Bars " + barText (g.fromBeat, bpb) + " to " + barText (std::max (g.fromBeat, g.toBeat - bpb), bpb)
                                       + "  (" + juce::String (static_cast<int> (g.takes.size())) + " takes)",
                                   static_cast<int> (i) + 1);
                 if (g.id == groupId)
@@ -156,7 +156,7 @@ namespace ms::app
 
     juce::Colour TakesView::takeColour (size_t index) const
     {
-        return juce::Colour (model::paletteColour (static_cast<int> (index) + 2));
+        return app::takeColour (index);
     }
 
     void TakesView::paint (juce::Graphics& g)

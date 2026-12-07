@@ -1,5 +1,7 @@
 #include "MainComponent.h"
 
+#include <ms/model/Takes.h>
+
 #include "ProjectFile.h"
 #include "ui/LookAndFeel.h"
 #include "views/EffectEditor.h"
@@ -627,6 +629,65 @@ namespace ms::app
 
         studio.undo();
         assistant.setDemoReady (false);
+        assistantVisible = true;
+        toggleAssistant();
+
+        // Takes: three passes of a lead line over bars 1 to 4, comped from all three.
+        {
+            auto& s = studio.project();
+            const auto before = s;
+            model::Id lead = model::invalidId;
+            for (const auto& inst : s.instruments)
+                if (inst.preset == "lead")
+                    lead = inst.id;
+            if (lead == model::invalidId)
+            {
+                lead = s.addInstrument ("Lead", model::InstrumentKind::synth);
+                s.findInstrument (lead)->preset = "lead";
+            }
+            const auto trackId = s.addTrack ("Lead vocal line");
+            std::vector<model::Take> passes;
+            const int melody[] { 69, 72, 74, 72, 69, 67, 69, 72, 76, 74, 72, 69, 67, 64, 67, 69 };
+            for (int pass = 0; pass < 3 && lead != model::invalidId; ++pass)
+            {
+                const auto name = "Take " + std::to_string (pass + 1);
+                const auto patternId = s.addPattern (name);
+                auto* pattern = s.findPattern (patternId);
+                pattern->lengthSteps = 64;   // 4 bars
+                auto& line = pattern->notes[lead];
+                for (int i = 0; i < 16; ++i)
+                {
+                    model::Note note;
+                    note.id = s.newId();
+                    note.startBeat = std::max (0.0, i + 0.04 * ((i * (pass + 3)) % 5) - 0.08);   // each pass a little different
+                    note.lengthBeats = (i + pass) % 3 == 0 ? 0.9 : 0.45;
+                    note.key = melody[i] + (pass == 1 && i % 4 == 3 ? 2 : 0) - (pass == 2 && i % 5 == 1 ? 3 : 0);
+                    note.velocity = 0.6f + 0.1f * static_cast<float> (pass);
+                    line.push_back (note);
+                }
+                model::Take take;
+                take.name = name;
+                model::Clip c;
+                c.patternId = patternId;
+                c.startBeat = 0.0;
+                c.lengthBeats = 16.0;
+                take.clips.push_back (c);
+                passes.push_back (std::move (take));
+            }
+            const auto group = model::addTakes (s, trackId, 0.0, 16.0, std::move (passes));
+            if (auto* g = model::findTakeGroup (s, trackId, group); g != nullptr && g->takes.size() == 3)
+            {
+                const auto t1 = g->takes[0].id, t2 = g->takes[1].id;
+                model::setComp (s, trackId, group, 0.0, 6.0, t1);
+                model::setComp (s, trackId, group, 10.0, 13.0, t2);
+            }
+            studio.checkpointFrom (before);
+            studio.selectTrack (trackId);
+            showDock (Dock::takes);
+            render (2.0, 0.3);
+            shoot ("17-takes-comping");
+            studio.undo();
+        }
 
         if (offline)
             player.stop();

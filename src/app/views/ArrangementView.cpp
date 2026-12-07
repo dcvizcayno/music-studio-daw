@@ -1107,6 +1107,12 @@ namespace ms::app
 
             const auto* pattern = clip.kind == model::ClipKind::pattern ? song.findPattern (clip.patternId) : nullptr;
             auto c = contentColour (pattern != nullptr ? pattern->colour : track.colour);
+            if (clip.takeGroup != model::invalidId)   // comp pieces wear their take's colour, as in the take editor
+                for (const auto& grp : track.takeGroups)
+                    if (grp.id == clip.takeGroup)
+                        for (size_t i = 0; i < grp.takes.size(); ++i)
+                            if (grp.takes[i].id == clip.sourceTake)
+                                c = takeColour (i);
             if (! song.isTrackAudible (track))
                 c = c.withSaturation (0.1f).darker (0.3f);
             else if (pattern != nullptr && track.frozen && song.playsFrozen (track))

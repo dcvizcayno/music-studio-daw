@@ -114,6 +114,7 @@ namespace ms::model
                     continue;
                 part->id = song.newId();
                 part->takeGroup = groupId;
+                part->sourceTake = take->id;
                 if (part->kind == ClipKind::audio)
                 {
                     // Short fades where this segment meets another take.
