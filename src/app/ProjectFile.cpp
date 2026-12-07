@@ -1,5 +1,7 @@
 #include "ProjectFile.h"
 
+#include <cmath>
+
 namespace ms::app
 {
     namespace
@@ -7,6 +9,7 @@ namespace ms::app
         using juce::var;
 
         var obj() { return var (new juce::DynamicObject()); }
+        bool isNumber (const var& v) { return v.isDouble() || v.isInt() || v.isInt64(); }
         void set (var& o, const char* key, const var& v) { o.getDynamicObject()->setProperty (key, v); }
         juce::String idText (model::Id id) { return juce::String (static_cast<juce::int64> (id)); }
         model::Id idFrom (const var& v) { return static_cast<model::Id> (v.toString().getLargeIntValue()); }
@@ -170,6 +173,43 @@ namespace ms::app
             mixer.add (o);
         }
         set (root, "mixer", mixer);
+
+        // Automation. Effect ids are not stored, so a lane names its effect by its
+        // position in the channel's chain.
+        juce::Array<var> lanes;
+        for (const auto& l : p.automation)
+        {
+            int effectIndex = -1;
+            if (l.target == model::AutomationTarget::effectParam)
+            {
+                if (l.channel < 0 || l.channel >= static_cast<int> (p.mixer.size()))
+                    continue;
+                const auto& chain = p.mixer[static_cast<size_t> (l.channel)].effects;
+                for (size_t i = 0; i < chain.size(); ++i)
+                    if (chain[i].id == l.effectId)
+                        effectIndex = static_cast<int> (i);
+                if (effectIndex < 0)
+                    continue;
+            }
+            auto o = obj();
+            set (o, "target", l.target == model::AutomationTarget::volume ? "volume"
+                            : l.target == model::AutomationTarget::pan ? "pan" : "effect");
+            set (o, "channel", l.channel);
+            if (effectIndex >= 0)
+            {
+                set (o, "effect", effectIndex);
+                set (o, "param", utf8 (l.param));
+            }
+            if (! l.enabled)
+                set (o, "enabled", false);
+            juce::Array<var> points;
+            for (const auto& pt : l.points)
+                points.add (juce::Array<var> { var (pt.beat), var (pt.value) });
+            set (o, "points", points);
+            lanes.add (o);
+        }
+        if (! lanes.isEmpty())
+            set (root, "automation", lanes);
 
         return juce::JSON::toString (root, false, 6);
     }
@@ -356,6 +396,52 @@ namespace ms::app
             for (auto& [inst, list] : pat.notes)
                 for (auto& n : list)
                     n.id = p.newId();
+
+        // Automation (version 3). Lanes whose channel or effect is missing are dropped.
+        if (const auto* arr = root["automation"].getArray())
+            for (const auto& v : *arr)
+            {
+                if (p.automation.size() >= model::Project::maxAutomationLanes)
+                    break;
+                model::AutomationLane l;
+                const auto target = v["target"].toString();
+                l.target = target == "pan" ? model::AutomationTarget::pan
+                         : target == "effect" ? model::AutomationTarget::effectParam
+                                              : model::AutomationTarget::volume;
+                if (target != "volume" && target != "pan" && target != "effect")
+                    continue;
+                l.channel = static_cast<int> (num (v["channel"], -1.0));
+                if (l.channel < 0 || l.channel >= channels)
+                    continue;
+                if (l.target == model::AutomationTarget::effectParam)
+                {
+                    const auto index = static_cast<int> (num (v["effect"], -1.0));
+                    const auto& chain = p.mixer[static_cast<size_t> (l.channel)].effects;
+                    if (index < 0 || index >= static_cast<int> (chain.size()))
+                        continue;
+                    l.effectId = chain[static_cast<size_t> (index)].id;
+                    l.param = str (v["param"]);
+                    if (l.param.empty())
+                        continue;
+                }
+                l.enabled = flag (v["enabled"], true);
+                if (const auto* pts = v["points"].getArray())
+                    for (const auto& pv : *pts)
+                        if (const auto* pair = pv.getArray(); pair != nullptr && pair->size() == 2
+                            && isNumber ((*pair)[0]) && isNumber ((*pair)[1])
+                            && l.points.size() < model::AutomationLane::maxPoints)
+                        {
+                            const auto beat = static_cast<double> ((*pair)[0]);
+                            const auto value = static_cast<double> ((*pair)[1]);
+                            if (std::isfinite (beat) && std::isfinite (value))
+                                l.points.push_back ({ std::max (0.0, beat), static_cast<float> (value) });
+                        }
+                l.sortPoints();
+                if (p.findLaneFor (l.target, l.channel, l.effectId, l.param) != nullptr)
+                    continue;   // one lane per control
+                l.id = p.newId();
+                p.automation.push_back (std::move (l));
+            }
 
         out = std::move (p);
         return core::Result::success();

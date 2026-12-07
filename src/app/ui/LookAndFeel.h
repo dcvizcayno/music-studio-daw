@@ -35,6 +35,14 @@ namespace ms::ui
                                 bool ticked, bool hasSub, const juce::String& text, const juce::String& shortcut,
                                 const juce::Drawable* icon, const juce::Colour* textColour) override;
         juce::Font getPopupMenuFont() override { return font (type::body); }
+        /** Room for the tick column, padding and submenu arrow that drawPopupMenuItem adds. */
+        void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight,
+                                        int& idealWidth, int& idealHeight) override
+        {
+            juce::LookAndFeel_V4::getIdealPopupMenuItemSize (text, isSeparator, standardMenuItemHeight, idealWidth, idealHeight);
+            if (! isSeparator)
+                idealWidth += 36;
+        }
 
         void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int x, int y, int w, int h, bool vertical,
                             int thumbStart, int thumbSize, bool over, bool down) override;

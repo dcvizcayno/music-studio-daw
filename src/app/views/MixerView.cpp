@@ -553,7 +553,16 @@ namespace ms::app
             menu.addItem ("Move up", index > 0, false, [this, index] { editFlag ([index] (model::MixerChannel& mc) { std::swap (mc.effects[static_cast<size_t> (index)], mc.effects[static_cast<size_t> (index - 1)]); }); });
             menu.addItem ("Move down", index < count - 1, false, [this, index] { editFlag ([index] (model::MixerChannel& mc) { std::swap (mc.effects[static_cast<size_t> (index)], mc.effects[static_cast<size_t> (index + 1)]); }); });
             menu.addSeparator();
-            menu.addItem ("Remove", [this, id] { editFlag ([id] (model::MixerChannel& mc) { mc.effects.erase (std::remove_if (mc.effects.begin(), mc.effects.end(), [id] (const model::Effect& x) { return x.id == id; }), mc.effects.end()); }); });
+            menu.addItem ("Remove", [this, id]
+            {
+                if (mixerChannel() == nullptr)
+                    return;
+                owner.studio.checkpoint();
+                auto& fx = mixerChannel()->effects;
+                fx.erase (std::remove_if (fx.begin(), fx.end(), [id] (const model::Effect& x) { return x.id == id; }), fx.end());
+                owner.studio.project().pruneAutomation();   // lanes that drove this effect go with it
+                owner.studio.changed();
+            });
             return menu;
         }
 

@@ -34,6 +34,7 @@ target_sources(MusicStudio PRIVATE
     views/AssistantPanel.cpp
     views/BrowserPanel.cpp
     views/EffectEditor.cpp
+    views/AutomationUi.cpp
     views/MixerView.cpp
     views/PatternView.cpp
     views/PianoRollView.cpp
