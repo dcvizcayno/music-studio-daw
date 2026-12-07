@@ -1,5 +1,7 @@
 #include "BrowserPanel.h"
 
+#include <ms/model/GeneralMidi.h>
+
 namespace ms::app
 {
     using namespace ui;
@@ -360,6 +362,37 @@ namespace ms::app
                 i.colour = b.drum ? juce::Colour (model::paletteColour (3)) : juce::Colour (model::paletteColour (0));
                 section.push_back (i);
             }
+        // General MIDI sounds: a few favourites, and every sound and kit when searching.
+        {
+            static const int favourites[] { 0, 4, 24, 33, 48, 52, 65, 73, 89 };
+            auto addGm = [&] (int bank, int program)
+            {
+                const auto label = juce::String (model::gm::soundName (bank, program));
+                if (! matches (label) && ! (filter.isNotEmpty() && bank == 0 && juce::String (std::string (model::gm::familyName (model::gm::familyOf (program)))).containsIgnoreCase (filter)))
+                    return;
+                Item i;
+                i.type = Item::Type::builtin;
+                i.label = label;
+                i.payload = "gm:" + juce::String (bank) + ":" + juce::String (program);
+                i.detail = bank == model::gm::drumBank ? "kit" : "GM";
+                i.icon = bank == model::gm::drumBank ? icons::drum() : icons::keys();
+                i.colour = juce::Colour (model::paletteColour (bank == model::gm::drumBank ? 3 : 5));
+                section.push_back (i);
+            };
+            if (filter.isEmpty())
+            {
+                for (const auto p : favourites)
+                    addGm (0, p);
+                addGm (model::gm::drumBank, 0);
+            }
+            else
+            {
+                for (int p = 0; p < 128; ++p)
+                    addGm (0, p);
+                for (const auto& kit : model::gm::kits())
+                    addGm (model::gm::drumBank, kit.program);
+            }
+        }
         if (addSection (0, static_cast<int> (section.size())))
             items.insert (items.end(), section.begin(), section.end());
 

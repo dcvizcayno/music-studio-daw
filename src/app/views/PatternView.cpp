@@ -1,6 +1,8 @@
 #include "PatternView.h"
 
 #include <ms/core/Paths.h>
+#include <ms/engine/SoundFonts.h>
+#include <ms/model/GeneralMidi.h>
 
 namespace ms::app
 {
@@ -340,6 +342,15 @@ namespace ms::app
                     sounds.addItem (id++, juce::String (p).substring (0, 1).toUpperCase() + juce::String (p).substring (1), true, inst->preset == p);
                 m.addSubMenu ("Sound", sounds);
             }
+            if (inst->kind == model::InstrumentKind::soundfont)
+            {
+                juce::PopupMenu sounds;
+                addGeneralMidiItems (sounds, 1000, inst->bank, inst->program);
+                sounds.addSeparator();
+                sounds.addItem (30, "SoundFont file...");
+                sounds.addItem (31, "Use the built-in General MIDI set", ! inst->soundFont.empty());
+                m.addSubMenu ("Sound", sounds);
+            }
             if (inst->kind == model::InstrumentKind::plugin)
                 m.addItem (2, "Show plugin window", owner.studio.player().instrumentPlugin (instrumentId) != nullptr);
             m.addItem (3, "Open piano roll");
@@ -371,6 +382,38 @@ namespace ms::app
                             edit ([text = w->getTextEditorContents ("name").toStdString()] (model::Instrument& target) { target.name = text; });
                     }), true);
                 }
+                else if (const auto gm = generalMidiChoice (r, 1000))
+                {
+                    // Keep a name the user typed; follow the sound when it still names the old one.
+                    const bool autoName = i->name == model::gm::soundName (i->bank, i->program);
+                    edit ([gm, autoName] (model::Instrument& target)
+                    {
+                        target.bank = gm->first;
+                        target.program = gm->second;
+                        if (autoName)
+                            target.name = model::gm::soundName (target.bank, target.program);
+                    });
+                }
+                else if (r == 30)
+                {
+                    auto chooser = std::make_shared<juce::FileChooser> ("Choose a SoundFont", juce::File(), "*.sf2");
+                    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                          [safe = juce::Component::SafePointer<Row> (this), chooser] (const juce::FileChooser& fc)
+                                          {
+                                              const auto file = fc.getResult();
+                                              if (safe == nullptr || file == juce::File())
+                                                  return;
+                                              auto& row = *safe;
+                                              if (std::string error; ! engine::soundFontAvailable (file.getFullPathName().toStdString(), error))
+                                              {
+                                                  row.owner.studio.setMessage ("Cannot use " + file.getFileName() + ": " + juce::String (error));
+                                                  return;
+                                              }
+                                              row.edit ([path = file.getFullPathName().toStdString()] (model::Instrument& target) { target.soundFont = path; });
+                                          });
+                }
+                else if (r == 31)
+                    edit ([] (model::Instrument& target) { target.soundFont.clear(); });
                 else if (r >= 10 && r < 14)
                 {
                     const char* names[] { "bass", "keys", "lead", "pad" };
@@ -646,7 +689,10 @@ namespace ms::app
         synths.addItem (11, "Keys");
         synths.addItem (12, "Lead");
         synths.addItem (13, "Pad");
+        juce::PopupMenu gmSounds;
+        addGeneralMidiItems (gmSounds, 1000);
         juce::PopupMenu m;
+        m.addSubMenu ("General MIDI sounds", gmSounds);
         m.addSubMenu ("Drums (built-in)", drums);
         m.addSubMenu ("Synth (built-in)", synths);
         m.addSeparator();
@@ -657,7 +703,9 @@ namespace ms::app
             static const std::map<int, const char*> specs {
                 { 1, "kick" }, { 2, "snare" }, { 3, "clap" }, { 4, "hat" }, { 5, "openHat" }, { 6, "tom" },
                 { 10, "synth:bass" }, { 11, "synth:keys" }, { 12, "synth:lead" }, { 13, "synth:pad" } };
-            if (const auto it = specs.find (r); it != specs.end())
+            if (const auto gm = generalMidiChoice (r, 1000))
+                addInstrument ("gm:" + juce::String (gm->first) + ":" + juce::String (gm->second));
+            else if (const auto it = specs.find (r); it != specs.end())
                 addInstrument (it->second);
             else if (r == 20)
             {
@@ -690,6 +738,20 @@ namespace ms::app
             for (const auto& p : problems)
                 if (juce::String::fromUTF8 (p.c_str()).startsWith (file.getFileNameWithoutExtension()))
                     studio.setMessage ("Plugin did not load: " + juce::String::fromUTF8 (p.c_str()));
+        }
+        else if (spec.startsWith ("gm:"))
+        {
+            const auto parts = juce::StringArray::fromTokens (spec.fromFirstOccurrenceOf ("gm:", false, false), ":", {});
+            const auto bank = parts[0].getIntValue() == model::gm::drumBank ? model::gm::drumBank : 0;
+            const auto program = juce::jlimit (0, 127, parts[1].getIntValue());
+            id = song.addInstrument (model::gm::soundName (bank, program), model::InstrumentKind::soundfont);
+            auto* inst = song.findInstrument (id);
+            inst->bank = bank;
+            inst->program = program;
+            song.changed();
+            if (std::string error; ! engine::soundFontAvailable ({}, error))
+                studio.setMessage ("General MIDI sounds are not available (" + juce::String (error)
+                                   + "). Put a .sf2 SoundFont in Music/Music Studio/Sounds.");
         }
         else if (spec.startsWith ("synth:"))
         {

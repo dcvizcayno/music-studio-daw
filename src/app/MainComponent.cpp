@@ -2,6 +2,7 @@
 #include "views/ExportDialog.h"
 
 #include <ms/model/Controls.h>
+#include <ms/model/GeneralMidi.h>
 #include <ms/model/Takes.h>
 
 #include "ProjectFile.h"
@@ -703,6 +704,42 @@ namespace ms::app
                 studio.undo();
                 break;
             }
+
+        // General MIDI: a drum kit with a groove in the piano roll (drum names on the rows).
+        {
+            auto& s = studio.project();
+            const auto before = s;
+            const auto kitId = s.addInstrument ("Standard kit", model::InstrumentKind::soundfont);
+            s.findInstrument (kitId)->bank = model::gm::drumBank;
+            const auto strings = s.addInstrument ("String Ensemble 1", model::InstrumentKind::soundfont);
+            s.findInstrument (strings)->program = 48;
+            const auto patternId = s.addPattern ("GM groove");
+            auto* pattern = s.findPattern (patternId);
+            auto& hits = pattern->notes[kitId];
+            for (int i = 0; i < 16; ++i)
+            {
+                const auto beat = i * 0.25;
+                hits.push_back ({ s.newId(), beat, 0.25, 42, i % 2 == 0 ? 0.8f : 0.55f });   // closed hat
+                if (i % 8 == 0 || i == 10)
+                    hits.push_back ({ s.newId(), beat, 0.25, 36, 0.95f });                    // kick
+                if (i % 8 == 4)
+                    hits.push_back ({ s.newId(), beat, 0.25, 38, 0.9f });                     // snare
+            }
+            hits.push_back ({ s.newId(), 0.0, 0.5, 49, 0.8f });                               // crash
+            for (const int key : { 57, 60, 64 })
+                pattern->notes[strings].push_back ({ s.newId(), 0.0, 4.0, key, 0.6f });
+            s.changed();
+            studio.checkpointFrom (before);
+            studio.selectPattern (patternId);
+            studio.selectInstrument (kitId);
+            pianoRoll.showInstrument (kitId);
+            showDock (Dock::pianoRoll);
+            render (0.0, 0.2);
+            shoot ("21-general-midi-drum-names");
+            showDock (Dock::rack);
+            shoot ("22-general-midi-rack");
+            studio.undo();
+        }
 
         // Audio editor: a short guitar-like phrase on its own track, a range selected.
         {

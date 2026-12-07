@@ -205,6 +205,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternative rejected:** a non-destructive edit list replayed at playback. It keeps files small but makes playback, freeze, export and the take system all understand edits. New files are simpler and cost disk space only.
 - **Known limits:** edits run on the message thread (a few hundred milliseconds for a long take); one clipboard; no spectral view, no time stretch or pitch shift; old edit files are not cleaned up automatically (a later "Clean up unused audio" command).
 
+## ADR-0022: General MIDI sound set from a SoundFont
+
+- **Status:** Accepted (7 Dec 2026, increment 4 part C)
+- **What:** a new instrument kind, `soundfont`: one General MIDI sound (bank 0, programs 1 to 128) or drum kit (bank 128: Standard, Room, Power, Electronic, TR-808, Jazz, Brush, Orchestra, SFX) played from a SoundFont 2 bank. Add one from the rack's Instrument menu (General MIDI sounds, by family), from the browser (favourites, or every sound and kit when searching), or by asking the co-producer (`add_instrument` type `gm` with a sound name or number, or `gm_drums` with a kit). Change it from the instrument's menu (Sound); any other `.sf2` file can be chosen per instrument. Imported MIDI files now use the program each part asks for, and channel 10 plays a kit with every percussion note kept. The piano roll names the drums on a kit's rows.
+- **Player:** TinySoundFont 0.9 (MIT, single header, vendored in `third_party/tinysoundfont`). Each bank is read once (through JUCE, so non-ASCII paths work) and shared; every instrument plays a private copy with its own voices that shares the samples. Voices (96) and the channel are allocated in `prepare()`, so the audio thread never allocates. Notes, CC 7/10/11/64 and pitch bend work; bank select is ignored so a file cannot change the sound under the song. A missing bank is reported like a missing plugin and the instrument stays silent.
+- **Sound set:** GeneralUser GS 2.0.3 by S. Christian Collins (261 presets, 13 kits, 32 MB), downloaded at configure time from the author's own repository, pinned to a commit and checked by SHA-256 (`cmake/Sounds.cmake`), and copied next to the app (`Sounds/`, inside the bundle on macOS) with its licence. Not stored in this repository. Its licence allows use in software projects and commercial music; it also says the origin of some samples cannot be fully confirmed. That is recorded in the dependency register and must be reviewed before a commercial release (ADR-0001).
+- **Lookup order:** `$MS_SOUNDFONT`, the bundled copy, then the first `.sf2` in `Music/Music Studio/Sounds`. Build with `-DMS_GM_SOUNDS=OFF` to skip the download.
+- **Alternatives rejected:** our own SoundFont player now (weeks of work for the same result; can replace TinySoundFont later behind `SoundFontInstrument`); FluidSynth (LGPL, a shared library to ship); synthesising 128 sounds in code (would not sound like the instruments they name).
+- **Known limits:** TinySoundFont does not run SoundFont modulators or the chorus and reverb sends, so some GeneralUser presets sound plainer than in a full SF2 player; use the mixer's reverb and chorus. Mod wheel vibrato is not applied to GM sounds.
+
 ---
 
 ## Dependency and licence register
@@ -219,4 +229,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
 | LV2 / lilv (bundled with JUCE) | bundled with JUCE 8.0.9 | ISC | LV2 hosting | Not yet (ADR-0001) |
 | Inter typeface | 4.1 | SIL OFL 1.1 | UI font, embedded | Yes (OFL allows bundling) |
 | JetBrains Mono typeface | 2.304 | SIL OFL 1.1 | Numbers and time, embedded | Yes (OFL allows bundling) |
+| TinySoundFont | 0.9 (a3621a1) | MIT | Plays SoundFont 2 banks for the General MIDI sounds | Yes (compiled in) |
+| GeneralUser GS | 2.0.3 (684543d) | Its own licence (`third_party/generaluser-gs/LICENSE.txt`): free use in software and music; sample origins not fully confirmed by the author | General MIDI sound set | Yes, next to the app (review before a commercial release) |
 | Instrument Serif typeface | upstream 2022 release | SIL OFL 1.1 | Editorial headings, embedded | Yes (OFL allows bundling) |

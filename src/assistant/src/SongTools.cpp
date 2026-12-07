@@ -1,5 +1,6 @@
 #include "ms/assistant/SongTools.h"
 
+#include <ms/model/GeneralMidi.h>
 #include <ms/model/Recording.h>
 
 #include <ms/dsp/Effects.h>
@@ -261,9 +262,20 @@ namespace ms::assistant
             auto o = obj();
             put (o, "id", idVar (i.id));
             put (o, "name", utf8 (i.name));
-            put (o, "type", juce::String (model::toString (i.kind)));
+            put (o, "type", i.kind == model::InstrumentKind::soundfont ? juce::String (i.bank == model::gm::drumBank ? "gm_drums" : "gm")
+                                                                        : juce::String (model::toString (i.kind)));
             if (i.kind == model::InstrumentKind::synth) put (o, "preset", utf8 (i.preset));
             if (i.kind == model::InstrumentKind::plugin) put (o, "plugin", juce::File (utf8 (i.pluginPath)).getFileNameWithoutExtension());
+            if (i.kind == model::InstrumentKind::soundfont)
+            {
+                if (i.bank == model::gm::drumBank)
+                    put (o, "kit", juce::String (model::gm::kitName (i.program)));
+                else
+                {
+                    put (o, "sound", juce::String (std::string (model::gm::programName (i.program))));
+                    put (o, "gm_program", i.program + 1);
+                }
+            }
             put (o, "volume_db", round2 (gainToDb (i.volume)));
             put (o, "pan", round2 (i.pan));
             put (o, "muted", i.muted);
@@ -385,12 +397,66 @@ namespace ms::assistant
             return ToolResult::success (var ("ok"), "Song: " + changes.joinIntoString (", "));
         }
 
+        /** A GM program from "Alto Sax", "strings" or "66" (1-based). */
+        std::optional<int> gmProgramFrom (const juce::String& text)
+        {
+            const auto trimmed = text.trim();
+            if (trimmed.containsOnly ("0123456789") && trimmed.isNotEmpty())
+            {
+                const auto n = trimmed.getIntValue();
+                return n >= 1 && n <= 128 ? std::optional (n - 1) : std::nullopt;
+            }
+            return model::gm::findProgram (trimmed.toStdString());
+        }
+
+        std::optional<int> gmKitFrom (const juce::String& text)
+        {
+            const auto wanted = text.trim().toLowerCase();
+            for (const auto& kit : model::gm::kits())
+            {
+                const auto name = juce::String (std::string (kit.name)).toLowerCase();
+                if (name == wanted || name.upToFirstOccurrenceOf (" kit", false, false) == wanted)
+                    return kit.program;
+            }
+            return std::nullopt;
+        }
+
+        juce::StringArray gmKitNames()
+        {
+            juce::StringArray names;
+            for (const auto& kit : model::gm::kits())
+                names.add (juce::String (std::string (kit.name)));
+            return names;
+        }
+
         ToolResult addInstrument (model::Project& p, Args& a)
         {
             const auto name = a.text ("name", 40, true);
             const auto type = a.text ("type", 16, true);
             const auto preset = a.text ("preset", 16);
+            const auto sound = a.text ("sound", 60);
+            const auto kitText = a.text ("kit", 30);
             if (! a.ok()) return ToolResult::failure (a.error);
+
+            if (*type == "gm" || *type == "gm_drums")
+            {
+                const bool drums = *type == "gm_drums";
+                std::optional<int> program = 0;
+                if (drums && kitText)
+                    program = gmKitFrom (*kitText);
+                else if (! drums && sound)
+                    program = gmProgramFrom (*sound);
+                if (! program)
+                    return ToolResult::failure (drums ? "'kit' must be one of " + gmKitNames().joinIntoString (", ")
+                                                      : "unknown General MIDI sound '" + sound.value_or ("") + "': give a GM name such as Acoustic Grand Piano or Alto Sax, or its number 1..128");
+                const auto id = p.addInstrument (name->toStdString(), model::InstrumentKind::soundfont);
+                auto* inst = p.findInstrument (id);
+                inst->bank = drums ? model::gm::drumBank : 0;
+                inst->program = *program;
+                p.changed();
+                return ToolResult::success (describeInstrument (*inst), "Added instrument " + instrumentLabel (*inst) + " ("
+                                                                           + juce::String (model::gm::soundName (inst->bank, inst->program)) + ")");
+            }
 
             const auto kind = type == "synth" ? std::optional (model::InstrumentKind::synth)
                                               : (drumTypes.contains (*type) ? model::instrumentKindFromString (type->toStdString()) : std::nullopt);
@@ -417,10 +483,25 @@ namespace ms::assistant
             const auto pan = a.number ("pan", -1.0, 1.0);
             const auto muted = a.boolean ("muted");
             const auto ch = a.integer ("mixer_channel", 0, model::Project::maxMixerChannels - 1);
+            const auto sound = a.text ("sound", 60);
+            const auto kitText = a.text ("kit", 30);
             if (! a.ok()) return ToolResult::failure (a.error);
 
             auto* inst = p.findInstrument (*iid);
             if (inst == nullptr) return ToolResult::failure ("no instrument with id " + juce::String (static_cast<juce::int64> (*iid)));
+            std::optional<int> newProgram;
+            if (sound || kitText)
+            {
+                if (inst->kind != model::InstrumentKind::soundfont)
+                    return ToolResult::failure ("'sound' and 'kit' apply to General MIDI instruments (type gm or gm_drums) only");
+                if (inst->bank == model::gm::drumBank)
+                    newProgram = kitText ? gmKitFrom (*kitText) : std::nullopt;
+                else
+                    newProgram = sound ? gmProgramFrom (*sound) : std::nullopt;
+                if (! newProgram)
+                    return ToolResult::failure (inst->bank == model::gm::drumBank ? "give 'kit', one of " + gmKitNames().joinIntoString (", ")
+                                                                                  : "give 'sound': a GM name such as Acoustic Grand Piano, or its number 1..128");
+            }
             if (preset && (inst->kind != model::InstrumentKind::synth || ! synthPresets.contains (*preset)))
                 return ToolResult::failure ("'preset' applies to synth instruments only and must be one of " + synthPresets.joinIntoString (", "));
             if (ch && ! validMixerChannel (p, *ch))
@@ -429,6 +510,11 @@ namespace ms::assistant
             juce::StringArray changes;
             if (name) { inst->name = name->toStdString(); changes.add ("renamed"); }
             if (preset) { inst->preset = preset->toStdString(); changes.add ("preset " + *preset); }
+            if (newProgram)
+            {
+                inst->program = *newProgram;
+                changes.add ("sound " + juce::String (model::gm::soundName (inst->bank, inst->program)));
+            }
             if (vol) { inst->volume = dbToGain (*vol); changes.add ("volume " + juce::String (*vol, 1) + " dB"); }
             if (pan) { inst->pan = static_cast<float> (*pan); changes.add ("pan " + juce::String (*pan, 2)); }
             if (muted) { inst->muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
@@ -1110,13 +1196,20 @@ namespace ms::assistant
                                   { "loop_end_bar", prop ("number", "1-based bar where the loop ends (exclusive), e.g. 9 for an 8-bar loop from bar 1.") } }) }, setSong },
                     { { "add_instrument", "Add a built-in instrument to the rack. It gets its own mixer channel. Returns its id.",
                         schema ({ { "name", prop ("string", "Display name, up to 40 characters.") },
-                                  { "type", enumProp ({ "synth", "kick", "snare", "hat", "openHat", "clap", "tom" }, "synth is a polyphonic synth for melodic parts; the others are synthesised drum voices.") },
-                                  { "preset", enumProp (synthPresets, "Synth sound. Only for type synth. Default keys.") } },
+                                  { "type", enumProp ({ "gm", "gm_drums", "synth", "kick", "snare", "hat", "openHat", "clap", "tom" },
+                                                      "gm is a General MIDI sound (real sampled instruments: piano, strings, guitars, brass, choir and more; set 'sound'); "
+                                                      "gm_drums is a sampled drum kit playing the General MIDI drum map (36 kick, 38 snare, 42 closed hat, 46 open hat, 49 crash, 51 ride; set 'kit'); "
+                                                      "synth is a simple polyphonic synth; the others are single synthesised drum voices.") },
+                                  { "preset", enumProp (synthPresets, "Synth sound. Only for type synth. Default keys.") },
+                                  { "sound", prop ("string", "For type gm: a General MIDI program name (e.g. Acoustic Grand Piano, Electric Piano 1, String Ensemble 1, Alto Sax, Pad 2 (warm)), a common word (piano, strings, choir, flute), or the program number 1..128. Default Acoustic Grand Piano.") },
+                                  { "kit", enumProp (gmKitNames(), "For type gm_drums. Default Standard kit.") } },
                                 { "name", "type" }) }, addInstrument },
-                    { { "set_instrument", "Change an instrument: name, synth preset, volume, pan, mute, or which mixer channel it plays through. Give only the fields to change.",
+                    { { "set_instrument", "Change an instrument: name, synth preset, General MIDI sound or kit, volume, pan, mute, or which mixer channel it plays through. Give only the fields to change.",
                         schema ({ { "instrument_id", idProp ("Instrument id.") },
                                   { "name", prop ("string", "New name.") },
                                   { "preset", enumProp (synthPresets, "Synth sound, synth instruments only.") },
+                                  { "sound", prop ("string", "General MIDI sound for a gm instrument: program name, common word or number 1..128.") },
+                                  { "kit", enumProp (gmKitNames(), "Drum kit for a gm_drums instrument.") },
                                   { "volume_db", volProp }, { "pan", panProp },
                                   { "muted", prop ("boolean", "Mute the instrument.") },
                                   { "mixer_channel", prop ("integer", "Mixer channel to route to; 0 is master.") } },

@@ -137,3 +137,58 @@ TEST_CASE ("Imported MIDI keeps its controllers", "[midi][import][controls]")
     CHECK (lanes.at (64)[1].beat == 3.0);
     CHECK_THAT (lanes.at (model::pitchBendLane)[0].value, WithinAbs (12288.0 / 16383.0, 1e-6));
 }
+
+TEST_CASE ("With General MIDI sounds, imported parts keep their programs and drums keep every note", "[midi][import][gm]")
+{
+    constexpr int ppq = 480;
+    juce::MidiMessageSequence sax;
+    sax.addEvent (juce::MidiMessage::programChange (2, 65), 0);   // Alto Sax
+    sax.addEvent (juce::MidiMessage::noteOn (2, 70, (juce::uint8) 100), 0);
+    sax.addEvent (juce::MidiMessage::noteOff (2, 70), ppq);
+    sax.addEvent (juce::MidiMessage::programChange (2, 0), 2 * ppq);   // after the first note: ignored
+    sax.addEvent (juce::MidiMessage::noteOn (2, 72, (juce::uint8) 100), 2 * ppq);
+    sax.addEvent (juce::MidiMessage::noteOff (2, 72), 3 * ppq);
+
+    juce::MidiMessageSequence drums;
+    drums.addEvent (juce::MidiMessage::programChange (10, 25), 0);   // TR-808 kit
+    for (const int key : { 36, 38, 56, 49 })   // cowbell and crash have no built-in voice but a kit plays them
+    {
+        drums.addEvent (juce::MidiMessage::noteOn (10, key, (juce::uint8) 100), 0);
+        drums.addEvent (juce::MidiMessage::noteOff (10, key), ppq / 4);
+    }
+
+    juce::MidiFile file;
+    file.setTicksPerQuarterNote (ppq);
+    file.addTrack (sax);
+    file.addTrack (drums);
+    juce::MemoryOutputStream out;
+    REQUIRE (file.writeTo (out, 1));
+    const auto bytes = out.getMemoryBlock();
+
+    model::Project song;
+    app::MidiImportResult info;
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "Tune", song, 0.0, info, true).ok());
+    CHECK (info.tracks == 2);
+    CHECK (info.notes == 6);
+    CHECK (info.skippedDrumNotes == 0);
+
+    REQUIRE (song.instruments.size() == 2);
+    const auto& lead = song.instruments[0];
+    CHECK (lead.kind == model::InstrumentKind::soundfont);
+    CHECK (lead.bank == 0);
+    CHECK (lead.program == 65);
+    CHECK (lead.name == "Alto Sax");
+    const auto& kit = song.instruments[1];
+    CHECK (kit.kind == model::InstrumentKind::soundfont);
+    CHECK (kit.bank == 128);
+    CHECK (kit.program == 25);
+
+    // Drum keys are kept as they are, so the kit plays the right drum.
+    std::vector<int> keys;
+    for (const auto& pattern : song.patterns)
+        if (const auto it = pattern.notes.find (kit.id); it != pattern.notes.end())
+            for (const auto& n : it->second)
+                keys.push_back (n.key);
+    std::sort (keys.begin(), keys.end());
+    CHECK (keys == std::vector<int> { 36, 38, 49, 56 });
+}
