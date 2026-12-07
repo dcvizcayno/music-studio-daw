@@ -465,3 +465,35 @@ TEST_CASE ("Markers survive a save and load", "[songfile][markers]")
     CHECK (back.markers[0].id != back.markers[1].id);
     CHECK_FALSE (app::projectToJson (model::Project {}).contains ("\"markers\""));
 }
+
+TEST_CASE ("Track kinds and folders survive a save and load", "[songfile][tracks]")
+{
+    model::Project original;
+    const auto folder = original.addTrack ("Drums bus", model::TrackKind::folder);
+    const auto kick = original.addTrack ("Kick", model::TrackKind::audio);
+    const auto bus = original.addTrack ("Bus 1", model::TrackKind::bus);
+    REQUIRE (original.setTrackFolder (kick, folder));
+    original.findTrack (folder)->collapsed = true;
+    (void) bus;
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    REQUIRE (loaded.tracks.size() == 3);
+    CHECK (loaded.tracks[0].kind == model::TrackKind::folder);
+    CHECK (loaded.tracks[0].collapsed);
+    CHECK (loaded.tracks[1].folder == loaded.tracks[0].id);
+    CHECK (loaded.tracks[2].kind == model::TrackKind::bus);
+
+    // Older songs have no kind: the clips decide (the demo's pattern tracks are MIDI).
+    auto json = app::projectToJson (model::Project::createDemo());
+    json = json.replace ("\"kind\": \"midi\"", "\"kindOld\": 1");
+    model::Project old;
+    REQUIRE (app::projectFromJson (json, old).ok());
+    CHECK (old.tracks.front().kind == model::TrackKind::midi);
+
+    // A folder link to something that is not a folder is dropped.
+    auto bad = app::projectToJson (original).replace ("\"kind\": \"folder\"", "\"kind\": \"audio\"");
+    model::Project fixed;
+    REQUIRE (app::projectFromJson (bad, fixed).ok());
+    CHECK (fixed.tracks[1].folder == model::invalidId);
+}

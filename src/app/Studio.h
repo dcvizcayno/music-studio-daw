@@ -127,6 +127,10 @@ namespace ms::app
         /** Renders the track's pattern clips to audio and plays that instead of the
             instruments (one undo step). Blocks while it renders. */
         core::Result freezeTrack (model::Id trackId);
+        /** Renders a track's pattern clips to audio and puts the audio on a new audio track
+            under it (one per mixer channel its instruments play on, so the channel effects
+            still apply), then mutes the original. One undo step. ADR-0032. */
+        core::Result bounceTrack (model::Id trackId);
         /** Back to live instruments (one undo step). The rendered files stay on disk. */
         void unfreezeTrack (model::Id trackId);
         [[nodiscard]] static juce::File freezeFolder();

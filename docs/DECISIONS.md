@@ -305,6 +305,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** storing crossfades as fades on the clips (they go stale when clips move); time-stretching loops to the song tempo (needs a stretch engine: a later increment).
 - **Known limits:** looping repeats the whole file from its start, not a chosen loop region; loops do not follow tempo changes; slipping a non-looping clip is limited to the file's length.
 
+## ADR-0032: Track types, folders, bounce to audio and the new-song template
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part D)
+- **Track kinds:** audio, MIDI, bus and folder (`model::TrackKind`, saved as `kind`). Each header shows a badge. Audio and MIDI tracks hold clips; the kind follows the clips (an empty audio track that receives a pattern clip becomes MIDI and the other way round), so nothing refuses a drop the user expects to work. A bus track stands for a bus mixer channel (Add bus creates the channel too) and holds automation and routing only. Songs without `kind` get it from their clips on load.
+- **Folders:** a track's `folder` names its folder track; folders nest. Folder mute and solo reach every track inside, a soloed member alone still works. Collapse hides the members' rows (the folder row then shows a summary of their clips). Members stay right under their folder in the track list, so a folder moves as one block. Joining: drag a header under an open folder, or Move to folder in the track menu; Root level takes it out. Deleting a folder moves its tracks up one level with their clips. Bad links in a file (not a folder, or circular) are dropped on load.
+- **Adding and removing:** Edit menu (Add audio track Ctrl+T, Add MIDI track Ctrl+Shift+T, Add bus, Add folder, Remove selected track) and the blank-lane menu (Add track submenu). New tracks go after the selected track, inside its folder. Removal is one undo step.
+- **Bounce to audio:** renders the track's pattern clips with the freeze renderer (instrument level and pan, pre-channel) into "<song> Audio/Bounces", puts each rendered channel on a new audio track under the original on the same mixer channel (so the channel's effects still apply), and mutes the original so the two do not double. One undo step.
+- **New song:** four empty audio tracks at 120 BPM in 4/4, plus the starter instruments and an empty pattern.
+- **Alternatives rejected:** strict track kinds that refuse the other clip type (surprising when dragging between tracks); folders as a separate list beside tracks (two orders to keep in step); bouncing through the master bus (would print the master effects twice).
+- **Known limits:** the range tool spans hidden rows inside a collapsed folder; mixer strips are per channel, not per track, so a folder has no strip of its own.
+
 ---
 
 ## Dependency and licence register

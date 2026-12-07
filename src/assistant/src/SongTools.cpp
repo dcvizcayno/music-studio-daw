@@ -689,12 +689,21 @@ namespace ms::assistant
         {
             const auto name = a.text ("name", 40, true);
             const auto ch = a.integer ("mixer_channel", 0, model::Project::maxMixerChannels - 1);
+            const auto kindText = a.text ("kind", 10);
+            const auto folder = a.id ("folder_id", false);
             if (! a.ok()) return ToolResult::failure (a.error);
             if (ch && ! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
+            const auto kind = model::trackKindFromName (kindText ? kindText->toStdString() : std::string ("audio"), model::TrackKind::audio);
+            if (kindText && juce::String (model::trackKindName (kind)) != *kindText)
+                return ToolResult::failure ("kind must be audio, midi, bus or folder");
+            if (kind == model::TrackKind::bus && (! ch || *ch == 0))
+                return ToolResult::failure ("a bus track needs mixer_channel: the bus channel it stands for");
 
-            const auto id = p.addTrack (name->toStdString());
+            const auto id = p.addTrack (name->toStdString(), kind);
             auto* t = p.findTrack (id);
             if (ch) t->mixerChannel = *ch;
+            if (folder && ! p.setTrackFolder (id, *folder))
+                return ToolResult::failure ("folder_id is not a folder track");
             p.changed();
             auto o = obj();
             put (o, "id", idVar (id));
@@ -1424,8 +1433,10 @@ namespace ms::assistant
                         schema ({ { "pattern_id", idProp ("Pattern id.") },
                                   { "instrument_id", idProp ("Optional: only clear this instrument.") } },
                                 { "pattern_id" }) }, clearPattern },
-                    { { "add_track", "Add an arrangement track. Pattern clips on it play their own instruments; mixer_channel is used for audio clips. Returns its id.",
+                    { { "add_track", "Add an arrangement track: audio or midi (hold clips), bus (stands for a bus mixer channel) or folder (groups tracks; its mute and solo reach them). Pattern clips play their own instruments; mixer_channel is used for audio clips. Returns its id.",
                         schema ({ { "name", prop ("string", "Display name.") },
+                                  { "kind", enumProp ({ "audio", "midi", "bus", "folder" }, "Default audio.") },
+                                  { "folder_id", idProp ("Put the track inside this folder track.") },
                                   { "mixer_channel", prop ("integer", "Mixer channel for audio on this track, default 0 (master).") } },
                                 { "name" }) }, addTrack },
                     { { "set_track", "Rename, mute, solo, reorder or reroute a track.",
@@ -1617,6 +1628,8 @@ namespace ms::assistant
             auto o = obj();
             put (o, "id", idVar (t.id));
             put (o, "name", utf8 (t.name));
+            put (o, "kind", model::trackKindName (t.kind));
+            if (t.folder != model::invalidId) put (o, "folder_id", idVar (t.folder));
             put (o, "muted", t.muted);
             if (t.solo) put (o, "solo", true);
             if (t.frozen)   // the user freezes and unfreezes tracks; edits make a frozen track play live

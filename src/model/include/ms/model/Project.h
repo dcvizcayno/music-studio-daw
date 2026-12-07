@@ -163,12 +163,24 @@ namespace ms::model
         effects): never, while the track is armed, or always. */
     enum class InputMonitor { off, armed, always };
 
+    /** What a track is for (ADR-0032). Audio and MIDI tracks hold clips (the kind follows the
+        clips: an empty audio track that gets a pattern clip becomes a MIDI track and the other
+        way round). A bus track is the arrangement's face of a bus channel (automation only).
+        A folder groups the tracks that name it as their `folder`: its mute and solo reach them
+        all, and collapsing it hides them. */
+    enum class TrackKind { audio, midi, bus, folder };
+    [[nodiscard]] const char* trackKindName (TrackKind) noexcept;
+    [[nodiscard]] TrackKind trackKindFromName (const std::string&, TrackKind fallback) noexcept;
+
     /** A lane in the arrangement. Holds pattern clips and/or audio clips. Audio clips
         play through this track's mixer channel; pattern clips play their instruments. */
     struct Track
     {
         Id id = invalidId;
         std::string name;
+        TrackKind kind = TrackKind::audio;
+        Id folder = invalidId;      ///< the folder track this one sits in (invalidId = root level)
+        bool collapsed = false;     ///< folders: children hidden in the arrangement
         std::uint32_t colour = 0xff7c5cffu;
         bool muted = false;
         bool solo = false;          ///< while any track is soloed, only soloed tracks play
@@ -185,6 +197,7 @@ namespace ms::model
         std::vector<FrozenStem> frozenStems;
 
         [[nodiscard]] bool hasPatternClips() const noexcept;
+        [[nodiscard]] bool holdsClips() const noexcept { return kind == TrackKind::audio || kind == TrackKind::midi; }
     };
 
     /** One insert effect: a built-in effect (type = its id, e.g. "compressor") or a hosted
@@ -363,6 +376,7 @@ namespace ms::model
         [[nodiscard]] Pattern* findPattern (Id);
         [[nodiscard]] const Pattern* findPattern (Id) const;
         [[nodiscard]] Track* findTrack (Id);
+        [[nodiscard]] const Track* findTrack (Id) const;
         [[nodiscard]] Clip* findClip (Id clipId, Track** owner = nullptr);
         [[nodiscard]] Effect* findEffect (Id effectId, int* channel = nullptr);
         [[nodiscard]] int trackIndex (Id trackId) const noexcept;   ///< -1 when missing
@@ -391,8 +405,33 @@ namespace ms::model
 
         // Track playback
         [[nodiscard]] bool anyTrackSoloed() const noexcept;
-        /** False when the track is muted, or another track is soloed and this one is not. */
+        /** False when the track or a folder it sits in is muted, or another track is soloed
+            and neither this one nor any of its folders is. */
         [[nodiscard]] bool isTrackAudible (const Track&) const noexcept;
+
+        // Track folders (ADR-0032)
+        /** The folder a track sits in, or nullptr at root level. */
+        [[nodiscard]] const Track* parentFolder (const Track&) const noexcept;
+        /** 0 at root level, 1 inside one folder, and so on. */
+        [[nodiscard]] int trackDepth (const Track&) const noexcept;
+        /** True when `folderId` is this track's folder, or a folder around that one. */
+        [[nodiscard]] bool isInside (const Track&, Id folderId) const noexcept;
+        /** False when a folder around the track is collapsed. */
+        [[nodiscard]] bool isTrackShown (const Track&) const noexcept;
+        /** Index just past a track and everything inside it (the track's own block). */
+        [[nodiscard]] int blockEnd (int trackIndex) const noexcept;
+        /** Puts a track into a folder (invalidId = root level) and moves its block to the end
+            of that folder's block. False when the folder is not a folder, or is the track
+            itself or inside it. */
+        bool setTrackFolder (Id trackId, Id folderId);
+        /** Removes a track. A folder's tracks move up one level and keep their clips. */
+        bool removeTrack (Id trackId);
+        /** Moves a track and everything inside it so it starts at `newIndex` (counted with the
+            block taken out). False when nothing moves. */
+        bool moveTrackBlock (Id trackId, int newIndex);
+        /** Keeps the kind in step with the clips: an audio track whose only clips are pattern
+            clips becomes MIDI, a MIDI track whose only clips are audio clips becomes audio. */
+        void updateTrackKind (Track&) noexcept;
 
         // Mixer routing
         /** True when sending or routing channel `from` into `to` would not create a loop. */
@@ -406,7 +445,7 @@ namespace ms::model
         Id addInstrument (std::string name, InstrumentKind kind, std::string pluginPath = {});
         void removeInstrument (Id);
         Id addPattern (std::string name);
-        Id addTrack (std::string name);
+        Id addTrack (std::string name, TrackKind kind = TrackKind::audio);
         /** Moves a track to `newIndex` (clamped). False when the track does not exist or does not move. */
         bool moveTrack (Id trackId, int newIndex);
         Id addPatternClip (Id trackId, Id patternId, double startBeat);

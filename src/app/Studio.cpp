@@ -972,6 +972,61 @@ namespace ms::app
         return core::Result::success();
     }
 
+    core::Result Studio::bounceTrack (model::Id trackId)
+    {
+        const auto* source = song.findTrack (trackId);
+        if (source == nullptr)
+            return core::Result::failure ("That track no longer exists.");
+        if (! source->hasPatternClips())
+        {
+            setMessage ("Nothing to bounce: the track has no MIDI clips");
+            return core::Result::failure ("The track has no MIDI clips.");
+        }
+
+        syncPluginStates();
+        const auto status = audio.deviceStatus();
+        const auto rate = status.isOpen && status.sampleRate > 0.0 ? status.sampleRate : 48000.0;
+        const auto folder = recordingsFolder().getChildFile ("Bounces");
+        if (! folder.createDirectory())
+            return core::Result::failure ("Cannot create " + folder.getFullPathName().toStdString());
+
+        juce::MouseCursor::showWaitCursor();
+        const auto rendered = engine::renderFrozenStems (song, trackId, rate, folder, 2.0);
+        juce::MouseCursor::hideWaitCursor();
+        if (! rendered.ok())
+        {
+            setMessage (juce::String::fromUTF8 (rendered.error.c_str()));
+            return core::Result::failure (rendered.error);
+        }
+
+        checkpoint();
+        const auto sourceName = song.findTrack (trackId)->name;
+        auto insertAt = song.blockEnd (song.trackIndex (trackId));
+        model::Id last = model::invalidId;
+        for (const auto& stem : rendered.stems)
+        {
+            const auto asset = audio.projectPlayer().loadAudio (stem.file);
+            const auto seconds = asset != nullptr ? asset->lengthSeconds() : 0.0;
+            const auto name = sourceName + " (audio" + (rendered.stems.size() > 1 ? ", ch " + std::to_string (stem.channel) : std::string()) + ")";
+            const auto id = song.addTrack (name, model::TrackKind::audio);
+            auto* t = song.findTrack (id);
+            const auto* src = song.findTrack (trackId);
+            t->mixerChannel = stem.channel;
+            t->colour = src->colour;
+            t->folder = src->folder;
+            (void) song.addAudioClip (id, stem.file, stem.startBeat, std::max (0.25, seconds * song.bpm / 60.0));
+            song.moveTrackBlock (id, insertAt++);
+            last = id;
+        }
+        song.findTrack (trackId)->muted = true;   // so the bounce does not double it
+        changed();
+        if (last != model::invalidId)
+            selectTrack (last);
+        setMessage ("Bounced " + juce::String::fromUTF8 (sourceName.c_str()) + " to audio (" + juce::String (rendered.seconds, 1)
+                    + " s); the original is muted");
+        return core::Result::success();
+    }
+
     void Studio::unfreezeTrack (model::Id trackId)
     {
         auto* track = song.findTrack (trackId);
@@ -1044,11 +1099,9 @@ namespace ms::app
         const auto keys = p.addInstrument ("Keys", model::InstrumentKind::synth);
         (void) kick;
         (void) keys;
-        const auto pattern = p.addPattern ("Pattern 1");
-        const auto track = p.addTrack ("Track 1");
-        p.addTrack ("Track 2");
-        p.addTrack ("Audio 1");
-        p.addPatternClip (track, pattern, 0.0);
+        (void) p.addPattern ("Pattern 1");
+        for (int i = 1; i <= 4; ++i)   // four empty audio tracks; a pattern dropped on one makes it a MIDI track
+            p.addTrack ("Audio " + std::to_string (i), model::TrackKind::audio);
         replaceProject (std::move (p));
     }
 

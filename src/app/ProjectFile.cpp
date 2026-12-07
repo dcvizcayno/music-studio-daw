@@ -156,6 +156,9 @@ namespace ms::app
             auto o = obj();
             set (o, "id", idText (t.id));
             set (o, "name", utf8 (t.name));
+            set (o, "kind", model::trackKindName (t.kind));
+            if (t.folder != model::invalidId) set (o, "folder", idText (t.folder));
+            if (t.collapsed) set (o, "collapsed", true);
             set (o, "colour", colourText (t.colour));
             set (o, "muted", t.muted);
             if (t.solo) set (o, "solo", true);
@@ -489,6 +492,9 @@ namespace ms::app
                 model::Track t;
                 t.id = track (idFrom (v["id"]));
                 t.name = str (v["name"]);
+                t.kind = model::trackKindFromName (str (v["kind"]), model::TrackKind::audio);
+                t.folder = v.hasProperty ("folder") ? idFrom (v["folder"]) : model::invalidId;
+                t.collapsed = flag (v["collapsed"], false);
                 t.colour = colourFrom (v["colour"], t.colour);
                 t.muted = flag (v["muted"], false);
                 t.solo = flag (v["solo"], false);
@@ -576,8 +582,23 @@ namespace ms::app
                                 }
                         t.takeGroups.push_back (std::move (g));
                     }
+                if (! v.hasProperty ("kind"))
+                    p.updateTrackKind (t);   // older songs: the clips say what the track is
+                if (! t.holdsClips())
+                    t.clips.clear();
                 p.tracks.push_back (std::move (t));
             }
+
+        // Folder links must point at a folder track, and never round in a circle.
+        for (auto& t : p.tracks)
+        {
+            const auto* f = t.folder != model::invalidId ? p.findTrack (t.folder) : nullptr;
+            if (f == nullptr || f->kind != model::TrackKind::folder || f->id == t.id)
+                t.folder = model::invalidId;
+        }
+        for (auto& t : p.tracks)
+            if (t.folder != model::invalidId && p.isInside (*p.findTrack (t.folder), t.id))
+                t.folder = model::invalidId;
 
         if (const auto* arr = root["mixer"].getArray())
             for (const auto& v : *arr)

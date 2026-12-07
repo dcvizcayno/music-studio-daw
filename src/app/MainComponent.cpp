@@ -26,6 +26,7 @@ namespace ms::app
             cmdUndo = 20, cmdRedo, cmdDelete, cmdSplit, cmdAddMarker, cmdSplitHands, cmdSettings,
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
+            cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
             cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
@@ -334,6 +335,8 @@ namespace ms::app
         if (key == juce::KeyPress ('.', cmd, 0)
             || key == juce::KeyPress ('p', cmd | shift, 0))        { studio.panic(); return true; }
         if (key == juce::KeyPress ('q', cmd, 0))                   { perform (cmdQuit); return true; }
+        if (key == juce::KeyPress ('t', cmd, 0))                   { perform (cmdAddAudioTrack); return true; }
+        if (key == juce::KeyPress ('t', cmd | shift, 0))           { perform (cmdAddMidiTrack); return true; }
         if (key.getModifiers() == juce::ModifierKeys (cmd) && key.getKeyCode() >= '1' && key.getKeyCode() <= '9')
         {
             studio.goToMarker (key.getKeyCode() - '1');
@@ -554,6 +557,12 @@ namespace ms::app
             m.addItem (item (cmdAddMarker, "Add marker at the playhead", keys ('m', cmd)));
             m.addItem (item (cmdSplitHands, "Split piano into left and right hands", {}, studio.project().findInstrument (studio.selectedInstrument()) != nullptr));
             m.addSeparator();
+            m.addItem (item (cmdAddAudioTrack, "Add audio track", keys ('t', cmd)));
+            m.addItem (item (cmdAddMidiTrack, "Add MIDI track", keys ('t', cmd | shift)));
+            m.addItem (item (cmdAddBusTrack, "Add bus"));
+            m.addItem (item (cmdAddFolder, "Add folder"));
+            m.addItem (item (cmdRemoveTrack, "Remove selected track", {}, studio.project().trackIndex (studio.selectedTrack()) >= 0));
+            m.addSeparator();
             m.addItem (item (cmdSettings, "Audio and MIDI settings..."));
         }
         else if (index == 2)
@@ -657,6 +666,11 @@ namespace ms::app
             case cmdToolSmart: case cmdToolRange: case cmdToolRazor: case cmdToolPen: case cmdToolEraser:
                 arrangement.setTool (static_cast<ArrangementView::Tool> (c - cmdToolSmart));
                 break;
+            case cmdAddAudioTrack: arrangement.addTrackOfKind (model::TrackKind::audio); break;
+            case cmdAddMidiTrack:  arrangement.addTrackOfKind (model::TrackKind::midi); break;
+            case cmdAddBusTrack:   arrangement.addTrackOfKind (model::TrackKind::bus); break;
+            case cmdAddFolder:     arrangement.addTrackOfKind (model::TrackKind::folder); break;
+            case cmdRemoveTrack:   arrangement.removeSelectedTrack(); break;
             case cmdSplit:        if (arrangement.hasRange()) arrangement.splitRangeEdges(); else arrangement.splitAtPlayhead(); break;
             case cmdAddMarker:    studio.addMarker (studio.playhead()); break;
             case cmdSplitHands:   studio.splitIntoHands (studio.selectedInstrument()); break;
@@ -721,6 +735,7 @@ namespace ms::app
             "  1-5  smart, range, razor, pen, eraser      S  split      Delete  delete selection\n"
             "  Ctrl-drag  copy clip      Alt-drag  slip contents      Ctrl-drag right edge  loop audio\n"
             "  Drag clip gain up or down, double-click it to reset\n"
+            "  Ctrl+T  add audio track      Ctrl+Shift+T  add MIDI track\n"
             "  Ctrl+M  add marker      Ctrl+1..9  go to marker 1..9\n\n"
             "Views\n"
             "  B  browser      F3  score      F4  looper      F5  audio editor      F6  rack\n"

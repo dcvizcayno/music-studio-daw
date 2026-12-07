@@ -145,8 +145,8 @@ namespace ms::model::editing
         for (size_t i = 0; i < rows; ++i)
         {
             auto* track = p.findTrack (tracks[i]);
-            if (track == nullptr)
-                continue;
+            if (track == nullptr || ! track->holdsClips())
+                continue;   // folders and bus tracks hold no clips
             for (auto c : board.rows[i])
             {
                 if (c.kind == ClipKind::pattern && p.findPattern (c.patternId) == nullptr)
@@ -156,6 +156,7 @@ namespace ms::model::editing
                 track->clips.push_back (c);
                 added.push_back (c.id);
             }
+            p.updateTrackKind (*track);
         }
         p.changed();
         return added;
