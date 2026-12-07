@@ -1,5 +1,6 @@
 #include "Studio.h"
 
+#include "Export.h"
 #include "MidiImport.h"
 #include "ProjectFile.h"
 
@@ -764,57 +765,21 @@ namespace ms::app
 
     core::Result Studio::exportWav (const juce::File& target, double sampleRate)
     {
-        constexpr int block = 512;
-        const auto bpm = song.bpm;
-        const bool useLoop = song.loopEnabled && song.loopEndBeat > song.loopStartBeat;
-        const auto startBeat = useLoop ? song.loopStartBeat : 0.0;
-        const auto endBeat = useLoop ? song.loopEndBeat : song.contentEndBeat();
-        const auto tailSeconds = 2.0;
-        const auto totalSamples = static_cast<juce::int64> (((endBeat - startBeat) * 60.0 / bpm + tailSeconds) * sampleRate);
-
-        auto renderSong = song;
-        renderSong.loopEnabled = false;  // render once through, then let tails ring out
-
-        engine::ProjectPlayer offline;
-        offline.prepare (sampleRate, block);
-        offline.setProject (renderSong);
-        offline.setPlayheadBeat (startBeat);
-        offline.play();
-
-        target.getParentDirectory().createDirectory();
-        juce::TemporaryFile temp (target);
-        std::unique_ptr<juce::OutputStream> stream = temp.getFile().createOutputStream();
-        if (stream == nullptr)
-            return core::Result::failure ("Cannot write " + target.getFullPathName().toStdString());
-
-        juce::WavAudioFormat wav;
-        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}
-                                                       .withSampleRate (sampleRate)
-                                                       .withNumChannels (2)
-                                                       .withBitsPerSample (24));
-        if (writer == nullptr)
-            return core::Result::failure ("Could not create a WAV writer.");
-
-        juce::AudioBuffer<float> buffer (2, block);
-        const juce::MidiBuffer none;
-        float peak = 0.0f;
-        for (juce::int64 done = 0; done < totalSamples; done += block)
+        // 24-bit WAV of the loop range (when Loop is on) or the whole song, plus a 2 s tail.
+        ExportOptions o;
+        o.sampleRate = sampleRate;
+        if (song.loopEnabled && song.loopEndBeat > song.loopStartBeat)
         {
-            const auto n = static_cast<int> (std::min<juce::int64> (block, totalSamples - done));
-            buffer.clear();
-            if (offline.playheadBeat() >= endBeat && offline.isPlaying())
-                offline.stop();  // song over: notes release, tails continue
-            offline.process (buffer.getArrayOfWritePointers(), 2, n, none);
-            peak = std::max (peak, buffer.getMagnitude (0, n));
-            writer->writeFromAudioSampleBuffer (buffer, 0, n);
+            o.fromBeat = song.loopStartBeat;
+            o.toBeat = song.loopEndBeat;
         }
-        writer.reset();
-
-        if (! temp.overwriteTargetFileWithTemporary())
-            return core::Result::failure ("Could not replace " + target.getFullPathName().toStdString());
-
-        setMessage ("Exported " + target.getFileName() + " (" + juce::String (static_cast<double> (totalSamples) / sampleRate, 1) + " s, peak "
-                    + juce::String (juce::Decibels::gainToDecibels (peak), 1) + " dBFS)");
+        audio.projectPlayer().capturePluginStates (song);
+        const auto out = exportSong (song, target, o);
+        if (out.result.failed())
+            return out.result;
+        const auto& r = out.report;
+        setMessage ("Exported " + target.getFileName() + " (" + juce::String (r.seconds, 1) + " s, "
+                    + juce::String (r.integratedLufs, 1) + " LUFS, peak " + juce::String (r.truePeakDbtp, 1) + " dBTP)");
         return core::Result::success();
     }
 
