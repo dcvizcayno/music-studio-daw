@@ -41,6 +41,7 @@ namespace ms::ui
         juce::Path split();     ///< the split (blade) tool
         juce::Path quantize();  ///< notes snapping to grid lines
         juce::Path punch();     ///< recording options: a dot between punch brackets
+        juce::Path takes();     ///< stacked take lanes, one picked
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */

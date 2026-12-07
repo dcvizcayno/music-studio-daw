@@ -9,7 +9,7 @@
 namespace ms::app
 {
     /** Width of the dock's view switcher, drawn over the left of each docked view's header. */
-    inline constexpr int dockTabsWidth = 392;
+    inline constexpr int dockTabsWidth = 492;
 
     /** Grid snap shared by the arrangement and the piano roll. */
     enum class Snap { off, sixteenth, eighth, beat, bar };
@@ -107,6 +107,10 @@ namespace ms::app
     };
 
     /** Opens (or focuses) the editor window of a hosted plugin. One window per plugin. */
+    /** Min/max waveform of the part of `asset` that `clip` plays, filling `area`. */
+    void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,
+                       juce::Rectangle<float> area, juce::Colour c);
+
     void showPluginEditor (engine::HostedPlugin* plugin, const juce::String& title);
     /** Closes every plugin window (before the plugins are destroyed). */
     void closeAllPluginEditors();

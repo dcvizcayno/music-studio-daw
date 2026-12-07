@@ -78,6 +78,7 @@ namespace ms::model
         float gain = 1.0f;          ///< audio clips, linear
         double patternOffsetBeats = 0.0;   ///< pattern clips: where in the pattern the clip starts
         double fadeInBeats = 0.0, fadeOutBeats = 0.0;   ///< audio clips
+        Id takeGroup = invalidId;   ///< set on clips built from a take group's comp (rebuilt, not edited)
 
         [[nodiscard]] double endBeat() const noexcept { return startBeat + lengthBeats; }
         /** Keeps fades inside the clip and from overlapping each other. */
@@ -91,6 +92,34 @@ namespace ms::model
         int channel = 0;
         std::string file;           ///< UTF-8 path of the rendered WAV
         double startBeat = 0.0;     ///< song beat the file's first sample lines up with
+    };
+
+    /** One recorded pass: the clips it made, at their song positions. */
+    struct Take
+    {
+        Id id = invalidId;
+        std::string name;
+        std::vector<Clip> clips;
+    };
+
+    /** Which take plays in [fromBeat, toBeat). */
+    struct CompSegment
+    {
+        double fromBeat = 0.0, toBeat = 0.0;
+        Id takeId = invalidId;
+    };
+
+    /** Takes recorded over one range of a track, and the comp built from them: the
+        track plays the comp's pieces (clips with takeGroup set), the takes stay for
+        swapping. */
+    struct TakeGroup
+    {
+        Id id = invalidId;
+        double fromBeat = 0.0, toBeat = 0.0;
+        std::vector<Take> takes;
+        std::vector<CompSegment> comp;   ///< sorted, not overlapping, inside the range
+
+        [[nodiscard]] const Take* findTake (Id) const noexcept;
     };
 
     /** When a track plays its audio input through its mixer channel (with the channel's
@@ -110,6 +139,7 @@ namespace ms::model
         InputMonitor monitor = InputMonitor::off;   ///< hear the audio input through this track's channel
         int mixerChannel = 1;
         std::vector<Clip> clips;
+        std::vector<TakeGroup> takeGroups;   ///< loop or repeated recordings, see Takes.h
 
         /** Freeze: the pattern clips play from frozenStems instead of their instruments,
             which saves the instruments' CPU. Audio clips always play as they are. */

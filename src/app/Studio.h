@@ -147,6 +147,8 @@ namespace ms::app
         void replaceProject (model::Project&&);
         void validateSelection();
         void finishRecording();
+        /** Loop and punch recordings: one take per pass, added to the range's take group. */
+        void finishAsTakes (model::Id trackId, double endBeat, int wraps);
         void clearAutosave();
 
         mutable engine::JuceAudioEngine audio;  // const queries read engine state

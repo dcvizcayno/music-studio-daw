@@ -45,6 +45,8 @@ namespace ms::app
 
         /** Double-clicking a pattern clip asks to show that pattern. */
         std::function<void (model::Id)> onOpenPattern;
+        /** Double-clicking a comp piece (a clip built from takes) asks to show the take editor. */
+        std::function<void()> onOpenTakes;
 
     private:
         class Ruler;

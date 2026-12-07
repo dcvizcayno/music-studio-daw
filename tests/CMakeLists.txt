@@ -10,7 +10,8 @@ catch_discover_tests(ms_core_tests)
 
 add_executable(ms_model_tests
     model/ProjectTests.cpp
-    model/RecordingTests.cpp)
+    model/RecordingTests.cpp
+    model/TakesTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 

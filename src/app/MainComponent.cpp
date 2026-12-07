@@ -25,13 +25,14 @@ namespace ms::app
         dockHolder.addChildComponent (rack);
         dockHolder.addChildComponent (pianoRoll);
         dockHolder.addChildComponent (mixer);
+        dockHolder.addChildComponent (takes);
         dockHolder.addAndMakeVisible (dockTabs);
         dockHolder.addAndMakeVisible (maximiseDock);
         dockHolder.onResize = [this]
         {
             // The switcher sits over the left part of the docked view's header row.
             auto r = dockHolder.getLocalBounds();
-            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &mixer })
+            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &mixer, &takes })
                 view->setBounds (r);
             auto tabs = r.removeFromTop (size::panelHeaderHeight + 4).reduced (space::sm, 4);
             dockTabs.setBounds (tabs.removeFromLeft (dockTabsWidth - space::sm * 2));
@@ -90,6 +91,7 @@ namespace ms::app
             pianoRoll.showInstrument (instrument);
             showDock (Dock::pianoRoll);
         };
+        arrangement.onOpenTakes = [this] { showDock (Dock::takes); };
         arrangement.onOpenPattern = [this] (model::Id pattern)
         {
             studio.selectPattern (pattern);
@@ -128,6 +130,7 @@ namespace ms::app
         rack.setVisible (d == Dock::rack);
         pianoRoll.setVisible (d == Dock::pianoRoll);
         mixer.setVisible (d == Dock::mixer);
+        takes.setVisible (d == Dock::takes);
         dockTabs.toFront (false);
         maximiseDock.toFront (false);
     }
@@ -234,7 +237,7 @@ namespace ms::app
         g.drawText (deviceText, status.removeFromLeft (deviceWidth), juce::Justification::centredLeft, true);
 
         g.setColour (colour::textFaint);
-        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F9 mixer   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
+        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F8 takes   F9 mixer   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
         const auto hintWidth = static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), hints)) + 8;
         if (status.getWidth() > hintWidth + 200)
             g.drawText (hints, status.removeFromRight (hintWidth), juce::Justification::centredRight, true);
@@ -271,6 +274,7 @@ namespace ms::app
         if (key == juce::KeyPress ('b'))                           { toggleBrowser(); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F6Key))         { showDock (Dock::rack); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F7Key))         { showDock (Dock::pianoRoll); return true; }
+        if (key == juce::KeyPress (juce::KeyPress::F8Key))         { showDock (Dock::takes); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F9Key))         { showDock (Dock::mixer); return true; }
         if (key == juce::KeyPress ('z', cmd, 0))                   { studio.undo(); return true; }
         if (key == juce::KeyPress ('z', cmd | shift, 0)

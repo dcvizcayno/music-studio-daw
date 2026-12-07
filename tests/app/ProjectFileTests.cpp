@@ -1,4 +1,5 @@
 #include <ProjectFile.h>
+#include <ms/model/Takes.h>
 #include <algorithm>
 
 #include <catch2/catch_test_macros.hpp>
@@ -259,4 +260,38 @@ TEST_CASE ("A frozen track stays frozen through a save and load", "[songfile][fr
     REQUIRE (app::projectFromJson (bad, loaded).ok());
     CHECK (loaded.tracks[0].frozenStems.empty());
     CHECK_FALSE (loaded.tracks[0].frozen);
+}
+
+TEST_CASE ("Take groups and their comp are saved", "[songfile][takes]")
+{
+    model::Project original;
+    original.bpm = 100.0;
+    const auto track = original.addTrack ("Vocals");
+    std::vector<model::Take> takes (2);
+    for (int i = 0; i < 2; ++i)
+    {
+        model::Clip c;
+        c.kind = model::ClipKind::audio;
+        c.audioFile = "/tmp/take" + std::to_string (i) + ".wav";
+        c.startBeat = 4.0;
+        c.lengthBeats = 8.0;
+        takes[static_cast<size_t> (i)].name = "Take " + std::to_string (i + 1);
+        takes[static_cast<size_t> (i)].clips.push_back (c);
+    }
+    const auto group = model::addTakes (original, track, 4.0, 12.0, takes);
+    REQUIRE (model::setComp (original, track, group, 6.0, 8.0, model::findTakeGroup (original, track, group)->takes[0].id));
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    const auto& t = loaded.tracks.at (0);
+    REQUIRE (t.takeGroups.size() == 1);
+    const auto& g = t.takeGroups[0];
+    REQUIRE (g.takes.size() == 2);
+    CHECK (g.takes[1].name == "Take 2");
+    REQUIRE (g.comp.size() == 3);
+    CHECK (g.comp[1].takeId == g.takes[0].id);
+    CHECK (g.comp[0].takeId == g.takes[1].id);
+    // The comp pieces are rebuilt, not stored twice.
+    CHECK (std::count_if (t.clips.begin(), t.clips.end(), [] (const auto& c) { return c.takeGroup != model::invalidId; }) == 3);
+    CHECK (t.clips.size() == 3);
 }

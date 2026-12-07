@@ -143,6 +143,20 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path takes()
+        {
+            // Three lanes; the middle one is the picked take.
+            juce::Path lanes;
+            for (const auto y : { 6.0f, 18.0f })
+            {
+                lanes.startNewSubPath (4.0f, y);
+                lanes.lineTo (20.0f, y);
+            }
+            auto out = stroked (lanes, 1.6f);
+            out.addRoundedRectangle (4.0f, 9.5f, 16.0f, 5.0f, 1.5f);
+            return out;
+        }
+
         juce::Path follow()
         {
             juce::Path p;
