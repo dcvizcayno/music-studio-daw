@@ -325,6 +325,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** a tempo automation lane with ramps (more work for each clip conversion, little gain for songwriting); time-stretching audio to follow tempo changes (needs a stretcher; may come later as an opt-in clip setting).
 - **Known limits:** loop-recorded takes assume the tempo at the loop start; waveform drawing uses the tempo at the clip start; the looper and the step sequencer preview run at the song's base bpm. MIDI file import brings in the file's tempo changes only when it also adopts the file's tempo (empty arrangement); otherwise the song's tempo map is kept.
 
+## ADR-0034: Recording options: count-in beats, punch rolls, offset, live preview
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part E)
+- **Count-in:** off, 1 beat, 2 beats, 1 bar, 2 bars or 4 bars (`model::CountIn`); bars follow the time signature. Saved in the app settings as `countIn` (the old `countInBars` setting is read once).
+- **Punch:** Loop and Punch exclude each other, so the transport plays straight through the punch range: turning one on turns the other off. Recording from a stop starts the pre-roll (0 to 4 bars, default 1) before the punch-in; after the punch-out the post-roll (0 to 4 bars, default 0) plays and recording stops by itself. The punch take still replaces audio inside the range and stays a take, so the earlier recording is kept.
+- **Recording offset:** milliseconds (-500..500) added to the driver's reported round trip. Positive moves new audio earlier (more of the file's start is skipped); a negative total moves the clip later instead (`model::placeRecordedAudio`). MIDI keeps its own output-latency shift.
+- **Loop in and out:** I and O set the loop (and punch) range ends at the playhead; the other end moves when the range would be empty.
+- **Live preview:** while recording, the track shows the input peak per UI tick as a waveform and played notes as dashes; when a loop wraps, the pass just played stays faint behind the new one.
+- **Takes:** stopping part way through the last loop pass keeps the last full pass playing (the short pass is still a take). Delete unused takes removes every take the comp never plays.
+- **Monitoring:** unchanged (off, auto when armed, always), now labelled Auto.
+- **Alternatives rejected:** punch inside a looping range (two meanings for one range); offsets in samples (the user thinks in milliseconds and sample rates change).
+- **Known limits:** the live waveform follows the meter's peak per tick (about 30 per second), not the file; the post-roll stop is checked on the UI timer, so it can run a few milliseconds long; the live preview was not checked on screen here, because the test machine has no audio device.
+
 ---
 
 ## Dependency and licence register

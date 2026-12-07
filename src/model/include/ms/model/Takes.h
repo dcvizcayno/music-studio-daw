@@ -24,9 +24,11 @@ namespace ms::model
 
     /** Adds takes over [from, to). A group with the same range on the track gets them
         appended; otherwise a new group is made. The comp becomes the newest take over the
-        whole range. Takes without clips are skipped. Returns the group id (invalidId if
-        nothing was added). Calls changed(). */
-    Id addTakes (Project&, Id trackId, double from, double to, std::vector<Take> takes);
+        whole range, unless `lastIsPartial` (recording stopped part way through the last
+        pass) and another take exists: then the take before it plays, so a short pass never
+        replaces a full one (ADR-0034). Takes without clips are skipped. Returns the group id
+        (invalidId if nothing was added). Calls changed(). */
+    Id addTakes (Project&, Id trackId, double from, double to, std::vector<Take> takes, bool lastIsPartial = false);
 
     /** Swipe comping: [from, to) (clamped to the group) plays `takeId`. Neighbouring
         segments of the same take merge. Calls changed(). */
@@ -35,6 +37,11 @@ namespace ms::model
     /** Removes a take. Its comp segments go to the newest remaining take; removing the
         last take removes the group and its clips. Calls changed(). */
     bool deleteTake (Project&, Id trackId, Id groupId, Id takeId);
+
+    /** Takes of the group that the comp never plays. */
+    [[nodiscard]] std::vector<Id> unusedTakes (const TakeGroup&);
+    /** Deletes every take the comp does not play; returns how many went. Calls changed() if any. */
+    int deleteUnusedTakes (Project&, Id trackId, Id groupId);
 
     /** Keeps the comp as ordinary clips and forgets the takes. Calls changed(). */
     bool flattenTakes (Project&, Id trackId, Id groupId);

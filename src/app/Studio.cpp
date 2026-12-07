@@ -404,6 +404,11 @@ namespace ms::app
     {
         checkpoint();
         song.loopEnabled = ! song.loopEnabled;
+        if (song.loopEnabled && punch)
+        {
+            punch = false;   // Loop and Punch exclude each other (ADR-0034)
+            setMessage ("Loop on, punch off");
+        }
         changed();
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
@@ -547,21 +552,26 @@ namespace ms::app
             changed();
         }
 
-        // Punch: record inside the loop range; start a bar before it when the playhead is
-        // already at or past the punch-in, so there is something to play along to.
+        // Punch: record inside the loop range, starting the pre-roll before the punch-in so
+        // there is something to play along to (ADR-0034).
         recordPunch = punch && song.loopEndBeat > song.loopStartBeat;
-        if (recordPunch && ! isPlaying() && playhead() >= song.loopStartBeat)
-            audio.projectPlayer().setPlayheadBeat (std::max (0.0, song.loopStartBeat - song.beatsPerBar()));
+        if (recordPunch && ! isPlaying())
+            audio.projectPlayer().setPlayheadBeat (std::max (0.0, song.loopStartBeat - preRoll * song.beatsPerBar()));
 
         recordingTrack = target->id;
         audio.projectPlayer().resetLoopCount();
         recordStartFallback = playhead();
         recordMidiFrom = playhead();
         recordedMidi.clear();
+        live = {};
+        live.trackId = target->id;
+        live.fromBeat = playhead();
+        audio.inputPeak();   // forget the level from before recording
         audio.projectPlayer().setMidiCapture (recordingInstrument != model::invalidId);
-        const bool counting = ! isPlaying() && countIn > 0;
+        const auto countBeats = model::countInBeats (countInSetting, song.beatsPerBar());
+        const bool counting = ! isPlaying() && countBeats > 0.0;
         if (counting)
-            audio.projectPlayer().playWithCountIn (countIn * song.beatsPerBar());
+            audio.projectPlayer().playWithCountIn (countBeats);
         else if (! isPlaying())
             audio.projectPlayer().play();
 
@@ -572,23 +582,79 @@ namespace ms::app
             what << ", punch bars " << juce::String (song.loopStartBeat / song.beatsPerBar() + 1.0, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".")
                      << " to " << juce::String (song.loopEndBeat / song.beatsPerBar(), 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
         if (counting)
-            what << " after a " << countIn << "-bar count-in";
+            what << " after a " << model::countInName (countInSetting) << " count-in";
         setMessage ("Recording " + what + " onto " + juce::String::fromUTF8 (target->name.c_str())
                     + (recordingAudio ? juce::String() : " (no audio input: " + juce::String::fromUTF8 (started.message().c_str()) + ")") + "...");
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
-    void Studio::setCountInBars (int bars)
+    void Studio::setCountIn (model::CountIn c)
     {
-        countIn = std::clamp (bars, 0, 4);
+        countInSetting = c;
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
     void Studio::togglePunch()
     {
         punch = ! punch;
-        setMessage (punch ? juce::String ("Punch on: recording keeps only what you play inside the loop range")
+        if (punch && song.loopEnabled)
+        {
+            checkpoint();
+            song.loopEnabled = false;   // Loop and Punch exclude each other (ADR-0034)
+            changed();
+        }
+        setMessage (punch ? juce::String ("Punch on (loop off): recording keeps only what you play inside the range")
                           : juce::String ("Punch off"));
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::setPunchRolls (int preRollBars, int postRollBars)
+    {
+        preRoll = std::clamp (preRollBars, 0, 4);
+        postRoll = std::clamp (postRollBars, 0, 4);
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::setRecordOffsetMs (double ms)
+    {
+        recordOffset = std::isfinite (ms) ? std::clamp (ms, -500.0, 500.0) : 0.0;
+    }
+
+    double Studio::recordLatencySeconds() const
+    {
+        const auto status = audio.deviceStatus();
+        const auto driver = status.sampleRate > 0.0
+            ? (status.reportedInputLatencySamples + status.reportedOutputLatencySamples) / status.sampleRate
+            : 0.0;
+        return driver + recordOffset / 1000.0;
+    }
+
+    void Studio::setLoopInAtPlayhead()
+    {
+        const auto at = std::max (0.0, playhead());
+        checkpoint();
+        song.loopStartBeat = at;
+        if (song.loopEndBeat <= at + 1.0e-6)
+            song.loopEndBeat = at + song.beatsPerBar();
+        changed();
+        setMessage ("Loop in set at the playhead");
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::setLoopOutAtPlayhead()
+    {
+        const auto at = playhead();
+        if (at <= 1.0e-6)
+        {
+            setMessage ("Move the playhead past the start to set the loop out.");
+            return;
+        }
+        checkpoint();
+        song.loopEndBeat = at;
+        if (song.loopStartBeat >= at - 1.0e-6)
+            song.loopStartBeat = std::max (0.0, at - song.beatsPerBar());
+        changed();
+        setMessage ("Loop out set at the playhead");
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
@@ -607,7 +673,29 @@ namespace ms::app
         std::vector<engine::ProjectPlayer::CapturedMidi> fresh;
         audio.projectPlayer().takeCapturedMidi (fresh);
         for (const auto& e : fresh)
+        {
             recordedMidi.push_back ({ e.beat, e.data[0], e.data[1], e.data[2], e.pass });
+            if ((e.data[0] & 0xe0) == 0x80 && live.midi.size() < 20000)   // note on and off, for the preview
+                live.midi.push_back (recordedMidi.back());
+        }
+    }
+
+    void Studio::updateLivePreview()
+    {
+        const auto beat = playhead();
+        if (! live.peaks.empty() && beat < live.peaks.back().first - 1.0e-6)
+        {
+            live.ghost = std::move (live.peaks);   // the loop wrapped: the pass just played goes faint
+            live.peaks.clear();
+        }
+        const auto peak = audio.inputPeak();
+        if (recordingAudio && beat >= recordMidiFrom && live.peaks.size() < 100000)
+            live.peaks.emplace_back (beat, std::max (peak.left, peak.right));
+
+        // Punch with a post-roll: stop by itself once the roll after the punch-out has played.
+        if (recordPunch && ! song.loopEnabled && isPlaying()
+            && beat >= song.loopEndBeat + postRoll * song.beatsPerBar())
+            stop();
     }
 
     void Studio::finishRecording()
@@ -618,6 +706,7 @@ namespace ms::app
         audio.projectPlayer().setMidiCapture (false);
         const auto trackId = recordingTrack;
         recordingTrack = model::invalidId;
+        live = {};
         const auto endBeat = playhead();
 
         const auto status = audio.deviceStatus();
@@ -667,10 +756,11 @@ namespace ms::app
                 asset.reset();
             if (asset != nullptr && asset->buffer.getNumSamples() > 0)
             {
-                // Latency compensation: skip what the round trip delayed, using the driver's report.
-                latencySeconds = status.sampleRate > 0.0
-                    ? (status.reportedInputLatencySamples + status.reportedOutputLatencySamples) / status.sampleRate
-                    : 0.0;
+                // Latency compensation: skip what the round trip delayed (the driver's report plus
+                // the user's recording offset); a negative total moves the clip later instead.
+                const auto place = model::placeRecordedAudio (song, audioStart, recordLatencySeconds());
+                audioStart = place.startBeat;
+                latencySeconds = place.fileOffsetSeconds;
                 seconds = asset->lengthSeconds() - latencySeconds;
 
                 // Keep only what lies after the count-in.
@@ -772,9 +862,9 @@ namespace ms::app
             if (asset != nullptr && asset->buffer.getNumSamples() > 0
                 && asset->buffer.getMagnitude (0, asset->buffer.getNumSamples()) >= 0.001f)
             {
-                latencySeconds = status.sampleRate > 0.0
-                    ? (status.reportedInputLatencySamples + status.reportedOutputLatencySamples) / status.sampleRate
-                    : 0.0;
+                const auto place = model::placeRecordedAudio (song, fileStart, recordLatencySeconds());
+                fileStart = place.startBeat;
+                latencySeconds = place.fileOffsetSeconds;
                 const auto fileBeats = (asset->lengthSeconds() - latencySeconds) * bps;
                 audioPasses = model::slicePasses (fileStart, fileBeats, from, to, looping, song.tempoAt (from));
             }
@@ -840,7 +930,9 @@ namespace ms::app
         if (! audioPasses.empty())
             model::clearAudioRange (song, trackId, from, to);
 
-        const auto group = model::addTakes (song, trackId, from, to, std::move (takes));
+        // Stopped part way through the last loop pass: the full pass before it keeps playing.
+        const bool lastIsPartial = looping && endBeat < to - 1.0e-3 && count > 1;
+        const auto group = model::addTakes (song, trackId, from, to, std::move (takes), lastIsPartial);
         changed();
         (void) group;
         selectTrack (trackId);
@@ -853,7 +945,8 @@ namespace ms::app
             text << " of MIDI (" << notes << " notes)";
         else
             text << " of audio";
-        text << ". The newest plays; open Takes to comp the best parts.";
+        text << (lastIsPartial ? ". The last full pass plays; open Takes to comp the best parts."
+                               : ". The newest plays; open Takes to comp the best parts.");
         setMessage (text);
     }
 
@@ -1166,7 +1259,10 @@ namespace ms::app
         audio.projectPlayer().collectGarbage();
         pollLooper();
         if (isRecording())
+        {
             drainRecordedMidi();   // keeps the capture FIFO from filling on long takes
+            updateLivePreview();
+        }
 
         if (recovery != nullptr && ! isRecording()
             && juce::Time::getMillisecondCounter() - lastAutosaveCheck >= static_cast<juce::uint32> (autosaveIntervalMs))

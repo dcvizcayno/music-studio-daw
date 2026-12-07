@@ -62,13 +62,16 @@ namespace ms::app
         recordButton.setToggleState (studio.isRecording(), juce::dontSendNotification);
         loopButton.setToggleState (studio.project().loopEnabled, juce::dontSendNotification);
         metronomeButton.setToggleState (studio.player().metronome(), juce::dontSendNotification);
-        recordOptionsButton.setToggleState (studio.punchEnabled() || studio.countInBars() > 0, juce::dontSendNotification);
+        recordOptionsButton.setToggleState (studio.punchEnabled() || studio.countIn() != model::CountIn::off, juce::dontSendNotification);
         {
-            juce::String tip = "Recording options: count-in and punch in and out";
-            if (studio.countInBars() > 0)
-                tip << ". Count-in: " << studio.countInBars() << (studio.countInBars() == 1 ? " bar" : " bars");
+            juce::String tip = "Recording options: count-in, punch, pre-roll and post-roll, offset";
+            if (studio.countIn() != model::CountIn::off)
+                tip << ". Count-in: " << model::countInName (studio.countIn());
             if (studio.punchEnabled())
-                tip << ". Punch is on (records only inside the loop range)";
+                tip << ". Punch is on (records only inside the range, " << studio.preRollBars() << " bar pre-roll, "
+                    << studio.postRollBars() << " bar post-roll)";
+            if (studio.recordOffsetMs() != 0.0)
+                tip << ". Offset " << juce::String (studio.recordOffsetMs(), 1) << " ms";
             recordOptionsButton.setTooltip (tip);
         }
         undoButton.setEnabled (studio.canUndo());
@@ -223,24 +226,73 @@ namespace ms::app
     {
         juce::PopupMenu m;
         m.addSectionHeader ("Count-in (clicks before recording from a stop)");
-        for (const auto bars : { 0, 1, 2, 4 })
-            m.addItem (100 + bars, bars == 0 ? juce::String ("Off") : juce::String (bars) + (bars == 1 ? " bar" : " bars"),
-                       true, studio.countInBars() == bars);
+        for (const auto c : { model::CountIn::off, model::CountIn::oneBeat, model::CountIn::twoBeats,
+                              model::CountIn::oneBar, model::CountIn::twoBars, model::CountIn::fourBars })
+        {
+            const auto name = juce::String (model::countInName (c));
+            m.addItem (100 + static_cast<int> (c), c == model::CountIn::off ? juce::String ("Off") : name, true, studio.countIn() == c);
+        }
         m.addSeparator();
-        m.addItem (1, "Punch in and out at the loop range", true, studio.punchEnabled());
+        m.addItem (1, "Punch in and out at the range (turns Loop off)", true, studio.punchEnabled());
+        juce::PopupMenu pre, post;
+        for (int bars = 0; bars <= 4; ++bars)
+        {
+            const auto label = bars == 0 ? juce::String ("None") : juce::String (bars) + (bars == 1 ? " bar" : " bars");
+            pre.addItem (200 + bars, label, true, studio.preRollBars() == bars);
+            post.addItem (300 + bars, label, true, studio.postRollBars() == bars);
+        }
+        m.addSubMenu ("Pre-roll before the punch-in", pre);
+        m.addSubMenu ("Post-roll after the punch-out (then stop)", post);
+        m.addSeparator();
+        m.addItem (2, "Recording offset: " + juce::String (studio.recordOffsetMs(), 1) + " ms...");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recordOptionsButton), [this] (int r)
         {
-            if (r >= 100)
-            {
-                studio.setCountInBars (r - 100);
-                if (onCountInChanged)
-                    onCountInChanged (r - 100);
-            }
+            if (r >= 300)
+                studio.setPunchRolls (studio.preRollBars(), r - 300);
+            else if (r >= 200)
+                studio.setPunchRolls (r - 200, studio.postRollBars());
+            else if (r >= 100)
+                studio.setCountIn (static_cast<model::CountIn> (r - 100));
             else if (r == 1)
-            {
                 studio.togglePunch();
+            else if (r == 2)
+            {
+                askRecordOffset();
+                return;
             }
+            else
+                return;
+            if (onRecordOptionsChanged)
+                onRecordOptionsChanged();
         });
+    }
+
+    void TransportBar::askRecordOffset()
+    {
+        auto* w = new juce::AlertWindow ("Recording offset",
+                                         "Milliseconds, -500 to 500. Positive values move new recordings earlier, "
+                                         "negative values later. Use it when recordings land late or early after "
+                                         "the latency the audio driver reports.",
+                                         juce::MessageBoxIconType::NoIcon, this);
+        w->addTextEditor ("ms", juce::String (studio.recordOffsetMs(), 1));
+        w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<TransportBar> safe (this);
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
+        {
+            if (safe == nullptr || result != 1)
+                return;
+            const auto text = w->getTextEditorContents ("ms").trim();
+            if (! text.containsOnly ("-+0123456789.") || text.isEmpty())
+            {
+                safe->studio.setMessage ("The recording offset must be a number of milliseconds.");
+                return;
+            }
+            safe->studio.setRecordOffsetMs (text.getDoubleValue());
+            safe->studio.setMessage ("Recording offset " + juce::String (safe->studio.recordOffsetMs(), 1) + " ms");
+            if (safe->onRecordOptionsChanged)
+                safe->onRecordOptionsChanged();
+        }), true);
     }
 
     void TransportBar::mouseDown (const juce::MouseEvent& e)

@@ -9,6 +9,23 @@
 
 namespace ms::model
 {
+    /** Recording options (ADR-0034). */
+    enum class CountIn { off, oneBeat, twoBeats, oneBar, twoBars, fourBars };
+    /** Clicks before recording from a stop, in beats (bars follow the time signature). */
+    [[nodiscard]] double countInBeats (CountIn, double beatsPerBar) noexcept;
+    [[nodiscard]] const char* countInName (CountIn) noexcept;   ///< "off", "1 beat", "2 beats", "1 bar", "2 bars", "4 bars"
+    [[nodiscard]] CountIn countInFromName (const std::string&) noexcept;   ///< unknown names: off
+
+    /** Where recorded audio goes: the clip start and how far into the file it begins. A
+        positive latency (driver round trip plus the user's recording offset) skips the start
+        of the file; a negative one moves the clip later instead. */
+    struct AudioPlacement
+    {
+        double startBeat = 0.0;
+        double fileOffsetSeconds = 0.0;
+    };
+    [[nodiscard]] AudioPlacement placeRecordedAudio (const Project&, double startBeat, double latencySeconds);
+
     /** A raw MIDI channel message at a song position (from live recording or a file). */
     struct MidiEventAt
     {

@@ -29,6 +29,7 @@ namespace ms::app
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
             cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
+            cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
             cmdRecentBase = 100,   // + index
             cmdLookBase = 200      // + index
@@ -157,8 +158,27 @@ namespace ms::app
             appSettings = std::make_unique<juce::PropertiesFile> (o);
         }
         transport.onPickLook = [this] { showLookMenu(); };
-        studio.setCountInBars (appSettings->getIntValue ("countInBars", 0));
-        transport.onCountInChanged = [this] (int bars) { appSettings->setValue ("countInBars", bars); appSettings->saveIfNeeded(); };
+        {
+            // Recording options (ADR-0034). Older settings kept the count-in as "countInBars".
+            auto countIn = model::countInFromName (appSettings->getValue ("countIn").toStdString());
+            if (! appSettings->containsKey ("countIn"))
+            {
+                const auto bars = appSettings->getIntValue ("countInBars", 0);
+                countIn = bars >= 4 ? model::CountIn::fourBars : bars >= 2 ? model::CountIn::twoBars
+                        : bars == 1 ? model::CountIn::oneBar : model::CountIn::off;
+            }
+            studio.setCountIn (countIn);
+            studio.setPunchRolls (appSettings->getIntValue ("preRollBars", 1), appSettings->getIntValue ("postRollBars", 0));
+            studio.setRecordOffsetMs (appSettings->getDoubleValue ("recordOffsetMs", 0.0));
+        }
+        transport.onRecordOptionsChanged = [this]
+        {
+            appSettings->setValue ("countIn", juce::String (model::countInName (studio.countIn())));
+            appSettings->setValue ("preRollBars", studio.preRollBars());
+            appSettings->setValue ("postRollBars", studio.postRollBars());
+            appSettings->setValue ("recordOffsetMs", studio.recordOffsetMs());
+            appSettings->saveIfNeeded();
+        };
         setLook (appSettings->getValue ("look", looks().front().id));
         recentSongs.addLines (appSettings->getValue ("recentSongs"));
         recentSongs.removeEmptyStrings();
@@ -344,6 +364,8 @@ namespace ms::app
         }
         if (key == juce::KeyPress ('r'))                           { studio.toggleRecord(); return true; }
         if (key == juce::KeyPress ('l'))                           { studio.toggleLoop(); return true; }
+        if (key == juce::KeyPress ('i'))                           { studio.setLoopInAtPlayhead(); return true; }
+        if (key == juce::KeyPress ('o'))                           { studio.setLoopOutAtPlayhead(); return true; }
         if (key == juce::KeyPress ('m'))                           { studio.toggleMetronome(); return true; }
         if (key == juce::KeyPress ('b'))                           { toggleBrowser(); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F6Key))         { showDock (Dock::rack); return true; }
@@ -587,7 +609,7 @@ namespace ms::app
         }
         else if (index == 3)
         {
-            m.addItem (item (cmdPlay, studio.isPlaying() ? "Stop playing" : "Play", "Space"));
+            m.addItem (item (cmdPlay, studio.isPlaying() ? "Pause" : "Play (resume)", "Space"));
             m.addItem (item (cmdStop, "Stop (again: back to start and silence notes)"));
             m.addItem (item (cmdRecord, "Record", "R", true, studio.isRecording()));
             m.addItem (item (cmdStart, "Go to start", keys (juce::KeyPress::homeKey)));
@@ -595,6 +617,9 @@ namespace ms::app
             m.addItem (item (cmdNextMarker, "Next marker", "]"));
             m.addSeparator();
             m.addItem (item (cmdLoop, "Loop", "L", true, studio.project().loopEnabled));
+            m.addItem (item (cmdPunch, "Punch", {}, true, studio.punchEnabled()));
+            m.addItem (item (cmdLoopIn, "Set loop in at playhead", "I"));
+            m.addItem (item (cmdLoopOut, "Set loop out at playhead", "O"));
             m.addItem (item (cmdMetronome, "Metronome", "M", true, studio.player().metronome()));
             m.addSeparator();
             m.addItem (item (cmdPanic, "MIDI panic", keys ('p', cmd | shift)));
@@ -689,6 +714,9 @@ namespace ms::app
             case cmdStop:         studio.stop(); break;
             case cmdRecord:       studio.toggleRecord(); break;
             case cmdLoop:         studio.toggleLoop(); break;
+            case cmdPunch:        studio.togglePunch(); break;
+            case cmdLoopIn:       studio.setLoopInAtPlayhead(); break;
+            case cmdLoopOut:      studio.setLoopOutAtPlayhead(); break;
             case cmdMetronome:    studio.toggleMetronome(); break;
             case cmdStart:        studio.setPlayhead (0.0); break;
             case cmdPrevMarker:   studio.goToPreviousMarker(); break;
@@ -724,7 +752,8 @@ namespace ms::app
     {
         const juce::String text =
             "Transport\n"
-            "  Space  play or stop      R  record      L  loop      M  metronome\n"
+            "  Space  play or pause      R  record      L  loop      M  metronome\n"
+            "  I and O  set loop in and out at the playhead\n"
             "  Home  go to start      [ and ]  previous and next marker\n"
             "  Ctrl+Shift+P or Ctrl+.  MIDI panic\n\n"
             "Song\n"

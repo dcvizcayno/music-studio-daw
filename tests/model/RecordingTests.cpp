@@ -185,3 +185,35 @@ TEST_CASE ("Loop-recorded MIDI splits into one take per pass", "[model][recordin
     CHECK (second[2].key == 67);
     CHECK_THAT (second[2].startBeat, WithinAbs (11.9, 1e-9));
 }
+
+TEST_CASE ("Count-in choices convert to beats and names", "[model][recording]")
+{
+    CHECK (countInBeats (CountIn::off, 4.0) == 0.0);
+    CHECK (countInBeats (CountIn::oneBeat, 4.0) == 1.0);
+    CHECK (countInBeats (CountIn::twoBeats, 3.0) == 2.0);
+    CHECK (countInBeats (CountIn::oneBar, 3.0) == 3.0);
+    CHECK (countInBeats (CountIn::twoBars, 4.0) == 8.0);
+    CHECK (countInBeats (CountIn::fourBars, 4.0) == 16.0);
+    for (const auto c : { CountIn::off, CountIn::oneBeat, CountIn::twoBeats, CountIn::oneBar, CountIn::twoBars, CountIn::fourBars })
+        CHECK (countInFromName (countInName (c)) == c);
+    CHECK (countInFromName ("nonsense") == CountIn::off);
+}
+
+TEST_CASE ("Recorded audio is placed by latency and offset", "[model][recording]")
+{
+    Project song;
+    song.bpm = 120.0;   // 0.5 s per beat
+    auto p = placeRecordedAudio (song, 4.0, 0.02);   // 20 ms late: skip the start of the file
+    CHECK (p.startBeat == 4.0);
+    CHECK_THAT (p.fileOffsetSeconds, WithinAbs (0.02, 1e-12));
+    p = placeRecordedAudio (song, 4.0, -0.25);   // early: the clip starts later
+    CHECK_THAT (p.startBeat, WithinAbs (4.5, 1e-9));
+    CHECK (p.fileOffsetSeconds == 0.0);
+
+    // A 20 ms offset change moves a recording by 20 ms in time.
+    const auto a = placeRecordedAudio (song, 4.0, 0.0);
+    const auto b = placeRecordedAudio (song, 4.0, 0.02);
+    const auto onsetA = song.secondsAt (a.startBeat) - a.fileOffsetSeconds;
+    const auto onsetB = song.secondsAt (b.startBeat) - b.fileOffsetSeconds;
+    CHECK_THAT (onsetA - onsetB, WithinAbs (0.02, 1e-9));
+}

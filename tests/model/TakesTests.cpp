@@ -140,3 +140,53 @@ TEST_CASE ("Deleting and flattening takes", "[model][takes]")
     CHECK (song.findTrack (track)->takeGroups.empty());
     CHECK (song.findTrack (track)->clips.size() == 1);
 }
+
+TEST_CASE ("A short last pass does not replace the full pass before it", "[model][takes]")
+{
+    Project song;
+    song.bpm = 120.0;
+    const auto track = song.addTrack ("Vocals");
+    // Passes "one" and "two" fill bars 2 to 3; "three" stops half way.
+    std::vector<Take> takes { audioTake ("v.wav", 4, 12, 0.0), audioTake ("v.wav", 4, 12, 4.0), audioTake ("v.wav", 4, 8, 8.0) };
+    const auto group = addTakes (song, track, 4.0, 12.0, takes, true);
+    const auto* g = findTakeGroup (song, track, group);
+    REQUIRE (g != nullptr);
+    REQUIRE (g->takes.size() == 3);   // every pass stays available
+    REQUIRE (g->comp.size() == 1);
+    CHECK (g->comp[0].takeId == g->takes[1].id);   // pass two plays
+    const auto clips = compClips (song, track);
+    REQUIRE (clips.size() == 1);
+    CHECK_THAT (clips[0]->audioOffsetSeconds, WithinAbs (4.0, 1e-9));
+
+    // A single short pass still plays: there is nothing better.
+    Project solo;
+    const auto t2 = solo.addTrack ("Gtr");
+    const auto g2 = addTakes (solo, t2, 4.0, 12.0, { audioTake ("g.wav", 4, 6, 0.0) }, true);
+    CHECK (findTakeGroup (solo, t2, g2)->comp[0].takeId == findTakeGroup (solo, t2, g2)->takes[0].id);
+}
+
+TEST_CASE ("Unused takes can be listed and deleted", "[model][takes]")
+{
+    Project song;
+    song.bpm = 120.0;
+    const auto track = song.addTrack ("Vocals");
+    const auto group = addTakes (song, track, 4.0, 12.0,
+                                 { audioTake ("v.wav", 4, 12, 0.0), audioTake ("v.wav", 4, 12, 4.0), audioTake ("v.wav", 4, 12, 8.0) });
+    auto* g = findTakeGroup (song, track, group);
+    const auto first = g->takes[0].id, second = g->takes[1].id, third = g->takes[2].id;
+    REQUIRE (setComp (song, track, group, 4.0, 8.0, first));   // take 1 then take 3
+    g = findTakeGroup (song, track, group);
+    const auto unused = unusedTakes (*g);
+    REQUIRE (unused.size() == 1);
+    CHECK (unused[0] == second);
+
+    CHECK (deleteUnusedTakes (song, track, group) == 1);
+    g = findTakeGroup (song, track, group);
+    REQUIRE (g->takes.size() == 2);
+    CHECK (g->findTake (second) == nullptr);
+    REQUIRE (g->comp.size() == 2);   // the comp is untouched
+    CHECK (g->comp[0].takeId == first);
+    CHECK (g->comp[1].takeId == third);
+    CHECK (compClips (song, track).size() == 2);
+    CHECK (deleteUnusedTakes (song, track, group) == 0);
+}
