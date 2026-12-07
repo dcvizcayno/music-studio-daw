@@ -250,6 +250,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Known limits:** a Windows- or Mac-only break is found at the batch build, not on the pull request that caused it; the planning job adds one billed minute per run.
 - **Update (7 Dec 2026):** the owner made the repository public, so standard hosted runners are free. Pull requests, `main` and tags build all three systems again; the planning job, path filters and compiler cache stay because they still save time. If the repository goes private again, restore the Linux-only rule for pull requests and `main`.
 
+## ADR-0027: Source published for viewing only, all rights reserved
+
+- **Status:** Accepted (7 Dec 2026, owner's decision when the repository was made public)
+- **What:** the repository is public so the code can be read. `LICENSE` reserves all rights: viewing is allowed; copying, modifying, distributing and commercial use need written permission. GitHub's Terms of Service still let GitHub users view and fork a public repository on GitHub; a fork gets no other rights. Third-party code keeps its own licence (register below).
+- **Relation to ADR-0001:** this settles the licence of our own source. The licence for distributing the app itself still depends on the JUCE and ASIO decisions below; ADR-0001's rule (no distribution beyond the developer's machines and CI) stays until those are made.
+- **Consequences for dependencies:**
+  - JUCE 8 is AGPLv3 or the JUCE 8 EULA. A closed, all-rights-reserved app cannot use the AGPLv3 route, so any app build given to other people needs a JUCE licence (the free Starter tier covers up to USD 20,000 a year of revenue or funding; paid tiers above). Builds attached to CI runs of a public repository can be downloaded by any signed-in GitHub user, so they count as distribution.
+  - Tracktion Engine (GPLv3 or commercial) is not used; adding it would now need its commercial licence.
+  - ASIO stays disabled (`JUCE_ASIO=0`): the Steinberg ASIO SDK is GPLv3 or a proprietary Steinberg licence.
+  - MIT (TinySoundFont, CLAP headers, VST3 SDK), ISC (LV2), BSL-1.0 (Catch2, tests only) and SIL OFL 1.1 (fonts) allow a closed app; their notices must ship with it.
+  - GeneralUser GS allows use in software, including commercial; its sample-origin caveat still needs review before a commercial release.
+
 ---
 
 ## Dependency and licence register

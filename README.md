@@ -100,4 +100,9 @@ Local-first and private (no telemetry; the only network use is the opt-in co-pro
 
 ## Licence
 
-Not yet decided (see ADR-0001). All rights reserved until then.
+Copyright (c) 2026 Daniel Vizcayno. All rights reserved.
+
+This source code is published so it can be read, not reused. You may view it, but you may not copy,
+modify, distribute or use it commercially without written permission. See [LICENSE](LICENSE) for the
+full terms and ADR-0027. Third-party components keep their own licences (see the register in
+docs/DECISIONS.md).
