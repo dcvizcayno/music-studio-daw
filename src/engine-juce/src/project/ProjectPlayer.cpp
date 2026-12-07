@@ -1264,6 +1264,26 @@ namespace ms::engine
         for (int i = 0; i < scope.blockSize2; ++i) out.push_back (captured[static_cast<size_t> (scope.startIndex2 + i)]);
     }
 
+    void ProjectPlayer::setNoteTap (bool on) noexcept
+    {
+        if (on)
+        {
+            std::vector<TappedNote> stale;
+            takeTappedNotes (stale);
+        }
+        tapping.store (on);
+    }
+
+    void ProjectPlayer::takeTappedNotes (std::vector<TappedNote>& out)
+    {
+        const auto ready = tapFifo.getNumReady();
+        if (ready <= 0)
+            return;
+        const auto scope = tapFifo.read (ready);
+        for (int i = 0; i < scope.blockSize1; ++i) out.push_back (tapped[static_cast<size_t> (scope.startIndex1 + i)]);
+        for (int i = 0; i < scope.blockSize2; ++i) out.push_back (tapped[static_cast<size_t> (scope.startIndex2 + i)]);
+    }
+
     void ProjectPlayer::releaseHeldNotes (Snapshot& snap) noexcept
     {
         for (auto& slot : snap.instruments)
@@ -1370,10 +1390,23 @@ namespace ms::engine
                 for (const auto meta : *liveMidi)
                     slot->runtime->midi.addEvent (meta.data, meta.numBytes, std::min (meta.samplePosition, n - 1));
 
+            // Step recording: keep note-ons, playing or not (dropped if the FIFO is full).
+            if (tapping.load (std::memory_order_relaxed))
+                for (const auto meta : *liveMidi)
+                    if (meta.numBytes == 3 && (meta.data[0] & 0xf0) == 0x90 && meta.data[2] > 0)
+                    {
+                        const auto scope = tapFifo.write (1);
+                        if (scope.blockSize1 + scope.blockSize2 != 1)
+                            break;
+                        auto& t = tapped[static_cast<size_t> (scope.blockSize1 == 1 ? scope.startIndex1 : scope.startIndex2)];
+                        t.key = meta.data[1];
+                        t.velocity = meta.data[2];
+                    }
+
             // Recording: keep channel messages with their song position (dropped if the FIFO is full).
             if (capturing.load (std::memory_order_relaxed) && playing.load())
             {
-                const auto beatsPerSample = snap.bpm / 60.0 / sampleRate;
+                const auto beatsPerSample = snap.tempoAt (playhead.load()) / 60.0 / sampleRate;
                 for (const auto meta : *liveMidi)
                 {
                     if (meta.numBytes < 2 || meta.numBytes > 3 || (meta.data[0] & 0xf0) < 0x80 || (meta.data[0] & 0xf0) == 0xf0)

@@ -5,25 +5,33 @@
 #include "../ui/Widgets.h"
 
 #include <cmath>
+#include <iterator>
 #include <optional>
+#include <utility>
 
 namespace ms::app
 {
     /** Width of the dock's view switcher, drawn over the left of each docked view's header. */
     inline constexpr int dockTabsWidth = 560;
 
-    /** Grid snap shared by the arrangement and the piano roll. */
-    enum class Snap { off, sixteenth, eighth, beat, bar };
+    /** Grid snap shared by the arrangement and the piano roll. New values go at the end
+        (the numbers are kept in settings); menus list them in musical order. */
+    enum class Snap { off, sixteenth, eighth, beat, bar, thirtySecond, sixteenthTriplet, eighthTriplet, quarterTriplet, half };
 
     [[nodiscard]] inline double snapBeats (Snap s, double beatsPerBar) noexcept
     {
         switch (s)
         {
-            case Snap::sixteenth: return 0.25;
-            case Snap::eighth:    return 0.5;
-            case Snap::beat:      return 1.0;
-            case Snap::bar:       return beatsPerBar;
-            case Snap::off:       break;
+            case Snap::thirtySecond:     return 0.125;
+            case Snap::sixteenthTriplet: return 1.0 / 6.0;
+            case Snap::sixteenth:        return 0.25;
+            case Snap::eighthTriplet:    return 1.0 / 3.0;
+            case Snap::eighth:           return 0.5;
+            case Snap::quarterTriplet:   return 2.0 / 3.0;
+            case Snap::beat:             return 1.0;
+            case Snap::half:             return 2.0;
+            case Snap::bar:              return beatsPerBar;
+            case Snap::off:              break;
         }
         return 0.0;
     }
@@ -37,20 +45,35 @@ namespace ms::app
     [[nodiscard]] inline double snapDown (double beat, Snap s, double beatsPerBar) noexcept
     {
         const auto step = snapBeats (s, beatsPerBar);
-        return step > 0.0 ? std::floor (beat / step) * step : beat;
+        return step > 0.0 ? std::floor (beat / step + 1.0e-9) * step : beat;
     }
+
+    /** The snap choices in menu order, with their labels. */
+    inline constexpr std::pair<Snap, const char*> snapChoices[] {
+        { Snap::off, "Snap: off" },          { Snap::thirtySecond, "Snap: 1/32" }, { Snap::sixteenthTriplet, "Snap: 1/16 triplet" },
+        { Snap::sixteenth, "Snap: 1/16" },   { Snap::eighthTriplet, "Snap: 1/8 triplet" }, { Snap::eighth, "Snap: 1/8" },
+        { Snap::quarterTriplet, "Snap: 1/4 triplet" }, { Snap::beat, "Snap: beat" }, { Snap::half, "Snap: 1/2" },
+        { Snap::bar, "Snap: bar" } };
 
     inline void fillSnapMenu (juce::ComboBox& box)
     {
-        box.addItem ("Snap: off", 1);
-        box.addItem ("Snap: 1/16", 2);
-        box.addItem ("Snap: 1/8", 3);
-        box.addItem ("Snap: beat", 4);
-        box.addItem ("Snap: bar", 5);
+        int id = 0;
+        for (const auto& [snap, label] : snapChoices)
+            box.addItem (label, ++id);
     }
 
-    [[nodiscard]] inline Snap snapFromMenu (int id) noexcept { return static_cast<Snap> (juce::jlimit (0, 4, id - 1)); }
-    [[nodiscard]] inline int menuFromSnap (Snap s) noexcept { return static_cast<int> (s) + 1; }
+    [[nodiscard]] inline Snap snapFromMenu (int id) noexcept
+    {
+        const auto index = juce::jlimit (0, static_cast<int> (std::size (snapChoices)) - 1, id - 1);
+        return snapChoices[index].first;
+    }
+    [[nodiscard]] inline int menuFromSnap (Snap s) noexcept
+    {
+        for (size_t i = 0; i < std::size (snapChoices); ++i)
+            if (snapChoices[i].first == s)
+                return static_cast<int> (i) + 1;
+        return 1;
+    }
 
     /** "bar.beat.sixteenth", one-based, e.g. 3.2.1 */
     [[nodiscard]] inline juce::String formatPosition (double beat, double beatsPerBar)
