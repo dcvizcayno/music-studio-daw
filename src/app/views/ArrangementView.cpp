@@ -1001,6 +1001,37 @@ namespace ms::app
                 g.drawText ("Drag a pattern or an audio file here, or press Add track", getLocalBounds(), juce::Justification::centred);
             }
 
+            // Range selection and the pen's new clip
+            if (owner.range.valid() || (toolDrag.kind == ToolDrag::range && ! owner.range.tracks.empty()))
+            {
+                const auto x0 = static_cast<float> (owner.beatToX (owner.range.fromBeat));
+                const auto x1 = static_cast<float> (owner.beatToX (owner.range.toBeat));
+                for (const auto id : owner.range.tracks)
+                {
+                    const auto row = song.trackIndex (id);
+                    if (row < 0)
+                        continue;
+                    const auto y = static_cast<float> (row * size::trackHeight - owner.scrollY);
+                    const juce::Rectangle<float> band (x0, y, std::max (1.0f, x1 - x0), static_cast<float> (size::trackHeight - 1));
+                    g.setColour (colour::accentSoft);
+                    g.fillRect (band);
+                    g.setColour (colour::accent);
+                    g.fillRect (band.withWidth (1.0f));
+                    g.fillRect (band.withLeft (band.getRight() - 1.0f));
+                }
+            }
+            if (toolDrag.kind == ToolDrag::pen)
+            {
+                const auto x0 = static_cast<float> (owner.beatToX (toolDrag.anchorBeat));
+                const auto x1 = static_cast<float> (owner.beatToX (toolDrag.currentBeat));
+                const auto y = static_cast<float> (toolDrag.anchorRow * size::trackHeight - owner.scrollY) + 2.0f;
+                const juce::Rectangle<float> ghost (x0, y, x1 - x0, static_cast<float> (size::trackHeight) - 5.0f);
+                g.setColour (colour::accentSoft);
+                g.fillRoundedRectangle (ghost, size::radiusSmall);
+                g.setColour (colour::accent);
+                g.drawRoundedRectangle (ghost, size::radiusSmall, 1.0f);
+            }
+
             // Playhead
             const auto px = static_cast<float> (owner.beatToX (owner.studio.playhead()));
             g.setColour (colour::playhead.withAlpha (0.9f));
@@ -1253,7 +1284,7 @@ namespace ms::app
             g.strokePath (line, juce::PathStrokeType (1.2f));
 
             // Handles: shown on the selected clip, and wherever a fade exists.
-            const bool selected = owner.studio.selectedClip() == clip.id;
+            const bool selected = owner.isClipSelected (clip.id);
             const auto [inHandle, outHandle] = fadeHandles (clip, r);
             for (const auto& [pos, has] : { std::pair { inHandle, clip.fadeInBeats > 0.0 }, std::pair { outHandle, clip.fadeOutBeats > 0.0 } })
             {
@@ -1292,7 +1323,7 @@ namespace ms::app
                 c = c.withSaturation (0.1f).darker (0.3f);
             else if (pattern != nullptr && track.frozen && song.playsFrozen (track))
                 c = c.withMultipliedSaturation (0.4f);   // frozen: plays from rendered audio
-            const bool selected = owner.studio.selectedClip() == clip.id;
+            const bool selected = owner.isClipSelected (clip.id);
 
             g.setColour (c.withAlpha (0.22f).overlaidWith (colour::canvas.withAlpha (0.0f)));
             g.fillRoundedRectangle (r, size::radiusSmall);
@@ -1386,7 +1417,7 @@ namespace ms::app
                 if (r.contains (p.toFloat()))
                 {
                     h.clipId = it->id;
-                    if (it->kind == model::ClipKind::audio && ! owner.splitTool)
+                    if (it->kind == model::ClipKind::audio && owner.tool == Tool::smart)
                     {
                         const auto [inHandle, outHandle] = fadeHandles (*it, r);
                         if (inHandle.getDistanceFrom (p.toFloat()) <= fadeHandleHit) { h.fade = 1; return h; }
@@ -1409,9 +1440,14 @@ namespace ms::app
                 return;
             }
             const auto h = hitTest (e.getPosition());
-            if (owner.splitTool && h.clipId != model::invalidId)
+            if (owner.tool == Tool::range || owner.tool == Tool::pen || (owner.tool == Tool::razor && h.clipId != model::invalidId))
             {
-                setMouseCursor (juce::MouseCursor::IBeamCursor);
+                setMouseCursor (owner.tool == Tool::razor ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::CrosshairCursor);
+                return;
+            }
+            if (owner.tool == Tool::eraser)
+            {
+                setMouseCursor (h.clipId != model::invalidId ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
                 return;
             }
             setMouseCursor (h.rightEdge || h.fade != 0 ? juce::MouseCursor::LeftRightResizeCursor
@@ -1432,19 +1468,76 @@ namespace ms::app
             const auto h = hitTest (e.getPosition());
             dragging = false;
             checkpointTaken = false;
+            toolDrag = {};
 
             if (h.row >= 0)
                 owner.studio.selectTrack (song.tracks[static_cast<size_t> (h.row)].id);
 
+            const auto bpb = song.beatsPerBar();
+            const auto gridMode = owner.snap == Snap::off ? Snap::off : owner.snap;
+
+            // Range tool, or a right-click inside an existing range.
+            if (owner.tool == Tool::range || (e.mods.isPopupMenu() && inRange (e)))
+            {
+                if (e.mods.isPopupMenu())
+                {
+                    if (inRange (e))
+                        showRangeMenu();
+                    else if (h.clipId != model::invalidId)
+                        showClipMenu (h.clipId);
+                    else
+                        showEmptyMenu (e);
+                    return;
+                }
+                if (h.row < 0)
+                    return;
+                owner.setSelection ({});
+                toolDrag.kind = ToolDrag::range;
+                toolDrag.anchorRow = h.row;
+                toolDrag.anchorBeat = e.mods.isAltDown() ? std::max (0.0, owner.xToBeat (e.x)) : snapBeat (owner.xToBeat (e.x), gridMode, bpb);
+                owner.range = { toolDrag.anchorBeat, toolDrag.anchorBeat, { song.tracks[static_cast<size_t> (h.row)].id } };
+                repaint();
+                return;
+            }
+
+            if (owner.tool == Tool::eraser && ! e.mods.isPopupMenu())
+            {
+                toolDrag.kind = ToolDrag::erase;
+                if (h.clipId != model::invalidId)
+                    eraseClip (h.clipId);
+                return;
+            }
+
+            if (owner.tool == Tool::pen && h.clipId == model::invalidId && h.row >= 0 && ! e.mods.isPopupMenu())
+            {
+                toolDrag.kind = ToolDrag::pen;
+                toolDrag.anchorRow = h.row;
+                toolDrag.anchorBeat = snapDown (owner.xToBeat (e.x), owner.snap == Snap::off ? Snap::beat : owner.snap, bpb);
+                toolDrag.currentBeat = toolDrag.anchorBeat + std::max (snapBeats (owner.snap == Snap::off ? Snap::beat : owner.snap, bpb), 1.0);
+                repaint();
+                return;
+            }
+
             if (h.clipId == model::invalidId)
             {
                 owner.studio.selectClip (model::invalidId);
+                owner.setSelection ({});
+                owner.clearRange();
                 if (e.mods.isPopupMenu())
                     showEmptyMenu (e);
                 repaint();
                 return;
             }
 
+            // Ctrl/Cmd-click or Shift-click adds a clip to the selection or takes it out.
+            if ((e.mods.isCommandDown() || e.mods.isShiftDown()) && owner.tool == Tool::smart && ! e.mods.isPopupMenu())
+            {
+                owner.toggleInSelection (h.clipId);
+                return;
+            }
+
+            if (! owner.isClipSelected (h.clipId))
+                owner.setSelection ({ h.clipId });
             owner.studio.selectClip (h.clipId);
             if (e.mods.isPopupMenu())
             {
@@ -1452,18 +1545,30 @@ namespace ms::app
                 return;
             }
 
-            if (owner.splitTool)
+            if (owner.tool == Tool::razor)
             {
-                const auto snapMode = e.mods.isShiftDown() ? Snap::off : (owner.snap == Snap::bar ? Snap::beat : owner.snap);
-                const auto at = snapBeat (owner.xToBeat (e.x), snapMode, song.beatsPerBar());
+                const auto snapMode = e.mods.isAltDown() ? Snap::off : (owner.snap == Snap::bar ? Snap::beat : owner.snap);
+                const auto at = snapBeat (owner.xToBeat (e.x), snapMode, bpb);
                 const auto before = song;
+                if (e.mods.isShiftDown())
+                {
+                    int cuts = 0;
+                    for (const auto& t : before.tracks)
+                        cuts += song.splitTrackAt (t.id, at);
+                    if (cuts > 0)
+                        owner.studio.checkpointFrom (before);
+                    return;
+                }
                 if (const auto right = song.splitClip (h.clipId, at); right != model::invalidId)
                 {
                     owner.studio.checkpointFrom (before);
                     owner.studio.selectClip (right);
+                    owner.setSelection ({ right });
                 }
                 return;
             }
+
+            // The pen on an existing clip acts like the smart tool.
 
             if (h.fade != 0)
             {
@@ -1482,6 +1587,11 @@ namespace ms::app
                 originalRow = h.row;
                 grabOffsetBeats = owner.xToBeat (e.x) - clip->startBeat;
             }
+            groupStarts.clear();
+            if (owner.clipSelection.size() > 1)
+                for (const auto id : owner.clipSelection)
+                    if (const auto* c = song.findClip (id))
+                        groupStarts.emplace_back (id, c->startBeat);
             repaint();
         }
 
@@ -1490,6 +1600,11 @@ namespace ms::app
             if (laneDrag.laneId != model::invalidId)
             {
                 laneMouseDrag (e);
+                return;
+            }
+            if (toolDrag.kind != ToolDrag::none)
+            {
+                toolMouseDrag (e);
                 return;
             }
             if (dragClipId == model::invalidId || e.mods.isPopupMenu())
@@ -1537,6 +1652,16 @@ namespace ms::app
                 const auto end = snapBeat (owner.xToBeat (e.x), snapMode, bpb);
                 clip->lengthBeats = std::max (std::max (0.25, snapBeats (snapMode, bpb)), end - clip->startBeat);
             }
+            else if (groupStarts.size() > 1)
+            {
+                // Several clips: move them together in time, each on its own track.
+                auto delta = snapBeat (owner.xToBeat (e.x) - grabOffsetBeats, snapMode, bpb) - originalStart;
+                for (const auto& [id, start] : groupStarts)
+                    delta = std::max (delta, -start);
+                for (const auto& [id, start] : groupStarts)
+                    if (auto* c = song.findClip (id))
+                        c->startBeat = start + delta;
+            }
             else
             {
                 clip->startBeat = std::max (0.0, snapBeat (owner.xToBeat (e.x) - grabOffsetBeats, snapMode, bpb));
@@ -1555,8 +1680,13 @@ namespace ms::app
             owner.studio.changed();
         }
 
-        void mouseUp (const juce::MouseEvent&) override
+        void mouseUp (const juce::MouseEvent& e) override
         {
+            if (toolDrag.kind == ToolDrag::pen)
+                finishPen (e);
+            else if (toolDrag.kind == ToolDrag::range && ! owner.range.valid())
+                owner.clearRange();
+            toolDrag = {};
             dragClipId = model::invalidId;
             dragging = false;
             if (laneDrag.dragging)
@@ -1620,32 +1750,163 @@ namespace ms::app
 
         bool keyPressed (const juce::KeyPress& key) override
         {
+            const auto cmd = juce::ModifierKeys::commandModifier;
+            const auto mods = key.getModifiers();
+            if (key == juce::KeyPress (juce::KeyPress::deleteKey, juce::ModifierKeys::shiftModifier, 0)
+                || key == juce::KeyPress (juce::KeyPress::backspaceKey, juce::ModifierKeys::shiftModifier, 0))
+                return owner.deleteSelection (true);
             if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
                 return owner.deleteSelection();
-            const auto cmd = juce::ModifierKeys::commandModifier;
-            if (key == juce::KeyPress ('d', cmd, 0))
+            if (! mods.isAnyModifierKeyDown() && key.getKeyCode() >= '1' && key.getKeyCode() <= '5')
             {
-                duplicate (owner.studio.selectedClip());
+                owner.setTool (static_cast<Tool> (key.getKeyCode() - '1'));
                 return true;
             }
-            if (key == juce::KeyPress ('s'))
-                return owner.splitAtPlayhead();
-            if (key == juce::KeyPress ('c', cmd, 0))
-                return owner.studio.copyClip (owner.studio.selectedClip());
-            if (key == juce::KeyPress ('x', cmd, 0))
-                return owner.studio.copyClip (owner.studio.selectedClip()) && owner.deleteSelection();
-            if (key == juce::KeyPress ('v', cmd, 0))
+            if (key == juce::KeyPress::escapeKey)
             {
-                auto track = owner.studio.selectedTrack();
-                if (track == model::invalidId && ! owner.studio.project().tracks.empty())
-                    track = owner.studio.project().tracks.front().id;
-                return owner.studio.pasteClip (track, owner.studio.playhead()) != model::invalidId;
+                owner.clearRange();
+                owner.setSelection ({});
+                return true;
+            }
+            if (key == juce::KeyPress ('a', cmd, 0))      { owner.selectAllClips(); return true; }
+            if (key == juce::KeyPress ('d', cmd, 0))      return owner.duplicateSelection();
+            if (key == juce::KeyPress ('s'))
+                return owner.range.valid() ? owner.splitRangeEdges() : owner.splitAtPlayhead();
+            if (key == juce::KeyPress ('c', cmd, 0))      return owner.copySelection();
+            if (key == juce::KeyPress ('x', cmd, 0))      return owner.cutSelection();
+            if (key == juce::KeyPress ('v', cmd, 0))      return owner.pasteAtPlayhead();
+            if (key.getKeyCode() == juce::KeyPress::leftKey || key.getKeyCode() == juce::KeyPress::rightKey)
+            {
+                if (mods.isAltDown() || mods.isShiftDown())
+                    return false;
+                return owner.nudge (key.getKeyCode() == juce::KeyPress::leftKey ? -1 : 1, mods.isCommandDown());
             }
             return false;
         }
 
     private:
         enum class Mode { move, resize, fadeIn, fadeOut };
+
+        struct ToolDrag
+        {
+            enum Kind { none, range, pen, erase } kind = none;
+            int anchorRow = -1;
+            double anchorBeat = 0.0, currentBeat = 0.0;
+            bool erasedAny = false;
+        };
+        ToolDrag toolDrag;
+        std::vector<std::pair<model::Id, double>> groupStarts;   // clip -> start when a group drag began
+
+        bool inRange (const juce::MouseEvent& e) const
+        {
+            if (! owner.range.valid())
+                return false;
+            const auto row = owner.trackAtY (e.y);
+            if (row < 0)
+                return false;
+            const auto& song = owner.studio.project();
+            const auto id = song.tracks[static_cast<size_t> (row)].id;
+            const auto beat = owner.xToBeat (e.x);
+            return std::find (owner.range.tracks.begin(), owner.range.tracks.end(), id) != owner.range.tracks.end()
+                && beat >= owner.range.fromBeat && beat < owner.range.toBeat;
+        }
+
+        void toolMouseDrag (const juce::MouseEvent& e)
+        {
+            auto& song = owner.studio.project();
+            const auto bpb = song.beatsPerBar();
+            if (toolDrag.kind == ToolDrag::range)
+            {
+                const auto beat = e.mods.isAltDown() ? std::max (0.0, owner.xToBeat (e.x)) : snapBeat (owner.xToBeat (e.x), owner.snap, bpb);
+                auto row = owner.trackAtY (std::clamp (e.y, 0, getHeight() - 1));
+                if (row < 0)
+                    row = e.y < 0 ? 0 : static_cast<int> (song.tracks.size()) - 1;
+                owner.range.fromBeat = std::max (0.0, std::min (toolDrag.anchorBeat, beat));
+                owner.range.toBeat = std::max (toolDrag.anchorBeat, beat);
+                owner.range.tracks = model::editing::tracksBetween (song, toolDrag.anchorRow, row);
+                owner.ruler->repaint();
+                repaint();
+            }
+            else if (toolDrag.kind == ToolDrag::pen)
+            {
+                const auto step = snapBeats (owner.snap == Snap::off ? Snap::beat : owner.snap, bpb);
+                toolDrag.currentBeat = std::max (toolDrag.anchorBeat + step, snapBeat (owner.xToBeat (e.x), owner.snap == Snap::off ? Snap::beat : owner.snap, bpb));
+                repaint();
+            }
+            else if (toolDrag.kind == ToolDrag::erase)
+            {
+                if (const auto h = hitTest (e.getPosition()); h.clipId != model::invalidId)
+                    eraseClip (h.clipId);
+            }
+        }
+
+        void eraseClip (model::Id clipId)
+        {
+            auto& song = owner.studio.project();
+            const auto* clip = song.findClip (clipId);
+            if (clip == nullptr || clip->takeGroup != model::invalidId)
+                return;
+            if (! toolDrag.erasedAny)
+                owner.studio.checkpoint();   // one undo step for the whole stroke
+            toolDrag.erasedAny = true;
+            model::editing::removeClips (song, { clipId }, owner.ripple);
+            owner.setSelection ({});
+            owner.studio.selectClip (model::invalidId);
+            owner.studio.changed();
+        }
+
+        void finishPen (const juce::MouseEvent&)
+        {
+            auto& song = owner.studio.project();
+            if (toolDrag.anchorRow < 0 || toolDrag.anchorRow >= static_cast<int> (song.tracks.size()))
+                return;
+            const auto length = std::clamp (toolDrag.currentBeat - toolDrag.anchorBeat, 0.25, 64.0 * song.beatsPerBar());
+            owner.studio.checkpoint();
+            const auto patternId = song.addPattern ("Clip " + std::to_string (song.patterns.size() + 1));
+            if (auto* pattern = song.findPattern (patternId))
+                pattern->lengthSteps = std::clamp (static_cast<int> (std::lround (length / model::beatsPerStep)), 1, 256);
+            const auto clipId = song.addPatternClip (song.tracks[static_cast<size_t> (toolDrag.anchorRow)].id, patternId, toolDrag.anchorBeat);
+            if (auto* c = song.findClip (clipId))
+                c->lengthBeats = length;
+            owner.studio.changed();
+            owner.studio.selectPattern (patternId);
+            owner.studio.selectClip (clipId);
+            owner.setSelection ({ clipId });
+        }
+
+        void showRangeMenu()
+        {
+            juce::PopupMenu m;
+            m.addItem (1, "Loop this range");
+            m.addItem (2, "Punch record in this range");
+            m.addSeparator();
+            m.addItem (3, "Split at the range edges", true, false);
+            m.addItem (4, "Copy");
+            m.addItem (5, "Cut");
+            m.addItem (6, "Delete (leave a gap)");
+            m.addItem (7, "Ripple delete (close the gap)");
+            m.addSeparator();
+            m.addItem (8, "Clear range");
+            juce::Component::SafePointer<Lanes> safe (this);
+            m.showMenuAsync (juce::PopupMenu::Options(), [safe] (int r)
+            {
+                if (safe == nullptr)
+                    return;
+                auto& o = safe->owner;
+                switch (r)
+                {
+                    case 1: o.rangeToLoop (false); break;
+                    case 2: o.rangeToLoop (true); break;
+                    case 3: o.splitRangeEdges(); break;
+                    case 4: o.copySelection(); break;
+                    case 5: o.cutSelection(); break;
+                    case 6: o.deleteSelection (std::optional<bool> (false)); break;
+                    case 7: o.deleteSelection (true); break;
+                    case 8: o.clearRange(); break;
+                    default: break;
+                }
+            });
+        }
 
         void duplicate (model::Id clipId)
         {
@@ -1819,15 +2080,27 @@ namespace ms::app
 
         addTrackButton.setLabel ("Track");
         addTrackButton.onClick = [this] { addTrack(); };
-        splitButton.setClickingTogglesState (true);
-        splitButton.onClick = [this] { splitTool = splitButton.getToggleState(); };
+        {
+            int i = 0;
+            for (auto* b : { &smartButton, &rangeButton, &splitButton, &penButton, &eraserButton })
+            {
+                b->setClickingTogglesState (true);
+                b->setRadioGroupId (4711);
+                b->onClick = [this, i] { setTool (static_cast<Tool> (i)); };
+                ++i;
+            }
+            smartButton.setToggleState (true, juce::dontSendNotification);
+        }
+        rippleButton.setClickingTogglesState (true);
+        rippleButton.onClick = [this] { setRipple (rippleButton.getToggleState()); };
         automationButton.setLabel ("Automation");
         automationButton.onClick = [this] { showAutomationMenu(); };
         zoomInButton.onClick = [this] { zoomBy (1.25, viewStart + visibleBeats() * 0.5); };
         zoomOutButton.onClick = [this] { zoomBy (0.8, viewStart + visibleBeats() * 0.5); };
         followButton.setClickingTogglesState (true);
         followButton.setToggleState (true, juce::dontSendNotification);
-        for (auto* b : { &addTrackButton, &automationButton, &splitButton, &zoomInButton, &zoomOutButton, &followButton })
+        for (auto* b : { &addTrackButton, &automationButton, &smartButton, &rangeButton, &splitButton, &penButton, &eraserButton, &rippleButton,
+                         &zoomInButton, &zoomOutButton, &followButton })
         {
             b->setFlat (true);
             addAndMakeVisible (*b);
@@ -1975,15 +2248,232 @@ namespace ms::app
         repaint();
     }
 
-    bool ArrangementView::deleteSelection()
+    // Edit tools and selection (ADR-0030) ---------------------------------------------------------
+    void ArrangementView::setTool (Tool t)
     {
-        const auto id = studio.selectedClip();
-        if (id == model::invalidId || studio.project().findClip (id) == nullptr)
+        tool = t;
+        ui::IconButton* buttons[] { &smartButton, &rangeButton, &splitButton, &penButton, &eraserButton };
+        buttons[static_cast<int> (t)]->setToggleState (true, juce::dontSendNotification);
+        if (t != Tool::range)
+            clearRange();
+        static const char* names[] { "Smart tool", "Range tool", "Razor tool", "Pen tool", "Eraser tool" };
+        studio.setMessage (names[static_cast<int> (t)]);
+        lanes->repaint();
+    }
+
+    void ArrangementView::setRipple (bool on)
+    {
+        ripple = on;
+        rippleButton.setToggleState (on, juce::dontSendNotification);
+        studio.setMessage (on ? "Ripple editing on: deleting pulls later clips earlier" : "Ripple editing off");
+    }
+
+    bool ArrangementView::isClipSelected (model::Id id) const noexcept
+    {
+        return std::find (clipSelection.begin(), clipSelection.end(), id) != clipSelection.end();
+    }
+
+    void ArrangementView::setSelection (std::vector<model::Id> ids)
+    {
+        clipSelection = std::move (ids);
+        if (! clipSelection.empty() && ! isClipSelected (studio.selectedClip()))
+            studio.selectClip (clipSelection.back());
+        lanes->repaint();
+    }
+
+    void ArrangementView::toggleInSelection (model::Id id)
+    {
+        if (isClipSelected (id))
+            clipSelection.erase (std::remove (clipSelection.begin(), clipSelection.end(), id), clipSelection.end());
+        else
+            clipSelection.push_back (id);
+        studio.selectClip (clipSelection.empty() ? model::invalidId : clipSelection.back());
+        lanes->repaint();
+    }
+
+    double ArrangementView::gridStep() const noexcept
+    {
+        return snapBeats (snap == Snap::off ? Snap::sixteenth : snap, studio.project().beatsPerBar());
+    }
+
+    void ArrangementView::selectAllClips()
+    {
+        clearRange();
+        setSelection (model::editing::allClips (studio.project()));
+    }
+
+    void ArrangementView::selectClipsAfterPlayhead()
+    {
+        clearRange();
+        setSelection (model::editing::clipsFrom (studio.project(), studio.playhead()));
+        studio.setMessage (juce::String (static_cast<int> (clipSelection.size())) + " clips after the playhead selected");
+    }
+
+    void ArrangementView::clearRange()
+    {
+        if (! range.tracks.empty() || range.toBeat > range.fromBeat)
+        {
+            range = {};
+            if (lanes != nullptr) lanes->repaint();
+            if (ruler != nullptr) ruler->repaint();
+        }
+    }
+
+    bool ArrangementView::splitRangeEdges()
+    {
+        if (! range.valid())
+            return false;
+        const auto before = studio.project();
+        if (model::editing::splitAtEdges (studio.project(), range) == 0)
+            return false;
+        studio.checkpointFrom (before);
+        studio.changed();
+        return true;
+    }
+
+    bool ArrangementView::rangeToLoop (bool punch)
+    {
+        if (! range.valid())
+            return false;
+        auto& song = studio.project();
+        studio.checkpoint();
+        song.loopStartBeat = range.fromBeat;
+        song.loopEndBeat = range.toBeat;
+        song.loopEnabled = true;
+        studio.changed();
+        if (punch && ! studio.punchEnabled())
+            studio.togglePunch();
+        return true;
+    }
+
+    bool ArrangementView::deleteSelection (std::optional<bool> rippleOverride)
+    {
+        auto& song = studio.project();
+        const auto doRipple = rippleOverride.value_or (ripple);
+        if (range.valid())
+        {
+            const auto before = song;
+            if (model::editing::erase (song, range, doRipple) > 0 || doRipple)
+                studio.checkpointFrom (before);
+            studio.changed();
+            studio.selectClip (model::invalidId);
+            clipSelection.clear();
+            return true;
+        }
+        auto ids = clipSelection;
+        if (ids.empty() && studio.selectedClip() != model::invalidId)
+            ids.push_back (studio.selectedClip());
+        ids.erase (std::remove_if (ids.begin(), ids.end(), [&song] (model::Id id) { return song.findClip (id) == nullptr; }), ids.end());
+        if (ids.empty())
             return false;
         studio.checkpoint();
-        studio.project().removeClip (id);
+        model::editing::removeClips (song, ids, doRipple);
+        studio.changed();
         studio.selectClip (model::invalidId);
+        clipSelection.clear();
         return true;
+    }
+
+    bool ArrangementView::copySelection()
+    {
+        const auto& song = studio.project();
+        if (range.valid())
+        {
+            board = model::editing::copy (song, range);
+            boardIsRange = true;
+            studio.setMessage ("Copied the range (" + juce::String (range.length() / song.beatsPerBar(), 2) + " bars)");
+            return true;
+        }
+        auto ids = clipSelection;
+        if (ids.empty() && studio.selectedClip() != model::invalidId)
+            ids.push_back (studio.selectedClip());
+        board = model::editing::copyClips (song, ids);
+        boardIsRange = false;
+        if (board.empty())
+            return false;
+        studio.copyClip (studio.selectedClip());   // keeps the single-clip paste of other views working
+        studio.setMessage ("Copied " + juce::String (static_cast<int> (ids.size())) + (ids.size() == 1 ? " clip" : " clips"));
+        return true;
+    }
+
+    bool ArrangementView::cutSelection()
+    {
+        return copySelection() && deleteSelection();
+    }
+
+    bool ArrangementView::pasteAtPlayhead()
+    {
+        auto& song = studio.project();
+        if (board.empty())
+        {
+            auto track = studio.selectedTrack();
+            if (track == model::invalidId && ! song.tracks.empty())
+                track = song.tracks.front().id;
+            return studio.pasteClip (track, studio.playhead()) != model::invalidId;
+        }
+        // Destination rows: the range's tracks for a range paste, else from the selected track down.
+        std::vector<model::Id> rows;
+        if (boardIsRange && range.valid())
+            rows = range.tracks;
+        else
+        {
+            auto first = song.trackIndex (studio.selectedTrack());
+            if (first < 0)
+                first = 0;
+            for (size_t i = static_cast<size_t> (first); i < song.tracks.size() && rows.size() < board.rows.size(); ++i)
+                rows.push_back (song.tracks[i].id);
+        }
+        if (rows.empty())
+            return false;
+        const auto at = boardIsRange && range.valid() ? studio.playhead() : studio.playhead();
+        const auto before = song;
+        const auto added = model::editing::paste (song, board, rows, at, boardIsRange);
+        if (added.empty() && ! boardIsRange)
+            return false;
+        studio.checkpointFrom (before);
+        studio.changed();
+        setSelection (added);
+        return true;
+    }
+
+    bool ArrangementView::duplicateSelection()
+    {
+        auto ids = clipSelection;
+        if (ids.empty() && studio.selectedClip() != model::invalidId)
+            ids.push_back (studio.selectedClip());
+        if (ids.empty())
+            return false;
+        studio.checkpoint();
+        const auto added = model::editing::duplicate (studio.project(), ids);
+        studio.changed();
+        setSelection (added);
+        return ! added.empty();
+    }
+
+    bool ArrangementView::nudge (int direction, bool fine)
+    {
+        const auto step = gridStep() * (fine ? 0.25 : 1.0) * (direction < 0 ? -1.0 : 1.0);
+        auto ids = clipSelection;
+        if (ids.empty() && studio.selectedClip() != model::invalidId)
+            ids.push_back (studio.selectedClip());
+        if (! ids.empty())
+        {
+            const auto before = studio.project();
+            if (std::abs (model::editing::nudge (studio.project(), ids, step)) > 1.0e-12)
+                studio.checkpointFrom (before);
+            studio.changed();
+            return true;
+        }
+        if (range.valid())
+        {
+            const auto shift = std::max (step, -range.fromBeat);
+            range.fromBeat += shift;
+            range.toBeat += shift;
+            lanes->repaint();
+            ruler->repaint();
+            return true;
+        }
+        return false;
     }
 
     void ArrangementView::paint (juce::Graphics& g)
@@ -2018,7 +2508,10 @@ namespace ms::app
         addTrackButton.setBounds (bar.removeFromRight (78));
         automationButton.setBounds (bar.removeFromRight (112));
         bar.removeFromRight (space::sm);
-        splitButton.setBounds (bar.removeFromRight (28));
+        rippleButton.setBounds (bar.removeFromRight (28));
+        bar.removeFromRight (space::sm);
+        for (auto* b : { &eraserButton, &penButton, &splitButton, &rangeButton, &smartButton })
+            b->setBounds (bar.removeFromRight (28));
 
         auto rulerRow = r.removeFromTop (size::rulerHeight);
         rulerRow.removeFromLeft (size::trackHeaderWidth);
@@ -2058,6 +2551,15 @@ namespace ms::app
 
     void ArrangementView::projectChanged()
     {
+        {
+            const auto& song = studio.project();
+            clipSelection.erase (std::remove_if (clipSelection.begin(), clipSelection.end(),
+                                                 [&song] (model::Id id) { return const_cast<model::Project&> (song).findClip (id) == nullptr; }),
+                                 clipSelection.end());
+            range.tracks.erase (std::remove_if (range.tracks.begin(), range.tracks.end(),
+                                                [&song] (model::Id id) { return song.trackIndex (id) < 0; }),
+                                range.tracks.end());
+        }
         headers->rebuild();
         updateScrollBars();
         repaint();
@@ -2067,6 +2569,12 @@ namespace ms::app
 
     void ArrangementView::selectionChanged()
     {
+        // Another view (or undo) picked a clip: it becomes the whole selection.
+        const auto primary = studio.selectedClip();
+        if (primary == model::invalidId)
+            clipSelection.clear();
+        else if (! isClipSelected (primary))
+            clipSelection = { primary };
         headers->rebuild();
         lanes->repaint();
     }

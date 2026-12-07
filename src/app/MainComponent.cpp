@@ -24,6 +24,8 @@ namespace ms::app
         {
             cmdNew = 1, cmdOpen, cmdSave, cmdSaveAs, cmdImportAudio, cmdImportMidi, cmdExport, cmdClearRecent, cmdQuit,
             cmdUndo = 20, cmdRedo, cmdDelete, cmdSplit, cmdAddMarker, cmdSplitHands, cmdSettings,
+            cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
+            cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
@@ -529,8 +531,26 @@ namespace ms::app
             m.addItem (item (cmdUndo, "Undo", keys ('z', cmd), studio.canUndo()));
             m.addItem (item (cmdRedo, "Redo", keys ('z', cmd | shift), studio.canRedo()));
             m.addSeparator();
-            m.addItem (item (cmdSplit, "Split clip at the playhead", "S"));
-            m.addItem (item (cmdDelete, "Delete selection", keys (juce::KeyPress::deleteKey)));
+            m.addItem (item (cmdCut, "Cut", keys ('x', cmd)));
+            m.addItem (item (cmdCopy, "Copy", keys ('c', cmd)));
+            m.addItem (item (cmdPaste, "Paste at the playhead", keys ('v', cmd)));
+            m.addItem (item (cmdDuplicate, "Duplicate", keys ('d', cmd)));
+            m.addItem (item (cmdDelete, "Delete", keys (juce::KeyPress::deleteKey)));
+            m.addItem (item (cmdRippleDelete, "Ripple delete", keys (juce::KeyPress::deleteKey, shift)));
+            m.addSeparator();
+            m.addItem (item (cmdSelectAll, "Select all clips", keys ('a', cmd)));
+            m.addItem (item (cmdSelectAfter, "Select clips after the playhead"));
+            m.addItem (item (cmdSplit, "Split at the playhead (or the range edges)", "S"));
+            m.addSeparator();
+            {
+                juce::PopupMenu tools;
+                const char* names[] { "Smart", "Range", "Razor", "Pen", "Eraser" };
+                for (int i = 0; i < 5; ++i)
+                    tools.addItem (item (cmdToolSmart + i, names[i], juce::String (i + 1), true,
+                                         static_cast<int> (arrangement.currentTool()) == i));
+                m.addSubMenu ("Tool", tools);
+            }
+            m.addItem (item (cmdRipple, "Ripple editing", {}, true, arrangement.rippleEnabled()));
             m.addItem (item (cmdAddMarker, "Add marker at the playhead", keys ('m', cmd)));
             m.addItem (item (cmdSplitHands, "Split piano into left and right hands", {}, studio.project().findInstrument (studio.selectedInstrument()) != nullptr));
             m.addSeparator();
@@ -626,7 +646,18 @@ namespace ms::app
             case cmdUndo:         studio.undo(); break;
             case cmdRedo:         studio.redo(); break;
             case cmdDelete:       arrangement.deleteSelection(); break;
-            case cmdSplit:        arrangement.splitAtPlayhead(); break;
+            case cmdRippleDelete: arrangement.deleteSelection (true); break;
+            case cmdCut:          arrangement.cutSelection(); break;
+            case cmdCopy:         arrangement.copySelection(); break;
+            case cmdPaste:        arrangement.pasteAtPlayhead(); break;
+            case cmdDuplicate:    arrangement.duplicateSelection(); break;
+            case cmdSelectAll:    arrangement.selectAllClips(); break;
+            case cmdSelectAfter:  arrangement.selectClipsAfterPlayhead(); break;
+            case cmdRipple:       arrangement.setRipple (! arrangement.rippleEnabled()); break;
+            case cmdToolSmart: case cmdToolRange: case cmdToolRazor: case cmdToolPen: case cmdToolEraser:
+                arrangement.setTool (static_cast<ArrangementView::Tool> (c - cmdToolSmart));
+                break;
+            case cmdSplit:        if (arrangement.hasRange()) arrangement.splitRangeEdges(); else arrangement.splitAtPlayhead(); break;
             case cmdAddMarker:    studio.addMarker (studio.playhead()); break;
             case cmdSplitHands:   studio.splitIntoHands (studio.selectedInstrument()); break;
             case cmdSettings:     showSettings(); break;
