@@ -263,7 +263,7 @@ namespace ms::app
                 if (clip.kind == model::ClipKind::audio)
                 {
                     if (const auto asset = studio.player().loadAudio (clip.audioFile))
-                        drawWaveform (g, *asset, clip, song.bpm, box.reduced (0.0f, 2.0f), c.withAlpha (0.55f));
+                        drawWaveform (g, *asset, clip, song.tempoAt (clip.startBeat), box.reduced (0.0f, 2.0f), c.withAlpha (0.55f));
                 }
                 else if (const auto* pattern = song.findPattern (clip.patternId))
                 {

@@ -27,7 +27,7 @@ namespace ms::app
             r.from = std::max (0.0, o.fromBeat);
             r.to = o.toBeat >= 0.0 ? o.toBeat : song.contentEndBeat();
             r.to = std::max (r.to, r.from);
-            const auto seconds = (r.to - r.from) * 60.0 / std::max (1.0, song.bpm) + std::max (0.0, o.tailSeconds);
+            const auto seconds = song.secondsBetween (r.from, r.to) + std::max (0.0, o.tailSeconds);
             r.samples = static_cast<juce::int64> (seconds * o.sampleRate);
             return r;
         }

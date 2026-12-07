@@ -299,7 +299,7 @@ namespace ms::app
             return core::Result::failure ("This clip is part of a comp. Flatten its takes (Takes tab) before editing the audio.");
 
         auto edited = *clip;
-        auto result = editAudioClip (edited, song.bpm, request, audioEditsFolder());
+        auto result = editAudioClip (edited, song.tempoAt (edited.startBeat), request, audioEditsFolder());
         if (! result.ok())
         {
             setMessage (juce::String::fromUTF8 (result.message().c_str()));
@@ -318,7 +318,7 @@ namespace ms::app
         if (clip == nullptr)
             return core::Result::failure ("Select an audio clip.");
         AudioClipboard board;
-        auto result = copyAudioRange (*clip, song.bpm, fromSeconds, toSeconds, board);
+        auto result = copyAudioRange (*clip, song.tempoAt (clip->startBeat), fromSeconds, toSeconds, board);
         if (result.ok())
         {
             audioBoard = std::move (board);
@@ -621,7 +621,7 @@ namespace ms::app
         const auto endBeat = playhead();
 
         const auto status = audio.deviceStatus();
-        const auto bps = song.bpm / 60.0;
+        const auto bps = song.tempoAt (endBeat) / 60.0;   // latency is short: the tempo where recording stopped
 
         // Loop recording (the loop wrapped at least once) and punch recording make takes.
         const bool looping = song.loopEnabled && song.loopEndBeat > song.loopStartBeat;
@@ -677,7 +677,7 @@ namespace ms::app
                 const auto keepFrom = recordMidiFrom;
                 if (audioStart < keepFrom)
                 {
-                    const auto skip = (keepFrom - audioStart) / bps;
+                    const auto skip = song.secondsBetween (audioStart, keepFrom);
                     latencySeconds += skip;
                     seconds -= skip;
                     audioStart = keepFrom;
@@ -704,7 +704,7 @@ namespace ms::app
         model::Id select = model::invalidId;
         if (asset != nullptr)
         {
-            const auto clipId = song.addAudioClip (trackId, path, audioStart, seconds * bps);
+            const auto clipId = song.addAudioClip (trackId, path, audioStart, song.beatsForSeconds (audioStart, seconds));
             if (auto* clip = song.findClip (clipId))
                 clip->audioOffsetSeconds = latencySeconds;
             select = clipId;
@@ -736,8 +736,8 @@ namespace ms::app
     void Studio::finishAsTakes (model::Id trackId, double endBeat, int wraps)
     {
         const auto status = audio.deviceStatus();
-        const auto bps = song.bpm / 60.0;
         const auto from = song.loopStartBeat, to = song.loopEndBeat;
+        const auto bps = song.tempoAt (from) / 60.0;   // loop takes assume the loop's starting tempo (ADR-0033)
         const bool looping = wraps > 0;
 
         // MIDI: one set of notes per pass (latency moves events earlier, maybe into the pass before).
@@ -776,7 +776,7 @@ namespace ms::app
                     ? (status.reportedInputLatencySamples + status.reportedOutputLatencySamples) / status.sampleRate
                     : 0.0;
                 const auto fileBeats = (asset->lengthSeconds() - latencySeconds) * bps;
-                audioPasses = model::slicePasses (fileStart, fileBeats, from, to, looping, song.bpm);
+                audioPasses = model::slicePasses (fileStart, fileBeats, from, to, looping, song.tempoAt (from));
             }
             if (audioPasses.empty())
                 recordingFile.deleteFile();
@@ -871,7 +871,7 @@ namespace ms::app
         checkpoint();
         if (song.findTrack (trackId) == nullptr)
             trackId = song.addTrack (file.getFileNameWithoutExtension().toStdString());
-        const auto lengthBeats = asset->lengthSeconds() * song.bpm / 60.0;
+        const auto lengthBeats = song.beatsForSeconds (std::max (0.0, atBeat), asset->lengthSeconds());
         const auto clip = song.addAudioClip (trackId, path, std::max (0.0, atBeat), lengthBeats);
         changed();
         selectTrack (trackId);
@@ -1014,7 +1014,7 @@ namespace ms::app
             t->mixerChannel = stem.channel;
             t->colour = src->colour;
             t->folder = src->folder;
-            (void) song.addAudioClip (id, stem.file, stem.startBeat, std::max (0.25, seconds * song.bpm / 60.0));
+            (void) song.addAudioClip (id, stem.file, stem.startBeat, std::max (0.25, song.beatsForSeconds (stem.startBeat, seconds)));
             song.moveTrackBlock (id, insertAt++);
             last = id;
         }

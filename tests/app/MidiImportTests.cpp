@@ -17,6 +17,7 @@ namespace
         constexpr int ppq = 480;
         juce::MidiMessageSequence tempo;
         tempo.addEvent (juce::MidiMessage::tempoMetaEvent (600000), 0);   // 100 BPM
+        tempo.addEvent (juce::MidiMessage::tempoMetaEvent (800000), 8 * ppq);   // 75 BPM from beat 8
 
         juce::MidiMessageSequence piano;
         piano.addEvent (juce::MidiMessage::textMetaEvent (3, "Piano"), 0);
@@ -60,6 +61,9 @@ TEST_CASE ("A MIDI file imports as tracks, instruments and patterns", "[midi][im
     CHECK (info.skippedDrumNotes == 1);
     CHECK (info.tempoAdopted);
     CHECK_THAT (song.bpm, WithinAbs (100.0, 1e-6));
+    REQUIRE (song.tempoPoints.size() == 1);   // the later change lands where the import starts plus 8 beats
+    CHECK_THAT (song.tempoPoints[0].beat, WithinAbs (12.0, 1e-9));
+    CHECK_THAT (song.tempoPoints[0].bpm, WithinAbs (75.0, 1e-6));
 
     REQUIRE (song.tracks.size() == 2);
     const auto& piano = song.tracks[0];
@@ -92,6 +96,7 @@ TEST_CASE ("A MIDI file imports as tracks, instruments and patterns", "[midi][im
     REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "Song", song, 0.0, info).ok());
     CHECK_FALSE (info.tempoAdopted);
     CHECK (song.bpm == 90.0);
+    CHECK (song.tempoPoints.size() == 1);   // the song's tempo map is kept
     CHECK (std::count_if (song.instruments.begin(), song.instruments.end(), [] (const auto& i) { return model::isDrum (i.kind); }) == drumsBefore);
 }
 
