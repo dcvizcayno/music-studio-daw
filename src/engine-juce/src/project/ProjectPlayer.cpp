@@ -4,6 +4,7 @@
 
 #include <ms/core/Paths.h>
 #include <ms/dsp/Effects.h>
+#include <ms/model/Controls.h>
 
 #include <algorithm>
 #include <bitset>
@@ -89,6 +90,7 @@ namespace ms::engine
         juce::MidiBuffer midi;
         juce::AudioBuffer<float> buffer;
         std::bitset<128> held;  // audio thread: notes started by the song and not yet ended
+        std::array<std::int16_t, model::pitchBendLane + 1> chase {};   // audio thread: controller scratch for chasing
         int awakeSamples = 0;   // audio thread: an idle instrument keeps running this long after MIDI
 
         ~InstrumentRuntime()
@@ -190,6 +192,7 @@ namespace ms::engine
             StereoGain gain;
             bool muted = false;
             bool idle = false;       // only frozen tracks use it: it runs only for previews and live play
+            std::bitset<model::pitchBendLane + 1> controlLanes;   // controller lanes the song plays on it
         };
 
         struct EffectSlot
@@ -230,7 +233,8 @@ namespace ms::engine
         bool loop = false;
         double loopStart = 0.0, loopEnd = 0.0;
 
-        std::vector<Event> events;   // sorted by beat, note-offs first at equal beats
+        std::vector<Event> events;   // sorted by beat: note-offs, then controllers, then note-ons at equal beats
+        std::vector<Event> controlEvents;   // the controller events alone, for chasing
         std::vector<AudioClipPlay> audioClips;
         std::vector<InstrumentSlot> instruments;
         std::array<ChannelState, ProjectPlayer::numChannels> channels {};
@@ -314,6 +318,7 @@ namespace ms::engine
 
     void ProjectPlayer::playWithCountIn (double beats) noexcept
     {
+        chasePending.store (true);
         countIn.store (std::clamp (beats, 0.0, 64.0));
         playing.store (true);
     }
@@ -329,6 +334,7 @@ namespace ms::engine
     {
         beat = std::max (0.0, beat);
         pendingSeek.store (beat);
+        chasePending.store (true);
         playhead.store (beat);  // so the UI moves at once, even while stopped
     }
 
@@ -672,7 +678,7 @@ namespace ms::engine
             newInstruments[inst.id] = runtime;
             snap->keepInstruments.push_back (runtime);
             snap->instruments.push_back ({ inst.id, runtime.get(), validChannel (inst.mixerChannel),
-                                           panGains (std::clamp (inst.volume, 0.0f, 2.0f), inst.pan), inst.muted });
+                                           panGains (std::clamp (inst.volume, 0.0f, 2.0f), inst.pan), inst.muted, false, {} });
         }
         instrumentCache = std::move (newInstruments);
 
@@ -687,6 +693,13 @@ namespace ms::engine
         {
             snap->events.push_back ({ on, rt, 0x90, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), toMidiVelocity (velocity) });
             snap->events.push_back ({ off, rt, 0x80, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), 0 });
+        };
+
+        auto addControl = [&snap] (InstrumentRuntime* rt, double at, int lane, float value)
+        {
+            std::uint8_t status = 0, d1 = 0, d2 = 0;
+            model::controlToMidi (lane, value, status, d1, d2);
+            snap->events.push_back ({ at, rt, status, d1, d2 });
         };
 
         std::set<model::Id> frozenOnly;   // instruments played by frozen tracks
@@ -806,6 +819,32 @@ namespace ms::engine
                             addNote (rt, on, off, note.key, note.velocity);
                         }
                     }
+
+                    for (const auto& [instrumentId, lanes] : pattern->controls)
+                    {
+                        auto* rt = runtimeFor (instrumentId);
+                        if (rt == nullptr)
+                            continue;
+                        for (const auto& [lane, points] : lanes)
+                        {
+                            if (points.empty() || lane < 0 || lane > model::pitchBendLane)
+                                continue;
+                            // A clip that starts part-way into its pattern starts with the value in force there.
+                            if (repeat < clipStart - 1.0e-9 && repeat + patternLength > clipStart + 1.0e-9)
+                                addControl (rt, clipStart, lane, model::controlValueAt (points, clipStart - repeat, model::controllerDefault (lane)));
+                            for (const auto& pt : points)
+                            {
+                                if (pt.beat >= patternLength)
+                                    break;
+                                const auto at = repeat + pt.beat;
+                                if (at >= clipEnd)
+                                    break;
+                                if (at < clipStart - 1.0e-9)
+                                    continue;
+                                addControl (rt, at, lane, pt.value);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -825,8 +864,24 @@ namespace ms::engine
         {
             if (a.beat != b.beat)  // NOLINT: exact ordering is intended
                 return a.beat < b.beat;
-            return a.status < b.status;  // note-off (0x80) before note-on (0x90)
+            // Note-offs first, then controllers (a pedal or bend applies to the note that
+            // starts with it), then note-ons.
+            auto rank = [] (std::uint8_t status) { return status == 0x80 ? 0 : status == 0x90 ? 2 : 1; };
+            return rank (a.status) < rank (b.status);
         });
+
+        {
+            std::map<const InstrumentRuntime*, Snapshot::InstrumentSlot*> slots;
+            for (auto& slot : snap->instruments)
+                slots[slot.runtime] = &slot;
+            for (const auto& e : snap->events)
+                if (e.status == 0xb0 || e.status == 0xe0)
+                {
+                    snap->controlEvents.push_back (e);
+                    if (const auto it = slots.find (e.instrument); it != slots.end())
+                        it->second->controlLanes.set (e.status == 0xe0 ? static_cast<size_t> (model::pitchBendLane) : e.key);
+                }
+        }
 
         // FNV-1a over the schedule, so playback only releases notes when it changed.
         std::uint64_t hash = 1469598103934665603ull;
@@ -940,12 +995,55 @@ namespace ms::engine
         }
     }
 
+    void ProjectPlayer::chaseControllers (Snapshot& snap, double beat, int sampleOffset, bool defaultsOnly) noexcept
+    {
+        if (snap.controlEvents.empty())
+            return;
+        for (auto& slot : snap.instruments)
+            slot.runtime->chase.fill (-1);
+        if (! defaultsOnly)
+            for (const auto& e : snap.controlEvents)
+            {
+                if (e.beat >= beat)
+                    break;
+                if (e.status == 0xe0)
+                    e.instrument->chase[model::pitchBendLane] = static_cast<std::int16_t> (e.velocity << 7 | e.key);
+                else
+                    e.instrument->chase[e.key] = e.velocity;
+            }
+
+        const auto pos = std::clamp (sampleOffset, 0, std::max (0, blockSize - 1));
+        for (auto& slot : snap.instruments)
+        {
+            if (slot.controlLanes.none())
+                continue;
+            auto& rt = *slot.runtime;
+            for (int lane = 0; lane <= model::pitchBendLane; ++lane)
+            {
+                if (! slot.controlLanes.test (static_cast<size_t> (lane)))
+                    continue;
+                std::uint8_t data[3] {};
+                const auto v = rt.chase[static_cast<size_t> (lane)];
+                if (v < 0)
+                    model::controlToMidi (lane, model::controllerDefault (lane), data[0], data[1], data[2]);
+                else if (lane == model::pitchBendLane)
+                    data[0] = 0xe0, data[1] = static_cast<std::uint8_t> (v & 0x7f), data[2] = static_cast<std::uint8_t> ((v >> 7) & 0x7f);
+                else
+                    data[0] = 0xb0, data[1] = static_cast<std::uint8_t> (lane), data[2] = static_cast<std::uint8_t> (v);
+                rt.midi.addEvent (data, 3, pos);
+            }
+        }
+    }
+
     void ProjectPlayer::renderChunk (Snapshot& snap, float* const* outputs, int numOutputs, int offset, int n,
                                      const juce::MidiBuffer* liveMidi) noexcept
     {
         // 1. Transport requests
         if (pendingStopRelease.exchange (false))
+        {
             releaseHeldNotes (snap);
+            chaseControllers (snap, 0.0, 0, true);   // stopped: bends and pedals back to rest for previews
+        }
 
         if (const auto seek = pendingSeek.exchange (-1.0); seek >= 0.0)
             releaseHeldNotes (snap);
@@ -1058,6 +1156,9 @@ namespace ms::engine
             const auto songSamples = n - start;
             const auto to = from + songSamples * beatsPerSample;
 
+            if (songSamples > 0 && chasePending.exchange (false))
+                chaseControllers (snap, from, start);
+
             if (songSamples <= 0)
             {
                 // Still counting in: the playhead waits.
@@ -1082,6 +1183,7 @@ namespace ms::engine
                 }
 
                 loopWraps.fetch_add (1, std::memory_order_relaxed);
+                chaseControllers (snap, snap.loopStart, std::min (start + firstSamples, n - 1));
                 const auto rest = songSamples - firstSamples;
                 const auto restEnd = snap.loopStart + rest * beatsPerSample;
                 scheduleSegment (snap, snap.loopStart, restEnd, start + firstSamples, beatsPerSample);
@@ -1259,6 +1361,11 @@ namespace ms::engine
             const auto pos = std::clamp (sampleOffset + static_cast<int> ((it->beat - fromBeat) / beatsPerSample), 0, limit);
             const std::uint8_t data[3] { it->status, it->key, it->velocity };
 
+            if (it->status == 0xb0 || it->status == 0xe0)
+            {
+                rt.midi.addEvent (data, 3, pos);
+                continue;
+            }
             if (it->status == 0x90)
             {
                 if (rt.held.test (it->key))  // retrigger: end the old note first

@@ -250,6 +250,21 @@ namespace ms::model
                 }
                 instrumentIds.push_back (id);
             }
+            for (const auto& [id, lanes] : pattern->controls)
+            {
+                for (const auto& [controller, points] : lanes)
+                {
+                    if (points.empty())
+                        continue;   // an empty lane plays nothing and is not saved
+                    f.value (id);
+                    f.value (controller);
+                    for (const auto& pt : points)
+                    {
+                        f.num (pt.beat);
+                        f.num (pt.value);
+                    }
+                }
+            }
         }
         std::sort (instrumentIds.begin(), instrumentIds.end());
         instrumentIds.erase (std::unique (instrumentIds.begin(), instrumentIds.end()), instrumentIds.end());
@@ -358,6 +373,7 @@ namespace ms::model
         {
             p.steps.erase (id);
             p.notes.erase (id);
+            p.controls.erase (id);
         }
         changed();
     }

@@ -35,6 +35,17 @@ namespace ms::model
         float velocity = 0.8f;      ///< 0..1
     };
 
+    /** One MIDI controller value in a pattern (a CC or pitch bend), relative to the pattern
+        start. A value holds until the next point, as MIDI controllers do. */
+    struct ControlPoint
+    {
+        double beat = 0.0;
+        float value = 0.0f;   ///< 0..1 (pitch bend: 0.5 is the centre)
+    };
+
+    /** Pattern::controls key for pitch bend. Keys 0..127 are MIDI CC numbers. */
+    inline constexpr int pitchBendLane = 128;
+
     /** A sound source in the instrument rack. Each routes to one mixer channel. */
     struct Instrument
     {
@@ -60,6 +71,8 @@ namespace ms::model
         int lengthSteps = 16;
         std::map<Id, std::vector<std::uint8_t>> steps;  ///< instrument -> velocity per step (0 = off)
         std::map<Id, std::vector<Note>> notes;          ///< instrument -> notes
+        /** instrument -> controller (CC 0..127 or pitchBendLane) -> points, sorted by beat. See Controls.h. */
+        std::map<Id, std::map<int, std::vector<ControlPoint>>> controls;
 
         [[nodiscard]] double lengthBeats() const noexcept { return lengthSteps * beatsPerStep; }
     };

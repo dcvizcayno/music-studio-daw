@@ -6,8 +6,9 @@
 
 namespace ms::app
 {
-    /** Note editor for one instrument in the selected pattern, with a velocity lane and
-        ghost notes from the pattern's other instruments.
+    /** Note editor for one instrument in the selected pattern, with a lane below for note
+        velocity or a MIDI controller (mod wheel, pitch bend, sustain, any CC), and ghost notes
+        from the pattern's other instruments.
 
         Mouse: click to add, drag to move, drag the right edge to resize, right-click
         (or right-drag) to delete, Ctrl-drag to select an area, Shift-click to add to the
@@ -26,6 +27,8 @@ namespace ms::app
         void resized() override;
         void lookAndFeelChanged() override { patternLabel.setColour (juce::Label::textColourId, ui::colour::textDim); }
         void showInstrument (model::Id);
+        /** Shows velocity (-1) or a controller lane (CC number, or model::pitchBendLane) under the notes. */
+        void showLane (int laneNumber);
 
     private:
         class Keyboard;
@@ -43,6 +46,7 @@ namespace ms::app
         /** Quantizes the selected notes (or all) to the snap grid (a 16th when snap is off). */
         void quantize (float strength, bool lengths);
         void showQuantizeMenu();
+        void refreshLaneBox();
 
         [[nodiscard]] model::Pattern* pattern() const;
         [[nodiscard]] std::vector<model::Note>* notes() const;  ///< of the selected instrument, or nullptr
@@ -62,7 +66,8 @@ namespace ms::app
         model::Id shownInstrument = model::invalidId;
         model::Id shownPattern = model::invalidId;
 
-        juce::ComboBox snapBox, instrumentBox;
+        int lane = -1;   ///< bottom lane: -1 velocity, else a controller
+        juce::ComboBox snapBox, instrumentBox, laneBox;
         ui::IconButton quantizeButton { "Quantize", ui::icons::quantize() };
         juce::Label patternLabel;
         std::unique_ptr<Keyboard> keyboard;

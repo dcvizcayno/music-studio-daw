@@ -86,5 +86,28 @@ namespace ms::model
         ends at `endBeat`, earlier passes at the range end. */
     [[nodiscard]] std::map<int, std::vector<RecordedNote>> notesByPass (std::vector<MidiEventAt> events, double rangeFrom,
                                                                         double rangeTo, double endBeat, int lastPass);
-}
 
+    /** A recorded controller value (CC or pitch bend) at a song position. */
+    struct RecordedControl
+    {
+        double beat = 0.0;
+        int lane = 0;        ///< CC number, or pitchBendLane
+        float value = 0.0f;
+    };
+
+    /** The CC and pitch bend messages among `events`, in order (mode messages such as
+        all-notes-off are left out). */
+    [[nodiscard]] std::vector<RecordedControl> controlsFrom (const std::vector<MidiEventAt>& events);
+
+    /** Splits loop-recorded controller events into passes inside [rangeFrom, rangeTo), the
+        same way notesByPass() does. */
+    [[nodiscard]] std::map<int, std::vector<RecordedControl>> controlsByPass (std::vector<MidiEventAt> events, double rangeFrom,
+                                                                              double rangeTo);
+
+    /** Writes recorded controller values for one instrument into the patterns of a take made
+        by addRecordedTake(), each into the clip whose span holds it. A pattern also gets the
+        value in force at its start, so a lane never starts from a stale value. Values outside
+        every clip are dropped, and repeats are thinned. Returns how many points were written.
+        Calls changed() if any. */
+    int addRecordedControls (Project&, const TakeResult&, Id instrumentId, const std::vector<RecordedControl>&);
+}

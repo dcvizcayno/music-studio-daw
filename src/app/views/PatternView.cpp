@@ -530,6 +530,7 @@ namespace ms::app
                 studio.checkpoint();
                 p->steps.clear();
                 p->notes.clear();
+                p->controls.clear();
                 studio.changed();
             }
         };

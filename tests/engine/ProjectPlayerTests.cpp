@@ -743,3 +743,87 @@ TEST_CASE ("Input monitoring plays the input through the track's channel", "[pla
     CHECK (peakWith (model::InputMonitor::armed, true) > 0.01f);
     CHECK (peakWith (model::InputMonitor::always, false) > 0.01f);
 }
+
+namespace
+{
+    /** One synth playing a note on every beat of a 4-bar pattern, with an expression lane. */
+    model::Project expressionSong (std::vector<model::ControlPoint> expression)
+    {
+        model::Project song;
+        song.tracks.clear();
+        song.patterns.clear();
+        song.instruments.clear();
+        song.automation.clear();
+        song.loopEnabled = false;
+        const auto inst = song.addInstrument ("Pad", model::InstrumentKind::synth);
+        song.findInstrument (inst)->mixerChannel = 1;
+        const auto pattern = song.addPattern ("Line");
+        song.findPattern (pattern)->lengthSteps = 64;   // 16 beats
+        for (int beat = 0; beat < 16; ++beat)   // a short note on every beat
+        {
+            model::Note n;
+            n.startBeat = beat;
+            n.lengthBeats = 0.5;
+            n.key = 60;
+            song.addNote (pattern, inst, n);
+        }
+        song.findPattern (pattern)->controls[inst][11] = std::move (expression);
+        const auto track = song.addTrack ("Pad");
+        song.addPatternClip (track, pattern, 0.0);
+        return song;
+    }
+}
+
+TEST_CASE ("Controller lanes play, and playback from the middle chases their value", "[player][controls]")
+{
+    // Expression: full for beats 0..4, silent from beat 4.
+    const auto song = expressionSong ({ { 0.0, 1.0f }, { 4.0, 0.0f } });
+    const auto blocksPerBeat = static_cast<int> (sr * 60.0 / song.bpm / block);
+
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (song);
+    player.setPlayheadBeat (0.0);
+    player.play();
+    CHECK (render (player, blocksPerBeat * 3).peak() > 0.01f);   // beats 0..3: sounding
+    render (player, blocksPerBeat * 2);                          // past beat 4 (the gain glides down)
+    CHECK (render (player, blocksPerBeat).peak() < 1.0e-4f);     // silenced by the lane
+
+    // Starting at beat 8 must chase the silent value, not play at the default (full).
+    player.stop();
+    render (player, blocksPerBeat * 4);   // let the last notes ring out
+    player.setPlayheadBeat (8.0);
+    player.play();
+    render (player, blocksPerBeat / 2);   // the gain glides down from the stopped default
+    CHECK (render (player, blocksPerBeat).peak() < 1.0e-4f);   // the note on beat 9 is silent
+
+    // Back to the start: full again.
+    player.setPlayheadBeat (0.0);
+    render (player, blocksPerBeat / 2);
+    CHECK (render (player, blocksPerBeat).peak() > 0.01f);
+    player.collectGarbage();
+}
+
+TEST_CASE ("A song without controller lanes sounds as it did before them", "[player][controls]")
+{
+    auto plain = expressionSong ({});
+    auto neutral = expressionSong ({ { 0.0, 1.0f } });   // full expression is the default
+    auto renderSong = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.setPlayheadBeat (0.0);
+        player.play();
+        auto r = render (player, 200);
+        player.collectGarbage();
+        return r;
+    };
+    const auto a = renderSong (plain), b = renderSong (neutral);
+    REQUIRE (a.finite());
+    float maxDiff = 0.0f;
+    for (size_t i = 0; i < a.left.size(); ++i)
+        maxDiff = std::max (maxDiff, std::fabs (a.left[i] - b.left[i]));
+    CHECK (a.peak() > 0.01f);
+    CHECK (maxDiff < 1.0e-5f);
+}

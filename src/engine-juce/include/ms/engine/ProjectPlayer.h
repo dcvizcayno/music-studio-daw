@@ -63,7 +63,7 @@ namespace ms::engine
         void setProject (const model::Project& project);
 
         // Transport
-        void play() noexcept               { playing.store (true); }
+        void play() noexcept               { chasePending.store (true); playing.store (true); }
         /** Starts playing after `beats` of metronome clicks (a count-in). The playhead waits
             at its position until the count-in ends; captured MIDI keeps its true position, so
             notes played during the count-in land before the playhead. */
@@ -164,6 +164,9 @@ namespace ms::engine
         void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
         void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, bool force = false) noexcept;
         void releaseHeldNotes (Snapshot&) noexcept;
+        /** Sends every controller lane the value in force at `beat` (or its default), so
+            playback from anywhere sounds as it does when played from the start. */
+        void chaseControllers (Snapshot&, double beat, int sampleOffset, bool defaultsOnly = false) noexcept;
         void prepareRuntimesLocked();
 
         // Message-thread state, guarded by runtimeMutex (never taken on the audio thread).
@@ -189,6 +192,7 @@ namespace ms::engine
         std::atomic<double> playhead { 0.0 };
         std::atomic<double> pendingSeek { -1.0 };
         std::atomic<bool> pendingStopRelease { false };
+        std::atomic<bool> chasePending { false };
         std::atomic<model::Id> liveInstrument { model::invalidId };
 
         // Preview notes: many producers (spin lock), one wait-free consumer.

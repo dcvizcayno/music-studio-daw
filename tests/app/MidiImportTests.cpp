@@ -105,3 +105,35 @@ TEST_CASE ("Bad MIDI data is refused", "[midi][import]")
     CHECK (song.tracks.empty());
     CHECK_FALSE (app::importMidiFile (juce::File ("/no/such/file.mid"), song, 0.0, info).ok());
 }
+
+TEST_CASE ("Imported MIDI keeps its controllers", "[midi][import][controls]")
+{
+    constexpr int ppq = 480;
+    juce::MidiMessageSequence part;
+    part.addEvent (juce::MidiMessage::controllerEvent (1, 64, 127), 0);           // pedal down
+    part.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+    part.addEvent (juce::MidiMessage::controllerEvent (1, 1, 90), ppq);           // mod wheel
+    part.addEvent (juce::MidiMessage::pitchWheel (1, 12288), ppq * 2);            // bend up
+    part.addEvent (juce::MidiMessage::noteOff (1, 60), ppq * 3);
+    part.addEvent (juce::MidiMessage::controllerEvent (1, 64, 0), ppq * 3);
+    part.updateMatchedPairs();
+    juce::MidiFile file;
+    file.setTicksPerQuarterNote (ppq);
+    file.addTrack (part);
+    juce::MemoryOutputStream out;
+    REQUIRE (file.writeTo (out, 1));
+
+    model::Project song;
+    app::MidiImportResult info;
+    REQUIRE (app::importMidiData (out.getData(), out.getDataSize(), "Lead", song, 0.0, info).ok());
+    CHECK (info.notes == 1);
+    CHECK (info.controlPoints == 4);
+    const auto& track = song.tracks.back();
+    const auto* pattern = song.findPattern (track.clips.at (0).patternId);
+    REQUIRE (pattern != nullptr);
+    const auto& lanes = pattern->controls.begin()->second;
+    REQUIRE (lanes.at (64).size() == 2);
+    CHECK (lanes.at (64)[0].value == 1.0f);
+    CHECK (lanes.at (64)[1].beat == 3.0);
+    CHECK_THAT (lanes.at (model::pitchBendLane)[0].value, WithinAbs (12288.0 / 16383.0, 1e-6));
+}
