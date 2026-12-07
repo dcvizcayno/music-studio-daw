@@ -1,4 +1,5 @@
 #include "Studio.h"
+#include "AppLog.h"
 
 #include <ms/engine/SoundFonts.h>
 
@@ -857,6 +858,54 @@ namespace ms::app
     }
 
     // MIDI files ------------------------------------------------------------------------
+    core::Result Studio::importAudio (const juce::File& file, double atBeat, model::Id trackId)
+    {
+        const auto path = file.getFullPathName().toStdString();
+        const auto asset = audio.projectPlayer().loadAudio (path);
+        if (asset == nullptr || asset->lengthSeconds() <= 0.0)
+        {
+            const auto text = "Cannot read audio file: " + file.getFileName();
+            setMessage (text);
+            return core::Result::failure (text.toStdString());
+        }
+        checkpoint();
+        if (song.findTrack (trackId) == nullptr)
+            trackId = song.addTrack (file.getFileNameWithoutExtension().toStdString());
+        const auto lengthBeats = asset->lengthSeconds() * song.bpm / 60.0;
+        const auto clip = song.addAudioClip (trackId, path, std::max (0.0, atBeat), lengthBeats);
+        changed();
+        selectTrack (trackId);
+        selectClip (clip);
+        setMessage ("Added " + file.getFileName() + " (" + juce::String (asset->lengthSeconds(), 1) + " s)");
+        return core::Result::success();
+    }
+
+    bool Studio::engineRunning() const
+    {
+        return audio.deviceManager().getCurrentAudioDevice() != nullptr;
+    }
+
+    void Studio::setEngineRunning (bool on)
+    {
+        auto& devices = audio.deviceManager();
+        if (on == engineRunning())
+            return;
+        if (! on)
+        {
+            if (isRecording())
+                finishRecording();
+            audio.projectPlayer().stop();
+            devices.closeAudioDevice();   // releases the device for other apps (exclusive mode too)
+            setMessage ("Audio engine off: the audio device is free for other apps");
+        }
+        else
+        {
+            devices.restartLastAudioDevice();
+            setMessage (engineRunning() ? "Audio engine on" : "Audio engine could not reopen the device: choose one in Audio and MIDI settings");
+        }
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
     core::Result Studio::importMidi (const juce::File& file, double atBeat)
     {
         auto before = song;
@@ -1054,6 +1103,8 @@ namespace ms::app
     void Studio::setMessage (const juce::String& m)
     {
         message = m;
+        if (m.isNotEmpty())
+            applog::write (m);
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 

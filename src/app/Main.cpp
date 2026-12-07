@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "AppLog.h"
 #include "ui/LookAndFeel.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -37,6 +38,7 @@ namespace
 
         void initialise (const juce::String& commandLine) override
         {
+            ms::app::applog::start (getApplicationVersion());
             juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
             content = new ms::app::MainComponent();
             mainWindow = std::make_unique<MainWindow> ("Untitled song  -  Music Studio", content);
@@ -76,6 +78,7 @@ namespace
         {
             mainWindow.reset();
             juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+            ms::app::applog::stop();
         }
 
         void systemRequestedQuit() override

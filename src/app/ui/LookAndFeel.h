@@ -35,6 +35,14 @@ namespace ms::ui
                                 bool ticked, bool hasSub, const juce::String& text, const juce::String& shortcut,
                                 const juce::Drawable* icon, const juce::Colour* textColour) override;
         juce::Font getPopupMenuFont() override { return font (type::body); }
+        void drawMenuBarBackground (juce::Graphics&, int w, int h, bool isMouseOverBar, juce::MenuBarComponent&) override;
+        void drawMenuBarItem (juce::Graphics&, int w, int h, int itemIndex, const juce::String& text, bool isMouseOverItem,
+                              bool isMenuOpen, bool isMouseOverBar, juce::MenuBarComponent&) override;
+        juce::Font getMenuBarFont (juce::MenuBarComponent&, int, const juce::String&) override { return font (type::label); }
+        int getMenuBarItemWidth (juce::MenuBarComponent& bar, int index, const juce::String& text) override
+        {
+            return static_cast<int> (juce::GlyphArrangement::getStringWidth (getMenuBarFont (bar, index, text), text)) + 20;
+        }
         /** Room for the tick column, padding and submenu arrow that drawPopupMenuItem adds. */
         void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardMenuItemHeight,
                                         int& idealWidth, int& idealHeight) override

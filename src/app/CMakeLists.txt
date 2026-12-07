@@ -37,6 +37,7 @@ juce_add_gui_app(MusicStudio
 
 target_sources(MusicStudio PRIVATE
     Main.cpp
+    AppLog.cpp
     MainComponent.cpp
     Studio.cpp
     Theme.cpp
