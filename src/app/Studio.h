@@ -156,14 +156,37 @@ namespace ms::app
         bool goToNextMarker();
         bool goToPreviousMarker();
 
-        // Recording options
-        /** Bars of metronome clicks before recording starts from a stop (0 = off, up to 4). */
-        void setCountInBars (int bars);
-        [[nodiscard]] int countInBars() const noexcept { return countIn; }
-        /** Punch: record only inside the loop range (the same range the Loop button repeats).
-            Audio recorded there replaces the track's audio in the range. */
+        // Recording options (ADR-0017, ADR-0034)
+        /** Metronome clicks before recording starts from a stop. */
+        void setCountIn (model::CountIn);
+        [[nodiscard]] model::CountIn countIn() const noexcept { return countInSetting; }
+        /** Punch: record only inside the loop range. Punch and Loop exclude each other: turning
+            one on turns the other off. Audio recorded there replaces the track's audio in the range. */
         void togglePunch();
         [[nodiscard]] bool punchEnabled() const noexcept { return punch; }
+        /** Bars played before the punch-in when punch recording starts, and after the punch-out
+            before recording stops by itself (0..4 each). */
+        void setPunchRolls (int preRollBars, int postRollBars);
+        [[nodiscard]] int preRollBars() const noexcept { return preRoll; }
+        [[nodiscard]] int postRollBars() const noexcept { return postRoll; }
+        /** Moves recorded audio earlier (positive) or later (negative), on top of the latency the
+            driver reports, in milliseconds (-500..500). */
+        void setRecordOffsetMs (double ms);
+        [[nodiscard]] double recordOffsetMs() const noexcept { return recordOffset; }
+        /** Sets the loop (and punch) start or end at the playhead (keys I and O). */
+        void setLoopInAtPlayhead();
+        void setLoopOutAtPlayhead();
+
+        /** What is being recorded right now, for the live preview on the track. */
+        struct LivePreview
+        {
+            model::Id trackId = model::invalidId;
+            double fromBeat = 0.0;
+            std::vector<std::pair<double, float>> peaks;   ///< input peak per timer tick, by beat
+            std::vector<std::pair<double, float>> ghost;   ///< the previous loop pass, shown faint
+            std::vector<model::MidiEventAt> midi;          ///< played so far (note ons and offs)
+        };
+        [[nodiscard]] const LivePreview& livePreview() const noexcept { return live; }
         /** Hear the audio input through a track's mixer channel and its effects. */
         void setTrackMonitor (model::Id trackId, model::InputMonitor mode);
         [[nodiscard]] bool isPlaying() const noexcept { return audio.projectPlayer().isPlaying(); }
@@ -238,11 +261,17 @@ namespace ms::app
         model::Id recordingInstrument = model::invalidId;   // MIDI goes to this instrument's take
         bool recordingAudio = false;                         // false: MIDI only (no audio input)
         double recordMidiFrom = 0.0;                          // where the song starts (after any count-in)
-        int countIn = 0;
+        model::CountIn countInSetting = model::CountIn::off;
         bool punch = false;
+        int preRoll = 1, postRoll = 0;
+        double recordOffset = 0.0;
+        LivePreview live;
+        /** Driver round trip plus the user's offset, in seconds (may be negative). */
+        [[nodiscard]] double recordLatencySeconds() const;
         bool recordPunch = false;                            // punch was on when this take started
         std::vector<model::MidiEventAt> recordedMidi;        // drained from the engine while recording
         void drainRecordedMidi();
+        void updateLivePreview();   ///< input peaks for the preview, and the punch post-roll stop
         juce::File recordingFile;
         double recordStartFallback = 0.0;
         bool lastPlaying = false;

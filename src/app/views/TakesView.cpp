@@ -452,6 +452,10 @@ namespace ms::app
     {
         juce::PopupMenu m;
         m.addItem (1, "Flatten: keep the comp as clips, remove the takes");
+        const auto* current = group();
+        const auto unused = current != nullptr ? model::unusedTakes (*current).size() : size_t { 0 };
+        m.addItem (3, unused == 0 ? juce::String ("Delete unused takes (every take plays somewhere)")
+                                  : "Delete unused takes (" + juce::String (unused) + ")", unused > 0);
         m.addItem (2, "Delete all takes here");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&flattenButton), [this] (int r)
         {
@@ -463,6 +467,8 @@ namespace ms::app
             bool done = false;
             if (r == 1)
                 done = model::flattenTakes (studio.project(), t->id, groupId);
+            else if (r == 3)
+                done = model::deleteUnusedTakes (studio.project(), t->id, groupId) > 0;
             else if (r == 2)
             {
                 std::vector<model::Id> ids;
@@ -475,7 +481,9 @@ namespace ms::app
             if (done)
             {
                 studio.checkpointFrom (before);
-                studio.setMessage (r == 1 ? "Flattened the takes into clips" : "Deleted the takes (Ctrl+Z brings them back)");
+                studio.setMessage (r == 1 ? "Flattened the takes into clips"
+                                   : r == 3 ? "Deleted the unused takes (Ctrl+Z brings them back)"
+                                            : "Deleted the takes (Ctrl+Z brings them back)");
             }
         });
     }
