@@ -77,6 +77,20 @@ namespace ms::engine
         /** MIDI from hardware inputs is played on this instrument. */
         void setLiveInstrument (model::Id instrument) noexcept { liveInstrument.store (instrument); }
 
+        /** One live MIDI message captured while recording, at its song position. */
+        struct CapturedMidi
+        {
+            double beat = 0.0;
+            std::uint8_t data[3] {};
+        };
+
+        /** While on and playing, live MIDI (devices and the computer keyboard) is captured
+            with its song position. Message thread. Turning it on clears old captures. */
+        void setMidiCapture (bool on) noexcept;
+        [[nodiscard]] bool midiCapture() const noexcept { return capturing.load(); }
+        /** Message thread: moves everything captured so far into `out` (appends). */
+        void takeCapturedMidi (std::vector<CapturedMidi>& out);
+
         /** Returns and resets the held peak of one mixer channel (0 = master). */
         [[nodiscard]] LevelReading takeChannelPeak (int channel) noexcept;
 
@@ -164,6 +178,11 @@ namespace ms::engine
 
         // Preview notes: many producers (spin lock), one wait-free consumer.
         static constexpr int previewCapacity = 512;
+        static constexpr int captureCapacity = 8192;
+        std::atomic<bool> capturing { false };
+        juce::AbstractFifo captureFifo { captureCapacity };
+        std::array<CapturedMidi, captureCapacity> captured {};
+
         juce::AbstractFifo previewFifo { previewCapacity };
         std::array<PreviewEvent, previewCapacity> previewEvents {};
         juce::SpinLock previewLock;
