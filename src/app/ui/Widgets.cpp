@@ -110,6 +110,75 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path pointer()
+        {
+            juce::Path p;
+            p.startNewSubPath (7.0f, 4.0f);
+            p.lineTo (7.0f, 18.5f);
+            p.lineTo (10.8f, 14.8f);
+            p.lineTo (13.6f, 20.5f);
+            p.lineTo (16.0f, 19.4f);
+            p.lineTo (13.3f, 13.8f);
+            p.lineTo (18.5f, 13.8f);
+            p.closeSubPath();
+            return stroked (p, 1.5f);
+        }
+
+        juce::Path range()
+        {
+            // A shaded span between two edge brackets.
+            juce::Path p;
+            p.startNewSubPath (7.0f, 5.0f); p.lineTo (4.5f, 5.0f); p.lineTo (4.5f, 19.0f); p.lineTo (7.0f, 19.0f);
+            p.startNewSubPath (17.0f, 5.0f); p.lineTo (19.5f, 5.0f); p.lineTo (19.5f, 19.0f); p.lineTo (17.0f, 19.0f);
+            auto out = stroked (p, 1.6f);
+            out.addRoundedRectangle (8.5f, 9.0f, 7.0f, 6.0f, 1.0f);
+            return out;
+        }
+
+        juce::Path pen()
+        {
+            juce::Path p;
+            p.startNewSubPath (5.0f, 19.0f);
+            p.lineTo (6.0f, 15.0f);
+            p.lineTo (15.5f, 5.5f);
+            p.lineTo (18.5f, 8.5f);
+            p.lineTo (9.0f, 18.0f);
+            p.closeSubPath();
+            p.startNewSubPath (13.5f, 7.5f);
+            p.lineTo (16.5f, 10.5f);
+            return stroked (p, 1.5f);
+        }
+
+        juce::Path eraser()
+        {
+            juce::Path p;
+            p.startNewSubPath (9.0f, 19.0f);
+            p.lineTo (4.5f, 14.5f);
+            p.lineTo (13.5f, 5.5f);
+            p.lineTo (19.5f, 11.5f);
+            p.lineTo (12.0f, 19.0f);
+            p.closeSubPath();
+            p.startNewSubPath (9.0f, 10.0f);
+            p.lineTo (15.0f, 16.0f);
+            p.startNewSubPath (12.0f, 19.0f);
+            p.lineTo (19.5f, 19.0f);
+            return stroked (p, 1.5f);
+        }
+
+        juce::Path ripple()
+        {
+            // Two clips with an arrow pulling the second one left.
+            juce::Path p;
+            p.addRoundedRectangle (3.0f, 6.0f, 6.0f, 6.0f, 1.2f);
+            p.addRoundedRectangle (15.0f, 6.0f, 6.0f, 6.0f, 1.2f);
+            p.startNewSubPath (19.0f, 17.0f);
+            p.lineTo (6.0f, 17.0f);
+            p.startNewSubPath (9.0f, 14.5f);
+            p.lineTo (6.0f, 17.0f);
+            p.lineTo (9.0f, 19.5f);
+            return stroked (p, 1.5f);
+        }
+
         juce::Path quantize()
         {
             // Notes sitting on grid lines.
