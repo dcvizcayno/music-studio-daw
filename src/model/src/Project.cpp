@@ -581,6 +581,44 @@ namespace ms::model
         }), automation.end());
     }
 
+    float fadeCurve (FadeShape shape, double t) noexcept
+    {
+        t = std::clamp (t, 0.0, 1.0);
+        switch (shape)
+        {
+            case FadeShape::fast:   return static_cast<float> (1.0 - (1.0 - t) * (1.0 - t));   // rises quickly, then eases
+            case FadeShape::slow:   return static_cast<float> (t * t);                         // stays low, then rises
+            case FadeShape::sCurve: return static_cast<float> (0.5 - 0.5 * std::cos (t * 3.14159265358979323846));
+            case FadeShape::linear: break;
+        }
+        return static_cast<float> (t);
+    }
+
+    float crossfadeCurve (double t) noexcept
+    {
+        return static_cast<float> (std::sin (std::clamp (t, 0.0, 1.0) * 1.57079632679489661923));
+    }
+
+    const char* fadeShapeName (FadeShape shape) noexcept
+    {
+        switch (shape)
+        {
+            case FadeShape::fast:   return "fast";
+            case FadeShape::slow:   return "slow";
+            case FadeShape::sCurve: return "s-curve";
+            case FadeShape::linear: break;
+        }
+        return "linear";
+    }
+
+    FadeShape fadeShapeFromName (const std::string& name) noexcept
+    {
+        if (name == "fast") return FadeShape::fast;
+        if (name == "slow") return FadeShape::slow;
+        if (name == "s-curve" || name == "scurve") return FadeShape::sCurve;
+        return FadeShape::linear;
+    }
+
     void Clip::clampFades() noexcept
     {
         const auto len = std::max (0.0, lengthBeats);
