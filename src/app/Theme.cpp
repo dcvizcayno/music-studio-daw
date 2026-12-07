@@ -8,7 +8,7 @@ namespace ms::ui
     {
         struct Typefaces
         {
-            juce::Typeface::Ptr regular, medium, semibold, mono, display;
+            juce::Typeface::Ptr regular, medium, semibold, mono, display, music;
 
             Typefaces()
             {
@@ -17,6 +17,7 @@ namespace ms::ui
                 semibold = juce::Typeface::createSystemTypefaceFor (BinaryData::InterSemiBold_ttf, BinaryData::InterSemiBold_ttfSize);
                 mono     = juce::Typeface::createSystemTypefaceFor (BinaryData::JetBrainsMonoMedium_ttf, BinaryData::JetBrainsMonoMedium_ttfSize);
                 display  = juce::Typeface::createSystemTypefaceFor (BinaryData::InstrumentSerifRegular_ttf, BinaryData::InstrumentSerifRegular_ttfSize);
+                music    = juce::Typeface::createSystemTypefaceFor (BinaryData::Bravura_otf, BinaryData::Bravura_otfSize);
             }
         };
 
@@ -37,6 +38,11 @@ namespace ms::ui
     juce::Font monoFont (float height)
     {
         return juce::Font (juce::FontOptions (typefaces().mono).withHeight (height));
+    }
+
+    juce::Font musicFont (float height)
+    {
+        return juce::Font (juce::FontOptions (typefaces().music).withHeight (height));
     }
 
     juce::Font displayFont (float height)

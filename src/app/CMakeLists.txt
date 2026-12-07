@@ -24,7 +24,8 @@ juce_add_binary_data(ms_app_fonts
         ${PROJECT_SOURCE_DIR}/resources/fonts/Inter-Medium.ttf
         ${PROJECT_SOURCE_DIR}/resources/fonts/Inter-SemiBold.ttf
         ${PROJECT_SOURCE_DIR}/resources/fonts/JetBrainsMono-Medium.ttf
-        ${PROJECT_SOURCE_DIR}/resources/fonts/InstrumentSerif-Regular.ttf)
+        ${PROJECT_SOURCE_DIR}/resources/fonts/InstrumentSerif-Regular.ttf
+        ${PROJECT_SOURCE_DIR}/resources/fonts/Bravura.otf)
 
 juce_add_gui_app(MusicStudio
     PRODUCT_NAME "Music Studio"
@@ -53,6 +54,7 @@ target_sources(MusicStudio PRIVATE
     views/PatternView.cpp
     views/PianoRollView.cpp
     views/LooperView.cpp
+    views/ScoreView.cpp
     views/TakesView.cpp
     views/TransportBar.cpp)
 

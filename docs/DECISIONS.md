@@ -225,6 +225,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** recording through the existing track recorder (writes to disk on a background thread with no bar-accurate start or seamless hand-over); loops tied to song positions (they would jump at every arrangement loop or seek).
 - **Known limits:** one recording at a time; a tempo change during a recording is not followed; stopping the transport stops every pad; loops copied to the arrangement play at the file's speed, so they are rendered to the song tempo first and do not follow later tempo changes; no MIDI pads (audio only); recorded loops are not cleaned up when a pad is cleared.
 
+## ADR-0024: Sheet music view
+
+- **Status:** Accepted (7 Dec 2026, increment 5 part B)
+- **What:** a Score dock tab (F3) that shows the selected instrument's notes as piano sheet music on a grand staff: from the selected pattern, or everywhere the instrument plays in the song (pattern clips repeated and trimmed as playback does, with a moving playhead). Clefs, key and time signatures, note values from sixteenths to whole notes with dots, ties across beats and bar lines, rests, beams within each beat, flags, ledger lines and accidentals (once per bar, cancelled with naturals). The key is detected from the notes or chosen; notes split between the staves at middle C, G3 or C5, or all on one staff. Save image writes a black-on-white PNG for printing.
+- **Model:** `ms::model::notation` (pure C++, tested): key detection with the Krumhansl-Kessler profiles (duration weighted), spelling for the key (minor keys write the raised leading note on the seventh letter), staff positions, and the layout of notes into bars and written values. The view only draws what the layout returns.
+- **Glyphs:** the Bravura font (SMuFL, Steinberg, SIL OFL 1.1), embedded with the other UI fonts. Its size is calibrated at runtime on the black notehead, which SMuFL makes one staff space tall.
+- **Alternatives rejected:** drawing clefs and noteheads as our own paths (looks amateur next to engraved music); MusicXML export to another program as the only score (needs another app to see anything); a GPL engraving library such as LilyPond or Verovio (licence and size).
+- **Known limits:** one voice per staff (a note cut by a later note on the same staff ends there), no tuplets (notes snap to sixteenths), no clashing-second offsets in chords, no dynamics or articulations, compound metres such as 6/8 are grouped in quarter beats, drum kits are not notated, no PDF (PNG only), read-only (edit notes in the piano roll).
+
 ## ADR-0026: CI minutes budget
 
 - **Status:** Accepted (7 Dec 2026, after the 3,000 included minutes ran out)
@@ -260,4 +269,5 @@ Short records of decisions that shape the project. Newest last. Status is one of
 | JetBrains Mono typeface | 2.304 | SIL OFL 1.1 | Numbers and time, embedded | Yes (OFL allows bundling) |
 | TinySoundFont | 0.9 (a3621a1) | MIT | Plays SoundFont 2 banks for the General MIDI sounds | Yes (compiled in) |
 | GeneralUser GS | 2.0.3 (684543d) | Its own licence (`third_party/generaluser-gs/LICENSE.txt`): free use in software and music; sample origins not fully confirmed by the author | General MIDI sound set | Yes, next to the app (review before a commercial release) |
+| Bravura music font | upstream master (37b1943) | SIL OFL 1.1 | Sheet music glyphs, embedded | Yes (OFL allows bundling) |
 | Instrument Serif typeface | upstream 2022 release | SIL OFL 1.1 | Editorial headings, embedded | Yes (OFL allows bundling) |
