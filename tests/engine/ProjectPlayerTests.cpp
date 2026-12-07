@@ -386,3 +386,39 @@ TEST_CASE ("Effect automation sets the effect's parameter at the playhead", "[pl
     CHECK_THAT (effect->param (index), Catch::Matchers::WithinAbs (0.8, 1.0e-4));
     player.collectGarbage();
 }
+
+TEST_CASE ("A split pattern clip plays the same notes as before the split", "[player][clips]")
+{
+    auto project = model::Project::createDemo();
+    project.loopEnabled = false;
+    project.automation.clear();
+    // Keep one track, one 2-bar stretch of the drum pattern.
+    project.tracks.resize (1);
+    auto& clips = project.tracks.front().clips;
+    clips.resize (1);
+    clips.front().startBeat = 0.0;
+    clips.front().lengthBeats = 8.0;
+
+    auto renderSong = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.setPlayheadBeat (0.0);
+        player.play();
+        const auto beats = static_cast<int> (sr * 60.0 / p.bpm * 8.0 / block);
+        auto r = render (player, beats);
+        player.collectGarbage();
+        return r;
+    };
+
+    const auto whole = renderSong (project);
+    REQUIRE (project.splitClip (clips.front().id, 5.25) != model::invalidId);
+    const auto split = renderSong (project);
+    REQUIRE (whole.left.size() == split.left.size());
+    float maxDiff = 0.0f;
+    for (size_t i = 0; i < whole.left.size(); ++i)
+        maxDiff = std::max (maxDiff, std::fabs (whole.left[i] - split.left[i]));
+    CHECK (whole.peak() > 0.01f);
+    CHECK (maxDiff < 1.0e-4f);   // same notes, same times
+}

@@ -13,7 +13,7 @@ namespace ms::app
         constexpr int resizeHandle = 6;
 
         void drawPatternPreview (juce::Graphics& g, const model::Project& song, const model::Pattern& pattern,
-                                 juce::Rectangle<float> area, double clipLength, juce::Colour c)
+                                 juce::Rectangle<float> area, double clipLength, double patternOffset, juce::Colour c)
         {
             const auto patternLength = pattern.lengthBeats();
             if (patternLength <= 0.0 || area.getWidth() < 4.0f)
@@ -44,7 +44,9 @@ namespace ms::app
                 stepArea = area.withTrimmedTop (area.getHeight() * 0.6f);
             }
 
-            for (double rep = 0.0; rep < clipLength - 1.0e-9; rep += patternLength)
+            // A split clip starts `offset` beats into its pattern.
+            const auto offset = std::fmod (std::max (0.0, patternOffset), patternLength);
+            for (double rep = -offset; rep < clipLength - 1.0e-9; rep += patternLength)
             {
                 const auto repX = area.getX() + static_cast<float> (rep) * pxPerBeat;
                 if (rep > 0.0)
@@ -61,7 +63,7 @@ namespace ms::app
                     for (const auto& [inst, notes] : pattern.notes)
                         for (const auto& n : notes)
                         {
-                            if (rep + n.startBeat >= clipLength)
+                            if (rep + n.startBeat >= clipLength || rep + n.startBeat < 0.0)
                                 continue;
                             const auto x = repX + static_cast<float> (n.startBeat) * pxPerBeat;
                             const auto w = std::max (1.5f, static_cast<float> (std::min (n.lengthBeats, clipLength - rep - n.startBeat)) * pxPerBeat - 1.0f);
@@ -89,6 +91,8 @@ namespace ms::app
                             const auto beat = static_cast<double> (s) * model::beatsPerStep;
                             if (rep + beat >= clipLength)
                                 break;
+                            if (rep + beat < 0.0)
+                                continue;
                             const auto x = repX + static_cast<float> (beat) * pxPerBeat;
                             g.fillRect (x, y + 0.5f, std::max (1.5f, pxPerBeat * 0.25f - 1.0f), std::max (1.0f, rowH - 1.5f));
                         }
@@ -1000,6 +1004,56 @@ namespace ms::app
             laneDrag = {};
         }
 
+        static constexpr float fadeHandleHit = 7.0f;
+
+        /** Where the fade-in and fade-out handles sit: top edge of the clip body, at the
+            end of each fade (at the clip's corners when there is no fade). */
+        std::pair<juce::Point<float>, juce::Point<float>> fadeHandles (const model::Clip& clip, juce::Rectangle<float> r) const
+        {
+            const auto y = r.getY() + static_cast<float> (clipTitleHeight) + 4.0f;
+            const auto inX = std::min (r.getRight() - 6.0f, r.getX() + 6.0f + static_cast<float> (clip.fadeInBeats * owner.pxPerBeat));
+            const auto outX = std::max (r.getX() + 6.0f, r.getRight() - 6.0f - static_cast<float> (clip.fadeOutBeats * owner.pxPerBeat));
+            return { { inX, y }, { outX, y } };
+        }
+
+        void drawFades (juce::Graphics& g, const model::Clip& clip, juce::Rectangle<float> r, juce::Colour c)
+        {
+            auto body = r.withTrimmedTop (static_cast<float> (clipTitleHeight));
+            const auto px = static_cast<float> (owner.pxPerBeat);
+            juce::Path shade, line;
+            if (clip.fadeInBeats > 0.0)
+            {
+                const auto x1 = body.getX() + static_cast<float> (clip.fadeInBeats) * px;
+                shade.addTriangle (body.getX(), body.getY(), x1, body.getY(), body.getX(), body.getBottom());
+                line.startNewSubPath (body.getX(), body.getBottom());
+                line.lineTo (x1, body.getY());
+            }
+            if (clip.fadeOutBeats > 0.0)
+            {
+                const auto x0 = body.getRight() - static_cast<float> (clip.fadeOutBeats) * px;
+                shade.addTriangle (x0, body.getY(), body.getRight(), body.getY(), body.getRight(), body.getBottom());
+                line.startNewSubPath (x0, body.getY());
+                line.lineTo (body.getRight(), body.getBottom());
+            }
+            g.setColour (colour::canvas.withAlpha (0.45f));
+            g.fillPath (shade);
+            g.setColour (c.brighter (0.6f));
+            g.strokePath (line, juce::PathStrokeType (1.2f));
+
+            // Handles: shown on the selected clip, and wherever a fade exists.
+            const bool selected = owner.studio.selectedClip() == clip.id;
+            const auto [inHandle, outHandle] = fadeHandles (clip, r);
+            for (const auto& [pos, has] : { std::pair { inHandle, clip.fadeInBeats > 0.0 }, std::pair { outHandle, clip.fadeOutBeats > 0.0 } })
+            {
+                if (! selected && ! has)
+                    continue;
+                g.setColour (colour::canvas);
+                g.fillRect (juce::Rectangle<float> (9.0f, 9.0f).withCentre (pos));
+                g.setColour (selected ? colour::text : c.brighter (0.6f));
+                g.fillRect (juce::Rectangle<float> (7.0f, 7.0f).withCentre (pos));
+            }
+        }
+
         juce::Rectangle<float> clipBounds (const model::Clip& clip, int row) const
         {
             const auto x0 = owner.beatToX (clip.startBeat);
@@ -1042,25 +1096,51 @@ namespace ms::app
             else
                 label = "Missing pattern";
 
+            // Clip gain sits at the right of the title bar. It gives way to the name on narrow clips.
+            auto titleText = title.reduced (6.0f, 0.0f);
+            if (clip.kind == model::ClipKind::audio && std::abs (clip.gain - 1.0f) > 0.001f)
+            {
+                const auto db = juce::Decibels::gainToDecibels (clip.gain, -100.0f);
+                const auto gainText = (db > 0.0f ? "+" : "") + juce::String (db, 1) + " dB";
+                const auto gainFont = monoFont (type::caption);
+                const auto gainWidth = juce::GlyphArrangement::getStringWidth (gainFont, gainText) + 6.0f;
+                const auto nameWidth = juce::GlyphArrangement::getStringWidth (font (type::caption, Weight::semibold), label);
+                if (titleText.getWidth() >= gainWidth + juce::jmin (nameWidth, 48.0f))
+                {
+                    g.setColour (colour::canvas.withAlpha (0.9f));
+                    g.setFont (gainFont);
+                    g.drawText (gainText, titleText.removeFromRight (gainWidth), juce::Justification::centredRight, false);
+                }
+            }
+
             g.setColour (colour::canvas.withAlpha (0.9f));
             g.setFont (font (type::caption, Weight::semibold));
-            g.drawText (label, title.reduced (6.0f, 0.0f), juce::Justification::centredLeft, true);
+            g.drawText (label, titleText, juce::Justification::centredLeft, true);
 
             auto body = r.withTrimmedTop (static_cast<float> (clipTitleHeight) + 2.0f).reduced (2.0f, 2.0f);
-            juce::Graphics::ScopedSaveState s (g);
-            g.reduceClipRegion (body.toNearestInt());
-            if (pattern != nullptr)
-                drawPatternPreview (g, song, *pattern, body, clip.lengthBeats, c);
-            else if (clip.kind == model::ClipKind::audio)
             {
-                if (const auto asset = owner.studio.player().loadAudio (clip.audioFile))
-                    drawWaveform (g, *asset, clip, song.bpm, body, c);
-                else
+                juce::Graphics::ScopedSaveState s (g);
+                g.reduceClipRegion (body.toNearestInt());
+                if (pattern != nullptr)
+                    drawPatternPreview (g, song, *pattern, body, clip.lengthBeats, clip.patternOffsetBeats, c);
+                else if (clip.kind == model::ClipKind::audio)
                 {
-                    g.setColour (colour::danger);
-                    g.setFont (font (type::caption));
-                    g.drawText ("File missing", body, juce::Justification::centredLeft);
+                    if (const auto asset = owner.studio.player().loadAudio (clip.audioFile))
+                        drawWaveform (g, *asset, clip, song.bpm, body, c);
+                    else
+                    {
+                        g.setColour (colour::danger);
+                        g.setFont (font (type::caption));
+                        g.drawText ("File missing", body, juce::Justification::centredLeft);
+                    }
                 }
+            }
+
+            if (clip.kind == model::ClipKind::audio)
+            {
+                juce::Graphics::ScopedSaveState s (g);
+                g.reduceClipRegion (r.toNearestInt());
+                drawFades (g, clip, r, c);
             }
         }
 
@@ -1069,6 +1149,7 @@ namespace ms::app
             int row = -1;
             model::Id clipId = model::invalidId;
             bool rightEdge = false;
+            int fade = 0;   // 1 = fade-in handle, 2 = fade-out handle (audio clips)
         };
 
         Hit hitTest (juce::Point<int> p)
@@ -1085,6 +1166,12 @@ namespace ms::app
                 if (r.contains (p.toFloat()))
                 {
                     h.clipId = it->id;
+                    if (it->kind == model::ClipKind::audio && ! owner.splitTool)
+                    {
+                        const auto [inHandle, outHandle] = fadeHandles (*it, r);
+                        if (inHandle.getDistanceFrom (p.toFloat()) <= fadeHandleHit) { h.fade = 1; return h; }
+                        if (outHandle.getDistanceFrom (p.toFloat()) <= fadeHandleHit) { h.fade = 2; return h; }
+                    }
                     h.rightEdge = static_cast<float> (p.x) > r.getRight() - static_cast<float> (resizeHandle) && r.getWidth() > 16.0f;
                     return h;
                 }
@@ -1102,7 +1189,12 @@ namespace ms::app
                 return;
             }
             const auto h = hitTest (e.getPosition());
-            setMouseCursor (h.rightEdge ? juce::MouseCursor::LeftRightResizeCursor
+            if (owner.splitTool && h.clipId != model::invalidId)
+            {
+                setMouseCursor (juce::MouseCursor::IBeamCursor);
+                return;
+            }
+            setMouseCursor (h.rightEdge || h.fade != 0 ? juce::MouseCursor::LeftRightResizeCursor
                                         : h.clipId != model::invalidId ? juce::MouseCursor::DraggingHandCursor
                                                                        : juce::MouseCursor::NormalCursor);
         }
@@ -1137,6 +1229,26 @@ namespace ms::app
             if (e.mods.isPopupMenu())
             {
                 showClipMenu (h.clipId);
+                return;
+            }
+
+            if (owner.splitTool)
+            {
+                const auto snapMode = e.mods.isShiftDown() ? Snap::off : (owner.snap == Snap::bar ? Snap::beat : owner.snap);
+                const auto at = snapBeat (owner.xToBeat (e.x), snapMode, song.beatsPerBar());
+                const auto before = song;
+                if (const auto right = song.splitClip (h.clipId, at); right != model::invalidId)
+                {
+                    owner.studio.checkpointFrom (before);
+                    owner.studio.selectClip (right);
+                }
+                return;
+            }
+
+            if (h.fade != 0)
+            {
+                dragClipId = h.clipId;
+                mode = h.fade == 1 ? Mode::fadeIn : Mode::fadeOut;
                 return;
             }
 
@@ -1191,7 +1303,16 @@ namespace ms::app
             const auto bpb = song.beatsPerBar();
             const auto snapMode = e.mods.isShiftDown() ? Snap::off : owner.snap;
 
-            if (mode == Mode::resize)
+            if (mode == Mode::fadeIn || mode == Mode::fadeOut)
+            {
+                const auto beat = owner.xToBeat (e.x);
+                if (mode == Mode::fadeIn)
+                    clip->fadeInBeats = std::max (0.0, beat - clip->startBeat);
+                else
+                    clip->fadeOutBeats = std::max (0.0, clip->endBeat() - beat);
+                clip->clampFades();
+            }
+            else if (mode == Mode::resize)
             {
                 const auto end = snapBeat (owner.xToBeat (e.x), snapMode, bpb);
                 clip->lengthBeats = std::max (std::max (0.25, snapBeats (snapMode, bpb)), end - clip->startBeat);
@@ -1269,16 +1390,30 @@ namespace ms::app
         {
             if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
                 return owner.deleteSelection();
-            if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0))
+            const auto cmd = juce::ModifierKeys::commandModifier;
+            if (key == juce::KeyPress ('d', cmd, 0))
             {
                 duplicate (owner.studio.selectedClip());
                 return true;
+            }
+            if (key == juce::KeyPress ('s'))
+                return owner.splitAtPlayhead();
+            if (key == juce::KeyPress ('c', cmd, 0))
+                return owner.studio.copyClip (owner.studio.selectedClip());
+            if (key == juce::KeyPress ('x', cmd, 0))
+                return owner.studio.copyClip (owner.studio.selectedClip()) && owner.deleteSelection();
+            if (key == juce::KeyPress ('v', cmd, 0))
+            {
+                auto track = owner.studio.selectedTrack();
+                if (track == model::invalidId && ! owner.studio.project().tracks.empty())
+                    track = owner.studio.project().tracks.front().id;
+                return owner.studio.pasteClip (track, owner.studio.playhead()) != model::invalidId;
             }
             return false;
         }
 
     private:
-        enum class Mode { move, resize };
+        enum class Mode { move, resize, fadeIn, fadeOut };
 
         void duplicate (model::Id clipId)
         {
@@ -1308,7 +1443,20 @@ namespace ms::app
                 m.addItem (1, "Open pattern");
                 m.addItem (4, "Make unique (copy pattern)");
             }
+            const auto playhead = owner.studio.playhead();
+            m.addItem (5, "Split at playhead", playhead > clip->startBeat && playhead < clip->endBeat(), false);
             m.addItem (2, "Duplicate", true, false);
+            m.addItem (6, "Copy");
+            m.addItem (7, "Cut");
+            if (clip->kind == model::ClipKind::audio)
+            {
+                juce::PopupMenu gain;
+                const auto currentDb = juce::roundToInt (juce::Decibels::gainToDecibels (clip->gain, -100.0f));
+                for (const int db : { 6, 3, 0, -3, -6, -12 })
+                    gain.addItem (100 + db + 50, (db > 0 ? "+" : "") + juce::String (db) + " dB", true, currentDb == db);
+                m.addSubMenu ("Clip gain", gain);
+                m.addItem (8, "Remove fades", clip->fadeInBeats > 0.0 || clip->fadeOutBeats > 0.0);
+            }
             m.addSeparator();
             m.addItem (3, "Delete");
             m.showMenuAsync (juce::PopupMenu::Options(), [this, clipId] (int r)
@@ -1317,7 +1465,29 @@ namespace ms::app
                 auto* c = s.findClip (clipId);
                 if (c == nullptr)
                     return;
-                if (r == 1 && owner.onOpenPattern)
+                if (r == 5)
+                {
+                    owner.studio.selectClip (clipId);
+                    owner.splitAtPlayhead();
+                }
+                else if (r == 6)
+                    owner.studio.copyClip (clipId);
+                else if (r == 7)
+                {
+                    owner.studio.copyClip (clipId);
+                    owner.studio.selectClip (clipId);
+                    owner.deleteSelection();
+                }
+                else if (r == 8 || r >= 100)
+                {
+                    owner.studio.checkpoint();
+                    if (r == 8)
+                        c->fadeInBeats = c->fadeOutBeats = 0.0;
+                    else
+                        c->gain = juce::Decibels::decibelsToGain (static_cast<float> (r - 150));
+                    owner.studio.changed();
+                }
+                else if (r == 1 && owner.onOpenPattern)
                     owner.onOpenPattern (c->patternId);
                 else if (r == 2)
                     duplicate (clipId);
@@ -1352,11 +1522,18 @@ namespace ms::app
             for (const auto& p : song.patterns)
                 patterns.addItem (static_cast<int> (1000 + (&p - song.patterns.data())), juce::String::fromUTF8 (p.name.c_str()));
             m.addSubMenu ("Insert pattern clip", patterns, row >= 0 && ! song.patterns.empty());
+            const auto pasteBeat = std::max (0.0, snapBeat (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
+            m.addItem (4, "Paste here", row >= 0 && owner.studio.canPaste());
             m.addItem (2, "Add track");
             m.addItem (3, "Set loop to this bar");
-            m.showMenuAsync (juce::PopupMenu::Options(), [this, row, beat] (int r)
+            m.showMenuAsync (juce::PopupMenu::Options(), [this, row, beat, pasteBeat] (int r)
             {
                 auto& s = owner.studio.project();
+                if (r == 4 && row >= 0 && row < static_cast<int> (s.tracks.size()))
+                {
+                    owner.studio.pasteClip (s.tracks[static_cast<size_t> (row)].id, pasteBeat);
+                    return;
+                }
                 if (r >= 1000 && row >= 0 && r - 1000 < static_cast<int> (s.patterns.size()))
                 {
                     owner.studio.checkpoint();
@@ -1397,13 +1574,15 @@ namespace ms::app
 
         addTrackButton.setLabel ("Track");
         addTrackButton.onClick = [this] { addTrack(); };
+        splitButton.setClickingTogglesState (true);
+        splitButton.onClick = [this] { splitTool = splitButton.getToggleState(); };
         automationButton.setLabel ("Automation");
         automationButton.onClick = [this] { showAutomationMenu(); };
         zoomInButton.onClick = [this] { zoomBy (1.25, viewStart + visibleBeats() * 0.5); };
         zoomOutButton.onClick = [this] { zoomBy (0.8, viewStart + visibleBeats() * 0.5); };
         followButton.setClickingTogglesState (true);
         followButton.setToggleState (true, juce::dontSendNotification);
-        for (auto* b : { &addTrackButton, &automationButton, &zoomInButton, &zoomOutButton, &followButton })
+        for (auto* b : { &addTrackButton, &automationButton, &splitButton, &zoomInButton, &zoomOutButton, &followButton })
         {
             b->setFlat (true);
             addAndMakeVisible (*b);
@@ -1438,6 +1617,31 @@ namespace ms::app
         studio.checkpoint();
         const auto id = song.addTrack ("Track " + std::to_string (song.tracks.size() + 1));
         studio.selectTrack (id);
+    }
+
+    bool ArrangementView::splitAtPlayhead()
+    {
+        auto& song = studio.project();
+        const auto beat = studio.playhead();
+        const auto before = song;
+        bool split = false;
+        if (studio.selectedClip() != model::invalidId)
+        {
+            if (const auto right = song.splitClip (studio.selectedClip(), beat); right != model::invalidId)
+            {
+                split = true;
+                studio.checkpointFrom (before);
+                studio.selectClip (right);
+            }
+        }
+        else if (studio.selectedTrack() != model::invalidId && song.splitTrackAt (studio.selectedTrack(), beat) > 0)
+        {
+            split = true;
+            studio.checkpointFrom (before);
+        }
+        if (! split)
+            studio.setMessage ("Nothing to split: put the playhead inside the selected clip");
+        return split;
     }
 
     void ArrangementView::moveTrack (model::Id trackId, int newIndex)
@@ -1568,6 +1772,8 @@ namespace ms::app
         bar.removeFromRight (space::sm);
         addTrackButton.setBounds (bar.removeFromRight (78));
         automationButton.setBounds (bar.removeFromRight (112));
+        bar.removeFromRight (space::sm);
+        splitButton.setBounds (bar.removeFromRight (28));
 
         auto rulerRow = r.removeFromTop (size::rulerHeight);
         rulerRow.removeFromLeft (size::trackHeaderWidth);

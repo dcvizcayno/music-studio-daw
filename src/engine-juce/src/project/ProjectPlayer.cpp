@@ -144,6 +144,7 @@ namespace ms::engine
         {
             double startBeat = 0.0, endBeat = 0.0, offsetSeconds = 0.0;
             float gain = 1.0f;
+            double fadeInBeats = 0.0, fadeOutBeats = 0.0;
             const AudioAsset* asset = nullptr;
             int channel = 0;
         };
@@ -608,8 +609,16 @@ namespace ms::engine
                         loadProblems.push_back (track.name + ": cannot read " + clip.audioFile);
                         continue;
                     }
-                    snap->audioClips.push_back ({ clipStart, clipEnd, clip.audioOffsetSeconds, clip.gain,
-                                                  it->second.get(), validChannel (track.mixerChannel) });
+                    Snapshot::AudioClipPlay play;
+                    play.startBeat = clipStart;
+                    play.endBeat = clipEnd;
+                    play.offsetSeconds = clip.audioOffsetSeconds;
+                    play.gain = clip.gain;
+                    play.fadeInBeats = clip.fadeInBeats;
+                    play.fadeOutBeats = clip.fadeOutBeats;
+                    play.asset = it->second.get();
+                    play.channel = validChannel (track.mixerChannel);
+                    snap->audioClips.push_back (play);
                     snap->keepAudio.push_back (it->second);
                     continue;
                 }
@@ -618,8 +627,11 @@ namespace ms::engine
                 if (pattern == nullptr || pattern->lengthBeats() <= 0.0)
                     continue;
 
+                // A clip can start part-way into its pattern (after a split): pattern time
+                // `offset` lines up with the clip start, and nothing before the start plays.
                 const auto patternLength = pattern->lengthBeats();
-                for (double repeat = clipStart; repeat < clipEnd - 1.0e-9; repeat += patternLength)
+                const auto offset = std::fmod (std::max (0.0, clip.patternOffsetBeats), patternLength);
+                for (double repeat = clipStart - offset; repeat < clipEnd - 1.0e-9; repeat += patternLength)
                 {
                     for (const auto& [instrumentId, lane] : pattern->steps)
                     {
@@ -633,6 +645,8 @@ namespace ms::engine
                             const auto on = repeat + static_cast<double> (s) * model::beatsPerStep;
                             if (on >= clipEnd)
                                 break;
+                            if (on < clipStart - 1.0e-9)
+                                continue;
                             addNote (rt, on, std::min (on + model::beatsPerStep, clipEnd), 60, lane[s] / 127.0f);
                         }
                     }
@@ -647,7 +661,7 @@ namespace ms::engine
                             if (note.startBeat >= patternLength)
                                 continue;
                             const auto on = repeat + note.startBeat;
-                            if (on >= clipEnd)
+                            if (on >= clipEnd || on < clipStart - 1.0e-9)
                                 continue;
                             const auto off = std::min ({ on + std::max (0.01, note.lengthBeats), clipEnd, repeat + patternLength });
                             addNote (rt, on, off, note.key, note.velocity);
@@ -1062,8 +1076,14 @@ namespace ms::engine
                 if (i0 + 1 >= srcFrames)
                     break;
                 const auto frac = static_cast<float> (pos - i0);
-                outL[i] += clip.gain * (srcL[i0] + frac * (srcL[i0 + 1] - srcL[i0]));
-                outR[i] += clip.gain * (srcR[i0] + frac * (srcR[i0 + 1] - srcR[i0]));
+                auto gain = clip.gain;   // fades: linear ramps at the clip's edges
+                if (clip.fadeInBeats > 0.0 && beat < clip.startBeat + clip.fadeInBeats)
+                    gain *= static_cast<float> ((beat - clip.startBeat) / clip.fadeInBeats);
+                if (clip.fadeOutBeats > 0.0 && beat > clip.endBeat - clip.fadeOutBeats)
+                    gain *= static_cast<float> ((clip.endBeat - beat) / clip.fadeOutBeats);
+                gain = std::max (0.0f, gain);
+                outL[i] += gain * (srcL[i0] + frac * (srcL[i0 + 1] - srcL[i0]));
+                outR[i] += gain * (srcR[i0] + frac * (srcR[i0 + 1] - srcR[i0]));
             }
         }
     }

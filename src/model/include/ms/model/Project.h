@@ -74,7 +74,13 @@ namespace ms::model
         Id patternId = invalidId;   ///< pattern clips
         std::string audioFile;      ///< audio clips, UTF-8 path
         double audioOffsetSeconds = 0.0;
-        float gain = 1.0f;
+        float gain = 1.0f;          ///< audio clips, linear
+        double patternOffsetBeats = 0.0;   ///< pattern clips: where in the pattern the clip starts
+        double fadeInBeats = 0.0, fadeOutBeats = 0.0;   ///< audio clips
+
+        [[nodiscard]] double endBeat() const noexcept { return startBeat + lengthBeats; }
+        /** Keeps fades inside the clip and from overlapping each other. */
+        void clampFades() noexcept;
     };
 
     /** A lane in the arrangement. Holds pattern clips and/or audio clips. Audio clips
@@ -244,6 +250,11 @@ namespace ms::model
         Id addPatternClip (Id trackId, Id patternId, double startBeat);
         Id addAudioClip (Id trackId, std::string file, double startBeat, double lengthBeats);
         void removeClip (Id clipId);
+        /** Cuts a clip in two at `beat`; the right part keeps playing the same material.
+            Returns the new right-hand clip, or invalidId when `beat` is not inside the clip. */
+        Id splitClip (Id clipId, double beat);
+        /** Splits every clip on a track that crosses `beat`. Returns how many were split. */
+        int splitTrackAt (Id trackId, double beat);
         void toggleStep (Id patternId, Id instrumentId, int step);
         Id addNote (Id patternId, Id instrumentId, Note note);
         void removeNote (Id patternId, Id instrumentId, Id noteId);

@@ -213,6 +213,36 @@ namespace ms::app
         listeners.call ([] (Listener& l) { l.selectionChanged(); });
     }
 
+    bool Studio::copyClip (model::Id clipId)
+    {
+        if (const auto* clip = song.findClip (clipId))
+        {
+            clipboard = *clip;
+            return true;
+        }
+        return false;
+    }
+
+    model::Id Studio::pasteClip (model::Id trackId, double beat)
+    {
+        auto* track = song.findTrack (trackId);
+        if (! clipboard || track == nullptr)
+            return model::invalidId;
+        if (clipboard->kind == model::ClipKind::pattern && song.findPattern (clipboard->patternId) == nullptr)
+        {
+            setMessage ("The copied clip's pattern was deleted");
+            return model::invalidId;
+        }
+        checkpoint();
+        auto clip = *clipboard;
+        clip.id = song.newId();
+        clip.startBeat = std::max (0.0, beat);
+        track->clips.push_back (clip);
+        changed();
+        selectClip (clip.id);
+        return clip.id;
+    }
+
     void Studio::selectClip (model::Id id)
     {
         if (id == clipSel)

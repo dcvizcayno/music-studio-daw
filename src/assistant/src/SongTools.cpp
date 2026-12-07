@@ -686,6 +686,51 @@ namespace ms::assistant
             return ToolResult::success (var (removed), "Removed " + juce::String (removed) + " clips from '" + utf8 (t->name) + "'");
         }
 
+        ToolResult splitClips (model::Project& p, Args& a)
+        {
+            const auto tid = a.id ("track_id");
+            const auto at = a.number ("at_bar", 1.0, maxSongBars + 1.0, true);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            auto* t = p.findTrack (*tid);
+            if (t == nullptr) return ToolResult::failure ("no track with id " + juce::String (static_cast<juce::int64> (*tid)));
+            const auto name = utf8 (t->name);
+            const auto split = p.splitTrackAt (*tid, barToBeat (p, *at));
+            if (split == 0) return ToolResult::failure ("no clip on '" + name + "' crosses bar " + juce::String (*at));
+            return ToolResult::success (var (split), "Split " + juce::String (split) + " clip(s) on '" + name + "' at bar " + juce::String (*at));
+        }
+
+        ToolResult editAudioClips (model::Project& p, Args& a)
+        {
+            const auto tid = a.id ("track_id");
+            const auto from = a.number ("from_bar", 1.0, maxSongBars + 1.0);
+            const auto to = a.number ("to_bar", 1.0, maxSongBars + 1.0);
+            const auto gainDb = a.number ("gain_db", -48.0, 12.0);
+            const auto fadeIn = a.number ("fade_in_beats", 0.0, 64.0);
+            const auto fadeOut = a.number ("fade_out_beats", 0.0, 64.0);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            auto* t = p.findTrack (*tid);
+            if (t == nullptr) return ToolResult::failure ("no track with id " + juce::String (static_cast<juce::int64> (*tid)));
+            if (! gainDb && ! fadeIn && ! fadeOut) return ToolResult::failure ("nothing to change: give gain_db, fade_in_beats or fade_out_beats");
+            const auto s = from ? barToBeat (p, *from) : 0.0;
+            const auto e = to ? barToBeat (p, *to) : 1.0e9;
+            if (e <= s) return ToolResult::failure ("to_bar must be after from_bar");
+
+            int edited = 0;
+            for (auto& c : t->clips)
+            {
+                if (c.kind != model::ClipKind::audio || c.startBeat < s || c.startBeat >= e)
+                    continue;
+                if (gainDb) c.gain = static_cast<float> (std::pow (10.0, *gainDb / 20.0));
+                if (fadeIn) c.fadeInBeats = *fadeIn;
+                if (fadeOut) c.fadeOutBeats = *fadeOut;
+                c.clampFades();
+                ++edited;
+            }
+            if (edited == 0) return ToolResult::failure ("no audio clips on '" + utf8 (t->name) + "' start in that range");
+            p.changed();
+            return ToolResult::success (var (edited), "Edited " + juce::String (edited) + " audio clip(s) on '" + utf8 (t->name) + "'");
+        }
+
         ToolResult setMixerChannel (model::Project& p, Args& a)
         {
             const auto ch = a.integer ("channel", 0, model::Project::maxMixerChannels - 1, true);
@@ -1138,6 +1183,18 @@ namespace ms::assistant
                                 { "lane_id" }) }, setAutomation },
                     { { "remove_automation", "Delete an automation lane. The control keeps its fader or knob value.",
                         schema ({ { "lane_id", idProp ("Lane id from get_song.") } }, { "lane_id" }) }, removeAutomation },
+                    { { "split_clips", "Cut every clip on a track that crosses a bar position into two; the parts keep playing the same material.",
+                        schema ({ { "track_id", idProp ("Track id.") },
+                                  { "at_bar", prop ("number", "1-based bar, fractions allowed (5.5 = the middle of bar 5).") } },
+                                { "track_id", "at_bar" }) }, splitClips },
+                    { { "edit_audio_clips", "Set clip gain and fades on the audio clips of a track that start in a bar range (all of them without a range).",
+                        schema ({ { "track_id", idProp ("Track id.") },
+                                  { "from_bar", prop ("number", "1-based bar, inclusive.") },
+                                  { "to_bar", prop ("number", "1-based bar, exclusive.") },
+                                  { "gain_db", prop ("number", "Clip gain in dB, -48..+12.") },
+                                  { "fade_in_beats", prop ("number", "Fade-in length in beats, 0 removes it.") },
+                                  { "fade_out_beats", prop ("number", "Fade-out length in beats, 0 removes it.") } },
+                                { "track_id" }) }, editAudioClips },
                     { { "remove_effect", "Remove an effect from its channel.",
                         schema ({ { "effect_id", idProp ("Effect id from get_song.") } }, { "effect_id" }) }, removeEffect },
                     { { "set_send", "Create, change or remove a send from one channel to another (an aux or bus, never the master). Max 4 per channel.",
@@ -1240,6 +1297,10 @@ namespace ms::assistant
                     put (co, "pattern_id", idVar (c.patternId));
                 else
                     put (co, "audio", juce::File (utf8 (c.audioFile)).getFileName());
+                if (c.kind == model::ClipKind::audio && std::abs (c.gain - 1.0f) > 0.001f)
+                    put (co, "gain_db", round2 (20.0 * std::log10 (std::max (1.0e-5, static_cast<double> (c.gain)))));
+                if (c.fadeInBeats > 0.0) put (co, "fade_in_beats", round2 (c.fadeInBeats));
+                if (c.fadeOutBeats > 0.0) put (co, "fade_out_beats", round2 (c.fadeOutBeats));
                 clips.add (co);
             }
             put (o, "clips", clips);

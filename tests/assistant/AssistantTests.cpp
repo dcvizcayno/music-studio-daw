@@ -452,3 +452,29 @@ TEST_CASE ("Automation tools draw, edit and remove lanes and refuse bad input", 
     CHECK (SongTools::run (p, "remove_effect", json (("{\"effect_id\": " + juce::String (static_cast<juce::int64> (eq)) + "}").toRawUTF8())).ok);
     CHECK (p.automation.empty());
 }
+
+TEST_CASE ("Clip tools split clips and set audio clip gain and fades", "[assistant][clips]")
+{
+    auto p = model::Project::createDemo();
+    const auto drums = p.tracks.front().id;
+    const auto audio = p.addAudioClip (drums, "/audio/take.wav", 40.0, 8.0);
+    const auto idText = juce::String (static_cast<juce::int64> (drums));
+    const auto before = p.tracks.front().clips.size();
+
+    auto r = SongTools::run (p, "split_clips", json (("{\"track_id\": " + idText + ", \"at_bar\": 12}").toRawUTF8()));   // beat 44
+    INFO (r.error.toStdString());
+    REQUIRE (r.ok);
+    CHECK (p.tracks.front().clips.size() == before + 1);
+    CHECK_FALSE (SongTools::run (p, "split_clips", json (("{\"track_id\": " + idText + ", \"at_bar\": 200}").toRawUTF8())).ok);
+
+    r = SongTools::run (p, "edit_audio_clips", json (("{\"track_id\": " + idText + ", \"gain_db\": -6, \"fade_in_beats\": 1}").toRawUTF8()));
+    INFO (r.error.toStdString());
+    REQUIRE (r.ok);
+    const auto* clip = p.findClip (audio);
+    REQUIRE (clip != nullptr);
+    CHECK_THAT (clip->gain, Catch::Matchers::WithinAbs (0.501, 0.001));
+    CHECK (clip->fadeInBeats == 1.0);
+    CHECK_FALSE (SongTools::run (p, "edit_audio_clips", json (("{\"track_id\": " + idText + "}").toRawUTF8())).ok);
+    CHECK_FALSE (SongTools::run (p, "edit_audio_clips", json (("{\"track_id\": " + idText + ", \"gain_db\": 40}").toRawUTF8())).ok);
+    CHECK (juce::JSON::toString (SongTools::run (p, "get_song", json ("{}")).data).contains ("fade_in_beats"));
+}

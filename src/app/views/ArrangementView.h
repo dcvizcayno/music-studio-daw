@@ -33,6 +33,8 @@ namespace ms::app
 
         /** Removes the selected clip (Delete key). */
         bool deleteSelection();
+        /** Cuts the selected clip at the playhead, or every clip on the selected track there. */
+        bool splitAtPlayhead();
         void zoomBy (double factor, double anchorBeat);
         void addTrack();
         /** Moves a track to another row as one undo step. */
@@ -71,6 +73,7 @@ namespace ms::app
 
         Studio& studio;
         Snap snap = Snap::bar;
+        bool splitTool = false;
         double pxPerBeat = 22.0;
         double viewStart = 0.0;
         int scrollY = 0;
@@ -78,6 +81,7 @@ namespace ms::app
         double dropHighlightBeat = -1.0;
 
         ui::IconButton addTrackButton { "Add track", ui::icons::plus() };
+        ui::IconButton splitButton { "Split tool: click a clip to cut it (S cuts the selected clip at the playhead)", ui::icons::split() };
         ui::IconButton automationButton { "Automate a mixer control: volume, pan or an effect parameter", ui::icons::plus() };
         ui::IconButton zoomInButton { "Zoom in (Ctrl + wheel)", ui::icons::plus() };
         ui::IconButton zoomOutButton { "Zoom out (Ctrl + wheel)", ui::icons::minus() };

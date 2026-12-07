@@ -38,6 +38,7 @@ namespace ms::ui
         juce::Path sparkle();   ///< the co-producer
         juce::Path send();
         juce::Path look();      ///< appearance / theme
+        juce::Path split();     ///< the split (blade) tool
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */

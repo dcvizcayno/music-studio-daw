@@ -99,6 +99,17 @@ namespace ms::ui
             return stroked (p, 2.0f);
         }
 
+        juce::Path split()
+        {
+            // A clip cut in two by a vertical blade.
+            juce::Path p;
+            p.addRoundedRectangle (3.0f, 8.0f, 7.0f, 8.0f, 1.5f);
+            p.addRoundedRectangle (14.0f, 8.0f, 7.0f, 8.0f, 1.5f);
+            auto out = stroked (p, 1.6f);
+            out.addRectangle (11.2f, 3.0f, 1.6f, 18.0f);
+            return out;
+        }
+
         juce::Path follow()
         {
             juce::Path p;

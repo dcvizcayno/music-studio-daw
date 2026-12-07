@@ -126,6 +126,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Co-producer:** `add_automation`, `set_automation`, `remove_automation`; volume values in dB, positions in bars; `get_song` lists lanes.
 - **Known limits:** no plugin parameter or send-level automation yet (plugin state comes in part E). Effect parameters change once per chunk with no extra smoothing, so very fast sweeps of some parameters can be slightly stepped. Faders and knobs do not move with their automation yet. No curve shapes other than straight lines.
 
+## ADR-0014: Clip editing (split, fades, clip gain, copy and paste)
+
+- **Status:** Accepted (7 Dec 2026, increment 2 part D)
+- **Model:** a clip gains `patternOffsetBeats` (where in its pattern a pattern clip starts), `fadeInBeats` and `fadeOutBeats` (audio clips; clamped so the two fades never overlap). `splitClip` cuts one clip into two at a beat and refuses cuts within 1/64 beat of an edge. The right half of an audio clip moves its source offset by the cut; the right half of a pattern clip moves its pattern offset (wrapped to the pattern length), so a split song sounds identical to the unsplit one. Each half keeps only its outer fade. `splitTrackAt` cuts every clip on a track under one beat.
+- **Song file:** still version 3. `patternOffset`, `fadeIn` and `fadeOut` are written only when above zero, so older files and older readers are unaffected. Clip gain is clamped to 0..4 (about +12 dB) on load.
+- **Engine:** linear fade gain per sample on audio clips. Pattern clips schedule from their offset and skip notes before the clip start.
+- **UI:** split tool in the arrangement toolbar (click to cut; bar snap becomes beat snap, Shift cuts freely); S splits the selected clip at the playhead; Ctrl+C, Ctrl+X, Ctrl+V (paste at the playhead on the selected clip's track) and "Paste here" on empty space; square fade handles at the top corners of audio clips; Clip gain submenu (+6 to -12 dB) and Remove fades. The gain shows in the clip title when it is not 0 dB and gives way to the name on narrow clips. Every edit is one undo step.
+- **Co-producer:** `split_clips` (track, bar) and `edit_audio_clips` (gain in dB from -48 to +12, fade lengths, optional bar range); `get_song` reports gain and fades.
+- **Known limits:** fades are straight lines; no crossfades between overlapping clips; no time stretch, reverse or slip editing inside a clip; the clipboard holds one clip and is not shared with other apps; the gain menu has fixed steps (the co-producer can set any value).
+
 ---
 
 ## Dependency and licence register
