@@ -383,7 +383,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Delete and zoom:** Delete removes the selected notes. Zoom runs 50 to 300 percent (buttons, Ctrl+plus and Ctrl+minus, Ctrl+wheel); past 100 percent the paper widens and scrolls sideways.
 - **PDF and print:** Export PDF draws the score on white paper at print resolution, cuts it into A4 pages at system breaks (`paginate`) and writes a small PDF 1.4 of page images (`PdfWriter`, Flate-compressed greyscale, no new dependency). Print writes the same PDF to the temp folder and opens it in the system viewer, which owns the printer dialog on every OS. Save PNG stays.
 - **Song file:** note keys `artic` (0 to 63) and `spell` (-1 to 1), written only when set. Old files load unchanged.
-- **Alternatives rejected:** a vector PDF with embedded Bravura (needs font subsetting and a text layout pass; page images at about 200 dpi print cleanly); JUCE's print support (not available on all three systems); MusicXML export (later, with a proper exporter).
+- **Alternatives rejected:** a vector PDF with embedded Bravura (needs font subsetting and a text layout pass; page images at about 150 dpi print cleanly for sheet music); JUCE's print support (not available on all three systems); MusicXML export (later, with a proper exporter).
 - **Known limits:** articulations do not change playback yet; one voice per staff stays (ADR-0024); PDF pages are images, so text in them cannot be searched.
 
 ---
