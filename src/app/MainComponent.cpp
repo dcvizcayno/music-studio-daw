@@ -337,6 +337,7 @@ namespace ms::app
 
     void MainComponent::confirmDiscard (std::function<void (bool)> then)
     {
+        studio.syncPluginStates();   // a plugin tweak alone is an unsaved change too
         if (! studio.isDirty())
         {
             then (true);

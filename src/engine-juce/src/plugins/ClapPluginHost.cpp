@@ -414,6 +414,7 @@ namespace ms::engine
         self->latencyExt = static_cast<const clap_plugin_latency_t*> (ext (CLAP_EXT_LATENCY));
         self->timerExt = static_cast<const clap_plugin_timer_support_t*> (ext (CLAP_EXT_TIMER_SUPPORT));
         self->fdExt = static_cast<const clap_plugin_posix_fd_support_t*> (ext (CLAP_EXT_POSIX_FD_SUPPORT));
+        self->stateExt = static_cast<const clap_plugin_state_t*> (ext (CLAP_EXT_STATE));
 
         if (juce::MessageManager::getInstanceWithoutCreating() != nullptr)
             self->poller = std::make_unique<MainThreadPoller> (*self);
@@ -658,6 +659,50 @@ namespace ms::engine
             return nullptr;
 
         return std::make_unique<Editor> (*this, api);
+    }
+
+    bool ClapPluginHost::saveState (std::vector<std::uint8_t>& out)
+    {
+        out.clear();
+        if (stateExt == nullptr || stateExt->save == nullptr)
+            return false;
+
+        clap_ostream_t stream {};
+        stream.ctx = &out;
+        stream.write = [] (const clap_ostream_t* st, const void* data, std::uint64_t size) -> std::int64_t
+        {
+            auto& bytes = *static_cast<std::vector<std::uint8_t>*> (st->ctx);
+            if (size > maxStateBytes - std::min<std::uint64_t> (bytes.size(), maxStateBytes))
+                return -1;  // refuse absurd states instead of exhausting memory
+            const auto* p = static_cast<const std::uint8_t*> (data);
+            bytes.insert (bytes.end(), p, p + size);
+            return static_cast<std::int64_t> (size);
+        };
+        if (! stateExt->save (plugin, &stream))
+        {
+            out.clear();
+            return false;
+        }
+        return true;
+    }
+
+    bool ClapPluginHost::loadState (const std::vector<std::uint8_t>& data)
+    {
+        if (stateExt == nullptr || stateExt->load == nullptr)
+            return false;
+
+        struct Reader { const std::vector<std::uint8_t>* bytes; std::size_t pos; } reader { &data, 0 };
+        clap_istream_t stream {};
+        stream.ctx = &reader;
+        stream.read = [] (const clap_istream_t* st, void* buffer, std::uint64_t size) -> std::int64_t
+        {
+            auto& r = *static_cast<Reader*> (st->ctx);
+            const auto n = static_cast<std::size_t> (std::min<std::uint64_t> (size, r.bytes->size() - r.pos));
+            std::memcpy (buffer, r.bytes->data() + r.pos, n);  // n == 0 means end of stream
+            r.pos += n;
+            return static_cast<std::int64_t> (n);
+        };
+        return stateExt->load (plugin, &stream);
     }
 
     bool ClapPluginHost::registerTimer (std::uint32_t periodMs, clap_id* id)

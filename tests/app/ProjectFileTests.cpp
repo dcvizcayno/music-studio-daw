@@ -202,3 +202,61 @@ TEST_CASE ("Clip offsets and fades are saved", "[songfile][clips]")
     CHECK (it->fadeOutBeats == 2.0);
     CHECK (it->gain == 0.5f);
 }
+
+TEST_CASE ("Plugin state is saved with plugin instruments and effects", "[songfile][plugins]")
+{
+    model::Project original;
+    original.addInstrument ("Synth", model::InstrumentKind::plugin, "/plugins/Synth.clap");
+    original.instruments.back().pluginState = "TVN2MQAAgD4=";
+    original.addInstrument ("Keys", model::InstrumentKind::synth);
+    original.addEffect (1, "plugin", "/fx/Verb.vst3");
+    original.mixer[1].effects.back().pluginState = "AAEC";
+    original.addEffect (1, "eq");
+
+    const auto json = app::projectToJson (original);
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    CHECK (loaded.instruments[0].pluginState == "TVN2MQAAgD4=");
+    CHECK (loaded.instruments[1].pluginState.empty());
+    CHECK (loaded.mixer[1].effects[0].pluginState == "AAEC");
+    CHECK (loaded.mixer[1].effects[1].pluginState.empty());
+    CHECK_FALSE (json.contains ("\"pluginState\": \"\""));
+
+    // Anything that is not base64 text is dropped; the plugin then starts with its defaults.
+    const juce::String bad = R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":100,
+        "instruments":[{"id":"1","name":"S","kind":"plugin","plugin":"/p.clap","pluginState":"<script>"},
+                       {"id":"2","name":"T","kind":"plugin","plugin":"/p.clap","pluginState":42}],
+        "mixer":[{"name":"Master"}]})";
+    REQUIRE (app::projectFromJson (bad, loaded).ok());
+    CHECK (loaded.instruments[0].pluginState.empty());
+    CHECK (loaded.instruments[1].pluginState.empty());
+}
+
+TEST_CASE ("A frozen track stays frozen through a save and load", "[songfile][freeze]")
+{
+    auto original = model::Project::createDemo();
+    auto& t = original.tracks[1];
+    t.frozen = true;
+    t.frozenStems = { { 2, "/music/Bass freeze ch2.wav", 8.0 }, { 3, "/music/Bass freeze ch3.wav", 8.0 } };
+    t.frozenSignature = original.freezeSignature (t);
+    REQUIRE (original.playsFrozen (t));
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    const auto& lt = loaded.tracks[1];
+    CHECK (lt.frozen);
+    REQUIRE (lt.frozenStems.size() == 2);
+    CHECK (lt.frozenStems[1].channel == 3);
+    CHECK (lt.frozenStems[1].file == "/music/Bass freeze ch3.wav");
+    CHECK (lt.frozenStems[1].startBeat == 8.0);
+    CHECK (lt.frozenSignature == t.frozenSignature);
+    CHECK (loaded.playsFrozen (lt));
+    CHECK_FALSE (loaded.tracks[0].frozen);
+
+    // Bad stems are dropped; a freeze without stems is off.
+    const juce::String bad = R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":100,"mixer":[{"name":"Master"}],
+        "tracks":[{"id":"1","name":"T","freeze":{"on":true,"signature":"ff","stems":[{"channel":"x","file":"/a.wav"},{"channel":1,"file":""},{"channel":1,"file":"/b.wav","start":-4}]}}]})";
+    REQUIRE (app::projectFromJson (bad, loaded).ok());
+    CHECK (loaded.tracks[0].frozenStems.empty());
+    CHECK_FALSE (loaded.tracks[0].frozen);
+}

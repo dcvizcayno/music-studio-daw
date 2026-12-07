@@ -1,5 +1,7 @@
 #include "ProjectFile.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace ms::app
@@ -21,6 +23,20 @@ namespace ms::app
         }
         juce::String utf8 (const std::string& s) { return juce::String::fromUTF8 (s.c_str()); }
         std::string str (const var& v) { return v.toString().toStdString(); }
+
+        /** A plugin's saved state: base64 text, at most 64 MB of data. Anything else is
+            dropped (the plugin then starts with its defaults). */
+        std::string pluginState (const var& v)
+        {
+            if (! v.isString())
+                return {};
+            auto text = str (v);
+            constexpr size_t maxChars = 64u * 1024 * 1024 / 3 * 4 + 4;
+            const auto valid = text.size() <= maxChars
+                && std::all_of (text.begin(), text.end(), [] (char c)
+                   { return std::isalnum (static_cast<unsigned char> (c)) || c == '+' || c == '/' || c == '='; });
+            return valid ? text : std::string();
+        }
 
         double num (const var& v, double fallback) { return v.isVoid() ? fallback : static_cast<double> (v); }
         bool flag (const var& v, bool fallback) { return v.isVoid() ? fallback : static_cast<bool> (v); }
@@ -46,6 +62,8 @@ namespace ms::app
             set (o, "name", utf8 (i.name));
             set (o, "kind", model::toString (i.kind));
             set (o, "plugin", utf8 (i.pluginPath));
+            if (! i.pluginState.empty())
+                set (o, "pluginState", utf8 (i.pluginState));
             set (o, "preset", utf8 (i.preset));
             set (o, "colour", colourText (i.colour));
             set (o, "volume", i.volume);
@@ -106,6 +124,23 @@ namespace ms::app
             if (t.solo) set (o, "solo", true);
             set (o, "armed", t.armed);
             set (o, "mixerChannel", t.mixerChannel);
+            if (t.frozen || ! t.frozenStems.empty())
+            {
+                auto fo = obj();
+                set (fo, "on", t.frozen);
+                set (fo, "signature", juce::String::toHexString (static_cast<juce::int64> (t.frozenSignature)));
+                juce::Array<var> stems;
+                for (const auto& stem : t.frozenStems)
+                {
+                    auto so = obj();
+                    set (so, "channel", stem.channel);
+                    set (so, "file", utf8 (stem.file));
+                    set (so, "start", stem.startBeat);
+                    stems.add (so);
+                }
+                set (fo, "stems", stems);
+                set (o, "freeze", fo);
+            }
 
             juce::Array<var> clips;
             for (const auto& c : t.clips)
@@ -150,7 +185,11 @@ namespace ms::app
                 auto eo = obj();
                 set (eo, "type", utf8 (e.type));
                 if (e.isPlugin())
+                {
                     set (eo, "plugin", utf8 (e.pluginPath));
+                    if (! e.pluginState.empty())
+                        set (eo, "pluginState", utf8 (e.pluginState));
+                }
                 if (e.bypassed)
                     set (eo, "bypassed", true);
                 if (e.sidechain > 0)
@@ -254,6 +293,8 @@ namespace ms::app
                 i.name = str (v["name"]);
                 i.kind = model::instrumentKindFromString (str (v["kind"])).value_or (model::InstrumentKind::synth);
                 i.pluginPath = str (v["plugin"]);
+                if (i.kind == model::InstrumentKind::plugin)
+                    i.pluginState = pluginState (v["pluginState"]);
                 i.preset = v["preset"].isVoid() ? "keys" : str (v["preset"]);
                 i.colour = colourFrom (v["colour"], i.colour);
                 i.volume = static_cast<float> (num (v["volume"], 0.8));
@@ -310,6 +351,21 @@ namespace ms::app
                 t.solo = flag (v["solo"], false);
                 t.armed = flag (v["armed"], false);
                 t.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
+                if (const auto& fv = v["freeze"]; fv.isObject())
+                {
+                    t.frozenSignature = static_cast<std::uint64_t> (fv["signature"].toString().getHexValue64());
+                    if (const auto* stems = fv["stems"].getArray())
+                        for (const auto& sv : *stems)
+                        {
+                            const auto file = str (sv["file"]);
+                            const auto start = num (sv["start"], 0.0);
+                            if (! isNumber (sv["channel"]) || file.empty() || ! std::isfinite (start) || start < 0.0
+                                || t.frozenStems.size() >= static_cast<size_t> (model::Project::maxMixerChannels))
+                                continue;
+                            t.frozenStems.push_back ({ static_cast<int> (num (sv["channel"], 0.0)), file, start });
+                        }
+                    t.frozen = flag (fv["on"], false) && ! t.frozenStems.empty();
+                }
                 if (const auto* clips = v["clips"].getArray())
                     for (const auto& cv : *clips)
                     {
@@ -356,6 +412,8 @@ namespace ms::app
                         if (e.type.empty())
                             continue;
                         e.pluginPath = str (ev["plugin"]);
+                        if (e.isPlugin())
+                            e.pluginState = pluginState (ev["pluginState"]);
                         e.bypassed = flag (ev["bypassed"], false);
                         e.sidechain = static_cast<int> (num (ev["sidechain"], -1.0));
                         if (auto* params = ev["params"].getDynamicObject())

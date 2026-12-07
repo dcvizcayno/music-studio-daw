@@ -197,6 +197,88 @@ namespace ms::model
         return m.effects.back().id;
     }
 
+    namespace
+    {
+        struct Fnv
+        {
+            std::uint64_t h = 1469598103934665603ull;
+            void bytes (const void* p, size_t n)
+            {
+                const auto* b = static_cast<const unsigned char*> (p);
+                for (size_t i = 0; i < n; ++i)
+                    h = (h ^ b[i]) * 1099511628211ull;
+            }
+            template <typename T> void value (T v) { bytes (&v, sizeof (v)); }
+            void text (const std::string& s) { value (s.size()); bytes (s.data(), s.size()); }
+            /** Rounded, so a value that went through a song file (decimal text) hashes the same. */
+            void num (double v) { value (static_cast<long long> (std::llround (v * 1.0e6))); }
+        };
+    }
+
+    std::uint64_t Project::freezeSignature (const Track& track) const
+    {
+        Fnv f;
+        f.num (bpm);
+        std::vector<Id> instrumentIds;
+        for (const auto& clip : track.clips)
+        {
+            if (clip.kind != ClipKind::pattern)
+                continue;
+            f.num (clip.startBeat);
+            f.num (clip.lengthBeats);
+            f.num (clip.patternOffsetBeats);
+            f.value (clip.patternId);
+            const auto* pattern = findPattern (clip.patternId);
+            if (pattern == nullptr)
+                continue;
+            f.value (pattern->lengthSteps);
+            for (const auto& [id, lane] : pattern->steps)
+            {
+                f.value (id);
+                f.bytes (lane.data(), lane.size());
+                instrumentIds.push_back (id);
+            }
+            for (const auto& [id, notes] : pattern->notes)
+            {
+                f.value (id);
+                for (const auto& n : notes)
+                {
+                    f.num (n.startBeat);
+                    f.num (n.lengthBeats);
+                    f.value (n.key);
+                    f.num (n.velocity);
+                }
+                instrumentIds.push_back (id);
+            }
+        }
+        std::sort (instrumentIds.begin(), instrumentIds.end());
+        instrumentIds.erase (std::unique (instrumentIds.begin(), instrumentIds.end()), instrumentIds.end());
+        for (const auto id : instrumentIds)
+            for (const auto& inst : instruments)
+                if (inst.id == id)
+                {
+                    f.value (inst.id);
+                    f.value (static_cast<int> (inst.kind));
+                    f.text (inst.preset);
+                    f.text (inst.pluginPath);   // not pluginState: plugins may re-save it differently after a reload
+                    f.num (inst.volume);
+                    f.num (inst.pan);
+                    f.value (inst.muted);
+                    f.value (inst.mixerChannel);
+                }
+        return f.h;
+    }
+
+    bool Project::playsFrozen (const Track& track) const
+    {
+        return track.frozen && ! track.frozenStems.empty() && track.frozenSignature == freezeSignature (track);
+    }
+
+    bool Track::hasPatternClips() const noexcept
+    {
+        return std::any_of (clips.begin(), clips.end(), [] (const Clip& c) { return c.kind == ClipKind::pattern; });
+    }
+
     Project::Project()
     {
         mixer.push_back ({ "Master", 1.0f, 0.0f, false, false, {}, {}, 0 });
