@@ -395,3 +395,40 @@ TEST_CASE ("Folders group tracks: order, mute, solo, collapse and removal", "[mo
     CHECK (p.findTrack (three)->clips.size() == 1);
     CHECK (p.tracks.size() == 3);
 }
+
+TEST_CASE ("The tempo map converts between beats and seconds", "[model][tempo]")
+{
+    Project p;
+    p.bpm = 120.0;
+    CHECK (p.tempoAt (10.0) == 120.0);
+    CHECK (p.secondsAt (8.0) == 4.0);
+
+    REQUIRE (p.setTempoPoint (8.0, 60.0));
+    CHECK (p.tempoAt (7.99) == 120.0);
+    CHECK (p.tempoAt (8.0) == 60.0);
+    CHECK (std::abs (p.secondsAt (8.0) - 4.0) < 1.0e-9);
+    CHECK (std::abs (p.secondsAt (10.0) - 6.0) < 1.0e-9);   // two beats at 60 BPM
+    CHECK (std::abs (p.beatAt (6.0) - 10.0) < 1.0e-9);
+    CHECK (std::abs (p.beatAt (3.0) - 6.0) < 1.0e-9);
+    CHECK (std::abs (p.secondsAt (-2.0) + 1.0) < 1.0e-9);   // before the start: the song's bpm
+    CHECK (std::abs (p.secondsBetween (6.0, 10.0) - 3.0) < 1.0e-9);
+    CHECK (std::abs (p.beatsForSeconds (6.0, 3.0) - 4.0) < 1.0e-9);
+
+    // Points stay sorted, replace one at the same beat, and reject beat 0 and below.
+    REQUIRE (p.setTempoPoint (4.0, 240.0));
+    REQUIRE (p.setTempoPoint (8.0, 90.0));
+    REQUIRE (p.tempoPoints.size() == 2);
+    CHECK (p.tempoPoints[0].beat == 4.0);
+    CHECK (p.tempoPoints[1].bpm == 90.0);
+    CHECK_FALSE (p.setTempoPoint (0.0, 100.0));
+    CHECK_FALSE (p.setTempoPoint (-1.0, 100.0));
+    REQUIRE (p.setTempoPoint (12.0, 5000.0));
+    CHECK (p.tempoAt (12.0) == 999.0);
+    p.removeTempoPoint (0);
+    CHECK (p.tempoAt (5.0) == 120.0);
+    CHECK (p.tempoPoints.size() == 2);
+
+    // Round trip: beatAt undoes secondsAt everywhere.
+    for (double beat = 0.0; beat < 20.0; beat += 0.75)
+        CHECK (std::abs (p.beatAt (p.secondsAt (beat)) - beat) < 1.0e-9);
+}

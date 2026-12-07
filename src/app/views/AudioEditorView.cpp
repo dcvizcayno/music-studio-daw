@@ -92,7 +92,7 @@ namespace ms::app
     double AudioEditorView::clipSeconds() const
     {
         const auto* c = clip();
-        return c != nullptr ? c->lengthBeats * 60.0 / std::max (1.0, studio.project().bpm) : 0.0;
+        return c != nullptr ? studio.project().secondsBetween (c->startBeat, c->endBeat()) : 0.0;
     }
 
     void AudioEditorView::refresh()
@@ -256,9 +256,9 @@ namespace ms::app
         {
             auto view = *c;
             view.audioOffsetSeconds = c->audioOffsetSeconds + viewStart;
-            view.lengthBeats = viewLength * song.bpm / 60.0;
+            view.lengthBeats = viewLength * song.tempoAt (c->startBeat) / 60.0;
             view.gain = 1.0f;
-            drawWaveform (g, *asset, view, song.bpm, areaF.reduced (0.0f, 6.0f), tint);
+            drawWaveform (g, *asset, view, song.tempoAt (c->startBeat), areaF.reduced (0.0f, 6.0f), tint);
 
             // Past the end of the recording: nothing plays there.
             const auto fileEnd = asset->lengthSeconds() - c->audioOffsetSeconds;
@@ -303,7 +303,7 @@ namespace ms::app
         }
 
         // The song's playhead while it is inside this clip.
-        const auto playSeconds = (studio.playhead() - c->startBeat) * 60.0 / std::max (1.0, song.bpm);
+        const auto playSeconds = song.secondsBetween (c->startBeat, studio.playhead());
         if (playSeconds >= viewStart && playSeconds <= viewStart + viewLength && playSeconds <= length)
         {
             g.setColour (colour::playhead);
@@ -439,7 +439,7 @@ namespace ms::app
         // A plain click also moves the song's playhead there, so Space plays from it.
         if (! hasRange() && ! e.mods.isShiftDown())
             if (const auto* c = clip())
-                studio.setPlayhead (c->startBeat + selFrom * studio.project().bpm / 60.0);
+                studio.setPlayhead (studio.project().beatsForSeconds (c->startBeat, selFrom) + c->startBeat);
     }
 
     void AudioEditorView::mouseDoubleClick (const juce::MouseEvent& e)

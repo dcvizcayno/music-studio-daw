@@ -76,6 +76,7 @@ namespace ms::app
             return core::Result::failure ("MIDI files timed in SMPTE frames are not supported yet.");
 
         // Tempo: the first tempo event anywhere in the file.
+        std::vector<model::TempoPoint> fileTempoChanges;
         {
             juce::MidiMessageSequence tempos;
             midi.findAllTempoEvents (tempos);
@@ -84,6 +85,15 @@ namespace ms::app
                 const auto spq = tempos.getEventPointer (0)->message.getTempoSecondsPerQuarterNote();
                 if (spq > 0.0)
                     out.fileBpm = 60.0 / spq;
+            }
+            // Later changes (ADR-0033), in beats from the file start; used when the song adopts the file's tempo.
+            for (int i = 1; i < tempos.getNumEvents(); ++i)
+            {
+                const auto* e = tempos.getEventPointer (i);
+                const auto spq = e->message.getTempoSecondsPerQuarterNote();
+                const auto beat = e->message.getTimeStamp() / ppq;
+                if (spq > 0.0 && beat > 0.0)
+                    fileTempoChanges.push_back ({ beat, 60.0 / spq });
             }
         }
 
@@ -144,6 +154,9 @@ namespace ms::app
             {
                 song.bpm = std::round (out.fileBpm * 100.0) / 100.0;
                 out.tempoAdopted = true;
+                song.tempoPoints.clear();
+                for (const auto& change : fileTempoChanges)
+                    song.setTempoPoint (atBeat + change.beat, std::round (change.bpm * 100.0) / 100.0);
             }
         }
 

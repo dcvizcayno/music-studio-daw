@@ -497,3 +497,25 @@ TEST_CASE ("Track kinds and folders survive a save and load", "[songfile][tracks
     REQUIRE (app::projectFromJson (bad, fixed).ok());
     CHECK (fixed.tracks[1].folder == model::invalidId);
 }
+
+TEST_CASE ("Tempo changes survive a save and load", "[songfile][tempo]")
+{
+    model::Project p;
+    p.bpm = 128.0;
+    REQUIRE (p.setTempoPoint (32.0, 96.5));
+    REQUIRE (p.setTempoPoint (16.0, 140.0));
+    const auto json = app::projectToJson (p);
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    REQUIRE (back.tempoPoints.size() == 2);
+    CHECK (back.tempoPoints[0].beat == 16.0);
+    CHECK (back.tempoPoints[0].bpm == 140.0);
+    CHECK (back.tempoPoints[1].bpm == 96.5);
+    CHECK_FALSE (app::projectToJson (model::Project {}).contains ("\"tempoPoints\""));
+
+    // Bad points are dropped on load.
+    model::Project bad;
+    REQUIRE (app::projectFromJson (R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":120,"tempoPoints": [ { "beat": 0, "bpm": 90 }, { "beat": 8, "bpm": 60 } ] })", bad).ok());
+    REQUIRE (bad.tempoPoints.size() == 1);
+    CHECK (bad.tempoPoints[0].beat == 8.0);
+}

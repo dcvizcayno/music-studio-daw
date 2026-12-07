@@ -56,7 +56,7 @@ namespace ms::model
         part.lengthBeats = end - start;
         if (clip.kind == ClipKind::audio)
         {
-            part.audioOffsetSeconds += cut * 60.0 / std::max (1.0, song.bpm);
+            part.audioOffsetSeconds += song.secondsBetween (clip.startBeat, start);
             if (cut > epsilon)
                 part.fadeInBeats = 0.0;
             if (end < clip.endBeat() - epsilon)

@@ -374,6 +374,26 @@ namespace ms::assistant
             const auto loopEnd = a.number ("loop_end_bar", 1.0, maxSongBars + 1.0);
             if (! a.ok()) return ToolResult::failure (a.error);
 
+            // Tempo changes (ADR-0033): replaces the whole map; an empty array removes every change.
+            std::optional<std::vector<model::TempoPoint>> tempoChanges;
+            if (const auto raw = a.raw ("tempo_changes"); ! raw.isVoid())
+            {
+                const auto* arr = raw.getArray();
+                if (arr == nullptr) return ToolResult::failure ("'tempo_changes' must be an array of {bar, bpm}");
+                if (arr->size() > static_cast<int> (model::Project::maxTempoPoints)) return ToolResult::failure ("at most 256 tempo changes");
+                std::vector<model::TempoPoint> next;
+                for (const auto& pv : *arr)
+                {
+                    if (! isNumber (pv["bar"]) || ! isNumber (pv["bpm"])) return ToolResult::failure ("each tempo change needs a number 'bar' and 'bpm'");
+                    const auto bar = static_cast<double> (pv["bar"]);
+                    const auto tempoBpm = static_cast<double> (pv["bpm"]);
+                    if (! std::isfinite (bar) || bar <= 1.0 || bar > maxSongBars + 1.0) return ToolResult::failure ("tempo changes go after bar 1 (use bpm for the starting tempo)");
+                    if (! std::isfinite (tempoBpm) || tempoBpm < 20.0 || tempoBpm > 400.0) return ToolResult::failure ("tempo change bpm must be 20..400");
+                    next.push_back ({ bar, round2 (tempoBpm) });
+                }
+                tempoChanges = std::move (next);
+            }
+
             juce::StringArray changes;
             if (bpm) { p.bpm = round2 (*bpm); changes.add ("tempo " + juce::String (p.bpm) + " BPM"); }
             if (sig)
@@ -392,7 +412,14 @@ namespace ms::assistant
                 changes.add ("loop bars " + juce::String (beatToBar (p, s)) + " to " + juce::String (beatToBar (p, e)));
             }
             if (loopOn) { p.loopEnabled = *loopOn; changes.add (*loopOn ? "loop on" : "loop off"); }
-            if (changes.isEmpty()) return ToolResult::failure ("nothing to change: give bpm, time_signature or loop fields");
+            if (tempoChanges)
+            {
+                p.tempoPoints.clear();
+                for (const auto& tc : *tempoChanges)   // bars convert after any time signature change above
+                    p.setTempoPoint (barToBeat (p, tc.beat), tc.bpm);
+                changes.add (p.tempoPoints.empty() ? juce::String ("no tempo changes") : juce::String (p.tempoPoints.size()) + " tempo changes");
+            }
+            if (changes.isEmpty()) return ToolResult::failure ("nothing to change: give bpm, time_signature, tempo_changes or loop fields");
 
             p.changed();
             return ToolResult::success (var ("ok"), "Song: " + changes.joinIntoString (", "));
@@ -1369,6 +1396,12 @@ namespace ms::assistant
                 auto pointsProp = prop ("array", "Breakpoints, any order. Replaces the lane's existing points.");
                 put (pointsProp, "items", pointItem);
 
+                auto tempoItem = schema ({ { "bar", prop ("number", "1-based bar after bar 1, fractions allowed: 9.5 is the middle of bar 9.") },
+                                           { "bpm", prop ("number", "Tempo from that point on, 20..400.") } },
+                                         { "bar", "bpm" });
+                auto tempoChangesProp = prop ("array", "Tempo changes after the start. Replaces every existing change; [] removes them all.");
+                put (tempoChangesProp, "items", tempoItem);
+
                 auto stepsProp = prop ("array", "0-based step numbers to switch on. One step is a 16th note; a 4/4 bar has steps 0..15.");
                 auto intItem = obj();
                 put (intItem, "type", "integer");
@@ -1380,7 +1413,8 @@ namespace ms::assistant
                     { { "get_pattern", "Read one pattern in detail: which steps are on per instrument and every note.",
                         schema ({ { "pattern_id", idProp ("Pattern id from get_song.") } }, { "pattern_id" }), false }, getPattern },
                     { { "set_song", "Change song settings. Give only the fields to change.",
-                        schema ({ { "bpm", prop ("number", "Tempo, 20..400.") },
+                        schema ({ { "bpm", prop ("number", "Starting tempo, 20..400.") },
+                                  { "tempo_changes", tempoChangesProp },
                                   { "time_signature", prop ("string", "For example 4/4, 3/4, 6/8.") },
                                   { "loop_enabled", prop ("boolean", "Loop playback between the loop bars.") },
                                   { "loop_start_bar", prop ("number", "1-based bar where the loop starts.") },
@@ -1609,6 +1643,18 @@ namespace ms::assistant
     {
         auto root = obj();
         put (root, "bpm", p.bpm);
+        if (! p.tempoPoints.empty())
+        {
+            juce::Array<var> tempoChanges;
+            for (const auto& pt : p.tempoPoints)
+            {
+                auto o = obj();
+                put (o, "bar", beatToBar (p, pt.beat));
+                put (o, "bpm", pt.bpm);
+                tempoChanges.add (o);
+            }
+            put (root, "tempo_changes", tempoChanges);
+        }
         put (root, "time_signature", juce::String (p.timeSigNumerator) + "/" + juce::String (p.timeSigDenominator));
         put (root, "song_length_bars", beatToBar (p, p.contentEndBeat()) - 1.0);
         put (root, "loop", juce::String (p.loopEnabled ? "on" : "off") + ", bars " + juce::String (beatToBar (p, p.loopStartBeat))

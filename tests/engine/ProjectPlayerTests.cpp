@@ -936,3 +936,34 @@ TEST_CASE ("Overlapping audio clips crossfade unless one opts out, and fade shap
     }
     folder.deleteRecursively();
 }
+
+TEST_CASE ("The metronome follows tempo changes", "[player][tempo]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project song;   // empty: anything audible is the click
+    song.bpm = 120.0;
+    song.loopEnabled = false;
+    REQUIRE (song.setTempoPoint (4.0, 60.0));
+    player.setProject (song);
+    player.setMetronome (true);
+    player.play();
+    const auto r = render (player, static_cast<int> (5.5 * sr) / block);
+
+    std::vector<double> onsets;
+    size_t quietSince = 0;
+    for (size_t i = 0; i < r.left.size(); ++i)
+    {
+        if (std::fabs (r.left[i]) > 0.02f)
+        {
+            if (onsets.empty() || i - quietSince > static_cast<size_t> (0.1 * sr))
+                onsets.push_back (static_cast<double> (i) / sr);
+            quietSince = i;
+        }
+    }
+    // 120 BPM for beats 0-3 (0.5 s apart), then 60 BPM from beat 4 (1 s apart).
+    const std::vector<double> expected { 0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0 };
+    REQUIRE (onsets.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i)
+        CHECK (std::abs (onsets[i] - expected[i]) < 0.002);
+}

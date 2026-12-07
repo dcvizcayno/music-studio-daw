@@ -20,8 +20,8 @@ namespace ms::app
         for low parts, keys otherwise), with its controllers (CC and pitch bend). Channel 10 becomes a drum track: General MIDI kick,
         snare, clap, hats and toms map to the built-in drum voices (reusing the song's own
         when it has them); other percussion is skipped and counted. Positions are in beats,
-        so the song's tempo is kept, unless the arrangement is empty: then the file's first
-        tempo is adopted. Calls changed().
+        so the song's tempo is kept, unless the arrangement is empty: then the file's tempo
+        is adopted (its first tempo as the song's bpm, later changes as tempo points). Calls changed().
 
         With `generalMidi` (the General MIDI sounds are installed), every part plays the
         General MIDI sound its program change asks for instead, and channel 10 plays a drum

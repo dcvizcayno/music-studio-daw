@@ -182,6 +182,7 @@ namespace ms::engine
         struct AudioClipPlay
         {
             double startBeat = 0.0, endBeat = 0.0, offsetSeconds = 0.0;
+            double startSeconds = 0.0;   // song time of startBeat (the tempo map applied)
             float gain = 1.0f;
             double fadeInBeats = 0.0, fadeOutBeats = 0.0;
             model::FadeShape fadeInShape = model::FadeShape::linear, fadeOutShape = model::FadeShape::linear;
@@ -235,7 +236,10 @@ namespace ms::engine
         };
 
         std::uint64_t eventsHash = 0;
-        double bpm = 120.0;
+        double bpm = 120.0;                         // the song's tempo before its first tempo point
+        std::vector<model::TempoPoint> tempoPoints;  // the tempo map (ADR-0033)
+        [[nodiscard]] double tempoAt (double beat) const noexcept { return model::tempo::at (bpm, tempoPoints, beat); }
+        [[nodiscard]] double secondsAt (double beat) const noexcept { return model::tempo::secondsAt (bpm, tempoPoints, beat); }
         double beatsPerBar = 4.0;
         bool loop = false;
         double loopStart = 0.0, loopEnd = 0.0;
@@ -559,6 +563,7 @@ namespace ms::engine
         loadProblems.clear();
 
         snap->bpm = std::clamp (project.bpm, 20.0, 999.0);
+        snap->tempoPoints = project.tempoPoints;
         snap->beatsPerBar = project.beatsPerBar();
         snap->loop = project.loopEnabled && project.loopEndBeat > project.loopStartBeat + 1.0e-6;
         snap->loopStart = std::max (0.0, project.loopStartBeat);
@@ -821,7 +826,8 @@ namespace ms::engine
                     const auto& asset = assets.at (stem.file);
                     Snapshot::AudioClipPlay play;
                     play.startBeat = std::max (0.0, stem.startBeat);
-                    play.endBeat = play.startBeat + asset->lengthSeconds() * snap->bpm / 60.0;
+                    play.startSeconds = project.secondsAt (play.startBeat);
+                    play.endBeat = project.beatAt (play.startSeconds + asset->lengthSeconds());
                     play.asset = asset.get();
                     play.channel = validChannel (stem.channel);
                     snap->audioClips.push_back (play);
@@ -857,6 +863,7 @@ namespace ms::engine
                     }
                     Snapshot::AudioClipPlay play;
                     play.startBeat = clipStart;
+                    play.startSeconds = project.secondsAt (clipStart);
                     play.endBeat = clipEnd;
                     play.offsetSeconds = clip.audioOffsetSeconds;
                     play.gain = clip.gain;
@@ -1045,9 +1052,25 @@ namespace ms::engine
             const bool scheduleChanged = lastSeen != nullptr && lastSeen != snap && lastSeen->eventsHash != snap->eventsHash;
             lastSeen = snap;
 
-            for (int offset = 0; offset < numSamples; offset += blockSize)
+            for (int offset = 0, n = 0; offset < numSamples; offset += n)
             {
-                const auto n = std::min (blockSize, numSamples - offset);
+                n = std::min (blockSize, numSamples - offset);
+                if (playing.load() && ! snap->tempoPoints.empty() && countIn.load() <= 0.0)
+                {
+                    // Cut the chunk at the next tempo change (and at the loop end, so the
+                    // wrapped part starts a chunk of its own at the loop start's tempo).
+                    const auto at = playhead.load();
+                    const auto beatsPerSample = snap->tempoAt (at) / 60.0 / sampleRate;
+                    auto until = model::tempo::nextChangeAfter (snap->tempoPoints, at);
+                    if (snap->loop && at < snap->loopEnd)
+                        until = std::min (until, snap->loopEnd);
+                    if (std::isfinite (until))
+                    {
+                        const auto samples = static_cast<int> (std::ceil ((until - at) / beatsPerSample - 1.0e-9));
+                        if (samples > 0 && samples < n)
+                            n = samples;
+                    }
+                }
 
                 for (auto& slot : snap->instruments)
                     slot.runtime->midi.clear();
@@ -1417,8 +1440,9 @@ namespace ms::engine
         // 5. Song position: count-in clicks, then schedule notes, play audio clips, click
         if (playing.load())
         {
-            const auto beatsPerSample = snap.bpm / 60.0 / sampleRate;
             auto from = playhead.load();
+            // The process loop cuts chunks at tempo changes, so one tempo holds for the chunk.
+            const auto beatsPerSample = snap.tempoAt (from) / 60.0 / sampleRate;
             int start = 0;   // first sample of the song in this chunk (after a count-in)
 
             if (const auto left = countIn.load(); left > 0.0)
@@ -1560,7 +1584,7 @@ namespace ms::engine
                         keyL = taps[static_cast<size_t> (slot.sidechain)].getReadPointer (0);
                         keyR = taps[static_cast<size_t> (slot.sidechain)].getReadPointer (1);
                     }
-                    fx.builtIn->process (l, r, n, keyL, keyR, snap.bpm);
+                    fx.builtIn->process (l, r, n, keyL, keyR, snap.tempoAt (playhead.load()));
                 }
                 else
                 {
@@ -1907,7 +1931,8 @@ namespace ms::engine
             return;
 
         const auto toBeat = fromBeat + numSamples * beatsPerSample;
-        const auto secondsPerBeat = 60.0 / snap.bpm;
+        const auto chunkSeconds = snap.secondsAt (fromBeat);   // one tempo holds through the chunk
+        const auto secondsPerSample = 60.0 / snap.tempoAt (fromBeat) * beatsPerSample;
 
         for (const auto& clip : snap.audioClips)
         {
@@ -1932,7 +1957,7 @@ namespace ms::engine
             for (int i = first; i < last; ++i)
             {
                 const auto beat = fromBeat + i * beatsPerSample;
-                const auto seconds = clip.offsetSeconds + (beat - clip.startBeat) * secondsPerBeat;
+                const auto seconds = clip.offsetSeconds + (chunkSeconds + i * secondsPerSample - clip.startSeconds);
                 auto pos = seconds * ratio;
                 if (clip.loop && srcFrames > 1)
                 {

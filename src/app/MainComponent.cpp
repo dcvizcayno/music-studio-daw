@@ -125,7 +125,7 @@ namespace ms::app
                 return;
             studio.checkpoint();
             studio.selectClip (song.addAudioClip (studio.selectedTrack(), file.getFullPathName().toStdString(),
-                                                  std::floor (studio.playhead()), asset->lengthSeconds() * song.bpm / 60.0));
+                                                  std::floor (studio.playhead()), song.beatsForSeconds (std::floor (studio.playhead()), asset->lengthSeconds())));
         };
 
         browser.onImportMidi = [this] (const juce::File& file)

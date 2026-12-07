@@ -637,3 +637,26 @@ TEST_CASE ("The co-producer adds, moves, renames and removes markers", "[assista
     REQUIRE (SongTools::run (p, "set_marker", juce::JSON::parse ("{\"marker_id\": " + idText + ", \"remove\": true}")).ok);
     CHECK (p.markers.empty());
 }
+
+TEST_CASE ("The co-producer sets and reads tempo changes", "[assistant][tempo]")
+{
+    model::Project p;
+    auto r = SongTools::run (p, "set_song", json (R"({"bpm": 100, "tempo_changes": [ {"bar": 9, "bpm": 80}, {"bar": 5, "bpm": 120} ]})"));
+    REQUIRE (r.ok);
+    REQUIRE (p.tempoPoints.size() == 2);
+    CHECK (p.tempoPoints[0].beat == 16.0);
+    CHECK (p.tempoPoints[0].bpm == 120.0);
+    CHECK (p.tempoPoints[1].beat == 32.0);
+
+    const auto song = SongTools::describeSong (p);
+    REQUIRE (song["tempo_changes"].size() == 2);
+    CHECK (static_cast<double> (song["tempo_changes"][1]["bar"]) == 9.0);
+
+    CHECK_FALSE (SongTools::run (p, "set_song", json (R"({"tempo_changes": [ {"bar": 1, "bpm": 80} ]})")).ok);
+    CHECK_FALSE (SongTools::run (p, "set_song", json (R"({"tempo_changes": [ {"bar": 3, "bpm": 9000} ]})")).ok);
+    CHECK (p.tempoPoints.size() == 2);
+
+    REQUIRE (SongTools::run (p, "set_song", json (R"({"tempo_changes": []})")).ok);
+    CHECK (p.tempoPoints.empty());
+    CHECK_FALSE (SongTools::describeSong (p).hasProperty ("tempo_changes"));
+}

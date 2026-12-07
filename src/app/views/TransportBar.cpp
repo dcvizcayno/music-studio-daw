@@ -85,7 +85,7 @@ namespace ms::app
         const auto& song = studio.project();
         const auto beat = studio.playhead();
         const auto newPosition = formatPosition (beat, song.beatsPerBar());
-        const auto newTime = formatSeconds (beat * 60.0 / song.bpm);
+        const auto newTime = formatSeconds (song.secondsAt (beat));
         if (newPosition != positionText || newTime != timeText)
         {
             positionText = newPosition;

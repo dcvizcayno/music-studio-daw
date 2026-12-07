@@ -4,6 +4,7 @@
 #include <cmath>
 #include <array>
 #include <cstring>
+#include <limits>
 
 namespace ms::model
 {
@@ -609,6 +610,103 @@ namespace ms::model
         }), automation.end());
     }
 
+    // Tempo map ----------------------------------------------------------------------------
+    namespace tempo
+    {
+        double at (double baseBpm, const std::vector<TempoPoint>& points, double beat) noexcept
+        {
+            auto t = std::clamp (baseBpm, 20.0, 999.0);
+            for (const auto& pt : points)
+            {
+                if (pt.beat > beat + 1.0e-9)
+                    break;
+                t = std::clamp (pt.bpm, 20.0, 999.0);
+            }
+            return t;
+        }
+
+        double secondsAt (double baseBpm, const std::vector<TempoPoint>& points, double beat) noexcept
+        {
+            auto t = std::clamp (baseBpm, 20.0, 999.0);
+            if (beat <= 0.0)
+                return beat * 60.0 / t;
+            double seconds = 0.0, from = 0.0;
+            for (const auto& pt : points)
+            {
+                if (pt.beat >= beat)
+                    break;
+                seconds += (pt.beat - from) * 60.0 / t;
+                from = pt.beat;
+                t = std::clamp (pt.bpm, 20.0, 999.0);
+            }
+            return seconds + (beat - from) * 60.0 / t;
+        }
+
+        double beatAt (double baseBpm, const std::vector<TempoPoint>& points, double seconds) noexcept
+        {
+            auto t = std::clamp (baseBpm, 20.0, 999.0);
+            if (seconds <= 0.0)
+                return seconds * t / 60.0;
+            double from = 0.0, elapsed = 0.0;
+            for (const auto& pt : points)
+            {
+                const auto segment = (pt.beat - from) * 60.0 / t;
+                if (elapsed + segment >= seconds)
+                    break;
+                elapsed += segment;
+                from = pt.beat;
+                t = std::clamp (pt.bpm, 20.0, 999.0);
+            }
+            return from + (seconds - elapsed) * t / 60.0;
+        }
+
+        double nextChangeAfter (const std::vector<TempoPoint>& points, double beat) noexcept
+        {
+            for (const auto& pt : points)
+                if (pt.beat > beat + 1.0e-9)
+                    return pt.beat;
+            return std::numeric_limits<double>::infinity();
+        }
+    }
+
+    double Project::tempoAt (double beat) const noexcept { return tempo::at (bpm, tempoPoints, beat); }
+    double Project::secondsAt (double beat) const noexcept { return tempo::secondsAt (bpm, tempoPoints, beat); }
+    double Project::beatAt (double seconds) const noexcept { return tempo::beatAt (bpm, tempoPoints, seconds); }
+
+    bool Project::setTempoPoint (double beat, double newBpm)
+    {
+        if (! (beat > 1.0e-6) || ! std::isfinite (beat) || ! std::isfinite (newBpm))
+            return false;
+        newBpm = std::clamp (newBpm, 20.0, 999.0);
+        for (auto& pt : tempoPoints)
+            if (std::abs (pt.beat - beat) < 1.0e-6)
+            {
+                pt.bpm = newBpm;
+                changed();
+                return true;
+            }
+        if (tempoPoints.size() >= maxTempoPoints)
+            return false;
+        tempoPoints.push_back ({ beat, newBpm });
+        sortTempoPoints();
+        changed();
+        return true;
+    }
+
+    void Project::removeTempoPoint (size_t index)
+    {
+        if (index < tempoPoints.size())
+        {
+            tempoPoints.erase (tempoPoints.begin() + static_cast<std::ptrdiff_t> (index));
+            changed();
+        }
+    }
+
+    void Project::sortTempoPoints()
+    {
+        std::stable_sort (tempoPoints.begin(), tempoPoints.end(), [] (const TempoPoint& a, const TempoPoint& b) { return a.beat < b.beat; });
+    }
+
     float fadeCurve (FadeShape shape, double t) noexcept
     {
         t = std::clamp (t, 0.0, 1.0);
@@ -671,7 +769,7 @@ namespace ms::model
 
         if (clip->kind == ClipKind::audio)
         {
-            right.audioOffsetSeconds += cut * 60.0 / std::max (1.0, bpm);
+            right.audioOffsetSeconds += secondsBetween (clip->startBeat, beat);
             clip->fadeOutBeats = 0.0;   // fades stay on the outer edges
             right.fadeInBeats = 0.0;
             clip->clampFades();

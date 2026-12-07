@@ -316,6 +316,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** strict track kinds that refuse the other clip type (surprising when dragging between tracks); folders as a separate list beside tracks (two orders to keep in step); bouncing through the master bus (would print the master effects twice).
 - **Known limits:** the range tool spans hidden rows inside a collapsed folder; mixer strips are per channel, not per track, so a folder has no strip of its own.
 
+## ADR-0033: Tempo map
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part D2)
+- **Model:** the song's `bpm` holds from beat 0 until the first `TempoPoint{beat, bpm}`; each point holds until the next (step changes, no ramps). Points sit after beat 0, stay sorted, at most 256, bpm clamped to 20..999. All beat to time maths goes through `model::tempo` (`at`, `secondsAt`, `beatAt`, `nextChangeAfter`) and the Project helpers `tempoAt`, `secondsAt`, `beatAt`, `secondsBetween`, `beatsForSeconds`. Saved as `tempoPoints` only when there are any, so older songs are unchanged.
+- **Engine:** the player cuts each block at the next tempo point, so beats advance at the right rate on both sides of a change. Audio clips play by elapsed seconds from their start (`startSeconds`), so audio is not stretched; a clip's length in beats is worked out from the tempo map when it is recorded, imported, bounced or trimmed. Metronome, MIDI, automation and tempo-synced effects follow the tempo at the playhead.
+- **UI:** a TEMPO strip under the ruler. Double-click empty space to add a change (asks for the bpm), double-click a pill to change it, drag to move (snapped, Alt for free), right-click for Change, Remove, Add here. The transport clock shows real time through the map. One undo step per edit.
+- **Alternatives rejected:** a tempo automation lane with ramps (more work for each clip conversion, little gain for songwriting); time-stretching audio to follow tempo changes (needs a stretcher; may come later as an opt-in clip setting).
+- **Known limits:** loop-recorded takes assume the tempo at the loop start; waveform drawing uses the tempo at the clip start; the looper and the step sequencer preview run at the song's base bpm. MIDI file import brings in the file's tempo changes only when it also adopts the file's tempo (empty arrangement); otherwise the song's tempo map is kept.
+
 ---
 
 ## Dependency and licence register
