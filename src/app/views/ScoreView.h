@@ -21,6 +21,10 @@ namespace ms::app
         void setScore (model::notation::Score, double startBeat);
         [[nodiscard]] const model::notation::Score& score() const noexcept { return current; }
         void setPlayhead (double songBeat);   ///< negative hides it
+        struct ChordSymbol { int bar = 0; int position = 0; juce::String name; };
+        /** Chord names drawn above the treble staff. */
+        void setChords (std::vector<ChordSymbol>);
+        [[nodiscard]] const std::vector<ChordSymbol>& chordSymbols() const noexcept { return chords; }
         void setPalette (Palette);
         /** Lays out for a width and returns the height the score needs. */
         int layoutFor (int width);
@@ -55,6 +59,7 @@ namespace ms::app
         Palette palette;
         juce::Font music;
         std::vector<System> systems;
+        std::vector<ChordSymbol> chords;
     };
 
     /** The Score dock tab (F3): the selected instrument's notes as sheet music, from the
@@ -84,7 +89,7 @@ namespace ms::app
         void saveImage();
 
         Studio& studio;
-        juce::ComboBox sourceBox, keyBox, splitBox;
+        juce::ComboBox sourceBox, keyBox, splitBox, chordBox;
         juce::Label titleLabel;
         ui::IconButton saveButton { "Save the score as a PNG image (black on white, for printing)", ui::icons::save() };
         juce::Viewport viewport;

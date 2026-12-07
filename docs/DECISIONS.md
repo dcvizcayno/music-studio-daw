@@ -234,12 +234,21 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** drawing clefs and noteheads as our own paths (looks amateur next to engraved music); MusicXML export to another program as the only score (needs another app to see anything); a GPL engraving library such as LilyPond or Verovio (licence and size).
 - **Known limits:** one voice per staff (a note cut by a later note on the same staff ends there), no tuplets (notes snap to sixteenths), no clashing-second offsets in chords, no dynamics or articulations, compound metres such as 6/8 are grouped in quarter beats, drum kits are not notated, no PDF (PNG only), read-only (edit notes in the piano roll).
 
+## ADR-0025: Piano hand split, chord symbols and note analysis
+
+- **Status:** Accepted (7 Dec 2026, increment 5 part C)
+- **What:** the Score tab can split notes between the hands automatically ("Hands: automatic", the default) instead of at a fixed key, and can write chord symbols above the staff per bar or per beat. The rack instrument menu gains "Split into left and right hands", which moves the left-hand notes to a new instrument "<name> left hand" (one undo step). The co-producer gains `analyze_notes` (read-only: key, range, average velocity, density, hand counts, chords) and `split_hands`, and `describe_song` reports the detected key.
+- **Model:** `ms::model::analysis` (pure C++, tested). Hand split is a Viterbi pass over note onsets that chooses a split point per onset with soft costs: hand span (strong above an octave, near-impossible above 16 semitones), more than five notes in one hand, register (right hand below F3, left hand above G4), crossing and movement. Soft costs mean an unplayable chord still gets the best split, never a failure. Chord detection scores triads and seventh chords against duration-weighted pitch classes, with penalties for missing tones and extensions and a bonus when the root is in the bass; names are spelled in the detected key, with slash chords for inversions. Weak windows (strength below 0.6) and repeats are not written.
+- **Alternatives rejected:** a fixed split note only (breaks on any left-hand melody or wide right-hand voicing); a trained model (needs data and a runtime we do not ship); sending notes to the co-producer to analyse (network, and slower than local maths).
+- **Known limits:** two hands only (no third staff), no fingering, chord detection knows triads, sixths, sevenths and sus chords, not altered or polychords; analysis ignores drum kits.
+
 ## ADR-0026: CI minutes budget
 
 - **Status:** Accepted (7 Dec 2026, after the 3,000 included minutes ran out)
 - **Why:** GitHub bills hosted runners per OS: Linux x1, Windows x2, macOS x10. One full build was about 90 billed minutes, and every pull request built twice (the PR and the merge to main), so roughly 17 pull requests used the whole monthly allowance.
 - **What:** pull requests and pushes to `main` build and test on Linux only. The full Linux + Windows + macOS build, with the downloadable app packages, runs on demand (Actions > CI > Run workflow) or for a `v*` tag, once per increment. Documentation-only changes do not build. A compiler cache (ccache, restored across runs) skips unchanged files, JUCE above all, on Linux and macOS. Pull requests are merged in batches, each batch checked once on all three systems.
 - **Known limits:** a Windows- or Mac-only break is found at the batch build, not on the pull request that caused it; the planning job adds one billed minute per run.
+- **Update (7 Dec 2026):** the owner made the repository public, so standard hosted runners are free. Pull requests, `main` and tags build all three systems again; the planning job, path filters and compiler cache stay because they still save time. If the repository goes private again, restore the Linux-only rule for pull requests and `main`.
 
 ## ADR-0027: Source published for viewing only, all rights reserved
 

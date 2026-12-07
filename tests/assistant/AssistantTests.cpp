@@ -565,3 +565,49 @@ TEST_CASE ("The co-producer arranges looper pads but cannot record them", "[assi
     REQUIRE (r.ok);
     CHECK (p.looper.pads[2].empty());
 }
+
+TEST_CASE ("The co-producer analyses a part and splits it into hands", "[assistant][analysis]")
+{
+    model::Project p;
+    const auto piano = p.addInstrument ("Piano", model::InstrumentKind::soundfont);
+    const auto pat = p.addPattern ("Song");
+    auto* pattern = p.findPattern (pat);
+    pattern->lengthSteps = 64;
+    const int chords[][3] { { 60, 64, 67 }, { 57, 60, 64 }, { 53, 57, 60 }, { 55, 59, 62 } };   // C Am F G
+    for (int b = 0; b < 4; ++b)
+    {
+        for (const auto k : chords[b])
+            pattern->notes[piano].push_back ({ p.newId(), b * 4.0, 4.0, k + 12, 0.8f });
+        pattern->notes[piano].push_back ({ p.newId(), b * 4.0, 4.0, chords[b][0] - 12, 0.6f });   // the bass note
+    }
+    const auto track = p.addTrack ("Keys");
+    (void) p.addPatternClip (track, pat, 0.0);
+
+    auto r = SongTools::run (p, "analyze_notes", juce::JSON::parse ("{\"instrument_id\": " + juce::String (static_cast<juce::int64> (piano))
+                                                                    + ", \"pattern_id\": " + juce::String (static_cast<juce::int64> (pat)) + "}"));
+    REQUIRE (r.ok);
+    CHECK (r.data["key"].toString() == "C major");
+    CHECK (r.data["lowest"].toString() == "F2");
+    CHECK (static_cast<int> (r.data["left_hand_notes"]) == 4);
+    const auto* found = r.data["chords"].getArray();
+    REQUIRE (found != nullptr);
+    REQUIRE (found->size() == 4);
+    CHECK ((*found)[0]["chord"].toString() == "C");
+    CHECK ((*found)[1]["chord"].toString() == "Am");
+    CHECK ((*found)[2]["chord"].toString() == "F");
+    CHECK ((*found)[3]["chord"].toString() == "G");
+
+    // Whole song: positions in bars.
+    r = SongTools::run (p, "analyze_notes", juce::JSON::parse ("{\"instrument_id\": " + juce::String (static_cast<juce::int64> (piano)) + "}"));
+    REQUIRE (r.ok);
+    CHECK (static_cast<double> (r.data["chords"][1]["bar"]) == 2.0);
+    CHECK (SongTools::describeSong (p)["detected_key"].toString() == "C major");
+
+    r = SongTools::run (p, "split_hands", juce::JSON::parse ("{\"instrument_id\": " + juce::String (static_cast<juce::int64> (piano)) + "}"));
+    REQUIRE (r.ok);
+    const auto left = static_cast<model::Id> (static_cast<juce::int64> (r.data["left_hand_instrument_id"]));
+    REQUIRE (p.findInstrument (left) != nullptr);
+    CHECK (pattern->notes[left].size() == 4);
+    CHECK (pattern->notes[piano].size() == 12);
+    CHECK_FALSE (SongTools::run (p, "analyze_notes", json (R"({"instrument_id": 999999})")).ok);
+}

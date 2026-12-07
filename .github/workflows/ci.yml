@@ -1,9 +1,9 @@
 name: CI
 
-# GitHub-hosted minutes are billed per OS: Linux x1, Windows x2, macOS x10. So pull requests
-# and pushes to main build Linux only; the full Linux + Windows + macOS build (with app
-# packages) runs on demand (Actions > CI > Run workflow) or for a version tag, once per
-# increment. Documentation-only changes do not build at all.
+# The repository is public, so standard GitHub-hosted runners cost nothing: every pull request,
+# push to main and version tag builds Linux, Windows and macOS (with app packages). A manual run
+# (Actions > CI > Run workflow) can build Linux alone. Documentation-only changes do not build.
+# If the repository goes private again, switch pull requests back to Linux only (ADR-0026).
 on:
   push:
     branches: [main]
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       all_systems:
-        description: 'Build Windows and macOS too (Windows costs 2x, macOS 10x the minutes)'
+        description: 'Build Windows and macOS too'
         type: boolean
         default: true
 
@@ -38,7 +38,7 @@ jobs:
           linux='{"name":"Linux (GCC)","os":"ubuntu-24.04","generator":"Ninja"}'
           mac='{"name":"macOS (Apple Silicon)","os":"macos-latest","generator":"Ninja"}'
           win='{"name":"Windows (MSVC)","os":"windows-2022","generator":"Visual Studio 17 2022"}'
-          if [[ "${{ github.ref_type }}" == "tag" || ( "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.all_systems }}" == "true" ) ]]; then
+          if [[ "${{ github.event_name }}" != "workflow_dispatch" || "${{ inputs.all_systems }}" == "true" ]]; then
             echo "matrix={\"include\":[$linux,$mac,$win]}" >> "$GITHUB_OUTPUT"
           else
             echo "matrix={\"include\":[$linux]}" >> "$GITHUB_OUTPUT"

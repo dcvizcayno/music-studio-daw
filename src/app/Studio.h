@@ -84,6 +84,9 @@ namespace ms::app
         }
         [[nodiscard]] juce::File audioEditsFolder() const { return recordingsFolder().getChildFile ("Edits"); }
 
+        /** Moves an instrument's left-hand notes to a new copy of it (one undo step). */
+        model::Id splitIntoHands (model::Id instrumentId);
+
         // Looper (ADR-0023)
         /** The pad's button: an empty pad records a loop (starting the transport), a playing
             pad stops, any other pad starts. While a recording is armed or running on this pad,

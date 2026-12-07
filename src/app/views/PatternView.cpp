@@ -354,6 +354,8 @@ namespace ms::app
             if (inst->kind == model::InstrumentKind::plugin)
                 m.addItem (2, "Show plugin window", owner.studio.player().instrumentPlugin (instrumentId) != nullptr);
             m.addItem (3, "Open piano roll");
+            if (! model::isDrum (inst->kind) && ! (inst->kind == model::InstrumentKind::soundfont && inst->bank == 128))
+                m.addItem (5, "Split into left and right hands");
 
             juce::PopupMenu route;
             route.addItem (100, "Master", true, inst->mixerChannel == 0);
@@ -370,6 +372,11 @@ namespace ms::app
                 auto* i = s.findInstrument (instrumentId);
                 if (i == nullptr || r == 0)
                     return;
+                if (r == 5)
+                {
+                    owner.studio.splitIntoHands (instrumentId);
+                    return;
+                }
                 if (r == 1)
                 {
                     auto* w = new juce::AlertWindow ("Rename instrument", {}, juce::MessageBoxIconType::NoIcon);
