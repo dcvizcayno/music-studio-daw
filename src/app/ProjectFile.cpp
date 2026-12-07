@@ -119,6 +119,8 @@ namespace ms::app
                     set (nv, "length", n.lengthBeats);
                     set (nv, "key", n.key);
                     set (nv, "velocity", n.velocity);
+                    if (n.articulations != 0)  set (nv, "artic", static_cast<int> (n.articulations));
+                    if (n.spelling != 0)       set (nv, "spell", static_cast<int> (n.spelling));
                     values.add (nv);
                 }
                 set (notes, idText (inst).toRawUTF8(), values);
@@ -498,6 +500,8 @@ namespace ms::app
                                 n.lengthBeats = num (nv["length"], 0.25);
                                 n.key = juce::jlimit (0, 127, static_cast<int> (num (nv["key"], 60)));
                                 n.velocity = static_cast<float> (juce::jlimit (0.0, 1.0, num (nv["velocity"], 0.8)));
+                                n.articulations = static_cast<std::uint8_t> (juce::jlimit (0, 63, static_cast<int> (num (nv["artic"], 0))));
+                                n.spelling = static_cast<std::int8_t> (juce::jlimit (-1, 1, static_cast<int> (num (nv["spell"], 0))));
                                 list.push_back (n);
                             }
                     }

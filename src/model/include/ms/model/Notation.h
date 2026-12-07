@@ -3,6 +3,7 @@
 #include <ms/model/Project.h>
 
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -34,14 +35,30 @@ namespace ms::model::notation
         int letter = 0;        ///< 0 C, 1 D, 2 E, 3 F, 4 G, 5 A, 6 B
         int octave = 4;        ///< scientific: middle C is C4
         int accidental = 0;    ///< -2 double flat .. 2 double sharp
+        int source = -1;       ///< index of the note it came from in layout()'s input (-1 = none)
 
         /** Diatonic steps from C0, so one staff position per step. */
         [[nodiscard]] int diatonic() const noexcept { return octave * 7 + letter; }
     };
 
     /** Spells a MIDI key in a key: scale notes as the key writes them, other notes as sharps
-        in sharp keys (and C major) and as flats in flat keys. */
-    [[nodiscard]] Pitch spell (int midiKey, Key);
+        in sharp keys (and C major) and as flats in flat keys. `preference` overrides that
+        for notes outside the key: 1 = sharp, -1 = flat. */
+    [[nodiscard]] Pitch spell (int midiKey, Key, int preference = 0);
+
+    /** Sheet-music articulations, as bits of Note::articulations (ADR-0038). */
+    enum Articulation : std::uint8_t
+    {
+        staccato = 1, tenuto = 2, accent = 4, marcato = 8, fermata = 16, staccatissimo = 32
+    };
+    static constexpr std::array<Articulation, 6> allArticulations { staccato, tenuto, accent, marcato, fermata, staccatissimo };
+    [[nodiscard]] const char* articulationName (Articulation) noexcept;
+
+    /** Accidental edits on a note as it is written in `key`: sharp raises it a semitone and
+        writes it with a sharp, flat lowers it and writes a flat, natural moves it to its
+        letter without an accidental. False when the result would leave the MIDI range. */
+    enum class AccidentalEdit { sharp, flat, natural };
+    bool applyAccidental (Note&, AccidentalEdit, Key, bool preferFlats = false);
 
     /** The accidental the key signature gives a letter (-1, 0 or 1). */
     [[nodiscard]] int signatureAccidental (Key, int letter) noexcept;
@@ -62,6 +79,7 @@ namespace ms::model::notation
         std::vector<Pitch> pitches;   ///< low to high (empty for a rest)
         std::vector<int> shownAccidental;   ///< per pitch: the accidental to print, or 99 for none
         bool tiedToNext = false;      ///< every pitch continues into the next event
+        std::uint8_t articulations = 0;   ///< marks of the notes that start here (none on tied continuations)
 
         [[nodiscard]] bool dotted() const noexcept { return sixteenths == 3 || sixteenths == 6 || sixteenths == 12; }
         /** The undotted value: 1, 2, 4, 8 or 16 sixteenths. */
@@ -72,13 +90,19 @@ namespace ms::model::notation
 
     /** Every piano-roll note an instrument plays in the arrangement, at song positions
         (pattern clips repeat and trim their pattern as playback does), sorted by start. */
-    [[nodiscard]] std::vector<Note> arrangedNotes (const Project&, Id instrument);
+    struct NoteOrigin
+    {
+        Id pattern = invalidId;
+        size_t index = 0;   ///< in the pattern's note list for the instrument
+    };
+    [[nodiscard]] std::vector<Note> arrangedNotes (const Project&, Id instrument, std::vector<NoteOrigin>* origins = nullptr);
 
     struct Options
     {
         Key key {};
         bool autoKey = true;   ///< detect the key from the notes (overrides `key`)
         int splitKey = 60;     ///< notes at or above go to the treble staff (when no hand list)
+        bool preferFlats = false;   ///< notes outside the key are written as flats (unless a note says otherwise)
         /** Optional: one entry per note, true = right hand (treble). Overrides splitKey. */
         std::vector<bool> rightHand;
     };

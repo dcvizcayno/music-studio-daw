@@ -39,6 +39,8 @@ namespace ms::model
         double lengthBeats = 0.25;
         int key = 60;               ///< MIDI note number
         float velocity = 0.8f;      ///< 0..1
+        std::uint8_t articulations = 0;   ///< sheet-music marks, notation::Articulation bits (ADR-0038)
+        std::int8_t spelling = 0;         ///< written as a sharp (1) or flat (-1) when off the key; 0 = as the key prefers
     };
 
     /** One MIDI controller value in a pattern (a CC or pitch bend), relative to the pattern

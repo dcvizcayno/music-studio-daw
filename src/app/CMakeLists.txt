@@ -5,7 +5,7 @@ target_link_libraries(ms_songfile PUBLIC ms_model ms_core ms_juce)
 ms_enable_warnings(ms_songfile)
 
 # Offline export (formats, stems, normalizing, Release Check), separate so tests can use it.
-add_library(ms_export STATIC Export.cpp)
+add_library(ms_export STATIC Export.cpp PdfWriter.cpp)
 target_include_directories(ms_export PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_export PUBLIC ms_engine_juce ms_dsp ms_model ms_core ms_juce)
 ms_enable_warnings(ms_export)

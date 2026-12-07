@@ -374,6 +374,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** recording the performance as audio (doubles disk use and loses the pad files); a separate looper tempo (the looper stays on the song clock, so captured tracks line up).
 - **Known limits:** the free-tempo first loop is timed to the block (a few milliseconds at usual buffer sizes); a tempo map is not followed by captured clips (they are fitted to the base tempo); nothing here was heard on a real audio device (no device on the build machine): the engine behaviour is covered by tests, the view was checked on screen.
 
+## ADR-0038: Editing and printing the score
+
+- **Status:** Accepted (7 Dec 2026, increment 6 part H)
+- **Selecting notes:** clicking a note head in the Score tab selects it (Shift adds, a click on empty paper clears, Esc clears). The layout keeps where every drawn note came from (`Pitch::source`, `NoteOrigin` from `arrangedNotes`), so an edit reaches the pattern note itself. A pattern used by several clips is edited once (origins are de-duplicated), so every linked copy changes, as in the piano roll.
+- **Accidentals:** Sharp, Flat and Natural move the selected notes (`applyAccidental`): sharp raises a semitone, flat lowers one, natural returns a note to its letter in the key. Each note stores a spelling preference (`Note::spelling`, -1 flat, 0 key, +1 sharp), so a raised A reads as A sharp rather than B flat when that is what you wrote. "Prefer flats" spells notes outside the key with flats.
+- **Articulations:** staccato, staccatissimo, tenuto, accent, marcato and fermata as a bit set on the note (`Note::articulations`), drawn with Bravura glyphs opposite the stem (fermata always above). They are notation only: playback ignores them for now.
+- **Delete and zoom:** Delete removes the selected notes. Zoom runs 50 to 300 percent (buttons, Ctrl+plus and Ctrl+minus, Ctrl+wheel); past 100 percent the paper widens and scrolls sideways.
+- **PDF and print:** Export PDF draws the score on white paper at print resolution, cuts it into A4 pages at system breaks (`paginate`) and writes a small PDF 1.4 of page images (`PdfWriter`, Flate-compressed greyscale, no new dependency). Print writes the same PDF to the temp folder and opens it in the system viewer, which owns the printer dialog on every OS. Save PNG stays.
+- **Song file:** note keys `artic` (0 to 63) and `spell` (-1 to 1), written only when set. Old files load unchanged.
+- **Alternatives rejected:** a vector PDF with embedded Bravura (needs font subsetting and a text layout pass; page images at about 150 dpi print cleanly for sheet music); JUCE's print support (not available on all three systems); MusicXML export (later, with a proper exporter).
+- **Known limits:** articulations do not change playback yet; one voice per staff stays (ADR-0024); PDF pages are images, so text in them cannot be searched.
+
 ---
 
 ## Dependency and licence register
