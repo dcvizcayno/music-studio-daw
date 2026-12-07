@@ -105,7 +105,7 @@ namespace ms::app
     }
 
     // =================================================================================
-    class ArrangementView::Ruler final : public juce::Component
+    class ArrangementView::Ruler final : public juce::Component, public juce::TooltipClient
     {
     public:
         explicit Ruler (ArrangementView& o) : owner (o) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
@@ -161,6 +161,24 @@ namespace ms::app
                 }
             }
 
+            // Song markers: a flag with the name, over the bar numbers
+            g.setFont (font (type::caption, Weight::medium));
+            for (const auto& m : song.markers)
+            {
+                const auto r = markerBounds (m, g.getCurrentFont());
+                if (r.getRight() < 0.0f || r.getX() > static_cast<float> (getWidth()))
+                    continue;
+                g.setColour (colour::control);
+                g.fillRoundedRectangle (r, 3.0f);
+                // The flag pole sits on the marker's beat; the label starts past the bar number.
+                const auto x = static_cast<float> (owner.beatToX (m.beat));
+                g.setColour (m.id == draggedMarker ? colour::playhead : colour::accent);
+                g.fillRect (x, r.getY(), 2.0f, static_cast<float> (getHeight()) - r.getY());
+                g.setColour (colour::text);
+                g.drawText (juce::String::fromUTF8 (m.name.c_str()), r.withTrimmedLeft (6.0f).withTrimmedRight (4.0f),
+                            juce::Justification::centredLeft, true);
+            }
+
             // Playhead marker
             const auto px = static_cast<float> (owner.beatToX (owner.studio.playhead()));
             juce::Path tri;
@@ -178,6 +196,30 @@ namespace ms::app
         {
             auto& song = owner.studio.project();
             const auto beat = owner.xToBeat (e.x);
+            draggedMarker = model::invalidId;
+            markerMoved = false;
+
+            if (e.y >= loopStripHeight && ! e.mods.isShiftDown())
+            {
+                if (const auto* m = markerAt (e.position))
+                {
+                    if (e.mods.isPopupMenu())
+                        showMarkerMenu (m->id);
+                    else
+                    {
+                        draggedMarker = m->id;
+                        markerGrab = beat - m->beat;
+                        repaint();
+                    }
+                    return;
+                }
+                if (e.mods.isPopupMenu())
+                {
+                    showRulerMenu (beat);
+                    return;
+                }
+            }
+
             draggingLoop = e.y < loopStripHeight || e.mods.isShiftDown();
             if (draggingLoop)
             {
@@ -197,6 +239,27 @@ namespace ms::app
         void mouseDrag (const juce::MouseEvent& e) override
         {
             auto& song = owner.studio.project();
+            if (draggedMarker != model::invalidId)
+            {
+                if (! markerMoved && e.getDistanceFromDragStart() < 3)
+                    return;
+                if (song.findMarker (draggedMarker) != nullptr)
+                {
+                    auto beat = std::max (0.0, owner.xToBeat (e.x) - markerGrab);
+                    if (! e.mods.isAltDown() && owner.snap != Snap::off)
+                        beat = snapBeat (beat, owner.snap, song.beatsPerBar());
+                    if (! markerMoved)
+                    {
+                        owner.studio.checkpoint();
+                        markerMoved = true;
+                    }
+                    song.moveMarker (draggedMarker, beat);
+                    owner.studio.changed();
+                }
+                return;
+            }
+            if (e.mods.isPopupMenu())
+                return;
             if (draggingLoop)
             {
                 const auto beat = snapBeat (owner.xToBeat (e.x), owner.snap == Snap::off ? Snap::beat : owner.snap, song.beatsPerBar());
@@ -212,10 +275,36 @@ namespace ms::app
             }
         }
 
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (draggedMarker != model::invalidId)
+            {
+                // A click without a drag jumps to the marker.
+                if (! markerMoved)
+                    if (const auto* m = owner.studio.project().findMarker (draggedMarker))
+                        owner.studio.setPlayhead (m->beat);
+                draggedMarker = model::invalidId;
+                repaint();
+            }
+        }
+
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
             if (e.y < loopStripHeight)
+            {
                 owner.studio.toggleLoop();
+                return;
+            }
+            if (const auto* m = markerAt (e.position))
+                renameMarker (m->id);
+            else
+                owner.studio.addMarker (snapBeat (owner.xToBeat (e.x), Snap::bar, owner.studio.project().beatsPerBar()));
+        }
+
+        juce::String getTooltip() override
+        {
+            return "Click to move the playhead. Drag the top strip (or Shift-drag) to set the loop. "
+                   "Double-click to add a marker; drag a marker to move it, right-click it to rename or delete.";
         }
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
@@ -224,6 +313,88 @@ namespace ms::app
         }
 
     private:
+        juce::Rectangle<float> markerBounds (const model::Marker& m, const juce::Font& f) const
+        {
+            const auto x = static_cast<float> (owner.beatToX (m.beat)) + markerLabelOffset;
+            const auto width = std::clamp (juce::GlyphArrangement::getStringWidth (f, juce::String::fromUTF8 (m.name.c_str())) + 12.0f,
+                                           16.0f, 140.0f);
+            return { x, static_cast<float> (loopStripHeight) + 2.0f, width, static_cast<float> (getHeight() - loopStripHeight) - 5.0f };
+        }
+
+        const model::Marker* markerAt (juce::Point<float> p) const
+        {
+            const auto f = font (type::caption, Weight::medium);
+            const auto& markers = owner.studio.project().markers;
+            for (auto it = markers.rbegin(); it != markers.rend(); ++it)   // the later one is drawn on top
+                if (markerBounds (*it, f).withLeft (static_cast<float> (owner.beatToX (it->beat)) - 2.0f).contains (p))
+                    return &*it;
+            return nullptr;
+        }
+
+        void showRulerMenu (double beat)
+        {
+            const auto at = snapBeat (beat, owner.snap == Snap::off ? Snap::beat : owner.snap, owner.studio.project().beatsPerBar());
+            juce::PopupMenu menu;
+            menu.addItem (1, "Add marker here");
+            menu.addItem (2, "Add marker at the playhead (Ctrl+M)");
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, at] (int r)
+            {
+                if (r == 1) owner.studio.addMarker (at);
+                if (r == 2) owner.studio.addMarker (owner.studio.playhead());
+            });
+        }
+
+        void showMarkerMenu (model::Id id)
+        {
+            juce::PopupMenu menu;
+            menu.addItem (1, "Go to marker");
+            menu.addItem (2, "Rename...");
+            menu.addItem (3, "Loop from here to the next marker");
+            menu.addSeparator();
+            menu.addItem (4, "Delete marker");
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, id] (int r)
+            {
+                auto& song = owner.studio.project();
+                const auto* m = song.findMarker (id);
+                if (m == nullptr)
+                    return;
+                if (r == 1) owner.studio.setPlayhead (m->beat);
+                if (r == 2) renameMarker (id);
+                if (r == 3)
+                {
+                    const auto* next = song.nextMarker (m->beat);
+                    const auto end = next != nullptr ? next->beat : m->beat + 4.0 * song.beatsPerBar();
+                    owner.studio.checkpoint();
+                    song.loopStartBeat = m->beat;
+                    song.loopEndBeat = end;
+                    song.loopEnabled = true;
+                    owner.studio.changed();
+                }
+                if (r == 4) owner.studio.removeMarker (id);
+            });
+        }
+
+        void renameMarker (model::Id id)
+        {
+            const auto* m = owner.studio.project().findMarker (id);
+            if (m == nullptr)
+                return;
+            auto* box = new juce::AlertWindow ("Rename marker", {}, juce::MessageBoxIconType::NoIcon, this);
+            box->addTextEditor ("name", juce::String::fromUTF8 (m->name.c_str()));
+            box->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            juce::Component::SafePointer<Ruler> safe (this);
+            box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box, id] (int r)
+            {
+                if (r == 1 && safe != nullptr)
+                {
+                    const auto name = box->getTextEditorContents ("name").trim().substring (0, 64);
+                    if (name.isNotEmpty())
+                        safe->owner.studio.renameMarker (id, name.toStdString());
+                }
+            }), true);
+        }
+
         void scrub (const juce::MouseEvent& e)
         {
             const auto beat = owner.xToBeat (e.x);
@@ -234,6 +405,10 @@ namespace ms::app
         ArrangementView& owner;
         bool draggingLoop = false;
         double loopAnchor = 0.0;
+        model::Id draggedMarker = model::invalidId;
+        double markerGrab = 0.0;
+        static constexpr float markerLabelOffset = 24.0f;   // clears a bar number of up to three digits
+        bool markerMoved = false;
     };
 
     // =================================================================================
