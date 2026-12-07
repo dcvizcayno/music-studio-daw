@@ -360,3 +360,53 @@ TEST_CASE ("General MIDI instruments keep their sound through a save and load", 
     CHECK (b->program == 25);
     CHECK (b->soundFont == "/sounds/Other kit.sf2");
 }
+
+TEST_CASE ("The looper's pads and settings survive a save and load", "[songfile][looper]")
+{
+    model::Project p;
+    p.mixer.push_back ({ "Loops", 1.0f, 0.0f, false, false, {}, {}, 0 });
+    p.looper.recordBars = 4;
+    p.looper.quantize = model::LaunchQuantize::beat;
+    auto& pad = p.looper.pads[3];
+    pad.name = "Bass groove";
+    pad.audioFile = "/loops/bass.wav";
+    pad.lengthBeats = 8.0;
+    pad.gain = 0.5f;
+    pad.mixerChannel = 1;
+    p.looper.pads[15].name = "Named but empty";
+
+    const auto json = app::projectToJson (p);
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    CHECK (back.looper.recordBars == 4);
+    CHECK (back.looper.quantize == model::LaunchQuantize::beat);
+    const auto& b = back.looper.pads[3];
+    CHECK (b.name == "Bass groove");
+    CHECK (b.audioFile == "/loops/bass.wav");
+    CHECK (b.lengthBeats == 8.0);
+    CHECK (b.gain == 0.5f);
+    CHECK (b.mixerChannel == 1);
+    CHECK (back.looper.pads[15].name == "Named but empty");
+    CHECK (back.looper.pads[0].empty());
+
+    // A song without a looper writes no looper key.
+    CHECK_FALSE (app::projectToJson (model::Project {}).contains ("\"looper\""));
+}
+
+TEST_CASE ("Bad looper data in a file is clamped or dropped", "[songfile][looper]")
+{
+    const juce::String json = R"({ "format": "music-studio-song", "version": 3, "bpm": 120,
+        "mixer": [ { "name": "Master" } ],
+        "looper": { "recordBars": 99, "quantize": "sometimes",
+                    "pads": [ { "index": 40, "file": "/x.wav", "lengthBeats": 4 },
+                              { "index": 1, "file": "/y.wav", "lengthBeats": -3, "gain": 9, "channel": 7 } ] } })";
+    model::Project p;
+    REQUIRE (app::projectFromJson (json, p).ok());
+    CHECK (p.looper.recordBars == model::Looper::maxRecordBars);
+    CHECK (p.looper.quantize == model::LaunchQuantize::bar);
+    CHECK (p.looper.pads[1].audioFile == "/y.wav");
+    CHECK (p.looper.pads[1].lengthBeats == 0.0);
+    CHECK (p.looper.pads[1].empty());
+    CHECK (p.looper.pads[1].gain == 2.0f);
+    CHECK (p.looper.pads[1].mixerChannel == 0);
+}

@@ -63,7 +63,7 @@ namespace ms::engine
         void setProject (const model::Project& project);
 
         // Transport
-        void play() noexcept               { chasePending.store (true); playing.store (true); }
+        void play() noexcept               { chasePending.store (true); looperRestart.store (true); playing.store (true); }
         /** Starts playing after `beats` of metronome clicks (a count-in). The playhead waits
             at its position until the count-in ends; captured MIDI keeps its true position, so
             notes played during the count-in land before the playhead. */
@@ -137,6 +137,43 @@ namespace ms::engine
         /** Frees snapshots the audio thread no longer uses. Call from a UI timer. */
         void collectGarbage();
 
+        // Looper (ADR-0023). Pads play in time with a looper clock that starts with the
+        // transport and runs on through arrangement loops and seeks.
+
+        enum class PadState : int { stopped, queuedPlay, playing, queuedStop };
+        enum class LoopRecordPhase : int { none, armed, recording, tail, done, cancelled };
+
+        /** Starts a pad at the next launch boundary (bar, beat or at once), from its loop start.
+            A pad waiting to stop keeps playing instead. */
+        void looperLaunch (int pad) noexcept;
+        /** Stops a pad at the next launch boundary (a pad waiting to start is cancelled). */
+        void looperStop (int pad) noexcept;
+        void looperStopAll() noexcept;
+        [[nodiscard]] PadState looperPadState (int pad) const noexcept;
+        /** Position inside the loop, 0..1 (0 when stopped). */
+        [[nodiscard]] float looperPadProgress (int pad) const noexcept;
+
+        /** Arms a recording into `pad` of `lengthBeats`. A new recording starts on the next bar;
+            an overdub (overdubBase set: the pad's current audio) waits for the pad's next loop
+            start and layers the input onto it. The input is read `latencySamples` late to undo
+            the round trip. At the loop end the pad plays the new audio at once. Message thread.
+            False when a recording is already in progress or the length is invalid. */
+        bool looperRecord (int pad, double lengthBeats, int latencySamples,
+                           std::shared_ptr<const AudioAsset> overdubBase = nullptr);
+        /** Cancels an armed or running recording (a finished one is kept). */
+        void looperCancelRecording() noexcept;
+        [[nodiscard]] LoopRecordPhase looperRecordPhase() const noexcept;
+        [[nodiscard]] int looperRecordPad() const noexcept;
+        [[nodiscard]] bool looperRecordIsOverdub() const noexcept;
+        /** 0..1 through the recording (0 while armed). */
+        [[nodiscard]] float looperRecordProgress() const noexcept;
+        /** When the phase is done: copies the finished loop (latency removed). The pad keeps
+            playing it from the recording until looperReleaseRecording(). Message thread. */
+        bool copyFinishedLoop (int& pad, double& lengthBeats, juce::AudioBuffer<float>& out, double& rate) const;
+        /** Forgets a finished or cancelled recording. Call after setProject() holds the saved
+            loop, so playback moves over without a gap. Message thread. */
+        void looperReleaseRecording();
+
         /** Audio thread. Adds the song into outputs. liveMidi goes to the live instrument.
             `inputs` (the audio input) is played through the mixer channels of tracks that
             monitor their input. */
@@ -164,6 +201,9 @@ namespace ms::engine
         void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
         void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, bool force = false) noexcept;
         void releaseHeldNotes (Snapshot&) noexcept;
+        void renderLooper (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample, int inputOffset) noexcept;
+        void renderPads (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
+        void applyLaunches (Snapshot&, double beat) noexcept;
         /** Sends every controller lane the value in force at `beat` (or its default), so
             playback from anywhere sounds as it does when played from the start. */
         void chaseControllers (Snapshot&, double beat, int sampleOffset, bool defaultsOnly = false) noexcept;
@@ -217,5 +257,18 @@ namespace ms::engine
         const float* const* blockInputs = nullptr;   // the current process() call's audio input
         int blockNumInputs = 0;
         double clickPhase = 0.0, clickEnv = 0.0, clickFreq = 1000.0;
+
+        // Looper
+        struct LoopRecording;
+        static constexpr int numPads = model::Looper::numPads;
+        std::array<std::atomic<int>, numPads> padStates {};
+        std::array<std::atomic<float>, numPads> padProgress {};
+        std::array<double, numPads> padAnchor {};          // audio thread: beat the pad's loop started on
+        std::atomic<LoopRecording*> loopRecording { nullptr };
+        std::unique_ptr<LoopRecording> ownedRecording;     // message thread
+        std::vector<std::pair<std::unique_ptr<LoopRecording>, std::uint64_t>> retiredRecordings;
+        double looperBeat = 0.0;                           // audio thread: the looper clock
+        bool looperRunning = false;
+        std::atomic<bool> looperRestart { false };        // play() restarts the looper clock
     };
 }

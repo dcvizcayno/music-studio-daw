@@ -331,6 +331,32 @@ namespace ms::app
         if (! lanes.isEmpty())
             set (root, "automation", lanes);
 
+        // Looper (optional key): only pads that hold something are written, by index.
+        if (! p.looper.isDefault())
+        {
+            auto lo = obj();
+            set (lo, "recordBars", p.looper.recordBars);
+            set (lo, "quantize", p.looper.quantize == model::LaunchQuantize::beat ? "beat"
+                               : p.looper.quantize == model::LaunchQuantize::off ? "off" : "bar");
+            juce::Array<var> pads;
+            for (int i = 0; i < model::Looper::numPads; ++i)
+            {
+                const auto& pad = p.looper.pads[static_cast<size_t> (i)];
+                if (pad.empty() && pad.name.empty())
+                    continue;
+                auto po = obj();
+                set (po, "index", i);
+                if (! pad.name.empty())       set (po, "name", utf8 (pad.name));
+                if (! pad.audioFile.empty())  set (po, "file", utf8 (pad.audioFile));
+                set (po, "lengthBeats", pad.lengthBeats);
+                set (po, "gain", pad.gain);
+                set (po, "channel", pad.mixerChannel);
+                pads.add (po);
+            }
+            set (lo, "pads", pads);
+            set (root, "looper", lo);
+        }
+
         return juce::JSON::toString (root, false, 6);
     }
 
@@ -665,6 +691,31 @@ namespace ms::app
                 l.id = p.newId();
                 p.automation.push_back (std::move (l));
             }
+
+        // Looper
+        if (const auto& lo = root["looper"]; lo.isObject())
+        {
+            p.looper.recordBars = std::clamp (static_cast<int> (num (lo["recordBars"], 2.0)), 1, model::Looper::maxRecordBars);
+            const auto q = lo["quantize"].toString();
+            p.looper.quantize = q == "beat" ? model::LaunchQuantize::beat : q == "off" ? model::LaunchQuantize::off : model::LaunchQuantize::bar;
+            if (const auto* pads = lo["pads"].getArray())
+                for (const auto& v : *pads)
+                {
+                    const auto index = static_cast<int> (num (v["index"], -1.0));
+                    if (index < 0 || index >= model::Looper::numPads)
+                        continue;
+                    auto& pad = p.looper.pads[static_cast<size_t> (index)];
+                    pad.name = str (v["name"]);
+                    pad.audioFile = str (v["file"]);
+                    const auto length = num (v["lengthBeats"], 0.0);
+                    pad.lengthBeats = std::isfinite (length) ? std::clamp (length, 0.0, 4.0 * 64.0) : 0.0;
+                    const auto gain = num (v["gain"], 1.0);
+                    pad.gain = std::isfinite (gain) ? static_cast<float> (std::clamp (gain, 0.0, 2.0)) : 1.0f;
+                    pad.mixerChannel = static_cast<int> (num (v["channel"], 0.0));
+                    if (pad.mixerChannel < 0 || pad.mixerChannel >= channels)
+                        pad.mixerChannel = 0;
+                }
+        }
 
         // Comp pieces are not stored: build them from the takes.
         for (const auto& t : p.tracks)

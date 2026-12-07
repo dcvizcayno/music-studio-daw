@@ -245,6 +245,16 @@ namespace ms::engine
         std::vector<AutomationPlay> automation;
         std::vector<int> monitorChannels;   // channels that play the audio input (tracks monitoring)
 
+        struct PadPlay
+        {
+            const AudioAsset* asset = nullptr;
+            double lengthBeats = 0.0;
+            float gain = 1.0f;
+            int channel = 0;
+        };
+        std::array<PadPlay, model::Looper::numPads> pads {};
+        double launchQuantum = 4.0;   // beats between launch boundaries; 0 = at once
+
         // Ownership: keeps everything above alive for as long as this snapshot lives.
         std::vector<std::shared_ptr<InstrumentRuntime>> keepInstruments;
         std::vector<std::shared_ptr<EffectRuntime>> keepEffects;
@@ -260,6 +270,28 @@ namespace ms::engine
     };
 
     // ---------------------------------------------------------------------------------
+    struct ProjectPlayer::LoopRecording
+    {
+        int pad = 0;
+        bool overdub = false;
+        double lengthBeats = 0.0;
+        int latency = 0;             // samples read before the loop's first sample
+        int lengthSamples = 0;
+        double rate = 44100.0;
+        juce::AudioBuffer<float> buffer;   // latency + lengthSamples frames, stereo
+        std::atomic<int> phase { static_cast<int> (LoopRecordPhase::armed) };
+        std::atomic<int> written { 0 };
+        double startBeat = 0.0;      // looper clock beat the recording started on (audio thread)
+
+        [[nodiscard]] int total() const noexcept { return latency + lengthSamples; }
+        [[nodiscard]] LoopRecordPhase state() const noexcept { return static_cast<LoopRecordPhase> (phase.load()); }
+        bool advance (LoopRecordPhase from, LoopRecordPhase to) noexcept
+        {
+            auto expected = static_cast<int> (from);
+            return phase.compare_exchange_strong (expected, static_cast<int> (to));
+        }
+    };
+
     ProjectPlayer::ProjectPlayer()
     {
         formats.registerBasicFormats();
@@ -269,9 +301,12 @@ namespace ms::engine
     ProjectPlayer::~ProjectPlayer()
     {
         current.store (nullptr);
+        loopRecording.store (nullptr);
         const std::lock_guard lock (runtimeMutex);
         retired.clear();
         owned.reset();
+        retiredRecordings.clear();
+        ownedRecording.reset();
     }
 
     void ProjectPlayer::prepare (double newSampleRate, int maximumBlockSize)
@@ -322,6 +357,7 @@ namespace ms::engine
     void ProjectPlayer::playWithCountIn (double beats) noexcept
     {
         chasePending.store (true);
+        looperRestart.store (true);
         countIn.store (std::clamp (beats, 0.0, 64.0));
         playing.store (true);
     }
@@ -329,6 +365,8 @@ namespace ms::engine
     void ProjectPlayer::stop() noexcept
     {
         playing.store (false);
+        for (auto& state : padStates)
+            state.store (static_cast<int> (PadState::stopped));
         countIn.store (0.0);
         pendingStopRelease.store (true);
     }
@@ -502,6 +540,10 @@ namespace ms::engine
                     if (! stem.file.empty() && assets.count (stem.file) == 0)
                         assets[stem.file] = loadAudio (stem.file);
 
+        for (const auto& pad : project.looper.pads)
+            if (! pad.audioFile.empty() && assets.count (pad.audioFile) == 0)
+                assets[pad.audioFile] = loadAudio (pad.audioFile);
+
         const std::lock_guard lock (runtimeMutex);
         loadProblems.clear();
 
@@ -513,6 +555,28 @@ namespace ms::engine
 
         const auto numMixer = std::min (static_cast<int> (project.mixer.size()), numChannels);
         auto validChannel = [numMixer] (int c) { return c >= 0 && c < numMixer ? c : 0; };
+
+        // Looper pads
+        snap->launchQuantum = project.looper.quantize == model::LaunchQuantize::bar ? snap->beatsPerBar
+                            : project.looper.quantize == model::LaunchQuantize::beat ? 1.0 : 0.0;
+        for (size_t i = 0; i < snap->pads.size(); ++i)
+        {
+            const auto& pad = project.looper.pads[i];
+            if (pad.empty())
+                continue;
+            const auto it = assets.find (pad.audioFile);
+            if (it == assets.end() || it->second == nullptr || it->second->buffer.getNumSamples() < 2)
+            {
+                loadProblems.push_back ("Looper pad " + std::to_string (i + 1) + ": cannot read " + pad.audioFile);
+                continue;
+            }
+            auto& play = snap->pads[i];
+            play.asset = it->second.get();
+            play.lengthBeats = pad.lengthBeats;
+            play.gain = std::clamp (pad.gain, 0.0f, 2.0f);
+            play.channel = validChannel (pad.mixerChannel);
+            snap->keepAudio.push_back (it->second);
+        }
 
         // Input monitoring: the input plays through each monitoring track's channel, once.
         for (const auto& track : project.tracks)
@@ -940,6 +1004,9 @@ namespace ms::engine
         retired.erase (std::remove_if (retired.begin(), retired.end(), [&] (const auto& r)
                        { return ! deviceRunning || done >= r.second + 2; }),
                        retired.end());
+        retiredRecordings.erase (std::remove_if (retiredRecordings.begin(), retiredRecordings.end(), [&] (const auto& r)
+                                 { return ! deviceRunning || done >= r.second + 2; }),
+                                 retiredRecordings.end());
     }
 
     // ---------------------------------------------------------------------------------
@@ -975,6 +1042,164 @@ namespace ms::engine
         }
 
         blocksDone.fetch_add (1);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Looper, message thread
+
+    namespace
+    {
+        bool validPad (int pad) noexcept { return pad >= 0 && pad < model::Looper::numPads; }
+    }
+
+    void ProjectPlayer::looperLaunch (int pad) noexcept
+    {
+        if (! validPad (pad))
+            return;
+        auto& state = padStates[static_cast<size_t> (pad)];
+        auto expected = static_cast<int> (PadState::stopped);
+        if (! state.compare_exchange_strong (expected, static_cast<int> (PadState::queuedPlay)))
+        {
+            expected = static_cast<int> (PadState::queuedStop);
+            state.compare_exchange_strong (expected, static_cast<int> (PadState::playing));
+        }
+    }
+
+    void ProjectPlayer::looperStop (int pad) noexcept
+    {
+        if (! validPad (pad))
+            return;
+        auto& state = padStates[static_cast<size_t> (pad)];
+        auto expected = static_cast<int> (PadState::playing);
+        if (! state.compare_exchange_strong (expected, static_cast<int> (PadState::queuedStop)))
+        {
+            expected = static_cast<int> (PadState::queuedPlay);
+            state.compare_exchange_strong (expected, static_cast<int> (PadState::stopped));
+        }
+    }
+
+    void ProjectPlayer::looperStopAll() noexcept
+    {
+        for (int pad = 0; pad < numPads; ++pad)
+            looperStop (pad);
+    }
+
+    ProjectPlayer::PadState ProjectPlayer::looperPadState (int pad) const noexcept
+    {
+        return validPad (pad) ? static_cast<PadState> (padStates[static_cast<size_t> (pad)].load()) : PadState::stopped;
+    }
+
+    float ProjectPlayer::looperPadProgress (int pad) const noexcept
+    {
+        return validPad (pad) ? padProgress[static_cast<size_t> (pad)].load (std::memory_order_relaxed) : 0.0f;
+    }
+
+    bool ProjectPlayer::looperRecord (int pad, double lengthBeats, int latencySamples, std::shared_ptr<const AudioAsset> overdubBase)
+    {
+        if (! validPad (pad) || ! (lengthBeats > 0.0) || sampleRate <= 0.0)
+            return false;
+        if (ownedRecording != nullptr)
+            return false;
+
+        const auto* snap = owned.get();
+        const auto bpm = snap != nullptr ? snap->bpm : 120.0;
+        auto rec = std::make_unique<LoopRecording>();
+        rec->pad = pad;
+        rec->overdub = overdubBase != nullptr;
+        rec->lengthBeats = lengthBeats;
+        rec->latency = std::clamp (latencySamples, 0, static_cast<int> (sampleRate));   // at most a second
+        rec->lengthSamples = static_cast<int> (std::llround (lengthBeats * 60.0 / bpm * sampleRate));
+        rec->rate = sampleRate;
+        if (rec->lengthSamples < 2 || rec->lengthSamples > static_cast<int> (sampleRate * 600.0))
+            return false;
+        rec->buffer.setSize (2, rec->total());
+        rec->buffer.clear();
+
+        if (overdubBase != nullptr && overdubBase->buffer.getNumSamples() > 1)
+        {
+            // Lay the old loop in, stretched to the new length, so the input adds onto it.
+            const auto& src = overdubBase->buffer;
+            const auto frames = src.getNumSamples();
+            const auto* srcL = src.getReadPointer (0);
+            const auto* srcR = src.getReadPointer (std::min (1, src.getNumChannels() - 1));
+            auto* outL = rec->buffer.getWritePointer (0, rec->latency);
+            auto* outR = rec->buffer.getWritePointer (1, rec->latency);
+            const auto step = static_cast<double> (frames) / rec->lengthSamples;
+            for (int i = 0; i < rec->lengthSamples; ++i)
+            {
+                const auto pos = i * step;
+                const auto i0 = std::min (static_cast<int> (pos), frames - 1);
+                const auto i1 = std::min (i0 + 1, frames - 1);
+                const auto frac = static_cast<float> (pos - i0);
+                outL[i] = srcL[i0] + frac * (srcL[i1] - srcL[i0]);
+                outR[i] = srcR[i0] + frac * (srcR[i1] - srcR[i0]);
+            }
+        }
+
+        ownedRecording = std::move (rec);
+        loopRecording.store (ownedRecording.get(), std::memory_order_release);
+        return true;
+    }
+
+    void ProjectPlayer::looperCancelRecording() noexcept
+    {
+        if (auto* rec = ownedRecording.get())
+            if (rec->advance (LoopRecordPhase::armed, LoopRecordPhase::cancelled)
+                || rec->advance (LoopRecordPhase::recording, LoopRecordPhase::cancelled))
+                if (! rec->overdub)
+                    padStates[static_cast<size_t> (rec->pad)].store (static_cast<int> (PadState::stopped));
+    }
+
+    ProjectPlayer::LoopRecordPhase ProjectPlayer::looperRecordPhase() const noexcept
+    {
+        const auto* rec = ownedRecording.get();
+        return rec != nullptr ? rec->state() : LoopRecordPhase::none;
+    }
+
+    int ProjectPlayer::looperRecordPad() const noexcept
+    {
+        const auto* rec = ownedRecording.get();
+        return rec != nullptr ? rec->pad : -1;
+    }
+
+    bool ProjectPlayer::looperRecordIsOverdub() const noexcept
+    {
+        const auto* rec = ownedRecording.get();
+        return rec != nullptr && rec->overdub;
+    }
+
+    float ProjectPlayer::looperRecordProgress() const noexcept
+    {
+        const auto* rec = ownedRecording.get();
+        if (rec == nullptr || rec->state() == LoopRecordPhase::armed)
+            return 0.0f;
+        return std::clamp (static_cast<float> (rec->written.load()) / static_cast<float> (std::max (1, rec->total())), 0.0f, 1.0f);
+    }
+
+    bool ProjectPlayer::copyFinishedLoop (int& pad, double& lengthBeats, juce::AudioBuffer<float>& out, double& rate) const
+    {
+        const auto* rec = ownedRecording.get();
+        if (rec == nullptr || rec->state() != LoopRecordPhase::done)
+            return false;
+        pad = rec->pad;
+        lengthBeats = rec->lengthBeats;
+        rate = rec->rate;
+        out.setSize (2, rec->lengthSamples);
+        for (int ch = 0; ch < 2; ++ch)
+            out.copyFrom (ch, 0, rec->buffer, ch, rec->latency, rec->lengthSamples);
+        return true;
+    }
+
+    void ProjectPlayer::looperReleaseRecording()
+    {
+        if (ownedRecording == nullptr)
+            return;
+        loopRecording.store (nullptr, std::memory_order_release);
+        const std::lock_guard lock (runtimeMutex);
+        // The audio thread may still be reading it: free it once it has moved on.
+        if (sampleRate > 0.0)
+            retiredRecordings.emplace_back (std::move (ownedRecording), blocksDone.load());
+        ownedRecording.reset();
     }
 
     void ProjectPlayer::setMidiCapture (bool on) noexcept
@@ -1172,6 +1397,7 @@ namespace ms::engine
 
             const auto songSamples = n - start;
             const auto to = from + songSamples * beatsPerSample;
+            const auto songFrom = from;
 
             if (songSamples > 0 && chasePending.exchange (false))
                 chaseControllers (snap, from, start);
@@ -1216,9 +1442,30 @@ namespace ms::engine
                 from = to;
             }
 
+            if (songSamples > 0)
+                renderLooper (snap, songFrom, start, songSamples, beatsPerSample, offset);
+
             // A seek issued during this block wins over the advanced position.
             if (pendingSeek.load() < 0.0)
                 playhead.store (from);
+        }
+        else
+        {
+            // Stopped: the looper clock restarts with the next play. A recording that was
+            // capturing is dropped; one only finishing its latency tail is complete.
+            looperRunning = false;
+            if (auto* rec = loopRecording.load (std::memory_order_acquire))
+            {
+                if (rec->advance (LoopRecordPhase::recording, LoopRecordPhase::cancelled))
+                    padStates[static_cast<size_t> (rec->pad)].store (static_cast<int> (PadState::stopped));
+                else if (rec->state() == LoopRecordPhase::tail)
+                {
+                    rec->written.store (rec->total());
+                    rec->advance (LoopRecordPhase::tail, LoopRecordPhase::done);
+                }
+            }
+            for (auto& progress : padProgress)
+                progress.store (0.0f, std::memory_order_relaxed);
         }
 
         // 6. Instruments into their mixer channels
@@ -1396,6 +1643,226 @@ namespace ms::engine
                 rt.held.reset (it->key);
             }
             rt.midi.addEvent (data, 3, pos);
+        }
+    }
+
+    // Looper, audio thread
+
+    void ProjectPlayer::applyLaunches (Snapshot& snap, double beat) noexcept
+    {
+        for (size_t i = 0; i < padStates.size(); ++i)
+        {
+            auto& state = padStates[i];
+            auto expected = static_cast<int> (PadState::queuedPlay);
+            if (state.compare_exchange_strong (expected, static_cast<int> (PadState::playing)))
+            {
+                padAnchor[i] = beat;
+                continue;
+            }
+            expected = static_cast<int> (PadState::queuedStop);
+            state.compare_exchange_strong (expected, static_cast<int> (PadState::stopped));
+        }
+        (void) snap;
+    }
+
+    void ProjectPlayer::renderLooper (Snapshot& snap, double songBeat, int sampleOffset, int numSamples,
+                                      double beatsPerSample, int inputOffset) noexcept
+    {
+        if (! looperRunning || looperRestart.exchange (false))
+        {
+            looperBeat = songBeat;   // the clock starts on the song's bar grid
+            looperRunning = true;
+        }
+
+        const auto b0 = looperBeat;
+        const auto b1 = b0 + numSamples * beatsPerSample;
+        auto* rec = loopRecording.load (std::memory_order_acquire);
+        if (rec != nullptr && ! validPad (rec->pad))
+            rec = nullptr;
+        auto firstAtOrAfter = [b0] (double grid, double origin)
+        {
+            auto b = origin + std::ceil ((b0 - origin) / grid) * grid;
+            while (b < b0)
+                b += grid;
+            return b;
+        };
+
+        // Points in this chunk where something happens, in order: launch boundaries, bars
+        // (a new recording starts), the overdubbed pad's loop start, and a recording's end.
+        std::array<double, 5> points {};
+        int count = 0;
+        auto add = [&] (double b) { if (b >= b0 && b < b1 && count < static_cast<int> (points.size())) points[static_cast<size_t> (count++)] = b; };
+        if (snap.launchQuantum > 0.0)
+            add (firstAtOrAfter (snap.launchQuantum, 0.0));
+        else
+            add (b0);
+        if (rec != nullptr)
+        {
+            const auto phase = rec->state();
+            if (phase == LoopRecordPhase::armed)
+            {
+                if (! rec->overdub)
+                    add (firstAtOrAfter (snap.beatsPerBar, 0.0));
+                else
+                {
+                    const auto pad = static_cast<size_t> (rec->pad);
+                    const auto st = static_cast<PadState> (padStates[pad].load());
+                    if ((st == PadState::playing || st == PadState::queuedStop) && rec->lengthBeats > 0.0)
+                        add (firstAtOrAfter (rec->lengthBeats, padAnchor[pad]));
+                }
+            }
+            else if (phase == LoopRecordPhase::recording)
+                add (rec->startBeat + rec->lengthBeats);
+        }
+        std::sort (points.begin(), points.begin() + count);
+
+        int done = 0;
+        int recordFrom = rec != nullptr && (rec->state() == LoopRecordPhase::recording || rec->state() == LoopRecordPhase::tail) ? 0 : -1;
+        for (int p = 0; p < count; ++p)
+        {
+            const auto beat = points[static_cast<size_t> (p)];
+            const auto at = std::clamp (static_cast<int> (std::ceil ((beat - b0) / beatsPerSample)), done, numSamples);
+            renderPads (snap, b0 + done * beatsPerSample, sampleOffset + done, at - done, beatsPerSample);
+            done = at;
+
+            const bool onLaunch = snap.launchQuantum <= 0.0 ? p == 0 && beat == b0   // NOLINT: exact
+                                                            : std::abs (std::remainder (beat, snap.launchQuantum)) < 1.0e-9;
+            if (onLaunch)
+                applyLaunches (snap, beat);
+
+            if (rec == nullptr)
+                continue;
+            const auto pad = static_cast<size_t> (rec->pad);
+            const auto phase = rec->state();
+            if (phase == LoopRecordPhase::armed)
+            {
+                bool start = false;
+                if (! rec->overdub)
+                    start = std::abs (std::remainder (beat, snap.beatsPerBar)) < 1.0e-9;
+                else
+                {
+                    const auto st = static_cast<PadState> (padStates[pad].load());
+                    start = (st == PadState::playing || st == PadState::queuedStop)
+                         && std::abs (std::remainder (beat - padAnchor[pad], rec->lengthBeats)) < 1.0e-9;
+                }
+                if (start && rec->advance (LoopRecordPhase::armed, LoopRecordPhase::recording))
+                {
+                    rec->startBeat = beat;
+                    recordFrom = at;
+                    if (! rec->overdub)
+                        padStates[pad].store (static_cast<int> (PadState::stopped));
+                }
+            }
+            else if (phase == LoopRecordPhase::recording && std::abs (beat - (rec->startBeat + rec->lengthBeats)) < 1.0e-9)
+            {
+                // The loop is complete: the pad plays it from here, while the latency tail fills.
+                padAnchor[pad] = rec->startBeat;
+                padStates[pad].store (static_cast<int> (PadState::playing));
+                rec->advance (LoopRecordPhase::recording, LoopRecordPhase::tail);
+            }
+        }
+        renderPads (snap, b0 + done * beatsPerSample, sampleOffset + done, numSamples - done, beatsPerSample);
+
+        // Capture the input (both the loop and its latency tail).
+        if (rec != nullptr && recordFrom >= 0)
+        {
+            const auto phase = rec->state();
+            if (phase == LoopRecordPhase::recording || phase == LoopRecordPhase::tail)
+            {
+                const auto written = rec->written.load (std::memory_order_relaxed);
+                const auto todo = std::min (numSamples - recordFrom, rec->total() - written);
+                if (todo > 0 && blockNumInputs > 0 && blockInputs[0] != nullptr)
+                {
+                    const auto* inL = blockInputs[0] + inputOffset + sampleOffset + recordFrom;
+                    const auto* inR = blockNumInputs > 1 && blockInputs[1] != nullptr ? blockInputs[1] + inputOffset + sampleOffset + recordFrom : inL;
+                    rec->buffer.addFrom (0, written, inL, todo);
+                    rec->buffer.addFrom (1, written, inR, todo);
+                }
+                if (todo > 0)
+                    rec->written.store (written + todo, std::memory_order_release);
+                if (written + std::max (0, todo) >= rec->total())
+                    rec->advance (LoopRecordPhase::tail, LoopRecordPhase::done);
+            }
+        }
+
+        looperBeat = b1;
+
+        // Progress for the UI
+        for (size_t i = 0; i < padProgress.size(); ++i)
+        {
+            const auto st = static_cast<PadState> (padStates[i].load (std::memory_order_relaxed));
+            const auto length = rec != nullptr && static_cast<size_t> (rec->pad) == i
+                                && (rec->state() == LoopRecordPhase::tail || rec->state() == LoopRecordPhase::done)
+                                    ? rec->lengthBeats : snap.pads[i].lengthBeats;
+            float progress = 0.0f;
+            if ((st == PadState::playing || st == PadState::queuedStop) && length > 0.0)
+                progress = static_cast<float> (std::fmod (std::max (0.0, b1 - padAnchor[i]), length) / length);
+            padProgress[i].store (progress, std::memory_order_relaxed);
+        }
+    }
+
+    void ProjectPlayer::renderPads (Snapshot& snap, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept
+    {
+        if (numSamples <= 0)
+            return;
+        const auto* rec = loopRecording.load (std::memory_order_acquire);
+
+        for (size_t i = 0; i < snap.pads.size(); ++i)
+        {
+            const auto st = static_cast<PadState> (padStates[i].load (std::memory_order_relaxed));
+            if (st != PadState::playing && st != PadState::queuedStop)
+                continue;
+
+            // The source: a just-recorded loop (until the song holds its file), else the pad's audio.
+            const float* srcL = nullptr;
+            const float* srcR = nullptr;
+            int frames = 0;
+            double length = 0.0;
+            const auto& play = snap.pads[i];
+            if (rec != nullptr && static_cast<size_t> (rec->pad) == i
+                && (rec->state() == LoopRecordPhase::tail || rec->state() == LoopRecordPhase::done))
+            {
+                srcL = rec->buffer.getReadPointer (0, rec->latency);
+                srcR = rec->buffer.getReadPointer (1, rec->latency);
+                frames = rec->lengthSamples;
+                length = rec->lengthBeats;
+            }
+            else if (play.asset != nullptr)
+            {
+                const auto& src = play.asset->buffer;
+                srcL = src.getReadPointer (0);
+                srcR = src.getReadPointer (std::min (1, src.getNumChannels() - 1));
+                frames = src.getNumSamples();
+                length = play.lengthBeats;
+            }
+            if (srcL == nullptr || frames < 2 || length <= 0.0)
+            {
+                padStates[i].store (static_cast<int> (PadState::stopped));   // nothing to play (the pad was cleared)
+                continue;
+            }
+
+            const auto channel = static_cast<size_t> (play.asset != nullptr ? play.channel : 0);
+            if (! snap.channels[channel].active)
+                continue;
+            auto& bus = buses[channel];
+            auto* outL = bus.getWritePointer (0) + sampleOffset;
+            auto* outR = bus.getWritePointer (1) + sampleOffset;
+            const auto gain = play.asset != nullptr ? play.gain : 1.0f;
+            const auto framesPerBeat = frames / length;
+            const auto anchor = padAnchor[i];
+
+            for (int s = 0; s < numSamples; ++s)
+            {
+                const auto beat = fromBeat + s * beatsPerSample;
+                if (beat < anchor)
+                    continue;
+                const auto pos = std::fmod (beat - anchor, length) * framesPerBeat;
+                const auto i0 = std::min (static_cast<int> (pos), frames - 1);
+                const auto i1 = i0 + 1 < frames ? i0 + 1 : 0;   // wraps to the loop start
+                const auto frac = static_cast<float> (pos - i0);
+                outL[s] += gain * (srcL[i0] + frac * (srcL[i1] - srcL[i0]));
+                outR[s] += gain * (srcR[i0] + frac * (srcR[i1] - srcR[i0]));
+            }
         }
     }
 
