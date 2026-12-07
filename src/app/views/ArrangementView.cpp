@@ -157,8 +157,9 @@ namespace ms::app
             {
                 const auto x0 = static_cast<float> (owner.beatToX (song.loopStartBeat));
                 const auto x1 = static_cast<float> (owner.beatToX (song.loopEndBeat));
-                const auto c = song.loopEnabled ? colour::accent : colour::textFaint;
-                g.setColour (c.withAlpha (song.loopEnabled ? 0.55f : 0.3f));
+                const bool punchOn = owner.studio.punchEnabled();
+                const auto c = punchOn ? colour::record : song.loopEnabled ? colour::accent : colour::textFaint;
+                g.setColour (c.withAlpha (song.loopEnabled || punchOn ? 0.55f : 0.3f));
                 g.fillRoundedRectangle (juce::Rectangle<float> (x0, loopStrip.getY() + 2.0f, x1 - x0, loopStrip.getHeight() - 3.0f), 2.0f);
                 g.setColour (c);
                 g.fillRect (x0, 2.0f, 2.0f, static_cast<float> (getHeight() - 2));
@@ -395,6 +396,22 @@ namespace ms::app
                 g.setFont (font (type::caption));
                 g.setColour (colour::textFaint);
             }
+            if (t->monitor == model::InputMonitor::always || (t->monitor == model::InputMonitor::armed && t->armed))
+            {
+                // Like the frozen state: what you hear changes, so it leads. A record-coloured dot
+                // carries the signal (a graphic, 3:1); the word stays in text colour for contrast.
+                const juce::String state = "Monitoring";
+                const auto f = font (type::caption, Weight::semibold);
+                const auto w = juce::GlyphArrangement::getStringWidth (f, state) + 10.0f;
+                auto dot = info.removeFromLeft (10).toFloat();
+                g.setColour (colour::record);
+                g.fillEllipse (dot.withSizeKeepingCentre (6.0f, 6.0f).translated (-1.0f, 0.0f));
+                g.setColour (colour::text);
+                g.setFont (f);
+                g.drawText (state, info.removeFromLeft (static_cast<int> (w)), juce::Justification::centredLeft, false);
+                g.setFont (font (type::caption));
+                g.setColour (colour::textFaint);
+            }
             g.drawText (juce::String (clips) + (clips == 1 ? " clip" : " clips") + "   Audio to " + routing,
                         info, juce::Justification::centredLeft, true);
             if (! song.isTrackAudible (*t))   // muted, or another track is soloed
@@ -457,10 +474,19 @@ namespace ms::app
             for (int i = 0; i < 10; ++i)
                 colours.addColouredItem (200 + i, "Colour " + juce::String (i + 1), juce::Colour (model::paletteColour (i)));
 
+            juce::PopupMenu monitor;
+            const auto mode = song.findTrack (trackId)->monitor;
+            monitor.addItem (300, "Off", true, mode == model::InputMonitor::off);
+            monitor.addItem (301, "When armed", true, mode == model::InputMonitor::armed);
+            monitor.addItem (302, "Always", true, mode == model::InputMonitor::always);
+            monitor.addSeparator();
+            monitor.addSectionHeader ("Use headphones: speakers and a mic can feed back");
+
             const auto index = song.trackIndex (trackId);
             juce::PopupMenu m;
             m.addItem (1, "Rename");
             m.addSubMenu ("Audio output", route);
+            m.addSubMenu ("Input monitoring", monitor);
             m.addSubMenu ("Colour", colours);
             m.addSeparator();
             if (const auto* t = song.findTrack (trackId); t != nullptr && t->frozen)
@@ -503,9 +529,15 @@ namespace ms::app
                                     s.tracks.end());
                     owner.studio.changed();
                 }
+                else if (r >= 300 && r < 303)
+                {
+                    const auto picked = r == 300 ? model::InputMonitor::off
+                                      : r == 301 ? model::InputMonitor::armed : model::InputMonitor::always;
+                    owner.studio.setTrackMonitor (trackId, picked);   // may rebuild this header
+                }
                 else if (r >= 100 && r < 200)
                     toggle ([r] (model::Track& t) { t.mixerChannel = r - 100; });
-                else if (r >= 200)
+                else if (r >= 200 && r < 300)
                     toggle ([r] (model::Track& t) { t.colour = model::paletteColour (r - 200); });
             });
         }

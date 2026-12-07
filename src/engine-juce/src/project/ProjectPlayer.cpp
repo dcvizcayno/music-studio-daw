@@ -236,6 +236,7 @@ namespace ms::engine
         std::array<ChannelState, ProjectPlayer::numChannels> channels {};
         std::vector<int> order;   // channels 1..N in mixing order (sources before buses)
         std::vector<AutomationPlay> automation;
+        std::vector<int> monitorChannels;   // channels that play the audio input (tracks monitoring)
 
         // Ownership: keeps everything above alive for as long as this snapshot lives.
         std::vector<std::shared_ptr<InstrumentRuntime>> keepInstruments;
@@ -311,9 +312,16 @@ namespace ms::engine
         sampleRate = 0.0;
     }
 
+    void ProjectPlayer::playWithCountIn (double beats) noexcept
+    {
+        countIn.store (std::clamp (beats, 0.0, 64.0));
+        playing.store (true);
+    }
+
     void ProjectPlayer::stop() noexcept
     {
         playing.store (false);
+        countIn.store (0.0);
         pendingStopRelease.store (true);
     }
 
@@ -496,6 +504,16 @@ namespace ms::engine
 
         const auto numMixer = std::min (static_cast<int> (project.mixer.size()), numChannels);
         auto validChannel = [numMixer] (int c) { return c >= 0 && c < numMixer ? c : 0; };
+
+        // Input monitoring: the input plays through each monitoring track's channel, once.
+        for (const auto& track : project.tracks)
+        {
+            const bool on = track.monitor == model::InputMonitor::always
+                         || (track.monitor == model::InputMonitor::armed && track.armed);
+            const auto c = validChannel (track.mixerChannel);
+            if (on && ! track.muted && std::find (snap->monitorChannels.begin(), snap->monitorChannels.end(), c) == snap->monitorChannels.end())
+                snap->monitorChannels.push_back (c);
+        }
 
         // Mixer: routing graph (order, accepted connections, solo-in-place), then each channel.
         auto routed = project;
@@ -855,9 +873,13 @@ namespace ms::engine
     // ---------------------------------------------------------------------------------
     // Audio thread
 
-    void ProjectPlayer::process (float* const* outputs, int numOutputs, int numSamples, const juce::MidiBuffer& liveMidi) noexcept
+    void ProjectPlayer::process (float* const* outputs, int numOutputs, int numSamples, const juce::MidiBuffer& liveMidi,
+                                 const float* const* inputs, int numInputs) noexcept
     {
         auto* snap = current.load (std::memory_order_acquire);
+        blockInputs = inputs;
+        blockNumInputs = inputs != nullptr ? numInputs : 0;
+        const juce::ScopeGuard forgetInputs { [this] { blockInputs = nullptr; blockNumInputs = 0; } };
 
         if (snap != nullptr && blockSize > 0 && numOutputs > 0 && outputs != nullptr && buses[0].getNumSamples() >= blockSize)
         {
@@ -961,7 +983,8 @@ namespace ms::engine
                     if (scope.blockSize1 + scope.blockSize2 != 1)
                         break;
                     auto& e = captured[static_cast<size_t> (scope.blockSize1 == 1 ? scope.startIndex1 : scope.startIndex2)];
-                    e.beat = playhead.load() + std::clamp (meta.samplePosition, 0, n - 1) * beatsPerSample;
+                    // During a count-in the playhead waits, so the true position is earlier.
+                    e.beat = playhead.load() - countIn.load() + std::clamp (meta.samplePosition, 0, n - 1) * beatsPerSample;
                     e.data[0] = meta.data[0];
                     e.data[1] = meta.data[1];
                     e.data[2] = meta.numBytes == 3 ? meta.data[2] : 0;
@@ -969,10 +992,24 @@ namespace ms::engine
             }
         }
 
-        // 3. Clear the buses
+        // 3. Clear the buses, then add the monitored input (before the channel's effects)
         for (int c = 0; c < numChannels; ++c)
             if (snap.channels[static_cast<size_t> (c)].active)
                 buses[static_cast<size_t> (c)].clear (0, n);
+
+        if (blockNumInputs > 0 && ! snap.monitorChannels.empty())
+        {
+            const auto* inL = blockInputs[0];
+            const auto* inR = blockNumInputs > 1 && blockInputs[1] != nullptr ? blockInputs[1] : inL;
+            if (inL != nullptr)
+                for (const auto c : snap.monitorChannels)
+                    if (snap.channels[static_cast<size_t> (c)].active)
+                    {
+                        auto& bus = buses[static_cast<size_t> (c)];
+                        bus.addFrom (0, 0, inL + offset, n);
+                        bus.addFrom (1, 0, inR + offset, n);
+                    }
+        }
 
         // 4. Automation at this chunk's song position (stopped too, so what you hear
         //    matches the curve under the playhead). Fader gains ramp across the chunk.
@@ -1000,19 +1037,35 @@ namespace ms::engine
                 }
         }
 
-        // 5. Song position: schedule notes, play audio clips, click
+        // 5. Song position: count-in clicks, then schedule notes, play audio clips, click
         if (playing.load())
         {
             const auto beatsPerSample = snap.bpm / 60.0 / sampleRate;
             auto from = playhead.load();
-            const auto to = from + n * beatsPerSample;
+            int start = 0;   // first sample of the song in this chunk (after a count-in)
 
-            if (snap.loop && from < snap.loopEnd && to > snap.loopEnd)
+            if (const auto left = countIn.load(); left > 0.0)
             {
-                const auto firstSamples = std::clamp (static_cast<int> (std::ceil ((snap.loopEnd - from) / beatsPerSample)), 0, n);
-                scheduleSegment (snap, from, snap.loopEnd, 0, beatsPerSample);
-                renderAudioClips (snap, from, 0, firstSamples, beatsPerSample);
-                renderMetronome (from, snap.loopEnd, 0, beatsPerSample);
+                const auto countInSamples = std::clamp (static_cast<int> (std::ceil (left / beatsPerSample - 1.0e-9)), 0, n);
+                const auto clickFrom = from - left;
+                renderMetronome (clickFrom, clickFrom + countInSamples * beatsPerSample, 0, beatsPerSample, true);
+                countIn.store (countInSamples < n ? 0.0 : std::max (0.0, left - n * beatsPerSample));
+                start = countInSamples < n ? countInSamples : n;
+            }
+
+            const auto songSamples = n - start;
+            const auto to = from + songSamples * beatsPerSample;
+
+            if (songSamples <= 0)
+            {
+                // Still counting in: the playhead waits.
+            }
+            else if (snap.loop && from < snap.loopEnd && to > snap.loopEnd)
+            {
+                const auto firstSamples = std::clamp (static_cast<int> (std::ceil ((snap.loopEnd - from) / beatsPerSample)), 0, songSamples);
+                scheduleSegment (snap, from, snap.loopEnd, start, beatsPerSample);
+                renderAudioClips (snap, from, start, firstSamples, beatsPerSample);
+                renderMetronome (from, snap.loopEnd, start, beatsPerSample);
 
                 // Notes still sounding at the loop end stop exactly there.
                 for (auto& slot : snap.instruments)
@@ -1021,23 +1074,23 @@ namespace ms::engine
                     for (int key = 0; key < 128 && rt.held.any(); ++key)
                         if (rt.held.test (static_cast<size_t> (key)))
                         {
-                            rt.midi.addEvent (juce::MidiMessage::noteOff (1, key), std::min (firstSamples, n - 1));
+                            rt.midi.addEvent (juce::MidiMessage::noteOff (1, key), std::min (start + firstSamples, n - 1));
                             rt.held.reset (static_cast<size_t> (key));
                         }
                 }
 
-                const auto rest = n - firstSamples;
+                const auto rest = songSamples - firstSamples;
                 const auto restEnd = snap.loopStart + rest * beatsPerSample;
-                scheduleSegment (snap, snap.loopStart, restEnd, firstSamples, beatsPerSample);
-                renderAudioClips (snap, snap.loopStart, firstSamples, rest, beatsPerSample);
-                renderMetronome (snap.loopStart, restEnd, firstSamples, beatsPerSample);
+                scheduleSegment (snap, snap.loopStart, restEnd, start + firstSamples, beatsPerSample);
+                renderAudioClips (snap, snap.loopStart, start + firstSamples, rest, beatsPerSample);
+                renderMetronome (snap.loopStart, restEnd, start + firstSamples, beatsPerSample);
                 from = restEnd;
             }
             else
             {
-                scheduleSegment (snap, from, to, 0, beatsPerSample);
-                renderAudioClips (snap, from, 0, n, beatsPerSample);
-                renderMetronome (from, to, 0, beatsPerSample);
+                scheduleSegment (snap, from, to, start, beatsPerSample);
+                renderAudioClips (snap, from, start, songSamples, beatsPerSample);
+                renderMetronome (from, to, start, beatsPerSample);
                 from = to;
             }
 
@@ -1270,9 +1323,9 @@ namespace ms::engine
         }
     }
 
-    void ProjectPlayer::renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept
+    void ProjectPlayer::renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, bool force) noexcept
     {
-        if (! metronomeOn.load() || sampleRate <= 0.0)
+        if ((! force && ! metronomeOn.load()) || sampleRate <= 0.0)
             return;
 
         auto* lastSnap = lastSeen;
@@ -1289,7 +1342,11 @@ namespace ms::engine
             const auto beat = fromBeat + i * beatsPerSample;
             if (beat >= nextBeat)
             {
-                const auto barPosition = std::fmod (nextBeat, beatsPerBar);
+                auto barPosition = std::fmod (nextBeat, beatsPerBar);   // negative during a count-in from bar 1
+                if (barPosition < -1.0e-6)
+                    barPosition += beatsPerBar;
+                if (std::abs (barPosition - beatsPerBar) < 1.0e-6)
+                    barPosition = 0.0;
                 clickFreq = barPosition < 1.0e-6 ? 1760.0 : 1320.0;
                 clickEnv = 1.0;
                 clickPhase = 0.0;

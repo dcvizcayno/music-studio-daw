@@ -167,4 +167,51 @@ namespace ms::model
             song.changed();
         return moved;
     }
+
+    std::vector<RecordedNote> notesInRange (const std::vector<RecordedNote>& notes, double from, double to)
+    {
+        std::vector<RecordedNote> kept;
+        if (to <= from)
+            return kept;
+        for (auto n : notes)
+        {
+            if (n.startBeat < from - 1.0e-9 || n.startBeat >= to)
+                continue;
+            n.lengthBeats = std::max (minNoteBeats, std::min (n.lengthBeats, to - n.startBeat));
+            kept.push_back (n);
+        }
+        return kept;
+    }
+
+    int clearAudioRange (Project& song, Id trackId, double from, double to)
+    {
+        auto* track = song.findTrack (trackId);
+        if (track == nullptr || to <= from)
+            return 0;
+
+        std::vector<Id> crossing;
+        for (const auto& c : track->clips)
+            if (c.kind == ClipKind::audio && c.startBeat < to && c.endBeat() > from)
+                crossing.push_back (c.id);
+        if (crossing.empty())
+            return 0;
+
+        // Cut at both edges (splitClip ignores cuts too close to a clip's ends), then
+        // drop every audio piece that lies inside the range.
+        for (const auto id : crossing)
+        {
+            const auto right = song.splitClip (id, from);
+            song.splitClip (right != invalidId ? right : id, to);
+        }
+        track = song.findTrack (trackId);
+        std::vector<Id> inside;
+        constexpr double slack = 1.0 / 64.0;
+        for (const auto& c : track->clips)
+            if (c.kind == ClipKind::audio && c.startBeat >= from - slack && c.endBeat() <= to + slack)
+                inside.push_back (c.id);
+        for (const auto id : inside)
+            song.removeClip (id);
+        return static_cast<int> (std::max (inside.size(), crossing.size()));
+    }
 }
+

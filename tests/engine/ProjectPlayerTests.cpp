@@ -669,3 +669,77 @@ TEST_CASE ("Live MIDI is captured with its song position while recording", "[pla
     player.takeCapturedMidi (got);
     CHECK (got.empty());
 }
+
+TEST_CASE ("A count-in clicks first, then plays from the playhead", "[player][recording]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project song;   // nothing to play: only clicks are heard
+    song.bpm = 120.0;      // one beat = 24000 samples
+    player.setProject (song);
+    player.setPlayheadBeat (8.0);
+    render (player, 1);    // applies the seek
+
+    player.playWithCountIn (4.0);
+    CHECK (player.isPlaying());
+    const auto clicks = render (player, 300);   // 76800 samples, 3.2 beats: still counting in
+    CHECK (clicks.peak() > 0.1f);                // the metronome is off, but count-in clicks anyway
+    CHECK_THAT (player.playheadBeat(), Catch::Matchers::WithinAbs (8.0, 1e-9));
+    CHECK_THAT (player.countInBeatsLeft(), Catch::Matchers::WithinAbs (0.8, 0.01));
+
+    // MIDI played now lands before the playhead (a pickup).
+    player.setMidiCapture (true);
+    juce::MidiBuffer live;
+    live.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+    std::vector<float> l (block), r (block);
+    float* outs[2] { l.data(), r.data() };
+    player.process (outs, 2, block, live);
+    std::vector<engine::ProjectPlayer::CapturedMidi> got;
+    player.takeCapturedMidi (got);
+    REQUIRE (got.size() == 1);
+    CHECK_THAT (got[0].beat, Catch::Matchers::WithinAbs (8.0 - 0.8, 0.02));
+
+    render (player, 100);   // past the end of the count-in
+    CHECK (player.countInBeatsLeft() == 0.0);
+    CHECK (player.playheadBeat() > 8.0);
+    CHECK (player.playheadBeat() < 8.0 + 1.0);
+
+    player.playWithCountIn (4.0);
+    player.stop();
+    CHECK (player.countInBeatsLeft() == 0.0);
+}
+
+TEST_CASE ("Input monitoring plays the input through the track's channel", "[player][recording]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto song = model::Project::createDemo();   // stopped: silent apart from the input
+    REQUIRE (song.mixer.size() > 1);
+    const auto track = song.addTrack ("Mic");
+    song.findTrack (track)->mixerChannel = 1;
+
+    std::vector<float> in (block, 0.25f), l (block), r (block);
+    const float* ins[1] { in.data() };
+    float* outs[2] { l.data(), r.data() };
+    const juce::MidiBuffer none;
+    auto peakWith = [&] (model::InputMonitor mode, bool armed)
+    {
+        song.findTrack (track)->monitor = mode;
+        song.findTrack (track)->armed = armed;
+        player.setProject (song);
+        float peak = 0.0f;
+        for (int b = 0; b < 8; ++b)   // let fader ramps settle
+        {
+            std::fill (l.begin(), l.end(), 0.0f);
+            std::fill (r.begin(), r.end(), 0.0f);
+            player.process (outs, 2, block, none, ins, 1);
+            peak = std::max (std::fabs (l[block - 1]), std::fabs (r[block - 1]));
+        }
+        return peak;
+    };
+
+    CHECK (peakWith (model::InputMonitor::off, true) == 0.0f);
+    CHECK (peakWith (model::InputMonitor::armed, false) == 0.0f);
+    CHECK (peakWith (model::InputMonitor::armed, true) > 0.01f);
+    CHECK (peakWith (model::InputMonitor::always, false) > 0.01f);
+}

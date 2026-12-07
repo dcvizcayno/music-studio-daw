@@ -64,6 +64,12 @@ namespace ms::engine
 
         // Transport
         void play() noexcept               { playing.store (true); }
+        /** Starts playing after `beats` of metronome clicks (a count-in). The playhead waits
+            at its position until the count-in ends; captured MIDI keeps its true position, so
+            notes played during the count-in land before the playhead. */
+        void playWithCountIn (double beats) noexcept;
+        /** Beats of count-in still to go (0 when none is running). */
+        [[nodiscard]] double countInBeatsLeft() const noexcept { return countIn.load (std::memory_order_relaxed); }
         void stop() noexcept;
         void setPlayheadBeat (double beat) noexcept;
         [[nodiscard]] double playheadBeat() const noexcept { return playhead.load (std::memory_order_relaxed); }
@@ -126,8 +132,11 @@ namespace ms::engine
         /** Frees snapshots the audio thread no longer uses. Call from a UI timer. */
         void collectGarbage();
 
-        /** Audio thread. Adds the song into outputs. liveMidi goes to the live instrument. */
-        void process (float* const* outputs, int numOutputs, int numSamples, const juce::MidiBuffer& liveMidi) noexcept;
+        /** Audio thread. Adds the song into outputs. liveMidi goes to the live instrument.
+            `inputs` (the audio input) is played through the mixer channels of tracks that
+            monitor their input. */
+        void process (float* const* outputs, int numOutputs, int numSamples, const juce::MidiBuffer& liveMidi,
+                      const float* const* inputs = nullptr, int numInputs = 0) noexcept;
 
     private:
         struct InstrumentRuntime;
@@ -148,7 +157,7 @@ namespace ms::engine
         void renderChunk (Snapshot&, float* const* outputs, int numOutputs, int offset, int numSamples, const juce::MidiBuffer* liveMidi) noexcept;
         void scheduleSegment (Snapshot&, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept;
         void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
-        void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept;
+        void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, bool force = false) noexcept;
         void releaseHeldNotes (Snapshot&) noexcept;
         void prepareRuntimesLocked();
 
@@ -171,6 +180,7 @@ namespace ms::engine
         // Transport (atomics shared with the audio thread)
         std::atomic<bool> playing { false };
         std::atomic<bool> metronomeOn { false };
+        std::atomic<double> countIn { 0.0 };
         std::atomic<double> playhead { 0.0 };
         std::atomic<double> pendingSeek { -1.0 };
         std::atomic<bool> pendingStopRelease { false };
@@ -194,6 +204,8 @@ namespace ms::engine
         std::array<PeakHold, numChannels> peaks;
         std::array<float, numChannels> smoothedL {}, smoothedR {};
         Snapshot* lastSeen = nullptr;
+        const float* const* blockInputs = nullptr;   // the current process() call's audio input
+        int blockNumInputs = 0;
         double clickPhase = 0.0, clickEnv = 0.0, clickFreq = 1000.0;
     };
 }
