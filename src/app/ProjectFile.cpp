@@ -349,7 +349,12 @@ namespace ms::app
             auto lo = obj();
             set (lo, "recordBars", p.looper.recordBars);
             set (lo, "quantize", p.looper.quantize == model::LaunchQuantize::beat ? "beat"
-                               : p.looper.quantize == model::LaunchQuantize::off ? "off" : "bar");
+                               : p.looper.quantize == model::LaunchQuantize::off ? "off"
+                               : p.looper.quantize == model::LaunchQuantize::loop ? "loop" : "bar");
+            if (p.looper.bankSize != 16)         set (lo, "bankSize", p.looper.bankSize);
+            if (p.looper.hearInput)              set (lo, "hearInput", true);
+            if (! p.looper.capturePerformance)   set (lo, "capturePerformance", false);
+            if (p.looper.firstLoopSetsTempo)     set (lo, "firstLoopSetsTempo", true);
             juce::Array<var> pads;
             for (int i = 0; i < model::Looper::numPads; ++i)
             {
@@ -363,6 +368,17 @@ namespace ms::app
                 set (po, "lengthBeats", pad.lengthBeats);
                 set (po, "gain", pad.gain);
                 set (po, "channel", pad.mixerChannel);
+                if (pad.group > 0)   set (po, "group", pad.group);
+                if (pad.oneShot)     set (po, "oneShot", true);
+                auto layers = [&] (const std::vector<std::string>& files)
+                {
+                    juce::Array<var> arr;
+                    for (const auto& f : files)
+                        arr.add (utf8 (f));
+                    return arr;
+                };
+                if (! pad.undoLayers.empty())  set (po, "undoLayers", layers (pad.undoLayers));
+                if (! pad.redoLayers.empty())  set (po, "redoLayers", layers (pad.redoLayers));
                 pads.add (po);
             }
             set (lo, "pads", pads);
@@ -760,9 +776,14 @@ namespace ms::app
         // Looper
         if (const auto& lo = root["looper"]; lo.isObject())
         {
-            p.looper.recordBars = std::clamp (static_cast<int> (num (lo["recordBars"], 2.0)), 1, model::Looper::maxRecordBars);
+            p.looper.recordBars = std::clamp (static_cast<int> (num (lo["recordBars"], 2.0)), 0, model::Looper::maxRecordBars);
             const auto q = lo["quantize"].toString();
-            p.looper.quantize = q == "beat" ? model::LaunchQuantize::beat : q == "off" ? model::LaunchQuantize::off : model::LaunchQuantize::bar;
+            p.looper.quantize = q == "beat" ? model::LaunchQuantize::beat : q == "off" ? model::LaunchQuantize::off
+                              : q == "loop" ? model::LaunchQuantize::loop : model::LaunchQuantize::bar;
+            p.looper.bankSize = static_cast<int> (num (lo["bankSize"], 16.0)) == 8 ? 8 : 16;
+            p.looper.hearInput = flag (lo["hearInput"], false);
+            p.looper.capturePerformance = flag (lo["capturePerformance"], true);
+            p.looper.firstLoopSetsTempo = flag (lo["firstLoopSetsTempo"], false);
             if (const auto* pads = lo["pads"].getArray())
                 for (const auto& v : *pads)
                 {
@@ -779,6 +800,17 @@ namespace ms::app
                     pad.mixerChannel = static_cast<int> (num (v["channel"], 0.0));
                     if (pad.mixerChannel < 0 || pad.mixerChannel >= channels)
                         pad.mixerChannel = 0;
+                    pad.group = std::clamp (static_cast<int> (num (v["group"], 0.0)), 0, model::LooperPad::numGroups);
+                    pad.oneShot = flag (v["oneShot"], false);
+                    auto readLayers = [&] (const var& arr, std::vector<std::string>& out)
+                    {
+                        if (const auto* a = arr.getArray())
+                            for (const auto& f : *a)
+                                if (out.size() < model::LooperPad::maxLayers && f.isString() && f.toString().isNotEmpty())
+                                    out.push_back (f.toString().toStdString());
+                    };
+                    readLayers (v["undoLayers"], pad.undoLayers);
+                    readLayers (v["redoLayers"], pad.redoLayers);
                 }
         }
 

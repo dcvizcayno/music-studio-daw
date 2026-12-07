@@ -176,6 +176,42 @@ namespace ms::engine
             False when a recording is already in progress or the length is invalid. */
         bool looperRecord (int pad, double lengthBeats, int latencySamples,
                            std::shared_ptr<const AudioAsset> overdubBase = nullptr);
+
+        /** How a new (not overdub) recording starts. ADR-0037. */
+        struct LoopRecordStart
+        {
+            bool atOnce = false;        ///< start on the next block, not the next bar (a free first loop)
+            double countInBeats = 0.0;  ///< wait at least this long on the looper clock before the bar it starts on
+        };
+        /** A recording of open length (lengthBeats <= 0) runs until looperCloseRecording(), or 32 bars. */
+        bool looperRecord (int pad, double lengthBeats, int latencySamples, LoopRecordStart);
+        /** Ends an open recording: at once when it started at once, else on the next bar. */
+        void looperCloseRecording() noexcept;
+        /** True for an open-length recording that has not been given its length yet. */
+        [[nodiscard]] bool looperRecordIsOpen() const noexcept;
+        /** The looper beat a finished recording started on (where its first pass lies). */
+        [[nodiscard]] double looperRecordStartBeat() const noexcept;
+
+        /** A pad started or stopped sounding, on the looper clock (see model::looper::PadEvent). */
+        struct LooperEvent
+        {
+            int pad = 0;
+            bool started = false;
+            double beat = 0.0;
+            double anchorBeat = 0.0;
+        };
+        /** Moves the pad events since the last call into `out`. Message thread. */
+        void takeLooperEvents (std::vector<LooperEvent>& out);
+        /** The looper clock (a straight timeline from where the transport started). */
+        [[nodiscard]] double looperClockBeat() const noexcept { return looperClock.load (std::memory_order_relaxed); }
+        /** The next tempo change keeps playing pads at their place in time rather than in
+            beats (a free first loop sets the tempo while it plays). */
+        void looperKeepTimeOnTempoChange() noexcept { keepTimeOnTempo.store (true); }
+        /** Peak level of the audio input since the last call, 0..1+. */
+        [[nodiscard]] float takeLooperInputLevel() noexcept { return inputLevel.exchange (0.0f); }
+
+        /** A tap this soon after a launch point still counts for it (the pad starts in phase). */
+        static constexpr double lateTapGraceSeconds = 0.08;
         /** Cancels an armed or running recording (a finished one is kept). */
         void looperCancelRecording() noexcept;
         [[nodiscard]] LoopRecordPhase looperRecordPhase() const noexcept;
@@ -220,6 +256,9 @@ namespace ms::engine
         void renderLooper (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample, int inputOffset) noexcept;
         void renderPads (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
         void applyLaunches (Snapshot&, double beat) noexcept;
+        void startPad (Snapshot&, size_t pad, double anchor, double beat) noexcept;
+        void stopPad (size_t pad, double beat) noexcept;
+        void pushLooperEvent (int pad, bool started, double beat, double anchor) noexcept;
         /** Sends every controller lane the value in force at `beat` (or its default), so
             playback from anywhere sounds as it does when played from the start. */
         void chaseControllers (Snapshot&, double beat, int sampleOffset, bool defaultsOnly = false) noexcept;
@@ -291,5 +330,14 @@ namespace ms::engine
         double looperBeat = 0.0;                           // audio thread: the looper clock
         bool looperRunning = false;
         std::atomic<bool> looperRestart { false };        // play() restarts the looper clock
+        LoopRecordStart nextRecordStart {};                // message thread: for the fixed-length overload
+        double lastLaunchBeat = -1.0e300;                  // audio thread: the last launch point applied
+        double lastLooperBpm = 0.0;                        // audio thread
+        std::atomic<double> looperClock { 0.0 };
+        std::atomic<bool> keepTimeOnTempo { false };
+        std::atomic<float> inputLevel { 0.0f };
+        static constexpr int looperEventCapacity = 1024;
+        juce::AbstractFifo looperEventFifo { looperEventCapacity };
+        std::array<LooperEvent, looperEventCapacity> looperEvents {};
     };
 }
