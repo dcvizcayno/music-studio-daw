@@ -334,6 +334,12 @@ namespace ms::model
         return it != tracks.end() ? &*it : nullptr;
     }
 
+    const Track* Project::findTrack (Id id) const
+    {
+        auto it = std::find_if (tracks.begin(), tracks.end(), [id] (const auto& t) { return t.id == id; });
+        return it != tracks.end() ? &*it : nullptr;
+    }
+
     Clip* Project::findClip (Id clipId, Track** owner)
     {
         for (auto& t : tracks)
@@ -396,12 +402,34 @@ namespace ms::model
         return patterns.back().id;
     }
 
-    Id Project::addTrack (std::string name)
+    const char* trackKindName (TrackKind k) noexcept
+    {
+        switch (k)
+        {
+            case TrackKind::midi:   return "midi";
+            case TrackKind::bus:    return "bus";
+            case TrackKind::folder: return "folder";
+            case TrackKind::audio:  break;
+        }
+        return "audio";
+    }
+
+    TrackKind trackKindFromName (const std::string& name, TrackKind fallback) noexcept
+    {
+        if (name == "audio") return TrackKind::audio;
+        if (name == "midi") return TrackKind::midi;
+        if (name == "bus") return TrackKind::bus;
+        if (name == "folder") return TrackKind::folder;
+        return fallback;
+    }
+
+    Id Project::addTrack (std::string name, TrackKind kind)
     {
         Track t;
         t.id = newId();
         t.name = std::move (name);
-        t.colour = paletteColour (static_cast<int> (tracks.size()) + 3);
+        t.kind = kind;
+        t.colour = kind == TrackKind::folder ? 0xff8a8f98u : paletteColour (static_cast<int> (tracks.size()) + 3);
         t.mixerChannel = 0;
         tracks.push_back (std::move (t));
         changed();
@@ -708,7 +736,132 @@ namespace ms::model
 
     bool Project::isTrackAudible (const Track& t) const noexcept
     {
-        return ! t.muted && (t.solo || ! anyTrackSoloed());
+        bool muted = false, soloed = false;
+        int guard = 0;
+        for (const auto* at = &t; at != nullptr && guard++ < 64; at = parentFolder (*at))
+        {
+            muted = muted || at->muted;
+            soloed = soloed || at->solo;
+        }
+        return ! muted && (soloed || ! anyTrackSoloed());
+    }
+
+    const Track* Project::parentFolder (const Track& t) const noexcept
+    {
+        if (t.folder == invalidId || t.folder == t.id)
+            return nullptr;
+        const auto* f = findTrack (t.folder);
+        return f != nullptr && f->kind == TrackKind::folder ? f : nullptr;
+    }
+
+    int Project::trackDepth (const Track& t) const noexcept
+    {
+        int depth = 0;
+        for (const auto* f = parentFolder (t); f != nullptr && depth < 64; f = parentFolder (*f))
+            ++depth;
+        return depth;
+    }
+
+    bool Project::isInside (const Track& t, Id folderId) const noexcept
+    {
+        int guard = 0;
+        for (const auto* f = parentFolder (t); f != nullptr && guard++ < 64; f = parentFolder (*f))
+            if (f->id == folderId)
+                return true;
+        return false;
+    }
+
+    bool Project::isTrackShown (const Track& t) const noexcept
+    {
+        int guard = 0;
+        for (const auto* f = parentFolder (t); f != nullptr && guard++ < 64; f = parentFolder (*f))
+            if (f->collapsed)
+                return false;
+        return true;
+    }
+
+    int Project::blockEnd (int index) const noexcept
+    {
+        if (index < 0 || index >= static_cast<int> (tracks.size()))
+            return index;
+        const auto id = tracks[static_cast<size_t> (index)].id;
+        auto end = index + 1;
+        while (end < static_cast<int> (tracks.size()) && isInside (tracks[static_cast<size_t> (end)], id))
+            ++end;
+        return end;
+    }
+
+    bool Project::moveTrackBlock (Id trackId, int newIndex)
+    {
+        const auto from = trackIndex (trackId);
+        if (from < 0)
+            return false;
+        const auto end = blockEnd (from);
+        std::vector<Track> block (std::make_move_iterator (tracks.begin() + from), std::make_move_iterator (tracks.begin() + end));
+        tracks.erase (tracks.begin() + from, tracks.begin() + end);
+        const auto to = std::clamp (newIndex, 0, static_cast<int> (tracks.size()));
+        tracks.insert (tracks.begin() + to, std::make_move_iterator (block.begin()), std::make_move_iterator (block.end()));
+        changed();
+        return to != from;
+    }
+
+    bool Project::setTrackFolder (Id trackId, Id folderId)
+    {
+        auto* t = findTrack (trackId);
+        if (t == nullptr)
+            return false;
+        if (folderId != invalidId)
+        {
+            const auto* f = findTrack (folderId);
+            if (f == nullptr || f->kind != TrackKind::folder || folderId == trackId || isInside (*f, trackId))
+                return false;
+        }
+        const auto oldFolder = t->folder;
+        if (oldFolder == folderId)
+            return false;
+
+        // Keep folders together: the block goes to the end of its new folder's block (or,
+        // leaving for root level, just after the block of the folder it left). Both ends are
+        // measured before the track changes folder.
+        const auto anchor = folderId != invalidId ? folderId : oldFolder;
+        const auto from = trackIndex (trackId);
+        const auto blockLength = blockEnd (from) - from;
+        auto anchorEnd = anchor != invalidId ? blockEnd (trackIndex (anchor)) : -1;
+        t->folder = folderId;
+        if (anchorEnd >= 0)
+        {
+            if (anchorEnd > from)
+                anchorEnd -= blockLength;   // counted with the moving block taken out
+            moveTrackBlock (trackId, anchorEnd);
+        }
+        changed();
+        return true;
+    }
+
+    bool Project::removeTrack (Id trackId)
+    {
+        const auto index = trackIndex (trackId);
+        if (index < 0)
+            return false;
+        const auto parent = tracks[static_cast<size_t> (index)].folder;
+        for (auto& t : tracks)
+            if (t.folder == trackId)
+                t.folder = parent;   // one level up, clips untouched
+        tracks.erase (tracks.begin() + index);
+        changed();
+        return true;
+    }
+
+    void Project::updateTrackKind (Track& t) noexcept
+    {
+        if (! t.holdsClips() || t.clips.empty())
+            return;
+        const bool anyPattern = std::any_of (t.clips.begin(), t.clips.end(), [] (const Clip& c) { return c.kind == ClipKind::pattern; });
+        const bool anyAudio = std::any_of (t.clips.begin(), t.clips.end(), [] (const Clip& c) { return c.kind == ClipKind::audio; });
+        if (t.kind == TrackKind::audio && anyPattern && ! anyAudio)
+            t.kind = TrackKind::midi;
+        else if (t.kind == TrackKind::midi && anyAudio && ! anyPattern)
+            t.kind = TrackKind::audio;
     }
 
     Id Project::addPatternClip (Id trackId, Id patternId, double startBeat)
@@ -725,6 +878,7 @@ namespace ms::model
         c.startBeat = std::max (0.0, startBeat);
         c.lengthBeats = pattern->lengthBeats();
         track->clips.push_back (c);
+        updateTrackKind (*track);
         changed();
         return c.id;
     }
@@ -742,6 +896,7 @@ namespace ms::model
         c.startBeat = std::max (0.0, startBeat);
         c.lengthBeats = std::max (0.25, lengthBeats);
         track->clips.push_back (c);
+        updateTrackKind (*track);
         changed();
         return c.id;
     }

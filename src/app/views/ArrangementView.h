@@ -68,6 +68,10 @@ namespace ms::app
         bool splitAtPlayhead();
         void zoomBy (double factor, double anchorBeat);
         void addTrack();
+        /** Adds an audio, MIDI, bus (with a new bus channel) or folder track after the selected one. */
+        void addTrackOfKind (model::TrackKind);
+        /** Removes the selected track (a folder's tracks move up a level). One undo step. */
+        void removeSelectedTrack();
         /** Moves a track to another row as one undo step. */
         void moveTrack (model::Id trackId, int newIndex);
         /** Adds (or reveals) the automation lane for a control. Lanes sit below the tracks. */
@@ -98,7 +102,17 @@ namespace ms::app
 
         [[nodiscard]] double beatToX (double beat) const noexcept { return (beat - viewStart) * pxPerBeat; }
         [[nodiscard]] double xToBeat (double x) const noexcept { return viewStart + x / pxPerBeat; }
+        /** Index into project().tracks of the track row at `y`, or -1 (tracks inside a
+            collapsed folder have no row). */
         [[nodiscard]] int trackAtY (int yInLanes) const noexcept;
+        /** Top of a track's row in lane coordinates; tracks hidden in a collapsed folder
+            report the row of the folder that hides them. */
+        [[nodiscard]] int trackRowY (int trackIndex) const noexcept;
+        [[nodiscard]] bool isTrackRowShown (int trackIndex) const noexcept;
+        [[nodiscard]] int shownTrackCount() const noexcept;
+        /** The shown track rows, top to bottom (indices into project().tracks). */
+        [[nodiscard]] const std::vector<int>& shownTracks() const noexcept;
+
         /** Index into project().automation for an automation row, or -1. */
         [[nodiscard]] int laneAtY (int yInLanes) const noexcept;
         [[nodiscard]] int rowCount() const noexcept;
@@ -106,11 +120,17 @@ namespace ms::app
         [[nodiscard]] double visibleBeats() const noexcept;
         [[nodiscard]] double songLengthForScrolling() const noexcept;
 
+        /** Header drag-and-drop: moves a track (with what is inside it) to a gap between
+            shown rows; it joins the folder it lands in. */
+        void dropTrackAtRow (model::Id trackId, int gap);
+
         void setSelection (std::vector<model::Id>);
         void toggleInSelection (model::Id);
         [[nodiscard]] double gridStep() const noexcept;
 
         Studio& studio;
+        mutable std::vector<int> shownRows;   // cache for shownTracks(), checked against the song
+        mutable std::vector<model::Id> shownRowsKey;
         Snap snap = Snap::bar;
         Tool tool = Tool::smart;
         bool ripple = false;

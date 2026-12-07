@@ -314,3 +314,84 @@ TEST_CASE ("Markers stay sorted and can be found before and after a beat", "[mod
         p.addMarker (static_cast<double> (i), {});
     CHECK (p.addMarker (1.0, "one too many") == invalidId);
 }
+
+TEST_CASE ("Track kinds follow their clips", "[model][tracks]")
+{
+    Project p;
+    const auto pattern = p.addPattern ("P");
+    const auto a = p.addTrack ("A");
+    CHECK (p.findTrack (a)->kind == TrackKind::audio);
+    p.addPatternClip (a, pattern, 0.0);
+    CHECK (p.findTrack (a)->kind == TrackKind::midi);      // an empty audio track took a pattern
+    const auto b = p.addTrack ("B", TrackKind::midi);
+    p.addAudioClip (b, "/x.wav", 0.0, 4.0);
+    CHECK (p.findTrack (b)->kind == TrackKind::audio);
+    p.addPatternClip (b, pattern, 8.0);                    // mixed: stays as it is
+    CHECK (p.findTrack (b)->kind == TrackKind::audio);
+    CHECK (trackKindFromName (trackKindName (TrackKind::folder), TrackKind::audio) == TrackKind::folder);
+    CHECK (trackKindFromName ("nonsense", TrackKind::midi) == TrackKind::midi);
+}
+
+TEST_CASE ("Folders group tracks: order, mute, solo, collapse and removal", "[model][tracks][folders]")
+{
+    Project p;
+    const auto one = p.addTrack ("One");
+    const auto folder = p.addTrack ("Folder", TrackKind::folder);
+    const auto two = p.addTrack ("Two");
+    const auto three = p.addTrack ("Three");
+
+    // Joining a folder moves the track to the end of the folder's block.
+    REQUIRE (p.setTrackFolder (one, folder));
+    REQUIRE (p.setTrackFolder (three, folder));
+    CHECK (p.trackIndex (folder) == 0);
+    CHECK (p.trackIndex (one) == 1);
+    CHECK (p.trackIndex (three) == 2);
+    CHECK (p.trackIndex (two) == 3);
+    CHECK (p.blockEnd (p.trackIndex (folder)) == 3);
+    CHECK (p.trackDepth (*p.findTrack (one)) == 1);
+    CHECK_FALSE (p.setTrackFolder (folder, folder));      // not into itself
+    CHECK_FALSE (p.setTrackFolder (two, one));            // not into a plain track
+
+    // Folder mute reaches its tracks, not the others.
+    p.findTrack (folder)->muted = true;
+    CHECK_FALSE (p.isTrackAudible (*p.findTrack (one)));
+    CHECK (p.isTrackAudible (*p.findTrack (two)));
+    p.findTrack (folder)->muted = false;
+
+    // Folder solo: its tracks play, the rest stop. A soloed child alone also works.
+    p.findTrack (folder)->solo = true;
+    CHECK (p.isTrackAudible (*p.findTrack (one)));
+    CHECK (p.isTrackAudible (*p.findTrack (three)));
+    CHECK_FALSE (p.isTrackAudible (*p.findTrack (two)));
+    p.findTrack (folder)->solo = false;
+    p.findTrack (three)->solo = true;
+    CHECK_FALSE (p.isTrackAudible (*p.findTrack (one)));
+    CHECK (p.isTrackAudible (*p.findTrack (three)));
+    p.findTrack (three)->solo = false;
+
+    // Collapse hides members only.
+    p.findTrack (folder)->collapsed = true;
+    CHECK_FALSE (p.isTrackShown (*p.findTrack (one)));
+    CHECK (p.isTrackShown (*p.findTrack (folder)));
+    CHECK (p.isTrackShown (*p.findTrack (two)));
+
+    // Moving the folder carries its block.
+    REQUIRE (p.moveTrackBlock (folder, 1));                 // after "Two"
+    CHECK (p.trackIndex (two) == 0);
+    CHECK (p.trackIndex (folder) == 1);
+    CHECK (p.trackIndex (one) == 2);
+    CHECK (p.trackIndex (three) == 3);
+
+    // Back to root level: lands just after the folder's block.
+    REQUIRE (p.setTrackFolder (one, invalidId));
+    CHECK (p.findTrack (one)->folder == invalidId);
+    CHECK (p.trackIndex (one) == 3);
+
+    // Removing the folder keeps its tracks (and their clips) at the folder's level.
+    p.addAudioClip (three, "/x.wav", 0.0, 4.0);
+    REQUIRE (p.removeTrack (folder));
+    REQUIRE (p.findTrack (three) != nullptr);
+    CHECK (p.findTrack (three)->folder == invalidId);
+    CHECK (p.findTrack (three)->clips.size() == 1);
+    CHECK (p.tracks.size() == 3);
+}

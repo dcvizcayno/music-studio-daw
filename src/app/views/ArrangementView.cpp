@@ -454,6 +454,9 @@ namespace ms::app
             armButton.setTooltip ("Arm for recording (R records here)");
             for (auto* b : { &muteButton, &soloButton, &armButton })
                 addAndMakeVisible (*b);
+            addChildComponent (disclosure);
+            disclosure.setTooltip ("Show or hide the tracks in this folder");
+            disclosure.onClick = [this] { toggle ([] (model::Track& t) { t.collapsed = ! t.collapsed; }); };
 
             muteButton.onClick = [this] { toggle ([] (model::Track& t) { t.muted = ! t.muted; }); };
             soloButton.onClick = [this]
@@ -490,6 +493,15 @@ namespace ms::app
             if (t == nullptr)
                 return;
             name.setText (juce::String::fromUTF8 (t->name.c_str()), juce::dontSendNotification);
+            const bool isFolder = t->kind == model::TrackKind::folder;
+            disclosure.setVisible (isFolder);
+            disclosure.setIcon (t->collapsed ? ui::icons::plus() : ui::icons::minus());
+            disclosure.setTooltip (t->collapsed ? "Show the tracks in this folder" : "Hide the tracks in this folder");
+            armButton.setVisible (t->holdsClips());
+            muteButton.setTooltip (isFolder ? "Mute every track in this folder" : "Mute track");
+            soloButton.setTooltip (isFolder ? "Solo every track in this folder" : "Solo track (Ctrl-click: only this one). Drag the header to reorder.");
+            depth = owner.studio.project().trackDepth (*t);
+            resized();
             muteButton.setToggleState (t->muted, juce::dontSendNotification);
             soloButton.setToggleState (t->solo, juce::dontSendNotification);
             armButton.setToggleState (t->armed, juce::dontSendNotification);
@@ -510,6 +522,12 @@ namespace ms::app
             g.fillRect (r.removeFromBottom (1));
 
             const auto c = contentColour (t->colour);
+            // Tracks in a folder sit indented under it, with a guide in the folder's colour.
+            for (int d = 0; d < depth; ++d)
+            {
+                g.setColour (colour::hairline);
+                g.fillRect (r.removeFromLeft (indentPerLevel).removeFromLeft (indentPerLevel - 2).withTrimmedLeft (indentPerLevel / 2 - 1).withWidth (1));
+            }
             g.setColour (c);
             g.fillRect (r.removeFromLeft (4));
 
@@ -520,8 +538,44 @@ namespace ms::app
                 ? "Ch " + juce::String (ch) + "  " + juce::String::fromUTF8 (song.mixer[static_cast<size_t> (ch)].name.c_str())
                 : juce::String ("Master");
             auto info = r.reduced (space::md, 0).withTrimmedTop (30).withHeight (16);
+
+            // Type badge first: AUDIO, MIDI, BUS or FOLDER.
+            {
+                static const char* badges[] { "AUDIO", "MIDI", "BUS", "FOLDER" };
+                const juce::String badge (badges[static_cast<int> (t->kind)]);
+                const auto f = font (type::caption, Weight::semibold);
+                const auto w = juce::GlyphArrangement::getStringWidth (f, badge) + 10.0f;
+                auto pill = info.removeFromLeft (static_cast<int> (w)).toFloat().reduced (0.0f, 1.0f);
+                g.setColour (colour::control);
+                g.fillRoundedRectangle (pill, size::radiusSmall);
+                g.setColour (colour::textDim);
+                g.setFont (f);
+                g.drawText (badge, pill, juce::Justification::centred, false);
+                info.removeFromLeft (6);
+            }
             g.setColour (colour::textFaint);
             g.setFont (font (type::caption));
+            if (t->kind == model::TrackKind::folder)
+            {
+                int members = 0;
+                for (const auto& other : song.tracks)
+                    members += song.isInside (other, t->id) ? 1 : 0;
+                g.drawText (juce::String (members) + (members == 1 ? " track" : " tracks") + (t->collapsed ? ", hidden" : ""),
+                            info, juce::Justification::centredLeft, true);
+                if (! song.isTrackAudible (*t))
+                {
+                    g.setColour (colour::canvas.withAlpha (0.35f));
+                    g.fillRect (getLocalBounds());
+                }
+                return;
+            }
+            if (t->kind == model::TrackKind::bus)
+            {
+                g.drawText (routing + (ch > 0 && ch < static_cast<int> (song.mixer.size()) && song.mixer[static_cast<size_t> (ch)].output > 0
+                                           ? "  to Ch " + juce::String (song.mixer[static_cast<size_t> (ch)].output) : juce::String ("  to Master")),
+                            info, juce::Justification::centredLeft, true);
+                return;
+            }
             const auto clips = static_cast<int> (t->clips.size());
             if (t->frozen)
             {
@@ -568,10 +622,18 @@ namespace ms::app
 
         void resized() override
         {
-            auto r = getLocalBounds().reduced (space::sm, 0).withTrimmedLeft (6);
+            auto r = getLocalBounds().reduced (space::sm, 0).withTrimmedLeft (6 + depth * indentPerLevel);
             auto top = r.removeFromTop (30).withTrimmedTop (6);
-            armButton.setBounds (top.removeFromRight (20).withHeight (18));
-            top.removeFromRight (4);
+            if (disclosure.isVisible())
+            {
+                disclosure.setBounds (top.removeFromLeft (18).withHeight (18));
+                top.removeFromLeft (4);
+            }
+            if (armButton.isVisible())
+            {
+                armButton.setBounds (top.removeFromRight (20).withHeight (18));
+                top.removeFromRight (4);
+            }
             soloButton.setBounds (top.removeFromRight (20).withHeight (18));
             top.removeFromRight (4);
             muteButton.setBounds (top.removeFromRight (20).withHeight (18));
@@ -628,11 +690,26 @@ namespace ms::app
             monitor.addSectionHeader ("Use headphones: speakers and a mic can feed back");
 
             const auto index = song.trackIndex (trackId);
+            const auto* self = song.findTrack (trackId);
+            juce::PopupMenu folders;
+            folders.addItem (400, "Root level", self->folder != model::invalidId, self->folder == model::invalidId);
+            for (size_t i = 0; i < song.tracks.size(); ++i)
+            {
+                const auto& f = song.tracks[i];
+                if (f.kind != model::TrackKind::folder || f.id == trackId || song.isInside (f, trackId))
+                    continue;
+                folders.addItem (401 + static_cast<int> (i), juce::String::fromUTF8 (f.name.c_str()), true, self->folder == f.id);
+            }
             juce::PopupMenu m;
             m.addItem (1, "Rename");
-            m.addSubMenu ("Audio output", route);
-            m.addSubMenu ("Input monitoring", monitor);
+            if (self->kind != model::TrackKind::folder)
+                m.addSubMenu ("Audio output", route);
+            if (self->holdsClips())
+                m.addSubMenu ("Input monitoring", monitor);
             m.addSubMenu ("Colour", colours);
+            m.addSubMenu ("Move to folder", folders);
+            if (self->kind == model::TrackKind::folder)
+                m.addItem (7, self->collapsed ? "Expand folder" : "Collapse folder");
             m.addSeparator();
             if (const auto* t = song.findTrack (trackId); t != nullptr && t->frozen)
             {
@@ -640,19 +717,40 @@ namespace ms::app
                     m.addItem (6, "Refreeze track");
                 m.addItem (5, "Unfreeze track");
             }
-            else
+            else if (self->holdsClips())
             {
                 m.addItem (6, "Freeze track", t != nullptr && t->hasPatternClips());
             }
+            if (self->holdsClips())
+                m.addItem (8, "Bounce to audio track", self->hasPatternClips());
             m.addSeparator();
             m.addItem (3, "Move up", index > 0);
             m.addItem (4, "Move down", index >= 0 && index + 1 < static_cast<int> (song.tracks.size()));
             m.addSeparator();
-            m.addItem (2, "Delete track");
+            m.addItem (2, self->kind == model::TrackKind::folder ? "Delete folder (keeps its tracks)" : "Delete track");
 
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
             {
                 auto& s = owner.studio.project();
+                if (r == 8)
+                {
+                    auto& studio = owner.studio;
+                    (void) studio.bounceTrack (trackId);   // reports in the status line; rebuilds headers
+                    return;
+                }
+                if (r == 7)
+                {
+                    toggle ([] (model::Track& t) { t.collapsed = ! t.collapsed; });
+                    return;
+                }
+                if (r >= 400 && r < 400 + 1 + static_cast<int> (s.tracks.size()))
+                {
+                    const auto folder = r == 400 ? model::invalidId : s.tracks[static_cast<size_t> (r - 401)].id;
+                    const auto before = s;
+                    if (s.setTrackFolder (trackId, folder))
+                        owner.studio.checkpointFrom (before);   // may rebuild this header
+                    return;
+                }
                 if (r == 5 || r == 6)
                 {
                     // The track list may be rebuilt while this runs, so do not touch `this` after.
@@ -669,10 +767,8 @@ namespace ms::app
                     owner.moveTrack (trackId, s.trackIndex (trackId) + (r == 3 ? -1 : 1));  // may delete this header
                 else if (r == 2)
                 {
-                    owner.studio.checkpoint();
-                    s.tracks.erase (std::remove_if (s.tracks.begin(), s.tracks.end(), [this] (const auto& t) { return t.id == trackId; }),
-                                    s.tracks.end());
-                    owner.studio.changed();
+                    owner.studio.selectTrack (trackId);
+                    owner.removeSelectedTrack();   // deletes this header
                 }
                 else if (r >= 300 && r < 303)
                 {
@@ -691,6 +787,9 @@ namespace ms::app
         model::Id trackId;
         juce::Label name;
         PillToggle muteButton { "M", colour::mute }, soloButton { "S", colour::solo }, armButton { "R", colour::record };
+        ui::IconButton disclosure { "Folder", ui::icons::minus() };
+        int depth = 0;
+        static constexpr int indentPerLevel = 12;
         bool dragging = false;
     };
 
@@ -825,8 +924,21 @@ namespace ms::app
 
         void layout()
         {
+            const auto trackCount = std::min (rows.size(), owner.studio.project().tracks.size());
             for (size_t i = 0; i < rows.size(); ++i)
-                rows[i]->setBounds (0, static_cast<int> (i) * size::trackHeight - owner.scrollY, getWidth(), size::trackHeight);
+            {
+                if (i < trackCount)
+                {
+                    const auto shown = owner.isTrackRowShown (static_cast<int> (i));
+                    rows[i]->setVisible (shown);
+                    if (shown)
+                        rows[i]->setBounds (0, owner.trackRowY (static_cast<int> (i)), getWidth(), size::trackHeight);
+                }
+                else
+                {
+                    rows[i]->setBounds (0, owner.laneRowY (static_cast<int> (i - trackCount)), getWidth(), size::trackHeight);
+                }
+            }
         }
 
         void resized() override { layout(); }
@@ -834,7 +946,7 @@ namespace ms::app
         void paint (juce::Graphics& g) override
         {
             g.fillAll (colour::panel);
-            const auto bottom = static_cast<int> (rows.size()) * size::trackHeight - owner.scrollY;
+            const auto bottom = owner.rowCount() * size::trackHeight - owner.scrollY;
             if (bottom < getHeight())
             {
                 g.setColour (colour::textFaint);
@@ -855,7 +967,7 @@ namespace ms::app
         [[nodiscard]] int gapAt (int y) const noexcept
         {
             const auto gap = juce::roundToInt (static_cast<double> (y + owner.scrollY) / size::trackHeight);
-            return std::clamp (gap, 0, static_cast<int> (owner.studio.project().tracks.size()));
+            return std::clamp (gap, 0, owner.shownTrackCount());
         }
 
         void showDropGap (int gap)
@@ -908,9 +1020,7 @@ namespace ms::app
         auto& h = *owner.headers;
         const auto gap = h.gapAt (e.getEventRelativeTo (&h).y);
         h.showDropGap (-1);
-        const auto from = owner.studio.project().trackIndex (trackId);
-        if (from >= 0)
-            owner.moveTrack (trackId, gap > from ? gap - 1 : gap);  // may delete this header
+        owner.dropTrackAtRow (trackId, gap);   // may delete this header
     }
 
     // =================================================================================
@@ -926,13 +1036,17 @@ namespace ms::app
             g.fillAll (colour::canvas);
 
             // Rows
-            for (size_t i = 0; i < song.tracks.size(); ++i)
+            for (const auto index : owner.shownTracks())
             {
-                const auto y = static_cast<int> (i) * size::trackHeight - owner.scrollY;
+                const auto i = static_cast<size_t> (index);
+                const auto y = owner.trackRowY (index);
                 if (y > getHeight() || y + size::trackHeight < 0)
                     continue;
                 const bool selected = song.tracks[i].id == owner.studio.selectedTrack();
-                g.setColour (selected ? colour::panel.brighter (0.04f) : (i % 2 == 0 ? colour::canvas : colour::canvas.brighter (0.015f)));
+                const bool group = song.tracks[i].kind == model::TrackKind::folder || song.tracks[i].kind == model::TrackKind::bus;
+                g.setColour (selected ? colour::panel.brighter (0.04f)
+                             : group ? colour::panel.withAlpha (0.55f)
+                                     : ((y + owner.scrollY) / size::trackHeight % 2 == 0 ? colour::canvas : colour::canvas.brighter (0.015f)));
                 g.fillRect (0, y, getWidth(), size::trackHeight);
                 g.setColour (colour::hairline);
                 g.fillRect (0, y + size::trackHeight - 1, getWidth(), 1);
@@ -972,15 +1086,27 @@ namespace ms::app
                 g.fillRect (x0, 0.0f, x1 - x0, static_cast<float> (getHeight()));
             }
 
-            // Clips
-            for (size_t i = 0; i < song.tracks.size(); ++i)
+            // Clips (a folder row shows where its tracks have clips; a bus row names its channel)
+            for (const auto index : owner.shownTracks())
             {
-                const auto& track = song.tracks[i];
-                const auto y = static_cast<int> (i) * size::trackHeight - owner.scrollY;
+                const auto& track = song.tracks[static_cast<size_t> (index)];
+                const auto y = owner.trackRowY (index);
                 if (y > getHeight() || y + size::trackHeight < 0)
                     continue;
+                if (track.kind == model::TrackKind::folder)
+                    drawFolderSummary (g, song, track, y);
+                else if (track.kind == model::TrackKind::bus)
+                {
+                    g.setColour (colour::textFaint);
+                    g.setFont (font (type::caption));
+                    const auto ch = track.mixerChannel;
+                    const auto name = ch > 0 && ch < static_cast<int> (song.mixer.size())
+                        ? juce::String::fromUTF8 (song.mixer[static_cast<size_t> (ch)].name.c_str()) : juce::String ("Master");
+                    g.drawText ("Bus track: automation and routing for " + name, juce::Rectangle<int> (12, y, getWidth() - 24, size::trackHeight),
+                                juce::Justification::centredLeft, true);
+                }
                 for (const auto& clip : track.clips)
-                    drawClip (g, song, track, clip, clipBounds (clip, static_cast<int> (i)));
+                    drawClip (g, song, track, clip, clipBounds (clip, index));
             }
 
             // Automation lanes, below the tracks
@@ -1011,7 +1137,7 @@ namespace ms::app
                     const auto row = song.trackIndex (id);
                     if (row < 0)
                         continue;
-                    const auto y = static_cast<float> (row * size::trackHeight - owner.scrollY);
+                    const auto y = static_cast<float> (owner.trackRowY (row));
                     const juce::Rectangle<float> band (x0, y, std::max (1.0f, x1 - x0), static_cast<float> (size::trackHeight - 1));
                     g.setColour (colour::accentSoft);
                     g.fillRect (band);
@@ -1024,7 +1150,7 @@ namespace ms::app
             {
                 const auto x0 = static_cast<float> (owner.beatToX (toolDrag.anchorBeat));
                 const auto x1 = static_cast<float> (owner.beatToX (toolDrag.currentBeat));
-                const auto y = static_cast<float> (toolDrag.anchorRow * size::trackHeight - owner.scrollY) + 2.0f;
+                const auto y = static_cast<float> (owner.trackRowY (toolDrag.anchorRow)) + 2.0f;
                 const juce::Rectangle<float> ghost (x0, y, x1 - x0, static_cast<float> (size::trackHeight) - 5.0f);
                 g.setColour (colour::accentSoft);
                 g.fillRoundedRectangle (ghost, size::radiusSmall);
@@ -1306,6 +1432,41 @@ namespace ms::app
             }
         }
 
+        /** A folder row: thin bars where the tracks inside it have clips, in their colours. */
+        void drawFolderSummary (juce::Graphics& g, const model::Project& song, const model::Track& folder, int y)
+        {
+            const auto top = static_cast<float> (y) + 10.0f;
+            const auto bottom = static_cast<float> (y + size::trackHeight) - 10.0f;
+            std::vector<const model::Track*> members;
+            for (const auto& t : song.tracks)
+                if (song.isInside (t, folder.id) && t.holdsClips())
+                    members.push_back (&t);
+            if (members.empty())
+            {
+                g.setColour (colour::textFaint);
+                g.setFont (font (type::caption));
+                g.drawText ("Empty folder: drag tracks under it, or use a track's menu", juce::Rectangle<int> (12, y, getWidth() - 24, size::trackHeight),
+                            juce::Justification::centredLeft, true);
+                return;
+            }
+            const auto barHeight = std::max (2.0f, std::min (6.0f, (bottom - top) / static_cast<float> (members.size())));
+            for (size_t m = 0; m < members.size(); ++m)
+            {
+                const auto rowTop = top + static_cast<float> (m) * barHeight;
+                if (rowTop + barHeight > bottom + 0.5f)
+                    break;
+                for (const auto& clip : members[m]->clips)
+                {
+                    const auto x0 = static_cast<float> (owner.beatToX (clip.startBeat));
+                    const auto x1 = static_cast<float> (owner.beatToX (clip.endBeat()));
+                    if (x1 < 0.0f || x0 > static_cast<float> (getWidth()))
+                        continue;
+                    g.setColour (contentColour (clip.colour != 0 ? clip.colour : members[m]->colour).withAlpha (song.isTrackAudible (*members[m]) ? 0.8f : 0.3f));
+                    g.fillRect (juce::Rectangle<float> (x0, rowTop, std::max (1.0f, x1 - x0), barHeight - 1.0f));
+                }
+            }
+        }
+
         static juce::String gainText (float gain)
         {
             const auto db = juce::Decibels::gainToDecibels (gain, -100.0f);
@@ -1350,7 +1511,7 @@ namespace ms::app
         {
             const auto x0 = owner.beatToX (clip.startBeat);
             const auto x1 = owner.beatToX (clip.startBeat + clip.lengthBeats);
-            return { static_cast<float> (x0) + 0.5f, static_cast<float> (row * size::trackHeight - owner.scrollY) + 2.0f,
+            return { static_cast<float> (x0) + 0.5f, static_cast<float> (owner.trackRowY (row)) + 2.0f,
                      static_cast<float> (x1 - x0) - 1.0f, static_cast<float> (size::trackHeight) - 5.0f };
         }
 
@@ -1573,7 +1734,8 @@ namespace ms::app
                 return;
             }
 
-            if (owner.tool == Tool::pen && h.clipId == model::invalidId && h.row >= 0 && ! e.mods.isPopupMenu())
+            if (owner.tool == Tool::pen && h.clipId == model::invalidId && h.row >= 0 && ! e.mods.isPopupMenu()
+                && song.tracks[static_cast<size_t> (h.row)].holdsClips())
             {
                 toolDrag.kind = ToolDrag::pen;
                 toolDrag.anchorRow = h.row;
@@ -1781,7 +1943,7 @@ namespace ms::app
                 clip->startBeat = std::max (0.0, snapBeat (owner.xToBeat (e.x) - grabOffsetBeats, snapMode, bpb));
 
                 const auto row = owner.trackAtY (e.y);
-                if (row >= 0 && &song.tracks[static_cast<size_t> (row)] != owning)
+                if (row >= 0 && &song.tracks[static_cast<size_t> (row)] != owning && song.tracks[static_cast<size_t> (row)].holdsClips())
                 {
                     auto moved = *clip;
                     owning->clips.erase (std::remove_if (owning->clips.begin(), owning->clips.end(),
@@ -2212,7 +2374,12 @@ namespace ms::app
             m.addSubMenu ("Insert pattern clip", patterns, row >= 0 && ! song.patterns.empty());
             const auto pasteBeat = std::max (0.0, snapBeat (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
             m.addItem (4, "Paste here", row >= 0 && owner.studio.canPaste());
-            m.addItem (2, "Add track");
+            juce::PopupMenu add;
+            add.addItem (20, "Audio track");
+            add.addItem (21, "MIDI track");
+            add.addItem (22, "Bus");
+            add.addItem (23, "Folder");
+            m.addSubMenu ("Add track", add);
             m.addItem (3, "Set loop to this bar");
             m.showMenuAsync (juce::PopupMenu::Options(), [this, row, beat, pasteBeat] (int r)
             {
@@ -2228,8 +2395,8 @@ namespace ms::app
                     owner.studio.selectClip (s.addPatternClip (s.tracks[static_cast<size_t> (row)].id,
                                                                s.patterns[static_cast<size_t> (r - 1000)].id, beat));
                 }
-                else if (r == 2)
-                    owner.addTrack();
+                else if (r >= 20 && r <= 23)
+                    owner.addTrackOfKind (static_cast<model::TrackKind> (r - 20));
                 else if (r == 3)
                 {
                     owner.studio.checkpoint();
@@ -2315,10 +2482,7 @@ namespace ms::app
 
     void ArrangementView::addTrack()
     {
-        auto& song = studio.project();
-        studio.checkpoint();
-        const auto id = song.addTrack ("Track " + std::to_string (song.tracks.size() + 1));
-        studio.selectTrack (id);
+        addTrackOfKind (model::TrackKind::audio);
     }
 
     bool ArrangementView::splitAtPlayhead()
@@ -2346,6 +2510,111 @@ namespace ms::app
         return split;
     }
 
+    void ArrangementView::dropTrackAtRow (model::Id trackId, int gap)
+    {
+        auto& song = studio.project();
+        const auto from = song.trackIndex (trackId);
+        if (from < 0)
+            return;
+        const auto& rows = shownTracks();
+        const auto target = gap < static_cast<int> (rows.size()) ? rows[static_cast<size_t> (gap)] : static_cast<int> (song.tracks.size());
+        const auto end = song.blockEnd (from);
+
+        // The folder it lands in: under an open folder's own row it goes in; otherwise it
+        // joins the folder of the row above (a collapsed folder above: at that folder's level).
+        model::Id folder = model::invalidId;
+        if (gap > 0)
+        {
+            const auto& above = song.tracks[static_cast<size_t> (rows[static_cast<size_t> (gap - 1)])];
+            folder = above.kind == model::TrackKind::folder && ! above.collapsed ? above.id : above.folder;
+            if (above.id == trackId || song.isInside (above, trackId))
+                folder = song.findTrack (trackId)->folder;   // dropped on its own block: level unchanged
+        }
+
+        if (target >= from && target <= end)   // stays where it is: only the folder may change
+        {
+            if (folder != song.findTrack (trackId)->folder)
+            {
+                studio.checkpoint();
+                song.findTrack (trackId)->folder = folder;
+                studio.changed();
+            }
+            return;
+        }
+
+        studio.checkpoint();
+        auto* t = song.findTrack (trackId);
+        t->folder = folder;
+        const auto blockLength = end - from;
+        auto at = target;
+        if (gap > 0)
+        {
+            const auto aboveIndex = rows[static_cast<size_t> (gap - 1)];
+            const auto& above = song.tracks[static_cast<size_t> (aboveIndex)];
+            if (above.kind == model::TrackKind::folder && above.collapsed)
+                at = song.blockEnd (aboveIndex);
+        }
+        if (at > from)
+            at -= blockLength;
+        song.moveTrackBlock (trackId, at);
+        studio.changed();
+    }
+
+    void ArrangementView::addTrackOfKind (model::TrackKind kind)
+    {
+        auto& song = studio.project();
+        studio.checkpoint();
+        int busChannel = -1;
+        if (kind == model::TrackKind::bus)
+        {
+            if (static_cast<int> (song.mixer.size()) >= model::Project::maxMixerChannels)
+            {
+                studio.setMessage ("The mixer is full, so there is no room for another bus");
+                return;
+            }
+            model::MixerChannel bus;
+            bus.name = "Bus " + std::to_string (song.mixer.size());
+            song.mixer.push_back (bus);
+            busChannel = static_cast<int> (song.mixer.size()) - 1;
+        }
+        int count = 1;
+        for (const auto& t : song.tracks)
+            count += t.kind == kind ? 1 : 0;
+        static const char* names[] { "Audio ", "MIDI ", "Bus ", "Folder " };
+        const auto name = kind == model::TrackKind::bus ? song.mixer.back().name : names[static_cast<int> (kind)] + std::to_string (count);
+        const auto id = song.addTrack (name, kind);
+        auto* t = song.findTrack (id);
+        if (busChannel >= 0)
+            t->mixerChannel = busChannel;
+
+        // After the selected track, in its folder (folders go at its level).
+        if (const auto sel = song.trackIndex (studio.selectedTrack()); sel >= 0 && song.tracks[static_cast<size_t> (sel)].id != id)
+        {
+            const auto& selected = song.tracks[static_cast<size_t> (sel)];
+            song.findTrack (id)->folder = selected.kind == model::TrackKind::folder && ! selected.collapsed && kind != model::TrackKind::folder
+                                              ? selected.id : selected.folder;
+            song.moveTrackBlock (id, song.blockEnd (sel));
+        }
+        studio.changed();
+        studio.selectTrack (id);
+    }
+
+    void ArrangementView::removeSelectedTrack()
+    {
+        auto& song = studio.project();
+        const auto id = studio.selectedTrack();
+        if (song.trackIndex (id) < 0)
+        {
+            studio.setMessage ("Select a track to remove");
+            return;
+        }
+        const auto name = juce::String::fromUTF8 (song.findTrack (id)->name.c_str());
+        studio.checkpoint();
+        song.removeTrack (id);
+        studio.changed();
+        studio.setMessage ("Removed " + name + " (Ctrl+Z brings it back)");
+    }
+
     void ArrangementView::moveTrack (model::Id trackId, int newIndex)
     {
         auto& song = studio.project();
@@ -2371,19 +2640,19 @@ namespace ms::app
     int ArrangementView::rowCount() const noexcept
     {
         const auto& song = studio.project();
-        return static_cast<int> (song.tracks.size() + song.automation.size());
+        return shownTrackCount() + static_cast<int> (song.automation.size());
     }
 
     int ArrangementView::laneRowY (int laneIndex) const noexcept
     {
-        return (static_cast<int> (studio.project().tracks.size()) + laneIndex) * size::trackHeight - scrollY;
+        return (shownTrackCount() + laneIndex) * size::trackHeight - scrollY;
     }
 
     int ArrangementView::laneAtY (int y) const noexcept
     {
         if (y + scrollY < 0)
             return -1;
-        const auto lane = (y + scrollY) / size::trackHeight - static_cast<int> (studio.project().tracks.size());
+        const auto lane = (y + scrollY) / size::trackHeight - shownTrackCount();
         return lane >= 0 && lane < static_cast<int> (studio.project().automation.size()) ? lane : -1;
     }
 
@@ -2417,10 +2686,53 @@ namespace ms::app
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&automationButton));
     }
 
+    const std::vector<int>& ArrangementView::shownTracks() const noexcept
+    {
+        const auto& song = studio.project();
+        std::vector<model::Id> key;
+        key.reserve (song.tracks.size() * 3);
+        for (const auto& t : song.tracks)
+        {
+            key.push_back (t.id);
+            key.push_back (t.folder);
+            key.push_back (t.collapsed ? 1 : 0);
+        }
+        if (key != shownRowsKey)
+        {
+            shownRowsKey = std::move (key);
+            shownRows.clear();
+            for (size_t i = 0; i < song.tracks.size(); ++i)
+                if (song.isTrackShown (song.tracks[i]))
+                    shownRows.push_back (static_cast<int> (i));
+        }
+        return shownRows;
+    }
+
+    int ArrangementView::shownTrackCount() const noexcept
+    {
+        return static_cast<int> (shownTracks().size());
+    }
+
+    bool ArrangementView::isTrackRowShown (int trackIndex) const noexcept
+    {
+        const auto& rows = shownTracks();
+        return std::binary_search (rows.begin(), rows.end(), trackIndex);
+    }
+
+    int ArrangementView::trackRowY (int trackIndex) const noexcept
+    {
+        const auto& rows = shownTracks();
+        // The last shown row at or before the track: itself, or the folder that hides it.
+        const auto it = std::upper_bound (rows.begin(), rows.end(), trackIndex);
+        const auto row = it == rows.begin() ? 0 : static_cast<int> (std::distance (rows.begin(), it)) - 1;
+        return row * size::trackHeight - scrollY;
+    }
+
     int ArrangementView::trackAtY (int y) const noexcept
     {
         const auto row = (y + scrollY) / size::trackHeight;
-        return y + scrollY >= 0 && row < static_cast<int> (studio.project().tracks.size()) ? row : -1;
+        const auto& rows = shownTracks();
+        return y + scrollY >= 0 && row < static_cast<int> (rows.size()) ? rows[static_cast<size_t> (row)] : -1;
     }
 
     void ArrangementView::zoomBy (double factor, double anchorBeat)
@@ -2877,12 +3189,18 @@ namespace ms::app
             return;
         }
 
-        studio.checkpoint();
         auto row = trackAtY (p.y);
+        if (row >= 0 && ! song.tracks[static_cast<size_t> (row)].holdsClips())
+        {
+            studio.setMessage ("Folders and bus tracks hold no clips: drop on an audio or MIDI track, or below the tracks");
+            return;
+        }
+        studio.checkpoint();
         if (row < 0)
         {
             song.addTrack (kind == "audio" ? "Audio " + std::to_string (song.tracks.size() + 1)
-                                           : "Track " + std::to_string (song.tracks.size() + 1));
+                                           : "MIDI " + std::to_string (song.tracks.size() + 1),
+                           kind == "audio" ? model::TrackKind::audio : model::TrackKind::midi);
             row = static_cast<int> (song.tracks.size()) - 1;
         }
         const auto trackId = song.tracks[static_cast<size_t> (row)].id;
