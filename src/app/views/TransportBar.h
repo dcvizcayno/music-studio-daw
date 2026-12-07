@@ -21,6 +21,7 @@ namespace ms::app
         void tick() { timerCallback(); }
 
         std::function<void()> onNew, onOpen, onSave, onExport, onToggleBrowser, onToggleAssistant, onSettings, onPickLook;
+        std::function<void (int)> onCountInChanged;   ///< so the app can remember the choice
         ui::IconButton browserButton { "Show or hide the browser (B)", ui::icons::browser() };
         ui::IconButton lookButton { "Look: switch between studio and web-style themes", ui::icons::look() };
         ui::IconButton assistantButton { "Co-producer: edit the song by describing it (Ctrl+Shift+Space)", ui::icons::sparkle() };
@@ -45,6 +46,7 @@ namespace ms::app
                        recordButton { "Record onto the armed track (R)", ui::icons::record(), ui::colour::record },
                        loopButton { "Loop (L)", ui::icons::loop() },
                        metronomeButton { "Metronome (M)", ui::icons::metronome() },
+                       recordOptionsButton { "Recording options: count-in and punch in and out", ui::icons::punch(), ui::colour::record },
                        settingsButton { "Audio and MIDI settings", ui::icons::gear() };
         ui::DragNumber tempo { 20.0, 999.0, 0.1, 1 };
         ui::LevelMeter outputMeter;
@@ -53,6 +55,7 @@ namespace ms::app
         double cpu = 0.0;
 
         void mouseDown (const juce::MouseEvent&) override;
+        void showRecordOptions();
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransportBar)
     };

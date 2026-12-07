@@ -373,20 +373,58 @@ namespace ms::app
             changed();
         }
 
+        // Punch: record inside the loop range; start a bar before it when the playhead is
+        // already at or past the punch-in, so there is something to play along to.
+        recordPunch = punch && song.loopEndBeat > song.loopStartBeat;
+        if (recordPunch && ! isPlaying() && playhead() >= song.loopStartBeat)
+            audio.projectPlayer().setPlayheadBeat (std::max (0.0, song.loopStartBeat - song.beatsPerBar()));
+
         recordingTrack = target->id;
         recordStartFallback = playhead();
         recordMidiFrom = playhead();
         recordedMidi.clear();
         audio.projectPlayer().setMidiCapture (recordingInstrument != model::invalidId);
-        if (! isPlaying())
+        const bool counting = ! isPlaying() && countIn > 0;
+        if (counting)
+            audio.projectPlayer().playWithCountIn (countIn * song.beatsPerBar());
+        else if (! isPlaying())
             audio.projectPlayer().play();
 
         juce::String what = recordingAudio ? "audio" : "";
         if (recordingInstrument != model::invalidId)
             what << (recordingAudio ? " and " : "") << "MIDI for " << juce::String::fromUTF8 (song.findInstrument (recordingInstrument)->name.c_str());
+        if (recordPunch)
+            what << ", punch bars " << juce::String (song.loopStartBeat / song.beatsPerBar() + 1.0, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".")
+                     << " to " << juce::String (song.loopEndBeat / song.beatsPerBar(), 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+        if (counting)
+            what << " after a " << countIn << "-bar count-in";
         setMessage ("Recording " + what + " onto " + juce::String::fromUTF8 (target->name.c_str())
                     + (recordingAudio ? juce::String() : " (no audio input: " + juce::String::fromUTF8 (started.message().c_str()) + ")") + "...");
         listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::setCountInBars (int bars)
+    {
+        countIn = std::clamp (bars, 0, 4);
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::togglePunch()
+    {
+        punch = ! punch;
+        setMessage (punch ? juce::String ("Punch on: recording keeps only what you play inside the loop range")
+                          : juce::String ("Punch off"));
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::setTrackMonitor (model::Id trackId, model::InputMonitor mode)
+    {
+        auto* track = song.findTrack (trackId);
+        if (track == nullptr || track->monitor == mode)
+            return;
+        checkpoint();
+        track->monitor = mode;
+        changed();
     }
 
     void Studio::drainRecordedMidi()
@@ -427,6 +465,8 @@ namespace ms::app
                     e.beat = song.loopStartBeat + std::fmod (e.beat - song.loopStartBeat, song.loopEndBeat - song.loopStartBeat);
             }
             notes = model::pairNotes (recordedMidi, endBeat, loopEnd);
+            if (recordPunch)
+                notes = model::notesInRange (notes, song.loopStartBeat, song.loopEndBeat);
         }
         recordedMidi.clear();
 
@@ -437,7 +477,7 @@ namespace ms::app
         if (recordingAudio)
         {
             audioStart = audio.recordingStartBeat();
-            if (audioStart < 0.0)
+            if (audioStart <= engine::EngineProcessor::noRecordStart)
                 audioStart = recordStartFallback;
             asset = audio.projectPlayer().loadAudio (path);
             if (asset != nullptr && asset->buffer.getMagnitude (0, asset->buffer.getNumSamples()) < 0.001f)
@@ -448,13 +488,28 @@ namespace ms::app
                 latencySeconds = status.sampleRate > 0.0
                     ? (status.reportedInputLatencySamples + status.reportedOutputLatencySamples) / status.sampleRate
                     : 0.0;
-                seconds = std::max (0.05, asset->lengthSeconds() - latencySeconds);
+                seconds = asset->lengthSeconds() - latencySeconds;
+
+                // Keep only what lies after the count-in (or inside the punch range).
+                const auto keepFrom = recordPunch ? song.loopStartBeat : recordMidiFrom;
+                if (audioStart < keepFrom)
+                {
+                    const auto skip = (keepFrom - audioStart) / bps;
+                    latencySeconds += skip;
+                    seconds -= skip;
+                    audioStart = keepFrom;
+                }
+                if (recordPunch)
+                    seconds = std::min (seconds, (song.loopEndBeat - audioStart) / bps);
+                if (seconds < 0.05)
+                    asset.reset();
             }
             else
             {
                 asset.reset();
-                recordingFile.deleteFile();   // silent or empty: nothing worth keeping
             }
+            if (asset == nullptr)
+                recordingFile.deleteFile();   // silent, empty or outside the punch range: nothing to keep
         }
 
         if (asset == nullptr && notes.empty())
@@ -468,6 +523,8 @@ namespace ms::app
         model::Id select = model::invalidId;
         if (asset != nullptr)
         {
+            if (recordPunch)   // the new take replaces what the track had in the range
+                model::clearAudioRange (song, trackId, audioStart, audioStart + seconds * bps);
             const auto clipId = song.addAudioClip (trackId, path, audioStart, seconds * bps);
             if (auto* clip = song.findClip (clipId))
                 clip->audioOffsetSeconds = latencySeconds;
@@ -480,7 +537,8 @@ namespace ms::app
             for (const auto& p : song.patterns)
                 if (juce::String::fromUTF8 (p.name.c_str()).startsWith ("Take "))
                     ++takes;
-            const auto take = model::addRecordedTake (song, trackId, recordingInstrument, notes, recordMidiFrom, endBeat,
+            const auto takeFrom = recordPunch ? song.loopStartBeat : std::min (recordMidiFrom, notes.front().startBeat);
+            const auto take = model::addRecordedTake (song, trackId, recordingInstrument, notes, takeFrom, endBeat,
                                                       "Take " + std::to_string (takes + 1));
             if (! take.clips.empty())
             {

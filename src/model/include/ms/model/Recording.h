@@ -53,4 +53,14 @@ namespace ms::model
         in `only` when it is not empty. Returns how many notes moved. Calls changed() if any. */
     int quantizeNotes (Project&, Id patternId, Id instrumentId, double gridBeats, float strength,
                        const std::vector<Id>& only = {}, bool lengths = false);
+
+    /** Punch recording: keeps the notes that start inside [from, to) and cuts any that
+        run past `to` there. */
+    [[nodiscard]] std::vector<RecordedNote> notesInRange (const std::vector<RecordedNote>&, double from, double to);
+
+    /** Punch recording over audio: on one track, cuts the audio clips that cross `from` or
+        `to` there and removes the audio inside [from, to), so a new take replaces it.
+        Pattern clips are left alone. Returns how many clips were removed or shortened.
+        Calls changed() if anything changed. */
+    int clearAudioRange (Project&, Id trackId, double from, double to);
 }

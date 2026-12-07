@@ -28,9 +28,11 @@ namespace ms::app
         recordButton.onClick = [this] { studio.toggleRecord(); };
         loopButton.onClick = [this] { studio.toggleLoop(); };
         metronomeButton.onClick = [this] { studio.toggleMetronome(); };
+        recordOptionsButton.setClickingTogglesState (false);
+        recordOptionsButton.onClick = [this] { showRecordOptions(); };
 
         for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &startButton, &stopButton, &playButton,
-                         &recordButton, &loopButton, &metronomeButton, &settingsButton, &browserButton, &assistantButton, &lookButton })
+                         &recordButton, &loopButton, &metronomeButton, &recordOptionsButton, &settingsButton, &browserButton, &assistantButton, &lookButton })
             addAndMakeVisible (*b);
 
         tempo.setCaption ("Tempo");
@@ -60,6 +62,15 @@ namespace ms::app
         recordButton.setToggleState (studio.isRecording(), juce::dontSendNotification);
         loopButton.setToggleState (studio.project().loopEnabled, juce::dontSendNotification);
         metronomeButton.setToggleState (studio.player().metronome(), juce::dontSendNotification);
+        recordOptionsButton.setToggleState (studio.punchEnabled() || studio.countInBars() > 0, juce::dontSendNotification);
+        {
+            juce::String tip = "Recording options: count-in and punch in and out";
+            if (studio.countInBars() > 0)
+                tip << ". Count-in: " << studio.countInBars() << (studio.countInBars() == 1 ? " bar" : " bars");
+            if (studio.punchEnabled())
+                tip << ". Punch is on (records only inside the loop range)";
+            recordOptionsButton.setTooltip (tip);
+        }
         undoButton.setEnabled (studio.canUndo());
         redoButton.setEnabled (studio.canRedo());
         tempo.setValue (studio.project().bpm);
@@ -192,19 +203,44 @@ namespace ms::app
         cpuArea = right.removeFromRight (64);
 
         // Centre cluster
-        const int clusterWidth = 6 * (b + 2) + 12 + 200 + 8 + 84 + 8 + 64;
+        const int clusterWidth = 7 * (b + 2) + 12 + 200 + 8 + 84 + 8 + 64;
         auto cluster = r.withSizeKeepingCentre (std::min (clusterWidth, r.getWidth()), r.getHeight());
         startButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         stopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         playButton.setBounds (cluster.removeFromLeft (b + 8)); cluster.removeFromLeft (2);
         recordButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (8);
         loopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
-        metronomeButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (12);
+        metronomeButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
+        recordOptionsButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (12);
         positionArea = cluster.removeFromLeft (200);
         cluster.removeFromLeft (8);
         tempo.setBounds (cluster.removeFromLeft (84));
         cluster.removeFromLeft (8);
         signatureArea = cluster.removeFromLeft (64);
+    }
+
+    void TransportBar::showRecordOptions()
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader ("Count-in (clicks before recording from a stop)");
+        for (const auto bars : { 0, 1, 2, 4 })
+            m.addItem (100 + bars, bars == 0 ? juce::String ("Off") : juce::String (bars) + (bars == 1 ? " bar" : " bars"),
+                       true, studio.countInBars() == bars);
+        m.addSeparator();
+        m.addItem (1, "Punch in and out at the loop range", true, studio.punchEnabled());
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recordOptionsButton), [this] (int r)
+        {
+            if (r >= 100)
+            {
+                studio.setCountInBars (r - 100);
+                if (onCountInChanged)
+                    onCountInChanged (r - 100);
+            }
+            else if (r == 1)
+            {
+                studio.togglePunch();
+            }
+        });
     }
 
     void TransportBar::mouseDown (const juce::MouseEvent& e)

@@ -128,8 +128,8 @@ namespace ms::engine
                 // recorder; dropping this one block is preferable to blocking.
                 if (lock.isLocked() && writer != nullptr && numInputs >= writerChannels)
                 {
-                    if (recordStartBeat.load() < 0.0)
-                        recordStartBeat.store (player.playheadBeat());
+                    if (recordStartBeat.load() <= noRecordStart)   // during a count-in the input starts before the playhead
+                        recordStartBeat.store (player.playheadBeat() - player.countInBeatsLeft());
                     writer->write (inputs, numSamples);
                 }
             }
@@ -157,7 +157,7 @@ namespace ms::engine
             renderInstrument (*plugin, outputs, numOutputs, numSamples);
 
         // 2c. The song: arrangement, patterns, mixer. Live MIDI also plays the selected instrument.
-        player.process (outputs, numOutputs, numSamples, midiBlock);
+        player.process (outputs, numOutputs, numSamples, midiBlock, inputs, numInputs);
 
         // 3. Optional software monitoring.
         if (monitoring.load (std::memory_order_acquire) && numInputs > 0 && inputs != nullptr)
@@ -320,7 +320,7 @@ namespace ms::engine
             writerChannels = channels;
         }
 
-        recordStartBeat.store (-1.0);
+        recordStartBeat.store (noRecordStart);
         recording.store (true, std::memory_order_release);
         return core::Result::success();
     }

@@ -87,6 +87,17 @@ namespace ms::app
         void setPlayhead (double beat);
         void toggleLoop();
         void toggleMetronome();
+
+        // Recording options
+        /** Bars of metronome clicks before recording starts from a stop (0 = off, up to 4). */
+        void setCountInBars (int bars);
+        [[nodiscard]] int countInBars() const noexcept { return countIn; }
+        /** Punch: record only inside the loop range (the same range the Loop button repeats).
+            Audio recorded there replaces the track's audio in the range. */
+        void togglePunch();
+        [[nodiscard]] bool punchEnabled() const noexcept { return punch; }
+        /** Hear the audio input through a track's mixer channel and its effects. */
+        void setTrackMonitor (model::Id trackId, model::InputMonitor mode);
         [[nodiscard]] bool isPlaying() const noexcept { return audio.projectPlayer().isPlaying(); }
         [[nodiscard]] bool isRecording() const noexcept { return recordingTrack != model::invalidId; }
         [[nodiscard]] double playhead() const noexcept { return audio.projectPlayer().playheadBeat(); }
@@ -152,7 +163,10 @@ namespace ms::app
         model::Id recordingTrack = model::invalidId;
         model::Id recordingInstrument = model::invalidId;   // MIDI goes to this instrument's take
         bool recordingAudio = false;                         // false: MIDI only (no audio input)
-        double recordMidiFrom = 0.0;
+        double recordMidiFrom = 0.0;                          // where the song starts (after any count-in)
+        int countIn = 0;
+        bool punch = false;
+        bool recordPunch = false;                            // punch was on when this take started
         std::vector<model::MidiEventAt> recordedMidi;        // drained from the engine while recording
         void drainRecordedMidi();
         juce::File recordingFile;
