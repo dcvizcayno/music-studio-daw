@@ -63,7 +63,6 @@ namespace ms::app
         splitLayout.setItemLayout (2, 220, -1.0, -0.5);
 
         transport.onNew = [this] { newSong(); };
-        transport.onOpen = [this] { openSong(); };
         transport.onSave = [this] { saveSong (false); };
         transport.onExport = [this] { exportSong(); };
         transport.onToggleBrowser = [this] { toggleBrowser(); };
@@ -119,6 +118,9 @@ namespace ms::app
         studio.setCountInBars (appSettings->getIntValue ("countInBars", 0));
         transport.onCountInChanged = [this] (int bars) { appSettings->setValue ("countInBars", bars); appSettings->saveIfNeeded(); };
         setLook (appSettings->getValue ("look", looks().front().id));
+        recentSongs.addLines (appSettings->getValue ("recentSongs"));
+        recentSongs.removeEmptyStrings();
+        transport.onOpen = [this] { showOpenMenu(); };
 
         studio.addListener (this);
         showDock (Dock::rack);
@@ -280,6 +282,15 @@ namespace ms::app
         if (key == juce::KeyPress (juce::KeyPress::spaceKey, cmd | shift, 0)) { quickPrompt(); return true; }
         if (key == juce::KeyPress::spaceKey)                       { studio.togglePlay(); return true; }
         if (key == juce::KeyPress::homeKey)                        { studio.setPlayhead (0.0); return true; }
+        if (key == juce::KeyPress ('m', cmd, 0))                   { studio.addMarker (studio.playhead()); return true; }
+        if (key == juce::KeyPress (']'))                           { studio.goToNextMarker(); return true; }
+        if (key == juce::KeyPress ('['))                           { studio.goToPreviousMarker(); return true; }
+        if (key == juce::KeyPress ('.', cmd, 0))                   { studio.panic(); return true; }
+        if (key.getModifiers() == juce::ModifierKeys (cmd) && key.getKeyCode() >= '1' && key.getKeyCode() <= '9')
+        {
+            studio.goToMarker (key.getKeyCode() - '1');
+            return true;
+        }
         if (key == juce::KeyPress ('r'))                           { studio.toggleRecord(); return true; }
         if (key == juce::KeyPress ('l'))                           { studio.toggleLoop(); return true; }
         if (key == juce::KeyPress ('m'))                           { studio.toggleMetronome(); return true; }
@@ -307,6 +318,7 @@ namespace ms::app
 
     void MainComponent::projectChanged()
     {
+        rememberRecent();
         closePluginEditorsExcept (studio.player().plugins());
         repaint (getLocalBounds().removeFromBottom (size::statusBarHeight));
         if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
@@ -422,6 +434,74 @@ namespace ms::app
                                           juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not open the song",
                                                                                   juce::String::fromUTF8 (result.message().c_str()));
                                   });
+        });
+    }
+
+    void MainComponent::rememberRecent()
+    {
+        const auto file = studio.file();
+        if (file == lastRecentFile || ! file.existsAsFile() || appSettings == nullptr)
+            return;
+        lastRecentFile = file;
+        recentSongs.removeString (file.getFullPathName());
+        recentSongs.insert (0, file.getFullPathName());
+        while (recentSongs.size() > 10)
+            recentSongs.remove (recentSongs.size() - 1);
+        appSettings->setValue ("recentSongs", recentSongs.joinIntoString ("\n"));
+        appSettings->saveIfNeeded();
+    }
+
+    void MainComponent::showOpenMenu()
+    {
+        juce::Array<juce::File> files;
+        for (const auto& path : recentSongs)
+            if (juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile())
+                files.add (juce::File (path));
+        if (files.isEmpty())
+        {
+            openSong();
+            return;
+        }
+        juce::PopupMenu menu;
+        menu.addItem (1, "Open a song...  (Ctrl+O)");
+        menu.addSectionHeader ("Recent songs");
+        for (int i = 0; i < files.size(); ++i)
+        {
+            const auto& f = files.getReference (i);
+            menu.addItem (100 + i, f.getFileNameWithoutExtension() + "   " + f.getParentDirectory().getFileName(), true, f == studio.file());
+        }
+        menu.addSeparator();
+        menu.addItem (2, "Clear recent songs");
+        juce::Component::SafePointer<MainComponent> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&transport), [safe, files] (int r)
+        {
+            if (safe == nullptr || r == 0)
+                return;
+            if (r == 1)
+                safe->openSong();
+            else if (r == 2)
+            {
+                safe->recentSongs.clear();
+                safe->appSettings->setValue ("recentSongs", juce::String());
+                safe->appSettings->saveIfNeeded();
+            }
+            else if (r >= 100 && r - 100 < files.size())
+                safe->openFile (files[r - 100]);
+        });
+    }
+
+    void MainComponent::openFile (const juce::File& file)
+    {
+        if (file == studio.file() && ! studio.isDirty())
+            return;
+        confirmDiscard ([this, file] (bool ok)
+        {
+            if (! ok)
+                return;
+            closeAllPluginEditors();
+            if (const auto result = studio.openFrom (file); result.failed())
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not open the song",
+                                                        juce::String::fromUTF8 (result.message().c_str()));
         });
     }
 

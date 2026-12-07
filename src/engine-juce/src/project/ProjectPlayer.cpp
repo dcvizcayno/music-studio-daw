@@ -1290,6 +1290,23 @@ namespace ms::engine
         if (const auto seek = pendingSeek.exchange (-1.0); seek >= 0.0)
             releaseHeldNotes (snap);
 
+        if (pendingPanic.exchange (false))
+        {
+            for (auto& slot : snap.instruments)
+            {
+                auto& rt = *slot.runtime;
+                const int channels = rt.plugin != nullptr ? 16 : 1;
+                for (int ch = 1; ch <= channels; ++ch)
+                {
+                    rt.midi.addEvent (juce::MidiMessage::controllerEvent (ch, 64, 0), 0);
+                    rt.midi.addEvent (juce::MidiMessage::allSoundOff (ch), 0);
+                    rt.midi.addEvent (juce::MidiMessage::allNotesOff (ch), 0);
+                    rt.midi.addEvent (juce::MidiMessage::pitchWheel (ch, 8192), 0);
+                }
+                rt.held.reset();
+            }
+        }
+
         // 2. Previews and live input
         {
             const auto ready = previewFifo.getNumReady();

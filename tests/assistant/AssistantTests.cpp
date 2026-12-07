@@ -611,3 +611,29 @@ TEST_CASE ("The co-producer analyses a part and splits it into hands", "[assista
     CHECK (pattern->notes[piano].size() == 12);
     CHECK_FALSE (SongTools::run (p, "analyze_notes", json (R"({"instrument_id": 999999})")).ok);
 }
+
+TEST_CASE ("The co-producer adds, moves, renames and removes markers", "[assistant][markers]")
+{
+    model::Project p;
+    auto r = SongTools::run (p, "set_marker", json (R"({"at_bar": 9, "name": "Chorus"})"));
+    REQUIRE (r.ok);
+    REQUIRE (p.markers.size() == 1);
+    CHECK (p.markers[0].beat == 32.0);
+    const auto id = static_cast<juce::int64> (r.data["marker_id"]);
+    CHECK (id == static_cast<juce::int64> (p.markers[0].id));
+
+    CHECK_FALSE (SongTools::run (p, "set_marker", json (R"({"name": "No place"})")).ok);
+    CHECK_FALSE (SongTools::run (p, "set_marker", json (R"({"marker_id": 99999, "name": "Ghost"})")).ok);
+
+    const auto idText = juce::String (id);
+    REQUIRE (SongTools::run (p, "set_marker", juce::JSON::parse ("{\"marker_id\": " + idText + ", \"at_bar\": 5, \"name\": \"Hook\"}")).ok);
+    CHECK (p.markers[0].beat == 16.0);
+    CHECK (p.markers[0].name == "Hook");
+
+    const auto song = SongTools::describeSong (p);
+    REQUIRE (song["markers"].getArray() != nullptr);
+    CHECK (static_cast<double> (song["markers"][0]["bar"]) == 5.0);
+
+    REQUIRE (SongTools::run (p, "set_marker", juce::JSON::parse ("{\"marker_id\": " + idText + ", \"remove\": true}")).ok);
+    CHECK (p.markers.empty());
+}

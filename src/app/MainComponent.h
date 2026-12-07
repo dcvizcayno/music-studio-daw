@@ -106,6 +106,11 @@ namespace ms::app
         juce::TooltipWindow tooltips { this, 600 };
         std::unique_ptr<juce::FileChooser> chooser;
         std::unique_ptr<juce::PropertiesFile> appSettings;
+        juce::StringArray recentSongs;   ///< full paths, newest first, at most 10
+        juce::File lastRecentFile;
+        void rememberRecent();
+        void showOpenMenu();
+        void openFile (const juce::File&);
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
     };

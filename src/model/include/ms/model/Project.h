@@ -280,6 +280,15 @@ namespace ms::model
         }
     };
 
+    /** A named place in the song (verse, chorus, a note to self). Markers are kept sorted
+        by beat; jump to them with Ctrl+1..9 or [ and ]. See ADR-0028. */
+    struct Marker
+    {
+        Id id = invalidId;
+        double beat = 0.0;
+        std::string name;
+    };
+
     /** How the mixer channels connect, after cycles are removed. */
     struct MixGraph
     {
@@ -311,8 +320,22 @@ namespace ms::model
         std::vector<MixerChannel> mixer;   ///< [0] is master
         std::vector<AutomationLane> automation;
         Looper looper;
+        std::vector<Marker> markers;   ///< sorted by beat
 
         static constexpr size_t maxAutomationLanes = 64;
+        static constexpr size_t maxMarkers = 256;
+
+        // Markers
+        /** Adds a marker (kept sorted). invalidId when the song already has maxMarkers. */
+        Id addMarker (double beat, std::string name);
+        [[nodiscard]] Marker* findMarker (Id);
+        void removeMarker (Id);
+        /** Moves a marker and keeps the list sorted. */
+        void moveMarker (Id, double beat);
+        void sortMarkers();
+        /** The first marker strictly after / before the beat (with a small tolerance), or nullptr. */
+        [[nodiscard]] const Marker* nextMarker (double beat) const;
+        [[nodiscard]] const Marker* previousMarker (double beat) const;
 
         static constexpr int maxMixerChannels = 17;  ///< master + 16
 

@@ -357,6 +357,20 @@ namespace ms::app
             set (root, "looper", lo);
         }
 
+        // Markers (optional key)
+        if (! p.markers.empty())
+        {
+            juce::Array<var> markers;
+            for (const auto& m : p.markers)
+            {
+                auto mo = obj();
+                set (mo, "beat", m.beat);
+                set (mo, "name", utf8 (m.name));
+                markers.add (mo);
+            }
+            set (root, "markers", markers);
+        }
+
         return juce::JSON::toString (root, false, 6);
     }
 
@@ -716,6 +730,15 @@ namespace ms::app
                         pad.mixerChannel = 0;
                 }
         }
+
+        // Markers
+        if (const auto* arr = root["markers"].getArray())
+            for (const auto& v : *arr)
+            {
+                const auto beat = num (v["beat"], 0.0);
+                if (std::isfinite (beat))
+                    p.addMarker (std::clamp (beat, 0.0, 1.0e6), str (v["name"]));
+            }
 
         // Comp pieces are not stored: build them from the takes.
         for (const auto& t : p.tracks)

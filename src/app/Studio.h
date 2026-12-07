@@ -130,6 +130,19 @@ namespace ms::app
         void setPlayhead (double beat);
         void toggleLoop();
         void toggleMetronome();
+        /** Silences every instrument (sustain off, all notes off, bend centre). */
+        void panic();
+
+        // Markers (ADR-0028)
+        /** Adds a marker at the beat (one undo step); an empty name becomes "Marker N". */
+        model::Id addMarker (double beat, std::string name = {});
+        void renameMarker (model::Id, const std::string& name);
+        void moveMarker (model::Id, double beat);
+        void removeMarker (model::Id);
+        /** Moves the playhead to the n-th marker (0-based); false when there is none. */
+        bool goToMarker (int index);
+        bool goToNextMarker();
+        bool goToPreviousMarker();
 
         // Recording options
         /** Bars of metronome clicks before recording starts from a stop (0 = off, up to 4). */

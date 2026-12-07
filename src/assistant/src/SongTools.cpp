@@ -1221,6 +1221,43 @@ namespace ms::assistant
             return ToolResult::success (var ("ok"), "Looper " + changes.joinIntoString (", "));
         }
 
+        ToolResult setMarker (model::Project& p, Args& a)
+        {
+            const auto id = a.id ("marker_id", false);
+            const auto bar = a.number ("at_bar", 1.0, 10000.0);
+            const auto name = a.text ("name", 64);
+            const auto remove = a.boolean ("remove");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto bpb = p.beatsPerBar();
+
+            if (! id)
+            {
+                if (! bar) return ToolResult::failure ("at_bar is needed for a new marker");
+                const auto label = name ? name->toStdString() : "Marker " + std::to_string (p.markers.size() + 1);
+                const auto newId = p.addMarker ((*bar - 1.0) * bpb, label);
+                if (newId == model::invalidId) return ToolResult::failure ("the song already has the most markers allowed");
+                p.changed();
+                auto out = obj();
+                put (out, "marker_id", static_cast<juce::int64> (newId));
+                return ToolResult::success (out, "Added marker \"" + juce::String::fromUTF8 (label.c_str()) + "\" at bar " + juce::String (*bar, 2));
+            }
+
+            auto* m = p.findMarker (*id);
+            if (m == nullptr) return ToolResult::failure ("no marker with that id");
+            const auto label = juce::String::fromUTF8 (m->name.c_str());
+            if (remove && *remove)
+            {
+                p.removeMarker (*id);
+                p.changed();
+                return ToolResult::success (var ("ok"), "Removed marker \"" + label + "\"");
+            }
+            if (! bar && ! name) return ToolResult::failure ("nothing to change");
+            if (name) m->name = name->toStdString();
+            if (bar) p.moveMarker (*id, (*bar - 1.0) * bpb);
+            p.changed();
+            return ToolResult::success (var ("ok"), "Updated marker \"" + label + "\"");
+        }
+
         ToolResult setLooperPad (model::Project& p, Args& a)
         {
             const auto pad = a.integer ("pad", 1, model::Looper::numPads, true);
@@ -1442,6 +1479,12 @@ namespace ms::assistant
                                 { "instrument_id" }), false }, analyzeNotes },
                     { { "split_hands", "Split a piano part into two instruments: the left-hand notes of every pattern move to a copy of the instrument named '<name> left hand' (same sound and channel); the right hand stays.",
                         schema ({ { "instrument_id", idProp ("Instrument id.") } }, { "instrument_id" }) }, splitHandsTool },
+                    { { "set_marker", "Add a song marker (a named place such as Verse or Chorus), or rename, move or remove one (marker_id from get_song).",
+                        schema ({ { "marker_id", idProp ("Existing marker; leave out to add a new one.") },
+                                  { "at_bar", prop ("number", "1-based bar, fractions allowed.") },
+                                  { "name", prop ("string", "Marker name.") },
+                                  { "remove", prop ("boolean", "true deletes the marker.") } },
+                                {}) }, setMarker },
                     { { "set_looper", "Looper settings: how many bars a new loop recording lasts, and when pads start and stop after a press.",
                         schema ({ { "record_bars", prop ("integer", "1..16 bars.") },
                                   { "launch", prop ("string", "bar, beat or off (at once).") } },
@@ -1666,6 +1709,20 @@ namespace ms::assistant
                 }
             if (! all.empty())
                 put (root, "detected_key", juce::String::fromUTF8 (model::notation::keyName (model::notation::detectKey (all)).c_str()));
+        }
+
+        if (! p.markers.empty())
+        {
+            juce::Array<var> markers;
+            for (const auto& m : p.markers)
+            {
+                auto mo = obj();
+                put (mo, "id", static_cast<juce::int64> (m.id));
+                put (mo, "name", juce::String::fromUTF8 (m.name.c_str()));
+                put (mo, "bar", m.beat / p.beatsPerBar() + 1.0);
+                markers.add (mo);
+            }
+            put (root, "markers", markers);
         }
 
         if (! p.looper.isDefault())

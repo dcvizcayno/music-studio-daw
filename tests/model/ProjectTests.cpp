@@ -284,3 +284,33 @@ TEST_CASE ("fades stay inside their clip", "[model][clips]")
     c.clampFades();
     CHECK (c.fadeInBeats == 0.0);
 }
+
+TEST_CASE ("Markers stay sorted and can be found before and after a beat", "[model][markers]")
+{
+    Project p;
+    const auto chorus = p.addMarker (32.0, "Chorus");
+    const auto verse = p.addMarker (8.0, "Verse");
+    const auto intro = p.addMarker (-4.0, "Intro");   // clamped to the start
+    REQUIRE (p.markers.size() == 3);
+    CHECK (p.markers[0].id == intro);
+    CHECK (p.markers[0].beat == 0.0);
+    CHECK (p.markers[1].id == verse);
+    CHECK (p.markers[2].id == chorus);
+
+    REQUIRE (p.nextMarker (8.0) != nullptr);
+    CHECK (p.nextMarker (8.0)->id == chorus);
+    CHECK (p.nextMarker (32.0) == nullptr);
+    REQUIRE (p.previousMarker (8.0) != nullptr);
+    CHECK (p.previousMarker (8.0)->id == intro);
+    CHECK (p.previousMarker (0.0) == nullptr);
+
+    p.moveMarker (verse, 40.0);
+    CHECK (p.markers.back().id == verse);
+    p.removeMarker (chorus);
+    CHECK (p.findMarker (chorus) == nullptr);
+    CHECK (p.markers.size() == 2);
+
+    for (size_t i = p.markers.size(); i < Project::maxMarkers; ++i)
+        p.addMarker (static_cast<double> (i), {});
+    CHECK (p.addMarker (1.0, "one too many") == invalidId);
+}
