@@ -258,7 +258,9 @@ namespace ms::model
     struct Send
     {
         int target = 0;                      ///< mixer channel, never 0 (master)
-        float level = 0.5f;                  ///< linear 0..1.25
+        float level = 0.5f;                  ///< linear 0..maxLevel
+        static constexpr float maxLevel = 2.0f;      ///< +6 dB, as on a mixer's aux knob
+        static constexpr float maxLevelDb = 6.0f;
         bool preFader = false;               ///< tap before the fader and pan
         bool muted = false;                  ///< silent, but kept (ADR-0043)
         bool inverted = false;               ///< polarity flipped

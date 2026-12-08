@@ -14,7 +14,7 @@ namespace ms::app
     {
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int deviceNode = 1000;               ///< node id of device output pair k = deviceNode + k
-        constexpr float maxSendGain = 1.25f;
+        constexpr float maxSendGain = model::Send::maxLevel;
         constexpr float nodeWidth = 168.0f, nodeHeight = 62.0f;
         constexpr float columnGap = 232.0f, rowGap = 86.0f, margin = 40.0f;
 
@@ -147,7 +147,7 @@ namespace ms::app
             menu.addItem ("Level 0 dB", set ([] (model::Send& s) { s.level = 1.0f; }));
             menu.addItem ("Level -6 dB", set ([] (model::Send& s) { s.level = juce::Decibels::decibelsToGain (-6.0f); }));
             menu.addItem ("Level -12 dB", set ([] (model::Send& s) { s.level = juce::Decibels::decibelsToGain (-12.0f); }));
-            menu.addItem ("Level max (+1.9 dB)", set ([] (model::Send& s) { s.level = maxSendGain; }));
+            menu.addItem ("Level max (+6 dB)", set ([] (model::Send& s) { s.level = maxSendGain; }));
             menu.addSeparator();
             menu.addItem ("Mute send", true, sd.muted, set ([] (model::Send& s) { s.muted = ! s.muted; }));
             menu.addItem ("Invert polarity", true, sd.inverted, set ([] (model::Send& s) { s.inverted = ! s.inverted; }));
