@@ -1788,6 +1788,21 @@ namespace ms::assistant
         return nullptr;
     }
 
+    juce::String SongTools::destructiveAction (const juce::String& name, const juce::var& input)
+    {
+        const auto flag = [&input] (const char* key) { return static_cast<bool> (input.getProperty (key, false)); };
+        if (name == "remove_instrument")  return "remove an instrument and its notes";
+        if (name == "remove_clips")       return "remove clips from the arrangement";
+        if (name == "remove_effect")      return "remove an effect";
+        if (name == "remove_bus")         return "remove a bus";
+        if (name == "remove_automation")  return "remove automation";
+        if (name == "clear_pattern")      return "clear a pattern";
+        if (name == "set_marker" && flag ("remove"))    return "remove a marker";
+        if (name == "set_send" && flag ("remove"))      return "remove a send";
+        if (name == "set_looper_pad" && flag ("clear")) return "empty a looper pad";
+        return {};
+    }
+
     ToolResult SongTools::run (model::Project& p, const juce::String& name, const juce::var& input)
     {
         for (const auto& e : entries())

@@ -248,6 +248,14 @@ namespace ms::app
         [[nodiscard]] juce::String songTitle() const;
         [[nodiscard]] juce::File recordingsFolder() const;
 
+        /** The co-producer's chats for this song (ADR-0046): kept in the song file but outside
+            the model, so undo never touches them. An array of { title, created, messages }. */
+        [[nodiscard]] const juce::var& assistantChats() const noexcept { return chats; }
+        /** Stores the chats and marks the song as changed, so they are saved and autosaved. */
+        void setAssistantChats (const juce::var& chatsToKeep);
+        /** Changes each time another song (new, open, recover) replaces the current one. */
+        [[nodiscard]] int songGeneration() const noexcept { return generation; }
+
         // Autosave and crash recovery (off until enableAutosave, so --render and
         // --screenshots runs never touch the user's recovery files).
         void enableAutosave (juce::File folder = SessionRecovery::defaultFolder());
@@ -287,7 +295,9 @@ namespace ms::app
         void songChanged();
         /** Re-stretches tempo-matched clips whose tempo changed (part of the same undo step). */
         void refitTempoClips();
-        void replaceProject (model::Project&&);
+        void replaceProject (model::Project&&, juce::var chatsForSong = {});
+        /** Song-file data outside the model (see ProjectFile extraKeys). */
+        [[nodiscard]] juce::var songExtras() const;
         void validateSelection();
         void finishRecording();
         void pollLooper();
@@ -311,6 +321,8 @@ namespace ms::app
         model::Project song;
         juce::File currentFile;
         bool dirty = false;
+        juce::var chats;        // co-producer chats saved with the song
+        int generation = 0;
 
         std::deque<model::Project> undoStack, redoStack;
         static constexpr size_t maxUndo = 200;

@@ -97,7 +97,7 @@ namespace ms::app
         if (autosaveHasCopy && autosavedEdit == editCount)
             return;
 
-        if (const auto r = recovery->save (song, currentFile); r.ok())
+        if (const auto r = recovery->save (song, currentFile, songExtras()); r.ok())
         {
             autosavedEdit = editCount;
             autosaveHasCopy = true;
@@ -129,11 +129,12 @@ namespace ms::app
     core::Result Studio::recover (const SessionRecovery::Entry& e)
     {
         model::Project p;
-        auto result = SessionRecovery::restore (e, p);
+        juce::var extras;
+        auto result = SessionRecovery::restore (e, p, &extras);
         if (result.failed())
             return result;
 
-        replaceProject (std::move (p));
+        replaceProject (std::move (p), extras["assistantChats"]);
         currentFile = e.original;
         dirty = true;  // the recovered work is not in any song file yet
         SessionRecovery::remove (e);
@@ -1393,10 +1394,12 @@ namespace ms::app
     }
 
     // Files --------------------------------------------------------------------------
-    void Studio::replaceProject (model::Project&& p)
+    void Studio::replaceProject (model::Project&& p, juce::var chatsForSong)
     {
         audio.projectPlayer().stop();
         song = std::move (p);
+        chats = chatsForSong.isArray() ? chatsForSong : juce::var();
+        ++generation;
         attachToSong();
         undoStack.clear();
         redoStack.clear();
@@ -1441,7 +1444,7 @@ namespace ms::app
     {
         const auto target = f.withFileExtension (songFileExtension);
         syncPluginStates();
-        auto result = saveProject (song, target);
+        auto result = saveProject (song, target, songExtras());
         if (result.ok())
         {
             currentFile = target;
@@ -1456,11 +1459,12 @@ namespace ms::app
     core::Result Studio::openFrom (const juce::File& f)
     {
         model::Project p;
-        auto result = loadProject (f, p);
+        juce::var extras;
+        auto result = loadProject (f, p, &extras);
         if (result.ok())
         {
             currentFile = f;
-            replaceProject (std::move (p));
+            replaceProject (std::move (p), extras["assistantChats"]);
             setMessage ("Opened " + f.getFileName());
             const auto problems = audio.projectPlayer().problems();
             if (! problems.empty())
@@ -1468,6 +1472,22 @@ namespace ms::app
                             + juce::String::fromUTF8 (problems.front().c_str()));
         }
         return result;
+    }
+
+    juce::var Studio::songExtras() const
+    {
+        auto* o = new juce::DynamicObject();
+        if (chats.isArray() && chats.size() > 0)
+            o->setProperty ("assistantChats", chats);
+        return juce::var (o);
+    }
+
+    void Studio::setAssistantChats (const juce::var& chatsToKeep)
+    {
+        chats = chatsToKeep;
+        dirty = true;
+        ++editCount;   // so the next autosave writes them
+        listeners.call ([] (Listener& l) { l.projectChanged(); });
     }
 
     juce::String Studio::songTitle() const

@@ -36,7 +36,7 @@ namespace ms::app
         ~SessionRecovery();
 
         /** Writes the song for this session, replacing the previous copy atomically. */
-        core::Result save (const model::Project&, const juce::File& original);
+        core::Result save (const model::Project&, const juce::File& original, const juce::var& extras = {});
         /** Deletes this session's files (clean exit, save, new song). */
         void discard();
         [[nodiscard]] bool hasSavedCopy() const;
@@ -45,7 +45,7 @@ namespace ms::app
 
         /** Copies left by sessions that are no longer running, newest first. */
         [[nodiscard]] std::vector<Entry> orphans() const;
-        [[nodiscard]] static core::Result restore (const Entry&, model::Project& out);
+        [[nodiscard]] static core::Result restore (const Entry&, model::Project& out, juce::var* extras = nullptr);
         static void remove (const Entry&);
 
         /** <app data>/Music Studio/Recovery */
