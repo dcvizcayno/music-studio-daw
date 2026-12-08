@@ -5,10 +5,16 @@ target_link_libraries(ms_songfile PUBLIC ms_model ms_core ms_juce)
 ms_enable_warnings(ms_songfile)
 
 # Offline export (formats, stems, normalizing, Release Check), separate so tests can use it.
-add_library(ms_export STATIC Export.cpp PdfWriter.cpp)
+add_library(ms_export STATIC Export.cpp PdfWriter.cpp MixAnalysis.cpp)
 target_include_directories(ms_export PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_export PUBLIC ms_engine_juce ms_dsp ms_model ms_core ms_juce)
 ms_enable_warnings(ms_export)
+
+# The co-producer's analysis tools (ADR-0048): measurements of rendered audio as tool results.
+add_library(ms_analysis_tools STATIC AnalysisTools.cpp)
+target_include_directories(ms_analysis_tools PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_analysis_tools PUBLIC ms_export ms_assistant ms_model ms_core ms_juce)
+ms_enable_warnings(ms_analysis_tools)
 
 # Audio clip editor operations (delete, crop, fades, normalize, reverse, paste), separate so tests can use them.
 add_library(ms_audioedit STATIC AudioEdit.cpp)
@@ -63,7 +69,7 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_export ms_audioedit ms_songfile ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_songfile ms_model ms_juce ms_app_fonts)
 
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
 

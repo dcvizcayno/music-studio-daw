@@ -903,6 +903,8 @@ namespace
         juce::String undo() override { ++undos; return {}; }
         juce::String redo() override { return redos++ == 0 ? juce::String() : "there is nothing to redo"; }
         std::vector<std::string> inputs() override { return { "Mic", "Line", "Guitar" }; }
+        juce::var liveLevels() override { return juce::var (new juce::DynamicObject()); }
+        ToolResult analyse (const juce::String& tool, const juce::var&) override { return ToolResult::success (tool, {}); }
     };
 }
 
@@ -936,7 +938,14 @@ TEST_CASE ("Transport, save, undo and inputs go through the app", "[assistant][h
     CHECK (r.data["stereo_pairs"][0].toString() == "1+2");
     CHECK (r.data["tracks"][0]["input"].toString() == "In 1+2");
 
-    for (const auto* name : { "get_transport", "transport", "save_song", "undo", "redo", "list_inputs" })
+    r = SongTools::run (p, "analyze_masking", json (R"({"track_id_a": 1, "track_id_b": 2})"), &host);
+    REQUIRE (r.ok);
+    CHECK (r.data.toString() == "analyze_masking");   // forwarded to the app by name
+    CHECK (SongTools::find ("analyze_masking")->heavy);
+    CHECK_FALSE (SongTools::find ("get_live_levels")->heavy);
+
+    for (const auto* name : { "get_transport", "transport", "save_song", "undo", "redo", "list_inputs", "get_live_levels",
+                              "analyze_levels", "analyze_frequency", "analyze_stereo", "analyze_transients", "analyze_masking" })
     {
         const auto* spec = SongTools::find (name);
         REQUIRE (spec != nullptr);

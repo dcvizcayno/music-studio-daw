@@ -489,6 +489,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Tools on the running app go through a new `StudioHost` interface (`needsHost` in the spec): `get_transport`, `transport` (play, stop, record on the armed track, go to a bar), `save_song` (never opens a dialog: an untitled song is refused with advice), `undo`, `redo`, `list_inputs`. They do not count as song edits in the "N changes" note. Undo or redo inside a request starts a new undo step for later edits. `remove_track` and `remove_notes` ask first like other removals.
 - **Consequences:** Plugin listing and adding plugins by request wait for the plugin scan cache (6O). Recording with an input outside the first 8 is not possible yet.
 
+## ADR-0048: Co-producer analysis: levels, live master, frequency, stereo, transients, masking
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part N-C)
+- **Context:** The parity script (AI-07) asks the co-producer to measure track levels, the live master, offline mix loudness, frequency balance, stereo image, transients and masking between two sources, with results that follow known test signals.
+- **Decision:**
+  - `app/MixAnalysis` renders the mix, or one track as it sounds in the mix (solo, others silent; a muted track renders silent), through the export renderer (`renderSong`, now public) at 48 kHz, for a bar range of at most 10 minutes. Measurements: sample peak, RMS, crest, EBU R 128 integrated loudness, true peak and LRA (the existing meter); six-band balance (sub, bass, low mids, mids, high mids, air) with 24 dB/octave edges; stereo correlation, width (side share), balance and mono-sum loss; onsets (10 ms level jumps of 9 dB over the last 30 ms, above -50 dBFS, 60 ms apart, placed at the first sample that reaches half the window's peak); masking per octave band (share of 100 ms frames where both sources are above -60 dB and within 10 dB, weighted by energy into one score).
+  - Tools: `get_live_levels` (the master meter as it plays), `analyze_levels` (mix and up to 16 tracks), `analyze_frequency`, `analyze_stereo`, `analyze_transients`, `analyze_masking`. They return numbers plus a plain reading ("mono", "steady", "strong masking", bands to carve).
+  - The heavy tools are flagged in their spec. The panel takes a copy of the song on the message thread and measures it on the co-producer's own thread, so the app stays responsive; Stop cancels a render. `ms_analysis_tools` holds the tool glue so tests run it without the UI.
+- **Consequences:** Analysis is offline and repeatable; it does not hear live inputs, looper pads or plugins that only make sound when played live. Measurements are of the song as saved in memory, including unsaved edits.
+
 ---
 
 ## Dependency and licence register

@@ -1,5 +1,7 @@
 #include "AssistantPanel.h"
 
+#include "../AnalysisTools.h"
+
 #include <algorithm>
 
 #if JUCE_MAC || JUCE_LINUX || JUCE_BSD
@@ -464,6 +466,29 @@ namespace ms::app
 
         std::vector<std::string> inputs() override { return panel.studio.inputNames(); }
 
+        juce::var liveLevels() override
+        {
+            const auto r = panel.studio.player().loudnessReading();
+            auto* o = new juce::DynamicObject();
+            const auto round1 = [] (float v) { return std::round (v * 10.0f) / 10.0f; };
+            o->setProperty ("playing", panel.studio.isPlaying());
+            o->setProperty ("momentary_lufs", round1 (r.momentary));
+            o->setProperty ("short_term_lufs", round1 (r.shortTerm));
+            o->setProperty ("integrated_lufs", round1 (r.integrated));
+            o->setProperty ("true_peak_dbtp", round1 (r.truePeakDb));
+            o->setProperty ("loudness_range_lu", round1 (r.range));
+            if (! panel.studio.isPlaying())
+                o->setProperty ("note", "playback is stopped: momentary and short-term values fall to silence; integrated holds since the meter was reset");
+            return juce::var (o);
+        }
+
+        as::ToolResult analyse (const juce::String& tool, const juce::var& input) override
+        {
+            // Normally the worker runs these off the message thread; this is the fallback.
+            const std::atomic<bool> never { false };
+            return runAnalysisTool (panel.studio.project(), tool, input, never);
+        }
+
     private:
         AssistantPanel& panel;
     };
@@ -499,6 +524,30 @@ namespace ms::app
     private:
         as::ToolResult runOnMessageThread (const juce::String& name, const juce::var& input)
         {
+            // Analysis renders audio: take a copy of the song on the message thread, then
+            // measure it here, so the app stays responsive (ADR-0048).
+            if (const auto* spec = as::SongTools::find (name); spec != nullptr && spec->heavy)
+            {
+                auto copy = std::make_shared<std::optional<model::Project>>();
+                auto copied = std::make_shared<juce::WaitableEvent>();
+                juce::MessageManager::callAsync ([safe = panel, copy, copied, gen = generation]
+                {
+                    if (auto* p = safe.getComponent(); p != nullptr && p->studio.songGeneration() == gen)
+                    {
+                        auto song = p->studio.project();
+                        song.clearListeners();
+                        *copy = std::move (song);
+                    }
+                    copied->signal();
+                });
+                while (! copied->wait (100))
+                    if (cancel.load() || threadShouldExit())
+                        return as::ToolResult::failure ("cancelled by the user");
+                if (! copy->has_value())
+                    return as::ToolResult::failure ("the song was closed");
+                return runAnalysisTool (**copy, name, input, cancel);
+            }
+
             auto result = std::make_shared<as::ToolResult> (as::ToolResult::failure ("the window closed"));
             auto done = std::make_shared<juce::WaitableEvent>();
             auto abandoned = std::make_shared<std::atomic<bool>> (false);   // the request stopped while asking
