@@ -1,6 +1,7 @@
 #include "MixerView.h"
 
 #include "EffectEditor.h"
+#include "LoudnessPanel.h"
 
 namespace ms::app
 {
@@ -32,7 +33,7 @@ namespace ms::app
             fader.setSkewFactorFromMidPoint (-12.0);
             fader.setDoubleClickReturnValue (true, 0.0);
             restyle();
-            fader.setTooltip ("Volume (double-click for 0 dB)");
+            fader.setTooltip ("Volume (double-click for 0 dB; double-click the number below to type a level)");
             fader.onDragStart = [this]
             {
                 owner.studio.checkpoint();
@@ -85,9 +86,47 @@ namespace ms::app
             if (channel > 0)
                 addAndMakeVisible (soloButton);
 
+            monoButton.setTooltip ("Mono: sum left and right after the effects, before pan");
+            monoButton.onClick = [this] { editFlag ([] (model::MixerChannel& m) { m.mono = ! m.mono; }); };
+            addAndMakeVisible (monoButton);
+            armButton.setTooltip ("Arm for recording the first track that plays through this channel");
+            armButton.onClick = [this]
+            {
+                auto& song = owner.studio.project();
+                auto* first = armTarget();
+                if (first == nullptr)
+                    return;
+                owner.studio.checkpoint();
+                const bool newState = ! anyArmed();
+                const auto id = first->id;
+                for (auto& t : song.tracks)
+                    t.armed = false;   // one armed track at a time, as in the track header
+                song.findTrack (id)->armed = newState;
+                owner.studio.changed();
+            };
+            if (channel > 0)
+                addChildComponent (armButton);
+
             meter.setInterceptsMouseClicks (true, false);
             addAndMakeVisible (meter);
             refresh();
+        }
+
+        /** The first clip-holding track that plays through this channel (armed by the strip's R). */
+        model::Track* armTarget()
+        {
+            for (auto& t : owner.studio.project().tracks)
+                if (t.holdsClips() && t.mixerChannel == channel)
+                    return &t;
+            return nullptr;
+        }
+
+        bool anyArmed()
+        {
+            for (const auto& t : owner.studio.project().tracks)
+                if (t.mixerChannel == channel && t.armed)
+                    return true;
+            return false;
         }
 
         model::MixerChannel* mixerChannel()
@@ -104,6 +143,12 @@ namespace ms::app
                 if (! pan.isMouseButtonDown()) pan.setValue (m->pan, juce::dontSendNotification);
                 muteButton.setToggleState (m->muted, juce::dontSendNotification);
                 soloButton.setToggleState (m->solo, juce::dontSendNotification);
+                monoButton.setToggleState (m->mono, juce::dontSendNotification);
+                if (channel > 0)
+                {
+                    armButton.setVisible (armTarget() != nullptr);
+                    armButton.setToggleState (anyArmed(), juce::dontSendNotification);
+                }
             }
             repaint();
         }
@@ -333,7 +378,8 @@ namespace ms::app
             };
             line ("S", reading.shortTerm, "LUFS", colour::text);
             line ("I", reading.integrated, "LUFS", colour::text);
-            const auto tpColour = reading.truePeakDb > 0.0f ? colour::danger : reading.truePeakDb > -1.0f ? colour::warning : colour::text;
+            const auto tpColour = reading.truePeakDb > 0.0f ? colour::danger
+                                : reading.truePeakDb >= LoudnessPanel::truePeakLimit ? colour::warning : colour::text;
             line ("TP", reading.truePeakDb < -69.9f ? -70.0f : reading.truePeakDb, "dBTP", tpColour);
         }
 
@@ -371,6 +417,17 @@ namespace ms::app
             }
             else
                 muteButton.setBounds (controls.removeFromLeft (40).withSizeKeepingCentre (40, 20));
+            r.removeFromTop (4);
+            auto second = r.removeFromTop (20);
+            if (channel > 0)
+            {
+                const auto w = (second.getWidth() - 3) / 2;
+                monoButton.setBounds (second.removeFromLeft (w));
+                second.removeFromLeft (3);
+                armButton.setBounds (second);
+            }
+            else
+                monoButton.setBounds (second.removeFromLeft (second.getWidth()));
             r.removeFromTop (8);
             r.removeFromBottom (bottomReserve());
             const auto meterWidth = channel == 0 ? 34 : 14;
@@ -425,7 +482,7 @@ namespace ms::app
                 case Region::fx:       return "Click to edit, right-click for options. Drop a plugin here to add it.";
                 case Region::send:     return "Drag left or right to set the send level. Click for options.";
                 case Region::output:   return "Where this channel goes: the master or a bus";
-                case Region::loudness: return "Master loudness (EBU R 128). Click to restart the integrated reading.";
+                case Region::loudness: return "Master loudness (EBU R 128). Click for momentary, range, target and Reset.";
                 case Region::none:     break;
             }
             return {};
@@ -452,7 +509,7 @@ namespace ms::app
             {
                 case Region::fx:       clickEffect (h.index, e.mods.isPopupMenu()); return;
                 case Region::output:   showOutputMenu(); return;
-                case Region::loudness: owner.studio.player().resetLoudness(); owner.studio.setMessage ("Loudness reading restarted"); return;
+                case Region::loudness: LoudnessPanel::open (owner.studio, *this, loudnessBounds()); return;
                 case Region::send:
                     if (h.index < sendCount() && ! (h.index == sendRows() - 1 && sendCount() > sendRows()) && ! e.mods.isPopupMenu())
                     {
@@ -505,6 +562,43 @@ namespace ms::app
             }
             if (nameBounds().contains (e.getPosition()) && channel > 0)
                 rename();
+            if (readoutBounds().contains (e.getPosition()))
+                editVolumeText();
+        }
+
+        /** Type an exact level into the readout: "-6", "-6 dB", "0", "-inf". */
+        void editVolumeText()
+        {
+            auto* m = mixerChannel();
+            if (m == nullptr)
+                return;
+            dbEditor = std::make_unique<juce::TextEditor>();
+            dbEditor->setFont (monoFont (type::caption));
+            dbEditor->setJustification (juce::Justification::centred);
+            dbEditor->setText (juce::String (gainToDb (m->volume), 1), false);
+            dbEditor->setBounds (readoutBounds());
+            dbEditor->setSelectAllWhenFocused (true);
+            auto finish = [this] (bool apply)
+            {
+                if (dbEditor == nullptr || ! dbEditing)
+                    return;
+                dbEditing = false;
+                const auto text = dbEditor->getText().trim().toLowerCase().upToFirstOccurrenceOf ("db", false, true).trim();
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<juce::Component> (this), this] { if (safe != nullptr) dbEditor.reset(); });
+                if (! apply || text.isEmpty())
+                    return;
+                const auto db = text.startsWith ("-inf") ? minDb : juce::jlimit (minDb, maxDb, text.getDoubleValue());
+                if (! text.startsWith ("-inf") && ! text.containsAnyOf ("0123456789"))
+                    return;
+                editFlag ([db] (model::MixerChannel& ch) { ch.volume = dbToGain (db); });
+                owner.studio.setMessage ("Volume set to " + (db <= minDb ? juce::String ("-inf") : juce::String (db, 1) + " dB"));
+            };
+            dbEditing = true;
+            dbEditor->onReturnKey = [finish] { finish (true); };
+            dbEditor->onEscapeKey = [finish] { finish (false); };
+            dbEditor->onFocusLost = [finish] { finish (true); };
+            addAndMakeVisible (*dbEditor);
+            dbEditor->grabKeyboardFocus();
         }
 
         bool isInterestedInDragSource (const SourceDetails& d) override { return drag::kindOf (d.description) == "plugin"; }
@@ -723,7 +817,10 @@ namespace ms::app
         juce::Slider fader;
         Knob pan { -1.0, 1.0, 0.0, colour::solo };
         PillToggle muteButton { "M", colour::mute }, soloButton { "S", colour::solo };
+        PillToggle monoButton { "Mono", colour::accent }, armButton { "R", colour::record };
         LevelMeter meter;
+        std::unique_ptr<juce::TextEditor> dbEditor;
+        bool dbEditing = false;
         Hover hover;
         int dragSend = -1;
         double dragStartDb = 0.0;

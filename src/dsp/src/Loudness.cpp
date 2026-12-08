@@ -82,6 +82,9 @@ namespace ms::dsp
         stepIndex = stepsSeen = 0;
         binCount.fill (0);
         binEnergy.fill (0.0);
+        rangeCount.fill (0);
+        rangeEnergy.fill (0.0);
+        rangeOut.store (0.0f);
         for (auto& h : tpHistory) h.fill (0.0f);
         tpPos = 0;
         maxTruePeak = 0.0f;
@@ -150,8 +153,12 @@ namespace ms::dsp
         };
 
         const auto block = meanOfLast (stepsPerMomentary);
+        const auto shortTermEnergy = meanOfLast (stepsPerShortTerm);
         momentaryOut.store (energyToLufs (block), std::memory_order_relaxed);
-        shortTermOut.store (energyToLufs (meanOfLast (stepsPerShortTerm)), std::memory_order_relaxed);
+        shortTermOut.store (energyToLufs (shortTermEnergy), std::memory_order_relaxed);
+
+        if (stepsSeen >= stepsPerShortTerm)
+            updateRange (shortTermEnergy);
 
         if (stepsSeen < stepsPerMomentary)
             return;
@@ -188,9 +195,57 @@ namespace ms::dsp
             integratedOut.store (energyToLufs (gated / static_cast<double> (gatedCount)), std::memory_order_relaxed);
     }
 
+    void LoudnessMeter::updateRange (double shortTermEnergy) noexcept
+    {
+        // EBU Tech 3342: every short-term value above -70 LUFS; then keep those within 20 LU of
+        // their energy mean; the range is the 95th minus the 10th percentile of what is left.
+        const auto lufs = energyToLufs (shortTermEnergy);
+        if (lufs < -70.0f)
+            return;
+        const auto bin = std::clamp (static_cast<int> ((lufs + 70.0f) * 10.0f), 0, histogramBins - 1);
+        ++rangeCount[static_cast<size_t> (bin)];
+        rangeEnergy[static_cast<size_t> (bin)] += shortTermEnergy;
+
+        double total = 0.0;
+        std::uint64_t count = 0;
+        for (int b = 0; b < histogramBins; ++b)
+        {
+            total += rangeEnergy[static_cast<size_t> (b)];
+            count += rangeCount[static_cast<size_t> (b)];
+        }
+        const auto gate = energyToLufs (total / static_cast<double> (count)) - 20.0f;
+        const auto firstBin = std::clamp (static_cast<int> (std::ceil ((gate + 70.0f) * 10.0f - 0.5f)), 0, histogramBins - 1);
+
+        std::uint64_t kept = 0;
+        for (int b = firstBin; b < histogramBins; ++b)
+            kept += rangeCount[static_cast<size_t> (b)];
+        if (kept < 2)
+        {
+            rangeOut.store (0.0f, std::memory_order_relaxed);
+            return;
+        }
+
+        auto percentileBin = [&] (double fraction)
+        {
+            const auto target = static_cast<std::uint64_t> (std::ceil (fraction * static_cast<double> (kept)));
+            std::uint64_t seen = 0;
+            for (int b = firstBin; b < histogramBins; ++b)
+            {
+                seen += rangeCount[static_cast<size_t> (b)];
+                if (seen >= std::max<std::uint64_t> (target, 1))
+                    return b;
+            }
+            return histogramBins - 1;
+        };
+        const auto low = percentileBin (0.10), high = percentileBin (0.95);
+        rangeOut.store (static_cast<float> (high - low) * 0.1f, std::memory_order_relaxed);
+    }
+
     LoudnessReading LoudnessMeter::reading() const noexcept
     {
-        return { momentaryOut.load (std::memory_order_relaxed), shortTermOut.load (std::memory_order_relaxed),
-                 integratedOut.load (std::memory_order_relaxed), truePeakOut.load (std::memory_order_relaxed) };
+        LoudnessReading r { momentaryOut.load (std::memory_order_relaxed), shortTermOut.load (std::memory_order_relaxed),
+                            integratedOut.load (std::memory_order_relaxed), truePeakOut.load (std::memory_order_relaxed) };
+        r.range = rangeOut.load (std::memory_order_relaxed);
+        return r;
     }
 }

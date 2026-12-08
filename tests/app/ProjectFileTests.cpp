@@ -597,3 +597,23 @@ TEST_CASE ("Program lanes, follow and MIDI channel survive a save and load", "[s
     CHECK (lane[0].beat == 2.0);
     CHECK (std::lround (lane[0].value * 127.0f) == 40);
 }
+
+TEST_CASE ("Mixer mono and plugin automation lanes survive a save and load", "[songfile][automation]")
+{
+    auto original = model::Project::createDemo();
+    original.mixer[2].mono = true;
+    const auto fx = original.addEffect (2, "plugin", "/plugins/Some Filter.clap");
+    const auto lane = original.addAutomationLane (model::AutomationTarget::effectParam, 2, fx, "plugin:12");
+    original.findLane (lane)->label = "Cutoff";
+    original.findLane (lane)->setPoint ({ 0.0, 0.2f });
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    CHECK (loaded.mixer[2].mono);
+    CHECK_FALSE (loaded.mixer[1].mono);
+    const auto& pluginInLoaded = loaded.mixer[2].effects.back();
+    const auto* l = loaded.findLaneFor (model::AutomationTarget::effectParam, 2, pluginInLoaded.id, "plugin:12");
+    REQUIRE (l != nullptr);
+    CHECK (l->label == "Cutoff");
+    CHECK (l->points.front().value == 0.2f);
+}

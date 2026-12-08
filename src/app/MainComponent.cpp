@@ -170,7 +170,13 @@ namespace ms::app
             studio.setCountIn (countIn);
             studio.setPunchRolls (appSettings->getIntValue ("preRollBars", 1), appSettings->getIntValue ("postRollBars", 0));
             studio.setRecordOffsetMs (appSettings->getDoubleValue ("recordOffsetMs", 0.0));
+            studio.setLoudnessTarget (static_cast<float> (appSettings->getDoubleValue ("loudnessTarget", -14.0)));
         }
+        studio.onAppSettingChanged = [this]
+        {
+            appSettings->setValue ("loudnessTarget", static_cast<double> (studio.loudnessTarget()));
+            appSettings->saveIfNeeded();
+        };
         transport.onRecordOptionsChanged = [this]
         {
             appSettings->setValue ("countIn", juce::String (model::countInName (studio.countIn())));

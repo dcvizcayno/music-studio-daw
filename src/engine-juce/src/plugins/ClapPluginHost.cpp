@@ -3,6 +3,7 @@
 #include <ms/core/Paths.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <system_error>
 
@@ -415,6 +416,8 @@ namespace ms::engine
         self->timerExt = static_cast<const clap_plugin_timer_support_t*> (ext (CLAP_EXT_TIMER_SUPPORT));
         self->fdExt = static_cast<const clap_plugin_posix_fd_support_t*> (ext (CLAP_EXT_POSIX_FD_SUPPORT));
         self->stateExt = static_cast<const clap_plugin_state_t*> (ext (CLAP_EXT_STATE));
+        self->paramsExt = static_cast<const clap_plugin_params_t*> (ext (CLAP_EXT_PARAMS));
+        self->queryParameters();
 
         if (juce::MessageManager::getInstanceWithoutCreating() != nullptr)
             self->poller = std::make_unique<MainThreadPoller> (*self);
@@ -544,11 +547,86 @@ namespace ms::engine
         active = false;
     }
 
+    void ClapPluginHost::queryParameters()
+    {
+        paramInfos.clear();
+        if (paramsExt == nullptr || paramsExt->count == nullptr || paramsExt->get_info == nullptr)
+            return;
+        const auto count = paramsExt->count (plugin);
+        for (std::uint32_t i = 0; i < count && paramInfos.size() < 4096; ++i)
+        {
+            clap_param_info_t info {};
+            if (! paramsExt->get_info (plugin, i, &info))
+                continue;
+            if ((info.flags & CLAP_PARAM_IS_AUTOMATABLE) == 0 || (info.flags & CLAP_PARAM_IS_READONLY) != 0
+                || ! (info.max_value > info.min_value))
+                continue;
+            const auto stepped = (info.flags & CLAP_PARAM_IS_STEPPED) != 0;
+            const auto steps = stepped ? static_cast<int> (std::llround (info.max_value - info.min_value)) + 1 : 0;
+            paramInfos.push_back ({ info.id, info.cookie, info.min_value, info.max_value, info.default_value, steps,
+                                    std::string (info.name, strnlen (info.name, CLAP_NAME_SIZE)) });
+        }
+    }
+
+    std::vector<PluginParameter> ClapPluginHost::parameters()
+    {
+        std::vector<PluginParameter> list;
+        for (const auto& p : paramInfos)
+            list.push_back ({ std::to_string (p.id), p.name, static_cast<float> ((p.def - p.min) / (p.max - p.min)), p.steps });
+        return list;
+    }
+
+    float ClapPluginHost::parameterValue (int index)
+    {
+        if (index < 0 || index >= static_cast<int> (paramInfos.size()) || paramsExt == nullptr || paramsExt->get_value == nullptr)
+            return 0.0f;
+        const auto& p = paramInfos[static_cast<size_t> (index)];
+        double value = p.def;
+        if (! paramsExt->get_value (plugin, p.id, &value))
+            value = p.def;
+        return static_cast<float> (std::clamp ((value - p.min) / (p.max - p.min), 0.0, 1.0));
+    }
+
+    void ClapPluginHost::setParameter (int index, float normalized) noexcept
+    {
+        if (index < 0 || index >= static_cast<int> (paramInfos.size()))
+            return;
+        for (std::uint32_t i = 0; i < pendingParamCount; ++i)
+            if (pendingParams[i].first == index)
+            {
+                pendingParams[i].second = normalized;
+                return;
+            }
+        if (pendingParamCount < maxParamEvents)
+            pendingParams[pendingParamCount++] = { index, normalized };
+    }
+
     bool ClapPluginHost::buildEvents (const juce::MidiBuffer& midi, int numSamples) noexcept
     {
         eventCount = 0;
+
+        // Parameter changes first, at the start of the block (events must be in time order).
+        for (std::uint32_t i = 0; i < pendingParamCount && eventCount < maxEvents; ++i)
+        {
+            const auto& info = paramInfos[static_cast<size_t> (pendingParams[i].first)];
+            auto value = info.min + std::clamp (pendingParams[i].second, 0.0, 1.0) * (info.max - info.min);
+            if (info.steps > 0)
+                value = std::round (value);
+            auto& e = events[eventCount++];
+            e.param = {};
+            e.param.header = { sizeof (clap_event_param_value_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0 };
+            e.param.param_id = info.id;
+            e.param.cookie = info.cookie;
+            e.param.note_id = -1;
+            e.param.port_index = -1;
+            e.param.channel = -1;
+            e.param.key = -1;
+            e.param.value = value;
+        }
+        pendingParamCount = 0;
+
         if (! sendClapNotes && ! sendMidi)
-            return false;
+            return eventCount > 0;
 
         for (const auto meta : midi)
         {

@@ -1,5 +1,7 @@
 #include "JucePluginHost.h"
 
+#include <algorithm>
+
 namespace ms::engine
 {
     namespace
@@ -65,6 +67,9 @@ namespace ms::engine
     JucePluginHost::JucePluginHost (std::unique_ptr<juce::AudioPluginInstance> p, juce::String format)
         : instance (std::move (p)), formatName (std::move (format))
     {
+        for (auto* param : instance->getParameters())
+            if (param != nullptr && param->isAutomatable())
+                automatable.push_back (param);
     }
 
     JucePluginHost::~JucePluginHost()
@@ -152,6 +157,36 @@ namespace ms::engine
         const auto outs = instance->getTotalNumOutputChannels();
         for (int ch = 0; ch < numChannels; ++ch)
             juce::FloatVectorOperations::copy (channels[ch], block.getReadPointer (std::min (ch, outs - 1)), numSamples);
+    }
+
+    std::vector<PluginParameter> JucePluginHost::parameters()
+    {
+        std::vector<PluginParameter> list;
+        for (auto* param : automatable)
+        {
+            PluginParameter info;
+            if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*> (param))
+                info.id = hosted->getParameterID().toStdString();
+            if (info.id.empty())
+                info.id = "#" + std::to_string (param->getParameterIndex());
+            info.name = param->getName (64).toStdString();
+            info.defaultValue = param->getDefaultValue();
+            const auto steps = param->getNumSteps();
+            info.steps = param->isDiscrete() && steps > 1 && steps < 0x7fffffff ? steps : 0;
+            list.push_back (std::move (info));
+        }
+        return list;
+    }
+
+    float JucePluginHost::parameterValue (int index)
+    {
+        return index >= 0 && index < static_cast<int> (automatable.size()) ? automatable[static_cast<size_t> (index)]->getValue() : 0.0f;
+    }
+
+    void JucePluginHost::setParameter (int index, float normalized) noexcept
+    {
+        if (index >= 0 && index < static_cast<int> (automatable.size()))
+            automatable[static_cast<size_t> (index)]->setValue (std::clamp (normalized, 0.0f, 1.0f));
     }
 
     std::unique_ptr<juce::Component> JucePluginHost::createEditor()
