@@ -407,6 +407,27 @@ namespace ms::model
         std::string name;
     };
 
+    /** A video that plays with the song (ADR-0051). Its first frame shows `startSeconds` into
+        the song. The probe values are kept so a song opens without reading the file again. */
+    struct VideoAttachment
+    {
+        std::string file;              ///< UTF-8 path
+        double startSeconds = 0.0;
+        bool laneShown = true;         ///< the video lane above the tracks
+        bool playerShown = true;       ///< the floating video player
+        double durationSeconds = 0.0;
+        int width = 0, height = 0;
+        double fps = 0.0;
+
+        /** Video time (seconds into the file) at a song time; may lie outside the video. */
+        [[nodiscard]] double videoTimeAt (double songSeconds) const noexcept { return songSeconds - startSeconds; }
+        [[nodiscard]] bool covers (double songSeconds) const noexcept
+        {
+            const auto t = videoTimeAt (songSeconds);
+            return t >= 0.0 && t < durationSeconds;
+        }
+    };
+
     /** A tempo change: from `beat` on, the song runs at `bpm` (until the next point).
         Before the first point the song's own `bpm` applies. See ADR-0033. */
     struct TempoPoint
@@ -458,6 +479,7 @@ namespace ms::model
         Looper looper;
         std::vector<Marker> markers;   ///< sorted by beat
         std::vector<TempoPoint> tempoPoints;   ///< sorted by beat, all after beat 0
+        std::optional<VideoAttachment> video;  ///< at most one video per song (ADR-0051)
 
         static constexpr size_t maxAutomationLanes = 64;
         static constexpr size_t maxMarkers = 256;

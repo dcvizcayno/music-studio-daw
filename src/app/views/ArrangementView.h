@@ -91,6 +91,8 @@ namespace ms::app
         std::function<void()> onOpenTakes;
         /** Opens the audio editor on the selected audio clip. */
         std::function<void()> onOpenAudio;
+        /** The video lane's "Replace video..." and "Show/Hide video player". */
+        std::function<void()> onReplaceVideo, onToggleVideoPlayer;
 
     private:
         class Ruler;
@@ -171,6 +173,8 @@ namespace ms::app
         std::unique_ptr<Ruler> ruler;
         std::unique_ptr<Headers> headers;
         std::unique_ptr<Lanes> lanes;
+        std::unique_ptr<juce::Component> videoLane;   // VideoLane (ADR-0051), shown when the song has a video
+        bool videoLaneShown = false;
         juce::ScrollBar hScroll { false }, vScroll { true };
 
         double lastPlayheadX = -1.0;

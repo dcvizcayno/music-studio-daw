@@ -5,6 +5,7 @@
 #include <ms/engine/SoundFonts.h>
 
 #include "Export.h"
+#include "Video.h"
 #include "MidiImport.h"
 #include "ProjectFile.h"
 
@@ -73,6 +74,60 @@ namespace ms::app
         audio.closeDevice();
         if (recovery != nullptr)
             recovery->discard();  // a clean exit: the user already chose to save or discard
+    }
+
+    // Video -----------------------------------------------------------------------------
+    juce::String Studio::importVideo (const juce::File& file)
+    {
+        const auto tools = video::findTools();
+        const auto info = video::probe (tools, file);
+        if (! info.hasVideo)
+            return info.error;
+        checkpoint();
+        model::VideoAttachment v;
+        v.file = file.getFullPathName().toStdString();
+        v.durationSeconds = info.duration;
+        v.width = info.width;
+        v.height = info.height;
+        v.fps = info.fps;
+        if (song.video)   // a replacement keeps where the old one started and what was shown
+        {
+            v.startSeconds = song.video->startSeconds;
+            v.laneShown = song.video->laneShown;
+            v.playerShown = song.video->playerShown;
+        }
+        song.video = v;
+        changed();
+        applog::write ("Video attached: " + file.getFileName() + " (" + juce::String (info.width) + "x" + juce::String (info.height)
+                       + ", " + juce::String (info.fps, 2) + " fps, " + juce::String (info.duration, 2) + " s, " + info.codec + ")");
+        return {};
+    }
+
+    void Studio::removeVideo()
+    {
+        if (! song.video)
+            return;
+        checkpoint();
+        song.video.reset();
+        changed();
+    }
+
+    void Studio::setVideoStart (double songSeconds)
+    {
+        if (! song.video || ! std::isfinite (songSeconds))
+            return;
+        checkpoint();
+        song.video->startSeconds = std::clamp (songSeconds, -86400.0, 86400.0);
+        changed();
+    }
+
+    void Studio::setVideoShown (bool lane, bool player)
+    {
+        if (! song.video || (song.video->laneShown == lane && song.video->playerShown == player))
+            return;
+        song.video->laneShown = lane;
+        song.video->playerShown = player;
+        changed();
     }
 
     // Plugins ---------------------------------------------------------------------------
