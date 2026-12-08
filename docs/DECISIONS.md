@@ -418,6 +418,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** storing parameter indices (they shift between plugin versions); a separate loudness window (the call-out keeps it next to the master fader); resetting loudness on every play-from-anywhere only by hand (OpenDAW-style test cases expect a fresh reading per playback).
 - **Known limits:** plugin parameter moves made in the plugin's own window are not recorded in Touch, Latch or Write yet (lanes are drawn); CLAP parameter rescans are ignored until the plugin is reloaded; nothing here was measured against an external BS.1770 meter on real audio hardware (the range is tested with the Tech 3342 two-level signal).
 
+## ADR-0042: More built-in effects and effect search
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part K)
+- **New effects** (ids are stored in songs and never renamed): `filter` (resonant low-pass, 12 or 24 dB per octave, cutoff glides over about 5 ms so sweeps do not click), `phaser` (six first-order all-pass stages swept two octaves around a centre by a sine LFO, right channel 90 degrees later, feedback up to 95%), `pitchShift` (two read heads in a 20 to 120 ms window with a sine-squared crossfade; whole semitones from -24 to +24 plus cents; timing kept, formants move with the pitch).
+- **Delay:** new `sync` toggle (on by default, so old songs sound the same) and `freeTime` in milliseconds (1 to 3000) used when sync is off.
+- **Effect search:** "+ Effect" opens a picker with a search box (matches name, id and description; names starting with the query first), Up/Down/Enter, and "Plugin..." to browse for a file.
+- **Alternatives rejected:** an FFT phase-vocoder pitch shifter (better on chords, but more latency and code than the test cases need; can replace the delay-line shifter later behind the same id); a state-variable filter with modes (only low-pass is asked for; the EQ already has high and low cut).
+- **Known limits:** the pitch shifter warbles on fast transients and wide chords at large shifts; the picker lists plugins only through "Plugin..." until the plugin scan cache (6O) lands.
+
 ---
 
 ## Dependency and licence register

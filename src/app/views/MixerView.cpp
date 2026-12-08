@@ -1,6 +1,7 @@
 #include "MixerView.h"
 
 #include "EffectEditor.h"
+#include "EffectPicker.h"
 #include "LoudnessPanel.h"
 
 namespace ms::app
@@ -643,13 +644,15 @@ namespace ms::app
                 owner.studio.setMessage ("A channel holds up to " + juce::String (model::MixerChannel::maxEffects) + " effects.");
                 return;
             }
-            juce::PopupMenu add;
-            add.addSectionHeader ("Built-in");
-            for (const auto t : dsp::allEffectTypes)
-                add.addItem (dsp::displayName (t), [this, t] { addBuiltIn (t); });
-            add.addSeparator();
-            add.addItem ("Plugin...", [this] { choosePlugin(); });
-            showMenu (add);
+            EffectPicker::open (*this, fxSlot (index), [safe = juce::Component::SafePointer<Strip> (this)] (EffectPicker::Choice c)
+            {
+                if (safe == nullptr)
+                    return;
+                if (c.builtIn)
+                    safe->addBuiltIn (*c.builtIn);
+                else
+                    safe->choosePlugin();
+            });
         }
 
         juce::PopupMenu effectMenu (int index)

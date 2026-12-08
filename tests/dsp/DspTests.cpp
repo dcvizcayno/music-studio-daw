@@ -287,3 +287,102 @@ TEST_CASE ("loudness range follows EBU Tech 3342 (20 s at -20 then 20 s at -30 L
     m.process (loud.l.data(), loud.r.data(), 4800);
     CHECK (m.reading().range == Approx (0.0f));
 }
+
+namespace
+{
+    double measuredFrequency (const std::vector<float>& x, size_t from, double sampleRate)
+    {
+        int crossings = 0;
+        size_t first = 0, last = 0;
+        for (size_t i = from + 1; i < x.size(); ++i)
+            if (x[i - 1] <= 0.0f && x[i] > 0.0f)
+            {
+                if (crossings == 0) first = i;
+                last = i;
+                ++crossings;
+            }
+        return crossings > 1 ? (crossings - 1) * sampleRate / static_cast<double> (last - first) : 0.0;
+    }
+
+    float rmsOf (const std::vector<float>& x, size_t from)
+    {
+        double sum = 0.0;
+        for (size_t i = from; i < x.size(); ++i) sum += static_cast<double> (x[i]) * x[i];
+        return static_cast<float> (std::sqrt (sum / static_cast<double> (x.size() - from)));
+    }
+}
+
+TEST_CASE ("delay Free time is in milliseconds, Sync follows the tempo", "[dsp][fx]")
+{
+    auto firstEcho = [] (bool sync, double bpm)
+    {
+        auto fx = make (EffectType::delay);
+        set (*fx, "sync", sync ? 1.0f : 0.0f);
+        set (*fx, "freeTime", 250.0f);
+        set (*fx, "time", 1.0f);   // a quarter note
+        set (*fx, "mix", 1.0f);
+        set (*fx, "feedback", 0.0f);
+        set (*fx, "tone", 20000.0f);
+        Stereo s (48000 * 2);
+        s.l[0] = s.r[0] = 1.0f;
+        run (*fx, s, bpm);
+        size_t at = 0;
+        for (size_t i = 1; i < s.l.size(); ++i)
+            if (std::fabs (s.l[i]) > std::fabs (s.l[at])) at = i;
+        return static_cast<double> (at) / 48.0;   // ms
+    };
+    CHECK (firstEcho (false, 120.0) == Approx (250.0).margin (1.0));
+    CHECK (firstEcho (false, 60.0) == Approx (250.0).margin (1.0));    // free ignores the tempo
+    CHECK (firstEcho (true, 120.0) == Approx (500.0).margin (1.0));
+    CHECK (firstEcho (true, 60.0) == Approx (1000.0).margin (1.0));
+}
+
+TEST_CASE ("low-pass filter cuts highs more than lows and reopens", "[dsp][fx]")
+{
+    auto level = [] (double freq, float cutoff, bool steep)
+    {
+        auto fx = make (EffectType::filter);
+        set (*fx, "cutoff", cutoff);
+        set (*fx, "steep", steep ? 1.0f : 0.0f);
+        auto s = sine (48000.0, 0.5, freq, 0.5f);
+        run (*fx, s);
+        return 20.0f * std::log10 (rmsOf (s.l, 12000) / (0.5f / std::sqrt (2.0f)));
+    };
+    CHECK (level (100.0, 500.0f, false) > -1.0f);
+    CHECK (level (8000.0, 500.0f, false) < -30.0f);
+    CHECK (level (8000.0, 500.0f, true) < level (8000.0, 500.0f, false) - 20.0f);
+    CHECK (level (8000.0, 20000.0f, false) > -1.0f);   // open: highs come back
+}
+
+TEST_CASE ("pitch shifter moves 440 Hz to 880 and 220 Hz", "[dsp][fx]")
+{
+    for (const auto [semitones, expected] : { std::pair { 12.0f, 880.0 }, std::pair { -12.0f, 220.0 }, std::pair { 0.0f, 440.0 } })
+    {
+        auto fx = make (EffectType::pitchShift);
+        set (*fx, "semitones", semitones);
+        auto s = sine (48000.0, 1.0, 440.0, 0.5f);
+        run (*fx, s);
+        INFO ("semitones " << semitones);
+        CHECK (measuredFrequency (s.l, 4800, 48000.0) == Approx (expected).epsilon (0.02));
+        CHECK (rmsOf (s.l, 4800) > 0.2f);   // keeps most of the level (window crossfade)
+    }
+}
+
+TEST_CASE ("phaser colours the sound, feedback deepens it, dry mix is the input", "[dsp][fx]")
+{
+    auto difference = [] (float mix, float feedback)
+    {
+        auto fx = make (EffectType::phaser);
+        set (*fx, "mix", mix);
+        set (*fx, "feedback", feedback);
+        auto s = sine (48000.0, 1.0, 700.0, 0.5f);
+        const auto dry = s.l;
+        run (*fx, s);
+        double diff = 0.0;
+        for (size_t i = 4800; i < s.l.size(); ++i) diff += std::fabs (s.l[i] - dry[i]);
+        return diff / static_cast<double> (s.l.size() - 4800);
+    };
+    CHECK (difference (0.0f, 0.5f) < 1.0e-6);
+    CHECK (difference (1.0f, 0.0f) > 0.02);
+    CHECK (difference (1.0f, 0.9f) != Approx (difference (1.0f, 0.0f)).margin (0.005));
+}

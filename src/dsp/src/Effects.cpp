@@ -140,7 +140,25 @@ namespace ms::dsp
             P { "feedback", "Feedback",  "%",  0.0f, 0.95f, 0.35f },
             P { "tone",     "Tone",      "Hz", 500.0f, 20000.0f, 6000.0f, true },
             P { "pingPong", "Ping-pong", "",   0.0f, 1.0f, 0.0f, false, true },
-            P { "mix",      "Mix",       "%",  0.0f, 1.0f, 0.25f } };
+            P { "mix",      "Mix",       "%",  0.0f, 1.0f, 0.25f },
+            P { "sync",     "Sync",      "",   0.0f, 1.0f, 1.0f, false, true },   // off: Free time in ms
+            P { "freeTime", "Free time", "ms", 1.0f, 3000.0f, 250.0f, true } };
+        const std::vector<ParamSpec> filterSpecs {
+            P { "cutoff",    "Cutoff",    "Hz", 20.0f, 20000.0f, 20000.0f, true },
+            P { "resonance", "Resonance", "",   0.5f, 10.0f, 0.7071f, true },
+            P { "steep",     "24 dB",     "",   0.0f, 1.0f, 0.0f, false, true },
+            P { "mix",       "Mix",       "%",  0.0f, 1.0f, 1.0f } };
+        const std::vector<ParamSpec> phaserSpecs {
+            P { "rate",     "Rate",     "Hz", 0.02f, 8.0f, 0.4f, true },
+            P { "depth",    "Depth",    "%",  0.0f, 1.0f, 0.7f },
+            P { "centre",   "Centre",   "Hz", 100.0f, 4000.0f, 700.0f, true },
+            P { "feedback", "Feedback", "%",  0.0f, 0.95f, 0.5f },
+            P { "mix",      "Mix",      "%",  0.0f, 1.0f, 0.5f } };
+        const std::vector<ParamSpec> pitchShiftSpecs {
+            P { "semitones", "Semitones", "st", -24.0f, 24.0f, 0.0f },
+            P { "fine",      "Fine",      "ct", -100.0f, 100.0f, 0.0f },
+            P { "window",    "Window",    "ms", 20.0f, 120.0f, 60.0f },
+            P { "mix",       "Mix",       "%",  0.0f, 1.0f, 1.0f } };
         const std::vector<ParamSpec> chorusSpecs {
             P { "rate",  "Rate",  "Hz", 0.05f, 5.0f, 0.8f, true },
             P { "depth", "Depth", "ms", 0.0f, 10.0f, 3.0f },
@@ -475,7 +493,7 @@ namespace ms::dsp
             void prepare (double sr, int) override
             {
                 sampleRate = sr;
-                for (auto& d : lines) d.allocate (static_cast<int> (6.5 * sr));   // 2 beats at 20 bpm
+                for (auto& d : lines) d.allocate (static_cast<int> (6.5 * sr));   // 2 beats at 20 bpm, or 3 s free
                 reset();
             }
 
@@ -490,8 +508,9 @@ namespace ms::dsp
             void process (float* l, float* r, int n, const float*, const float*, double bpm) noexcept override
             {
                 bpm = std::clamp (bpm, 20.0, 999.0);
-                const auto target = std::clamp (static_cast<double> (param (0)) * 60.0 / bpm * sampleRate, 1.0,
-                                                static_cast<double> (lines[0].data.size() - 4));
+                const auto seconds = param (5) >= 0.5f ? static_cast<double> (param (0)) * 60.0 / bpm
+                                                        : static_cast<double> (param (6)) * 0.001;
+                const auto target = std::clamp (seconds * sampleRate, 1.0, static_cast<double> (lines[0].data.size() - 4));
                 if (smoothedDelay < 0.0) smoothedDelay = target;
                 const auto feedback = std::clamp (param (1), 0.0f, 0.95f);
                 if (param (2) != lastTone)
@@ -601,6 +620,163 @@ namespace ms::dsp
             std::array<Biquad, 2> tone {};
             float lastTone = -1.0f;
         };
+
+        // ---------------------------------------------------------------------------------- filter
+        /** Resonant low-pass: one biquad (12 dB/oct) or two in series (24 dB/oct). The cutoff
+            glides over about 5 ms so automation and knob moves do not click. */
+        class Filter final : public Effect
+        {
+        public:
+            Filter() : Effect (EffectType::filter) {}
+            void prepare (double sr, int) override { sampleRate = sr; reset(); }
+            void reset() noexcept override
+            {
+                for (auto& stage : stages) for (auto& b : stage) b.clear();
+                smoothedCutoff = -1.0;
+            }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto nyquistSafe = sampleRate * 0.45;
+                const auto target = std::clamp (static_cast<double> (param (0)), 20.0, nyquistSafe);
+                if (smoothedCutoff < 0.0) smoothedCutoff = target;
+                const auto q = std::clamp (static_cast<double> (param (1)), 0.5, 10.0);
+                const bool steep = param (2) >= 0.5f;
+                const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                const auto glide = 1.0 - std::exp (-32.0 / (0.005 * sampleRate));
+
+                // Coefficients update every 32 samples while the cutoff glides.
+                for (int start = 0; start < n; start += 32)
+                {
+                    const auto count = std::min (32, n - start);
+                    smoothedCutoff += (target - smoothedCutoff) * glide;
+                    if (std::abs (smoothedCutoff - lastCutoff) > 1.0e-3 || q != lastQ)
+                    {
+                        lastCutoff = smoothedCutoff;
+                        lastQ = q;
+                        for (auto& stage : stages)
+                            for (auto& b : stage)
+                                b.lowPass (sampleRate, smoothedCutoff, steep ? std::sqrt (q) : q);
+                    }
+                    float* io[2] = { l + start, r + start };
+                    for (size_t c = 0; c < 2; ++c)
+                        for (int i = 0; i < count; ++i)
+                        {
+                            const auto x = io[c][i];
+                            auto y = stages[0][c].run (x);
+                            if (steep)
+                                y = stages[1][c].run (y);
+                            io[c][i] = x * (1.0f - mix) + y * mix;
+                        }
+                }
+            }
+
+        private:
+            double sampleRate = 48000.0, smoothedCutoff = -1.0, lastCutoff = -1.0, lastQ = -1.0;
+            std::array<std::array<Biquad, 2>, 2> stages {};   // [stage][channel]
+        };
+
+        // ---------------------------------------------------------------------------------- phaser
+        /** Six first-order all-pass stages swept by a sine LFO (the right channel 90 degrees
+            later), with feedback around the chain. Mixing with the dry signal makes the notches. */
+        class Phaser final : public Effect
+        {
+        public:
+            Phaser() : Effect (EffectType::phaser) {}
+            void prepare (double sr, int) override { sampleRate = sr; reset(); }
+            void reset() noexcept override
+            {
+                for (auto& ch : state) ch.fill (0.0f);
+                last.fill (0.0f);
+                phase = 0.0;
+            }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto step = 2.0 * pi * std::clamp (param (0), 0.01f, 10.0f) / sampleRate;
+                const auto depth = std::clamp (param (1), 0.0f, 1.0f);
+                const auto centre = std::clamp (static_cast<double> (param (2)), 50.0, sampleRate * 0.2);
+                const auto feedback = std::clamp (param (3), 0.0f, 0.95f);
+                const auto mix = std::clamp (param (4), 0.0f, 1.0f);
+                float* io[2] = { l, r };
+                for (int i = 0; i < n; ++i)
+                {
+                    for (size_t c = 0; c < 2; ++c)
+                    {
+                        // Sweep +-2 octaves around the centre at full depth.
+                        const auto lfo = std::sin (phase + (c == 1 ? pi / 2 : 0.0));
+                        const auto f = std::min (centre * std::pow (2.0, 2.0 * depth * lfo), sampleRate * 0.45);
+                        const auto t = std::tan (pi * f / sampleRate);
+                        const auto a = static_cast<float> ((t - 1.0) / (t + 1.0));
+                        const auto x = io[c][i];
+                        auto y = x + last[c] * feedback;
+                        for (auto& z : state[c])
+                        {
+                            // First-order all-pass: y[n] = a*x[n] + x[n-1] - a*y[n-1], one state word.
+                            const auto out = a * y + z;
+                            z = y - a * out;
+                            y = out;
+                        }
+                        last[c] = y;
+                        io[c][i] = x * (1.0f - mix * 0.5f) + y * mix * 0.5f;
+                    }
+                    phase += step;
+                    if (phase > 2.0 * pi) phase -= 2.0 * pi;
+                }
+            }
+
+        private:
+            double sampleRate = 48000.0, phase = 0.0;
+            std::array<std::array<float, 6>, 2> state {};
+            std::array<float, 2> last {};
+        };
+
+        // ---------------------------------------------------------------------------------- pitch shift
+        /** Delay-line pitch shifter: two read heads sweep through a short window at the speed
+            the pitch ratio needs, crossfaded with a sine-squared window so each head is silent
+            while it jumps back. Formants move with the pitch; transients smear a little. */
+        class PitchShift final : public Effect
+        {
+        public:
+            PitchShift() : Effect (EffectType::pitchShift) {}
+            void prepare (double sr, int) override
+            {
+                sampleRate = sr;
+                for (auto& d : lines) d.allocate (static_cast<int> (0.25 * sr) + 8);
+                reset();
+            }
+            void reset() noexcept override { for (auto& d : lines) d.clear(); sweep = 0.0; }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto semitones = std::round (std::clamp (param (0), -24.0f, 24.0f)) + std::clamp (param (1), -100.0f, 100.0f) / 100.0f;
+                const auto ratio = std::pow (2.0, semitones / 12.0);
+                const auto window = std::clamp (static_cast<double> (param (2)), 20.0, 120.0) * 0.001 * sampleRate;
+                const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                // The read heads move at `ratio` while writing moves at 1: the delay changes by
+                // (1 - ratio) samples per sample. `sweep` is the first head's position in the window.
+                const auto rate = (1.0 - ratio) / window;
+                for (int i = 0; i < n; ++i)
+                {
+                    lines[0].push (l[i]);
+                    lines[1].push (r[i]);
+                    sweep += rate;
+                    sweep -= std::floor (sweep);
+                    const auto second = sweep + 0.5 - std::floor (sweep + 0.5);
+                    const auto d1 = 2.0 + sweep * window, d2 = 2.0 + second * window;
+                    const auto g1 = static_cast<float> (std::pow (std::sin (pi * sweep), 2.0));
+                    const auto g2 = static_cast<float> (std::pow (std::sin (pi * second), 2.0));
+                    const auto wl = lines[0].read (d1) * g1 + lines[0].read (d2) * g2;
+                    const auto wr = lines[1].read (d1) * g1 + lines[1].read (d2) * g2;
+                    l[i] = l[i] * (1.0f - mix) + wl * mix;
+                    r[i] = r[i] * (1.0f - mix) + wr * mix;
+                }
+            }
+
+        private:
+            double sampleRate = 48000.0, sweep = 0.0;
+            std::array<DelayLine, 2> lines;
+        };
     }
 
     // -------------------------------------------------------------------------------------- public
@@ -616,6 +792,9 @@ namespace ms::dsp
             case EffectType::delay:      return "delay";
             case EffectType::chorus:     return "chorus";
             case EffectType::saturator:  return "saturator";
+            case EffectType::filter:     return "filter";
+            case EffectType::phaser:     return "phaser";
+            case EffectType::pitchShift: return "pitchShift";
         }
         return "eq";
     }
@@ -632,6 +811,9 @@ namespace ms::dsp
             case EffectType::delay:      return "Delay";
             case EffectType::chorus:     return "Chorus";
             case EffectType::saturator:  return "Saturator";
+            case EffectType::filter:     return "Low-pass filter";
+            case EffectType::phaser:     return "Phaser";
+            case EffectType::pitchShift: return "Pitch shifter";
         }
         return "EQ";
     }
@@ -645,9 +827,12 @@ namespace ms::dsp
             case EffectType::gate:       return "Silences the signal below a threshold. Can be keyed from another channel.";
             case EffectType::limiter:    return "Look-ahead peak limiter: nothing passes the ceiling. Adds 1.5 ms of delay.";
             case EffectType::reverb:     return "Stereo room and hall reverb with pre-delay.";
-            case EffectType::delay:      return "Tempo-synced echo, optional ping-pong.";
+            case EffectType::delay:      return "Echo, synced to the tempo or free in milliseconds, optional ping-pong.";
             case EffectType::chorus:     return "Two modulated voices for width and movement.";
             case EffectType::saturator:  return "Warm tape-style drive with a tone filter.";
+            case EffectType::filter:     return "Resonant low-pass filter, 12 or 24 dB per octave, for sweeps and darkening.";
+            case EffectType::phaser:     return "Sweeping notches from six all-pass stages, with feedback for resonance.";
+            case EffectType::pitchShift: return "Shifts pitch by semitones and cents, keeping the timing.";
         }
         return "";
     }
@@ -674,6 +859,9 @@ namespace ms::dsp
             case EffectType::delay:      return delaySpecs;
             case EffectType::chorus:     return chorusSpecs;
             case EffectType::saturator:  return saturatorSpecs;
+            case EffectType::filter:     return filterSpecs;
+            case EffectType::phaser:     return phaserSpecs;
+            case EffectType::pitchShift: return pitchShiftSpecs;
         }
         return eqSpecs;
     }
@@ -720,6 +908,9 @@ namespace ms::dsp
             case EffectType::delay:      return std::make_unique<Delay>();
             case EffectType::chorus:     return std::make_unique<Chorus>();
             case EffectType::saturator:  return std::make_unique<Saturator>();
+            case EffectType::filter:     return std::make_unique<Filter>();
+            case EffectType::phaser:     return std::make_unique<Phaser>();
+            case EffectType::pitchShift: return std::make_unique<PitchShift>();
         }
         return nullptr;
     }
