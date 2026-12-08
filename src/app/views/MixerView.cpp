@@ -33,7 +33,12 @@ namespace ms::app
             fader.setDoubleClickReturnValue (true, 0.0);
             restyle();
             fader.setTooltip ("Volume (double-click for 0 dB)");
-            fader.onDragStart = [this] { owner.studio.checkpoint(); };
+            fader.onDragStart = [this]
+            {
+                owner.studio.checkpoint();
+                owner.studio.automationGesture (model::AutomationTarget::volume, channel, model::invalidId, {}, true);
+            };
+            fader.onDragEnd = [this] { owner.studio.automationGesture (model::AutomationTarget::volume, channel, model::invalidId, {}, false); };
             fader.onValueChange = [this]
             {
                 if (auto* m = mixerChannel())
@@ -45,7 +50,12 @@ namespace ms::app
             addAndMakeVisible (fader);
 
             pan.setTooltip ("Pan (double-click centres)");
-            pan.onDragStart = [this] { owner.studio.checkpoint(); };
+            pan.onDragStart = [this]
+            {
+                owner.studio.checkpoint();
+                owner.studio.automationGesture (model::AutomationTarget::pan, channel, model::invalidId, {}, true);
+            };
+            pan.onDragEnd = [this] { owner.studio.automationGesture (model::AutomationTarget::pan, channel, model::invalidId, {}, false); };
             pan.onValueChange = [this]
             {
                 if (auto* m = mixerChannel())
@@ -100,6 +110,13 @@ namespace ms::app
 
         void updateMeter()
         {
+            // Faders and pan knobs follow their automation while it plays (Read, or Touch
+            // and Latch when not being written), so both views show what you hear.
+            if (const auto v = owner.studio.automatedValue (model::AutomationTarget::volume, channel); v && ! fader.isMouseButtonDown())
+                fader.setValue (gainToDb (*v), juce::dontSendNotification);
+            if (const auto v = owner.studio.automatedValue (model::AutomationTarget::pan, channel); v && ! pan.isMouseButtonDown())
+                pan.setValue (*v, juce::dontSendNotification);
+
             const auto peak = owner.studio.player().takeChannelPeak (channel);
             meter.setLevels (peak.left, peak.right);
             const auto level = std::max (peak.left, peak.right);

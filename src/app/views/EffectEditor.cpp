@@ -24,7 +24,15 @@ namespace ms::app
                 if (spec.logarithmic && spec.min > 0.0f)
                     knob.setSkewFactorFromMidPoint (std::sqrt (static_cast<double> (spec.min) * spec.max));
                 knob.setTooltip (juce::String (spec.name) + " (double-click resets)");
-                knob.onDragStart = [this] { owner.studio.checkpoint(); };
+                knob.onDragStart = [this]
+                {
+                    owner.studio.checkpoint();
+                    owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, spec.id, true);
+                };
+                knob.onDragEnd = [this]
+                {
+                    owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, spec.id, false);
+                };
                 knob.onValueChange = [this]
                 {
                     const auto v = static_cast<float> (knob.getValue());
@@ -197,6 +205,12 @@ namespace ms::app
 
     void EffectEditor::timerCallback()
     {
+        // Knobs follow their automation while it plays.
+        if (const auto ch = channel(); ch >= 0)
+            for (auto* c : cells)
+                if (const auto v = studio.automatedValue (model::AutomationTarget::effectParam, ch, effectId, c->spec.id))
+                    c->setValue (*v);
+
         if (const auto* fx = studio.player().builtInEffect (effectId))
         {
             const auto now = fx->gainReductionDb();

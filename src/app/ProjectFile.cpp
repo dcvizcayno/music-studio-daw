@@ -342,9 +342,14 @@ namespace ms::app
             }
             if (! l.enabled)
                 set (o, "enabled", false);
+            if (l.mode != model::AutomationMode::read)
+                set (o, "mode", model::automationModeName (l.mode));
+            if (l.rows > 1)
+                set (o, "rows", l.rows);
             juce::Array<var> points;
             for (const auto& pt : l.points)
-                points.add (juce::Array<var> { var (pt.beat), var (pt.value) });
+                points.add (std::abs (pt.curve) > 1.0e-4f ? juce::Array<var> { var (pt.beat), var (pt.value), var (pt.curve) }
+                                                          : juce::Array<var> { var (pt.beat), var (pt.value) });
             set (o, "points", points);
             lanes.add (o);
         }
@@ -776,16 +781,20 @@ namespace ms::app
                         continue;
                 }
                 l.enabled = flag (v["enabled"], true);
+                l.mode = model::automationModeFromName (str (v["mode"]));
+                l.rows = juce::jlimit (1, 3, static_cast<int> (num (v["rows"], 1.0)));
                 if (const auto* pts = v["points"].getArray())
                     for (const auto& pv : *pts)
-                        if (const auto* pair = pv.getArray(); pair != nullptr && pair->size() == 2
+                        if (const auto* pair = pv.getArray(); pair != nullptr && (pair->size() == 2 || pair->size() == 3)
                             && isNumber ((*pair)[0]) && isNumber ((*pair)[1])
                             && l.points.size() < model::AutomationLane::maxPoints)
                         {
                             const auto beat = static_cast<double> ((*pair)[0]);
                             const auto value = static_cast<double> ((*pair)[1]);
-                            if (std::isfinite (beat) && std::isfinite (value))
-                                l.points.push_back ({ std::max (0.0, beat), static_cast<float> (value) });
+                            const auto curve = pair->size() == 3 && isNumber ((*pair)[2]) ? static_cast<double> ((*pair)[2]) : 0.0;
+                            if (std::isfinite (beat) && std::isfinite (value) && std::isfinite (curve))
+                                l.points.push_back ({ std::max (0.0, beat), static_cast<float> (value),
+                                                      static_cast<float> (juce::jlimit (-1.0, 1.0, curve)) });
                         }
                 l.sortPoints();
                 if (p.findLaneFor (l.target, l.channel, l.effectId, l.param) != nullptr)

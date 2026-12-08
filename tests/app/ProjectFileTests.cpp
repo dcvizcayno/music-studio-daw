@@ -138,7 +138,10 @@ TEST_CASE ("Automation survives a save and load, with its effect found by positi
     original.findLane (mix)->setPoint ({ 6.0, 0.6f });
     original.findLane (mix)->enabled = false;
     const auto pan = original.addAutomationLane (model::AutomationTarget::pan, 2);
-    original.findLane (pan)->setPoint ({ 0.0, -0.5f });
+    original.findLane (pan)->setPoint ({ 0.0, -0.5f, 0.25f });
+    original.findLane (pan)->setPoint ({ 4.0, 0.5f });
+    original.findLane (pan)->mode = model::AutomationMode::touch;
+    original.findLane (pan)->rows = 2;
 
     model::Project loaded;
     REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
@@ -153,6 +156,11 @@ TEST_CASE ("Automation survives a save and load, with its effect found by positi
     CHECK (l->points[1].value == 0.6f);
     REQUIRE (loaded.findLaneFor (model::AutomationTarget::pan, 2) != nullptr);
     CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->points[0].value == -0.5f);
+    CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->points[0].curve == 0.25f);
+    CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->points[1].curve == 0.0f);
+    CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->mode == model::AutomationMode::touch);
+    CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->rows == 2);
+    CHECK (loaded.findLaneFor (model::AutomationTarget::effectParam, 3, delayInLoaded.id, "mix")->mode == model::AutomationMode::read);
 }
 
 TEST_CASE ("Bad automation in a file is dropped", "[songfile][automation]")

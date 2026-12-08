@@ -135,6 +135,12 @@ namespace ms::engine
         [[nodiscard]] dsp::LoudnessReading loudnessReading() const noexcept { return loudness.reading(); }
         void resetLoudness() noexcept { loudness.requestReset(); }
 
+        /** While a lane is being written (Touch, Latch, Write), its control plays the live
+            fader or knob value instead of the curve. Up to `maxOverrides` lanes at once. */
+        static constexpr int maxOverrides = 16;
+        void setAutomationOverride (model::Id laneId, bool overridden) noexcept;
+        [[nodiscard]] bool isAutomationOverridden (model::Id laneId) const noexcept;
+
         /** Copies every loaded plugin's current state into the song (base64), so saving
             keeps each plugin's sound and settings. Returns how many states changed.
             A plugin's stored state is applied only when the plugin is loaded. */
@@ -311,6 +317,7 @@ namespace ms::engine
         std::array<juce::AudioBuffer<float>, numChannels> buses;
         std::array<juce::AudioBuffer<float>, numChannels> taps;   // post-effects, pre-fader copies
         dsp::LoudnessMeter loudness;
+        std::array<std::atomic<model::Id>, maxOverrides> automationOverrides {};
         std::array<PeakHold, numChannels> peaks;
         std::array<float, numChannels> smoothedL {}, smoothedR {};
         Snapshot* lastSeen = nullptr;
