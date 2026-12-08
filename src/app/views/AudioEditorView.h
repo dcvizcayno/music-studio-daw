@@ -49,6 +49,18 @@ namespace ms::app
         void paste();
         void showNormalizeMenu();
         void showGainMenu();
+        void showProcessMenu();
+        void showClipMenu();
+        void askSourceTempo();
+        void togglePlay();
+        /** Runs an edit on the selection, or on the whole clip when nothing is selected. */
+        void runOnSelectionOrClip (AudioEdit op);
+        /** Runs a prepared edit, asking first when other clips play the same file. */
+        void submit (const AudioEditRequest&);
+        void after (const AudioEditRequest&, double from, double to);
+        [[nodiscard]] double snapped (double seconds) const;
+        void updateFileInfo();
+        void drawChannels (juce::Graphics&, const model::Clip&, juce::Rectangle<float> area, juce::Colour tint) const;
         void zoomToFit();
         void updateButtons();
 
@@ -60,14 +72,19 @@ namespace ms::app
         bool dragging = false;
         double lastPlayhead = -1.0;
         FadeCurve curve = FadeCurve::smooth;
+        bool splitChannels = false;
+        std::string infoFile;      // the file fileInfo describes
+        juce::String fileInfo;     // "WAV, 48 kHz, 24-bit, stereo"
+        double fileSeconds = 0.0;
 
         juce::Label clipLabel;
         juce::TextButton cutButton { "Cut" }, copyButton { "Copy" }, pasteButton { "Paste" }, deleteButton { "Delete" },
                          silenceButton { "Silence" }, cropButton { "Crop" },
                          fadeInButton { "Fade in" }, fadeOutButton { "Fade out" },
                          normalizeButton { "Normalize" }, reverseButton { "Reverse" }, invertButton { "Invert" },
-                         gainButton { "Gain" }, fitButton { "Fit" };
-        juce::ComboBox curveBox;
+                         gainButton { "Gain" }, fitButton { "Fit" },
+                         processButton { "Process" }, clipButton { "Clip" }, playButton { "Play" }, splitButton { "L/R" };
+        juce::ComboBox curveBox, snapBox;
         juce::String emptyText;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioEditorView)

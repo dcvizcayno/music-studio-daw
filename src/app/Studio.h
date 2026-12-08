@@ -72,7 +72,19 @@ namespace ms::app
         [[nodiscard]] bool canPaste() const noexcept { return clipboard.has_value(); }
 
         // Audio clip editor (every edit writes a new file in audioEditsFolder(); one undo step each)
-        core::Result editAudio (model::Id clipId, const AudioEditRequest&);
+        /** With `everyClipOfFile`, a length-keeping edit also moves the other clips that play
+            the same file onto the edited copy (they keep their place). */
+        core::Result editAudio (model::Id clipId, const AudioEditRequest&, bool everyClipOfFile = false);
+        /** How many other audio clips play this clip's file. */
+        [[nodiscard]] int otherClipsUsingFile (model::Id clipId) const;
+        /** Writes the clip gain or its fades into a new file and resets them (one undo step). */
+        core::Result bakeClip (model::Id clipId, BakeWhat);
+        /** Sets the clip gain so the loudest peak it plays reaches `peakDb` (no new file). */
+        core::Result normalizeClipGain (model::Id clipId, float peakDb);
+        void setClipLoop (model::Id clipId, bool on);
+        /** Tempo matching: the clip's file is at `sourceBpm`; it is stretched to the song tempo
+            (pitch kept) and again whenever the tempo changes. 0 turns it off. */
+        core::Result setClipSourceTempo (model::Id clipId, double sourceBpm);
         /** Copies a range (seconds of the clip's file) to the audio clipboard. */
         core::Result copyAudio (model::Id clipId, double fromSeconds, double toSeconds);
         /** Copy, then delete the range. */
@@ -255,6 +267,8 @@ namespace ms::app
         void pushToEngine();
         void attachToSong();
         void songChanged();
+        /** Re-stretches tempo-matched clips whose tempo changed (part of the same undo step). */
+        void refitTempoClips();
         void replaceProject (model::Project&&);
         void validateSelection();
         void finishRecording();

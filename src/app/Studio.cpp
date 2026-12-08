@@ -181,8 +181,24 @@ namespace ms::app
         dirty = true;
         ++editCount;
         validateSelection();
+        refitTempoClips();
         pushToEngine();
         listeners.call ([] (Listener& l) { l.projectChanged(); });
+    }
+
+    void Studio::refitTempoClips()
+    {
+        for (auto& track : song.tracks)
+            for (auto& clip : track.clips)
+            {
+                if (clip.kind != model::ClipKind::audio || clip.sourceBpm <= 0.0)
+                    continue;
+                const auto bpm = song.tempoAt (clip.startBeat);
+                if (clip.fittedBpm > 0.0 && std::abs (clip.fittedBpm - bpm) < 1.0e-3)
+                    continue;
+                if (const auto r = fitClipTempo (clip, bpm, audioEditsFolder()); r.failed())
+                    setMessage ("Tempo match failed: " + juce::String::fromUTF8 (r.message().c_str()));
+            }
     }
 
     bool Studio::undo()
@@ -290,7 +306,38 @@ namespace ms::app
         return clip.id;
     }
 
-    core::Result Studio::editAudio (model::Id clipId, const AudioEditRequest& request)
+    namespace
+    {
+        /** After an edit or bake writes a new file for a tempo-matched clip, that file (already
+            at the fitted tempo) becomes the source, so later tempo changes keep the edit. */
+        void keepTempoMatchAfterEdit (model::Clip& clip)
+        {
+            if (clip.sourceBpm <= 0.0)
+                return;
+            if (clip.fittedBpm > 0.0)
+                clip.sourceBpm = clip.fittedBpm;
+            clip.tempoSourceFile = clip.audioFile;
+        }
+    }
+
+    int Studio::otherClipsUsingFile (model::Id clipId) const
+    {
+        const model::Clip* clip = nullptr;
+        for (const auto& track : song.tracks)
+            for (const auto& c : track.clips)
+                if (c.id == clipId)
+                    clip = &c;
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return 0;
+        int count = 0;
+        for (const auto& track : song.tracks)
+            for (const auto& c : track.clips)
+                if (c.id != clipId && c.kind == model::ClipKind::audio && c.audioFile == clip->audioFile)
+                    ++count;
+        return count;
+    }
+
+    core::Result Studio::editAudio (model::Id clipId, const AudioEditRequest& request, bool everyClipOfFile)
     {
         const auto* clip = song.findClip (clipId);
         if (clip == nullptr || clip->kind != model::ClipKind::audio)
@@ -298,6 +345,7 @@ namespace ms::app
         if (clip->takeGroup != model::invalidId)
             return core::Result::failure ("This clip is part of a comp. Flatten its takes (Takes tab) before editing the audio.");
 
+        const auto oldFile = clip->audioFile;
         auto edited = *clip;
         auto result = editAudioClip (edited, song.tempoAt (edited.startBeat), request, audioEditsFolder());
         if (! result.ok())
@@ -305,11 +353,99 @@ namespace ms::app
             setMessage (juce::String::fromUTF8 (result.message().c_str()));
             return result;
         }
+        keepTempoMatchAfterEdit (edited);
+        checkpoint();
+        *song.findClip (clipId) = edited;
+        int others = 0;
+        if (everyClipOfFile && keepsLength (request.op))
+            for (auto& track : song.tracks)
+                for (auto& c : track.clips)
+                    if (c.id != clipId && c.kind == model::ClipKind::audio && c.takeGroup == model::invalidId && c.audioFile == oldFile)
+                    {
+                        c.audioFile = edited.audioFile;
+                        keepTempoMatchAfterEdit (c);
+                        ++others;
+                    }
+        changed();
+        setMessage (juce::String (editName (request.op)) + " done"
+                    + (others > 0 ? " on this clip and " + juce::String (others) + " more that play the same recording" : juce::String())
+                    + ". The original recording is kept, so Undo brings it back.");
+        return result;
+    }
+
+    core::Result Studio::bakeClip (model::Id clipId, BakeWhat what)
+    {
+        const auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip.");
+        auto edited = *clip;
+        auto result = app::bakeClip (edited, song.tempoAt (edited.startBeat), what, audioEditsFolder());
+        if (! result.ok())
+        {
+            setMessage (juce::String::fromUTF8 (result.message().c_str()));
+            return result;
+        }
+        keepTempoMatchAfterEdit (edited);
         checkpoint();
         *song.findClip (clipId) = edited;
         changed();
-        setMessage (juce::String (editName (request.op)) + " done. The original recording is kept, so Undo brings it back.");
+        setMessage (what == BakeWhat::gain ? "Clip gain baked into a new file; the clip is back at 0 dB."
+                                           : "Fades baked into a new file; the clip's fade handles are reset.");
         return result;
+    }
+
+    core::Result Studio::normalizeClipGain (model::Id clipId, float peakDb)
+    {
+        const auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip.");
+        float peak = 0.0f;
+        auto result = clipPeak (*clip, song.tempoAt (clip->startBeat), peak);
+        if (result.ok() && peak <= 1.0e-6f)
+            result = core::Result::failure ("The clip is silent, so there is nothing to normalize.");
+        if (! result.ok())
+        {
+            setMessage (juce::String::fromUTF8 (result.message().c_str()));
+            return result;
+        }
+        checkpoint();
+        song.findClip (clipId)->gain = juce::jlimit (0.0f, 4.0f, juce::Decibels::decibelsToGain (peakDb) / peak);
+        changed();
+        setMessage ("Clip gain set to " + juce::String (juce::Decibels::gainToDecibels (song.findClip (clipId)->gain), 1)
+                    + " dB, so its loudest peak is " + juce::String (peakDb, 1) + " dB. The file is unchanged.");
+        return result;
+    }
+
+    void Studio::setClipLoop (model::Id clipId, bool on)
+    {
+        auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio || clip->loop == on)
+            return;
+        checkpoint();
+        clip->loop = on;
+        changed();
+    }
+
+    core::Result Studio::setClipSourceTempo (model::Id clipId, double sourceBpm)
+    {
+        auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip.");
+        if (sourceBpm > 0.0 && (sourceBpm < 20.0 || sourceBpm > 999.0))
+            return core::Result::failure ("Enter a tempo between 20 and 999 BPM.");
+        checkpoint();
+        if (sourceBpm > 0.0)
+            model::enableTempoMatch (*clip, sourceBpm);
+        else
+            model::disableTempoMatch (*clip);
+        const auto id = clip->id;
+        changed();   // stretches it (refitTempoClips)
+        if (const auto* c = song.findClip (id); c != nullptr && sourceBpm > 0.0)
+            setMessage ("Matched from " + juce::String (sourceBpm, 2) + " BPM to the song tempo (" + juce::String (c->fittedBpm, 2)
+                        + " BPM); it follows tempo changes.");
+        else
+            setMessage ("Tempo match off: the clip plays its recording at its own speed.");
+        return core::Result::success();
     }
 
     core::Result Studio::copyAudio (model::Id clipId, double fromSeconds, double toSeconds)

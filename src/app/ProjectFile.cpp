@@ -207,6 +207,12 @@ namespace ms::app
                     if (c.fadeOutShape != model::FadeShape::linear) set (cv, "fadeOutShape", model::fadeShapeName (c.fadeOutShape));
                     if (c.loop) set (cv, "loop", true);
                     if (! c.crossfade) set (cv, "crossfade", false);
+                    if (c.sourceBpm > 0.0 && ! c.tempoSourceFile.empty())
+                    {
+                        set (cv, "sourceBpm", c.sourceBpm);
+                        set (cv, "fittedBpm", c.fittedBpm);
+                        set (cv, "tempoSource", utf8 (c.tempoSourceFile));
+                    }
                 }
                 else
                 {
@@ -576,6 +582,17 @@ namespace ms::app
                     c.fadeOutShape = model::fadeShapeFromName (str (cv["fadeOutShape"]));
                     c.loop = c.kind == model::ClipKind::audio && flag (cv["loop"], false);
                     c.crossfade = flag (cv["crossfade"], true);
+                    if (c.kind == model::ClipKind::audio && cv.hasProperty ("tempoSource"))
+                    {
+                        c.sourceBpm = juce::jlimit (0.0, 999.0, num (cv["sourceBpm"], 0.0));
+                        c.fittedBpm = juce::jlimit (0.0, 999.0, num (cv["fittedBpm"], 0.0));
+                        c.tempoSourceFile = str (cv["tempoSource"]);
+                        if (c.sourceBpm < 20.0 || c.tempoSourceFile.empty())
+                        {
+                            c.sourceBpm = c.fittedBpm = 0.0;
+                            c.tempoSourceFile.clear();
+                        }
+                    }
                     if (cv.hasProperty ("colour"))
                         c.colour = colourFrom (cv["colour"], 0);
                     c.clampFades();

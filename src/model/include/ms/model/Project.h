@@ -99,6 +99,14 @@ namespace ms::model
     /** How an audio clip's fade ramps (ADR-0031). */
     enum class FadeShape { linear, fast, slow, sCurve };
 
+    struct Clip;
+    /** Turns on tempo matching for an audio clip whose file is at `sourceBpm` (the clip's
+        current file becomes the source; the app makes the stretched copy). Changing the
+        tempo of a matched clip starts again from the source. */
+    void enableTempoMatch (Clip&, double sourceBpm) noexcept;
+    /** Turns tempo matching off: the clip plays its source file again, at the same place. */
+    void disableTempoMatch (Clip&) noexcept;
+
     /** A fade's gain at `t` (0 = the silent end, 1 = full level), clamped to [0, 1]. */
     [[nodiscard]] float fadeCurve (FadeShape, double t) noexcept;
     /** Equal-power gain for an automatic crossfade at `t` (0 = silent, 1 = full). */
@@ -124,6 +132,11 @@ namespace ms::model
         std::uint32_t colour = 0;   ///< ARGB; 0 = the pattern's or track's colour
         Id takeGroup = invalidId;   ///< set on clips built from a take group's comp (rebuilt, not edited)
         Id sourceTake = invalidId;  ///< which take a comp piece comes from (not saved: rebuilt)
+        /** Tempo matching (audio clips): the tempo of `tempoSourceFile`, 0 = off. When set, the
+            clip plays that file stretched to the song tempo (`audioFile` is the stretched copy,
+            made for `fittedBpm`). */
+        double sourceBpm = 0.0, fittedBpm = 0.0;
+        std::string tempoSourceFile;
 
         [[nodiscard]] double endBeat() const noexcept { return startBeat + lengthBeats; }
         /** Keeps fades inside the clip and from overlapping each other. */

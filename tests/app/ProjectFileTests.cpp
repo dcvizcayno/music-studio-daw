@@ -218,6 +218,9 @@ TEST_CASE ("Clip colour, loop, fade shapes and crossfade are saved", "[songfile]
     c.fadeInShape = model::FadeShape::sCurve;
     c.fadeOutShape = model::FadeShape::fast;
     c.colour = 0xff336699u;
+    model::enableTempoMatch (c, 96.0);
+    c.audioFile = "/audio/loop 96 to 120.wav";
+    c.fittedBpm = 120.0;
     original.tracks.front().clips.front().colour = 0xffaa5500u;   // a pattern clip
 
     model::Project loaded;
@@ -230,6 +233,10 @@ TEST_CASE ("Clip colour, loop, fade shapes and crossfade are saved", "[songfile]
     CHECK (it->fadeInShape == model::FadeShape::sCurve);
     CHECK (it->fadeOutShape == model::FadeShape::fast);
     CHECK (it->colour == 0xff336699u);
+    CHECK (it->sourceBpm == 96.0);
+    CHECK (it->fittedBpm == 120.0);
+    CHECK (it->tempoSourceFile == "/audio/loop.wav");
+    CHECK (it->audioFile == "/audio/loop 96 to 120.wav");
     CHECK (clips.front().colour == 0xffaa5500u);
 
     // Older files: defaults.

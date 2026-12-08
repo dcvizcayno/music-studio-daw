@@ -266,3 +266,210 @@ TEST_CASE ("Copy then paste into a clip makes it longer", "[audioedit]")
     REQUIRE (app::editAudioClip (clip, 120.0, paste, temp.dir).ok());
     CHECK_THAT (clip.lengthBeats, WithinAbs (4.5, 1.0e-9));   // 2.25 s at 120 bpm
 }
+
+// Increment 6I (ADR-0039): more processing, baking and tempo matching.
+namespace
+{
+    juce::AudioBuffer<float> stereoTones (int samples, double sampleRate, double leftHz, double rightHz)
+    {
+        juce::AudioBuffer<float> b (2, samples);
+        for (int i = 0; i < samples; ++i)
+        {
+            b.setSample (0, i, 0.5f * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * leftHz * i / sampleRate)));
+            b.setSample (1, i, 0.5f * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * rightHz * i / sampleRate)));
+        }
+        return b;
+    }
+
+    /** Rising zero crossings per second over [from, to). */
+    double frequencyOf (const juce::AudioBuffer<float>& b, int channel, int from, int to, double sampleRate)
+    {
+        int crossings = 0;
+        for (int i = from + 1; i < to; ++i)
+            if (b.getSample (channel, i - 1) < 0.0f && b.getSample (channel, i) >= 0.0f)
+                ++crossings;
+        return crossings * sampleRate / (to - from);
+    }
+}
+
+TEST_CASE ("Insert silence adds silent frames at a point and keeps the rest in order", "[audioedit]")
+{
+    auto r = range (app::AudioEdit::insertSilence, 0.4, 0.4);
+    r.insertSeconds = 0.25;
+    const auto out = app::applyAudioEdit (ramp (1000), rate, r);
+    REQUIRE (out.getNumSamples() == 1250);
+    CHECK_THAT (out.getSample (0, 399), WithinAbs (0.399, 1.0e-6));
+    CHECK (out.getSample (0, 400) == 0.0f);
+    CHECK (out.getSample (0, 649) == 0.0f);
+    CHECK_THAT (out.getSample (0, 650), WithinAbs (0.400, 1.0e-6));
+    CHECK (app::keepsLength (app::AudioEdit::silence));
+    CHECK_FALSE (app::keepsLength (app::AudioEdit::insertSilence));
+    CHECK (app::isPointEdit (app::AudioEdit::crossfadeAt));
+
+    const auto after = app::clipWindowAfter ({ 0.0, 1.0 }, r, 0.25);
+    CHECK_THAT (after.lengthSeconds, WithinAbs (1.25, 1.0e-9));
+}
+
+TEST_CASE ("Swap channels, mix to mono and DC removal act on the range", "[audioedit]")
+{
+    const double sr = 8000.0;
+    const auto tones = stereoTones (8000, sr, 440.0, 880.0);
+
+    const auto swapped = app::applyAudioEdit (tones, sr, range (app::AudioEdit::swapChannels, 0.0, 1.0));
+    CHECK_THAT (frequencyOf (swapped, 0, 0, 8000, sr), WithinAbs (880.0, 3.0));
+    CHECK_THAT (frequencyOf (swapped, 1, 0, 8000, sr), WithinAbs (440.0, 3.0));
+
+    const auto mono = app::applyAudioEdit (tones, sr, range (app::AudioEdit::mixToMono, 0.25, 0.5));
+    for (const int i : { 2000, 2500, 3999 })
+    {
+        CHECK (mono.getSample (0, i) == mono.getSample (1, i));
+        CHECK_THAT (mono.getSample (0, i), WithinAbs (0.5 * (tones.getSample (0, i) + tones.getSample (1, i)), 1.0e-6));
+    }
+    CHECK (mono.getSample (0, 1999) == tones.getSample (0, 1999));   // outside untouched
+    CHECK (mono.getSample (1, 4000) == tones.getSample (1, 4000));
+
+    auto biased = tones;
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 2000; i < 6000; ++i)
+            biased.setSample (ch, i, biased.getSample (ch, i) + 0.3f);
+    const auto fixed = app::applyAudioEdit (biased, sr, range (app::AudioEdit::removeDc, 0.25, 0.75));
+    double mean = 0.0;
+    for (int i = 2000; i < 6000; ++i)
+        mean += fixed.getSample (0, i);
+    CHECK_THAT (mean / 4000.0, WithinAbs (0.0, 1.0e-4));
+    CHECK (fixed.getSample (0, 100) == biased.getSample (0, 100));
+}
+
+TEST_CASE ("Crossfade at a point smooths a step without changing the length", "[audioedit]")
+{
+    juce::AudioBuffer<float> step (1, 1000);
+    for (int i = 0; i < 1000; ++i)
+        step.setSample (0, i, i < 500 ? -0.5f : 0.5f);
+    auto r = range (app::AudioEdit::crossfadeAt, 0.5, 0.5);
+    r.crossfadeSeconds = 0.04;   // 40 samples at this rate
+    const auto out = app::applyAudioEdit (step, rate, r);
+    REQUIRE (out.getNumSamples() == 1000);
+    float biggestJump = 0.0f;
+    for (int i = 1; i < 1000; ++i)
+        biggestJump = std::max (biggestJump, std::abs (out.getSample (0, i) - out.getSample (0, i - 1)));
+    CHECK (biggestJump < 0.1f);   // was 1.0
+    CHECK (out.getSample (0, 470) == -0.5f);   // outside the 40 samples nothing moves
+    CHECK (out.getSample (0, 530) == 0.5f);
+}
+
+TEST_CASE ("Time stretch keeps the pitch and moves the beats", "[audioedit][stretch]")
+{
+    const double sr = 22050.0;
+    const auto tone = stereoTones (static_cast<int> (sr), sr, 440.0, 440.0);
+    const auto longer = app::timeStretched (tone, sr, 1.25);
+    REQUIRE (longer.getNumSamples() == static_cast<int> (std::llround (sr * 1.25)));
+    CHECK_THAT (frequencyOf (longer, 0, 2000, longer.getNumSamples() - 2000, sr), WithinAbs (440.0, 6.0));
+
+    // Clicks every 0.5 s (120 BPM) stretched to 100 BPM land every 0.6 s.
+    juce::AudioBuffer<float> clicks (1, static_cast<int> (sr * 2.0));
+    clicks.clear();
+    for (int beat = 0; beat < 4; ++beat)
+        for (int i = 0; i < 200; ++i)
+            clicks.setSample (0, static_cast<int> (beat * 0.5 * sr) + i, 0.8f * std::exp (-i / 40.0f));
+    const auto slower = app::timeStretched (clicks, sr, 120.0 / 100.0);
+    std::vector<double> onsets;
+    for (int i = 1; i < slower.getNumSamples(); ++i)
+        if (std::abs (slower.getSample (0, i)) > 0.4f && (onsets.empty() || i / sr - onsets.back() > 0.2))
+            onsets.push_back (i / sr);
+    REQUIRE (onsets.size() == 4);
+    for (size_t k = 1; k < onsets.size(); ++k)
+        CHECK_THAT (onsets[k] - onsets[k - 1], WithinAbs (0.6, 0.03));
+
+    CHECK (app::timeStretched (tone, sr, 1.0).getNumSamples() == tone.getNumSamples());
+}
+
+TEST_CASE ("Baking gain or fades writes them once and resets the clip", "[audioedit]")
+{
+    TempFolder temp;
+    const auto source = temp.dir.getChildFile ("Loop.wav");
+    juce::AudioBuffer<float> flat (1, 2000);
+    for (int i = 0; i < 2000; ++i)
+        flat.setSample (0, i, 0.1f);
+    REQUIRE (app::writeFloatWav (source, flat, rate).ok());
+    const auto edits = temp.dir.getChildFile ("Edits");
+
+    auto clip = clipFor (source, 0.5, 1.0);   // plays 0.5 to 1.5 s
+    clip.gain = 2.0f;
+    float peak = 0.0f;
+    REQUIRE (app::clipPeak (clip, 120.0, peak).ok());
+    CHECK_THAT (peak, WithinAbs (0.1, 1.0e-6));   // before clip gain
+
+    juce::File written;
+    REQUIRE (app::bakeClip (clip, 120.0, app::BakeWhat::gain, edits, &written).ok());
+    CHECK (clip.gain == 1.0f);
+    juce::AudioBuffer<float> back;
+    double r = 0.0;
+    REQUIRE (app::readAudioFile (written, back, r).ok());
+    CHECK_THAT (back.getSample (0, 1000), WithinAbs (0.2, 1.0e-6));
+    CHECK_FALSE (app::bakeClip (clip, 120.0, app::BakeWhat::gain, edits).ok());   // nothing left to bake
+
+    clip.fadeInBeats = 0.5;    // 0.25 s at 120 bpm
+    clip.fadeOutBeats = 0.5;
+    REQUIRE (app::bakeClip (clip, 120.0, app::BakeWhat::fades, edits, &written).ok());
+    CHECK (clip.fadeInBeats == 0.0);
+    CHECK (clip.fadeOutBeats == 0.0);
+    REQUIRE (app::readAudioFile (written, back, r).ok());
+    CHECK (back.getSample (0, 500) == 0.0f);                          // the fade in starts silent
+    CHECK_THAT (back.getSample (0, 1000), WithinAbs (0.2, 1.0e-6));    // full level in the middle
+    CHECK (back.getSample (0, 1499) < 0.01f);                          // the fade out ends near silence
+    CHECK_THAT (back.getSample (0, 100), WithinAbs (0.2, 1.0e-6));     // before the window: untouched
+    CHECK (source.getSize() > 0);
+}
+
+TEST_CASE ("Tempo matching stretches from the source and follows tempo changes", "[audioedit][stretch]")
+{
+    TempFolder temp;
+    const double sr = 8000.0;
+    const auto source = temp.dir.getChildFile ("Groove.wav");
+    REQUIRE (app::writeFloatWav (source, stereoTones (static_cast<int> (sr * 2.0), sr, 220.0, 220.0), sr).ok());
+
+    model::Clip clip;
+    clip.kind = model::ClipKind::audio;
+    clip.audioFile = source.getFullPathName().toStdString();
+    clip.audioOffsetSeconds = 0.5;
+    clip.lengthBeats = 2.0;
+    model::enableTempoMatch (clip, 120.0);
+    CHECK (clip.tempoSourceFile == clip.audioFile);
+
+    REQUIRE (app::fitClipTempo (clip, 100.0, temp.dir).ok());
+    CHECK (clip.audioFile != clip.tempoSourceFile);
+    CHECK_THAT (clip.audioOffsetSeconds, WithinAbs (0.6, 1.0e-9));   // the same place in the music
+    juce::AudioBuffer<float> fitted;
+    double r = 0.0;
+    REQUIRE (app::readAudioFile (juce::File (juce::String (clip.audioFile)), fitted, r).ok());
+    CHECK (fitted.getNumSamples() == static_cast<int> (sr * 2.4));
+
+    // Another tempo starts again from the source, not from the stretched copy.
+    REQUIRE (app::fitClipTempo (clip, 150.0, temp.dir).ok());
+    CHECK_THAT (clip.audioOffsetSeconds, WithinAbs (0.4, 1.0e-9));
+    REQUIRE (app::readAudioFile (juce::File (juce::String (clip.audioFile)), fitted, r).ok());
+    CHECK (fitted.getNumSamples() == static_cast<int> (sr * 1.6));
+
+    // Back at the source tempo it plays the source itself; off restores it exactly.
+    REQUIRE (app::fitClipTempo (clip, 120.0, temp.dir).ok());
+    CHECK (clip.audioFile == clip.tempoSourceFile);
+    REQUIRE (app::fitClipTempo (clip, 100.0, temp.dir).ok());
+    model::disableTempoMatch (clip);
+    CHECK (clip.audioFile == source.getFullPathName().toStdString());
+    CHECK_THAT (clip.audioOffsetSeconds, WithinAbs (0.5, 1.0e-9));
+    CHECK (clip.sourceBpm == 0.0);
+}
+
+TEST_CASE ("Clip edits reject channel tools on mono and a crossfade at the very edge", "[audioedit]")
+{
+    TempFolder temp;
+    const auto source = temp.dir.getChildFile ("Mono.wav");
+    REQUIRE (app::writeFloatWav (source, ramp (2000), rate).ok());
+    auto clip = clipFor (source, 0.0, 2.0);
+    CHECK_FALSE (app::editAudioClip (clip, 120.0, range (app::AudioEdit::swapChannels, 0.1, 0.5), temp.dir).ok());
+    CHECK_FALSE (app::editAudioClip (clip, 120.0, range (app::AudioEdit::crossfadeAt, 0.0, 0.0), temp.dir).ok());
+    auto r = range (app::AudioEdit::insertSilence, 1.0, 1.0);
+    r.insertSeconds = 0.5;
+    REQUIRE (app::editAudioClip (clip, 120.0, r, temp.dir).ok());
+    CHECK_THAT (clip.lengthBeats, WithinAbs (5.0, 1.0e-9));   // 2.5 s at 120 bpm
+}
