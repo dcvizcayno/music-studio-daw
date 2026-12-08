@@ -30,7 +30,8 @@ namespace ms::app
         return starts;
     }
 
-    EffectPicker::EffectPicker (std::function<void (Choice)> pickCallback) : onPick (std::move (pickCallback))
+    EffectPicker::EffectPicker (std::function<void (Choice)> pickCallback, const engine::PluginCatalog* plugins)
+        : onPick (std::move (pickCallback)), catalog (plugins)
     {
         search.setTextToShowWhenEmpty ("Search effects", colour::textFaint);
         search.setFont (font (type::body));
@@ -40,7 +41,10 @@ namespace ms::app
         search.addKeyListener (this);
         addAndMakeVisible (search);
         refilter();
-        setSize (width, pad * 2 + size::controlHeight + space::sm + rowCount() * rowHeight);
+        // Room for every built-in effect, the most plugin rows, and the file row.
+        const auto pluginRows = catalog == nullptr ? 0 : std::min (maxPluginRows, static_cast<int> (catalog->search ({}, false).size()));
+        const auto rows = static_cast<int> (dsp::allEffectTypes.size()) + pluginRows + 1;
+        setSize (width, pad * 2 + size::controlHeight + space::sm + rows * rowHeight);
     }
 
     EffectPicker::~EffectPicker()
@@ -48,10 +52,11 @@ namespace ms::app
         search.removeKeyListener (this);
     }
 
-    void EffectPicker::open (juce::Component& anchor, juce::Rectangle<int> areaInAnchor, std::function<void (Choice)> onPick)
+    void EffectPicker::open (juce::Component& anchor, juce::Rectangle<int> areaInAnchor, std::function<void (Choice)> onPick,
+                             const engine::PluginCatalog* plugins)
     {
         auto* top = anchor.getTopLevelComponent();
-        auto picker = std::make_unique<EffectPicker> (std::move (onPick));
+        auto picker = std::make_unique<EffectPicker> (std::move (onPick), plugins);
         auto* raw = picker.get();
         juce::CallOutBox::launchAsynchronously (std::move (picker), top->getLocalArea (&anchor, areaInAnchor), top);
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<EffectPicker> (raw)]
@@ -64,6 +69,16 @@ namespace ms::app
     void EffectPicker::refilter()
     {
         shown = matching (search.getText());
+        shownPlugins.clear();
+        pluginMatches = 0;
+        if (catalog != nullptr)
+        {
+            const auto found = catalog->search (search.getText(), false);
+            pluginMatches = static_cast<int> (found.size());
+            for (const auto* e : found)
+                if (static_cast<int> (shownPlugins.size()) < maxPluginRows)
+                    shownPlugins.push_back (*e);
+        }
         selected = std::clamp (selected, 0, std::max (0, rowCount() - 1));
         if (! shown.empty() && selected >= static_cast<int> (shown.size()))
             selected = 0;
@@ -89,8 +104,11 @@ namespace ms::app
             return;
         done = true;
         Choice c;
-        if (row < static_cast<int> (shown.size()))
+        const auto builtIns = static_cast<int> (shown.size());
+        if (row < builtIns)
             c.builtIn = shown[static_cast<size_t> (row)];
+        else if (row < builtIns + static_cast<int> (shownPlugins.size()))
+            c.pluginPath = shownPlugins[static_cast<size_t> (row - builtIns)].path;
         auto callback = onPick;
         if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
             box->dismiss();
@@ -146,25 +164,36 @@ namespace ms::app
                 g.fillRoundedRectangle (r.toFloat(), size::radiusSmall);
             }
             r = r.reduced (space::sm, 4);
-            if (i < static_cast<int> (shown.size()))
+            const auto builtIns = static_cast<int> (shown.size());
+            const auto title = [&g, &r] (const juce::String& text)
             {
-                const auto t = shown[static_cast<size_t> (i)];
                 g.setColour (colour::text);
                 g.setFont (font (type::body, Weight::medium));
-                g.drawText (dsp::displayName (t), r.removeFromTop (17), juce::Justification::centredLeft, true);
+                g.drawText (text, r.removeFromTop (17), juce::Justification::centredLeft, true);
                 g.setColour (colour::textDim);
                 g.setFont (font (type::caption));
+            };
+            if (i < builtIns)
+            {
+                const auto t = shown[static_cast<size_t> (i)];
+                title (dsp::displayName (t));
                 g.drawText (dsp::describe (t), r, juce::Justification::centredLeft, true);
+            }
+            else if (i < builtIns + static_cast<int> (shownPlugins.size()))
+            {
+                const auto& e = shownPlugins[static_cast<size_t> (i - builtIns)];
+                title (e.name);
+                g.drawText ((e.vendor.isNotEmpty() ? e.vendor + juce::String::fromUTF8 (" \xc2\xb7 ") : juce::String()) + e.format + " plugin",
+                            r, juce::Justification::centredLeft, true);
             }
             else
             {
-                g.setColour (colour::text);
-                g.setFont (font (type::body, Weight::medium));
-                g.drawText ("Plugin...", r.removeFromTop (17), juce::Justification::centredLeft, true);
-                g.setColour (colour::textDim);
-                g.setFont (font (type::caption));
-                g.drawText (shown.empty() ? "No built-in effect matches. Browse for a VST3, CLAP, AU or LV2 file"
-                                          : "Browse for a VST3, CLAP, AU or LV2 file", r, juce::Justification::centredLeft, true);
+                title ("Plugin file...");
+                const auto more = pluginMatches - static_cast<int> (shownPlugins.size());
+                g.drawText (more > 0 ? juce::String (more) + " more plugins match: type to narrow, or browse for a file"
+                                     : shown.empty() && shownPlugins.empty() ? "Nothing matches. Browse for a VST3, CLAP, AU or LV2 file"
+                                                                             : "Browse for a VST3, CLAP, AU or LV2 file",
+                            r, juce::Justification::centredLeft, true);
             }
         }
     }

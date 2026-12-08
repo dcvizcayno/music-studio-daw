@@ -655,9 +655,11 @@ namespace ms::app
                     return;
                 if (c.builtIn)
                     safe->addBuiltIn (*c.builtIn);
+                else if (c.pluginPath.isNotEmpty())
+                    safe->addPluginEffect (c.pluginPath);
                 else
                     safe->choosePlugin();
-            });
+            }, &owner.studio.pluginCatalog());
         }
 
         juce::PopupMenu effectMenu (int index)

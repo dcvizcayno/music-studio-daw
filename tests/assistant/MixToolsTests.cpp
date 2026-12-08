@@ -47,6 +47,7 @@ namespace
         juce::var liveLevels() override { return {}; }
         ToolResult analyse (const juce::String& tool, const juce::var&) override { return ToolResult::success (tool, {}); }
         std::vector<MixStage>& mixStages() override { return stages; }
+        std::vector<PluginChoice> plugins() override { return {}; }
     };
 }
 

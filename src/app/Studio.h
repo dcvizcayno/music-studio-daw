@@ -4,6 +4,7 @@
 #include "SessionRecovery.h"
 
 #include <ms/engine/JuceAudioEngine.h>
+#include <ms/engine/PluginCatalog.h>
 #include <ms/model/Project.h>
 #include <ms/model/Recording.h>
 #include <ms/model/Looper.h>
@@ -33,6 +34,7 @@ namespace ms::app
             virtual void projectChanged() {}
             virtual void selectionChanged() {}
             virtual void transportChanged() {}
+            virtual void pluginsChanged() {}   ///< the plugin catalog or scan progress changed
         };
 
         Studio();
@@ -56,6 +58,15 @@ namespace ms::app
             changed since the last copy marks the song as changed (not an undo step).
             Called before saving, autosaving and asking about unsaved changes. */
         bool syncPluginStates();
+
+        // Plugins (ADR-0050)
+        [[nodiscard]] const engine::PluginCatalog& pluginCatalog() const noexcept { return plugins; }
+        /** Scans the plugin folders in the background: new and changed files, or every file. */
+        void scanPlugins (bool everything = false);
+        void stopPluginScan();
+        [[nodiscard]] bool isScanningPlugins() const noexcept { return scanner != nullptr; }
+        /** "Scanning 3 of 12: Name.vst3", or empty when no scan runs. */
+        [[nodiscard]] juce::String pluginScanStatus() const { return scanStatus; }
 
         // Selection
         [[nodiscard]] model::Id selectedPattern() const noexcept { return patternSel; }
@@ -357,6 +368,11 @@ namespace ms::app
         juce::String deviceError;
 
         juce::ListenerList<Listener> listeners;
+
+        engine::PluginCatalog plugins;
+        std::unique_ptr<engine::PluginScanner> scanner;
+        juce::String scanStatus;
+        bool scanAgain = false, scanAgainEverything = false;
 
         std::optional<model::Clip> clipboard;
         AudioClipboard audioBoard;
