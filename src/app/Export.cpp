@@ -206,16 +206,12 @@ namespace ms::app
                 report->maxShortTermLufs = maxShort;
                 report->maxMomentaryLufs = maxMomentary;
                 report->samplePeakDbfs = juce::Decibels::gainToDecibels (samplePeak, -120.0f);
+                report->loudnessRange = r.range;
                 report->clippedSamples = clipped;
             }
             return core::Result::success();
         }
 
-        juce::String safeName (const std::string& name)
-        {
-            auto s = juce::File::createLegalFileName (juce::String::fromUTF8 (name.c_str())).trim();
-            return s.isEmpty() ? juce::String ("Track") : s;
-        }
     }
 
     const char* extensionFor (ExportFormat f) noexcept
@@ -230,9 +226,68 @@ namespace ms::app
         return ".wav";
     }
 
-    ExportResult exportSong (const model::Project& song, const juce::File& target, const ExportOptions& o,
+    juce::String stemFileName (const std::string& pattern, const juce::String& project, int number,
+                               const std::string& name, const char* kind, double bpm)
+    {
+        auto text = juce::String::fromUTF8 (pattern.c_str());
+        if (text.trim().isEmpty())
+            text = "{project} - {name}";
+        text = text.replace ("{project}", project)
+                   .replace ("{n}", juce::String (number).paddedLeft ('0', 2))
+                   .replace ("{name}", juce::String::fromUTF8 (name.c_str()))
+                   .replace ("{kind}", kind)
+                   .replace ("{bpm}", juce::String (juce::roundToInt (bpm)))
+                   .replace ("{date}", juce::Time::getCurrentTime().formatted ("%Y-%m-%d"));
+        // No folders: separators would write outside the export folder.
+        auto safe = juce::File::createLegalFileName (text.replaceCharacters ("/\\", "--")).trim();
+        while (safe.startsWith ("."))
+            safe = safe.substring (1);
+        return safe.isNotEmpty() ? safe : "Stem " + juce::String (number).paddedLeft ('0', 2);
+    }
+
+    std::vector<int> busStemChannels (const model::Project& song)
+    {
+        const auto n = static_cast<int> (song.mixer.size());
+        std::vector<bool> fed (static_cast<size_t> (std::max (n, 0)), false);
+        for (const auto& t : song.tracks)
+            if (t.mixerChannel > 0 && t.mixerChannel < n && ! t.clips.empty())
+                fed[static_cast<size_t> (t.mixerChannel)] = true;
+        for (const auto& i : song.instruments)
+            if (i.mixerChannel > 0 && i.mixerChannel < n)
+                fed[static_cast<size_t> (i.mixerChannel)] = true;
+        for (const auto& pad : song.looper.pads)
+            if (! pad.audioFile.empty() && pad.mixerChannel > 0 && pad.mixerChannel < n)
+                fed[static_cast<size_t> (pad.mixerChannel)] = true;
+        // Anything a fed channel flows into is fed too (outputs and sends, in processing order).
+        const auto graph = song.mixGraph();
+        for (const auto c : graph.order)
+            if (c > 0 && c < n && fed[static_cast<size_t> (c)])
+                for (const auto& [from, to] : graph.edges)
+                    if (from == c && to > 0 && to < n)
+                        fed[static_cast<size_t> (to)] = true;
+        std::vector<int> out;
+        for (int c = 1; c < n; ++c)
+        {
+            const auto& m = song.mixer[static_cast<size_t> (c)];
+            if (fed[static_cast<size_t> (c)] && m.output == 0 && m.directOut == 0)
+                out.push_back (c);
+        }
+        return out;
+    }
+
+    ExportResult exportSong (const model::Project& original, const juce::File& target, const ExportOptions& o,
                              const std::function<bool (float)>& progress)
     {
+        // The master's effects are kept or left out separately for the mix and the stems.
+        auto withoutMasterEffects = [] (model::Project p)
+        {
+            if (! p.mixer.empty())
+                p.mixer[0].effects.clear();
+            return p;
+        };
+        const auto song = o.masterEffects ? original : withoutMasterEffects (original);
+        const auto stemSong = o.masterEffectsOnStems ? original : withoutMasterEffects (original);
+
         ExportResult out;
         if (o.sampleRate < 8000.0 || o.sampleRate > 192000.0)
         {
@@ -253,15 +308,41 @@ namespace ms::app
             return out;
         }
 
-        // Stems: every track with clips, played alone through the same mixer and master.
-        std::vector<const model::Track*> stemTracks;
-        if (o.stems)
-            for (const auto& t : song.tracks)
+        // Stems: songs that each play one part, through the same mixer.
+        struct Stem
+        {
+            model::Project song;
+            std::string name;
+            const char* kind;
+        };
+        std::vector<Stem> stems;
+        if (o.stems == StemMode::tracks)
+        {
+            for (const auto& t : stemSong.tracks)
                 if (! t.clips.empty() && ! t.muted)
-                    stemTracks.push_back (&t);
+                {
+                    auto solo = stemSong;
+                    for (auto& other : solo.tracks)
+                        other.solo = other.id == t.id;
+                    stems.push_back ({ std::move (solo), t.name, "track" });
+                }
+        }
+        else if (o.stems == StemMode::buses)
+        {
+            const auto channels = busStemChannels (stemSong);
+            for (const auto c : channels)
+            {
+                auto only = stemSong;
+                for (const auto other : channels)
+                    if (other != c)
+                        only.mixer[static_cast<size_t> (other)].directOut = -1;   // silent: only this path reaches the master
+                const auto& name = stemSong.mixer[static_cast<size_t> (c)].name;
+                stems.push_back ({ std::move (only), name.empty() ? "Channel " + std::to_string (c) : name, "bus" });
+            }
+        }
 
         const auto measurePasses = o.normalize != Normalize::off ? 1 : 0;
-        const auto totalWork = static_cast<double> (range.samples) * static_cast<double> (1 + measurePasses + stemTracks.size());
+        const auto totalWork = static_cast<double> (range.samples) * static_cast<double> (1 + measurePasses + stems.size());
         double doneWork = 0.0;
         auto advance = [&] (juce::int64 n)
         {
@@ -320,14 +401,17 @@ namespace ms::app
         out.report = report;
 
         // Stems, with the mix's gain so they add up to it.
-        const auto base = target.getFileNameWithoutExtension();
-        for (const auto* track : stemTracks)
+        const auto project = target.getFileNameWithoutExtension();
+        std::vector<juce::String> used;
+        int number = 0;
+        for (const auto& stem : stems)
         {
-            auto solo = song;
-            for (auto& t : solo.tracks)
-                t.solo = t.id == track->id;
-            const auto file = target.getSiblingFile (base + " - " + safeName (track->name) + extensionFor (o.format));
-            if (auto r = writeOne (solo, range, file, o, gainDb, nullptr, advance); r.failed())
+            auto name = stemFileName (o.stemNames, project, ++number, stem.name, stem.kind, original.bpm);
+            for (int k = 2; std::find (used.begin(), used.end(), name.toLowerCase()) != used.end() || name == project; ++k)
+                name = stemFileName (o.stemNames, project, number, stem.name, stem.kind, original.bpm) + " (" + juce::String (k) + ")";
+            used.push_back (name.toLowerCase());
+            const auto file = target.getSiblingFile (name + extensionFor (o.format));
+            if (auto r = writeOne (stem.song, range, file, o, gainDb, nullptr, advance); r.failed())
             {
                 out.result = core::Result::failure ("The mix was saved, but a stem failed: " + r.message());
                 return out;

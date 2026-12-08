@@ -9,11 +9,11 @@ namespace ms::app
         constexpr int rowHeight = 28;
         constexpr int labelWidth = 120;
         constexpr int dialogWidth = 520;
-        constexpr int formHeight = 6 * (rowHeight + space::sm) + 2 * (rowHeight + space::xs);
-        constexpr int reportHeight = 220;
+        constexpr int formHeight = 8 * (rowHeight + space::sm) + 3 * (rowHeight + space::xs);
+        constexpr int reportHeight = 240;
         constexpr int reportTop = formHeight + rowHeight + 2 * space::lg;   // below the form and the button row
 
-        const double sampleRates[] { 44100.0, 48000.0, 96000.0 };
+        const int sampleRates[] { 44100, 48000, 88200, 96000 };
 
         void setUpLabel (juce::Label& l, const juce::String& text)
         {
@@ -23,10 +23,10 @@ namespace ms::app
         }
     }
 
-    void ExportDialog::show (Studio& studio, juce::PropertiesFile* settings)
+    void ExportDialog::show (Studio& studio, juce::PropertiesFile* settings, std::optional<std::pair<double, double>> selection)
     {
         juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned (new ExportDialog (studio, settings));
+        options.content.setOwned (new ExportDialog (studio, settings, selection));
         options.dialogTitle = "Export";
         options.dialogBackgroundColour = colour::panel;
         options.useNativeTitleBar = true;
@@ -35,14 +35,19 @@ namespace ms::app
         options.launchAsync();
     }
 
-    ExportDialog::ExportDialog (Studio& s, juce::PropertiesFile* props) : studio (s), settings (props), lame (findLame())
+    ExportDialog::ExportDialog (Studio& s, juce::PropertiesFile* props, std::optional<std::pair<double, double>> sel)
+        : studio (s), settings (props), lame (findLame()), selection (sel)
     {
+        if (selection && selection->second - selection->first <= 1.0e-9)
+            selection.reset();
         setUpLabel (formatLabel, "Format");
         setUpLabel (depthLabel, "Bit depth");
         setUpLabel (rateLabel, "Sample rate");
         setUpLabel (rangeLabel, "Range");
         setUpLabel (normalizeLabel, "Normalize");
         setUpLabel (targetLabel, "Release target");
+        setUpLabel (stemsLabel, "Stems");
+        setUpLabel (namesLabel, "Stem names");
 
         formatBox.addItem ("WAV (lossless)", 1);
         formatBox.addItem ("FLAC (lossless, smaller)", 2);
@@ -54,15 +59,26 @@ namespace ms::app
         depthBox.addItem ("24-bit", 24);
         depthBox.addItem ("32-bit float", 32);
 
-        rateBox.addItem ("44.1 kHz", 1);
-        rateBox.addItem ("48 kHz", 2);
-        rateBox.addItem ("96 kHz", 3);
+        for (const auto hz : sampleRates)
+            rateBox.addItem (juce::String (hz / 1000.0, hz % 1000 == 0 ? 0 : 1) + " kHz", hz);
 
         const auto& song = studio.project();
         const bool hasLoop = song.loopEndBeat > song.loopStartBeat;
         rangeBox.addItem ("Whole song", 1);
         rangeBox.addItem ("Loop range only", 2);
         rangeBox.setItemEnabled (2, hasLoop);
+        rangeBox.addItem (selection ? "Time selection (bars " + formatPosition (selection->first, song.beatsPerBar()).upToFirstOccurrenceOf (".", false, false)
+                                          + " to " + formatPosition (selection->second, song.beatsPerBar()).upToFirstOccurrenceOf (".", false, false) + ")"
+                                    : juce::String ("Time selection (select a range first)"), 3);
+        rangeBox.setItemEnabled (3, selection.has_value());
+
+        stemsBox.addItem ("None", 1);
+        stemsBox.addItem ("Each track", 2);
+        stemsBox.addItem ("Each bus feeding the master", 3);
+        stemsBox.setTooltip ("Extra files next to the mix. Bus stems add up to the mix when the master has no effects on them.");
+        namesEditor.setTooltip ("Stem file names. Tokens: {project} {n} {name} {kind} {bpm} {date}");
+        namesEditor.setFont (monoFont (type::label));
+        namesEditor.setIndents (8, 7);
 
         normalizeBox.addItem ("Off (as mixed)", 1);
         normalizeBox.addItem ("Peak to -1 dBTP", 2);
@@ -81,19 +97,25 @@ namespace ms::app
         depthBox.setSelectedId (get ("exportDepth", 24), juce::dontSendNotification);
         if (depthBox.getSelectedId() == 0)
             depthBox.setSelectedId (24, juce::dontSendNotification);
-        rateBox.setSelectedId (juce::jlimit (1, 3, get ("exportRate", 2)), juce::dontSendNotification);
-        rangeBox.setSelectedId (hasLoop && song.loopEnabled ? 2 : 1, juce::dontSendNotification);
+        rateBox.setSelectedId (get ("exportRateHz", 48000), juce::dontSendNotification);
+        if (rateBox.getSelectedId() == 0)
+            rateBox.setSelectedId (48000, juce::dontSendNotification);
+        rangeBox.setSelectedId (selection ? 3 : hasLoop && song.loopEnabled ? 2 : 1, juce::dontSendNotification);
+        stemsBox.setSelectedId (juce::jlimit (1, 3, get ("exportStems", 1)), juce::dontSendNotification);
+        namesEditor.setText (settings != nullptr ? settings->getValue ("exportStemNames", "{project} - {name}") : juce::String ("{project} - {name}"), false);
+        masterMixToggle.setToggleState (get ("exportMasterFx", 1) != 0, juce::dontSendNotification);
+        masterStemsToggle.setToggleState (get ("exportMasterFxStems", 0) != 0, juce::dontSendNotification);
+        masterStemsToggle.setTooltip ("Off keeps stems clean of master processing, so they add up to the mix before mastering");
         normalizeBox.setSelectedId (juce::jlimit (1, 3, get ("exportNormalize", 1)), juce::dontSendNotification);
         targetBox.setSelectedId (juce::jlimit (1, id, get ("exportTarget", 1)), juce::dontSendNotification);
         ditherToggle.setToggleState (get ("exportDither", 1) != 0, juce::dontSendNotification);
-        stemsToggle.setToggleState (false, juce::dontSendNotification);
 
-        for (auto* box : { &formatBox, &depthBox, &rateBox, &rangeBox, &normalizeBox, &targetBox })
+        for (auto* box : { &formatBox, &depthBox, &rateBox, &rangeBox, &normalizeBox, &targetBox, &stemsBox })
             box->onChange = [this] { refreshEnabled(); };
-        for (auto* l : { &formatLabel, &depthLabel, &rateLabel, &rangeLabel, &normalizeLabel, &targetLabel })
+        for (auto* l : { &formatLabel, &depthLabel, &rateLabel, &rangeLabel, &normalizeLabel, &targetLabel, &stemsLabel, &namesLabel })
             addAndMakeVisible (*l);
         for (auto* c : std::initializer_list<juce::Component*> { &formatBox, &depthBox, &rateBox, &rangeBox, &normalizeBox, &targetBox,
-                                                                 &ditherToggle, &stemsToggle })
+                                                                 &stemsBox, &namesEditor, &ditherToggle, &masterMixToggle, &masterStemsToggle })
             addAndMakeVisible (*c);
 
         exportButton.setLabel ("Export...");
@@ -148,8 +170,12 @@ namespace ms::app
             depthBox.setSelectedId (24, juce::dontSendNotification);
         ditherToggle.setEnabled (lossless && depthBox.getSelectedId() != 32);
         const bool busy = job != nullptr;
-        for (auto* c : std::initializer_list<juce::Component*> { &formatBox, &rateBox, &rangeBox, &normalizeBox, &targetBox, &stemsToggle })
+        for (auto* c : std::initializer_list<juce::Component*> { &formatBox, &rateBox, &rangeBox, &normalizeBox, &targetBox, &stemsBox,
+                                                                 &masterMixToggle })
             c->setEnabled (! busy);
+        const bool stems = stemsBox.getSelectedId() > 1;
+        namesEditor.setEnabled (! busy && stems);
+        masterStemsToggle.setEnabled (! busy && stems);
         if (busy)
         {
             depthBox.setEnabled (false);
@@ -166,18 +192,26 @@ namespace ms::app
         ExportOptions o;
         o.format = format();
         o.bitDepth = depthBox.getSelectedId() > 0 ? depthBox.getSelectedId() : 24;
-        o.sampleRate = sampleRates[juce::jlimit (0, 2, rateBox.getSelectedId() - 1)];
+        o.sampleRate = rateBox.getSelectedId() > 0 ? static_cast<double> (rateBox.getSelectedId()) : 48000.0;
         const auto& song = studio.project();
         if (rangeBox.getSelectedId() == 2 && song.loopEndBeat > song.loopStartBeat)
         {
             o.fromBeat = song.loopStartBeat;
             o.toBeat = song.loopEndBeat;
         }
+        else if (rangeBox.getSelectedId() == 3 && selection)
+        {
+            o.fromBeat = selection->first;
+            o.toBeat = selection->second;
+        }
         o.dither = ditherToggle.getToggleState();
         o.normalize = normalizeBox.getSelectedId() == 2 ? Normalize::peak : normalizeBox.getSelectedId() == 3 ? Normalize::loudness : Normalize::off;
         o.targetLufs = target().lufs;
         o.ceilingDbtp = target().maxTruePeak;
-        o.stems = stemsToggle.getToggleState();
+        o.stems = stemsBox.getSelectedId() == 2 ? StemMode::tracks : stemsBox.getSelectedId() == 3 ? StemMode::buses : StemMode::none;
+        o.stemNames = namesEditor.getText().toStdString();
+        o.masterEffects = masterMixToggle.getToggleState();
+        o.masterEffectsOnStems = masterStemsToggle.getToggleState();
         o.lameExecutable = lame;
         return o;
     }
@@ -188,7 +222,11 @@ namespace ms::app
             return;
         settings->setValue ("exportFormat", formatBox.getSelectedId());
         settings->setValue ("exportDepth", depthBox.getSelectedId());
-        settings->setValue ("exportRate", rateBox.getSelectedId());
+        settings->setValue ("exportRateHz", rateBox.getSelectedId());
+        settings->setValue ("exportStems", stemsBox.getSelectedId());
+        settings->setValue ("exportStemNames", namesEditor.getText());
+        settings->setValue ("exportMasterFx", masterMixToggle.getToggleState() ? 1 : 0);
+        settings->setValue ("exportMasterFxStems", masterStemsToggle.getToggleState() ? 1 : 0);
         settings->setValue ("exportNormalize", normalizeBox.getSelectedId());
         settings->setValue ("exportTarget", targetBox.getSelectedId());
         settings->setValue ("exportDither", ditherToggle.getToggleState() ? 1 : 0);
@@ -266,6 +304,7 @@ namespace ms::app
                                 ? "  and " + juce::String (static_cast<int> (finished->result.files.size()) - 1) + " stems" : juce::String()));
             reportLines.add ("Length " + juce::String (r.seconds, 1) + " s");
             reportLines.add ("Loudness " + db (r.integratedLufs) + " LUFS integrated, " + db (r.maxShortTermLufs) + " LUFS short-term max");
+            reportLines.add ("Loudness range " + db (r.loudnessRange) + " LU");
             reportLines.add ("Peaks " + db (r.truePeakDbtp) + " dBTP true, " + db (r.samplePeakDbfs) + " dBFS sample");
             if (std::abs (r.gainDb) > 0.05f)
                 reportLines.add ("Normalizing gain " + juce::String (r.gainDb > 0 ? "+" : "") + db (r.gainDb) + " dB");
@@ -341,9 +380,17 @@ namespace ms::app
         place (rangeLabel, rangeBox);
         place (normalizeLabel, normalizeBox);
         place (targetLabel, targetBox);
-        ditherToggle.setBounds (form.removeFromTop (rowHeight).withTrimmedLeft (labelWidth));
-        form.removeFromTop (space::xs);
-        stemsToggle.setBounds (form.removeFromTop (rowHeight).withTrimmedLeft (labelWidth));
+        place (stemsLabel, stemsBox);
+        {
+            auto r = row();
+            namesLabel.setBounds (r.removeFromLeft (labelWidth));
+            namesEditor.setBounds (r);
+        }
+        for (auto* t : { &ditherToggle, &masterMixToggle, &masterStemsToggle })
+        {
+            t->setBounds (form.removeFromTop (rowHeight).withTrimmedLeft (labelWidth));
+            form.removeFromTop (space::xs);
+        }
 
         // Buttons in their own row under the form, right-aligned.
         auto buttons = getLocalBounds().reduced (space::lg).withTrimmedTop (formHeight + space::lg).removeFromTop (rowHeight);

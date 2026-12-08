@@ -60,6 +60,13 @@ namespace ms::app
         /** Cuts every clip on the range's tracks at both range edges. */
         bool splitRangeEdges();
         [[nodiscard]] bool hasRange() const noexcept { return range.valid(); }
+        /** The range tool's time selection in beats, if there is one (for export). */
+        [[nodiscard]] std::optional<std::pair<double, double>> timeSelection() const
+        {
+            if (! range.valid())
+                return std::nullopt;
+            return std::make_pair (range.fromBeat, range.toBeat);
+        }
         /** Sets the loop (and, with punch, turns punch on) to the range. */
         bool rangeToLoop (bool punch);
         [[nodiscard]] bool isClipSelected (model::Id) const noexcept;

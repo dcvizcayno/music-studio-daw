@@ -450,6 +450,20 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Also:** the mixer's send menu item "Level +6 dB" set the maximum send gain (1.25, about +1.9 dB). It now reads "Level max (+1.9 dB)". The dock switcher is 660 px wide for the eighth tab.
 - **Not verified here:** live meter movement in the graph (the container has no audio device); multi-output hardware.
 
+
+## ADR-0045: Export: bus stems, name tokens, master effects choice, more rates
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part M)
+- **Context:** The parity test script (EXP-01 to EXP-05) asks for stems per bus that sum to the mix, named with tokens, separate master-effects defaults for mix and stems, 88.2 kHz, a time-selection range, a loudness range in the report and remembered settings.
+- **Decision:**
+  - `ExportOptions::stems` is now `StemMode { none, tracks, buses }`. Track stems are unchanged (each track with clips soloed). Bus stems render every channel that reaches the master directly and has something flowing into it (`busStemChannels`): each pass silences the other such channels (`directOut = -1`), so everything feeding the chosen channel plays exactly as in the mix while the other paths to the master are silent. With linear master processing, the stems add up to the mix (tested to within 0.001 at 32-bit float).
+  - `stemNames` template with `{project}`, `{n}` (01...), `{name}`, `{kind}`, `{bpm}`, `{date}`. The result is made a legal file name, slashes become dashes, and duplicates get " (2)". Commas and other characters some file systems refuse are dropped.
+  - `masterEffects` (default on) and `masterEffectsOnStems` (default off, so stems arrive clean for mastering). The master fader always applies, so levels match.
+  - Sample rates 44.1, 48, 88.2 and 96 kHz; remembered as Hz (`exportRateHz`) rather than a list position.
+  - Range "Time selection" uses the arrangement's range-tool selection; it is greyed out (with a hint) when there is none.
+  - The report adds loudness range (LRA). Stems, names and both master toggles are remembered.
+- **Consequences:** Songs and the co-producer are unaffected. A master with non-linear effects on stems means the stems no longer sum to the mix; the dialog's tooltip says so.
+
 ---
 
 ## Dependency and licence register
