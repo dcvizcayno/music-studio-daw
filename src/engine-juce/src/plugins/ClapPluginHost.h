@@ -21,7 +21,8 @@ namespace ms::engine
 
         Scope (Phase 0 spike 2): load a .clap file, instantiate its first instrument (or
         first plugin), process audio with note/MIDI input, embed its editor, timers and
-        (on Linux) file descriptor callbacks. Not yet: parameters UI,
+        (on Linux) file descriptor callbacks, automatable parameters (values sent as
+        CLAP_EVENT_PARAM_VALUE at the start of a block). Not yet: parameter rescans,
         restart requests, multiple note/audio ports beyond the main ones, transport. */
     class ClapPluginHost final : public HostedPlugin
     {
@@ -37,6 +38,9 @@ namespace ms::engine
         [[nodiscard]] std::unique_ptr<juce::Component> createEditor() override;
         bool saveState (std::vector<std::uint8_t>& out) override;
         bool loadState (const std::vector<std::uint8_t>& data) override;
+        [[nodiscard]] std::vector<PluginParameter> parameters() override;
+        [[nodiscard]] float parameterValue (int index) override;
+        void setParameter (int index, float normalized) noexcept override;
 
     private:
         struct Module;
@@ -69,6 +73,16 @@ namespace ms::engine
         const clap_plugin_timer_support_t* timerExt = nullptr;
         const clap_plugin_posix_fd_support_t* fdExt = nullptr;
         const clap_plugin_state_t* stateExt = nullptr;
+        const clap_plugin_params_t* paramsExt = nullptr;
+
+        // Automatable parameters, read once after init (fixed for the plugin's lifetime here).
+        struct ParamInfo { clap_id id; void* cookie; double min, max, def; int steps; std::string name; };
+        std::vector<ParamInfo> paramInfos;
+        void queryParameters();
+        // Values set on the audio thread for the next process() call (audio-thread owned).
+        static constexpr std::uint32_t maxParamEvents = 64;
+        std::array<std::pair<int, double>, maxParamEvents> pendingParams {};
+        std::uint32_t pendingParamCount = 0;
 
         // Activation state
         bool active = false;
@@ -96,6 +110,7 @@ namespace ms::engine
             clap_event_header_t header;
             clap_event_note_t note;
             clap_event_midi_t midi;
+            clap_event_param_value_t param;
         };
         static constexpr std::uint32_t maxEvents = 512;
         std::array<EventStorage, maxEvents> events {};

@@ -1003,3 +1003,33 @@ TEST_CASE ("Step recording taps live note-ons while stopped", "[player][midi]")
     player.takeTappedNotes (got);
     CHECK (got.empty());
 }
+
+TEST_CASE ("Plugin parameter automation reaches the plugin", "[player][automation][plugins]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto project = model::Project::createDemo();
+    project.automation.clear();
+    const auto fx = project.addEffect (1, "plugin", MS_TEST_CLAP_PLUGIN);
+    REQUIRE (fx != model::invalidId);
+    player.setProject (project);
+    auto* plugin = player.effectPlugin (fx);
+    REQUIRE (plugin != nullptr);
+    const auto index = engine::ProjectPlayer::pluginParameterIndex (*plugin, "plugin:7");   // the fixture's Gain
+    REQUIRE (index >= 0);
+    CHECK (engine::ProjectPlayer::pluginParameterIndex (*plugin, "plugin:99") == -1);
+    CHECK (engine::ProjectPlayer::pluginParameterIndex (*plugin, "7") == -1);
+
+    const auto lane = project.addAutomationLane (model::AutomationTarget::effectParam, 1, fx, "plugin:7");
+    project.findLane (lane)->setPoint ({ 0.0, 0.0f });
+    project.findLane (lane)->setPoint ({ 8.0, 1.0f });
+    player.setProject (project);
+    player.setPlayheadBeat (4.0);
+    render (player, 2);
+    CHECK_THAT (plugin->parameterValue (index), Catch::Matchers::WithinAbs (0.5, 1.0e-3));
+    player.setPlayheadBeat (8.0);
+    render (player, 2);
+    CHECK_THAT (plugin->parameterValue (index), Catch::Matchers::WithinAbs (1.0, 1.0e-3));
+    player.collectGarbage();
+}

@@ -5,6 +5,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace ms::app
 {
@@ -20,12 +23,17 @@ namespace ms::app
         [[nodiscard]] juce::String valueText (const model::Project&, const model::AutomationLane&, float value);
         /** "Bass  Volume", "Keys  EQ high gain". */
         [[nodiscard]] juce::String name (const model::Project&, const model::AutomationLane&);
-        /** False when the lane's effect is gone or is a plugin. */
+        /** False when the lane's effect or parameter is gone. */
         [[nodiscard]] bool isPlayable (const model::Project&, const model::AutomationLane&);
 
-        using AddLane = std::function<void (model::AutomationTarget, int channel, model::Id effectId, std::string param)>;
+        /** True for a lane on a hosted plugin's parameter (values normalized 0..1). */
+        [[nodiscard]] bool isPluginLane (const model::AutomationLane&);
+
+        using AddLane = std::function<void (model::AutomationTarget, int channel, model::Id effectId, std::string param, std::string label)>;
+        /** A loaded plugin effect's automatable parameters: (id, name) in order. Empty when not loaded. */
+        using PluginParams = std::function<std::vector<std::pair<std::string, std::string>> (model::Id effectId)>;
         /** Every control that can be automated, grouped by mixer channel. Controls that
             already have a lane are ticked and still selectable (they reveal that lane). */
-        [[nodiscard]] juce::PopupMenu targetsMenu (const model::Project&, AddLane);
+        [[nodiscard]] juce::PopupMenu targetsMenu (const model::Project&, AddLane, PluginParams = {});
     }
 }

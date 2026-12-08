@@ -904,6 +904,7 @@ namespace ms::assistant
             const auto pan = a.number ("pan", -1.0, 1.0);
             const auto muted = a.boolean ("muted");
             const auto solo = a.boolean ("solo");
+            const auto mono = a.boolean ("mono");
             const auto output = a.integer ("output", 0, model::Project::maxMixerChannels - 1);
             if (! a.ok()) return ToolResult::failure (a.error);
             if (! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
@@ -923,6 +924,7 @@ namespace ms::assistant
             if (pan) { m.pan = static_cast<float> (*pan); changes.add ("pan " + juce::String (*pan, 2)); }
             if (muted) { m.muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
             if (solo) { m.solo = *solo; changes.add (*solo ? "solo on" : "solo off"); }
+            if (mono) { m.mono = *mono; changes.add (*mono ? "mono" : "stereo"); }
             if (output) { m.output = *output; changes.add ("output to " + channelLabel (p, *output)); }
             if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
             p.changed();
@@ -1040,6 +1042,12 @@ namespace ms::assistant
                 case model::AutomationTarget::effectParam:
                 {
                     auto* e = const_cast<model::Project&> (p).findEffect (l.effectId);
+                    if (e != nullptr && e->isPlugin() && l.param.rfind ("plugin:", 0) == 0)
+                    {
+                        if (v < 0.0 || v > 1.0) return "plugin parameter values are normalized, from 0 to 1";
+                        out = static_cast<float> (v);
+                        return {};
+                    }
                     const auto type = e != nullptr ? dsp::effectTypeFromString (e->type) : std::nullopt;
                     const auto index = type ? dsp::paramIndex (*type, l.param) : -1;
                     if (index < 0) return "the automated effect no longer exists";
@@ -1112,9 +1120,16 @@ namespace ms::assistant
                 int owner = -1;
                 const auto* e = p.findEffect (*effectId, &owner);
                 if (e == nullptr || owner != *ch) return ToolResult::failure ("no effect with that id on this channel");
-                const auto type = dsp::effectTypeFromString (e->type);
-                if (! type) return ToolResult::failure ("plugin effects cannot be automated yet");
-                if (dsp::paramIndex (*type, param->toStdString()) < 0) return ToolResult::failure ("'" + *param + "' is not a parameter of " + utf8 (e->type));
+                if (e->isPlugin())
+                {
+                    if (! param->startsWith ("plugin:") || param->length() <= 7)
+                        return ToolResult::failure ("a plugin parameter is named 'plugin:<parameter id>', as get_song reports it on a lane the user made");
+                }
+                else
+                {
+                    const auto type = dsp::effectTypeFromString (e->type);
+                    if (! type || dsp::paramIndex (*type, param->toStdString()) < 0) return ToolResult::failure ("'" + *param + "' is not a parameter of " + utf8 (e->type));
+                }
                 paramId = param->toStdString();
                 fx = *effectId;
             }
@@ -1545,12 +1560,13 @@ namespace ms::assistant
                                   { "from_bar", prop ("number", "1-based bar, inclusive.") },
                                   { "to_bar", prop ("number", "1-based bar, exclusive.") } },
                                 { "track_id" }) }, removeClips },
-                    { { "set_mixer_channel", "Change a mixer channel: name, volume, pan, mute, solo. Channel 0 is master.",
+                    { { "set_mixer_channel", "Change a mixer channel: name, volume, pan, mute, solo, mono. Channel 0 is master.",
                         schema ({ { "channel", prop ("integer", "Mixer channel index; 0 is master.") },
                                   { "name", prop ("string", "New name (not master).") },
                                   { "volume_db", volProp }, { "pan", panProp },
                                   { "muted", prop ("boolean", "Mute.") },
                                   { "solo", prop ("boolean", "Solo (not master).") },
+                                  { "mono", prop ("boolean", "Sum the channel to mono after its effects.") },
                                   { "output", prop ("integer", "Where the channel goes: 0 = master, or another channel number to use it as a bus.") } },
                                 { "channel" }) }, setMixerChannel },
                     { { "add_effect", ("Add a built-in effect at the end of a mixer channel's chain (max 8). Effect types and their params:\n" + effectCatalogue()),
@@ -1569,7 +1585,7 @@ namespace ms::assistant
                         schema ({ { "channel", prop ("integer", "Mixer channel, 0 = master.") },
                                   { "target", prop ("string", "volume, pan or effect.") },
                                   { "effect_id", idProp ("For target effect: the effect id from get_song.") },
-                                  { "param", prop ("string", "For target effect: the parameter id, e.g. cutoff, mix, threshold.") },
+                                  { "param", prop ("string", "For target effect: the parameter id, e.g. cutoff, mix, threshold. For a plugin effect: plugin:<id> as get_song reports it on an existing lane; plugin values are 0 to 1.") },
                                   { "points", pointsProp } },
                                 { "channel", "target", "points" }) }, addAutomation },
                     { { "set_automation", "Replace a lane's points, switch the lane on or off, or set its mode.",
@@ -1780,6 +1796,7 @@ namespace ms::assistant
             put (o, "pan", round2 (m.pan));
             if (m.muted) put (o, "muted", true);
             if (m.solo) put (o, "solo", true);
+            if (m.mono) put (o, "mono", true);
             if (c > 0) put (o, "output", m.output);
             if (! m.effects.empty())
             {
@@ -1819,6 +1836,7 @@ namespace ms::assistant
                 {
                     put (o, "effect_id", idVar (l.effectId));
                     put (o, "param", utf8 (l.param));
+                    if (! l.label.empty()) put (o, "label", utf8 (l.label));
                 }
                 if (! l.enabled) put (o, "enabled", false);
                 if (l.mode != model::AutomationMode::read) put (o, "mode", juce::String (model::automationModeName (l.mode)));

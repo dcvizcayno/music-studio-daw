@@ -271,3 +271,19 @@ TEST_CASE ("silence reads as the meter floor", "[dsp][loudness]")
     CHECK (m.reading().integrated == Approx (LoudnessReading::silence));
     CHECK (m.reading().momentary == Approx (LoudnessReading::silence));
 }
+
+TEST_CASE ("loudness range follows EBU Tech 3342 (20 s at -20 then 20 s at -30 LUFS is 10 LU)", "[dsp][loudness]")
+{
+    LoudnessMeter m;
+    m.prepare (48000.0);
+    const auto loud = sine (48000.0, 20.0, 997.0, 0.1f);                     // -20 LUFS
+    const auto soft = sine (48000.0, 20.0, 997.0, 0.1f / std::sqrt (10.0f));  // -30 LUFS
+    m.process (loud.l.data(), loud.r.data(), static_cast<int> (loud.l.size()));
+    CHECK (m.reading().range == Approx (0.0f).margin (0.2f));
+    m.process (soft.l.data(), soft.r.data(), static_cast<int> (soft.l.size()));
+    CHECK (m.reading().range == Approx (10.0f).margin (1.0f));
+
+    m.requestReset();
+    m.process (loud.l.data(), loud.r.data(), 4800);
+    CHECK (m.reading().range == Approx (0.0f));
+}

@@ -54,6 +54,7 @@ target_sources(MusicStudio PRIVATE
     views/MixerView.cpp
     views/PatternView.cpp
     views/PianoRollView.cpp
+    views/LoudnessPanel.cpp
     views/LooperView.cpp
     views/ScoreView.cpp
     views/TakesView.cpp

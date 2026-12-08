@@ -590,6 +590,16 @@ namespace ms::app
     }
 
     // Transport ----------------------------------------------------------------------
+    void Studio::setLoudnessTarget (float lufs)
+    {
+        lufs = std::clamp (lufs, -30.0f, -5.0f);
+        if (lufs == loudnessTargetLufs)
+            return;
+        loudnessTargetLufs = lufs;
+        if (onAppSettingChanged)
+            onAppSettingChanged();
+    }
+
     void Studio::togglePlay()
     {
         auto& p = audio.projectPlayer();

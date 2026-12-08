@@ -64,7 +64,16 @@ namespace ms::engine
         void setProject (const model::Project& project);
 
         // Transport
-        void play() noexcept               { chasePending.store (true); looperRestart.store (true); playing.store (true); }
+        /** Starts playing. Starting from a stop also restarts the master loudness reading, so each
+            playback is a fresh measurement. */
+        void play() noexcept
+        {
+            if (! playing.load())
+                loudness.requestReset();
+            chasePending.store (true);
+            looperRestart.store (true);
+            playing.store (true);
+        }
         /** Starts playing after `beats` of metronome clicks (a count-in). The playhead waits
             at its position until the count-in ends; captured MIDI keeps its true position, so
             notes played during the count-in land before the playhead. */
@@ -127,6 +136,11 @@ namespace ms::engine
         /** The hosted plugin behind an instrument or insert, for opening its editor. */
         [[nodiscard]] HostedPlugin* instrumentPlugin (model::Id instrument) const;
         [[nodiscard]] HostedPlugin* effectPlugin (model::Id effect) const;
+        /** The index of a plugin parameter named by an automation lane's param ("plugin:<id>"),
+            or -1. Message thread. */
+        [[nodiscard]] static int pluginParameterIndex (HostedPlugin&, const std::string& laneParam);
+        /** The prefix of automation lane params that name a plugin parameter. */
+        static constexpr const char* pluginParamPrefix = "plugin:";
 
         /** The running built-in effect for a song effect id (for gain-reduction meters). */
         [[nodiscard]] const dsp::Effect* builtInEffect (model::Id effect) const;

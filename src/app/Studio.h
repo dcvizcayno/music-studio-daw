@@ -213,6 +213,12 @@ namespace ms::app
         /** Moves recorded audio earlier (positive) or later (negative), on top of the latency the
             driver reports, in milliseconds (-500..500). */
         void setRecordOffsetMs (double ms);
+
+        /** Loudness target for the master meter (LUFS, an app setting): -14, -16 or -23. */
+        [[nodiscard]] float loudnessTarget() const noexcept { return loudnessTargetLufs; }
+        void setLoudnessTarget (float lufs);
+        /** Called when an app-wide setting changes here, so the app can save it. */
+        std::function<void()> onAppSettingChanged;
         [[nodiscard]] double recordOffsetMs() const noexcept { return recordOffset; }
         /** Sets the loop (and punch) start or end at the playhead (keys I and O). */
         void setLoopInAtPlayhead();
@@ -317,6 +323,7 @@ namespace ms::app
         bool recordingAudio = false;                         // false: MIDI only (no audio input)
         double recordMidiFrom = 0.0;                          // where the song starts (after any count-in)
         model::CountIn countInSetting = model::CountIn::off;
+        float loudnessTargetLufs = -14.0f;
         bool punch = false;
         int preRoll = 1, postRoll = 0;
         double recordOffset = 0.0;

@@ -1,6 +1,7 @@
 // Minimal VST3 instrument used only by the host tests. Not shipped.
 // Same behaviour as the CLAP fixture: monophonic sine at the stored level (default 0.5),
 // note off -> silence. State: "MSv1" then the level as a float.
+// One automatable parameter "gain" (0 to 2, default 1) on the output, like the CLAP fixture.
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -10,6 +11,7 @@ public:
     Vst3TestSynth()
         : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
     {
+        addParameter (gain = new juce::AudioParameterFloat (juce::ParameterID { "gain", 1 }, "Gain", 0.0f, 2.0f, 1.0f));
     }
 
     const juce::String getName() const override { return "MS Test Sine VST3"; }
@@ -58,7 +60,7 @@ public:
             float value = 0.0f;
             if (amplitude > 0.0f)
             {
-                value = amplitude * static_cast<float> (std::sin (phase));
+                value = amplitude * gain->get() * static_cast<float> (std::sin (phase));
                 phase += juce::MathConstants<double>::twoPi * frequency / sampleRate;
                 if (phase > juce::MathConstants<double>::twoPi)
                     phase -= juce::MathConstants<double>::twoPi;
@@ -73,6 +75,7 @@ private:
     double sampleRate = 48000.0, phase = 0.0, frequency = 440.0;
     float amplitude = 0.0f, level = 0.5f;
     int key = -1;
+    juce::AudioParameterFloat* gain = nullptr;
 };
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new Vst3TestSynth(); }

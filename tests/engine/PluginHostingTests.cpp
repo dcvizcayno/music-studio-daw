@@ -295,3 +295,35 @@ TEST_CASE ("VST3 plugin state round-trips through the host", "[plugins][vst3][st
     CHECK (std::abs (noteRms (*other) - 0.5f * 0.7071f) < 0.005f);
     CHECK_FALSE (other->loadState ({}));
 }
+
+TEST_CASE ("Plugin parameters are listed and automatable on both hosts", "[plugins][parameters]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const char* paths[] = { MS_TEST_CLAP_PLUGIN, MS_TEST_VST3_PLUGIN };
+    for (const auto* path : paths)
+    {
+        std::string error;
+        auto plugin = engine::loadPluginFile (testPlugin (path), sampleRate, blockSize, error);
+        INFO (path << " " << error);
+        REQUIRE (plugin != nullptr);
+
+        const auto params = plugin->parameters();
+        REQUIRE (params.size() >= 1);
+        int gainIndex = -1;
+        for (size_t i = 0; i < params.size(); ++i)
+            if (juce::String (params[i].name).equalsIgnoreCase ("Gain"))
+                gainIndex = static_cast<int> (i);
+        REQUIRE (gainIndex >= 0);
+        CHECK (std::abs (params[static_cast<size_t> (gainIndex)].defaultValue - 0.5f) < 1.0e-3f);   // 1 of 0..2
+        CHECK (std::abs (plugin->parameterValue (gainIndex) - 0.5f) < 1.0e-3f);
+
+        REQUIRE (plugin->prepare (sampleRate, blockSize, error));
+        const auto normal = playNote (*plugin, 69, 0.2);
+        plugin->setParameter (gainIndex, 0.25f);   // gain 0.5: half the level
+        const auto quiet = playNote (*plugin, 69, 0.2);
+        const auto count = normal.left.size() - blockSize;
+        CHECK (std::abs (rms (quiet.left.data() + blockSize, count - blockSize) / rms (normal.left.data() + blockSize, count - blockSize) - 0.5f) < 0.02f);
+        CHECK (std::abs (plugin->parameterValue (gainIndex) - 0.25f) < 1.0e-3f);
+        plugin->release();
+    }
+}

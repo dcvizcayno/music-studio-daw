@@ -29,6 +29,19 @@ namespace ms::app::automation
             return index >= 0 ? &dsp::paramSpecs (*type)[static_cast<size_t> (index)] : nullptr;
         }
 
+        const model::Effect* pluginEffect (const model::Project& p, const model::AutomationLane& l)
+        {
+            if (! isPluginLane (l))
+                return nullptr;
+            const auto* e = const_cast<model::Project&> (p).findEffect (l.effectId);
+            return e != nullptr && e->isPlugin() ? e : nullptr;
+        }
+
+        juce::String pluginName (const model::Effect& e)
+        {
+            return juce::File (juce::String::fromUTF8 (e.pluginPath.c_str())).getFileNameWithoutExtension();
+        }
+
         juce::String channelName (const model::Project& p, int channel)
         {
             if (channel == 0)
@@ -42,8 +55,15 @@ namespace ms::app::automation
         }
     }
 
+    bool isPluginLane (const model::AutomationLane& l)
+    {
+        return l.target == model::AutomationTarget::effectParam && l.param.rfind ("plugin:", 0) == 0;
+    }
+
     float toNorm (const model::Project& p, const model::AutomationLane& l, float v)
     {
+        if (isPluginLane (l))
+            return std::clamp (v, 0.0f, 1.0f);
         switch (l.target)
         {
             case model::AutomationTarget::volume:
@@ -72,6 +92,8 @@ namespace ms::app::automation
     float fromNorm (const model::Project& p, const model::AutomationLane& l, float n)
     {
         n = std::clamp (n, 0.0f, 1.0f);
+        if (isPluginLane (l))
+            return n;
         switch (l.target)
         {
             case model::AutomationTarget::volume:
@@ -103,6 +125,11 @@ namespace ms::app::automation
         if (l.channel < 0 || l.channel >= static_cast<int> (p.mixer.size()))
             return 0.0f;
         const auto& mc = p.mixer[static_cast<size_t> (l.channel)];
+        if (const auto* e = pluginEffect (p, l))
+        {
+            const auto it = e->params.find (l.param);   // the value when the lane was made
+            return it != e->params.end() ? std::clamp (it->second, 0.0f, 1.0f) : 0.5f;
+        }
         switch (l.target)
         {
             case model::AutomationTarget::volume: return mc.volume;
@@ -122,6 +149,8 @@ namespace ms::app::automation
 
     juce::String valueText (const model::Project& p, const model::AutomationLane& l, float v)
     {
+        if (isPluginLane (l))
+            return juce::String (juce::roundToInt (std::clamp (v, 0.0f, 1.0f) * 100.0f)) + "%";
         switch (l.target)
         {
             case model::AutomationTarget::volume:
@@ -149,6 +178,14 @@ namespace ms::app::automation
     juce::String name (const model::Project& p, const model::AutomationLane& l)
     {
         const auto ch = channelName (p, l.channel);
+        if (isPluginLane (l))
+        {
+            const auto* e = pluginEffect (p, l);
+            if (e == nullptr)
+                return ch + "  (plugin removed)";
+            const auto param = l.label.empty() ? juce::String::fromUTF8 (l.param.c_str()) : juce::String::fromUTF8 (l.label.c_str());
+            return ch + "  " + pluginName (*e) + " " + param;
+        }
         switch (l.target)
         {
             case model::AutomationTarget::volume: return ch + "  Volume";
@@ -171,10 +208,12 @@ namespace ms::app::automation
     {
         if (l.channel < 0 || l.channel >= static_cast<int> (p.mixer.size()))
             return false;
+        if (isPluginLane (l))
+            return pluginEffect (p, l) != nullptr;
         return l.target != model::AutomationTarget::effectParam || specFor (p, l) != nullptr;
     }
 
-    juce::PopupMenu targetsMenu (const model::Project& p, AddLane add)
+    juce::PopupMenu targetsMenu (const model::Project& p, AddLane add, PluginParams pluginParams)
     {
         juce::PopupMenu menu;
         auto has = [&p] (model::AutomationTarget t, int ch, model::Id fx = model::invalidId, const std::string& param = {})
@@ -186,22 +225,53 @@ namespace ms::app::automation
         {
             juce::PopupMenu sub;
             sub.addItem ("Volume", true, has (model::AutomationTarget::volume, ch),
-                         [add, ch] { add (model::AutomationTarget::volume, ch, model::invalidId, {}); });
+                         [add, ch] { add (model::AutomationTarget::volume, ch, model::invalidId, {}, {}); });
             if (ch > 0)
                 sub.addItem ("Pan", true, has (model::AutomationTarget::pan, ch),
-                             [add, ch] { add (model::AutomationTarget::pan, ch, model::invalidId, {}); });
+                             [add, ch] { add (model::AutomationTarget::pan, ch, model::invalidId, {}, {}); });
 
             for (const auto& e : p.mixer[static_cast<size_t> (ch)].effects)
             {
+                if (e.isPlugin())
+                {
+                    const auto list = pluginParams ? pluginParams (e.id) : std::vector<std::pair<std::string, std::string>> {};
+                    const auto title = pluginName (e);
+                    sub.addSeparator();
+                    if (list.empty())
+                    {
+                        sub.addItem (title + " (no automatable parameters, or not loaded)", false, false, [] {});
+                        continue;
+                    }
+                    // Long lists are split into pages of 32 so the menu stays on screen.
+                    constexpr size_t page = 32;
+                    juce::PopupMenu params;
+                    for (size_t start = 0; start < list.size() && start < 2048; start += page)
+                    {
+                        juce::PopupMenu chunk;
+                        for (size_t i = start; i < std::min (list.size(), start + page); ++i)
+                        {
+                            const auto id = "plugin:" + list[i].first;
+                            const auto label = list[i].second;
+                            chunk.addItem (juce::String::fromUTF8 (label.c_str()), true, has (model::AutomationTarget::effectParam, ch, e.id, id),
+                                           [add, ch, fxId = e.id, id, label] { add (model::AutomationTarget::effectParam, ch, fxId, id, label); });
+                        }
+                        if (list.size() <= page)
+                            params = chunk;
+                        else
+                            params.addSubMenu (juce::String (static_cast<int> (start + 1)) + " to " + juce::String (static_cast<int> (std::min (list.size(), start + page))), chunk);
+                    }
+                    sub.addSubMenu (title, params);
+                    continue;
+                }
                 const auto type = dsp::effectTypeFromString (e.type);
                 if (! type)
-                    continue;   // plugin parameters come with plugin state (part E)
+                    continue;
                 juce::PopupMenu params;
                 for (const auto& spec : dsp::paramSpecs (*type))
                 {
                     const std::string id = spec.id;
                     params.addItem (spec.name, true, has (model::AutomationTarget::effectParam, ch, e.id, id),
-                                    [add, ch, fxId = e.id, id] { add (model::AutomationTarget::effectParam, ch, fxId, id); });
+                                    [add, ch, fxId = e.id, id] { add (model::AutomationTarget::effectParam, ch, fxId, id, {}); });
                 }
                 sub.addSeparator();
                 sub.addSubMenu (dsp::displayName (*type), params);

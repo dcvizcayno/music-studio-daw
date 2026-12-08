@@ -409,6 +409,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** writing from the audio thread (needs a lock-free queue back to the model for little gain at control rates); recording every timer tick without thinning (thousands of points per pass make editing hard).
 - **Known limits:** plugin parameters and sends are not automatable yet; recording resolution is the UI timer rate (about 33 ms); a 17th lane written at the same time is recorded but not muted during the pass; nothing here was checked with a control surface.
 
+## ADR-0041: Loudness panel, mixer mono and arm, plugin parameter automation
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part J2)
+- **Loudness:** `LoudnessMeter` now also measures loudness range (EBU Tech 3342: short-term values every 100 ms, -70 LUFS absolute and -20 LU relative gates, 95th minus 10th percentile, kept in the same fixed 0.1 LU histogram scheme, so no allocation on the audio thread). Clicking the master strip's loudness readout opens a panel with momentary, short-term, integrated, range and true peak, the distance to a target (-14, -16 or -23 LUFS, an app setting that never changes the audio), a true-peak flag at -1 dBTP and Reset. Starting playback from a stop restarts the reading, so each playback is a fresh measurement.
+- **Mixer:** each strip has Mono (sums left and right after the effects, before pan; saved as `mono`) and, on channels that a track plays through, R to arm the first such track (the same one-armed-track rule as the track header, so both views agree). Double-clicking the level readout types an exact level ("-6", "-6 dB", "-inf").
+- **Plugin parameters:** `HostedPlugin` gains `parameters()`, `parameterValue()` and `setParameter()` with values normalized to 0..1. The JUCE host uses the plugin's automatable `AudioProcessorParameter`s (ids from `getParameterID()`); the CLAP host reads `clap.params` once after init and sends `CLAP_EVENT_PARAM_VALUE` events at the start of the next block (stepped parameters rounded). A lane names a parameter as `plugin:<id>` and keeps its display name in `label`; the player resolves the index when the song changes and sends only changed values. "+ Automation" lists every loaded plugin's parameters (in pages of 32). The co-producer can write such lanes (`param` `plugin:<id>`, values 0 to 1).
+- **Alternatives rejected:** storing parameter indices (they shift between plugin versions); a separate loudness window (the call-out keeps it next to the master fader); resetting loudness on every play-from-anywhere only by hand (OpenDAW-style test cases expect a fresh reading per playback).
+- **Known limits:** plugin parameter moves made in the plugin's own window are not recorded in Touch, Latch or Write yet (lanes are drawn); CLAP parameter rescans are ignored until the plugin is reloaded; nothing here was measured against an external BS.1770 meter on real audio hardware (the range is tested with the Tech 3342 two-level signal).
+
 ---
 
 ## Dependency and licence register

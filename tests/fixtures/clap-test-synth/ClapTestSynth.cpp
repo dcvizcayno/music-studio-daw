@@ -2,6 +2,7 @@
 // Monophonic sine: note on -> 0.5 amplitude sine at the note's frequency, note off -> silence.
 // Accepts CLAP note events and raw MIDI. One stereo output port, one note input port.
 // State (clap.state): 4 magic bytes "MSv1" then the note level as a float (default 0.5).
+// Parameters (clap.params): one automatable "Gain" (id 7, 0 to 2, default 1) on the output.
 
 #include <clap/clap.h>
 
@@ -22,7 +23,10 @@ namespace
         int activeKey = -1;
         float amplitude = 0.0f;
         float level = 0.5f;
+        double gain = 1.0;
     };
+
+    constexpr clap_id gainParamId = 7;
 
     const char* const features[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr };
 
@@ -60,7 +64,13 @@ namespace
         if (e->space_id != CLAP_CORE_EVENT_SPACE_ID)
             return;
 
-        if (e->type == CLAP_EVENT_NOTE_ON)
+        if (e->type == CLAP_EVENT_PARAM_VALUE)
+        {
+            const auto* pv = reinterpret_cast<const clap_event_param_value_t*> (e);
+            if (pv->param_id == gainParamId)
+                s.gain = pv->value < 0.0 ? 0.0 : pv->value > 2.0 ? 2.0 : pv->value;
+        }
+        else if (e->type == CLAP_EVENT_NOTE_ON)
             noteOn (s, reinterpret_cast<const clap_event_note_t*> (e)->key);
         else if (e->type == CLAP_EVENT_NOTE_OFF)
             noteOff (s, reinterpret_cast<const clap_event_note_t*> (e)->key);
@@ -102,6 +112,36 @@ namespace
     }
     const clap_plugin_note_ports_t notePorts = { notePortsCount, notePortsGet };
 
+    uint32_t paramsCount (const clap_plugin_t*) { return 1; }
+    bool paramsInfo (const clap_plugin_t*, uint32_t index, clap_param_info_t* info)
+    {
+        if (index != 0)
+            return false;
+        *info = {};
+        info->id = gainParamId;
+        info->flags = CLAP_PARAM_IS_AUTOMATABLE;
+        std::strncpy (info->name, "Gain", CLAP_NAME_SIZE);
+        info->min_value = 0.0;
+        info->max_value = 2.0;
+        info->default_value = 1.0;
+        return true;
+    }
+    bool paramsValue (const clap_plugin_t* p, clap_id id, double* value)
+    {
+        if (id != gainParamId)
+            return false;
+        *value = self (p).gain;
+        return true;
+    }
+    bool paramsValueToText (const clap_plugin_t*, clap_id, double, char*, uint32_t) { return false; }
+    bool paramsTextToValue (const clap_plugin_t*, clap_id, const char*, double*) { return false; }
+    void paramsFlush (const clap_plugin_t* p, const clap_input_events_t* in, const clap_output_events_t*)
+    {
+        for (uint32_t i = 0; i < in->size (in); ++i)
+            handleEvent (self (p), in->get (in, i));
+    }
+    const clap_plugin_params_t params = { paramsCount, paramsInfo, paramsValue, paramsValueToText, paramsTextToValue, paramsFlush };
+
     // Plugin -----------------------------------------------------------------------
     bool init (const clap_plugin_t*) { return true; }
     void destroy (const clap_plugin_t* p) { delete &self (p); }
@@ -131,7 +171,7 @@ namespace
             float value = 0.0f;
             if (s.amplitude > 0.0f)
             {
-                value = s.amplitude * static_cast<float> (std::sin (s.phase));
+                value = s.amplitude * static_cast<float> (s.gain * std::sin (s.phase));
                 s.phase += twoPi * s.frequency / s.sampleRate;
                 if (s.phase > twoPi)
                     s.phase -= twoPi;
@@ -178,6 +218,7 @@ namespace
         if (std::strcmp (id, CLAP_EXT_STATE) == 0) return &state;
         if (std::strcmp (id, CLAP_EXT_AUDIO_PORTS) == 0) return &audioPorts;
         if (std::strcmp (id, CLAP_EXT_NOTE_PORTS) == 0) return &notePorts;
+        if (std::strcmp (id, CLAP_EXT_PARAMS) == 0) return &params;
         return nullptr;
     }
 

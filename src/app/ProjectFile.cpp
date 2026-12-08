@@ -276,6 +276,7 @@ namespace ms::app
             set (o, "pan", m.pan);
             set (o, "muted", m.muted);
             set (o, "solo", m.solo);
+            if (m.mono) set (o, "mono", true);
             set (o, "output", m.output);
             juce::Array<var> effects;
             for (const auto& e : m.effects)
@@ -339,6 +340,8 @@ namespace ms::app
             {
                 set (o, "effect", effectIndex);
                 set (o, "param", utf8 (l.param));
+                if (! l.label.empty())
+                    set (o, "label", utf8 (l.label));
             }
             if (! l.enabled)
                 set (o, "enabled", false);
@@ -670,6 +673,7 @@ namespace ms::app
                 m.pan = static_cast<float> (num (v["pan"], 0.0));
                 m.muted = flag (v["muted"], false);
                 m.solo = flag (v["solo"], false);
+                m.mono = flag (v["mono"], false);
                 m.output = static_cast<int> (num (v["output"], 0.0));
                 if (const auto* inserts = v["inserts"].getArray())   // version 1: plugin paths only
                     for (const auto& path : *inserts)
@@ -779,6 +783,7 @@ namespace ms::app
                     l.param = str (v["param"]);
                     if (l.param.empty())
                         continue;
+                    l.label = str (v["label"]).substr (0, 128);
                 }
                 l.enabled = flag (v["enabled"], true);
                 l.mode = model::automationModeFromName (str (v["mode"]));
