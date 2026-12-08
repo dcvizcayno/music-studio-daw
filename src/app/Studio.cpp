@@ -45,10 +45,11 @@ namespace ms::app
         if (const auto gm = findGeneralMidiSoundFont(); gm.existsAsFile())
             engine::setDefaultSoundFont (gm.getFullPathName().toStdString());
 
-        if (const auto opened = audio.openDefaultDevice (2, 2); opened.failed())
+        // Up to 8 outputs: pairs 2 to 4 carry channels routed straight to the device (ADR-0043).
+        if (const auto opened = audio.openDefaultDevice (2, 8); opened.failed())
         {
             // No input (or no device at all): try output only, so playback still works.
-            if (const auto outputOnly = audio.openDefaultDevice (0, 2); outputOnly.failed())
+            if (const auto outputOnly = audio.openDefaultDevice (0, 8); outputOnly.failed())
                 deviceError = juce::String::fromUTF8 (outputOnly.message().c_str());
         }
 

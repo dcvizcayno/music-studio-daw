@@ -617,3 +617,25 @@ TEST_CASE ("Mixer mono and plugin automation lanes survive a save and load", "[s
     CHECK (l->label == "Cutoff");
     CHECK (l->points.front().value == 0.2f);
 }
+
+TEST_CASE ("Direct outputs, send mute and polarity, graph positions survive a save and load", "[songfile][routing]")
+{
+    auto original = model::Project::createDemo();
+    original.mixer[1].directOut = 2;
+    original.mixer[2].directOut = -1;
+    original.mixer[3].graphX = 120.0f;
+    original.mixer[3].graphY = 48.5f;
+    original.mixer[4].sends.push_back ({ 5, 0.5f, false, true, true });
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    CHECK (loaded.mixer[1].directOut == 2);
+    CHECK (loaded.mixer[2].directOut == -1);
+    CHECK (loaded.mixer[5].directOut == 0);
+    CHECK (loaded.mixer[3].graphX == 120.0f);
+    CHECK (loaded.mixer[3].graphY == 48.5f);
+    CHECK (loaded.mixer[5].graphX < 0.0f);
+    REQUIRE_FALSE (loaded.mixer[4].sends.empty());
+    CHECK (loaded.mixer[4].sends.back().muted);
+    CHECK (loaded.mixer[4].sends.back().inverted);
+}

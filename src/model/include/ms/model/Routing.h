@@ -1,0 +1,43 @@
+#pragma once
+
+#include <ms/model/Project.h>
+
+#include <string>
+#include <vector>
+
+namespace ms::model::routing
+{
+    /** Mixer routing edits shared by the mixer, the routing view and the co-producer
+        (ADR-0043). Each returns false or -1 and leaves the song unchanged when the edit would
+        make a loop, address a missing channel or pass a limit. None calls Project::changed(). */
+
+    /** A new empty bus ("Bus N" unless named) at unity. Returns its channel or -1 when full. */
+    int addBus (Project&, std::string name = {});
+
+    /** A bus that holds one built-in effect fully wet (its "mix" at 100%), named like
+        "Reverb bus". Returns its channel or -1. */
+    int addEffectsBus (Project&, const std::string& effectType, const std::string& displayName);
+
+    /** Sends the channel to the master (0) or a bus, ending any direct or "nowhere" output. */
+    bool setOutput (Project&, int channel, int target);
+
+    /** -1 = nowhere, 0 = follow the output, 1.. = audio device output pair. */
+    bool setDirectOut (Project&, int channel, int pair);
+
+    /** A post-fader send (or pre-fader) at `level`. Refused for the master, a loop, a channel
+        already sent to, or a full channel. */
+    bool addSend (Project&, int channel, int target, float level, bool preFader = false);
+
+    /** Moves every listed channel's output to one new bus ("Group N"). Returns the bus or -1. */
+    int routeToNewGroup (Project&, const std::vector<int>& channels);
+
+    /** Adds a send to `target` on every listed channel that can take one. Returns how many. */
+    int sendAll (Project&, const std::vector<int>& channels, int target, float level);
+
+    /** Channels that play through `channel`: tracks, instruments and looper pads. */
+    [[nodiscard]] int usersOf (const Project&, int channel);
+
+    /** Deletes a channel nobody plays through (a bus). Everything that pointed at it falls back
+        to the master or is removed; higher channel numbers move down by one. */
+    bool removeChannel (Project&, int channel);
+}

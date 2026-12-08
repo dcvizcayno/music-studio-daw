@@ -243,6 +243,8 @@ namespace ms::model
         int target = 0;                      ///< mixer channel, never 0 (master)
         float level = 0.5f;                  ///< linear 0..1.25
         bool preFader = false;               ///< tap before the fader and pan
+        bool muted = false;                  ///< silent, but kept (ADR-0043)
+        bool inverted = false;               ///< polarity flipped
     };
 
     struct MixerChannel
@@ -256,6 +258,10 @@ namespace ms::model
         std::vector<Send> sends;
         int output = 0;                ///< 0 = master, or another channel (a bus)
         bool mono = false;          ///< sums left and right after the effects, before pan (ADR-0041)
+        /** Where the channel goes instead of `output` (ADR-0043): 0 = follow `output`, -1 = nowhere
+            (silent), 1.. = straight to the audio device's output pair of that number, past the master. */
+        int directOut = 0;
+        float graphX = -1.0f, graphY = -1.0f;   ///< node position in the routing graph (-1 = automatic)
 
         static constexpr int maxEffects = 8;
         static constexpr int maxSends = 4;

@@ -32,6 +32,8 @@ namespace ms::app
         void rebuild();
         /** Adds an empty channel named "Bus N" for sends and routing. Returns it, or -1 if full. */
         int createBus();
+        /** A bus with one built-in effect fully wet ("Reverb bus"). Returns it, or -1 if full. */
+        int createEffectsBus (const std::string& type, const std::string& label);
 
         Studio& studio;
         std::unique_ptr<StripRow> row;

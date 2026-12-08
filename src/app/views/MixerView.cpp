@@ -2,6 +2,8 @@
 
 #include "EffectEditor.h"
 #include "EffectPicker.h"
+
+#include <ms/model/Routing.h>
 #include "LoudnessPanel.h"
 
 namespace ms::app
@@ -352,11 +354,14 @@ namespace ms::app
         void paintOutput (juce::Graphics& g, const model::MixerChannel& m)
         {
             const auto r = outputBounds().toFloat();
-            paintSlotFrame (g, r, m.output > 0, hover == Hover { Region::output, 0 });
-            g.setColour (m.output > 0 ? colour::text : colour::textDim);
-            g.setFont (font (type::caption, m.output > 0 ? Weight::medium : Weight::regular));
-            g.drawText (juce::String::fromUTF8 ("\xe2\x86\x92 ") + (m.output > 0 ? channelName (m.output) : juce::String ("Master")),
-                        r.reduced (5.0f, 0.0f), juce::Justification::centred, true);
+            const bool special = m.output > 0 || m.directOut != 0;
+            paintSlotFrame (g, r, special, hover == Hover { Region::output, 0 });
+            g.setColour (m.directOut < 0 ? colour::warning : special ? colour::text : colour::textDim);
+            g.setFont (font (type::caption, special ? Weight::medium : Weight::regular));
+            const auto where = m.directOut < 0 ? juce::String ("None")
+                             : m.directOut > 0 ? "Out " + juce::String (m.directOut * 2 - 1) + "/" + juce::String (m.directOut * 2)
+                             : m.output > 0 ? channelName (m.output) : juce::String ("Master");
+            g.drawText (juce::String::fromUTF8 ("\xe2\x86\x92 ") + where, r.reduced (5.0f, 0.0f), juce::Justification::centred, true);
         }
 
         void paintLoudness (juce::Graphics& g)
@@ -746,6 +751,10 @@ namespace ms::app
             menu.addItem ("Level 0 dB", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends[static_cast<size_t> (index)].level = 1.0f; }); });
             menu.addItem ("Level -6 dB", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends[static_cast<size_t> (index)].level = dbToGain (-6.0); }); });
             menu.addItem ("Level -12 dB", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends[static_cast<size_t> (index)].level = dbToGain (-12.0); }); });
+            menu.addItem ("Level +6 dB", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends[static_cast<size_t> (index)].level = 1.25f; }); });
+            menu.addSeparator();
+            menu.addItem ("Mute send", true, sd.muted, [this, index] { editFlag ([index] (model::MixerChannel& mc) { auto& s = mc.sends[static_cast<size_t> (index)]; s.muted = ! s.muted; }); });
+            menu.addItem ("Invert polarity", true, sd.inverted, [this, index] { editFlag ([index] (model::MixerChannel& mc) { auto& s = mc.sends[static_cast<size_t> (index)]; s.inverted = ! s.inverted; }); });
             menu.addSeparator();
             menu.addItem ("Remove send", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends.erase (mc.sends.begin() + index); }); });
             return menu;
@@ -759,7 +768,7 @@ namespace ms::app
             juce::PopupMenu menu;
             menu.addSectionHeader (heading);
             if (includeMaster)
-                menu.addItem ("Master", true, m->output == 0, [choose] { choose (0); });
+                menu.addItem ("Master", true, m->output == 0 && m->directOut == 0, [choose] { choose (0); });
             for (int c = 1; c < static_cast<int> (song.mixer.size()); ++c)
             {
                 if (c == channel)
@@ -769,7 +778,7 @@ namespace ms::app
                 auto test = song;
                 test.mixer[static_cast<size_t> (channel)].output = 0;
                 const bool ok = test.canRoute (channel, c) && (includeMaster || ! already);
-                menu.addItem (juce::String (c) + "  " + channelName (c), ok, includeMaster && m->output == c, [choose, c] { choose (c); });
+                menu.addItem (juce::String (c) + "  " + channelName (c), ok, includeMaster && m->output == c && m->directOut == 0, [choose, c] { choose (c); });
             }
             menu.addSeparator();
             menu.addItem ("New bus", [this, choose]
@@ -778,12 +787,46 @@ namespace ms::app
                 if (bus > 0)
                     choose (bus);
             });
+            juce::PopupMenu effectsBus;
+            for (const auto& [type, label] : effectsBusKinds())
+                effectsBus.addItem (label, [this, choose, type = type, label = label]
+                {
+                    const auto bus = owner.createEffectsBus (type, label);
+                    if (bus > 0)
+                        choose (bus);
+                });
+            menu.addSubMenu ("New effects bus", effectsBus);
             return menu;
         }
 
         void showOutputMenu()
         {
-            showMenu (targetMenu ([this] (int target) { editFlag ([target] (model::MixerChannel& mc) { mc.output = target; }); }, "Output to", true));
+            auto menu = targetMenu ([this] (int target)
+            {
+                if (mixerChannel() == nullptr)
+                    return;
+                owner.studio.checkpoint();
+                if (! model::routing::setOutput (owner.studio.project(), channel, target))
+                    owner.studio.setMessage ("That route would make a loop");
+                owner.studio.changed();
+            }, "Output to", true);
+            const auto direct = mixerChannel()->directOut;
+            menu.addSeparator();
+            menu.addSectionHeader ("Past the master");
+            const auto pairs = std::max (2, owner.studio.player().deviceOutputPairs());
+            for (int pair = 2; pair <= std::min (pairs, 4); ++pair)
+                menu.addItem ("Device outputs " + juce::String (pair * 2 - 1) + "/" + juce::String (pair * 2)
+                                  + (pair > owner.studio.player().deviceOutputPairs() ? " (not on this device)" : ""),
+                              true, direct == pair, [this, pair] { setDirect (pair); });
+            menu.addItem ("None (silent)", true, direct < 0, [this] { setDirect (-1); });
+            showMenu (menu);
+        }
+
+        void setDirect (int pair)
+        {
+            owner.studio.checkpoint();
+            model::routing::setDirectOut (owner.studio.project(), channel, pair);
+            owner.studio.changed();
         }
 
         void showMenu (juce::PopupMenu menu)
@@ -927,14 +970,23 @@ namespace ms::app
             studio.setMessage ("This version has 16 mixer channels plus the master.");
             return -1;
         }
-        int buses = 1;
-        for (const auto& m : studio.project().mixer)
-            if (juce::String::fromUTF8 (m.name.c_str()).startsWith ("Bus "))
-                ++buses;
         studio.checkpoint();
-        studio.project().mixer.push_back ({ "Bus " + std::to_string (buses), 1.0f, 0.0f, false, false, {}, {}, 0 });
+        const auto bus = model::routing::addBus (studio.project());
         studio.changed();
-        return static_cast<int> (studio.project().mixer.size()) - 1;
+        return bus;
+    }
+
+    int MixerView::createEffectsBus (const std::string& type, const std::string& label)
+    {
+        if (static_cast<int> (studio.project().mixer.size()) >= model::Project::maxMixerChannels)
+        {
+            studio.setMessage ("This version has 16 mixer channels plus the master.");
+            return -1;
+        }
+        studio.checkpoint();
+        const auto bus = model::routing::addEffectsBus (studio.project(), type, label);
+        studio.changed();
+        return bus;
     }
 
     void MixerView::rebuild()

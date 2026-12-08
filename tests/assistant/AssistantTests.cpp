@@ -373,6 +373,27 @@ TEST_CASE ("Effect and send tools edit the mixer and refuse bad input", "[assist
     CHECK (p.findEffect (compId) == nullptr);
     REQUIRE (SongTools::run (p, "set_send", json (("{\"channel\": 2, \"target\": " + juce::String (busChannel) + ", \"remove\": true}").toRawUTF8())).ok);
     CHECK (p.mixer[2].sends.empty());
+
+    // Effects buses, group routing, batch sends, send polarity, direct outputs, removing a bus.
+    const auto added = SongTools::run (p, "add_bus", json (R"({"effect": "delay"})"));
+    REQUIRE (added.ok);
+    const auto delayBus = static_cast<int> (added.data["channel"]);
+    CHECK (p.mixer[static_cast<size_t> (delayBus)].name == "Delay bus");
+    REQUIRE (SongTools::run (p, "route_channels", json (("{\"channels\": [1, 2], \"send_to\": " + juce::String (delayBus) + "}").toRawUTF8())).ok);
+    CHECK (p.mixer[1].sends.back().target == delayBus);
+    REQUIRE (SongTools::run (p, "set_send", json (("{\"channel\": 1, \"target\": " + juce::String (delayBus) + ", \"invert\": true, \"muted\": true}").toRawUTF8())).ok);
+    CHECK (p.mixer[1].sends.back().inverted);
+    CHECK (p.mixer[1].sends.back().muted);
+    const auto grouped = SongTools::run (p, "route_channels", json (R"({"channels": [1, 2], "to_new_group": true})"));
+    REQUIRE (grouped.ok);
+    CHECK (p.mixer[1].output == static_cast<int> (grouped.data["channel"]));
+    CHECK_FALSE (SongTools::run (p, "route_channels", json (R"({"channels": [1]})")).ok);
+    REQUIRE (SongTools::run (p, "set_mixer_channel", json (R"({"channel": 2, "direct_out": 2})")).ok);
+    CHECK (p.mixer[2].directOut == 2);
+    const auto before = p.mixer.size();
+    REQUIRE (SongTools::run (p, "remove_bus", json (("{\"channel\": " + juce::String (delayBus) + "}").toRawUTF8())).ok);
+    CHECK (p.mixer.size() == before - 1);
+    CHECK_FALSE (SongTools::run (p, "remove_bus", json (R"({"channel": 1})")).ok);   // an instrument plays through it
 }
 
 TEST_CASE ("set_track solos and reorders tracks", "[assistant][tracks]")

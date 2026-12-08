@@ -233,6 +233,7 @@ namespace ms::engine
             bool audible = true;
             bool needsTap = false;   // keeps a post-effects, pre-fader copy (keys, pre-fader sends)
             bool mono = false;       // sum to mono after the effects
+            int directOut = 0;       // -1 nowhere, 0 output channel, k >= 1 device output pair k
             int output = 0;
             StereoGain gain;
             float volume = 0.8f, pan = 0.0f;   // fader values, before automation
@@ -645,12 +646,13 @@ namespace ms::engine
             state.pan = std::clamp (mc.pan, -1.0f, 1.0f);
             state.gain = panGains (state.volume, state.pan);
             state.mono = mc.mono;
+            state.directOut = c > 0 ? std::clamp (mc.directOut, -1, 32) : 0;
             state.output = c > 0 && graph.hasEdge (c, mc.output) ? mc.output : 0;
 
             for (const auto& sd : mc.sends)
-                if (c > 0 && graph.hasEdge (c, sd.target) && sd.level > 0.0f)
+                if (c > 0 && graph.hasEdge (c, sd.target) && sd.level > 0.0f && ! sd.muted)
                 {
-                    state.sends.push_back ({ sd.target, std::clamp (sd.level, 0.0f, 2.0f), sd.preFader });
+                    state.sends.push_back ({ sd.target, std::clamp (sd.level, 0.0f, 2.0f) * (sd.inverted ? -1.0f : 1.0f), sd.preFader });
                     if (sd.preFader)
                         state.needsTap = true;
                 }
@@ -1074,6 +1076,7 @@ namespace ms::engine
                                  const float* const* inputs, int numInputs) noexcept
     {
         auto* snap = current.load (std::memory_order_acquire);
+        deviceOutputs.store (numOutputs, std::memory_order_relaxed);
         blockInputs = inputs;
         blockNumInputs = inputs != nullptr ? numInputs : 0;
         const juce::ScopeGuard forgetInputs { [this] { blockInputs = nullptr; blockNumInputs = 0; } };
@@ -1854,6 +1857,21 @@ namespace ms::engine
             const auto& state = snap.channels[static_cast<size_t> (c)];
             if (! state.active)
                 continue;
+            if (state.directOut < 0)
+            {
+                processChannel (c, nullptr, nullptr);   // nowhere: meters and sends still run
+                continue;
+            }
+            if (state.directOut > 0)
+            {
+                // Straight to a device output pair, past the master (and out of renders, which
+                // only take the master). A pair the device does not have stays silent.
+                const auto left = (state.directOut - 1) * 2, right = left + 1;
+                float* hwL = left < numOutputs && outputs[left] != nullptr ? outputs[left] + offset : nullptr;
+                float* hwR = right < numOutputs && outputs[right] != nullptr ? outputs[right] + offset : nullptr;
+                processChannel (c, hwL, hwR);
+                continue;
+            }
             auto& dest = buses[static_cast<size_t> (state.output)];
             processChannel (c, dest.getWritePointer (0), dest.getWritePointer (1));
         }

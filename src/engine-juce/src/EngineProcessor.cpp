@@ -162,7 +162,7 @@ namespace ms::engine
         // 3. Optional software monitoring.
         if (monitoring.load (std::memory_order_acquire) && numInputs > 0 && inputs != nullptr)
         {
-            for (int ch = 0; ch < numOutputs; ++ch)
+            for (int ch = 0; ch < std::min (numOutputs, 2); ++ch)
             {
                 const auto* src = inputs[std::min (ch, numInputs - 1)];
                 if (src == nullptr || outputs[ch] == nullptr)
@@ -196,7 +196,7 @@ namespace ms::engine
                             firstChunk ? midiBlock : noMidi);
             firstChunk = false;
 
-            for (int ch = 0; ch < numOutputs; ++ch)
+            for (int ch = 0; ch < std::min (numOutputs, 2); ++ch)   // the main pair; others carry direct outputs
                 if (outputs[ch] != nullptr)
                     juce::FloatVectorOperations::add (outputs[ch] + offset,
                                                       instrumentBuffer.getReadPointer (std::min (ch, instrumentBuffer.getNumChannels() - 1)),

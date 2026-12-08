@@ -277,6 +277,9 @@ namespace ms::app
             set (o, "muted", m.muted);
             set (o, "solo", m.solo);
             if (m.mono) set (o, "mono", true);
+            if (m.directOut != 0) set (o, "directOut", m.directOut);
+            if (m.graphX >= 0.0f && m.graphY >= 0.0f)
+                set (o, "graph", juce::Array<var> { var (m.graphX), var (m.graphY) });
             set (o, "output", m.output);
             juce::Array<var> effects;
             for (const auto& e : m.effects)
@@ -308,6 +311,10 @@ namespace ms::app
                 set (so, "level", sd.level);
                 if (sd.preFader)
                     set (so, "preFader", true);
+                if (sd.muted)
+                    set (so, "muted", true);
+                if (sd.inverted)
+                    set (so, "inverted", true);
                 sends.add (so);
             }
             set (o, "sends", sends);
@@ -674,6 +681,12 @@ namespace ms::app
                 m.muted = flag (v["muted"], false);
                 m.solo = flag (v["solo"], false);
                 m.mono = flag (v["mono"], false);
+                m.directOut = juce::jlimit (-1, 32, static_cast<int> (num (v["directOut"], 0.0)));
+                if (const auto* g = v["graph"].getArray(); g != nullptr && g->size() == 2 && isNumber ((*g)[0]) && isNumber ((*g)[1]))
+                {
+                    m.graphX = static_cast<float> (juce::jlimit (0.0, 100000.0, static_cast<double> ((*g)[0])));
+                    m.graphY = static_cast<float> (juce::jlimit (0.0, 100000.0, static_cast<double> ((*g)[1])));
+                }
                 m.output = static_cast<int> (num (v["output"], 0.0));
                 if (const auto* inserts = v["inserts"].getArray())   // version 1: plugin paths only
                     for (const auto& path : *inserts)
@@ -708,7 +721,7 @@ namespace ms::app
                         if (static_cast<int> (m.sends.size()) < model::MixerChannel::maxSends)
                             m.sends.push_back ({ static_cast<int> (num (sv["target"], 0.0)),
                                                  static_cast<float> (juce::jlimit (0.0, 1.25, num (sv["level"], 0.5))),
-                                                 flag (sv["preFader"], false) });
+                                                 flag (sv["preFader"], false), flag (sv["muted"], false), flag (sv["inverted"], false) });
                 p.mixer.push_back (m);
             }
 
