@@ -64,8 +64,8 @@ target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 catch_discover_tests(ms_dsp_tests)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
-add_executable(ms_export_tests app/ExportTests.cpp)
-target_link_libraries(ms_export_tests PRIVATE ms_export Catch2::Catch2WithMain)
+add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp)
+target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
 
 # Audio clip editor: edits in memory, clip window maths and new files on disk.

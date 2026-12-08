@@ -214,6 +214,16 @@ namespace ms::app
 
     }
 
+    bool renderSong (const model::Project& song, double fromBeat, double toBeat, double tailSeconds, double sampleRate,
+                     const std::function<bool (juce::AudioBuffer<float>&, int)>& sink)
+    {
+        Range r;
+        r.from = std::max (0.0, fromBeat);
+        r.to = std::max (r.from, toBeat);
+        r.samples = static_cast<juce::int64> ((song.secondsBetween (r.from, r.to) + std::max (0.0, tailSeconds)) * sampleRate);
+        return render (song, r, sampleRate, sink);
+    }
+
     const char* extensionFor (ExportFormat f) noexcept
     {
         switch (f)

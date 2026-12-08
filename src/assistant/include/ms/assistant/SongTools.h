@@ -17,6 +17,21 @@ namespace ms::assistant
         juce::var inputSchema;
         bool editsSong = true;   ///< false for read-only tools
         bool needsHost = false;  ///< works on the running app (transport, files, devices), see StudioHost
+        bool heavy = false;      ///< renders audio: the app runs it on a copy of the song, off the UI thread
+    };
+
+    struct ToolResult
+    {
+        bool ok = false;
+        juce::var data;          ///< returned to the model as JSON
+        juce::String summary;    ///< one human-readable line for the change log ("Set tempo to 92 BPM")
+        juce::String error;      ///< set when ok is false, worded for the model to correct itself
+
+        static ToolResult success (juce::var d, juce::String s) { return { true, std::move (d), std::move (s), {} }; }
+        static ToolResult failure (juce::String e) { return { false, {}, {}, std::move (e) }; }
+
+        /** The text sent back to the model for this call. */
+        [[nodiscard]] juce::String toModelText() const;
     };
 
     /** What the co-producer can do outside the song itself: transport, saving, undo and the
@@ -40,20 +55,11 @@ namespace ms::assistant
         virtual juce::String redo() = 0;
         /** The audio device's active inputs, in order (1-based in what the user sees). */
         [[nodiscard]] virtual std::vector<std::string> inputs() = 0;
-    };
-
-    struct ToolResult
-    {
-        bool ok = false;
-        juce::var data;          ///< returned to the model as JSON
-        juce::String summary;    ///< one human-readable line for the change log ("Set tempo to 92 BPM")
-        juce::String error;      ///< set when ok is false, worded for the model to correct itself
-
-        static ToolResult success (juce::var d, juce::String s) { return { true, std::move (d), std::move (s), {} }; }
-        static ToolResult failure (juce::String e) { return { false, {}, {}, std::move (e) }; }
-
-        /** The text sent back to the model for this call. */
-        [[nodiscard]] juce::String toModelText() const;
+        /** { playing, momentary_lufs, short_term_lufs, integrated_lufs, true_peak_dbtp, ... } of the
+            master as it plays now. */
+        [[nodiscard]] virtual juce::var liveLevels() = 0;
+        /** Runs one of the `heavy` analysis tools (they render audio). */
+        virtual ToolResult analyse (const juce::String& tool, const juce::var& input) = 0;
     };
 
     /** The full set of song-editing actions. Every input is validated and clamped; a bad call
