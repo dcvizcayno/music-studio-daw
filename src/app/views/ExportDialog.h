@@ -5,6 +5,8 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace ms::app
 {
@@ -16,14 +18,15 @@ namespace ms::app
     class ExportDialog final : public juce::Component, private juce::Timer
     {
     public:
-        ExportDialog (Studio&, juce::PropertiesFile* settings);
+        /** `selection`: the arrangement's time selection in beats, if there is one. */
+        ExportDialog (Studio&, juce::PropertiesFile* settings, std::optional<std::pair<double, double>> selection = {});
         ~ExportDialog() override;
 
         void paint (juce::Graphics&) override;
         void resized() override;
 
         /** Opens the dialog as a modal-free window. */
-        static void show (Studio&, juce::PropertiesFile* settings);
+        static void show (Studio&, juce::PropertiesFile* settings, std::optional<std::pair<double, double>> selection = {});
 
     private:
         struct Job
@@ -49,10 +52,13 @@ namespace ms::app
         juce::PropertiesFile* settings;
         juce::File lame;
 
-        juce::Label formatLabel, depthLabel, rateLabel, rangeLabel, normalizeLabel, targetLabel;
-        juce::ComboBox formatBox, depthBox, rateBox, rangeBox, normalizeBox, targetBox;
+        std::optional<std::pair<double, double>> selection;
+        juce::Label formatLabel, depthLabel, rateLabel, rangeLabel, normalizeLabel, targetLabel, stemsLabel, namesLabel;
+        juce::ComboBox formatBox, depthBox, rateBox, rangeBox, normalizeBox, targetBox, stemsBox;
+        juce::TextEditor namesEditor;
         juce::ToggleButton ditherToggle { "Dither (recommended for 16 and 24-bit)" };
-        juce::ToggleButton stemsToggle { "Also export each track as a stem" };
+        juce::ToggleButton masterMixToggle { "Master effects on the mix" };
+        juce::ToggleButton masterStemsToggle { "Master effects on the stems" };
         ui::IconButton exportButton { "Export", ui::icons::exportAudio() };
         ui::IconButton cancelButton { "Cancel", ui::icons::stop() };
         ui::IconButton revealButton { "Show file", ui::icons::folder() };

@@ -13,6 +13,10 @@ namespace ms::app
 {
     enum class ExportFormat { wav, flac, ogg, mp3 };
     enum class Normalize { off, peak, loudness };
+    /** Extra files next to the mix (ADR-0045). Tracks: each track with clips played alone.
+        Buses: each channel that feeds the master directly (a bus or a track's own channel)
+        with everything that flows into it, so the set adds up to the mix. */
+    enum class StemMode { none, tracks, buses };
 
     struct ExportOptions
     {
@@ -27,7 +31,12 @@ namespace ms::app
         Normalize normalize = Normalize::off;
         float targetLufs = -14.0f;     ///< Normalize::loudness
         float ceilingDbtp = -1.0f;     ///< peak normalizing, and the upper limit for loudness normalizing
-        bool stems = false;            ///< also one file per track ("<name> - <track>.<ext>")
+        StemMode stems = StemMode::none;
+        /** Stem file names. Tokens: {project} (the mix's file name), {n} (01, 02...), {name},
+            {kind} (track or bus), {bpm}, {date} (YYYY-MM-DD). */
+        std::string stemNames = "{project} - {name}";
+        bool masterEffects = true;           ///< the mix plays through the master channel's effects
+        bool masterEffectsOnStems = false;   ///< stems too (off: stems stay clean for mastering)
         juce::File lameExecutable;     ///< MP3 only: the LAME encoder (see findLame())
     };
 
@@ -40,6 +49,7 @@ namespace ms::app
         float maxMomentaryLufs = -70.0f;
         float truePeakDbtp = -120.0f;
         float samplePeakDbfs = -120.0f;
+        float loudnessRange = 0.0f;       ///< LRA in LU (EBU Tech 3342)
         juce::int64 clippedSamples = 0;   ///< samples at or over full scale (either channel)
         float gainDb = 0.0f;              ///< normalizing gain applied
         bool heldByCeiling = false;       ///< loudness normalizing stopped short to keep the peak ceiling
@@ -80,4 +90,12 @@ namespace ms::app
     [[nodiscard]] juce::File findLame();
 
     [[nodiscard]] const char* extensionFor (ExportFormat) noexcept;
+
+    /** A stem's file name (without extension) from a template; never empty, never a path. */
+    [[nodiscard]] juce::String stemFileName (const std::string& pattern, const juce::String& project, int number,
+                                             const std::string& name, const char* kind, double bpm);
+
+    /** The channels "Each bus" stems render: every channel that reaches the master directly and
+        has something flowing into it, in channel order. */
+    [[nodiscard]] std::vector<int> busStemChannels (const model::Project&);
 }

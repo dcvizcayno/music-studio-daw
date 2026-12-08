@@ -146,7 +146,7 @@ TEST_CASE ("Stems are one file per track, named after it", "[export][stems]")
     TempDir tmp;
     const auto song = shortDemo();
     auto o = twoBars();
-    o.stems = true;
+    o.stems = app::StemMode::tracks;
     const auto out = app::exportSong (song, tmp.dir.getChildFile ("Song.wav"), o);
     REQUIRE (out.result.ok());
     size_t withClips = 0;
@@ -282,4 +282,74 @@ TEST_CASE ("A tall score splits into pages at system breaks", "[pdf]")
         CHECK (p.getHeight() == 400);
     // No break inside a page: cut at the page height.
     CHECK (app::paginate (tall, 400, {}).size() == 3);
+}
+
+TEST_CASE ("Stem names fill their tokens and never make a path", "[export][stems]")
+{
+    CHECK (app::stemFileName ("{project}-{n}-{name}", "Song", 3, "Kick", "track", 92.4) == "Song-03-Kick");
+    CHECK (app::stemFileName ("{name} ({kind}, {bpm})", "Song", 1, "Reverb bus", "bus", 120.0) == "Reverb bus (bus 120)");   // commas are not legal everywhere
+    CHECK (app::stemFileName ("../{name}", "Song", 1, "a/b", "track", 120.0).containsChar ('/') == false);
+    CHECK (app::stemFileName ("", "Song", 2, "Pad", "track", 120.0) == "Song - Pad");
+    CHECK (app::stemFileName ("{date}", "Song", 1, "x", "track", 120.0).length() == 10);
+    CHECK (app::stemFileName ("///", "Song", 7, "x", "track", 120.0).isNotEmpty());
+}
+
+TEST_CASE ("Bus stems add up to the mix", "[export][stems]")
+{
+    TempDir tmp;
+    const auto song = shortDemo();
+    REQUIRE (app::busStemChannels (song).size() >= 2);
+    auto o = twoBars();
+    o.bitDepth = 32;
+    o.dither = false;
+    o.masterEffects = false;
+    o.masterEffectsOnStems = false;
+    o.stems = app::StemMode::buses;
+    o.stemNames = "{project}-{n}-{name}";
+    const auto out = app::exportSong (song, tmp.dir.getChildFile ("Mix.wav"), o);
+    REQUIRE (out.result.ok());
+    REQUIRE (out.files.size() == app::busStemChannels (song).size() + 1);
+    CHECK (out.files[1].getFileName().startsWith ("Mix-01-"));
+
+    const auto mix = readBack (out.files[0]);
+    juce::AudioBuffer<float> sum (mix.audio.getNumChannels(), mix.audio.getNumSamples());
+    sum.clear();
+    for (size_t i = 1; i < out.files.size(); ++i)
+    {
+        const auto stem = readBack (out.files[i]);
+        REQUIRE (stem.audio.getNumSamples() == mix.audio.getNumSamples());
+        for (int c = 0; c < sum.getNumChannels(); ++c)
+            sum.addFrom (c, 0, stem.audio, c, 0, sum.getNumSamples());
+    }
+    float worst = 0.0f, peak = 0.0f;
+    for (int c = 0; c < sum.getNumChannels(); ++c)
+        for (int i = 0; i < sum.getNumSamples(); ++i)
+        {
+            worst = std::max (worst, std::abs (sum.getSample (c, i) - mix.audio.getSample (c, i)));
+            peak = std::max (peak, std::abs (mix.audio.getSample (c, i)));
+        }
+    CHECK (peak > 0.01f);
+    CHECK (worst < 1.0e-3f);
+}
+
+TEST_CASE ("Master effects can be left off the mix, and 88.2 kHz is written as asked", "[export]")
+{
+    TempDir tmp;
+    auto song = shortDemo();
+    REQUIRE (song.addEffect (0, "filter") != model::invalidId);
+    song.mixer[0].effects.back().params["cutoff"] = 200.0f;   // a master effect you cannot miss
+    auto o = twoBars();
+    o.bitDepth = 32;
+    o.dither = false;
+    o.sampleRate = 88200.0;
+    const auto on = app::exportSong (song, tmp.dir.getChildFile ("on.wav"), o);
+    o.masterEffects = false;
+    const auto off = app::exportSong (song, tmp.dir.getChildFile ("off.wav"), o);
+    REQUIRE (on.result.ok());
+    REQUIRE (off.result.ok());
+    const auto a = readBack (on.files[0]), b = readBack (off.files[0]);
+    CHECK (a.sampleRate == 88200.0);
+    CHECK (a.audio.getNumSamples() == b.audio.getNumSamples());
+    CHECK (on.report.integratedLufs < off.report.integratedLufs - 1.0f);   // the low-pass took energy out
+    CHECK (off.report.loudnessRange >= 0.0f);
 }
