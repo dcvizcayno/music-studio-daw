@@ -31,6 +31,7 @@ namespace ms::app
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
+            cmdImportVideo = 90, cmdVideoLane, cmdVideoPlayer, cmdRemoveVideo,
             cmdRecentBase = 100,   // + index
             cmdLookBase = 200      // + index
         };
@@ -165,6 +166,8 @@ namespace ms::app
         };
         arrangement.onOpenTakes = [this] { showDock (Dock::takes); };
         arrangement.onOpenAudio = [this] { showDock (Dock::audio); audioEditor.grabKeyboardFocus(); };
+        arrangement.onReplaceVideo = [this] { importVideo(); };
+        arrangement.onToggleVideoPlayer = [this] { toggleVideoPlayer(); };
         arrangement.onOpenPattern = [this] (model::Id pattern)
         {
             studio.selectPattern (pattern);
@@ -224,6 +227,7 @@ namespace ms::app
         juce::MenuBarModel::setMacMainMenu (nullptr);
        #endif
         studio.removeListener (this);
+        videoPlayer.reset();
         closeAllPluginEditors();
     }
 
@@ -422,6 +426,7 @@ namespace ms::app
 
     void MainComponent::projectChanged()
     {
+        syncVideoPlayer();
         rememberRecent();
         menuItemsChanged();
         closePluginEditorsExcept (studio.player().plugins());
@@ -576,6 +581,7 @@ namespace ms::app
             m.addSeparator();
             m.addItem (item (cmdImportAudio, "Import audio...", keys ('i', cmd | shift)));
             m.addItem (item (cmdImportMidi, "Import MIDI...", keys ('i', cmd)));
+            m.addItem (item (cmdImportVideo, studio.project().video ? "Replace video..." : "Import video..."));
             m.addItem (item (cmdExport, "Export...", keys ('e', cmd)));
            #if ! JUCE_MAC
             m.addSeparator();
@@ -632,6 +638,13 @@ namespace ms::app
             m.addItem (item (cmdMixer, "Mixer", keys (juce::KeyPress::F9Key), true, currentDock == Dock::mixer));
             m.addItem (item (cmdRouting, "Routing", keys (juce::KeyPress::F2Key), true, currentDock == Dock::routing));
             m.addItem (item (cmdBigDock, "Larger dock", {}, true, dockLarge));
+            m.addSeparator();
+            {
+                const auto& video = studio.project().video;
+                m.addItem (item (cmdVideoLane, "Video lane", {}, video.has_value(), video && video->laneShown));
+                m.addItem (item (cmdVideoPlayer, "Video player", {}, video.has_value(), video && video->playerShown));
+                m.addItem (item (cmdRemoveVideo, "Remove video", {}, video.has_value()));
+            }
             m.addSeparator();
             juce::PopupMenu lookMenu;
             const auto current = appSettings != nullptr ? appSettings->getValue ("look", looks().front().id) : juce::String();
@@ -698,6 +711,12 @@ namespace ms::app
             case cmdSaveAs:       saveSong (true); break;
             case cmdImportAudio:  importAudio(); break;
             case cmdImportMidi:   importMidi(); break;
+            case cmdImportVideo:  importVideo(); break;
+            case cmdVideoLane:
+                if (const auto& v = studio.project().video) studio.setVideoShown (! v->laneShown, v->playerShown);
+                break;
+            case cmdVideoPlayer:  toggleVideoPlayer(); break;
+            case cmdRemoveVideo:  studio.removeVideo(); break;
             case cmdExport:       exportSong(); break;
             case cmdClearRecent:
                 recentSongs.clear();
@@ -951,6 +970,52 @@ namespace ms::app
                                       juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import failed",
                                                                               juce::String::fromUTF8 (result.message().c_str()));
                               });
+    }
+
+    void MainComponent::importVideo()
+    {
+        if (! video::findTools ({}, true).found())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::NoIcon, "Video needs FFmpeg",
+                                                    "Music Studio shows video with FFmpeg, a free program it does not include.\n\n"
+                                                        + video::installHint(), "OK", this);
+            return;
+        }
+        chooser = std::make_unique<juce::FileChooser> ("Import a video", studio.userLibraryFolder(), video::importPatterns());
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  const auto file = fc.getResult();
+                                  if (file == juce::File())
+                                      return;
+                                  if (const auto problem = studio.importVideo (file); problem.isNotEmpty())
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::NoIcon, "Could not use this video",
+                                                                              file.getFileName() + ": " + problem, "OK", this);
+                                  else
+                                      studio.setMessage ("Video attached: " + file.getFileName());
+                              });
+    }
+
+    void MainComponent::toggleVideoPlayer()
+    {
+        if (const auto& v = studio.project().video)
+            studio.setVideoShown (v->laneShown, ! v->playerShown);
+    }
+
+    void MainComponent::syncVideoPlayer()
+    {
+        const auto& v = studio.project().video;
+        const bool wanted = v && v->playerShown;
+        if (! wanted)
+        {
+            videoPlayer.reset();
+            return;
+        }
+        if (videoPlayer == nullptr)
+            videoPlayer = std::make_unique<VideoPlayerWindow> (studio, [this] { toggleVideoPlayer(); });
+        else if (videoPlayerFile != juce::String::fromUTF8 (v->file.c_str()))
+            videoPlayer->fitToVideo();   // another file may have another shape
+        videoPlayerFile = juce::String::fromUTF8 (v->file.c_str());
     }
 
     void MainComponent::showSettings()

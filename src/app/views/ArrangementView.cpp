@@ -1,5 +1,6 @@
 #include "ArrangementView.h"
 #include "AutomationUi.h"
+#include "VideoViews.h"
 #include <map>
 
 namespace ms::app
@@ -2823,6 +2824,7 @@ namespace ms::app
                 owner.range.toBeat = std::max (toolDrag.anchorBeat, beat);
                 owner.range.tracks = model::editing::tracksBetween (song, toolDrag.anchorRow, row);
                 owner.ruler->repaint();
+                owner.videoLane->repaint();
                 repaint();
             }
             else if (toolDrag.kind == ToolDrag::pen)
@@ -3135,6 +3137,14 @@ namespace ms::app
         addAndMakeVisible (*ruler);
         addAndMakeVisible (*headers);
         addAndMakeVisible (*lanes);
+        {
+            auto lane = std::make_unique<VideoLane> (studio, [this] (double beat) { return beatToX (beat); },
+                                                     [this] (double x) { return xToBeat (x); });
+            lane->onReplace = [this] { if (onReplaceVideo) onReplaceVideo(); };
+            lane->onTogglePlayer = [this] { if (onToggleVideoPlayer) onToggleVideoPlayer(); };
+            videoLane = std::move (lane);
+            addChildComponent (*videoLane);
+        }
 
         addTrackButton.setLabel ("Track");
         addTrackButton.onClick = [this] { addTrack(); };
@@ -3560,6 +3570,7 @@ namespace ms::app
             range = {};
             if (lanes != nullptr) lanes->repaint();
             if (ruler != nullptr) ruler->repaint();
+            if (videoLane != nullptr) videoLane->repaint();
         }
     }
 
@@ -3715,6 +3726,8 @@ namespace ms::app
             range.toBeat += shift;
             lanes->repaint();
             ruler->repaint();
+        videoLane->repaint();
+            videoLane->repaint();
             return true;
         }
         return false;
@@ -3764,6 +3777,12 @@ namespace ms::app
         rulerRow.removeFromRight (10);
         ruler->setBounds (rulerRow);
 
+        const auto& video = studio.project().video;
+        videoLaneShown = video && video->laneShown;
+        videoLane->setVisible (videoLaneShown);
+        if (videoLaneShown)
+            videoLane->setBounds (r.removeFromTop (VideoLane::laneHeight).withTrimmedRight (10));
+
         hScroll.setBounds (r.removeFromBottom (10).withTrimmedLeft (size::trackHeaderWidth).withTrimmedRight (10));
         vScroll.setBounds (r.removeFromRight (10));
         headers->setBounds (r.removeFromLeft (size::trackHeaderWidth - 1));
@@ -3793,6 +3812,7 @@ namespace ms::app
         headers->repaint();
         lanes->repaint();
         ruler->repaint();
+        videoLane->repaint();
     }
 
     void ArrangementView::projectChanged()
@@ -3807,10 +3827,13 @@ namespace ms::app
                                 range.tracks.end());
         }
         headers->rebuild();
+        if (const auto& video = studio.project().video; (video && video->laneShown) != videoLaneShown)
+            resized();   // the video lane came or went
         updateScrollBars();
         repaint();
         lanes->repaint();
         ruler->repaint();
+        videoLane->repaint();
     }
 
     void ArrangementView::selectionChanged()
@@ -3828,6 +3851,7 @@ namespace ms::app
     void ArrangementView::transportChanged()
     {
         ruler->repaint();
+        videoLane->repaint();
         lanes->repaint();
     }
 
@@ -3844,6 +3868,9 @@ namespace ms::app
                 repaint();
                 lanes->repaint();
                 ruler->repaint();
+                videoLane->repaint();
+        videoLane->repaint();
+            videoLane->repaint();
                 lastPlayheadX = beatToX (beat);
                 return;
             }

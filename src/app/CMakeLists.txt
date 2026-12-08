@@ -16,6 +16,12 @@ target_include_directories(ms_analysis_tools PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_analysis_tools PUBLIC ms_export ms_assistant ms_model ms_core ms_juce)
 ms_enable_warnings(ms_analysis_tools)
 
+# Video frames, thumbnails and probing through the user's FFmpeg tools (ADR-0051).
+add_library(ms_video STATIC Video.cpp)
+target_include_directories(ms_video PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_video PUBLIC ms_core ms_juce)
+ms_enable_warnings(ms_video)
+
 # Audio clip editor operations (delete, crop, fades, normalize, reverse, paste), separate so tests can use them.
 add_library(ms_audioedit STATIC AudioEdit.cpp)
 target_include_directories(ms_audioedit PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -64,12 +70,13 @@ target_sources(MusicStudio PRIVATE
     views/LoudnessPanel.cpp
     views/LooperView.cpp
     views/RoutingView.cpp
+    views/VideoViews.cpp
     views/ScoreView.cpp
     views/TakesView.cpp
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_songfile ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_model ms_juce ms_app_fonts)
 
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
 

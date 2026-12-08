@@ -429,6 +429,22 @@ namespace ms::app
             set (root, "markers", markers);
         }
 
+        // Video (optional key, ADR-0051)
+        if (p.video)
+        {
+            const auto& v = *p.video;
+            auto vo = obj();
+            set (vo, "file", utf8 (v.file));
+            set (vo, "start", v.startSeconds);
+            if (! v.laneShown)   set (vo, "laneShown", false);
+            if (! v.playerShown) set (vo, "playerShown", false);
+            set (vo, "duration", v.durationSeconds);
+            set (vo, "width", v.width);
+            set (vo, "height", v.height);
+            set (vo, "fps", v.fps);
+            set (root, "video", vo);
+        }
+
         if (! p.tempoPoints.empty())
         {
             juce::Array<var> points;
@@ -896,6 +912,21 @@ namespace ms::app
                 if (std::isfinite (beat) && std::isfinite (bpm) && bpm > 0.0)
                     (void) p.setTempoPoint (std::clamp (beat, 0.0, 1.0e6), bpm);   // drops beat 0 and extras past the limit
             }
+
+        if (const auto& vo = root["video"]; vo.isObject() && str (vo["file"]).size() > 0)
+        {
+            model::VideoAttachment v;
+            v.file = str (vo["file"]);
+            const auto finite = [] (double x, double lo, double hi) { return std::isfinite (x) ? std::clamp (x, lo, hi) : lo; };
+            v.startSeconds = finite (num (vo["start"], 0.0), -86400.0, 86400.0);
+            v.laneShown = flag (vo["laneShown"], true);
+            v.playerShown = flag (vo["playerShown"], true);
+            v.durationSeconds = finite (num (vo["duration"], 0.0), 0.0, 86400.0);
+            v.width = static_cast<int> (finite (num (vo["width"], 0.0), 0.0, 16384.0));
+            v.height = static_cast<int> (finite (num (vo["height"], 0.0), 0.0, 16384.0));
+            v.fps = finite (num (vo["fps"], 0.0), 0.0, 1000.0);
+            p.video = v;
+        }
 
         // Comp pieces are not stored: build them from the takes.
         for (const auto& t : p.tracks)

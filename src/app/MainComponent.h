@@ -13,6 +13,7 @@
 #include "views/ScoreView.h"
 #include "views/TakesView.h"
 #include "views/TransportBar.h"
+#include "views/VideoViews.h"
 
 namespace ms::app
 {
@@ -75,7 +76,13 @@ namespace ms::app
     public:
         void exportSong();
         void importMidi();
+        void importVideo();
     private:
+        /** Opens or closes the video player window to match the song (ADR-0051). */
+        void syncVideoPlayer();
+        void toggleVideoPlayer();
+        std::unique_ptr<VideoPlayerWindow> videoPlayer;
+        juce::String videoPlayerFile;
 
         Studio studio;
         TransportBar transport { studio };

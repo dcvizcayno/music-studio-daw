@@ -521,6 +521,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Co-producer: `list_plugins` (kind, search) and `add_plugin` (by name, unique prefix or path, only from the catalog; as an instrument or on a channel as an effect).
 - **Consequences:** A plugin that crashes on load cannot take the app down during a scan, but it still loads in-process when a song uses it (sandboxed hosting remains a later step). Songs keep plugin paths, so a missing plugin shows as a load problem on its instrument or effect and the rest of the song plays.
 
+## ADR-0051: Video lane and player through the user's own FFmpeg
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part P). Made without the owner's answer on FFmpeg; flagged in the parity report.
+- **Context:** The parity script asks for importing a video, a video lane with thumbnails, a player in sync with the transport and common formats. JUCE has no portable video decoder (its VideoComponent is Windows and macOS only and plays on its own clock). Linking FFmpeg would bring LGPL or GPL obligations and large binaries into every build.
+- **Decision:**
+  - Music Studio uses `ffmpeg` and `ffprobe` that the user installed, as separate programs found on PATH (plus the usual Homebrew and /usr/local folders). Nothing from FFmpeg is linked or shipped. Without them, Import video explains how to install them and everything else works.
+  - A song holds at most one video (`video` key: file, start, lane and player shown, plus duration, size and frame rate from the probe). No song file version change: older builds ignore the key.
+  - `ffprobe` reads the streams; stills come from `ffmpeg -ss <t> -i <file>` as PNG; playback reads one raw BGRA stream (`FrameStream`) from the playhead and restarts it on a seek. Thumbnails are made on a worker thread, newest requests first, and cached.
+  - The video lane sits under the ruler with thumbnails on a fixed video time grid; its menu replaces or removes the video, moves its start to the playhead or the song start and hides the lane or player. The player is a separate window with a fixed aspect, timecode and frame number.
+- **Consequences:** Any format the user's FFmpeg reads works (tests make MP4, MKV, MOV, AVI, WebM and WMV when the encoders exist). Video has no audio track of its own in the song yet (import its sound as an audio clip). Real-time smoothness depends on the machine and FFmpeg build; it could not be checked in the build container (no audio device).
+
 ---
 
 ## Dependency and licence register
@@ -538,4 +549,5 @@ Short records of decisions that shape the project. Newest last. Status is one of
 | TinySoundFont | 0.9 (a3621a1) | MIT | Plays SoundFont 2 banks for the General MIDI sounds | Yes (compiled in) |
 | GeneralUser GS | 2.0.3 (684543d) | Its own licence (`third_party/generaluser-gs/LICENSE.txt`): free use in software and music; sample origins not fully confirmed by the author | General MIDI sound set | Yes, next to the app (review before a commercial release) |
 | Bravura music font | upstream master (37b1943) | SIL OFL 1.1 | Sheet music glyphs, embedded | Yes (OFL allows bundling) |
+| FFmpeg (ffmpeg, ffprobe) | user installed | LGPL or GPL, depending on the build | Video import, stills and playback, run as separate programs | No (user installs it, ADR-0051) |
 | Instrument Serif typeface | upstream 2022 release | SIL OFL 1.1 | Editorial headings, embedded | Yes (OFL allows bundling) |
