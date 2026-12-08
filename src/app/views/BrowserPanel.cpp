@@ -11,36 +11,9 @@ namespace ms::app
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int rowHeight = 26;
         constexpr int sectionHeight = 30;
-        constexpr int maxPluginEntries = 2000;
         constexpr int maxAudioEntries = 1000;
 
         const char* sectionNames[] { "Instruments", "Patterns", "Plugins", "Audio" };
-
-        juce::Array<juce::File> pluginFolders()
-        {
-            juce::Array<juce::File> dirs;
-            const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
-#if JUCE_MAC
-            for (const auto* sub : { "VST3", "CLAP", "Components" })
-            {
-                dirs.add (juce::File ("/Library/Audio/Plug-Ins").getChildFile (sub));
-                dirs.add (home.getChildFile ("Library/Audio/Plug-Ins").getChildFile (sub));
-            }
-#elif JUCE_WINDOWS
-            const auto common = juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory).getChildFile ("Common Files");
-            dirs.add (common.getChildFile ("VST3"));
-            dirs.add (common.getChildFile ("CLAP"));
-            const auto local = juce::File::getSpecialLocation (juce::File::windowsLocalAppData);
-            dirs.add (local.getChildFile ("Programs/Common/VST3"));
-            dirs.add (local.getChildFile ("Programs/Common/CLAP"));
-#else
-            for (const auto* sub : { ".vst3", ".clap", ".lv2" })
-                dirs.add (home.getChildFile (sub));
-            for (const auto* sys : { "/usr/lib/vst3", "/usr/local/lib/vst3", "/usr/lib/clap", "/usr/local/lib/clap", "/usr/lib/lv2", "/usr/local/lib/lv2" })
-                dirs.add (juce::File (sys));
-#endif
-            return dirs;
-        }
     }
 
     // =================================================================================
@@ -178,8 +151,32 @@ namespace ms::app
             }
             else if (item.type == Item::Type::folderAction)
             {
-                owner.rescan();
                 pressed = -1;
+                if (item.payload == "scanning")
+                {
+                    if (e.mods.isPopupMenu())
+                    {
+                        juce::PopupMenu menu;
+                        menu.addItem ("Stop scanning", [this] { owner.studio.stopPluginScan(); });
+                        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+                    }
+                    return;
+                }
+                if (item.payload == "audio")
+                {
+                    owner.rescan();
+                    return;
+                }
+                if (e.mods.isPopupMenu())
+                {
+                    juce::PopupMenu menu;
+                    menu.addItem ("Rescan new and changed plugins", [this] { owner.rescan(); owner.studio.scanPlugins (false); });
+                    menu.addItem ("Rescan all plugins (ignore the cache)", [this] { owner.rescan(); owner.studio.scanPlugins (true); });
+                    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+                    return;
+                }
+                owner.rescan();
+                owner.studio.scanPlugins (false);
             }
             else if (item.type == Item::Type::builtin)
             {
@@ -198,7 +195,10 @@ namespace ms::app
             {
                 case Item::Type::builtin: description = "builtin:" + item.payload; break;
                 case Item::Type::pattern: description = "pattern:" + item.payload; break;
-                case Item::Type::plugin:  description = "plugin:" + item.payload; break;
+                case Item::Type::plugin:
+                    if (item.failed) return;
+                    description = "plugin:" + item.payload;
+                    break;
                 case Item::Type::audio:   description = "audio:" + item.payload; break;
                 case Item::Type::midi:    description = "midi:" + item.payload; break;
                 case Item::Type::header:
@@ -234,6 +234,10 @@ namespace ms::app
             const auto& item = items[static_cast<size_t> (i)];
             if (item.type == Item::Type::builtin && owner.onAddInstrument)
                 owner.onAddInstrument (item.payload);
+            else if (item.type == Item::Type::plugin && item.failed)
+                owner.studio.setMessage (item.label + " could not be loaded: " + item.problem);
+            else if (item.type == Item::Type::plugin && ! item.instrument && owner.onAddEffect)
+                owner.onAddEffect (item.payload);
             else if (item.type == Item::Type::plugin && owner.onAddInstrument)
                 owner.onAddInstrument ("plugin:" + item.payload);
             else if (item.type == Item::Type::pattern)
@@ -280,27 +284,6 @@ namespace ms::app
 
     void BrowserPanel::rescan()
     {
-        pluginFiles.clear();
-        for (const auto& dir : pluginFolders())
-        {
-            if (! dir.isDirectory())
-                continue;
-            for (const auto& entry : juce::RangedDirectoryIterator (dir, true, "*.vst3;*.clap;*.component;*.lv2",
-                                                                     juce::File::findFilesAndDirectories))
-            {
-                const auto f = entry.getFile();
-                // Skip files nested inside a bundle we already listed.
-                if (f.getParentDirectory().getParentDirectory().hasFileExtension ("vst3;component;lv2")
-                    || f.getParentDirectory().hasFileExtension ("vst3;component;lv2;clap"))
-                    continue;
-                pluginFiles.push_back (f);
-                if (static_cast<int> (pluginFiles.size()) >= maxPluginEntries)
-                    break;
-            }
-        }
-        std::sort (pluginFiles.begin(), pluginFiles.end(), [] (const auto& a, const auto& b)
-                   { return a.getFileName().compareIgnoreCase (b.getFileName()) < 0; });
-
         audioFiles.clear();
         juce::Array<juce::File> audioDirs { studio.userLibraryFolder(), studio.recordingsFolder() };
         for (const auto& extra : extraFolders)
@@ -321,6 +304,11 @@ namespace ms::app
     }
 
     void BrowserPanel::projectChanged()
+    {
+        rebuildItems();
+    }
+
+    void BrowserPanel::pluginsChanged()
     {
         rebuildItems();
     }
@@ -415,33 +403,38 @@ namespace ms::app
         if (addSection (1, static_cast<int> (section.size())))
             items.insert (items.end(), section.begin(), section.end());
 
-        // Plugins
+        // Plugins: the scanned catalog (ADR-0050). Each plugin is loaded once, in a separate
+        // process, when it is new or changed; failed ones stay listed with the reason.
         section.clear();
-        for (const auto& f : pluginFiles)
+        for (const auto* e : studio.pluginCatalog().search (filter, std::nullopt, true))
         {
-            if (! matches (f.getFileName()))
-                continue;
             Item i;
             i.type = Item::Type::plugin;
-            i.label = f.getFileNameWithoutExtension();
-            i.detail = f.getFileExtension().substring (1).toUpperCase();
-            i.payload = f.getFullPathName();
+            i.label = e->name;
+            i.payload = e->path;
+            i.instrument = e->isInstrument;
+            i.failed = ! e->usable();
+            i.problem = e->error;
+            i.detail = i.failed ? juce::String ("Failed") : (e->isInstrument ? "Instrument" : "Effect") + juce::String (" ") + e->format;
             i.icon = icons::plug();
-            i.colour = colour::textDim;
+            i.colour = i.failed ? colour::textFaint : colour::textDim;
             section.push_back (i);
         }
         if (addSection (2, static_cast<int> (section.size())))
         {
             items.insert (items.end(), section.begin(), section.end());
-            if (section.empty())
+            Item i;
+            i.type = Item::Type::folderAction;
+            i.icon = icons::search();
+            i.colour = colour::textFaint;
+            if (studio.isScanningPlugins())
             {
-                Item i;
-                i.type = Item::Type::folderAction;
-                i.label = filter.isEmpty() ? "No plugins found. Rescan" : "No match";
-                i.icon = icons::search();
-                i.colour = colour::textFaint;
-                items.push_back (i);
+                i.label = studio.pluginScanStatus();
+                i.payload = "scanning";
             }
+            else
+                i.label = section.empty() ? (filter.isEmpty() ? "No plugins found. Rescan" : "No match. Rescan") : "Rescan plugins";
+            items.push_back (i);
         }
 
         // Audio
@@ -466,6 +459,7 @@ namespace ms::app
             Item i;
             i.type = Item::Type::folderAction;
             i.label = section.empty() ? "Put audio or MIDI files in Music/Music Studio. Rescan" : "Rescan library";
+            i.payload = "audio";
             i.icon = icons::folder();
             i.colour = colour::textFaint;
             items.push_back (i);

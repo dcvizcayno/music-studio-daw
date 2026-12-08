@@ -120,6 +120,26 @@ namespace ms::app
             rack.addInstrument (spec);
             showDock (Dock::rack);
         };
+        browser.onAddEffect = [this] (const juce::String& path)
+        {
+            auto& song = studio.project();
+            const auto* inst = song.findInstrument (studio.selectedInstrument());
+            const auto channel = inst != nullptr ? inst->mixerChannel : 0;
+            studio.checkpoint();
+            const auto id = song.addEffect (channel, "plugin", path.toStdString());
+            studio.changed();
+            const auto where = channel == 0 ? juce::String ("the master") : juce::String::fromUTF8 (song.mixer[static_cast<size_t> (channel)].name.c_str());
+            if (id == model::invalidId)
+                studio.setMessage (where + " already holds " + juce::String (model::MixerChannel::maxEffects) + " effects.");
+            else if (studio.player().effectPlugin (id) == nullptr)
+            {
+                const auto problems = studio.player().problems();
+                studio.setMessage ("Effect did not load" + (problems.empty() ? juce::String() : ": " + juce::String::fromUTF8 (problems.back().c_str())));
+            }
+            else
+                studio.setMessage ("Added the effect to " + where + ".");
+            showDock (Dock::mixer);
+        };
         browser.onAddAudio = [this] (const juce::File& file)
         {
             auto& song = studio.project();
@@ -424,6 +444,7 @@ namespace ms::app
     void MainComponent::startSession()
     {
         studio.enableAutosave();
+        studio.scanPlugins();   // new and changed plugins only; the cache covers the rest
         offerRecovery();
     }
 

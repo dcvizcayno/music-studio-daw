@@ -40,13 +40,18 @@ add_executable(ms_engine_tests
     engine/EngineProcessorTests.cpp
     engine/LooperTests.cpp
     engine/MidiInputQueueTests.cpp
+    engine/PluginCatalogTests.cpp
     engine/PluginHostingTests.cpp
     engine/ProjectPlayerTests.cpp
     engine/SoundFontTests.cpp)
 target_link_libraries(ms_engine_tests PRIVATE ms_engine_juce Catch2::Catch2WithMain)
-add_dependencies(ms_engine_tests ms_clap_test_synth MSTestSineVST3_VST3)
+# A stand-in for the app's --probe-plugin child process.
+add_executable(ms_probe_helper engine/ProbeHelper.cpp)
+target_link_libraries(ms_probe_helper PRIVATE ms_engine_juce)
+add_dependencies(ms_engine_tests ms_clap_test_synth MSTestSineVST3_VST3 ms_probe_helper)
 target_compile_definitions(ms_engine_tests PRIVATE
     MS_TEST_CLAP_PLUGIN="$<TARGET_FILE:ms_clap_test_synth>"
+    MS_PROBE_HELPER="$<TARGET_FILE:ms_probe_helper>"
     MS_TEST_VST3_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:MSTestSineVST3_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 if(MS_GM_SOUNDFONT)
     target_compile_definitions(ms_engine_tests PRIVATE MS_TEST_SOUNDFONT="${MS_GM_SOUNDFONT}")

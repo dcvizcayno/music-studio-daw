@@ -1746,6 +1746,113 @@ namespace ms::assistant
             return ToolResult::success (h.liveLevels(), {});
         }
 
+        // ---------------------------------------------------------------- plugins (ADR-0050)
+        std::vector<PluginChoice> pluginsOfKind (StudioHost& h, std::optional<bool> instruments)
+        {
+            auto all = h.plugins();
+            if (instruments)
+                all.erase (std::remove_if (all.begin(), all.end(), [&] (const PluginChoice& c) { return c.instrument != *instruments; }), all.end());
+            return all;
+        }
+
+        ToolResult listPlugins (model::Project&, Args& a, StudioHost& h)
+        {
+            const auto kind = a.text ("kind", 12);
+            const auto search = a.text ("search", 80);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            std::optional<bool> instruments;
+            if (kind && *kind != "all")
+            {
+                if (*kind != "instrument" && *kind != "effect") return ToolResult::failure ("'kind' must be instrument, effect or all");
+                instruments = *kind == "instrument";
+            }
+            juce::StringArray words;
+            if (search) words.addTokens (search->toLowerCase(), " ", "\"");
+            words.removeEmptyStrings();
+
+            juce::Array<var> list;
+            int matched = 0;
+            for (const auto& c : pluginsOfKind (h, instruments))
+            {
+                const auto hay = (c.name + " " + c.vendor + " " + c.format).toLowerCase();
+                if (! std::all_of (words.begin(), words.end(), [&hay] (const juce::String& w) { return hay.contains (w); }))
+                    continue;
+                if (++matched > 100) continue;
+                auto o = obj();
+                put (o, "name", c.name);
+                if (c.vendor.isNotEmpty()) put (o, "vendor", c.vendor);
+                put (o, "format", c.format);
+                put (o, "kind", c.instrument ? "instrument" : "effect");
+                put (o, "path", c.path);
+                list.add (o);
+            }
+            auto o = obj();
+            put (o, "plugins", list);
+            if (matched > 100) put (o, "note", juce::String (matched) + " match; showing 100. Narrow with 'search'.");
+            if (h.plugins().empty())
+                put (o, "note", "No scanned plugins. The user can rescan from the browser's Plugins section; built-in instruments and effects are always available.");
+            return ToolResult::success (o, {});
+        }
+
+        /** By path, exact name, or a name prefix that fits one plugin (case ignored). */
+        std::optional<PluginChoice> resolvePlugin (const std::vector<PluginChoice>& list, const juce::String& wanted, juce::String& error)
+        {
+            for (const auto& c : list) if (c.path == wanted) return c;
+            for (const auto& c : list) if (c.name.equalsIgnoreCase (wanted)) return c;
+            std::vector<PluginChoice> prefix;
+            for (const auto& c : list) if (c.name.startsWithIgnoreCase (wanted)) prefix.push_back (c);
+            if (prefix.size() == 1) return prefix.front();
+            if (prefix.empty())
+            {
+                error = "no scanned plugin is called '" + wanted + "'; list_plugins shows what is installed";
+                return std::nullopt;
+            }
+            juce::StringArray names;
+            for (const auto& c : prefix) names.add (c.name + " (" + c.format + ")");
+            error = "'" + wanted + "' fits several plugins: " + names.joinIntoString (", ") + ". Give the full name or the path";
+            return std::nullopt;
+        }
+
+        ToolResult addPlugin (model::Project& p, Args& a, StudioHost& h)
+        {
+            const auto wanted = a.text ("plugin", 4096, true);
+            const auto as = a.text ("as", 12);
+            const auto name = a.text ("name", 40);
+            const auto ch = a.integer ("channel", 0, model::Project::maxMixerChannels - 1);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            if (as && *as != "instrument" && *as != "effect") return ToolResult::failure ("'as' must be instrument or effect");
+
+            juce::String error;
+            const auto all = h.plugins();
+            auto choice = resolvePlugin (all, *wanted, error);
+            if (! choice) return ToolResult::failure (error);
+            const bool asInstrument = as ? *as == "instrument" : choice->instrument;
+            if (asInstrument && ! choice->instrument)
+                return ToolResult::failure (choice->name + " is an effect; add it with as \"effect\" on a channel");
+
+            if (asInstrument)
+            {
+                const auto label = name.value_or (choice->name.substring (0, 40));
+                const auto id = p.addInstrument (label.toStdString(), model::InstrumentKind::plugin, choice->path.toStdString());
+                p.changed();
+                auto o = describeInstrument (*p.findInstrument (id));
+                return ToolResult::success (o, "Added plugin instrument " + instrumentLabel (*p.findInstrument (id)) + " (" + choice->name + ")");
+            }
+
+            if (! ch) return ToolResult::failure ("give 'channel', the mixer channel to add the effect to (0 is the master)");
+            if (! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
+            if (static_cast<int> (p.mixer[static_cast<size_t> (*ch)].effects.size()) >= model::MixerChannel::maxEffects)
+                return ToolResult::failure ("this channel already has the maximum of " + juce::String (model::MixerChannel::maxEffects) + " effects");
+            const auto id = p.addEffect (*ch, "plugin", choice->path.toStdString());
+            if (id == model::invalidId) return ToolResult::failure ("the effect could not be added");
+            p.changed();
+            auto o = obj();
+            put (o, "effect_id", idVar (id));
+            put (o, "channel", *ch);
+            put (o, "plugin", choice->name);
+            return ToolResult::success (o, "Added " + choice->name + " to " + channelLabel (p, *ch));
+        }
+
         template <const char* Name>
         ToolResult forwardAnalysis (model::Project&, Args& a, StudioHost& h)
         {
@@ -1771,6 +1878,7 @@ namespace ms::assistant
                 auto readOnly = [] (ToolSpec s) { s.editsSong = false; s.needsHost = true; return s; };
                 auto acts = [] (ToolSpec s) { s.editsSong = false; s.needsHost = true; return s; };
                 auto heavy = [] (ToolSpec s) { s.editsSong = false; s.needsHost = true; s.heavy = true; return s; };
+                auto editsHost = [] (ToolSpec s) { s.editsSong = true; s.needsHost = true; return s; };
                 return std::vector<HostEntry> {
                     { readOnly ({ "get_transport", "Read the transport: playing, recording, position (bar, beat in bar, seconds), tempo, time signature and loop.",
                                   schema ({}) }), getTransport },
@@ -1784,6 +1892,17 @@ namespace ms::assistant
                     { acts ({ "redo", "Redo the change undo took back.", schema ({}) }), redoTool },
                     { readOnly ({ "list_inputs", "List the audio device's inputs (by number and name), the stereo pairs, and which input each track records from.",
                                   schema ({}) }), listInputs },
+                    { readOnly ({ "list_plugins", "List the installed plugins the app scanned and could load: name, vendor, format, instrument or effect, and path. "
+                                                  "Built-in instruments (add_instrument) and effects (add_effect) are always available besides these.",
+                                  schema ({ { "kind", enumProp ({ "instrument", "effect", "all" }, "Which plugins. Default all.") },
+                                            { "search", prop ("string", "Words that must appear in the name, vendor or format.") } }) }), listPlugins },
+                    { editsHost ({ "add_plugin", "Add a scanned plugin: an instrument to the rack (with its own mixer channel), or an effect at the end of a channel's chain. "
+                                                 "The plugin loads when the song updates; its window opens from the rack or the mixer.",
+                                   schema ({ { "plugin", prop ("string", "The plugin's name (or a unique start of it) or its path, from list_plugins.") },
+                                             { "as", enumProp ({ "instrument", "effect" }, "Default: what the plugin is.") },
+                                             { "name", prop ("string", "For an instrument: its name in the rack. Default the plugin's name.") },
+                                             { "channel", prop ("integer", "For an effect: the mixer channel (0 = master).") } },
+                                           { "plugin" }) }), addPlugin },
                     { readOnly ({ "get_live_levels", "The master as it plays right now: momentary, short-term and integrated loudness (LUFS), "
                                                      "true peak and loudness range since the meter was reset. Start playback first for meaningful values.",
                                   schema ({}) }), liveLevels },

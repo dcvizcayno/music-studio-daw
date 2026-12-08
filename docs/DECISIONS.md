@@ -510,6 +510,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - `mix_stage` (start, commit, revert, list; at most 20) keeps a copy of the song when a stage starts, in the panel, for the open song only. Revert restores the mixer, each track's and instrument's channel and instrument levels; notes, clips and patterns stay. Revert asks first, like removals. The whole request is still one undo step.
 - **Consequences:** Goals are deterministic and testable without a model. Stages are not saved in the song file and are cleared when another song opens. Plugin effects are not tuned by goals; the co-producer can still set their parameters through automation tools.
 
+## ADR-0050: Plugin scan cache, search and plugins by request
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part O)
+- **Context:** The parity script (MID-09, AI-04) asks for a scanned and cached plugin list, search, plugins that fail to load being identifiable without harming the rest of the app, and the co-producer listing and adding plugins. Until now the browser listed plugin file names only.
+- **Decision:**
+  - `engine::PluginCatalog` keeps one entry per plugin file (name, vendor, version, format, instrument or effect, editor, size and date, error) in `<app data>/Music Studio/plugin-cache.json` (version 1, written through a temporary file). Entries are keyed by path, so a cache never holds duplicates; a file is probed again only when its size or date changes (for a bundle, the newest of its top-level entries), and files that are gone drop out after a full scan.
+  - Each plugin is probed in a child process: the app itself with `--probe-plugin <file> --probe-out <file>`, which loads the plugin, writes one marked JSON line and quits before any window, log or audio device. A crash, a hang (30 s) or no answer marks only that plugin as failed. `PluginScanner` runs the probes on its own thread and reports to the message thread; scanning starts with each interactive session (new and changed files only) and from the browser (Rescan, or right-click for a full rescan ignoring the cache).
+  - The browser's Plugins section shows the catalog with kind and format, filters it with the library search, and lists failed plugins last with the reason (double-click shows it). Double-clicking an effect plugin adds it to the selected instrument's channel. The mixer's Add effect search also lists scanned effect plugins.
+  - Co-producer: `list_plugins` (kind, search) and `add_plugin` (by name, unique prefix or path, only from the catalog; as an instrument or on a channel as an effect).
+- **Consequences:** A plugin that crashes on load cannot take the app down during a scan, but it still loads in-process when a song uses it (sandboxed hosting remains a later step). Songs keep plugin paths, so a missing plugin shows as a load problem on its instrument or effect and the rest of the song plays.
+
 ---
 
 ## Dependency and licence register

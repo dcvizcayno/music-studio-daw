@@ -9,8 +9,8 @@ namespace ms::app
         Items are dragged into the rack, the arrangement or a mixer insert slot, or
         double-clicked to use them right away.
 
-        Plugin folders are only listed (file names), never loaded, so a broken plugin
-        cannot crash the browser. */
+        Plugins come from the scanned catalog (ADR-0050): each is loaded once in a separate
+        process, so a broken plugin cannot crash the app. */
     class BrowserPanel final : public juce::Component,
                                private Studio::Listener
     {
@@ -25,6 +25,8 @@ namespace ms::app
 
         /** Double-click actions, wired by the main window. */
         std::function<void (const juce::String& spec)> onAddInstrument;
+        /** A plugin effect, added to the selected instrument's channel. */
+        std::function<void (const juce::String& path)> onAddEffect;
         std::function<void (const juce::File&)> onAddAudio;
         std::function<void (const juce::File&)> onImportMidi;
 
@@ -33,7 +35,8 @@ namespace ms::app
         {
             enum class Type { header, builtin, pattern, plugin, audio, midi, folderAction };
             Type type = Type::header;
-            juce::String label, detail, payload;
+            juce::String label, detail, payload, problem;
+            bool instrument = false, failed = false;   // plugins
             juce::Path icon;
             juce::Colour colour;
             int section = 0;
@@ -42,6 +45,7 @@ namespace ms::app
         class List;
 
         void projectChanged() override;
+        void pluginsChanged() override;
         void rebuildItems();
 
         Studio& studio;
@@ -49,7 +53,7 @@ namespace ms::app
         std::unique_ptr<List> list;
         juce::Viewport viewport;
         std::vector<Item> allItems;
-        std::vector<juce::File> pluginFiles, audioFiles;
+        std::vector<juce::File> audioFiles;
         std::array<bool, 4> collapsed { false, false, false, false };
         juce::StringArray extraFolders;
 

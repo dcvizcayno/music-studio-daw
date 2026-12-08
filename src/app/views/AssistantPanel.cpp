@@ -468,6 +468,15 @@ namespace ms::app
 
         std::vector<as::MixStage>& mixStages() override { return panel.mixStages; }
 
+        std::vector<as::PluginChoice> plugins() override
+        {
+            std::vector<as::PluginChoice> out;
+            for (const auto& e : panel.studio.pluginCatalog().entries())
+                if (e.usable())
+                    out.push_back ({ e.name, e.vendor, e.format, e.path, e.isInstrument });
+            return out;
+        }
+
         juce::var liveLevels() override
         {
             const auto r = panel.studio.player().loudnessReading();

@@ -2,6 +2,8 @@
 #include "AppLog.h"
 #include "ui/LookAndFeel.h"
 
+#include <ms/engine/PluginCatalog.h>
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace
@@ -38,6 +40,23 @@ namespace
 
         void initialise (const juce::String& commandLine) override
         {
+            // --probe-plugin <file> --probe-out <file>: the plugin scanner's child process (ADR-0050).
+            // Loads one plugin, writes what it is, and quits: no window, log or audio device, so a
+            // plugin that crashes only ends this process.
+            {
+                const auto args = juce::StringArray::fromTokens (commandLine, true);
+                const auto p = args.indexOf ("--probe-plugin");
+                const auto o = args.indexOf ("--probe-out");
+                if (p >= 0 && p + 1 < args.size() && o >= 0 && o + 1 < args.size())
+                {
+                    const auto entry = ms::engine::probePluginHere (juce::File (args[p + 1].unquoted()));
+                    const bool written = juce::File (args[o + 1].unquoted()).replaceWithText (ms::engine::probeAnswer (entry));
+                    setApplicationReturnValue (written ? 0 : 3);
+                    quit();
+                    return;
+                }
+            }
+
             ms::app::applog::start (getApplicationVersion());
             juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
             content = new ms::app::MainComponent();

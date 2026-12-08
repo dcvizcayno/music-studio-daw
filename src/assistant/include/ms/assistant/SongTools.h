@@ -34,9 +34,6 @@ namespace ms::assistant
         [[nodiscard]] juce::String toModelText() const;
     };
 
-    /** What the co-producer can do outside the song itself: transport, saving, undo and the
-        audio device (ADR-0047). The app implements it; it is called on the thread that owns
-        the song. Methods that act return an empty string on success, or what went wrong. */
     /** One mix stage (ADR-0049): the mix as it was when the stage started, so it can be put back. */
     struct MixStage
     {
@@ -47,6 +44,16 @@ namespace ms::assistant
         model::Project before;
     };
 
+    /** A plugin the app's scanner loaded successfully (ADR-0050). */
+    struct PluginChoice
+    {
+        juce::String name, vendor, format, path;
+        bool instrument = false;
+    };
+
+    /** What the co-producer can do outside the song itself: transport, saving, undo and the
+        audio device (ADR-0047). The app implements it; it is called on the thread that owns
+        the song. Methods that act return an empty string on success, or what went wrong. */
     class StudioHost
     {
     public:
@@ -70,6 +77,8 @@ namespace ms::assistant
         [[nodiscard]] virtual juce::var liveLevels() = 0;
         /** The co-producer's mix stages for the open song (kept by the app, outside undo). */
         [[nodiscard]] virtual std::vector<MixStage>& mixStages() = 0;
+        /** The scanned plugins that load (instruments and effects). */
+        [[nodiscard]] virtual std::vector<PluginChoice> plugins() = 0;
         /** Runs one of the `heavy` analysis tools (they render audio). */
         virtual ToolResult analyse (const juce::String& tool, const juce::var& input) = 0;
     };

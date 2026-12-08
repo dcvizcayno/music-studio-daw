@@ -54,6 +54,9 @@ namespace ms::app
                 deviceError = juce::String::fromUTF8 (outputOnly.message().c_str());
         }
 
+        if (const auto r = plugins.load (engine::PluginCatalog::defaultCacheFile()); r.failed())
+            applog::write ("Plugin cache: " + r.getErrorMessage());
+
         song = model::Project::createDemo();
         attachToSong();
         validateSelection();
@@ -64,11 +67,68 @@ namespace ms::app
     Studio::~Studio()
     {
         stopTimer();
+        scanner.reset();
         if (isRecording())
             audio.stopRecording();
         audio.closeDevice();
         if (recovery != nullptr)
             recovery->discard();  // a clean exit: the user already chose to save or discard
+    }
+
+    // Plugins ---------------------------------------------------------------------------
+    void Studio::scanPlugins (bool everything)
+    {
+        if (scanner != nullptr)
+        {
+            // One scan at a time: run this one again when the current one ends.
+            scanAgain = true;
+            scanAgainEverything = scanAgainEverything || everything;
+            return;
+        }
+        const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+        const auto probe = [exe] (const juce::File& f)
+        {
+            return engine::probePluginInChild ({ exe.getFullPathName(), "--probe-plugin", f.getFullPathName() }, f);
+        };
+        engine::PluginScanner::Callbacks cb;
+        cb.progress = [this] (int done, int total, const juce::String& name)
+        {
+            scanStatus = "Scanning " + juce::String (done + 1) + " of " + juce::String (total) + ": " + name;
+            listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        };
+        cb.found = [this] (engine::PluginEntry e)
+        {
+            if (! e.usable())
+                applog::write ("Plugin scan: " + e.path + ": " + e.error);
+            plugins.put (std::move (e));
+            listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        };
+        cb.finished = [this] (std::vector<juce::File> present, bool cancelled)
+        {
+            if (! cancelled)
+                plugins.keepOnly (present);   // uninstalled plugins drop out
+            if (const auto r = plugins.save (engine::PluginCatalog::defaultCacheFile()); r.failed())
+                applog::write ("Plugin cache: " + r.getErrorMessage());
+            scanStatus.clear();
+            scanner.reset();   // safe here: the callbacks outlive it, and its thread has posted its last message
+            if (scanAgain)
+            {
+                const auto all = scanAgainEverything;
+                scanAgain = scanAgainEverything = false;
+                scanPlugins (all);
+            }
+            listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        };
+        scanStatus = "Looking for plugins...";
+        scanner = std::make_unique<engine::PluginScanner> (engine::standardPluginFolders(), plugins, everything, probe, std::move (cb));
+        scanner->start();
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+    }
+
+    void Studio::stopPluginScan()
+    {
+        if (scanner != nullptr)
+            scanner->cancel();
     }
 
     // Autosave and recovery -------------------------------------------------------------

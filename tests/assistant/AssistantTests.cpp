@@ -907,6 +907,8 @@ namespace
         ToolResult analyse (const juce::String& tool, const juce::var&) override { return ToolResult::success (tool, {}); }
         std::vector<MixStage>& mixStages() override { return stages; }
         std::vector<MixStage> stages;
+        std::vector<PluginChoice> plugins() override { return pluginList; }
+        std::vector<PluginChoice> pluginList;
     };
 }
 
@@ -954,4 +956,44 @@ TEST_CASE ("Transport, save, undo and inputs go through the app", "[assistant][h
         CHECK (spec->needsHost);
         CHECK_FALSE (spec->editsSong);
     }
+}
+
+TEST_CASE ("Plugins are listed and added by name through the app", "[assistant][host][plugins]")
+{
+    model::Project p;
+    FakeHost host;
+    host.pluginList = { { "Warm Pad", "Acme", "VST3", "/p/Warm Pad.vst3", true },
+                        { "Warm Verb", "Acme", "CLAP", "/p/Warm Verb.clap", false },
+                        { "Space Echo", "Other", "VST3", "/p/Space Echo.vst3", false } };
+
+    auto r = SongTools::run (p, "list_plugins", json (R"({"kind": "effect"})"), &host);
+    REQUIRE (r.ok);
+    CHECK (r.data["plugins"].size() == 2);
+    r = SongTools::run (p, "list_plugins", json (R"({"search": "acme warm"})"), &host);
+    CHECK (r.data["plugins"].size() == 2);
+    CHECK_FALSE (SongTools::run (p, "list_plugins", json (R"({"kind": "synth"})"), &host).ok);
+
+    // An instrument by exact name, with its own channel.
+    r = SongTools::run (p, "add_plugin", json (R"({"plugin": "warm pad", "name": "Pads"})"), &host);
+    INFO (r.error);
+    REQUIRE (r.ok);
+    REQUIRE (p.instruments.size() == 1);
+    CHECK (p.instruments[0].kind == model::InstrumentKind::plugin);
+    CHECK (p.instruments[0].pluginPath == "/p/Warm Pad.vst3");
+    CHECK (p.instruments[0].name == "Pads");
+    const auto ch = p.instruments[0].mixerChannel;
+    CHECK (ch > 0);
+
+    // An effect by a unique prefix, on that channel.
+    r = SongTools::run (p, "add_plugin", json (("{\"plugin\": \"Space\", \"channel\": " + juce::String (ch) + "}").toRawUTF8()), &host);
+    REQUIRE (r.ok);
+    REQUIRE (p.mixer[static_cast<size_t> (ch)].effects.size() == 1);
+    CHECK (p.mixer[static_cast<size_t> (ch)].effects[0].pluginPath == "/p/Space Echo.vst3");
+
+    CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "Warm"})"), &host).ok);                       // two fit
+    CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "Space Echo"})"), &host).ok);                 // effect without a channel
+    CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "Space Echo", "as": "instrument"})"), &host).ok);
+    CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "/elsewhere/Evil.vst3"})"), &host).ok);       // only scanned plugins
+    CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "Warm Pad"})")).ok);                          // needs the app
+    CHECK (SongTools::find ("add_plugin")->editsSong);
 }
