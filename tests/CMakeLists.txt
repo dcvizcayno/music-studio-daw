@@ -74,6 +74,11 @@ add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp)
 target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
 
+# Video through the user's FFmpeg (skipped where FFmpeg is not installed), and the song's video key.
+add_executable(ms_video_tests app/VideoTests.cpp)
+target_link_libraries(ms_video_tests PRIVATE ms_video ms_songfile Catch2::Catch2WithMain)
+catch_discover_tests(ms_video_tests)
+
 # Audio clip editor: edits in memory, clip window maths and new files on disk.
 add_executable(ms_audioedit_tests app/AudioEditTests.cpp)
 target_link_libraries(ms_audioedit_tests PRIVATE ms_audioedit Catch2::Catch2WithMain)

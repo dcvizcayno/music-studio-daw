@@ -166,6 +166,16 @@ namespace ms::app
         // MIDI files
         /** Imports a MIDI file as new tracks at `atBeat` (one undo step). */
         core::Result importMidi (const juce::File&, double atBeat);
+
+        // Video (ADR-0051)
+        /** Attaches a video (replacing any other) starting at the song start. One undo step.
+            Returns what went wrong, or an empty string. */
+        juce::String importVideo (const juce::File&);
+        void removeVideo();
+        /** Where the video's first frame plays, in song seconds. One undo step. */
+        void setVideoStart (double songSeconds);
+        /** Shows or hides the video lane and the player (saved with the song, not an undo step). */
+        void setVideoShown (bool lane, bool player);
         /** Adds an audio file as a clip at `atBeat` on the track (a new track named after the
             file when the track does not exist). One undo step; nothing changes if it cannot be read. */
         core::Result importAudio (const juce::File&, double atBeat, model::Id trackId = model::invalidId);
