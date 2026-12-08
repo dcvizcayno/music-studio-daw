@@ -532,6 +532,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - The video lane sits under the ruler with thumbnails on a fixed video time grid; its menu replaces or removes the video, moves its start to the playhead or the song start and hides the lane or player. The player is a separate window with a fixed aspect, timecode and frame number.
 - **Consequences:** Any format the user's FFmpeg reads works (tests make MP4, MKV, MOV, AVI, WebM and WMV when the encoders exist). Video has no audio track of its own in the song yet (import its sound as an audio clip). Real-time smoothness depends on the machine and FFmpeg build; it could not be checked in the build container (no audio device).
 
+## ADR-0052: Release packages and build identity
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part Q)
+- **Context:** The parity script (ENV-01, ENV-08) installs a Windows setup and a portable zip, copies the macOS app from a disk image and runs a Linux x86_64 AppImage, checks that each reports the intended build, that uninstalling keeps saved songs, and that logs and crash dumps land in the right place for installed and portable copies.
+- **Decision:**
+  - Every build carries a build identity: the commit (CI passes it as `MS_BUILD_ID`; a local build asks git at configure time, else "local"), generated into one source file so a new commit recompiles only that file. About, the first log line and `--version [file]` show "version (build id, package kind)", where the kind is portable, AppImage or installed.
+  - Windows: an Inno Setup 6 script (`packaging/windows/MusicStudio.iss`) installs for all users under Program Files with a Start menu entry and the `.mssong` association; uninstalling removes only the app's own files. The portable zip holds the app, `Sounds/` and a `portable` file, which keeps logs next to the app (ADR-0029). CI installs the setup silently, launches it, uninstalls it and checks the app is gone, and launches the unzipped portable copy.
+  - Linux: an AppImage made by `packaging/linux/make-appimage.sh` with appimagetool (downloaded in CI, its checksum logged; a build tool only, its MIT runtime heads the file). The app links libstdc++ and libgcc statically; ALSA, fontconfig, freetype and X11 come from the system, as AppImage guidance recommends. CI launches the AppImage and renders the demo through it.
+  - macOS keeps the ad-hoc signed disk image from increment 3, now also checked with `--version`.
+  - A new app icon (graphite tile, one violet signal, a sound wave settling on a staff) in `resources/icon`, used for all three systems.
+  - `--crash-test` crashes on purpose after start so a tester can check the crash summary and, on Windows, the minidump.
+- **Consequences:** Before selling the app, buy an Inno Setup commercial licence (the author's request for commercial users) alongside the JUCE licence. Downloads are still unsigned (SmartScreen, Gatekeeper right-click > Open); signing and notarisation need the owner's certificates. The AppImage needs glibc 2.39 or newer because CI builds on Ubuntu 24.04; an older baseline would need an older build image. appimagetool is fetched from its "continuous" release, which cannot be pinned by version; the logged checksum makes changes visible.
+
 ---
 
 ## Dependency and licence register
@@ -550,4 +563,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
 | GeneralUser GS | 2.0.3 (684543d) | Its own licence (`third_party/generaluser-gs/LICENSE.txt`): free use in software and music; sample origins not fully confirmed by the author | General MIDI sound set | Yes, next to the app (review before a commercial release) |
 | Bravura music font | upstream master (37b1943) | SIL OFL 1.1 | Sheet music glyphs, embedded | Yes (OFL allows bundling) |
 | FFmpeg (ffmpeg, ffprobe) | user installed | LGPL or GPL, depending on the build | Video import, stills and playback, run as separate programs | No (user installs it, ADR-0051) |
+| Inno Setup | 6 (CI image) | Inno Setup licence (permissive); the author requests a paid commercial licence from for-profit users above USD 5,000 a year in revenue (jrsoftware.org/isorder.php, not strictly required) | Builds the Windows setup | Its setup and uninstall stubs, yes |
+| appimagetool and AppImage type 2 runtime | continuous (checksum in CI log) | MIT | Builds the Linux AppImage | The runtime, at the start of the AppImage |
 | Instrument Serif typeface | upstream 2022 release | SIL OFL 1.1 | Editorial headings, embedded | Yes (OFL allows bundling) |

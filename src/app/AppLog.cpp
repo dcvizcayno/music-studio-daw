@@ -70,6 +70,28 @@ namespace ms::app::applog
        #endif
     }
 
+    juce::String packageKind()
+    {
+        const auto appFolder = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+        if (isPortable (appFolder))
+            return "portable";
+        if (juce::SystemStats::getEnvironmentVariable ("APPIMAGE", {}).isNotEmpty())
+            return "AppImage";
+       #if JUCE_WINDOWS
+        if (appFolder.getChildFile ("unins000.exe").existsAsFile())
+            return "installed";
+       #endif
+        return {};
+    }
+
+    juce::String describeBuild (const juce::String& appVersion, const juce::String& buildId)
+    {
+        juce::String text = appVersion + " (build " + buildId;
+        if (const auto kind = packageKind(); kind.isNotEmpty())
+            text << ", " << kind;
+        return text + ")";
+    }
+
     juce::File currentLog()   { return folder().getChildFile ("Music Studio.log"); }
     juce::File previousLog()  { return folder().getChildFile ("Music Studio.prev.log"); }
     juce::File crashSummary() { return folder().getChildFile ("Music Studio-crash.txt"); }
