@@ -127,9 +127,15 @@ namespace
         return found;
     }
 
+    /** Sample index for a time, clamped to the buffer before converting (no int overflow). */
+    int sampleAt (const juce::AudioBuffer<float>& b, double seconds, double sr)
+    {
+        return static_cast<int> (std::clamp (seconds * sr, 0.0, static_cast<double> (b.getNumSamples())));
+    }
+
     double rms (const juce::AudioBuffer<float>& b, int channel, double from, double to, double sr = rate)
     {
-        const int a = std::max (0, static_cast<int> (from * sr)), z = std::min (b.getNumSamples(), static_cast<int> (to * sr));
+        const int a = sampleAt (b, from, sr), z = sampleAt (b, to, sr);
         double sum = 0.0;
         for (int i = a; i < z; ++i)
             sum += b.getSample (channel, i) * b.getSample (channel, i);
@@ -138,7 +144,7 @@ namespace
 
     double peak (const juce::AudioBuffer<float>& b, double from = 0.0, double to = 1.0e9, double sr = rate)
     {
-        const int a = std::max (0, static_cast<int> (from * sr)), z = std::min (b.getNumSamples(), static_cast<int> (to * sr));
+        const int a = sampleAt (b, from, sr), z = sampleAt (b, to, sr);
         float p = 0.0f;
         for (int c = 0; c < b.getNumChannels(); ++c)
             for (int i = a; i < z; ++i)
@@ -149,7 +155,7 @@ namespace
     /** Level of one frequency (Goertzel), over [from, to) seconds of a channel. */
     double magnitudeAt (const juce::AudioBuffer<float>& b, int channel, double hz, double from, double to, double sr = rate)
     {
-        const int a = static_cast<int> (from * sr), z = std::min (b.getNumSamples(), static_cast<int> (to * sr));
+        const int a = sampleAt (b, from, sr), z = sampleAt (b, to, sr);
         const double w = 2 * pi * hz / sr, c = 2 * std::cos (w);
         double s1 = 0, s2 = 0;
         for (int i = a; i < z; ++i)
