@@ -1,0 +1,4 @@
+#!/bin/sh
+# Music Studio AppImage entry point (ADR-0052). The binary finds Sounds/ next to itself.
+here="$(dirname "$(readlink -f "$0")")"
+exec "$here/usr/lib/music-studio/Music Studio" "$@"

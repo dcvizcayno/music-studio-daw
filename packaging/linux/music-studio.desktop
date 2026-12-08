@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Music Studio
+Comment=Write, record and mix songs
+Exec=music-studio %f
+Icon=music-studio
+Categories=AudioVideo;Audio;
+Terminal=false

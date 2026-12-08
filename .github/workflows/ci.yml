@@ -100,7 +100,9 @@ jobs:
             ccache --max-size=2G
             launcher="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
           fi
-          cmake -S . -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release $launcher
+          sha="${{ github.event.pull_request.head.sha || github.sha }}"
+          cmake -S . -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release -DMS_BUILD_ID="${sha:0:7}" $launcher
+          echo "MS_BUILD_ID=${sha:0:7}" >> "$GITHUB_ENV"
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -164,24 +166,66 @@ jobs:
           cp -R "/tmp/msdmg/Music Studio.app" /tmp/
           hdiutil detach /tmp/msdmg
           codesign --verify --deep --strict "/tmp/Music Studio.app"
+          "/tmp/Music Studio.app/Contents/MacOS/Music Studio" --version /tmp/version.txt
+          cat /tmp/version.txt
+          grep -q "build $MS_BUILD_ID" /tmp/version.txt
           "/tmp/Music Studio.app/Contents/MacOS/Music Studio" --render /tmp/launch-check.wav
           test -s /tmp/launch-check.wav
 
-      - name: Package app (Linux)
+      # Linux ships as an AppImage (ADR-0052). appimagetool is a build tool only; its runtime
+      # (MIT) becomes the start of the AppImage. The check launches the AppImage itself.
+      - name: Package app (Linux AppImage)
         if: runner.os == 'Linux'
         run: |
-          mkdir -p package
-          test -s "build/src/app/MusicStudio_artefacts/Release/Sounds/GeneralUser-GS.sf2"
-          tar -czf package/MusicStudio-Linux.tar.gz -C build/src/app/MusicStudio_artefacts/Release "Music Studio" Sounds
+          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          echo "appimagetool sha256: $(sha256sum /tmp/appimagetool | cut -d' ' -f1)"
+          packaging/linux/make-appimage.sh build/src/app/MusicStudio_artefacts/Release package /tmp/appimagetool
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          ./package/MusicStudio-Linux-x86_64.AppImage --version /tmp/version.txt
+          cat /tmp/version.txt
+          grep -q "build $MS_BUILD_ID, AppImage" /tmp/version.txt
+          xvfb-run -a ./package/MusicStudio-Linux-x86_64.AppImage --render /tmp/launch-check.wav
+          test -s /tmp/launch-check.wav
 
+      # Windows ships as a setup (Inno Setup, all users, Start menu) and a portable zip whose
+      # "portable" file keeps logs next to the app. Both are installed and launched here.
       - name: Package app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force package | Out-Null
-          Copy-Item "build/src/app/MusicStudio_artefacts/Release/Music Studio.exe" package/
-          Copy-Item -Recurse "build/src/app/MusicStudio_artefacts/Release/Sounds" package/
-          if (-not (Test-Path "package/Sounds/GeneralUser-GS.sf2")) { throw "General MIDI SoundFont missing from the package" }
+          $ErrorActionPreference = 'Stop'
+          $release = "build/src/app/MusicStudio_artefacts/Release"
+          if (-not (Test-Path "$release/Sounds/GeneralUser-GS.sf2")) { throw "General MIDI SoundFont missing" }
+          New-Item -ItemType Directory -Force package, portable | Out-Null
+
+          # Portable zip
+          Copy-Item "$release/Music Studio.exe" portable/
+          Copy-Item -Recurse "$release/Sounds" portable/
+          Set-Content portable/portable "This file makes Music Studio keep its logs in this folder."
+          Compress-Archive -Path portable/* -DestinationPath package/MusicStudio-Windows-Portable.zip
+          Expand-Archive package/MusicStudio-Windows-Portable.zip -DestinationPath "$env:RUNNER_TEMP/ms-portable"
+          Start-Process -Wait "$env:RUNNER_TEMP/ms-portable/Music Studio.exe" -ArgumentList '--version', "$env:RUNNER_TEMP/portable-version.txt"
+          Get-Content "$env:RUNNER_TEMP/portable-version.txt"
+          if (-not (Select-String -Quiet "build $env:MS_BUILD_ID, portable" "$env:RUNNER_TEMP/portable-version.txt")) { throw "portable build reports the wrong build" }
+
+          # Setup
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$((Select-String -Path CMakeLists.txt -Pattern 'VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value)" "/DBuildId=$env:MS_BUILD_ID" "/DSourceDir=$((Resolve-Path $release).Path)" "/DOutputDir=$((Resolve-Path package).Path)" packaging/windows/MusicStudio.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+
+          # Install silently, launch the installed copy, uninstall, check the app is gone.
+          Start-Process -Wait package/MusicStudio-Windows-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          $installed = "$env:ProgramFiles\Music Studio\Music Studio.exe"
+          if (-not (Test-Path $installed)) { throw "setup did not install the app" }
+          Start-Process -Wait $installed -ArgumentList '--version', "$env:RUNNER_TEMP/installed-version.txt"
+          Get-Content "$env:RUNNER_TEMP/installed-version.txt"
+          if (-not (Select-String -Quiet "build $env:MS_BUILD_ID, installed" "$env:RUNNER_TEMP/installed-version.txt")) { throw "installed build reports the wrong build" }
+          Start-Process -Wait "$env:ProgramFiles\Music Studio\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          Start-Sleep -Seconds 3
+          if (Test-Path $installed) { throw "uninstall left the app behind" }
 
       - name: Upload app
         uses: actions/upload-artifact@v4
