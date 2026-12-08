@@ -227,11 +227,16 @@ namespace ms::app
         if (unit == "%")
             return juce::String (juce::roundToInt (v * 100.0)) + "%";
         if (unit == "Hz")
-            return v >= 1000.0 ? juce::String (v / 1000.0, v >= 10000.0 ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
+            return v >= 1000.0 ? juce::String (v / 1000.0, v >= 10000.0 ? 1 : 2) + " kHz"
+                 : v < 10.0 ? juce::String (v, 2) + " Hz" : juce::String (juce::roundToInt (v)) + " Hz";
         if (unit == "ms")
             return juce::String (v, v < 10.0 ? 1 : 0) + " ms";
         if (unit == "dB")
             return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB";
+        if (unit == "st")
+            return (std::round (v) > 0.0 ? "+" : "") + juce::String (juce::roundToInt (v)) + " st";
+        if (unit == "ct")
+            return (v > 0.5 ? "+" : "") + juce::String (juce::roundToInt (v)) + " ct";
         if (unit == ":1")
             return juce::String (v, 1) + ":1";
         if (unit == "beats")
