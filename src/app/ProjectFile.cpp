@@ -753,7 +753,7 @@ namespace ms::app
                     for (const auto& sv : *sends)
                         if (static_cast<int> (m.sends.size()) < model::MixerChannel::maxSends)
                             m.sends.push_back ({ static_cast<int> (num (sv["target"], 0.0)),
-                                                 static_cast<float> (juce::jlimit (0.0, 1.25, num (sv["level"], 0.5))),
+                                                 static_cast<float> (juce::jlimit (0.0, static_cast<double> (model::Send::maxLevel), num (sv["level"], 0.5))),
                                                  flag (sv["preFader"], false), flag (sv["muted"], false), flag (sv["inverted"], false) });
                 p.mixer.push_back (m);
             }

@@ -361,6 +361,7 @@ namespace ms::engine
         loudness.prepare (sampleRate);
         smoothedL.fill (0.0f);
         smoothedR.fill (0.0f);
+        gainPrimed.fill (false);
 
         prepareRuntimesLocked();
     }
@@ -1833,6 +1834,12 @@ namespace ms::engine
             const auto targetR = state.audible ? state.gain.right : 0.0f;
             auto& gl = smoothedL[static_cast<size_t> (c)];
             auto& gr = smoothedR[static_cast<size_t> (c)];
+            if (! gainPrimed[static_cast<size_t> (c)])
+            {
+                gl = targetL;   // no fade-in from silence on the first block
+                gr = targetR;
+                gainPrimed[static_cast<size_t> (c)] = true;
+            }
             const auto stepL = (targetL - gl) / static_cast<float> (n);
             const auto stepR = (targetR - gr) / static_cast<float> (n);
 
@@ -2321,8 +2328,10 @@ namespace ms::engine
             auto* outL = bus.getWritePointer (0) + sampleOffset;
             auto* outR = bus.getWritePointer (1) + sampleOffset;
 
-            const auto first = std::max (0, static_cast<int> (std::ceil ((clip.startBeat - fromBeat) / beatsPerSample)));
-            const auto last = std::min (numSamples, static_cast<int> (std::ceil ((clip.endBeat - fromBeat) / beatsPerSample)));
+            // Half-open [start, end) in samples. The small tolerance stops rounding in beatsPerSample
+            // from playing one extra sample at the end (for a looping clip, the next pass's first sample).
+            const auto first = std::max (0, static_cast<int> (std::ceil ((clip.startBeat - fromBeat) / beatsPerSample - 1.0e-6)));
+            const auto last = std::min (numSamples, static_cast<int> (std::ceil ((clip.endBeat - fromBeat) / beatsPerSample - 1.0e-6)));
 
             for (int i = first; i < last; ++i)
             {

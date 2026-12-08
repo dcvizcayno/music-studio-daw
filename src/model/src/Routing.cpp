@@ -86,7 +86,7 @@ namespace ms::model::routing
             return false;
         Send s;
         s.target = target;
-        s.level = std::clamp (level, 0.0f, 1.25f);
+        s.level = std::clamp (level, 0.0f, Send::maxLevel);
         s.preFader = preFader;
         m.sends.push_back (s);
         return true;

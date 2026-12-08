@@ -1551,7 +1551,7 @@ namespace ms::assistant
         {
             const auto ch = a.integer ("channel", 1, model::Project::maxMixerChannels - 1, true);
             const auto target = a.integer ("target", 1, model::Project::maxMixerChannels - 1, true);
-            const auto level = a.number ("level_db", -100.0, 2.0);
+            const auto level = a.number ("level_db", -100.0, model::Send::maxLevelDb);
             const auto pre = a.boolean ("pre_fader");
             const auto remove = a.boolean ("remove");
             const auto muted = a.boolean ("muted");
@@ -1617,7 +1617,7 @@ namespace ms::assistant
         {
             const auto group = a.boolean ("to_new_group");
             const auto sendTo = a.integer ("send_to", 1, model::Project::maxMixerChannels - 1);
-            const auto level = a.number ("level_db", -100.0, 2.0);
+            const auto level = a.number ("level_db", -100.0, model::Send::maxLevelDb);
             const auto raw = a.raw ("channels");
             if (! a.ok()) return ToolResult::failure (a.error);
             std::vector<int> channels;
@@ -2196,7 +2196,7 @@ namespace ms::assistant
                     { { "set_send", "Create, change or remove a send from one channel to another (an aux or bus, never the master). Max 4 per channel.",
                         schema ({ { "channel", prop ("integer", "Source channel, 1 or more.") },
                                   { "target", prop ("integer", "Destination channel, 1 or more.") },
-                                  { "level_db", prop ("number", "Send level in dB, -100..+2. Default -6 for a new send.") },
+                                  { "level_db", prop ("number", "Send level in dB, -100..+6. Default -6 for a new send.") },
                                   { "pre_fader", prop ("boolean", "Tap before the source's fader.") },
                                   { "muted", prop ("boolean", "Silence the send but keep it.") },
                                   { "invert", prop ("boolean", "Flip the send's polarity.") },
