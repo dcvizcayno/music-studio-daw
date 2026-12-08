@@ -545,6 +545,20 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - `--crash-test` crashes on purpose after start so a tester can check the crash summary and, on Windows, the minidump.
 - **Consequences:** Before selling the app, buy an Inno Setup commercial licence (the author's request for commercial users) alongside the JUCE licence. Downloads are still unsigned (SmartScreen, Gatekeeper right-click > Open); signing and notarisation need the owner's certificates. The AppImage needs glibc 2.39 or newer because CI builds on Ubuntu 24.04; an older baseline would need an older build image. appimagetool is fetched from its "continuous" release, which cannot be pinned by version; the logged checksum makes changes visible.
 
+## ADR-0053: QA harness for the parity script, and the fixes it found
+
+- **Status:** Accepted (8 Dec 2026, QA run of `Test Scripts Music Studio DAW.md`)
+- **Context:** The parity script is manual. Many of its pass conditions are numbers (frame counts, delay times, level changes, null residuals, frame-accurate seeks) that a person reads off a meter. Running it on main found three defects in those numbers.
+- **Decision:**
+  - `tests/qa/QaScriptTests.cpp` (`ms_qa_tests`, tag `[qa]`) measures the engine-level pass conditions of 30 cases with the script's own fixtures built in code (T timing, W waveform, S stems, tones, impulses, M MIDI). Test names start with the case id. `MS_QA_OUT` collects the measurements for a report; `MS_QA_VIDEO` points at video fixtures (the video case skips without them or without FFmpeg).
+  - Fix: every offline render (export, freeze, bounce, analysis) faded in over its first block (about 10 ms), because the per-channel fader smoothing started from silence. A channel's first block after `prepare()` now starts at the fader's value. Live playback is unchanged (the device runs before the transport starts).
+  - Fix: an audio clip could play one sample past its end (rounding in samples per beat), which on a looping clip is the first sample of the next pass. Clip sample ranges are now half-open with a small tolerance.
+  - Change: sends go up to +6 dB (`Send::maxLevel` = 2.0), as the script's aux test and common mixers expect; faders keep their +1.9 dB ceiling.
+  - Fix: exporting an empty loop or time range said "the song is empty"; it now says the range is empty and what to do.
+  - Fix: MP3 at 88.2 or 96 kHz was resampled by LAME to 48 kHz without a word. Export now refuses it with a reason, and the dialog greys those rates out for MP3.
+  - Fix: the kit list showed 9 of the 13 drum kits in the bundled GeneralUser GS set; Standard 2, Standard 3, Dance and CM-64 are now listed too.
+- **Consequences:** Songs keep loading (send levels were already at most 1.25). The QA harness runs in CI with the other tests; it renders a few minutes of audio in total.
+
 ---
 
 ## Dependency and licence register

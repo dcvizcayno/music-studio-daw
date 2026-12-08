@@ -74,9 +74,12 @@ namespace ms::model::gm
 
     const std::vector<Kit>& kits()
     {
-        static const std::vector<Kit> list { { 0, "Standard kit" }, { 8, "Room kit" }, { 16, "Power kit" },
-                                             { 24, "Electronic kit" }, { 25, "TR-808 kit" }, { 32, "Jazz kit" },
-                                             { 40, "Brush kit" }, { 48, "Orchestra kit" }, { 56, "SFX kit" } };
+        // Every kit in the bundled GeneralUser GS set (bank 128).
+        static const std::vector<Kit> list { { 0, "Standard kit" }, { 1, "Standard 2 kit" }, { 2, "Standard 3 kit" },
+                                             { 8, "Room kit" }, { 16, "Power kit" }, { 24, "Electronic kit" },
+                                             { 25, "TR-808 kit" }, { 26, "Dance kit" }, { 32, "Jazz kit" },
+                                             { 40, "Brush kit" }, { 48, "Orchestra kit" }, { 56, "SFX kit" },
+                                             { 127, "CM-64 kit" } };
         return list;
     }
 

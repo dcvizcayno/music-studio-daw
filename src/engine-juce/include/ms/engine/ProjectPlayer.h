@@ -337,6 +337,10 @@ namespace ms::engine
         std::array<std::atomic<model::Id>, maxOverrides> automationOverrides {};
         std::array<PeakHold, numChannels> peaks;
         std::array<float, numChannels> smoothedL {}, smoothedR {};
+        /** False until a channel's fader gain has been applied once after prepare(): the first
+            block starts at the fader's value instead of fading in from silence, so an offline
+            render (export, freeze, bounce) keeps the attack at the start of its range. */
+        std::array<bool, numChannels> gainPrimed {};
         Snapshot* lastSeen = nullptr;
         const float* const* blockInputs = nullptr;   // the current process() call's audio input
         int blockNumInputs = 0;
