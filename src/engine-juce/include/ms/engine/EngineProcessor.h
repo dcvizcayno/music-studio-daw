@@ -56,7 +56,9 @@ namespace ms::engine
         [[nodiscard]] bool isPlaying() const;
 
         // Recording
-        core::Result startRecording (const std::filesystem::path& file);
+        /** Records inputs firstInput .. firstInput + numChannels - 1 (numChannels 1 or 2, fewer
+            if the device has fewer). */
+        core::Result startRecording (const std::filesystem::path& file, int firstInput = 0, int numChannels = 2);
         void stopRecording();
         [[nodiscard]] bool isRecording() const noexcept { return recording.load (std::memory_order_acquire); }
 
@@ -111,6 +113,7 @@ namespace ms::engine
         juce::SpinLock writerLock;
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;  // guarded by writerLock
         int writerChannels = 0;                                            // guarded by writerLock
+        int writerFirst = 0;                                               // guarded by writerLock
         std::atomic<bool> recording { false };
         std::atomic<double> recordStartBeat { noRecordStart };
         ProjectPlayer player;

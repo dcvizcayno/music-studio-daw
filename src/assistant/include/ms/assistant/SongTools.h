@@ -16,6 +16,30 @@ namespace ms::assistant
         juce::String description;
         juce::var inputSchema;
         bool editsSong = true;   ///< false for read-only tools
+        bool needsHost = false;  ///< works on the running app (transport, files, devices), see StudioHost
+    };
+
+    /** What the co-producer can do outside the song itself: transport, saving, undo and the
+        audio device (ADR-0047). The app implements it; it is called on the thread that owns
+        the song. Methods that act return an empty string on success, or what went wrong. */
+    class StudioHost
+    {
+    public:
+        virtual ~StudioHost() = default;
+
+        /** { playing, recording, bar, beat_in_bar, seconds, bpm, time_signature, loop }. */
+        [[nodiscard]] virtual juce::var transportState() = 0;
+        virtual juce::String play() = 0;
+        virtual juce::String stop() = 0;
+        /** Starts recording on the armed track (or stops a recording in progress). */
+        virtual juce::String record() = 0;
+        virtual juce::String goToBeat (double beat) = 0;
+        /** Saves to the song's file; fails for a song that was never saved. */
+        virtual juce::String save() = 0;
+        virtual juce::String undo() = 0;
+        virtual juce::String redo() = 0;
+        /** The audio device's active inputs, in order (1-based in what the user sees). */
+        [[nodiscard]] virtual std::vector<std::string> inputs() = 0;
     };
 
     struct ToolResult
@@ -45,8 +69,9 @@ namespace ms::assistant
             ("remove a bus"). Empty for every other call. */
         [[nodiscard]] static juce::String destructiveAction (const juce::String& name, const juce::var& input);
 
-        /** Runs one tool. Never throws; unknown tools and bad input return failure(). */
-        static ToolResult run (model::Project&, const juce::String& name, const juce::var& input);
+        /** Runs one tool. Never throws; unknown tools and bad input return failure(). Tools with
+            needsHost fail without a host. */
+        static ToolResult run (model::Project&, const juce::String& name, const juce::var& input, StudioHost* host = nullptr);
 
         /** A compact JSON description of the song, sized for a model's context. */
         [[nodiscard]] static juce::var describeSong (const model::Project&);

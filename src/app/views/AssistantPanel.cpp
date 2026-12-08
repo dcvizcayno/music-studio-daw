@@ -380,6 +380,94 @@ namespace ms::app
         bool busy = false;
     };
 
+    // ------------------------------------------------------------------------- host
+    /** The co-producer's view of the running app (ADR-0047). Runs on the message thread. */
+    class AssistantPanel::Host final : public as::StudioHost
+    {
+    public:
+        explicit Host (AssistantPanel& p) : panel (p) {}
+
+        juce::var transportState() override
+        {
+            auto& studio = panel.studio;
+            const auto& song = studio.project();
+            const auto beat = studio.playhead();
+            const auto perBar = song.beatsPerBar();
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("playing", studio.isPlaying());
+            o->setProperty ("recording", studio.isRecording());
+            o->setProperty ("bar", static_cast<int> (std::floor (beat / perBar)) + 1);
+            o->setProperty ("beat_in_bar", std::round ((std::fmod (beat, perBar) + 1.0) * 100.0) / 100.0);
+            o->setProperty ("seconds", std::round (song.secondsAt (beat) * 1000.0) / 1000.0);
+            o->setProperty ("bpm", song.bpm);
+            o->setProperty ("time_signature", juce::String (song.timeSigNumerator) + "/" + juce::String (song.timeSigDenominator));
+            o->setProperty ("loop", song.loopEnabled);
+            return juce::var (o);
+        }
+
+        juce::String play() override
+        {
+            if (! panel.studio.isPlaying())
+                panel.studio.togglePlay();
+            return panel.studio.isPlaying() ? juce::String() : "playback did not start: " + panel.studio.lastMessage();
+        }
+
+        juce::String stop() override
+        {
+            if (panel.studio.isRecording())
+                panel.studio.toggleRecord();
+            if (panel.studio.isPlaying())
+                panel.studio.stop();
+            return {};
+        }
+
+        juce::String record() override
+        {
+            auto& studio = panel.studio;
+            const auto wasRecording = studio.isRecording();
+            studio.toggleRecord();
+            if (! wasRecording && ! studio.isRecording())
+                return "recording did not start: " + studio.lastMessage();
+            return {};
+        }
+
+        juce::String goToBeat (double beat) override
+        {
+            panel.studio.setPlayhead (beat);
+            return {};
+        }
+
+        juce::String save() override
+        {
+            auto& studio = panel.studio;
+            if (studio.file() == juce::File())
+                return "this song has never been saved; ask the user to save it once with File > Save As";
+            const auto r = studio.saveTo (studio.file());
+            return r.ok() ? juce::String() : juce::String::fromUTF8 (r.message().c_str());
+        }
+
+        juce::String undo() override
+        {
+            if (! panel.studio.undo())
+                return "there is nothing to undo";
+            panel.checkpointTaken = false;   // the next edit starts a new undo step
+            return {};
+        }
+
+        juce::String redo() override
+        {
+            if (! panel.studio.redo())
+                return "there is nothing to redo";
+            panel.checkpointTaken = false;
+            return {};
+        }
+
+        std::vector<std::string> inputs() override { return panel.studio.inputNames(); }
+
+    private:
+        AssistantPanel& panel;
+    };
+
     // ------------------------------------------------------------------------- worker
     class AssistantPanel::Worker final : public juce::Thread
     {
@@ -470,7 +558,7 @@ namespace ms::app
             auto& studio = p.studio;
             const auto* spec = as::SongTools::find (name);
             if (spec == nullptr || ! spec->editsSong)
-                return as::SongTools::run (studio.project(), name, input);
+                return as::SongTools::run (studio.project(), name, input, p.host.get());
 
             auto before = studio.project();
             auto result = as::SongTools::run (studio.project(), name, input);
@@ -492,6 +580,7 @@ namespace ms::app
     {
         log = std::make_unique<Log>();
         composer = std::make_unique<Composer>();
+        host = std::make_unique<Host> (*this);
         conversation = std::make_unique<as::Conversation> (as::Conversation::defaultSystemPrompt());
 
         viewport.setViewedComponent (log.get(), false);

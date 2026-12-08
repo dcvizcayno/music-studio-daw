@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace ms::engine
 {
@@ -20,6 +21,7 @@ namespace ms::engine
         int activeOutputChannels = 0;
         int reportedInputLatencySamples = 0;   ///< As reported by the driver; may be inaccurate.
         int reportedOutputLatencySamples = 0;
+        std::vector<std::string> inputNames;   ///< the active inputs, in the order the engine sees them
     };
 
     /** Peak levels in linear gain (0 to 1+). Decays on read side are a UI concern. */
@@ -69,7 +71,8 @@ namespace ms::engine
         [[nodiscard]] virtual bool isPlaying() const = 0;
 
         // Recording the device input to a WAV file
-        virtual core::Result startRecording (const std::filesystem::path& file) = 0;
+        /** Records `numChannels` (1 or 2) active inputs starting at input `firstInput` (0-based). */
+        virtual core::Result startRecording (const std::filesystem::path& file, int firstInput, int numChannels) = 0;
         virtual void stopRecording() = 0;
         [[nodiscard]] virtual bool isRecording() const = 0;
 

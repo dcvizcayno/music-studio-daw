@@ -257,7 +257,14 @@ namespace ms::engine
         std::array<ChannelState, ProjectPlayer::numChannels> channels {};
         std::vector<int> order;   // channels 1..N in mixing order (sources before buses)
         std::vector<AutomationPlay> automation;
-        std::vector<int> monitorChannels;   // channels that play the audio input (tracks monitoring)
+        struct MonitorFeed
+        {
+            int channel = 1;   // mixer channel that plays the input
+            int first = 0;     // first device input
+            int count = 2;     // 1 = mono (to both sides), 2 = a stereo pair
+            bool operator== (const MonitorFeed&) const = default;
+        };
+        std::vector<MonitorFeed> monitorChannels;   // tracks monitoring their input (ADR-0047)
 
         struct PadPlay
         {
@@ -623,9 +630,10 @@ namespace ms::engine
         {
             const bool on = track.monitor == model::InputMonitor::always
                          || (track.monitor == model::InputMonitor::armed && track.armed);
-            const auto c = validChannel (track.mixerChannel);
-            if (on && ! track.muted && std::find (snap->monitorChannels.begin(), snap->monitorChannels.end(), c) == snap->monitorChannels.end())
-                snap->monitorChannels.push_back (c);
+            const Snapshot::MonitorFeed feed { validChannel (track.mixerChannel), track.input.first, track.input.channels };
+            if (on && ! track.muted && ! track.input.none()
+                && std::find (snap->monitorChannels.begin(), snap->monitorChannels.end(), feed) == snap->monitorChannels.end())
+                snap->monitorChannels.push_back (feed);
         }
 
         // Mixer: routing graph (order, accepted connections, solo-in-place), then each channel.
@@ -1566,7 +1574,8 @@ namespace ms::engine
                 peak = std::max ({ peak, std::abs (inL[i]), std::abs (inR[i]) });
             if (peak > inputLevel.load (std::memory_order_relaxed))
                 inputLevel.store (peak, std::memory_order_relaxed);
-            const bool masterMonitors = std::find (snap.monitorChannels.begin(), snap.monitorChannels.end(), 0) != snap.monitorChannels.end();
+            const bool masterMonitors = std::any_of (snap.monitorChannels.begin(), snap.monitorChannels.end(),
+                                                     [] (const auto& f) { return f.channel == 0; });
             if (snap.hearInput && ! masterMonitors && snap.channels[0].active)
             {
                 buses[0].addFrom (0, 0, inL, n);
@@ -1576,16 +1585,19 @@ namespace ms::engine
 
         if (blockNumInputs > 0 && ! snap.monitorChannels.empty())
         {
-            const auto* inL = blockInputs[0];
-            const auto* inR = blockNumInputs > 1 && blockInputs[1] != nullptr ? blockInputs[1] : inL;
-            if (inL != nullptr)
-                for (const auto c : snap.monitorChannels)
-                    if (snap.channels[static_cast<size_t> (c)].active)
-                    {
-                        auto& bus = buses[static_cast<size_t> (c)];
-                        bus.addFrom (0, 0, inL + offset, n);
-                        bus.addFrom (1, 0, inR + offset, n);
-                    }
+            for (const auto& f : snap.monitorChannels)
+            {
+                if (f.first >= blockNumInputs || ! snap.channels[static_cast<size_t> (f.channel)].active)
+                    continue;   // the device does not have this input
+                const auto* inL = blockInputs[f.first];
+                const auto* inR = f.count > 1 && f.first + 1 < blockNumInputs && blockInputs[f.first + 1] != nullptr
+                                    ? blockInputs[f.first + 1] : inL;
+                if (inL == nullptr)
+                    continue;
+                auto& bus = buses[static_cast<size_t> (f.channel)];
+                bus.addFrom (0, 0, inL + offset, n);
+                bus.addFrom (1, 0, inR + offset, n);
+            }
         }
 
         // 4. Automation at this chunk's song position (stopped too, so what you hear

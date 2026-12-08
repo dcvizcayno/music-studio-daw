@@ -75,6 +75,7 @@ namespace ms::app
         class Log;
         class Worker;
         class Composer;
+        class Host;
 
         void timerCallback() override;
         void projectChanged() override;
@@ -103,6 +104,7 @@ namespace ms::app
 
         std::unique_ptr<assistant::Conversation> conversation;
         std::unique_ptr<Worker> worker;
+        std::unique_ptr<Host> host;
         bool checkpointTaken = false;
         int activeChat = -1;            // index in the song's chat history, -1 until stored
         int loadedGeneration = -1;      // the song the panel shows chats for
