@@ -5,6 +5,7 @@
 #include <ms/assistant/AnthropicClient.h>
 
 #include <map>
+#include <vector>
 
 namespace ms::app
 {
@@ -105,6 +106,7 @@ namespace ms::app
         std::unique_ptr<assistant::Conversation> conversation;
         std::unique_ptr<Worker> worker;
         std::unique_ptr<Host> host;
+        std::vector<assistant::MixStage> mixStages;   // co-producer mix stages for the open song
         bool checkpointTaken = false;
         int activeChat = -1;            // index in the song's chat history, -1 until stored
         int loadedGeneration = -1;      // the song the panel shows chats for

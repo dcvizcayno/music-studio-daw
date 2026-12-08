@@ -905,6 +905,8 @@ namespace
         std::vector<std::string> inputs() override { return { "Mic", "Line", "Guitar" }; }
         juce::var liveLevels() override { return juce::var (new juce::DynamicObject()); }
         ToolResult analyse (const juce::String& tool, const juce::var&) override { return ToolResult::success (tool, {}); }
+        std::vector<MixStage>& mixStages() override { return stages; }
+        std::vector<MixStage> stages;
     };
 }
 

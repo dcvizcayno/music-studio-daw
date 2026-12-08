@@ -1,6 +1,8 @@
 #include "AnalysisTools.h"
 #include "MixAnalysis.h"
 
+#include <ms/assistant/SongTools.h>
+
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -189,4 +191,28 @@ TEST_CASE ("Analysis tools check their input", "[analysis]")
 
     std::atomic<bool> cancelled { true };
     CHECK_FALSE (app::runAnalysisTool (p, "analyze_levels", juce::JSON::parse ("{}"), cancelled).ok);
+}
+
+TEST_CASE ("A peak target is measured, applied with adjust_track_level and lands on target", "[analysis]")
+{
+    Folder folder;
+    auto p = songWith ({ { "Lead", folder.write ("lead.wav", sine (440.0, 0.5f)) } });
+    p.mixer.push_back ({ "Lead", 0.8f, 0.0f, false, false, {}, {}, 0 });
+    p.tracks[0].mixerChannel = 1;
+    const auto id = juce::String (static_cast<juce::int64> (p.tracks[0].id));
+
+    const auto plan = run (p, "measure_peak_target", "{\"track_id\": " + id + ", \"peak_dbfs\": -12}");
+    REQUIRE (plan["next"].isObject());
+    CHECK (plan["next"]["tool"].toString() == "adjust_track_level");
+    CHECK (static_cast<double> (plan["change_db"]) < 0.0);
+
+    const auto applied = assistant::SongTools::run (p, "adjust_track_level", plan["next"]["input"]);
+    INFO (applied.error);
+    REQUIRE (applied.ok);
+    const auto after = run (p, "measure_peak_target", "{\"track_id\": " + id + ", \"peak_dbfs\": -12}");
+    CHECK_THAT (static_cast<double> (after["peak_dbfs"]), WithinAbs (-12.0, 0.15));
+    CHECK_FALSE (after["next"].isObject());   // already on target
+
+    CHECK_FALSE (app::runAnalysisTool (p, "measure_peak_target", juce::JSON::parse ("{\"track_id\": " + id + ", \"peak_dbfs\": 3}"), noCancel).ok);
+    CHECK_FALSE (app::runAnalysisTool (p, "measure_peak_target", juce::JSON::parse ("{\"peak_dbfs\": -6}"), noCancel).ok);
 }

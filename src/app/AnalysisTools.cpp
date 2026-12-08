@@ -263,6 +263,55 @@ namespace ms::app
         }
     }
 
+    namespace
+    {
+        /** Measures a track's peak and works out the level change that lands it on a target.
+            Changes nothing: the model applies the change with adjust_track_level, so the edit
+            stays one visible, undoable step. */
+        ToolResult peakTargetTool (const model::Project& p, const var& in, const std::atomic<bool>& cancel)
+        {
+            double from = 0.0, to = -1.0;
+            juce::String error;
+            if (! rangeOf (p, in, from, to, error)) return ToolResult::failure (error);
+            const auto track = trackOf (p, in["track_id"], error, true);
+            if (! track) return ToolResult::failure (error);
+            const auto& t = in["peak_dbfs"];
+            if (! isNumber (t) || static_cast<double> (t) < -60.0 || static_cast<double> (t) > 0.0)
+                return ToolResult::failure ("'peak_dbfs' must be between -60 and 0");
+            const auto target = static_cast<double> (t);
+
+            analysis::Clip clip;
+            if (auto r = analysis::render (p, track, from, to, clip, &cancel); r.failed())
+                return ToolResult::failure (juce::String::fromUTF8 (r.message().c_str()));
+            const auto l = analysis::levels (clip);
+
+            auto o = obj();
+            put (o, "track", label (p, track));
+            put (o, "peak_dbfs", r1 (l.peakDbfs));
+            put (o, "target_peak_dbfs", r1 (target));
+            if (l.peakDbfs <= -100.0f)
+            {
+                put (o, "note", "the track is silent in this range, so there is no level to change");
+                return ToolResult::success (o, {});
+            }
+            const auto change = r1 (target - l.peakDbfs);
+            put (o, "change_db", change);
+            if (std::abs (change) < 0.1)
+            {
+                put (o, "note", "already on target");
+                return ToolResult::success (o, {});
+            }
+            auto next = obj();
+            put (next, "tool", "adjust_track_level");
+            auto nextIn = obj();
+            put (nextIn, "track_id", juce::String (static_cast<juce::int64> (*track)));
+            put (nextIn, "change_db", change);
+            put (next, "input", nextIn);
+            put (o, "next", next);
+            return ToolResult::success (o, {});
+        }
+    }
+
     assistant::ToolResult runAnalysisTool (const model::Project& p, const juce::String& name, const juce::var& input,
                                            const std::atomic<bool>& cancel)
     {
@@ -271,6 +320,7 @@ namespace ms::app
             const auto in = input.isObject() ? input : var (new juce::DynamicObject());
             if (name == "analyze_levels")  return levelsTool (p, in, cancel);
             if (name == "analyze_masking") return maskingTool (p, in, cancel);
+            if (name == "measure_peak_target") return peakTargetTool (p, in, cancel);
             if (name == "analyze_frequency" || name == "analyze_stereo" || name == "analyze_transients")
                 return singleTool (p, name, in, cancel);
             return ToolResult::failure ("unknown analysis '" + name + "'");
