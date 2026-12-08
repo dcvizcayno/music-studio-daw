@@ -39,7 +39,20 @@ An original, local-first DAW for artists who write, produce and record their own
 
 ### Not yet (planned)
 
-Tempo changes, audio clip stretch, reverse and crossfades, automation of sends, plugin delay compensation, a MIDI CC lane, MIDI export, a full plugin scanner, plugin sandboxing, keyboard-shortcut editor, command palette, the Song Map and Release Check features from the concept.
+Automation of sends, plugin delay compensation, MIDI export, plugins running in their own process while playing (they are scanned in one, ADR-0050), a keyboard-shortcut editor, a command palette, the Song Map from the concept, and signed and notarised downloads.
+
+## Install
+
+Each build on GitHub Actions (Actions > CI > a run > Artifacts) carries the app for each system. About shows the version, the build (commit) and how it was installed.
+
+| System | Package | Notes |
+| --- | --- | --- |
+| Windows 10 and 11 (64-bit) | `MusicStudio-Windows-Setup.exe` | Installs for all users with a Start menu entry and opens `.mssong` songs. Uninstall removes the app only, never your songs, settings or logs. Not code-signed yet, so SmartScreen asks once (More info > Run anyway) |
+| Windows, no install | `MusicStudio-Windows-Portable.zip` | Unzip anywhere and run `Music Studio.exe`. Logs stay in a `Logs` folder next to it |
+| macOS 11 and later | `MusicStudio-macOS.dmg` | Drag the app to Applications. Not notarised yet: the first time, right-click > Open |
+| Linux x86_64 | `MusicStudio-Linux-x86_64.AppImage` | `chmod +x` it and run it. Needs ALSA (and an X11 session or XWayland) and glibc 2.39 or later (Ubuntu 24.04, Fedora 40, Debian 13 or newer). Without FUSE, run it with `--appimage-extract-and-run` |
+
+Video import needs `ffmpeg` and `ffprobe` installed separately (ADR-0051).
 
 ## Build
 
@@ -98,6 +111,8 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 
 - `--screenshots <folder>` saves a PNG of each view and quits (used by CI).
 - `--render <file.wav>` renders the demo song offline and quits.
+- `--version [file]` prints (or writes to a file) the version, build and package kind, and quits.
+- `--crash-test` crashes on purpose shortly after starting, to check the crash notes (and the Windows minidump) in the logs folder.
 
 ## Principles
 

@@ -44,6 +44,7 @@ juce_add_gui_app(MusicStudio
     COMPANY_NAME "Danyel OZ"
     BUNDLE_ID "com.danyeloz.musicstudio"
     VERSION ${PROJECT_VERSION}
+    ICON_BIG "${PROJECT_SOURCE_DIR}/resources/icon/MusicStudio.png"
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Music Studio records audio from your inputs only when you press Record.")
 
@@ -78,7 +79,32 @@ target_sources(MusicStudio PRIVATE
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_model ms_juce ms_app_fonts)
 
+# Build identity shown in About, the log and --version, so a tester can tell which build a
+# package holds. CI passes the commit; a local build asks git, or says "local".
+set(MS_BUILD_ID "" CACHE STRING "Build identity (commit) shown in About")
+set(_ms_build_id "${MS_BUILD_ID}")
+if(_ms_build_id STREQUAL "")
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short=7 HEAD
+                        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+                        OUTPUT_VARIABLE _ms_build_id OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+    if(_ms_build_id STREQUAL "")
+        set(_ms_build_id "local")
+    endif()
+endif()
+# One generated file holds it, so a new commit recompiles that file only.
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/BuildId.cpp"
+     CONTENT "namespace ms::app { const char* buildId() { return \"@_ms_build_id@\"; } }\n" @ONLY)
+target_sources(MusicStudio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/BuildId.cpp")
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
+
+# Linux: carry the C++ runtime inside the binary, so the AppImage runs on distributions
+# with an older libstdc++ than the build machine (glibc is still the build machine's).
+if(UNIX AND NOT APPLE)
+    target_link_options(MusicStudio PRIVATE -static-libstdc++ -static-libgcc)
+endif()
 
 ms_enable_warnings(MusicStudio)
 

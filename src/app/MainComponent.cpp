@@ -785,7 +785,7 @@ namespace ms::app
     void MainComponent::showAbout()
     {
         juce::String text;
-        text << "Version " << juce::JUCEApplication::getInstance()->getApplicationVersion() << "\n"
+        text << "Version " << applog::describeBuild (juce::JUCEApplication::getInstance()->getApplicationVersion(), ms::app::buildId()) << "\n"
              << juce::SystemStats::getOperatingSystemName() << "\n\n"
              << "Copyright (c) 2026 Daniel Vizcayno. All rights reserved.\n\n"
              << "Built with JUCE. Uses TinySoundFont (MIT), GeneralUser GS (its own licence), the Inter, JetBrains Mono, "

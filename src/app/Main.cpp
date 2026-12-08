@@ -37,6 +37,7 @@ namespace
         const juce::String getApplicationName() override    { return "Music Studio"; }
         const juce::String getApplicationVersion() override { return MS_VERSION_STRING; }
         bool moreThanOneInstanceAllowed() override          { return true; }
+        static juce::String buildDescription()              { return ms::app::applog::describeBuild (MS_VERSION_STRING, ms::app::buildId()); }
 
         void initialise (const juce::String& commandLine) override
         {
@@ -57,7 +58,28 @@ namespace
                 }
             }
 
-            ms::app::applog::start (getApplicationVersion());
+            {
+                const auto args = juce::StringArray::fromTokens (commandLine, true);
+                // --version [file]: print (or write) the build description and quit. Packaging
+                // checks use the file form, since a Windows GUI app has no console.
+                if (const auto v = args.indexOf ("--version"); v >= 0)
+                {
+                    const auto text = "Music Studio " + buildDescription() + "\n";
+                    if (v + 1 < args.size() && ! args[v + 1].startsWith ("-"))
+                        juce::File::getCurrentWorkingDirectory().getChildFile (args[v + 1].unquoted()).replaceWithText (text);
+                    else
+                        std::fputs (text.toRawUTF8(), stdout);
+                    quit();
+                    return;
+                }
+            }
+
+            ms::app::applog::start (buildDescription());
+
+            // --crash-test: crash on purpose once the session is up, to check the crash notes
+            // (and the Windows minidump) a tester inspects. Never used by the app itself.
+            if (commandLine.contains ("--crash-test"))
+                juce::Timer::callAfterDelay (1500, [] { volatile int* nowhere = nullptr; *nowhere = 1; });
             juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
             content = new ms::app::MainComponent();
             mainWindow = std::make_unique<MainWindow> ("Untitled song  -  Music Studio", content);
