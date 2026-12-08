@@ -641,9 +641,19 @@ namespace ms::app
         struct AutomationDrag
         {
             struct Value { double beat; float value; };
+            /** point: one point; move: the selected points; bend: a segment's curve;
+                freehand: drawing; box: a selection rectangle. */
+            enum class Kind { point, move, bend, freehand, box };
             model::Id laneId = model::invalidId;
             int point = -1;
             bool dragging = false, checkpointTaken = false;
+            Kind kind = Kind::point;
+            std::vector<model::AutomationPoint> original;   // the lane's points when the drag began
+            std::vector<model::AutomationPoint> drawn;      // freehand points so far
+            std::vector<bool> originalSelected;
+            int segment = -1;
+            float startCurve = 0.0f;
+            juce::Point<float> start;
         };
 
         /** A row in the header column: a track or an automation lane. */
@@ -1033,14 +1043,42 @@ namespace ms::app
                 }
             };
             addAndMakeVisible (onButton);
+
+            modeButton.setTooltip ("Automation mode. Read plays the curve; Touch writes while you hold the control; "
+                                   "Latch writes from your first touch until you stop; Write writes the whole pass.");
+            modeButton.setWantsKeyboardFocus (false);
+            modeButton.onClick = [this] { showModeMenu(); };
+            addAndMakeVisible (modeButton);
             refresh();
         }
 
         void refresh() override
         {
             if (const auto* l = owner.studio.project().findLane (laneId))
+            {
                 onButton.setToggleState (l->enabled, juce::dontSendNotification);
+                static const char* letters[] { "R", "T", "L", "W" };
+                modeButton.setButtonText (letters[static_cast<int> (l->mode)]);
+                modeButton.setToggleState (l->mode != model::AutomationMode::read, juce::dontSendNotification);
+            }
             repaint();
+        }
+
+        void showModeMenu()
+        {
+            const auto* l = owner.studio.project().findLane (laneId);
+            if (l == nullptr)
+                return;
+            juce::PopupMenu m;
+            m.addItem (1, "Read: play the curve", true, l->mode == model::AutomationMode::read);
+            m.addItem (2, "Touch: write while you hold the control", true, l->mode == model::AutomationMode::touch);
+            m.addItem (3, "Latch: write from the first touch until stop", true, l->mode == model::AutomationMode::latch);
+            m.addItem (4, "Write: write the whole pass", true, l->mode == model::AutomationMode::write);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&modeButton), [&o = owner, id = laneId] (int r)
+            {
+                if (r > 0)
+                    o.studio.setLaneMode (id, static_cast<model::AutomationMode> (r - 1));
+            });
         }
 
         void paint (juce::Graphics& g) override
@@ -1058,9 +1096,11 @@ namespace ms::app
             g.fillRect (r.removeFromLeft (2).reduced (0, 8));
 
             auto text = r.reduced (space::md, 0).withTrimmedRight (30);
-            g.setColour (colour::textFaint);
+            g.setColour (l->mode == model::AutomationMode::read ? colour::textFaint : colour::record);
             g.setFont (font (type::caption, Weight::semibold));
-            g.drawText ("AUTOMATION", text.removeFromTop (24).withTrimmedTop (8), juce::Justification::centredLeft);
+            g.drawText (l->mode == model::AutomationMode::read ? juce::String ("AUTOMATION")
+                                                               : "AUTOMATION  " + juce::String (model::automationModeName (l->mode)).toUpperCase(),
+                        text.removeFromTop (24).withTrimmedTop (8), juce::Justification::centredLeft);
             g.setColour (automation::isPlayable (song, *l) ? colour::text : colour::danger);
             g.setFont (font (type::label, Weight::medium));
             g.drawText (automation::name (song, *l), text.removeFromTop (18), juce::Justification::centredLeft, true);
@@ -1075,6 +1115,7 @@ namespace ms::app
         void resized() override
         {
             onButton.setBounds (getLocalBounds().reduced (space::sm, 0).removeFromRight (20).withY (12).withHeight (18));
+            modeButton.setBounds (getLocalBounds().reduced (space::sm, 0).removeFromRight (24).withY (36).withHeight (20));
         }
 
         void mouseDown (const juce::MouseEvent& e) override
@@ -1110,6 +1151,7 @@ namespace ms::app
         ArrangementView& owner;
         model::Id laneId;
         PillToggle onButton { "A", colour::accent };
+        juce::TextButton modeButton { "R" };
     };
 
     // =================================================================================
@@ -1159,7 +1201,8 @@ namespace ms::app
                 }
                 else
                 {
-                    rows[i]->setBounds (0, owner.laneRowY (static_cast<int> (i - trackCount)), getWidth(), size::trackHeight);
+                    const auto lane = static_cast<int> (i - trackCount);
+                    rows[i]->setBounds (0, owner.laneRowY (lane), getWidth(), owner.laneHeight (lane));
                 }
             }
         }
@@ -1169,7 +1212,7 @@ namespace ms::app
         void paint (juce::Graphics& g) override
         {
             g.fillAll (colour::panel);
-            const auto bottom = owner.rowCount() * size::trackHeight - owner.scrollY;
+            const auto bottom = owner.contentHeight() - owner.scrollY;
             if (bottom < getHeight())
             {
                 g.setColour (colour::textFaint);
@@ -1344,6 +1387,7 @@ namespace ms::app
             // Automation lanes, below the tracks
             for (size_t i = 0; i < song.automation.size(); ++i)
                 drawLane (g, song, song.automation[i], static_cast<int> (i));
+            drawSelectionBox (g);
 
             if (owner.dropHighlightBeat >= 0.0)
             {
@@ -1482,7 +1526,7 @@ namespace ms::app
         juce::Rectangle<float> laneArea (int laneIndex) const
         {
             const auto y = owner.laneRowY (laneIndex);
-            return juce::Rectangle<float> (0.0f, static_cast<float> (y), static_cast<float> (getWidth()), static_cast<float> (size::trackHeight))
+            return juce::Rectangle<float> (0.0f, static_cast<float> (y), static_cast<float> (getWidth()), static_cast<float> (owner.laneHeight (laneIndex)))
                 .reduced (0.0f, 8.0f);
         }
 
@@ -1496,13 +1540,14 @@ namespace ms::app
         void drawLane (juce::Graphics& g, const model::Project& song, const model::AutomationLane& l, int index)
         {
             const auto rowY = owner.laneRowY (index);
-            if (rowY > getHeight() || rowY + size::trackHeight < 0)
+            const auto rowHeight = owner.laneHeight (index);
+            if (rowY > getHeight() || rowY + rowHeight < 0)
                 return;
 
             g.setColour (colour::panel.withAlpha (0.55f));
-            g.fillRect (0, rowY, getWidth(), size::trackHeight);
+            g.fillRect (0, rowY, getWidth(), rowHeight);
             g.setColour (colour::hairline);
-            g.fillRect (0, rowY + size::trackHeight - 1, getWidth(), 1);
+            g.fillRect (0, rowY + rowHeight - 1, getWidth(), 1);
 
             const auto area = laneArea (index);
             const auto on = l.enabled && automation::isPlayable (song, l);
@@ -1516,7 +1561,7 @@ namespace ms::app
                 g.drawDashedLine ({ 0.0f, y, static_cast<float> (getWidth()), y }, dashes, 2, 1.0f);
                 g.setFont (font (type::caption));
                 const auto hint = area.toNearestInt().withTrimmedLeft (space::md);
-                g.drawText ("Click to add a point. Drag points to shape the curve; double-click one to delete it.",
+                g.drawText ("Click to add a point, Ctrl-drag (or the pen) to draw. Alt-drag a segment bends it; Shift-drag selects points.",
                             y < area.getCentreY() ? hint.withTrimmedTop (hint.getHeight() / 2) : hint.withTrimmedBottom (hint.getHeight() / 2),
                             juce::Justification::centredLeft, true);
                 return;
@@ -1526,9 +1571,25 @@ namespace ms::app
             juce::Path curve;
             const auto first = pointPosition (song, l, l.points.front(), area);
             curve.startNewSubPath (0.0f, first.y);
-            for (const auto& pt : l.points)
+            for (size_t i = 0; i < l.points.size(); ++i)
             {
+                const auto& pt = l.points[i];
                 const auto pos = pointPosition (song, l, pt, area);
+                if (i > 0 && std::abs (l.points[i - 1].curve) > 1.0e-4f)
+                {
+                    // A bent segment: follow the curve in small steps.
+                    const auto& a = l.points[i - 1];
+                    const auto from = pointPosition (song, l, a, area);
+                    const auto steps = juce::jlimit (4, 48, static_cast<int> ((pos.x - from.x) / 6.0f));
+                    for (int k = 1; k < steps; ++k)
+                    {
+                        const auto t = static_cast<float> (k) / static_cast<float> (steps);
+                        const auto beat = a.beat + (pt.beat - a.beat) * t;
+                        const auto value = l.valueAt (beat);
+                        curve.lineTo (std::max (0.0f, static_cast<float> (owner.beatToX (beat))),
+                                      area.getBottom() - automation::toNorm (song, l, value) * area.getHeight());
+                    }
+                }
                 curve.lineTo (std::max (0.0f, pos.x), pos.y);
             }
             curve.lineTo (static_cast<float> (getWidth()), pointPosition (song, l, l.points.back(), area).y);
@@ -1548,10 +1609,11 @@ namespace ms::app
                 if (pos.x < -pointHit || pos.x > static_cast<float> (getWidth()) + pointHit)
                     continue;
                 const bool active = laneDrag.laneId == l.id && laneDrag.point == static_cast<int> (i);
-                const auto radius = active ? pointRadius + 1.5f : pointRadius;
+                const bool selected = isSelectedPoint (l.id, static_cast<int> (i));
+                const auto radius = active || selected ? pointRadius + 1.5f : pointRadius;
                 g.setColour (colour::canvas);
                 g.fillEllipse (juce::Rectangle<float> (radius * 2.0f + 2.0f, radius * 2.0f + 2.0f).withCentre (pos));
-                g.setColour (active ? colour::text : lineColour);
+                g.setColour (active || selected ? colour::text : lineColour);
                 g.fillEllipse (juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (pos));
 
                 if (active && laneDrag.dragging)
@@ -1565,6 +1627,16 @@ namespace ms::app
                     g.drawText (text, label, juce::Justification::centred);
                 }
             }
+        }
+
+        void drawSelectionBox (juce::Graphics& g) const
+        {
+            if (boxRect.isEmpty())
+                return;
+            g.setColour (colour::accentSoft);
+            g.fillRect (boxRect);
+            g.setColour (colour::accent);
+            g.drawRect (boxRect, 1.0f);
         }
 
         /** The point near `pos` on a lane row, or -1. */
@@ -1586,13 +1658,117 @@ namespace ms::app
         }
 
         AutomationDrag::Value pointFromMouse (const model::Project& song, const model::AutomationLane& l, int laneIndex,
-                                              const juce::MouseEvent& e) const
+                                              const juce::MouseEvent& e, bool free = false) const
         {
             const auto area = laneArea (laneIndex);
-            const auto snapMode = e.mods.isShiftDown() ? Snap::off : (owner.snap == Snap::bar ? Snap::beat : owner.snap);
+            // Freehand drawing follows the mouse, not the grid.
+            const auto snapMode = free || e.mods.isShiftDown() ? Snap::off : (owner.snap == Snap::bar ? Snap::beat : owner.snap);
             const auto beat = std::max (0.0, snapBeat (owner.xToBeat (e.position.x), snapMode, song.beatsPerBar()));
-            const auto norm = (area.getBottom() - e.position.y) / area.getHeight();
+            const auto norm = juce::jlimit (0.0f, 1.0f, (area.getBottom() - e.position.y) / area.getHeight());
             return { beat, automation::fromNorm (song, l, norm) };
+        }
+
+        int laneIndexOf (model::Id laneId) const
+        {
+            const auto& lanes = owner.studio.project().automation;
+            for (size_t i = 0; i < lanes.size(); ++i)
+                if (lanes[i].id == laneId)
+                    return static_cast<int> (i);
+            return -1;
+        }
+
+        bool isSelectedPoint (model::Id laneId, int index) const
+        {
+            return laneId == selectedLane && std::find (selectedPoints.begin(), selectedPoints.end(), index) != selectedPoints.end();
+        }
+
+        void clearPointSelection()
+        {
+            selectedLane = model::invalidId;
+            selectedPoints.clear();
+        }
+
+        /** Deletes the selected points (Delete key). True when there were some. */
+        bool deleteSelectedPoints()
+        {
+            auto* l = owner.studio.project().findLane (selectedLane);
+            if (l == nullptr || selectedPoints.empty())
+                return false;
+            owner.studio.checkpoint();
+            l = owner.studio.project().findLane (selectedLane);
+            auto sorted = selectedPoints;
+            std::sort (sorted.rbegin(), sorted.rend());
+            for (const auto i : sorted)
+                if (i >= 0 && i < static_cast<int> (l->points.size()))
+                    l->points.erase (l->points.begin() + i);
+            const auto removed = sorted.size();
+            clearPointSelection();
+            owner.studio.changed();
+            owner.studio.setMessage (juce::String (static_cast<int> (removed)) + (removed == 1 ? " point deleted." : " points deleted."));
+            return true;
+        }
+
+        /** The segment (index of its left point) under a beat, or -1. */
+        static int segmentAt (const model::AutomationLane& l, double beat)
+        {
+            for (size_t i = 0; i + 1 < l.points.size(); ++i)
+                if (beat >= l.points[i].beat && beat < l.points[i + 1].beat)
+                    return static_cast<int> (i);
+            return -1;
+        }
+
+        void showLaneMenu (model::AutomationLane& l, int hit, int segment)
+        {
+            juce::PopupMenu modes;
+            for (const auto m : { model::AutomationMode::read, model::AutomationMode::touch, model::AutomationMode::latch, model::AutomationMode::write })
+                modes.addItem (50 + static_cast<int> (m), juce::String (model::automationModeName (m)).toUpperCase().substring (0, 1)
+                                                              + juce::String (model::automationModeName (m)).substring (1),
+                               true, l.mode == m);
+            juce::PopupMenu heights;
+            for (int rows = 1; rows <= 3; ++rows)
+                heights.addItem (60 + rows, rows == 1 ? "Normal" : rows == 2 ? "Tall" : "Extra tall", true, l.rows == rows);
+
+            juce::PopupMenu m;
+            m.addItem (1, "Delete point", hit >= 0);
+            m.addItem (5, "Delete selected points (" + juce::String (static_cast<int> (selectedPoints.size())) + ")",
+                       selectedLane == l.id && ! selectedPoints.empty());
+            m.addItem (6, "Straighten this segment", segment >= 0 && std::abs (l.points[static_cast<size_t> (segment)].curve) > 1.0e-4f);
+            m.addItem (2, "Clear lane", ! l.points.empty());
+            m.addItem (3, l.enabled ? "Turn lane off (bypass)" : "Turn lane on");
+            m.addSeparator();
+            m.addSubMenu ("Mode", modes);
+            m.addSubMenu ("Height", heights);
+            m.addSeparator();
+            m.addItem (4, "Delete lane");
+            m.showMenuAsync (juce::PopupMenu::Options(), [this, id = l.id, hit, segment] (int r)
+            {
+                auto* lane = owner.studio.project().findLane (id);
+                if (lane == nullptr || r == 0)
+                    return;
+                if (r >= 50 && r < 54)
+                {
+                    owner.studio.setLaneMode (id, static_cast<model::AutomationMode> (r - 50));
+                    return;
+                }
+                if (r == 5)
+                {
+                    deleteSelectedPoints();
+                    return;
+                }
+                owner.studio.checkpoint();
+                lane = owner.studio.project().findLane (id);
+                if (r == 1 && hit >= 0 && hit < static_cast<int> (lane->points.size()))
+                    lane->points.erase (lane->points.begin() + hit);
+                if (r == 6 && segment >= 0 && segment < static_cast<int> (lane->points.size()))
+                    lane->points[static_cast<size_t> (segment)].curve = 0.0f;
+                if (r == 2) lane->points.clear();
+                if (r == 3) lane->enabled = ! lane->enabled;
+                if (r > 60 && r <= 63) lane->rows = r - 60;
+                if (r == 4) { owner.studio.project().removeAutomationLane (id); clearPointSelection(); return; }
+                clearPointSelection();
+                owner.studio.changed();
+                owner.resized();   // a height change moves the rows below
+            });
         }
 
         void laneMouseDown (const juce::MouseEvent& e, int laneIndex)
@@ -1602,46 +1778,96 @@ namespace ms::app
             const auto hit = pointAt (song, l, laneIndex, e.position);
             laneDrag = {};
             laneDrag.laneId = l.id;
+            laneDrag.start = e.position;
+            const auto beat = owner.xToBeat (e.position.x);
 
             if (e.mods.isPopupMenu())
             {
-                juce::PopupMenu m;
-                m.addItem (1, "Delete point", hit >= 0);
-                m.addItem (2, "Clear lane", ! l.points.empty());
-                m.addItem (3, l.enabled ? "Turn lane off" : "Turn lane on");
-                m.addSeparator();
-                m.addItem (4, "Delete lane");
-                m.showMenuAsync (juce::PopupMenu::Options(), [this, id = l.id, hit] (int r)
-                {
-                    auto* lane = owner.studio.project().findLane (id);
-                    if (lane == nullptr || r == 0)
-                        return;
-                    owner.studio.checkpoint();
-                    if (r == 1 && hit >= 0 && hit < static_cast<int> (lane->points.size()))
-                        lane->points.erase (lane->points.begin() + hit);
-                    if (r == 2) lane->points.clear();
-                    if (r == 3) lane->enabled = ! lane->enabled;
-                    if (r == 4) { owner.studio.project().removeAutomationLane (id); return; }
-                    owner.studio.changed();
-                });
+                showLaneMenu (l, hit, hit < 0 ? segmentAt (l, beat) : -1);
                 laneDrag = {};
                 return;
             }
 
             if (hit >= 0)
             {
+                if (e.mods.isShiftDown())
+                {
+                    // Shift-click adds or removes a point from the selection.
+                    if (selectedLane != l.id)
+                        clearPointSelection();
+                    selectedLane = l.id;
+                    if (const auto it = std::find (selectedPoints.begin(), selectedPoints.end(), hit); it != selectedPoints.end())
+                        selectedPoints.erase (it);
+                    else
+                        selectedPoints.push_back (hit);
+                    laneDrag = {};
+                    repaint();
+                    return;
+                }
+                if (isSelectedPoint (l.id, hit) && selectedPoints.size() > 1)
+                {
+                    laneDrag.kind = AutomationDrag::Kind::move;
+                    laneDrag.original = l.points;
+                    laneDrag.originalSelected.assign (l.points.size(), false);
+                    for (const auto i : selectedPoints)
+                        if (i >= 0 && i < static_cast<int> (l.points.size()))
+                            laneDrag.originalSelected[static_cast<size_t> (i)] = true;
+                }
+                else
+                {
+                    selectedLane = l.id;
+                    selectedPoints = { hit };
+                }
                 laneDrag.point = hit;   // the checkpoint waits for the first real move
+                repaint();
+                return;
             }
-            else
+
+            if (e.mods.isAltDown() && l.points.size() >= 2)
             {
-                // A click on the curve's row adds a point there and keeps dragging it.
+                // Alt-drag on a segment bends it.
+                laneDrag.kind = AutomationDrag::Kind::bend;
+                laneDrag.segment = segmentAt (l, beat);
+                if (laneDrag.segment < 0)
+                    laneDrag = {};
+                else
+                    laneDrag.startCurve = l.points[static_cast<size_t> (laneDrag.segment)].curve;
+                return;
+            }
+
+            if (owner.tool == Tool::pen || e.mods.isCommandDown())
+            {
+                // Freehand: draw over the lane; what you drew replaces the curve under it.
                 owner.studio.checkpoint();
                 laneDrag.checkpointTaken = true;
-                const auto v = pointFromMouse (song, l, laneIndex, e);
-                laneDrag.point = l.setPoint ({ v.beat, v.value });
+                laneDrag.kind = AutomationDrag::Kind::freehand;
+                laneDrag.original = song.automation[static_cast<size_t> (laneIndex)].points;
+                const auto v = pointFromMouse (song, l, laneIndex, e, true);
+                laneDrag.drawn = { { v.beat, v.value, 0.0f } };
                 laneDrag.dragging = true;
-                owner.studio.changed();
+                clearPointSelection();
+                return;
             }
+
+            if (e.mods.isShiftDown())
+            {
+                laneDrag.kind = AutomationDrag::Kind::box;
+                selectedLane = l.id;
+                selectedPoints.clear();
+                boxRect = {};
+                return;
+            }
+
+            // A click on the curve's row adds a point there and keeps dragging it.
+            owner.studio.checkpoint();
+            laneDrag.checkpointTaken = true;
+            const auto v = pointFromMouse (song, l, laneIndex, e);
+            auto& lane = song.automation[static_cast<size_t> (laneIndex)];
+            laneDrag.point = lane.setPoint ({ v.beat, v.value });
+            laneDrag.dragging = true;
+            selectedLane = lane.id;
+            selectedPoints = { laneDrag.point };
+            owner.studio.changed();
             repaint();
         }
 
@@ -1649,10 +1875,25 @@ namespace ms::app
         {
             auto& song = owner.studio.project();
             auto* l = song.findLane (laneDrag.laneId);
-            if (l == nullptr || laneDrag.point < 0 || laneDrag.point >= static_cast<int> (l->points.size()))
+            const auto laneIndex = laneIndexOf (laneDrag.laneId);
+            if (l == nullptr || laneIndex < 0)
                 return;
             if (! laneDrag.dragging && e.getDistanceFromDragStart() < 3)
                 return;
+
+            if (laneDrag.kind == AutomationDrag::Kind::box)
+            {
+                laneDrag.dragging = true;
+                boxRect = juce::Rectangle<float> (laneDrag.start, e.position);
+                selectedPoints.clear();
+                const auto area = laneArea (laneIndex);
+                for (size_t i = 0; i < l->points.size(); ++i)
+                    if (boxRect.expanded (2.0f).contains (pointPosition (song, *l, l->points[i], area)))
+                        selectedPoints.push_back (static_cast<int> (i));
+                repaint();
+                return;
+            }
+
             if (! laneDrag.checkpointTaken)
             {
                 owner.studio.checkpoint();
@@ -1660,14 +1901,121 @@ namespace ms::app
                 l = song.findLane (laneDrag.laneId);
             }
             laneDrag.dragging = true;
+            const auto area = laneArea (laneIndex);
 
-            int laneIndex = 0;
-            while (song.automation[static_cast<size_t> (laneIndex)].id != l->id)
-                ++laneIndex;
-            const auto v = pointFromMouse (song, *l, laneIndex, e);
-            l->points.erase (l->points.begin() + laneDrag.point);
-            laneDrag.point = l->setPoint ({ v.beat, v.value });
+            switch (laneDrag.kind)
+            {
+                case AutomationDrag::Kind::bend:
+                {
+                    if (laneDrag.segment < 0 || laneDrag.segment + 1 >= static_cast<int> (l->points.size()))
+                        return;
+                    const auto& a = l->points[static_cast<size_t> (laneDrag.segment)];
+                    const auto& b = l->points[static_cast<size_t> (laneDrag.segment) + 1];
+                    // Dragging up bows the segment up, whichever way it runs.
+                    const auto rising = b.value >= a.value;
+                    const auto up = (laneDrag.start.y - e.position.y) / std::max (40.0f, area.getHeight());
+                    l->points[static_cast<size_t> (laneDrag.segment)].curve
+                        = juce::jlimit (-1.0f, 1.0f, laneDrag.startCurve + (rising ? -up : up) * 2.0f);
+                    break;
+                }
+                case AutomationDrag::Kind::freehand:
+                {
+                    const auto v = pointFromMouse (song, *l, laneIndex, e, true);
+                    // Keep one point per position: the newest wins (drawing back over a stretch redraws it).
+                    auto& drawn = laneDrag.drawn;
+                    drawn.erase (std::remove_if (drawn.begin(), drawn.end(), [&] (const model::AutomationPoint& p) { return std::abs (p.beat - v.beat) < 1.0e-6; }),
+                                 drawn.end());
+                    drawn.push_back ({ v.beat, v.value, 0.0f });
+                    applyFreehand (*l, false);
+                    break;
+                }
+                case AutomationDrag::Kind::move:
+                {
+                    const auto snapMode = e.mods.isShiftDown() ? Snap::off : (owner.snap == Snap::bar ? Snap::beat : owner.snap);
+                    const auto startBeat = owner.xToBeat (laneDrag.start.x);
+                    const auto anchor = laneDrag.original[static_cast<size_t> (laneDrag.point)];
+                    const auto anchorTarget = snapBeat (anchor.beat + owner.xToBeat (e.position.x) - startBeat, snapMode, song.beatsPerBar());
+                    const auto dBeat = anchorTarget - anchor.beat;
+                    const auto dNorm = (laneDrag.start.y - e.position.y) / area.getHeight();
+                    std::vector<std::pair<model::AutomationPoint, bool>> moved;
+                    for (size_t i = 0; i < laneDrag.original.size(); ++i)
+                    {
+                        auto p = laneDrag.original[i];
+                        const bool sel = laneDrag.originalSelected[i];
+                        if (sel)
+                        {
+                            p.beat = std::max (0.0, p.beat + dBeat);
+                            p.value = automation::fromNorm (song, *l, juce::jlimit (0.0f, 1.0f, automation::toNorm (song, *l, p.value) + dNorm));
+                        }
+                        moved.emplace_back (p, sel);
+                    }
+                    std::stable_sort (moved.begin(), moved.end(), [] (const auto& x, const auto& y) { return x.first.beat < y.first.beat; });
+                    l->points.clear();
+                    selectedPoints.clear();
+                    for (size_t i = 0; i < moved.size(); ++i)
+                    {
+                        l->points.push_back (moved[i].first);
+                        if (moved[i].second)
+                            selectedPoints.push_back (static_cast<int> (i));
+                    }
+                    break;
+                }
+                case AutomationDrag::Kind::point:
+                {
+                    if (laneDrag.point < 0 || laneDrag.point >= static_cast<int> (l->points.size()))
+                        return;
+                    const auto v = pointFromMouse (song, *l, laneIndex, e);
+                    const auto curve = l->points[static_cast<size_t> (laneDrag.point)].curve;
+                    l->points.erase (l->points.begin() + laneDrag.point);
+                    laneDrag.point = l->setPoint ({ v.beat, v.value, curve });
+                    selectedLane = l->id;
+                    selectedPoints = { laneDrag.point };
+                    break;
+                }
+                case AutomationDrag::Kind::box:
+                    break;
+            }
             owner.studio.changed();
+        }
+
+        /** Freehand drawing: the lane is its points before the drag with the drawn stretch
+            written over them. `final` thins the drawn points. */
+        void applyFreehand (model::AutomationLane& l, bool final)
+        {
+            if (laneDrag.drawn.empty())
+                return;
+            auto drawn = laneDrag.drawn;
+            std::sort (drawn.begin(), drawn.end(), [] (const auto& a, const auto& b) { return a.beat < b.beat; });
+            if (final)
+            {
+                const auto& song = owner.studio.project();
+                const auto span = std::abs (automation::fromNorm (song, l, 1.0f) - automation::fromNorm (song, l, 0.0f));
+                // A drawn line is only as precise as the mouse: allow about 1.5 pixels of the lane's height.
+                const auto pixels = size::trackHeight * std::clamp (l.rows, 1, 3);
+                drawn = model::thinAutomation (drawn, span * 1.5f / static_cast<float> (pixels));
+            }
+            l.points = laneDrag.original;
+            l.replaceRange (drawn.front().beat, drawn.back().beat, drawn, true);
+        }
+
+        void laneMouseUp()
+        {
+            if (laneDrag.kind == AutomationDrag::Kind::freehand && laneDrag.dragging)
+                if (auto* l = owner.studio.project().findLane (laneDrag.laneId))
+                {
+                    applyFreehand (*l, true);
+                    owner.studio.changed();
+                    owner.studio.setMessage ("Drew " + juce::String (static_cast<int> (l->points.size())) + " points on the lane.");
+                }
+            if (laneDrag.kind == AutomationDrag::Kind::box)
+            {
+                boxRect = {};
+                if (! selectedPoints.empty())
+                    owner.studio.setMessage (juce::String (static_cast<int> (selectedPoints.size()))
+                                             + " points selected: drag one to move them all, Delete removes them.");
+            }
+            laneDrag.kind = AutomationDrag::Kind::point;
+            repaint();
         }
 
         void laneDoubleClick (const juce::MouseEvent& e, int laneIndex)
@@ -1679,9 +2027,10 @@ namespace ms::app
             if (hit < 0)
                 return;
             owner.studio.checkpoint();
-            l.points.erase (l.points.begin() + hit);
+            song.automation[static_cast<size_t> (laneIndex)].points.erase (song.automation[static_cast<size_t> (laneIndex)].points.begin() + hit);
             owner.studio.changed();
             laneDrag = {};
+            clearPointSelection();
         }
 
         static constexpr float fadeHandleHit = 7.0f;
@@ -2284,6 +2633,8 @@ namespace ms::app
             toolDrag = {};
             dragClipId = model::invalidId;
             dragging = false;
+            if (laneDrag.laneId != model::invalidId)
+                laneMouseUp();
             if (laneDrag.dragging)
             {
                 laneDrag.dragging = false;   // keep laneId: a double-click may follow
@@ -2360,6 +2711,8 @@ namespace ms::app
             if (key == juce::KeyPress (juce::KeyPress::deleteKey, juce::ModifierKeys::shiftModifier, 0)
                 || key == juce::KeyPress (juce::KeyPress::backspaceKey, juce::ModifierKeys::shiftModifier, 0))
                 return owner.deleteSelection (true);
+            if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && deleteSelectedPoints())
+                return true;
             if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
                 return owner.deleteSelection();
             if (! mods.isAnyModifierKeyDown() && key.getKeyCode() >= '1' && key.getKeyCode() <= '5')
@@ -2721,6 +3074,9 @@ namespace ms::app
 
         ArrangementView& owner;
         AutomationDrag laneDrag;
+        model::Id selectedLane = model::invalidId;   // automation points selected for moving or deleting
+        std::vector<int> selectedPoints;
+        juce::Rectangle<float> boxRect;
         Mode mode = Mode::move;
         model::Id dragClipId = model::invalidId;
         double originalStart = 0.0, originalLength = 0.0, grabOffsetBeats = 0.0;
@@ -2954,17 +3310,38 @@ namespace ms::app
         return shownTrackCount() + static_cast<int> (song.automation.size());
     }
 
+    int ArrangementView::laneHeight (int laneIndex) const noexcept
+    {
+        const auto& lanes = studio.project().automation;
+        if (laneIndex < 0 || laneIndex >= static_cast<int> (lanes.size()))
+            return size::trackHeight;
+        return size::trackHeight * std::clamp (lanes[static_cast<size_t> (laneIndex)].rows, 1, 3);
+    }
+
+    int ArrangementView::contentHeight() const noexcept
+    {
+        const auto lanes = static_cast<int> (studio.project().automation.size());
+        return laneRowY (lanes) + scrollY;
+    }
+
     int ArrangementView::laneRowY (int laneIndex) const noexcept
     {
-        return (shownTrackCount() + laneIndex) * size::trackHeight - scrollY;
+        auto y = shownTrackCount() * size::trackHeight;
+        for (int i = 0; i < laneIndex; ++i)
+            y += laneHeight (i);
+        return y - scrollY;
     }
 
     int ArrangementView::laneAtY (int y) const noexcept
     {
-        if (y + scrollY < 0)
-            return -1;
-        const auto lane = (y + scrollY) / size::trackHeight - shownTrackCount();
-        return lane >= 0 && lane < static_cast<int> (studio.project().automation.size()) ? lane : -1;
+        const auto lanes = static_cast<int> (studio.project().automation.size());
+        for (int i = 0; i < lanes; ++i)
+        {
+            const auto top = laneRowY (i);
+            if (y >= top && y < top + laneHeight (i))
+                return i;
+        }
+        return -1;
     }
 
     void ArrangementView::addAutomationLane (model::AutomationTarget target, int channel, model::Id effectId, std::string param)
@@ -3340,7 +3717,7 @@ namespace ms::app
         hScroll.setRangeLimits (0.0, songLengthForScrolling(), juce::dontSendNotification);
         hScroll.setCurrentRange (viewStart, visibleBeats(), juce::dontSendNotification);
 
-        const auto contentHeight = static_cast<double> (rowCount() * size::trackHeight + 80);
+        const auto contentHeight = static_cast<double> (this->contentHeight() + 80);
         vScroll.setRangeLimits (0.0, std::max (contentHeight, static_cast<double> (lanes->getHeight())), juce::dontSendNotification);
         vScroll.setCurrentRange (scrollY, lanes->getHeight(), juce::dontSendNotification);
         scrollY = static_cast<int> (vScroll.getCurrentRangeStart());

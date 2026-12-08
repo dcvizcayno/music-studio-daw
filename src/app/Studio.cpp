@@ -1,4 +1,5 @@
 #include "Studio.h"
+#include "views/AutomationUi.h"
 #include "AppLog.h"
 
 #include <ms/engine/SoundFonts.h>
@@ -414,6 +415,97 @@ namespace ms::app
         setMessage ("Clip gain set to " + juce::String (juce::Decibels::gainToDecibels (song.findClip (clipId)->gain), 1)
                     + " dB, so its loudest peak is " + juce::String (peakDb, 1) + " dB. The file is unchanged.");
         return result;
+    }
+
+    void Studio::automationGesture (model::AutomationTarget target, int channel, model::Id effectId, const std::string& param, bool begin)
+    {
+        const auto* lane = song.findLaneFor (target, channel, effectId, param);
+        if (lane == nullptr)
+            return;
+        if (begin)
+            touchedLanes.insert (lane->id);
+        else
+            touchedLanes.erase (lane->id);
+        pollAutomation();   // start or end a Touch pass right away, not on the next tick
+    }
+
+    void Studio::setLaneMode (model::Id laneId, model::AutomationMode mode)
+    {
+        auto* lane = song.findLane (laneId);
+        if (lane == nullptr || lane->mode == mode)
+            return;
+        // A pass in progress is written before the mode changes.
+        if (auto it = automationWriters.find (laneId); it != automationWriters.end())
+            if (it->second.tick (model::AutomationMode::read, false, playhead(), 0.0f, false))
+            {
+                checkpoint();
+                it->second.commitTo (*song.findLane (laneId), 0.0f);
+                changed();
+            }
+        checkpoint();
+        song.findLane (laneId)->mode = mode;
+        changed();
+        setMessage (juce::String ("Lane mode: ") + model::automationModeName (mode)
+                    + (mode == model::AutomationMode::read ? ""
+                       : mode == model::AutomationMode::write ? ". It writes the control's value whenever the song plays."
+                                                               : ". Play and move the control to write."));
+    }
+
+    std::optional<float> Studio::automatedValue (model::AutomationTarget target, int channel, model::Id effectId, const std::string& param) const
+    {
+        for (const auto& lane : song.automation)
+            if (lane.target == target && lane.channel == channel && lane.effectId == effectId && (param.empty() || lane.param == param))
+            {
+                if (! lane.enabled || lane.points.empty() || audio.projectPlayer().isAutomationOverridden (lane.id))
+                    return std::nullopt;
+                return lane.valueAt (audio.projectPlayer().playheadBeat());
+            }
+        return std::nullopt;
+    }
+
+    void Studio::pollAutomation()
+    {
+        auto& player = audio.projectPlayer();
+        const auto playing = player.isPlaying();
+        const auto beat = player.playheadBeat();
+
+        // Lanes that went away stop writing.
+        for (auto it = automationWriters.begin(); it != automationWriters.end();)
+        {
+            if (song.findLane (it->first) == nullptr)
+            {
+                player.setAutomationOverride (it->first, false);
+                touchedLanes.erase (it->first);
+                it = automationWriters.erase (it);
+            }
+            else
+                ++it;
+        }
+
+        bool committed = false;
+        for (auto& lane : song.automation)
+        {
+            if (lane.mode == model::AutomationMode::read && automationWriters.count (lane.id) == 0)
+                continue;
+            auto& writer = automationWriters[lane.id];
+            const auto mode = lane.enabled ? lane.mode : model::AutomationMode::read;
+            const auto touched = touchedLanes.count (lane.id) > 0;
+            if (writer.tick (mode, playing, beat, automation::currentControlValue (song, lane), touched))
+            {
+                if (! committed)
+                    checkpoint();   // all lanes finishing on this tick share one undo step
+                committed = true;
+                // Thin to a small part of the control's range (on its own scale).
+                const auto span = std::abs (automation::fromNorm (song, lane, 1.0f) - automation::fromNorm (song, lane, 0.0f));
+                writer.commitTo (lane, span * 0.002f);
+            }
+            player.setAutomationOverride (lane.id, writer.isWriting());
+        }
+        if (committed)
+        {
+            changed();
+            setMessage ("Automation written.");
+        }
     }
 
     void Studio::setClipLoop (model::Id clipId, bool on)
@@ -1394,6 +1486,7 @@ namespace ms::app
     {
         audio.projectPlayer().collectGarbage();
         pollLooper();
+        pollAutomation();
         if (isRecording())
         {
             drainRecordedMidi();   // keeps the capture FIFO from filling on long takes

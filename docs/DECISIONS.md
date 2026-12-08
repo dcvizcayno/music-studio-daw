@@ -398,6 +398,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** real-time stretching in the audio thread (more CPU per clip and a new dependency; offline stretch is enough while tempo changes are edits, not automation); a resampling (varispeed) match (changes the pitch); changing the shared source file in place (the user's recording would be lost to Undo and to other songs).
 - **Known limits:** the stretch follows the tempo at the clip's start, not a tempo map inside the clip; very large ratios (beyond 0.5 to 2) smear transients; stretching runs on the message thread, so a long file pauses the UI briefly the first time; nothing here was heard on a real audio device (the build machine has none): processing is covered by tests and the view was checked on screen.
 
+## ADR-0040: Automation write modes, curves and lane editing
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part J)
+- **Modes:** each lane has a mode (`AutomationLane::mode`): Read plays the curve; Touch writes while the control is held and returns to the curve on release; Latch writes from the first touch until playback stops; Write writes the whole pass with the control's current value. The mode button (R/T/L/W) on the lane header sets it, and the header shows the mode in the record colour whenever it is not Read.
+- **Recording:** `model::AutomationWriter` collects one pass per lane from the message-thread timer (about 30 Hz) while playing. A pass ends on release (Touch), on stop, or when a loop jumps back; it then replaces the lane between its first and last beat (`AutomationLane::replaceRange`), pinning the old value just outside the range so the curve does not ramp into the new values, and is thinned (`thinAutomation`, tolerance 0.2% of the parameter's range). All passes that end together are one undo step. While a lane is being written the player skips it (`ProjectPlayer::setAutomationOverride`, lock-free, up to 16 lanes), so the user hears their own hand. Mixer faders, pan knobs and built-in effect knobs report touch, and follow the curve while lanes play.
+- **Curves:** a point carries `curve` (-1..1) for the segment that follows it, shaped as `t^(8^curve)`. Alt-drag on a segment bends it; the lane menu straightens it.
+- **Editing:** Shift-click adds a point to the selection, dragging a selected point moves the whole selection, Shift-drag box-selects, Delete removes the selection, Ctrl-drag or the pen tool draws freehand (thinned to about 1.5 pixels of the lane on release). Lanes can be one, two or three rows tall.
+- **Song file:** optional lane keys `mode` and `rows`; a point is `[beat, value]` or `[beat, value, curve]`. Old files load unchanged. The co-producer's `set_automation` takes `mode` and a per-point `bend`.
+- **Alternatives rejected:** writing from the audio thread (needs a lock-free queue back to the model for little gain at control rates); recording every timer tick without thinning (thousands of points per pass make editing hard).
+- **Known limits:** plugin parameters and sends are not automatable yet; recording resolution is the UI timer rate (about 33 ms); a 17th lane written at the same time is recorded but not muted during the pass; nothing here was checked with a control surface.
+
 ---
 
 ## Dependency and licence register

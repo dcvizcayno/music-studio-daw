@@ -117,6 +117,10 @@ namespace ms::app
         [[nodiscard]] int laneAtY (int yInLanes) const noexcept;
         [[nodiscard]] int rowCount() const noexcept;
         [[nodiscard]] int laneRowY (int laneIndex) const noexcept;
+        /** A lane's row height (1 to 3 track rows, ADR-0040). */
+        [[nodiscard]] int laneHeight (int laneIndex) const noexcept;
+        /** Height of every shown track and lane row. */
+        [[nodiscard]] int contentHeight() const noexcept;
         [[nodiscard]] double visibleBeats() const noexcept;
         [[nodiscard]] double songLengthForScrolling() const noexcept;
 

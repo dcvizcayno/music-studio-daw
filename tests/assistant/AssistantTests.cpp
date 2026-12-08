@@ -438,12 +438,22 @@ TEST_CASE ("Automation tools draw, edit and remove lanes and refuse bad input", 
     const auto idText = juce::String (static_cast<juce::int64> (laneId));
     CHECK (SongTools::run (p, "set_automation", json (("{\"lane_id\": " + idText + ", \"enabled\": false}").toRawUTF8())).ok);
     CHECK_FALSE (p.findLane (laneId)->enabled);
+    CHECK (SongTools::run (p, "set_automation", json (("{\"lane_id\": " + idText + ", \"mode\": \"latch\"}").toRawUTF8())).ok);
+    CHECK (p.findLane (laneId)->mode == model::AutomationMode::latch);
+    CHECK_FALSE (SongTools::run (p, "set_automation", json (("{\"lane_id\": " + idText + ", \"mode\": \"fast\"}").toRawUTF8())).ok);
+    CHECK (SongTools::run (p, "set_automation", json (("{\"lane_id\": " + idText
+                                                         + ", \"points\": [{\"bar\": 1, \"value\": -6, \"bend\": 0.5}, {\"bar\": 3, \"value\": 0}]}").toRawUTF8())).ok);
+    CHECK_THAT (p.findLane (laneId)->points.front().curve, Catch::Matchers::WithinAbs (0.5, 1.0e-6));
+    CHECK_FALSE (SongTools::run (p, "set_automation", json (("{\"lane_id\": " + idText
+                                                               + ", \"points\": [{\"bar\": 1, \"value\": -6, \"bend\": 3}]}").toRawUTF8())).ok);
 
     const auto song = SongTools::run (p, "get_song", json ("{}"));
     REQUIRE (song.ok);
     const auto text = juce::JSON::toString (song.data);
     CHECK (text.contains ("\"automation\""));
     CHECK (text.contains ("highCut"));
+    CHECK (text.contains ("\"bend\""));
+    CHECK (text.contains ("latch"));
 
     CHECK (SongTools::run (p, "remove_automation", json (("{\"lane_id\": " + idText + "}").toRawUTF8())).ok);
     CHECK (p.findLane (laneId) == nullptr);

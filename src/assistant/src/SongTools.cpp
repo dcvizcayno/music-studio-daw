@@ -1074,7 +1074,13 @@ namespace ms::assistant
                 float value = 0.0f;
                 if (const auto problem = toLaneValue (p, l, static_cast<double> (pv["value"]), value); problem.isNotEmpty())
                     return problem;
-                next.push_back ({ barToBeat (p, bar), value });
+                float bend = 0.0f;
+                if (pv.hasProperty ("bend"))
+                {
+                    if (! isNumber (pv["bend"]) || std::abs (static_cast<double> (pv["bend"])) > 1.0) return "'bend' must be a number from -1 to 1";
+                    bend = static_cast<float> (static_cast<double> (pv["bend"]));
+                }
+                next.push_back ({ barToBeat (p, bar), value, bend });
             }
             l.points.clear();
             for (const auto& pt : next)
@@ -1138,7 +1144,10 @@ namespace ms::assistant
         {
             const auto id = a.id ("lane_id");
             const auto enabled = a.boolean ("enabled");
+            const auto mode = a.text ("mode", 8);
             if (! a.ok()) return ToolResult::failure (a.error);
+            if (mode && ! juce::StringArray { "read", "touch", "latch", "write" }.contains (*mode))
+                return ToolResult::failure ("mode must be read, touch, latch or write");
             auto* l = p.findLane (*id);
             if (l == nullptr) return ToolResult::failure ("no automation lane with id " + juce::String (static_cast<juce::int64> (*id)));
             juce::StringArray changes;
@@ -1151,6 +1160,7 @@ namespace ms::assistant
                 changes.add (juce::String (static_cast<int> (l->points.size())) + " points");
             }
             if (enabled) { l->enabled = *enabled; changes.add (*enabled ? "on" : "off"); }
+            if (mode) { l->mode = model::automationModeFromName (mode->toStdString()); changes.add ("mode " + *mode); }
             if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
             p.changed();
             return ToolResult::success (var ("ok"), "Automation for " + targetName (p, *l) + ": " + changes.joinIntoString (", "));
@@ -1433,7 +1443,8 @@ namespace ms::assistant
                 put (notesProp, "items", noteItem);
 
                 auto pointItem = schema ({ { "bar", prop ("number", "1-based bar, fractions allowed: 3.5 is the middle of bar 3.") },
-                                           { "value", prop ("number", "Volume in dB (-60 = silent, 0 = unity, max +1.9), pan -1..1, or the effect parameter's own value.") } },
+                                           { "value", prop ("number", "Volume in dB (-60 = silent, 0 = unity, max +1.9), pan -1..1, or the effect parameter's own value.") },
+                                           { "bend", prop ("number", "Optional -1..1: bend of the segment to the next point. Positive holds this value longer, negative moves early.") } },
                                          { "bar", "value" });
                 auto pointsProp = prop ("array", "Breakpoints, any order. Replaces the lane's existing points.");
                 put (pointsProp, "items", pointItem);
@@ -1554,16 +1565,17 @@ namespace ms::assistant
                                   { "bypassed", prop ("boolean", "Bypass the effect.") },
                                   { "sidechain_channel", prop ("integer", "Channel that triggers it; 0 removes the sidechain.") } },
                                 { "effect_id" }) }, setEffect },
-                    { { "add_automation", "Draw an automation curve for a mixer control over the song: channel volume (values in dB), pan (-1 left .. 1 right) or a built-in effect parameter (its own units, see get_song). Linear between points, flat before the first and after the last. Replaces the points if the control already has a lane. Returns lane_id.",
+                    { { "add_automation", "Draw an automation curve for a mixer control over the song: channel volume (values in dB), pan (-1 left .. 1 right) or a built-in effect parameter (its own units, see get_song). Straight (or bent, with bend) between points, flat before the first and after the last. Replaces the points if the control already has a lane. Returns lane_id.",
                         schema ({ { "channel", prop ("integer", "Mixer channel, 0 = master.") },
                                   { "target", prop ("string", "volume, pan or effect.") },
                                   { "effect_id", idProp ("For target effect: the effect id from get_song.") },
                                   { "param", prop ("string", "For target effect: the parameter id, e.g. cutoff, mix, threshold.") },
                                   { "points", pointsProp } },
                                 { "channel", "target", "points" }) }, addAutomation },
-                    { { "set_automation", "Replace a lane's points, or switch the lane on or off.",
+                    { { "set_automation", "Replace a lane's points, switch the lane on or off, or set its mode.",
                         schema ({ { "lane_id", idProp ("Lane id from get_song.") },
                                   { "enabled", prop ("boolean", "Off keeps the curve but stops it driving the control.") },
+                                  { "mode", enumProp ({ "read", "touch", "latch", "write" }, "read plays the curve; touch, latch and write record the user's control moves while the song plays.") },
                                   { "points", pointsProp } },
                                 { "lane_id" }) }, setAutomation },
                     { { "remove_automation", "Delete an automation lane. The control keeps its fader or knob value.",
@@ -1809,6 +1821,7 @@ namespace ms::assistant
                     put (o, "param", utf8 (l.param));
                 }
                 if (! l.enabled) put (o, "enabled", false);
+                if (l.mode != model::AutomationMode::read) put (o, "mode", juce::String (model::automationModeName (l.mode)));
                 juce::Array<var> pts;
                 for (const auto& pt : l.points)
                 {
@@ -1816,6 +1829,7 @@ namespace ms::assistant
                     auto po = obj();
                     put (po, "bar", beatToBar (p, pt.beat));
                     put (po, "value", fromLaneValue (l, pt.value));
+                    if (std::abs (pt.curve) > 1.0e-4f) put (po, "bend", round2 (pt.curve));
                     pts.add (po);
                 }
                 put (o, "points", pts);

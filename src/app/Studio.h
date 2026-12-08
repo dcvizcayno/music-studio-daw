@@ -7,12 +7,14 @@
 #include <ms/model/Project.h>
 #include <ms/model/Recording.h>
 #include <ms/model/Looper.h>
+#include <ms/model/AutomationWriter.h>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 
 namespace ms::app
 {
@@ -82,6 +84,16 @@ namespace ms::app
         /** Sets the clip gain so the loudest peak it plays reaches `peakDb` (no new file). */
         core::Result normalizeClipGain (model::Id clipId, float peakDb);
         void setClipLoop (model::Id clipId, bool on);
+
+        // Automation writing (ADR-0040)
+        /** A control (fader, pan knob, effect knob) is grabbed or let go. Lanes in Touch or
+            Latch for that control start or stop writing while the song plays. */
+        void automationGesture (model::AutomationTarget, int channel, model::Id effectId, const std::string& param, bool begin);
+        void setLaneMode (model::Id laneId, model::AutomationMode);
+        /** The value a control has now under its lane (read from the curve at the playhead),
+            or nothing when no enabled lane drives it or the lane is being written. */
+        [[nodiscard]] std::optional<float> automatedValue (model::AutomationTarget, int channel, model::Id effectId = model::invalidId,
+                                                           const std::string& param = {}) const;
         /** Tempo matching: the clip's file is at `sourceBpm`; it is stretched to the song tempo
             (pitch kept) and again whenever the tempo changes. 0 turns it off. */
         core::Result setClipSourceTempo (model::Id clipId, double sourceBpm);
@@ -273,6 +285,9 @@ namespace ms::app
         void validateSelection();
         void finishRecording();
         void pollLooper();
+        void pollAutomation();
+        std::map<model::Id, model::AutomationWriter> automationWriters;
+        std::set<model::Id> touchedLanes;
         /** The pad's file stretched to the song tempo (arrangement clips play at the file's speed). */
         std::string fittedPadFile (int pad, const model::LooperPad&);
 
