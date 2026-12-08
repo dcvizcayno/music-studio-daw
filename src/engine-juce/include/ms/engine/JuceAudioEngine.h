@@ -39,7 +39,10 @@ namespace ms::engine
         [[nodiscard]] double lengthSeconds() const override                     { return processor.lengthSeconds(); }
         [[nodiscard]] bool isPlaying() const override                           { return processor.isPlaying(); }
 
-        core::Result startRecording (const std::filesystem::path& file) override { return processor.startRecording (file); }
+        core::Result startRecording (const std::filesystem::path& file, int firstInput, int numChannels) override
+        {
+            return processor.startRecording (file, firstInput, numChannels);
+        }
         void stopRecording() override                                           { processor.stopRecording(); }
         [[nodiscard]] bool isRecording() const override                         { return processor.isRecording(); }
 

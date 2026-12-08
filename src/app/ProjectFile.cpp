@@ -171,6 +171,13 @@ namespace ms::app
             set (o, "armed", t.armed);
             if (t.monitor != model::InputMonitor::off)
                 set (o, "monitor", t.monitor == model::InputMonitor::always ? "always" : "armed");
+            if (t.input != model::TrackInput {})
+            {
+                auto io = obj();
+                set (io, "first", t.input.first);
+                set (io, "channels", t.input.channels);
+                set (o, "input", io);
+            }
             set (o, "mixerChannel", t.mixerChannel);
             if (t.frozen || ! t.frozenStems.empty())
             {
@@ -567,6 +574,12 @@ namespace ms::app
                     const auto monitor = v["monitor"].toString();
                     t.monitor = monitor == "always" ? model::InputMonitor::always
                               : monitor == "armed"  ? model::InputMonitor::armed : model::InputMonitor::off;
+                }
+                if (const auto& iv = v["input"]; iv.isObject())
+                {
+                    t.input.channels = std::clamp (static_cast<int> (num (iv["channels"], 2.0)), 0, 2);
+                    t.input.first = std::clamp (static_cast<int> (num (iv["first"], 0.0)), 0, model::TrackInput::maxInputs - t.input.channels);
+                    if (t.input.none()) t.input.first = 0;
                 }
                 t.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
                 if (const auto& fv = v["freeze"]; fv.isObject())

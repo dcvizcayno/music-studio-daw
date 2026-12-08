@@ -268,6 +268,7 @@ namespace ms::assistant
                                                                         : juce::String (model::toString (i.kind)));
             if (i.kind == model::InstrumentKind::synth) put (o, "preset", utf8 (i.preset));
             if (i.kind == model::InstrumentKind::plugin) put (o, "plugin", juce::File (utf8 (i.pluginPath)).getFileNameWithoutExtension());
+            if (i.kind == model::InstrumentKind::plugin && i.midiChannel != 1) put (o, "midi_channel", i.midiChannel);
             if (i.kind == model::InstrumentKind::soundfont)
             {
                 if (i.bank == model::gm::drumBank)
@@ -310,6 +311,36 @@ namespace ms::assistant
                         c.lengthBeats = pat.lengthBeats();
         }
 
+        /** The notes of one instrument in a pattern that match the optional filters. */
+        struct NoteFilter
+        {
+            std::optional<int> key;
+            std::optional<double> from, to;      // start beat range, [from, to)
+            std::optional<int> index;            // position in get_pattern's list, 0-based
+
+            bool matches (const model::Note& n, int i) const
+            {
+                return (! key || n.key == *key) && (! from || n.startBeat >= *from - 1.0e-6)
+                    && (! to || n.startBeat < *to - 1.0e-6) && (! index || i == *index);
+            }
+        };
+
+        std::optional<NoteFilter> noteFilter (Args& a)
+        {
+            NoteFilter f;
+            if (a.has ("key"))
+            {
+                const auto k = parseKey (a.raw ("key"));
+                if (k < 0) { a.fail ("'key' must be a note name such as C4 or a MIDI number"); return std::nullopt; }
+                f.key = k;
+            }
+            f.from = a.number ("from_beat", 0.0, 4096.0);
+            f.to = a.number ("to_beat", 0.0, 4096.0);
+            f.index = a.integer ("index", 0, 100000);
+            if (! a.ok()) return std::nullopt;
+            return f;
+        }
+
         // ---------------------------------------------------------------- tools
         using Handler = ToolResult (*) (model::Project&, Args&);
 
@@ -337,13 +368,22 @@ namespace ms::assistant
             }
             put (o, "steps_by_instrument", lanes);
 
+            const auto only = a.id ("instrument_id", false);
+            const auto filter = noteFilter (a);
+            if (! a.ok() || ! filter) return ToolResult::failure (a.error);
             auto noteLanes = obj();
             for (const auto& [instId, notes] : pat->notes)
             {
+                if (only && instId != *only)
+                    continue;
                 juce::Array<var> list;
+                int index = 0;
                 for (const auto& n : notes)
                 {
+                    if (! filter->matches (n, index++))
+                        continue;
                     auto nn = obj();
+                    put (nn, "index", index - 1);
                     put (nn, "key", keyName (n.key));
                     put (nn, "start_beat", round2 (n.startBeat));
                     put (nn, "length_beats", round2 (n.lengthBeats));
@@ -514,6 +554,7 @@ namespace ms::assistant
             const auto ch = a.integer ("mixer_channel", 0, model::Project::maxMixerChannels - 1);
             const auto sound = a.text ("sound", 60);
             const auto kitText = a.text ("kit", 30);
+            const auto midiChannel = a.integer ("midi_channel", 1, 16);
             if (! a.ok()) return ToolResult::failure (a.error);
 
             auto* inst = p.findInstrument (*iid);
@@ -548,6 +589,7 @@ namespace ms::assistant
             if (pan) { inst->pan = static_cast<float> (*pan); changes.add ("pan " + juce::String (*pan, 2)); }
             if (muted) { inst->muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
             if (ch) { inst->mixerChannel = *ch; changes.add ("to mixer " + juce::String (*ch)); }
+            if (midiChannel) { inst->midiChannel = *midiChannel; changes.add ("MIDI channel " + juce::String (*midiChannel)); }
             if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
 
             p.changed();
@@ -746,12 +788,38 @@ namespace ms::assistant
             const auto solo = a.boolean ("solo");
             const auto position = a.integer ("position", 1, 1000);
             const auto ch = a.integer ("mixer_channel", 0, model::Project::maxMixerChannels - 1);
+            const auto armed = a.boolean ("armed");
+            const auto inputText = a.text ("input", 20);
+            const auto monitorText = a.text ("monitor", 10);
             if (! a.ok()) return ToolResult::failure (a.error);
             auto* t = p.findTrack (*tid);
             if (t == nullptr) return ToolResult::failure ("no track with id " + juce::String (static_cast<juce::int64> (*tid)));
             if (ch && ! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
+            model::TrackInput input;
+            if (inputText && ! model::TrackInput::parse (inputText->toStdString(), input))
+                return ToolResult::failure ("'input' must be a stereo pair such as \"1+2\", one input such as \"3\", or \"none\" (see list_inputs)");
+            if (monitorText && *monitorText != "off" && *monitorText != "auto" && *monitorText != "always")
+                return ToolResult::failure ("'monitor' must be off, auto or always");
+            if ((armed || inputText || monitorText) && ! t->holdsClips())
+                return ToolResult::failure ("only audio and MIDI tracks record");
 
             juce::StringArray changes;
+            if (armed)
+            {
+                if (*armed)   // one armed track at a time, as in the arrangement
+                    for (auto& other : p.tracks)
+                        other.armed = false;
+                t = p.findTrack (*tid);
+                t->armed = *armed;
+                changes.add (*armed ? "armed" : "disarmed");
+            }
+            if (inputText) { t->input = input; changes.add ("input " + juce::String (input.name())); }
+            if (monitorText)
+            {
+                t->monitor = *monitorText == "always" ? model::InputMonitor::always
+                           : *monitorText == "auto"   ? model::InputMonitor::armed : model::InputMonitor::off;
+                changes.add ("monitoring " + *monitorText);
+            }
             if (name) { t->name = name->toStdString(); changes.add ("renamed"); }
             if (muted) { t->muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
             if (solo) { t->solo = *solo; changes.add (*solo ? "soloed" : "unsoloed"); }
@@ -769,6 +837,78 @@ namespace ms::assistant
             if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
             p.changed();
             return ToolResult::success (var ("ok"), "Track '" + trackName + "': " + changes.joinIntoString (", "));
+        }
+
+        ToolResult removeTrack (model::Project& p, Args& a)
+        {
+            const auto tid = a.id ("track_id");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto* t = p.findTrack (*tid);
+            if (t == nullptr) return ToolResult::failure ("no track with id " + juce::String (static_cast<juce::int64> (*tid)));
+            const auto name = utf8 (t->name);
+            const auto clips = static_cast<int> (t->clips.size());
+            if (! p.removeTrack (*tid))
+                return ToolResult::failure ("the track could not be removed");
+            p.changed();
+            return ToolResult::success (var ("ok"), "Removed track '" + name + "'" + (clips > 0 ? " and its " + juce::String (clips) + " clip(s)" : juce::String()));
+        }
+
+        ToolResult removeNotes (model::Project& p, Args& a)
+        {
+            const auto pid = a.id ("pattern_id");
+            const auto iid = a.id ("instrument_id");
+            const auto filter = noteFilter (a);
+            if (! a.ok() || ! filter) return ToolResult::failure (a.error);
+            auto* pat = p.findPattern (*pid);
+            if (pat == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*pid)));
+            if (! filter->key && ! filter->from && ! filter->to && ! filter->index)
+                return ToolResult::failure ("give key, from_beat/to_beat or index; to remove every note use clear_pattern");
+            auto it = pat->notes.find (*iid);
+            if (it == pat->notes.end()) return ToolResult::failure ("that instrument has no notes in this pattern");
+
+            auto& notes = it->second;
+            int removed = 0, i = 0;
+            notes.erase (std::remove_if (notes.begin(), notes.end(), [&] (const model::Note& n)
+            {
+                const auto hit = filter->matches (n, i++);
+                removed += hit ? 1 : 0;
+                return hit;
+            }), notes.end());
+            if (removed == 0) return ToolResult::failure ("no note matches; read the notes with get_pattern first");
+            p.changed();
+            auto o = obj();
+            put (o, "removed", removed);
+            put (o, "remaining", static_cast<int> (notes.size()));
+            return ToolResult::success (o, "Removed " + juce::String (removed) + (removed == 1 ? " note" : " notes")
+                                               + " from '" + utf8 (pat->name) + "'");
+        }
+
+        ToolResult moveNotes (model::Project& p, Args& a)
+        {
+            const auto pid = a.id ("pattern_id");
+            const auto from = a.id ("instrument_id");
+            const auto to = a.id ("to_instrument_id");
+            const auto filter = noteFilter (a);
+            if (! a.ok() || ! filter) return ToolResult::failure (a.error);
+            auto* pat = p.findPattern (*pid);
+            if (pat == nullptr) return ToolResult::failure ("no pattern with id " + juce::String (static_cast<juce::int64> (*pid)));
+            const auto* target = p.findInstrument (*to);
+            if (target == nullptr) return ToolResult::failure ("no instrument with id " + juce::String (static_cast<juce::int64> (*to)));
+            if (*from == *to) return ToolResult::failure ("the notes already belong to that instrument");
+            auto it = pat->notes.find (*from);
+            if (it == pat->notes.end()) return ToolResult::failure ("that instrument has no notes in this pattern");
+
+            std::vector<model::Note> keep, moved;
+            int i = 0;
+            for (const auto& n : it->second)
+                (filter->matches (n, i++) ? moved : keep).push_back (n);
+            if (moved.empty()) return ToolResult::failure ("no note matches");
+            it->second = std::move (keep);
+            auto& dest = pat->notes[*to];
+            dest.insert (dest.end(), moved.begin(), moved.end());
+            std::sort (dest.begin(), dest.end(), [] (const model::Note& x, const model::Note& y) { return x.startBeat < y.startBeat; });
+            p.changed();
+            return ToolResult::success (var ("ok"), "Moved " + juce::String (static_cast<int> (moved.size())) + " note(s) to " + instrumentLabel (*target));
         }
 
         ToolResult placePattern (model::Project& p, Args& a)
@@ -1515,6 +1655,119 @@ namespace ms::assistant
             return ToolResult::success (var ("ok"), "Removed " + label);
         }
 
+        // ---------------------------------------------------------------- host tools (ADR-0047)
+        using HostHandler = ToolResult (*) (model::Project&, Args&, StudioHost&);
+
+        ToolResult done (StudioHost& h, const juce::String& error, const juce::String& summary)
+        {
+            if (error.isNotEmpty()) return ToolResult::failure (error);
+            return ToolResult::success (h.transportState(), summary);
+        }
+
+        ToolResult getTransport (model::Project&, Args&, StudioHost& h)
+        {
+            return ToolResult::success (h.transportState(), {});
+        }
+
+        ToolResult transport (model::Project& p, Args& a, StudioHost& h)
+        {
+            const auto action = a.text ("action", 10, true);
+            const auto bar = a.number ("bar", 1.0, maxSongBars);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            if (*action == "play")   return done (h, h.play(), "Playing");
+            if (*action == "stop")   return done (h, h.stop(), "Stopped");
+            if (*action == "record") return done (h, h.record(), "Recording on the armed track");
+            if (*action == "go_to")
+            {
+                if (! bar) return ToolResult::failure ("go_to needs 'bar'");
+                return done (h, h.goToBeat (barToBeat (p, *bar)), "Moved to bar " + juce::String (*bar));
+            }
+            return ToolResult::failure ("'action' must be play, stop, record or go_to");
+        }
+
+        ToolResult saveSong (model::Project&, Args&, StudioHost& h)
+        {
+            const auto error = h.save();
+            if (error.isNotEmpty()) return ToolResult::failure (error);
+            return ToolResult::success (var ("saved"), "Saved the song");
+        }
+
+        ToolResult undoTool (model::Project&, Args&, StudioHost& h)
+        {
+            const auto error = h.undo();
+            if (error.isNotEmpty()) return ToolResult::failure (error);
+            return ToolResult::success (var ("undone"), "Undid the last change");
+        }
+
+        ToolResult redoTool (model::Project&, Args&, StudioHost& h)
+        {
+            const auto error = h.redo();
+            if (error.isNotEmpty()) return ToolResult::failure (error);
+            return ToolResult::success (var ("redone"), "Redid the change");
+        }
+
+        ToolResult listInputs (model::Project& p, Args&, StudioHost& h)
+        {
+            const auto names = h.inputs();
+            auto o = obj();
+            juce::Array<var> list;
+            for (size_t k = 0; k < names.size(); ++k)
+            {
+                auto i = obj();
+                put (i, "input", juce::String (model::TrackInput { static_cast<int> (k), 1 }.name().substr (3)));
+                put (i, "name", utf8 (names[k]));
+                list.add (i);
+            }
+            put (o, "inputs", list);
+            juce::Array<var> pairs;
+            for (size_t k = 0; k + 1 < names.size(); k += 2)
+                pairs.add (juce::String (model::TrackInput { static_cast<int> (k), 2 }.name().substr (3)));
+            put (o, "stereo_pairs", pairs);
+            juce::Array<var> used;
+            for (const auto& t : p.tracks)
+                if (t.holdsClips())
+                {
+                    auto u = obj();
+                    put (u, "track_id", idVar (t.id));
+                    put (u, "track", utf8 (t.name));
+                    put (u, "input", juce::String (t.input.name()));
+                    used.add (u);
+                }
+            put (o, "tracks", used);
+            if (names.empty())
+                put (o, "note", "No input device is open. Tracks keep their input setting for when one is.");
+            return ToolResult::success (o, {});
+        }
+
+        struct HostEntry
+        {
+            ToolSpec spec;
+            HostHandler handler;
+        };
+
+        const std::vector<HostEntry>& hostEntries()
+        {
+            static const std::vector<HostEntry> list = [] {
+                auto readOnly = [] (ToolSpec s) { s.editsSong = false; s.needsHost = true; return s; };
+                auto acts = [] (ToolSpec s) { s.editsSong = false; s.needsHost = true; return s; };
+                return std::vector<HostEntry> {
+                    { readOnly ({ "get_transport", "Read the transport: playing, recording, position (bar, beat in bar, seconds), tempo, time signature and loop.",
+                                  schema ({}) }), getTransport },
+                    { acts ({ "transport", "Play, stop, record (on the armed track; arm one with set_track first) or go to a bar. Returns the transport state.",
+                              schema ({ { "action", enumProp ({ "play", "stop", "record", "go_to" }, "What to do. record starts recording, or stops one in progress.") },
+                                        { "bar", prop ("number", "For go_to: 1-based bar, fractions allowed (2 = the start of bar 2).") } },
+                                      { "action" }) }), transport },
+                    { acts ({ "save_song", "Save the song to its file (the user picks a file the first time, in File > Save As).",
+                              schema ({}) }), saveSong },
+                    { acts ({ "undo", "Undo the most recent change to the song (the user's or yours).", schema ({}) }), undoTool },
+                    { acts ({ "redo", "Redo the change undo took back.", schema ({}) }), redoTool },
+                    { readOnly ({ "list_inputs", "List the audio device's inputs (by number and name), the stereo pairs, and which input each track records from.",
+                                  schema ({}) }), listInputs },
+                };
+            }();
+            return list;
+        }
+
         // ---------------------------------------------------------------- registry
         struct Entry
         {
@@ -1558,8 +1811,13 @@ namespace ms::assistant
                 return std::vector<Entry> {
                     { { "get_song", "Read the whole song: tempo, time signature, loop, instruments, patterns, tracks with their clips (in bars), and mixer channels. Call this first.",
                         schema ({}), false }, getSong },
-                    { { "get_pattern", "Read one pattern in detail: which steps are on per instrument and every note.",
-                        schema ({ { "pattern_id", idProp ("Pattern id from get_song.") } }, { "pattern_id" }), false }, getPattern },
+                    { { "get_pattern", "Read one pattern in detail: which steps are on per instrument and every note (with its index). Optional filters narrow the notes.",
+                        schema ({ { "pattern_id", idProp ("Pattern id from get_song.") },
+                                  { "instrument_id", idProp ("Only this instrument's notes.") },
+                                  { "key", prop ("string", "Only notes at this pitch.") },
+                                  { "from_beat", prop ("number", "Only notes starting at or after this beat.") },
+                                  { "to_beat", prop ("number", "Only notes starting before this beat.") },
+                                  { "index", prop ("integer", "Only the note with this index.") } }, { "pattern_id" }), false }, getPattern },
                     { { "set_song", "Change song settings. Give only the fields to change.",
                         schema ({ { "bpm", prop ("number", "Starting tempo, 20..400.") },
                                   { "tempo_changes", tempoChangesProp },
@@ -1585,7 +1843,8 @@ namespace ms::assistant
                                   { "kit", enumProp (gmKitNames(), "Drum kit for a gm_drums instrument.") },
                                   { "volume_db", volProp }, { "pan", panProp },
                                   { "muted", prop ("boolean", "Mute the instrument.") },
-                                  { "mixer_channel", prop ("integer", "Mixer channel to route to; 0 is master.") } },
+                                  { "mixer_channel", prop ("integer", "Mixer channel to route to; 0 is master.") },
+                                  { "midi_channel", prop ("integer", "1..16: the MIDI channel a plugin instrument receives its notes on.") } },
                                 { "instrument_id" }) }, setInstrument },
                     { { "remove_instrument", "Delete an instrument and all its steps and notes in every pattern.",
                         schema ({ { "instrument_id", idProp ("Instrument id.") } }, { "instrument_id" }) }, removeInstrument },
@@ -1627,8 +1886,30 @@ namespace ms::assistant
                                   { "muted", prop ("boolean", "Mute the track.") },
                                   { "solo", prop ("boolean", "Solo the track: while any track is soloed, only soloed tracks play.") },
                                   { "position", prop ("integer", "Move the track to this 1-based position, top to bottom.") },
-                                  { "mixer_channel", prop ("integer", "Mixer channel for audio on this track.") } },
+                                  { "mixer_channel", prop ("integer", "Mixer channel for audio on this track.") },
+                                  { "armed", prop ("boolean", "Arm the track for recording (disarms the others).") },
+                                  { "input", prop ("string", "Device input it records and monitors: a stereo pair such as \"1+2\", one input such as \"3\", or \"none\". See list_inputs.") },
+                                  { "monitor", enumProp ({ "off", "auto", "always" }, "Hear the input through the track: never, while armed, or always.") } },
                                 { "track_id" }) }, setTrack },
+                    { { "remove_track", "Delete a track and its clips. Its mixer channel stays.",
+                        schema ({ { "track_id", idProp ("Track id.") } }, { "track_id" }) }, removeTrack },
+                    { { "remove_notes", "Delete some notes of one instrument in a pattern: those at a key, starting in a beat range, or the one at an index from get_pattern.",
+                        schema ({ { "pattern_id", idProp ("Pattern id.") },
+                                  { "instrument_id", idProp ("Instrument id.") },
+                                  { "key", prop ("string", "Only notes at this pitch, e.g. E3 or 52.") },
+                                  { "from_beat", prop ("number", "Only notes starting at or after this beat of the pattern (0 = its start).") },
+                                  { "to_beat", prop ("number", "Only notes starting before this beat.") },
+                                  { "index", prop ("integer", "Only the note with this index in get_pattern's list.") } },
+                                { "pattern_id", "instrument_id" }) }, removeNotes },
+                    { { "move_notes", "Move notes of a pattern from one instrument (its MIDI channel and sound) to another, all or those matching the filters. The notes keep their timing, pitch and velocity.",
+                        schema ({ { "pattern_id", idProp ("Pattern id.") },
+                                  { "instrument_id", idProp ("Instrument the notes belong to now.") },
+                                  { "to_instrument_id", idProp ("Instrument that should play them.") },
+                                  { "key", prop ("string", "Only notes at this pitch.") },
+                                  { "from_beat", prop ("number", "Only notes starting at or after this beat.") },
+                                  { "to_beat", prop ("number", "Only notes starting before this beat.") },
+                                  { "index", prop ("integer", "Only the note with this index in get_pattern's list.") } },
+                                { "pattern_id", "instrument_id", "to_instrument_id" }) }, moveNotes },
                     { { "place_pattern", "Put a pattern on a track at a bar, optionally repeated back to back. Returns the new clip ids.",
                         schema ({ { "track_id", idProp ("Track id.") },
                                   { "pattern_id", idProp ("Pattern id.") },
@@ -1775,6 +2056,7 @@ namespace ms::assistant
         static const std::vector<ToolSpec> list = [] {
             std::vector<ToolSpec> s;
             for (const auto& e : entries()) s.push_back (e.spec);
+            for (const auto& e : hostEntries()) s.push_back (e.spec);
             return s;
         }();
         return list;
@@ -1796,6 +2078,8 @@ namespace ms::assistant
         if (name == "remove_effect")      return "remove an effect";
         if (name == "remove_bus")         return "remove a bus";
         if (name == "remove_automation")  return "remove automation";
+        if (name == "remove_track")       return "remove a track and its clips";
+        if (name == "remove_notes")       return "remove notes";
         if (name == "clear_pattern")      return "clear a pattern";
         if (name == "set_marker" && flag ("remove"))    return "remove a marker";
         if (name == "set_send" && flag ("remove"))      return "remove a send";
@@ -1803,8 +2087,28 @@ namespace ms::assistant
         return {};
     }
 
-    ToolResult SongTools::run (model::Project& p, const juce::String& name, const juce::var& input)
+    ToolResult SongTools::run (model::Project& p, const juce::String& name, const juce::var& input, StudioHost* host)
     {
+        for (const auto& e : hostEntries())
+        {
+            if (e.spec.name != name)
+                continue;
+            if (host == nullptr)
+                return ToolResult::failure ("this tool needs the running app");
+            if (! input.isVoid() && input.getDynamicObject() == nullptr)
+                return ToolResult::failure ("input must be a JSON object");
+            const var empty (new juce::DynamicObject());
+            Args args (input.isVoid() ? empty : input);
+            try
+            {
+                return e.handler (p, args, *host);
+            }
+            catch (const std::exception& ex)
+            {
+                return ToolResult::failure (juce::String ("internal error: ") + ex.what());
+            }
+        }
+
         for (const auto& e : entries())
         {
             if (e.spec.name != name)
@@ -1867,6 +2171,13 @@ namespace ms::assistant
             if (t.frozen)   // the user freezes and unfreezes tracks; edits make a frozen track play live
                 put (o, "frozen", p.playsFrozen (t) ? "yes" : "changed since freezing, plays live");
             put (o, "mixer_channel", t.mixerChannel);
+            if (t.holdsClips())
+            {
+                if (t.armed) put (o, "armed", true);
+                put (o, "input", juce::String (t.input.name()));
+                if (t.monitor != model::InputMonitor::off)
+                    put (o, "monitor", t.monitor == model::InputMonitor::always ? "always" : "auto");
+            }
             juce::Array<var> clips;
             for (const auto& c : t.clips)
             {

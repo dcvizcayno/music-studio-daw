@@ -670,3 +670,20 @@ TEST_CASE ("Co-producer chats are saved in the song file, outside the model", "[
     CHECK (! none.hasProperty ("assistantChats"));
     REQUIRE (app::projectFromJson (json, loaded).ok());
 }
+
+TEST_CASE ("A track's input is saved, and odd values are clamped", "[songfile][inputs]")
+{
+    auto original = model::Project::createDemo();
+    original.tracks[0].input = { 4, 1 };
+    original.tracks[1].input = { 0, 0 };
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    CHECK (loaded.tracks[0].input == model::TrackInput { 4, 1 });
+    CHECK (loaded.tracks[1].input.none());
+    CHECK (loaded.tracks[2].input == model::TrackInput {});
+
+    auto json = app::projectToJson (original).replace ("\"channels\": 1", "\"channels\": 7").replace ("\"first\": 4", "\"first\": 900");
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    CHECK (loaded.tracks[0].input.channels == 2);
+    CHECK (loaded.tracks[0].input.first == model::TrackInput::maxInputs - 2);
+}
