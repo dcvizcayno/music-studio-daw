@@ -13,13 +13,20 @@ namespace ms::app
     public:
         struct Choice
         {
-            std::optional<dsp::EffectType> builtIn;   ///< empty: browse for a plugin
+            std::optional<dsp::EffectType> builtIn;   ///< a built-in effect
+            juce::String pluginPath;                  ///< a scanned plugin effect (ADR-0050)
+            /** Neither: browse for a plugin file. */
+            [[nodiscard]] bool browse() const { return ! builtIn && pluginPath.isEmpty(); }
         };
 
-        explicit EffectPicker (std::function<void (Choice)> onPick);
+        /** Scanned plugin effects from `plugins` (when given) are listed after the built-in ones. */
+        explicit EffectPicker (std::function<void (Choice)> onPick, const engine::PluginCatalog* plugins = nullptr);
         ~EffectPicker() override;
 
-        static void open (juce::Component& anchor, juce::Rectangle<int> areaInAnchor, std::function<void (Choice)> onPick);
+        static void open (juce::Component& anchor, juce::Rectangle<int> areaInAnchor, std::function<void (Choice)> onPick,
+                          const engine::PluginCatalog* plugins = nullptr);
+
+        static constexpr int maxPluginRows = 6;
 
         /** Built-in effects whose name or description contains every word of `query`, in
             catalogue order (names that start with the query first). */
@@ -37,11 +44,14 @@ namespace ms::app
         void pick (int row);
         [[nodiscard]] int rowAt (juce::Point<int>) const;
         [[nodiscard]] juce::Rectangle<int> rowBounds (int row) const;
-        [[nodiscard]] int rowCount() const { return static_cast<int> (shown.size()) + 1; }   // + "Plugin..."
+        [[nodiscard]] int rowCount() const { return static_cast<int> (shown.size() + shownPlugins.size()) + 1; }   // + "Plugin file..."
 
         std::function<void (Choice)> onPick;
         juce::TextEditor search;
         std::vector<dsp::EffectType> shown;
+        const engine::PluginCatalog* catalog = nullptr;
+        std::vector<engine::PluginEntry> shownPlugins;
+        int pluginMatches = 0;   // all matches, shownPlugins holds the first few
         int selected = 0, hover = -1;
         bool done = false;
 

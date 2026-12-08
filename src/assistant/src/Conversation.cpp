@@ -45,6 +45,8 @@ namespace ms::assistant
                "prefer the goal tools: apply_mix_preset, set_dynamics, set_reverb_space, set_bus_glue, set_master_profile, "
                "adjust_track_level. suggest_roles and create_role_buses group tracks into Drums, Bass, Vocals and other "
                "buses. For a larger mix pass, mix_stage start before it and commit after; revert if the user dislikes it.\n"
+               "- Installed plugins: list_plugins shows what the app scanned; add_plugin adds one as an instrument or "
+               "as an effect on a channel. Prefer built-in instruments and effects unless the user names a plugin.\n"
                "- Removing something may ask the user first. If they decline, do not try again: say what you would "
                "have removed and ask how to continue.\n"
                "- Positions in the arrangement are 1-based bars. Positions inside a pattern are 0-based beats or steps.\n\n"
