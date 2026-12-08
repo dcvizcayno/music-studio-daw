@@ -751,7 +751,7 @@ namespace ms::app
             menu.addItem ("Level 0 dB", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends[static_cast<size_t> (index)].level = 1.0f; }); });
             menu.addItem ("Level -6 dB", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends[static_cast<size_t> (index)].level = dbToGain (-6.0); }); });
             menu.addItem ("Level -12 dB", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends[static_cast<size_t> (index)].level = dbToGain (-12.0); }); });
-            menu.addItem ("Level +6 dB", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends[static_cast<size_t> (index)].level = 1.25f; }); });
+            menu.addItem ("Level max (+1.9 dB)", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends[static_cast<size_t> (index)].level = 1.25f; }); });
             menu.addSeparator();
             menu.addItem ("Mute send", true, sd.muted, [this, index] { editFlag ([index] (model::MixerChannel& mc) { auto& s = mc.sends[static_cast<size_t> (index)]; s.muted = ! s.muted; }); });
             menu.addItem ("Invert polarity", true, sd.inverted, [this, index] { editFlag ([index] (model::MixerChannel& mc) { auto& s = mc.sends[static_cast<size_t> (index)]; s.inverted = ! s.inverted; }); });

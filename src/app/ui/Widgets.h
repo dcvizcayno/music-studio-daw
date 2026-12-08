@@ -44,6 +44,7 @@ namespace ms::ui
         juce::Path takes();     ///< stacked take lanes, one picked
         juce::Path pads();      ///< the looper: a grid of pads
         juce::Path score();     ///< sheet music: staff lines and a note
+        juce::Path routing();   ///< routing: two sources cabled into one node
         juce::Path pointer();   ///< the smart (move, trim, fade) tool
         juce::Path range();     ///< the range (time selection) tool
         juce::Path pen();       ///< draw clips
