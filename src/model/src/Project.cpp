@@ -1,6 +1,7 @@
 #include "ms/model/Project.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <array>
 #include <cstring>
@@ -401,6 +402,51 @@ namespace ms::model
         patterns.push_back (std::move (p));
         changed();
         return patterns.back().id;
+    }
+
+    std::string TrackInput::name() const
+    {
+        if (none())
+            return "No input";
+        if (channels == 1)
+            return "In " + std::to_string (first + 1);
+        return "In " + std::to_string (first + 1) + "+" + std::to_string (first + 2);
+    }
+
+    bool TrackInput::parse (const std::string& text, TrackInput& out)
+    {
+        std::string t;
+        for (const auto c : text)
+            if (! std::isspace (static_cast<unsigned char> (c)))
+                t += static_cast<char> (std::tolower (static_cast<unsigned char> (c)));
+        if (t.rfind ("in", 0) == 0 && t != "none")
+            t = t.substr (2);
+        if (t == "none" || t == "noinput" || t == "off" || t == "-")
+        {
+            out = { 0, 0 };
+            return true;
+        }
+
+        const auto number = [] (const std::string& s, int& v)
+        {
+            if (s.empty() || s.size() > 3 || ! std::all_of (s.begin(), s.end(), [] (char c) { return c >= '0' && c <= '9'; }))
+                return false;
+            v = std::stoi (s);
+            return v >= 1 && v <= maxInputs;
+        };
+
+        int a = 0, b = 0;
+        if (const auto plus = t.find_first_of ("+/-&"); plus != std::string::npos)
+        {
+            if (! number (t.substr (0, plus), a) || ! number (t.substr (plus + 1), b) || b != a + 1 || b > maxInputs)
+                return false;
+            out = { a - 1, 2 };
+            return true;
+        }
+        if (! number (t, a))
+            return false;
+        out = { a - 1, 1 };
+        return true;
     }
 
     const char* trackKindName (TrackKind k) noexcept

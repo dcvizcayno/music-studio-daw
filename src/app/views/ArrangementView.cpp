@@ -922,6 +922,37 @@ namespace ms::app
             monitor.addSeparator();
             monitor.addSectionHeader ("Use headphones: speakers and a mic can feed back");
 
+            // Input (ADR-0047): 5000 none, 5001 + k mono input k, 5101 + k stereo pair from k.
+            juce::PopupMenu inputs;
+            {
+                const auto current = song.findTrack (trackId)->input;
+                const auto names = owner.studio.inputNames();
+                const auto count = static_cast<int> (names.size());
+                const auto label = [&names] (int k)
+                {
+                    const auto n = juce::String::fromUTF8 (names[static_cast<size_t> (k)].c_str()).trim();
+                    return n.isEmpty() ? juce::String() : "  ·  " + n;
+                };
+                inputs.addItem (5000, "No input", true, current.none());
+                if (count == 0)
+                    inputs.addItem (-1, "No input device is open", false, false);
+                if (count > 1)
+                {
+                    inputs.addSectionHeader ("Stereo");
+                    for (int k = 0; k + 1 < count; k += 2)
+                        inputs.addItem (5101 + k, juce::String (model::TrackInput { k, 2 }.name()), true,
+                                        current == model::TrackInput { k, 2 });
+                }
+                if (count > 0)
+                    inputs.addSectionHeader ("Mono");
+                for (int k = 0; k < count; ++k)
+                    inputs.addItem (5001 + k, juce::String (model::TrackInput { k, 1 }.name()) + label (k), true,
+                                    current == model::TrackInput { k, 1 });
+                // A choice the current device does not offer stays visible (and ticked).
+                if (! current.none() && current.first + current.channels > count)
+                    inputs.addItem (-1, juce::String (current.name()) + " (not on this device)", false, true);
+            }
+
             const auto index = song.trackIndex (trackId);
             const auto* self = song.findTrack (trackId);
             juce::PopupMenu folders;
@@ -938,7 +969,10 @@ namespace ms::app
             if (self->kind != model::TrackKind::folder)
                 m.addSubMenu ("Audio output", route);
             if (self->holdsClips())
+            {
+                m.addSubMenu ("Input  (" + juce::String (self->input.name()) + ")", inputs);
                 m.addSubMenu ("Input monitoring", monitor);
+            }
             m.addSubMenu ("Colour", colours);
             m.addSubMenu ("Move to folder", folders);
             if (self->kind == model::TrackKind::folder)
@@ -1002,6 +1036,12 @@ namespace ms::app
                 {
                     owner.studio.selectTrack (trackId);
                     owner.removeSelectedTrack();   // deletes this header
+                }
+                else if (r >= 5000 && r < 5200)
+                {
+                    const auto picked = r == 5000 ? model::TrackInput { 0, 0 }
+                                      : r < 5101  ? model::TrackInput { r - 5001, 1 } : model::TrackInput { r - 5101, 2 };
+                    owner.studio.setTrackInput (trackId, picked);   // may rebuild this header
                 }
                 else if (r >= 300 && r < 303)
                 {

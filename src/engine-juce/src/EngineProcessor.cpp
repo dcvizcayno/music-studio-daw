@@ -126,11 +126,11 @@ namespace ms::engine
 
                 // If the message thread holds the lock it is starting or stopping the
                 // recorder; dropping this one block is preferable to blocking.
-                if (lock.isLocked() && writer != nullptr && numInputs >= writerChannels)
+                if (lock.isLocked() && writer != nullptr && numInputs >= writerFirst + writerChannels)
                 {
                     if (recordStartBeat.load() <= noRecordStart)   // during a count-in the input starts before the playhead
                         recordStartBeat.store (player.playheadBeat() - player.countInBeatsLeft());
-                    writer->write (inputs, numSamples);
+                    writer->write (inputs + writerFirst, numSamples);
                 }
             }
         }
@@ -276,13 +276,18 @@ namespace ms::engine
     double EngineProcessor::lengthSeconds() const         { return transport.getLengthInSeconds(); }
     bool EngineProcessor::isPlaying() const               { return transport.isPlaying(); }
 
-    core::Result EngineProcessor::startRecording (const std::filesystem::path& file)
+    core::Result EngineProcessor::startRecording (const std::filesystem::path& file, int firstInput, int numChannels)
     {
         if (! isPrepared())
             return core::Result::failure ("Open an audio device before recording.");
 
         if (preparedInputs <= 0)
             return core::Result::failure ("The current audio device has no active inputs.");
+        if (numChannels <= 0)
+            return core::Result::failure ("The track has no input. Choose one in the track's menu.");
+        if (firstInput < 0 || firstInput >= preparedInputs)
+            return core::Result::failure ("Input " + std::to_string (firstInput + 1) + " is not available on this device ("
+                                          + std::to_string (preparedInputs) + (preparedInputs == 1 ? " input)." : " inputs)."));
 
         stopRecording();
 
@@ -300,7 +305,7 @@ namespace ms::engine
         if (stream == nullptr)
             return core::Result::failure ("Cannot write to " + core::pathToUtf8 (file));
 
-        const int channels = std::min (preparedInputs, 2);
+        const int channels = std::min ({ preparedInputs - firstInput, numChannels, 2 });
         const auto options = juce::AudioFormatWriterOptions{}
                                  .withSampleRate (preparedSampleRate)
                                  .withNumChannels (channels)
@@ -318,6 +323,7 @@ namespace ms::engine
             const juce::SpinLock::ScopedLockType lock (writerLock);
             writer = std::move (threaded);
             writerChannels = channels;
+            writerFirst = firstInput;
         }
 
         recordStartBeat.store (noRecordStart);

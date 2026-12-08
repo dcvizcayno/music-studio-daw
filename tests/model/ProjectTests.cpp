@@ -432,3 +432,21 @@ TEST_CASE ("The tempo map converts between beats and seconds", "[model][tempo]")
     for (double beat = 0.0; beat < 20.0; beat += 0.75)
         CHECK (std::abs (p.beatAt (p.secondsAt (beat)) - beat) < 1.0e-9);
 }
+
+TEST_CASE ("Track inputs read and print as devices label them", "[model][tracks][inputs]")
+{
+    using ms::model::TrackInput;
+    CHECK (TrackInput {}.name() == "In 1+2");
+    CHECK (TrackInput { 2, 1 }.name() == "In 3");
+    CHECK (TrackInput { 0, 0 }.name() == "No input");
+
+    TrackInput in;
+    CHECK ((TrackInput::parse ("3+4", in) && in == TrackInput { 2, 2 }));
+    CHECK ((TrackInput::parse ("In 5", in) && in == TrackInput { 4, 1 }));
+    CHECK ((TrackInput::parse ("2", in) && in == TrackInput { 1, 1 }));
+    CHECK ((TrackInput::parse ("none", in) && in.none()));
+    CHECK_FALSE (TrackInput::parse ("2+4", in));    // not a pair
+    CHECK_FALSE (TrackInput::parse ("0", in));
+    CHECK_FALSE (TrackInput::parse ("65", in));
+    CHECK_FALSE (TrackInput::parse ("guitar", in));
+}

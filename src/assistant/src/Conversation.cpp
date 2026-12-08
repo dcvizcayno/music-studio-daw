@@ -34,6 +34,12 @@ namespace ms::assistant
                "(beats, best for melodic parts) for any number of instruments. Recorded and imported MIDI arrives as "
                "patterns named \"Take N\" or after the file; quantize_notes tightens their timing.\n"
                "- Tracks in the arrangement hold clips. A pattern clip plays its pattern's instruments.\n"
+               "- Audio and MIDI tracks record from a device input (set_track input, list_inputs) when armed; "
+               "transport plays, stops, records on the armed track or moves to a bar. save_song, undo and redo act "
+               "on the whole app. An instrument is the song's equivalent of a MIDI channel: move_notes moves notes "
+               "between instruments, remove_notes deletes chosen notes.\n"
+               "- Removing something may ask the user first. If they decline, do not try again: say what you would "
+               "have removed and ask how to continue.\n"
                "- Positions in the arrangement are 1-based bars. Positions inside a pattern are 0-based beats or steps.\n\n"
                "How to work:\n"
                "- Call get_song before editing unless you already know the current ids.\n"
@@ -157,7 +163,9 @@ namespace ms::assistant
                 {
                     if (result.summary.isNotEmpty())
                     {
-                        ++edits;
+                        const auto* spec = SongTools::find (b.toolName);
+                        if (spec == nullptr || spec->editsSong)
+                            ++edits;   // transport, save and undo are reported but are not song edits
                         report ({ Activity::Kind::toolDone, result.summary });
                     }
                 }

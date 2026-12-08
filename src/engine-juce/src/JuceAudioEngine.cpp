@@ -55,6 +55,11 @@ namespace ms::engine
         status.activeOutputChannels = device->getActiveOutputChannels().countNumberOfSetBits();
         status.reportedInputLatencySamples = device->getInputLatencyInSamples();
         status.reportedOutputLatencySamples = device->getOutputLatencyInSamples();
+        const auto names = device->getInputChannelNames();
+        const auto active = device->getActiveInputChannels();
+        for (int i = 0; i < names.size(); ++i)
+            if (active[i])
+                status.inputNames.push_back (names[i].toStdString());
         return status;
     }
 

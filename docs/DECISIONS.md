@@ -477,6 +477,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Opening, recovering or starting another song closes the running request (its pending edits are refused) and shows that song's latest chat.
 - **Consequences:** Song files that carry chats are larger and contain the user's prompts; a user who shares a song shares its chats (the history menu can delete one). Older builds ignore the key. A finished chat request marks the song as changed so its chat is saved.
 
+## ADR-0047: Track inputs, and co-producer tools for tracks, notes, transport and the app
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part N-B)
+- **Context:** The parity script asks to record and monitor a chosen input per track (TRN-03, AI-03) and for the co-producer to arm tracks, pick inputs, delete tracks, filter and remove single notes, use MIDI channels, run the transport, save and undo (AI-02 to AI-06). Until now every recording took inputs 1+2.
+- **Decision:**
+  - `Track::input` (`TrackInput { first, channels }`): no input, one input (mono) or a stereo pair, 0-based in the model and 1-based on screen ("In 3", "In 1+2"). Saved only when not the default (In 1+2), so older songs are unchanged; read values are clamped. The song file version stays 3.
+  - The app opens up to 8 device inputs (then 2, then none). `DeviceStatus::inputNames` lists the active ones. Recording writes only the armed track's input (a mono input makes a mono WAV) and refuses a track with no input or an input the device lacks. Monitoring plays each monitoring track's own input; a mono input goes to both sides. The looper and the input meter keep using inputs 1+2.
+  - The track menu gains Input (stereo pairs, then mono inputs with the device's names). A saved choice the current device does not have stays visible and ticked, so moving between machines loses nothing.
+  - Co-producer tools on the song: `set_track` gains `armed` (one armed track at a time), `input` and `monitor`; `remove_track`; `get_pattern` filters (instrument, key, beat range, index) and note indexes; `remove_notes` (needs a filter) and `move_notes` (to another instrument, keeping timing); `set_instrument` gains `midi_channel`. In this app an instrument is the equivalent of a MIDI channel, so the script's channel steps map to instruments.
+  - Tools on the running app go through a new `StudioHost` interface (`needsHost` in the spec): `get_transport`, `transport` (play, stop, record on the armed track, go to a bar), `save_song` (never opens a dialog: an untitled song is refused with advice), `undo`, `redo`, `list_inputs`. They do not count as song edits in the "N changes" note. Undo or redo inside a request starts a new undo step for later edits. `remove_track` and `remove_notes` ask first like other removals.
+- **Consequences:** Plugin listing and adding plugins by request wait for the plugin scan cache (6O). Recording with an input outside the first 8 is not possible yet.
+
 ---
 
 ## Dependency and licence register

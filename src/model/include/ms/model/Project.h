@@ -184,6 +184,22 @@ namespace ms::model
         effects): never, while the track is armed, or always. */
     enum class InputMonitor { off, armed, always };
 
+    /** The device inputs a track records and monitors (ADR-0047): `channels` inputs starting
+        at input `first` (0-based). 0 channels = no input, 1 = mono, 2 = a stereo pair. */
+    struct TrackInput
+    {
+        static constexpr int maxInputs = 64;
+        int first = 0;
+        int channels = 2;
+
+        [[nodiscard]] bool none() const noexcept { return channels <= 0; }
+        [[nodiscard]] bool operator== (const TrackInput&) const noexcept = default;
+        /** "In 1+2", "In 3" or "No input" (1-based, as devices label them). */
+        [[nodiscard]] std::string name() const;
+        /** Reads "1+2", "In 3", "3", "none" (1-based). Returns false if the text is not an input. */
+        [[nodiscard]] static bool parse (const std::string& text, TrackInput& out);
+    };
+
     /** What a track is for (ADR-0032). Audio and MIDI tracks hold clips (the kind follows the
         clips: an empty audio track that gets a pattern clip becomes a MIDI track and the other
         way round). A bus track is the arrangement's face of a bus channel (automation only).
@@ -207,6 +223,7 @@ namespace ms::model
         bool solo = false;          ///< while any track is soloed, only soloed tracks play
         bool armed = false;         ///< record input onto this track
         InputMonitor monitor = InputMonitor::off;   ///< hear the audio input through this track's channel
+        TrackInput input;           ///< which device inputs it records and monitors
         int mixerChannel = 1;
         std::vector<Clip> clips;
         std::vector<TakeGroup> takeGroups;   ///< loop or repeated recordings, see Takes.h

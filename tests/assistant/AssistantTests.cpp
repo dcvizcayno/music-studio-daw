@@ -821,3 +821,126 @@ TEST_CASE ("Removals are flagged so the user can be asked first", "[assistant][c
                               "clear_pattern", "set_marker", "set_send", "set_looper_pad" })
         CHECK (SongTools::find (name) != nullptr);
 }
+
+TEST_CASE ("The co-producer arms tracks, picks their input and removes them", "[assistant][tracks][inputs]")
+{
+    model::Project p;
+    const auto lead = p.addTrack ("Lead", model::TrackKind::audio);
+    const auto room = p.addTrack ("Room", model::TrackKind::audio);
+    const auto leadId = juce::String (static_cast<juce::int64> (lead));
+
+    REQUIRE (SongTools::run (p, "set_track", juce::JSON::parse ("{\"track_id\": " + leadId + ", \"armed\": true, \"input\": \"3\", \"monitor\": \"auto\"}")).ok);
+    CHECK (p.findTrack (lead)->armed);
+    CHECK (p.findTrack (lead)->input == model::TrackInput { 2, 1 });
+    CHECK (p.findTrack (lead)->monitor == model::InputMonitor::armed);
+
+    // Arming another track disarms the first, as in the arrangement.
+    REQUIRE (SongTools::run (p, "set_track", juce::JSON::parse ("{\"track_id\": " + juce::String (static_cast<juce::int64> (room)) + ", \"armed\": true}")).ok);
+    CHECK_FALSE (p.findTrack (lead)->armed);
+
+    CHECK_FALSE (SongTools::run (p, "set_track", juce::JSON::parse ("{\"track_id\": " + leadId + ", \"input\": \"2+4\"}")).ok);
+    REQUIRE (SongTools::run (p, "set_track", juce::JSON::parse ("{\"track_id\": " + leadId + ", \"input\": \"none\"}")).ok);
+    CHECK (p.findTrack (lead)->input.none());
+    CHECK (SongTools::describeSong (p)["tracks"][0]["input"].toString() == "No input");
+
+    REQUIRE (SongTools::run (p, "remove_track", juce::JSON::parse ("{\"track_id\": " + leadId + "}")).ok);
+    CHECK (p.findTrack (lead) == nullptr);
+    CHECK (p.findTrack (room) != nullptr);
+}
+
+TEST_CASE ("The co-producer filters, removes and moves single notes", "[assistant][notes]")
+{
+    model::Project p;
+    const auto keys = p.addInstrument ("Keys", model::InstrumentKind::synth);
+    const auto kit = p.addInstrument ("Kit", model::InstrumentKind::synth);
+    const auto pat = p.addPattern ("Riff");
+    for (const auto& [beat, key] : std::vector<std::pair<double, int>> { { 0.0, 60 }, { 1.0, 62 }, { 2.0, 64 }, { 3.0, 65 } })
+        p.addNote (pat, keys, { model::invalidId, beat, 0.5, key, 0.8f });
+
+    const auto ids = "\"pattern_id\": " + juce::String (static_cast<juce::int64> (pat)) + ", \"instrument_id\": " + juce::String (static_cast<juce::int64> (keys));
+    auto r = SongTools::run (p, "get_pattern", juce::JSON::parse ("{" + ids + ", \"index\": 1}"));
+    REQUIRE (r.ok);
+    const auto lane = r.data["notes_by_instrument"][juce::Identifier (juce::String (static_cast<juce::int64> (keys)))];
+    REQUIRE (lane.size() == 1);
+    CHECK (lane[0]["key"].toString() == "D4");
+
+    CHECK_FALSE (SongTools::run (p, "remove_notes", juce::JSON::parse ("{" + ids + "}")).ok);   // needs a filter
+    r = SongTools::run (p, "remove_notes", juce::JSON::parse ("{" + ids + ", \"index\": 1}"));
+    REQUIRE (r.ok);
+    CHECK (static_cast<int> (r.data["remaining"]) == 3);
+
+    REQUIRE (SongTools::run (p, "move_notes", juce::JSON::parse ("{" + ids + ", \"to_instrument_id\": "
+                                                                 + juce::String (static_cast<juce::int64> (kit)) + ", \"key\": \"F4\"}")).ok);
+    CHECK (p.findPattern (pat)->notes.at (keys).size() == 2);
+    REQUIRE (p.findPattern (pat)->notes.at (kit).size() == 1);
+    CHECK (p.findPattern (pat)->notes.at (kit)[0].startBeat == 3.0);   // timing kept
+
+    REQUIRE (SongTools::run (p, "set_instrument", juce::JSON::parse ("{\"instrument_id\": " + juce::String (static_cast<juce::int64> (kit)) + ", \"midi_channel\": 10}")).ok);
+    CHECK (p.findInstrument (kit)->midiChannel == 10);
+}
+
+namespace
+{
+    struct FakeHost : StudioHost
+    {
+        bool playing = false, recording = false, saved = false;
+        double beat = 0.0;
+        int undos = 0, redos = 0;
+
+        juce::var transportState() override
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("playing", playing);
+            o->setProperty ("recording", recording);
+            o->setProperty ("beat", beat);
+            return juce::var (o);
+        }
+        juce::String play() override { playing = true; return {}; }
+        juce::String stop() override { playing = recording = false; return {}; }
+        juce::String record() override { recording = ! recording; playing = true; return {}; }
+        juce::String goToBeat (double b) override { beat = b; return {}; }
+        juce::String save() override { saved = true; return {}; }
+        juce::String undo() override { ++undos; return {}; }
+        juce::String redo() override { return redos++ == 0 ? juce::String() : "there is nothing to redo"; }
+        std::vector<std::string> inputs() override { return { "Mic", "Line", "Guitar" }; }
+    };
+}
+
+TEST_CASE ("Transport, save, undo and inputs go through the app", "[assistant][host]")
+{
+    model::Project p;
+    (void) p.addTrack ("Lead", model::TrackKind::audio);
+    FakeHost host;
+
+    CHECK_FALSE (SongTools::run (p, "transport", json (R"({"action": "play"})")).ok);   // no app, no transport
+    REQUIRE (SongTools::run (p, "transport", json (R"({"action": "play"})"), &host).ok);
+    CHECK (host.playing);
+    auto r = SongTools::run (p, "transport", json (R"({"action": "go_to", "bar": 2})"), &host);
+    REQUIRE (r.ok);
+    CHECK (host.beat == 4.0);
+    CHECK (static_cast<double> (r.data["beat"]) == 4.0);
+    CHECK_FALSE (SongTools::run (p, "transport", json (R"({"action": "go_to"})"), &host).ok);
+    CHECK_FALSE (SongTools::run (p, "transport", json (R"({"action": "rewind"})"), &host).ok);
+
+    REQUIRE (SongTools::run (p, "save_song", json ("{}"), &host).ok);
+    CHECK (host.saved);
+    REQUIRE (SongTools::run (p, "undo", json ("{}"), &host).ok);
+    REQUIRE (SongTools::run (p, "redo", json ("{}"), &host).ok);
+    CHECK_FALSE (SongTools::run (p, "redo", json ("{}"), &host).ok);
+
+    r = SongTools::run (p, "list_inputs", json ("{}"), &host);
+    REQUIRE (r.ok);
+    CHECK (r.data["inputs"].size() == 3);
+    CHECK (r.data["inputs"][2]["name"].toString() == "Guitar");
+    CHECK (r.data["stereo_pairs"].size() == 1);
+    CHECK (r.data["stereo_pairs"][0].toString() == "1+2");
+    CHECK (r.data["tracks"][0]["input"].toString() == "In 1+2");
+
+    for (const auto* name : { "get_transport", "transport", "save_song", "undo", "redo", "list_inputs" })
+    {
+        const auto* spec = SongTools::find (name);
+        REQUIRE (spec != nullptr);
+        CHECK (spec->needsHost);
+        CHECK_FALSE (spec->editsSong);
+    }
+}

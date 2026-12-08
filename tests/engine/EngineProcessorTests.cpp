@@ -257,3 +257,43 @@ TEST_CASE ("Peak meters report and reset", "[engine][meters]")
     const auto afterReset = f.processor.takeInputPeak();
     CHECK (afterReset.left == 0.0f);
 }
+
+TEST_CASE ("Recording can take one input of a pair, and refuses inputs the device lacks", "[engine][recording][inputs]")
+{
+    TempDir tmp;
+    Fixture f;
+    f.processor.prepare (sampleRate, blockSize, 2, 2);
+
+    CHECK (f.processor.startRecording (tmp.path ("none.wav"), 0, 0).failed());
+    CHECK (f.processor.startRecording (tmp.path ("three.wav"), 2, 1).failed());
+
+    const auto target = tmp.path ("input-2.wav");
+    REQUIRE (f.processor.startRecording (target, 1, 1).ok());
+    constexpr int blocks = 10;
+    for (int b = 0; b < blocks; ++b)
+    {
+        for (int i = 0; i < blockSize; ++i)
+        {
+            const auto n = static_cast<juce::int64> (b) * blockSize + i;
+            f.inL[(size_t) i] = testSignal (0, n);
+            f.inR[(size_t) i] = testSignal (1, n);
+        }
+        f.process();
+        juce::Thread::sleep (1);
+    }
+    f.processor.stopRecording();
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (
+        juce::File (juce::String::fromUTF8 (core::pathToUtf8 (target).c_str()))));
+    REQUIRE (reader != nullptr);
+    CHECK (reader->numChannels == 1);
+    REQUIRE (reader->lengthInSamples == blocks * blockSize);
+    juce::AudioBuffer<float> readBack (1, blocks * blockSize);
+    REQUIRE (reader->read (&readBack, 0, blocks * blockSize, 0, true, false));
+    float maxError = 0.0f;
+    for (int i = 0; i < blocks * blockSize; ++i)
+        maxError = std::max (maxError, std::abs (readBack.getSample (0, i) - testSignal (1, i)));
+    CHECK (maxError < 1.0e-6f);   // input 2, not input 1
+}

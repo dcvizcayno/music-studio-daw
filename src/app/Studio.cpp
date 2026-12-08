@@ -46,7 +46,8 @@ namespace ms::app
             engine::setDefaultSoundFont (gm.getFullPathName().toStdString());
 
         // Up to 8 outputs: pairs 2 to 4 carry channels routed straight to the device (ADR-0043).
-        if (const auto opened = audio.openDefaultDevice (2, 8); opened.failed())
+        // Up to 8 inputs, so each track can record its own input (ADR-0047).
+        if (audio.openDefaultDevice (8, 8).failed() && audio.openDefaultDevice (2, 8).failed())
         {
             // No input (or no device at all): try output only, so playback still works.
             if (const auto outputOnly = audio.openDefaultDevice (0, 8); outputOnly.failed())
@@ -775,7 +776,8 @@ namespace ms::app
         const auto folder = recordingsFolder();
         recordingFile = folder.getNonexistentChildFile (juce::String (target->name) + " "
                                                         + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
-        const auto started = audio.startRecording (core::pathFromUtf8 (recordingFile.getFullPathName().toStdString()));
+        const auto started = audio.startRecording (core::pathFromUtf8 (recordingFile.getFullPathName().toStdString()),
+                                                   target->input.first, target->input.channels);
         recordingAudio = started.ok();
         recordingInstrument = song.findInstrument (instrumentSel) != nullptr ? instrumentSel : model::invalidId;
         if (! recordingAudio && recordingInstrument == model::invalidId)
@@ -896,6 +898,21 @@ namespace ms::app
         changed();
         setMessage ("Loop out set at the playhead");
         listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::setTrackInput (model::Id trackId, model::TrackInput input)
+    {
+        auto* track = song.findTrack (trackId);
+        if (track == nullptr || track->input == input)
+            return;
+        checkpoint();
+        track->input = input;
+        changed();
+    }
+
+    std::vector<std::string> Studio::inputNames() const
+    {
+        return audio.deviceStatus().inputNames;
     }
 
     void Studio::setTrackMonitor (model::Id trackId, model::InputMonitor mode)

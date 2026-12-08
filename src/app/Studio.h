@@ -236,6 +236,10 @@ namespace ms::app
         [[nodiscard]] const LivePreview& livePreview() const noexcept { return live; }
         /** Hear the audio input through a track's mixer channel and its effects. */
         void setTrackMonitor (model::Id trackId, model::InputMonitor mode);
+        /** Which device inputs a track records and monitors (ADR-0047). */
+        void setTrackInput (model::Id trackId, model::TrackInput);
+        /** The device's active inputs, in order (empty without an input device). */
+        [[nodiscard]] std::vector<std::string> inputNames() const;
         [[nodiscard]] bool isPlaying() const noexcept { return audio.projectPlayer().isPlaying(); }
         [[nodiscard]] bool isRecording() const noexcept { return recordingTrack != model::invalidId; }
         [[nodiscard]] double playhead() const noexcept { return audio.projectPlayer().playheadBeat(); }
