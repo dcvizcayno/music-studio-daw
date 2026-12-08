@@ -46,7 +46,7 @@ namespace ms::app
         bool flag (const var& v, bool fallback) { return v.isVoid() ? fallback : static_cast<bool> (v); }
     }
 
-    juce::String projectToJson (const model::Project& p)
+    juce::String projectToJson (const model::Project& p, const juce::var& extras)
     {
         auto root = obj();
         set (root, "format", "music-studio-song");
@@ -435,10 +435,14 @@ namespace ms::app
             set (root, "tempoPoints", points);
         }
 
+        for (const auto* key : extraKeys)
+            if (extras.hasProperty (key) && ! root.hasProperty (key))
+                set (root, key, extras[key]);
+
         return juce::JSON::toString (root, false, 6);
     }
 
-    core::Result projectFromJson (const juce::String& json, model::Project& out)
+    core::Result projectFromJson (const juce::String& json, model::Project& out, juce::var* extras)
     {
         var root;
         if (const auto parsed = juce::JSON::parse (json, root); parsed.failed())
@@ -885,25 +889,34 @@ namespace ms::app
             for (const auto& g : t.takeGroups)
                 model::rebuildComp (p, t.id, g.id);
 
+        if (extras != nullptr)
+        {
+            auto found = obj();
+            for (const auto* key : extraKeys)
+                if (root.hasProperty (key))
+                    set (found, key, root[key]);
+            *extras = found;
+        }
+
         out = std::move (p);
         return core::Result::success();
     }
 
-    core::Result saveProject (const model::Project& p, const juce::File& file)
+    core::Result saveProject (const model::Project& p, const juce::File& file, const juce::var& extras)
     {
         // Write to a temporary file first so a crash never leaves a half-written song.
         juce::TemporaryFile temp (file);
-        if (! temp.getFile().replaceWithText (projectToJson (p), false, false, "\n"))
+        if (! temp.getFile().replaceWithText (projectToJson (p, extras), false, false, "\n"))
             return core::Result::failure ("Could not write " + file.getFullPathName().toStdString());
         if (! temp.overwriteTargetFileWithTemporary())
             return core::Result::failure ("Could not replace " + file.getFullPathName().toStdString());
         return core::Result::success();
     }
 
-    core::Result loadProject (const juce::File& file, model::Project& out)
+    core::Result loadProject (const juce::File& file, model::Project& out, juce::var* extras)
     {
         if (! file.existsAsFile())
             return core::Result::failure ("File not found: " + file.getFullPathName().toStdString());
-        return projectFromJson (file.loadFileAsString(), out);
+        return projectFromJson (file.loadFileAsString(), out, extras);
     }
 }

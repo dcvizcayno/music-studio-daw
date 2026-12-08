@@ -36,6 +36,34 @@ namespace ms::assistant
         [[nodiscard]] static juce::String buildRequestBody (const ModelRequest&, const AnthropicSettings&);
         [[nodiscard]] static ModelResponse parseResponse (int httpStatus, const juce::String& body);
 
+        /** Reads a streamed (server-sent events) reply piece by piece: reports text as it
+            arrives and rebuilds every content block exactly, so it can be echoed back. */
+        class StreamParser
+        {
+        public:
+            explicit StreamParser (std::function<void (int, const juce::String&)> onText = {}) : onTextDelta (std::move (onText)) {}
+            /** Any slice of the HTTP body; events may be split anywhere. */
+            void feed (const juce::String& bytes);
+            /** The reply so far (call after the stream ends). */
+            [[nodiscard]] ModelResponse finish();
+
+        private:
+            void handleLine (const juce::String& line);
+            void handleEvent (const juce::var& event);
+
+            std::function<void (int, const juce::String&)> onTextDelta;
+            juce::String pending, data;
+            std::vector<juce::var> blocks;          ///< wire blocks being rebuilt, by index
+            std::vector<juce::String> partialJson;  ///< tool input fragments, by index
+            juce::String stopReason, error;
+            bool sawStop = false;
+        };
+
+        /** After a mid-reply fallback, blocks before the last fallback marker that the model
+            cannot take back (thinking, tool calls, unknown internal blocks) are dropped; text
+            and the marker itself stay where they are. */
+        static void applyFallbackBoundary (std::vector<Block>&);
+
     private:
         AnthropicSettings settings;
     };

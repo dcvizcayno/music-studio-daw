@@ -13,9 +13,15 @@ namespace ms::app
     inline constexpr int songFormatVersion = 3;  // 2: built-in effects, sends, channel outputs. 3: automation
     inline constexpr const char* songFileExtension = ".mssong";
 
-    [[nodiscard]] juce::String projectToJson (const model::Project&);
-    [[nodiscard]] core::Result projectFromJson (const juce::String& json, model::Project& out);
+    /** Song-level data that lives in the file but outside the model and its undo history,
+        such as the co-producer's chats (ADR-0046). Each key is written at the root of the
+        file; keys the model already uses are ignored. */
+    inline constexpr const char* extraKeys[] = { "assistantChats" };
 
-    [[nodiscard]] core::Result saveProject (const model::Project&, const juce::File&);
-    [[nodiscard]] core::Result loadProject (const juce::File&, model::Project& out);
+    [[nodiscard]] juce::String projectToJson (const model::Project&, const juce::var& extras = {});
+    /** extras, when given, receives an object holding the extraKeys found in the file. */
+    [[nodiscard]] core::Result projectFromJson (const juce::String& json, model::Project& out, juce::var* extras = nullptr);
+
+    [[nodiscard]] core::Result saveProject (const model::Project&, const juce::File&, const juce::var& extras = {});
+    [[nodiscard]] core::Result loadProject (const juce::File&, model::Project& out, juce::var* extras = nullptr);
 }

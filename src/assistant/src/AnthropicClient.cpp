@@ -65,7 +65,211 @@ namespace ms::assistant
         }
 
         bool retryable (int status) { return status == 429 || status == 500 || status == 502 || status == 503 || status == 529; }
+
+        Block fromWire (const var& c)
+        {
+            const auto type = c["type"].toString();
+            Block b;
+            b.raw = c;
+            if (type == "text")
+            {
+                b.type = Block::Type::text;
+                b.text = c["text"].toString();
+            }
+            else if (type == "tool_use")
+            {
+                b.type = Block::Type::toolUse;
+                b.toolId = c["id"].toString();
+                b.toolName = c["name"].toString();
+                b.input = c["input"];
+            }
+            else
+            {
+                b.type = Block::Type::opaque;   // thinking, fallback markers and anything newer
+            }
+            return b;
+        }
+
+        void applyStop (ModelResponse& r, const juce::String& stop)
+        {
+            if (stop == "tool_use")
+                r.wantsTools = true;
+            else if (stop == "max_tokens")
+                r.truncated = true;
+            else if (stop == "refusal")
+                r.error = "Claude declined this request. Try rewording it.";
+        }
+
+        var deepCopy (const var& v)
+        {
+            return juce::JSON::parse (juce::JSON::toString (v, true));
+        }
     }
+
+    void AnthropicClient::applyFallbackBoundary (std::vector<Block>& content)
+    {
+        int boundary = -1;
+        for (size_t i = 0; i < content.size(); ++i)
+            if (content[i].type == Block::Type::opaque && content[i].raw["type"].toString() == "fallback")
+                boundary = static_cast<int> (i);
+        if (boundary <= 0)
+            return;
+        std::vector<Block> kept;
+        for (size_t i = 0; i < content.size(); ++i)
+        {
+            const auto& b = content[i];
+            const bool before = static_cast<int> (i) < boundary;
+            const auto type = b.raw["type"].toString();
+            const bool droppable = b.type == Block::Type::toolUse || (b.type == Block::Type::opaque && type != "fallback");
+            if (before && droppable)
+                continue;
+            kept.push_back (b);
+        }
+        content = std::move (kept);
+    }
+
+    // ------------------------------------------------------------------------- streaming
+    void AnthropicClient::StreamParser::feed (const juce::String& bytes)
+    {
+        pending << bytes;
+        for (;;)
+        {
+            const auto nl = pending.indexOfChar ('\n');
+            if (nl < 0)
+                break;
+            auto line = pending.substring (0, nl);
+            pending = pending.substring (nl + 1);
+            if (line.endsWithChar ('\r'))
+                line = line.dropLastCharacters (1);
+            handleLine (line);
+        }
+    }
+
+    void AnthropicClient::StreamParser::handleLine (const juce::String& line)
+    {
+        if (line.isEmpty())
+        {
+            // A blank line ends an event.
+            if (data.isNotEmpty())
+                handleEvent (juce::JSON::parse (data));
+            data.clear();
+            return;
+        }
+        if (line.startsWith ("data:"))
+        {
+            if (data.isNotEmpty())
+                data << "\n";
+            data << line.substring (5).trimStart();
+        }
+        // "event:", ":" comments and anything else carry nothing the data line does not.
+    }
+
+    void AnthropicClient::StreamParser::handleEvent (const var& event)
+    {
+        const auto type = event["type"].toString();
+        const auto index = static_cast<int> (event["index"]);
+        auto slot = [this] (int i) -> var&
+        {
+            if (i >= static_cast<int> (blocks.size()))
+            {
+                blocks.resize (static_cast<size_t> (i) + 1);
+                partialJson.resize (static_cast<size_t> (i) + 1);
+            }
+            return blocks[static_cast<size_t> (i)];
+        };
+
+        if (type == "content_block_start" && index >= 0)
+        {
+            slot (index) = deepCopy (event["content_block"]);
+        }
+        else if (type == "content_block_delta" && index >= 0)
+        {
+            auto& b = slot (index);
+            if (b.getDynamicObject() == nullptr)
+                b = obj();
+            const auto delta = event["delta"];
+            const auto kind = delta["type"].toString();
+            if (kind == "text_delta")
+            {
+                const auto t = delta["text"].toString();
+                put (b, "text", b["text"].toString() + t);
+                if (onTextDelta && t.isNotEmpty())
+                    onTextDelta (index, t);
+            }
+            else if (kind == "input_json_delta")
+            {
+                partialJson[static_cast<size_t> (index)] << delta["partial_json"].toString();
+            }
+            else if (auto* d = delta.getDynamicObject())
+            {
+                // thinking_delta, signature_delta and newer kinds: string fields append to the
+                // block's field of the same name ("thinking", "signature"), others replace it.
+                for (const auto& p : d->getProperties())
+                {
+                    if (p.name.toString() == "type")
+                        continue;
+                    if (p.value.isString() && b[p.name].isString())
+                        put (b, p.name, b[p.name].toString() + p.value.toString());
+                    else
+                        put (b, p.name, p.value);
+                }
+            }
+        }
+        else if (type == "content_block_stop" && index >= 0)
+        {
+            auto& b = slot (index);
+            if (b["type"].toString() == "tool_use")
+            {
+                const auto& text = partialJson[static_cast<size_t> (index)];
+                var input;
+                if (text.trim().isEmpty())
+                    input = obj();
+                else if (juce::JSON::parse (text, input).failed())
+                    input = var();   // the tool reports it as bad input and the model corrects it
+                put (b, "input", input);
+            }
+        }
+        else if (type == "message_delta")
+        {
+            const auto stop = event["delta"]["stop_reason"];
+            if (! stop.isVoid())
+                stopReason = stop.toString();
+        }
+        else if (type == "message_stop")
+        {
+            sawStop = true;
+        }
+        else if (type == "error")
+        {
+            const auto kind = event["error"]["type"].toString();
+            const auto message = event["error"]["message"].toString();
+            error = kind == "overloaded_error" ? "Claude is overloaded right now. Try again shortly."
+                                               : "Claude stopped with an error" + (message.isNotEmpty() ? ": " + message : juce::String()) + ".";
+        }
+    }
+
+    ModelResponse AnthropicClient::StreamParser::finish()
+    {
+        feed ("\n\n");   // flush a last event without its blank line
+        ModelResponse r;
+        if (error.isNotEmpty())
+        {
+            r.error = error;
+            return r;
+        }
+        if (! sawStop && stopReason.isEmpty())
+        {
+            r.error = "The connection to Claude closed before the reply finished. Try again.";
+            return r;
+        }
+        for (const auto& b : blocks)
+            if (b.getDynamicObject() != nullptr)
+                r.content.push_back (fromWire (b));
+        applyFallbackBoundary (r.content);
+        applyStop (r, stopReason);
+        return r;
+    }
+
 
     AnthropicClient::AnthropicClient (AnthropicSettings s) : settings (std::move (s)) {}
 
@@ -88,6 +292,7 @@ namespace ms::assistant
         auto body = obj();
         put (body, "model", s.model);
         put (body, "max_tokens", maxOutputTokens);
+        put (body, "stream", true);
 
         // Thinking is adaptive by default on current models, so it is left out; effort sets depth.
         auto outputConfig = obj();
@@ -114,6 +319,9 @@ namespace ms::assistant
                 put (tool, "name", t.name);
                 put (tool, "description", t.description);
                 put (tool, "input_schema", t.inputSchema);
+                // Streamed requests: tool input arrives as it is written. Every tool validates
+                // its own input, and unreadable JSON comes back as a tool error.
+                put (tool, "eager_input_streaming", true);
                 tools.add (tool);
             }
             put (body, "tools", tools);
@@ -152,37 +360,10 @@ namespace ms::assistant
         }
 
         for (const auto& c : *json["content"].getArray())
-        {
-            const auto type = c["type"].toString();
-            Block b;
-            b.raw = c;
-            if (type == "text")
-            {
-                b.type = Block::Type::text;
-                b.text = c["text"].toString();
-            }
-            else if (type == "tool_use")
-            {
-                b.type = Block::Type::toolUse;
-                b.toolId = c["id"].toString();
-                b.toolName = c["name"].toString();
-                b.input = c["input"];
-            }
-            else
-            {
-                b.type = Block::Type::opaque;   // thinking, fallback markers and anything newer
-            }
-            r.content.push_back (std::move (b));
-        }
+            r.content.push_back (fromWire (c));
+        applyFallbackBoundary (r.content);
 
-        const auto stop = json["stop_reason"].toString();
-        if (stop == "tool_use")
-            r.wantsTools = true;
-        else if (stop == "max_tokens")
-            r.truncated = true;
-        else if (stop == "refusal")
-            r.error = "Claude declined this request. Try rewording it.";
-
+        applyStop (r, json["stop_reason"].toString());
         return r;
     }
 
@@ -223,7 +404,9 @@ namespace ms::assistant
             else
             {
                 juce::MemoryOutputStream received;
+                StreamParser parser (request.onTextDelta);
                 char buffer[8192];
+                juce::MemoryBlock carry;   // bytes of a UTF-8 character split across reads
                 while (! stream->isExhausted())
                 {
                     if (cancel.load())
@@ -231,7 +414,29 @@ namespace ms::assistant
                     const auto n = stream->read (buffer, sizeof (buffer));
                     if (n <= 0)
                         break;
-                    received.write (buffer, static_cast<size_t> (n));
+                    if (status != 200)
+                    {
+                        received.write (buffer, static_cast<size_t> (n));
+                        continue;
+                    }
+                    carry.append (buffer, static_cast<size_t> (n));
+                    // Hand over whole lines only, so no character is cut in half.
+                    const auto* bytes = static_cast<const char*> (carry.getData());
+                    auto end = static_cast<int> (carry.getSize());
+                    while (end > 0 && bytes[end - 1] != '\n')
+                        --end;
+                    if (end > 0)
+                    {
+                        parser.feed (juce::String::fromUTF8 (bytes, end));
+                        carry.removeSection (0, static_cast<size_t> (end));
+                    }
+                }
+                if (status == 200)
+                {
+                    if (carry.getSize() > 0)
+                        parser.feed (juce::String::fromUTF8 (static_cast<const char*> (carry.getData()), static_cast<int> (carry.getSize())));
+                    // Text may already be on screen, so a streamed reply is never retried.
+                    return parser.finish();
                 }
                 last = parseResponse (status, received.toUTF8());
                 if (! retryable (status))

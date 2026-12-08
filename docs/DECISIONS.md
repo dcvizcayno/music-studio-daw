@@ -464,6 +464,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - The report adds loudness range (LRA). Stems, names and both master toggles are remembered.
 - **Consequences:** Songs and the co-producer are unaffected. A master with non-linear effects on stems means the stems no longer sum to the mix; the dialog's tooltip says so.
 
+## ADR-0046: Co-producer chat: streaming, tool details, removal checks, per-song history
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part N-A)
+- **Context:** The parity test script (AI-01 to AI-08) asks for replies that appear as they are written, a way to see the tool calls behind a change, a confirmation before the assistant deletes something, and chats that stay with the song and can be reopened.
+- **Decision:**
+  - The Claude provider streams (`"stream": true`, server-sent events) and sets `eager_input_streaming` on its tools. `StreamParser` rebuilds the same `ModelResponse` the non-streaming path produced (text, tool calls with their JSON input, opaque blocks echoed back, stop reason, `error` events), and reports text pieces through `ModelRequest::onTextDelta`. A stream cut off before `message_stop` is an error, never a partial success. Non-200 answers are read whole and keep the existing retry rules; a stream that has started is never retried, because tools may already have run. Blocks before a `fallback` marker are dropped in both paths, as the API requires.
+  - The panel shows streamed text per content block and replaces it with the final text when the reply ends; streamed text for a block the final reply dropped is removed.
+  - A details toggle in the panel header (remembered in assistant.settings) shows each tool call as `name {input}` and the retry lines. Change summaries are always shown.
+  - `SongTools::destructiveAction` names the calls that delete something (remove instrument, clips, effect, bus, automation; clear pattern; remove marker or send; empty a looper pad). With "Ask before the co-producer removes anything" on (the default), the panel asks first. A refusal goes back to the model as a tool error that tells it not to retry and to ask the user. Undo still covers the whole request.
+  - Chats are stored in the song file under `assistantChats` (an array of `{ title, created, updated, entries: [{ kind, text }] }`), outside the model so undo never touches them. `projectToJson`/`saveProject`/`loadProject` and the autosave copy carry them as "extras". The panel keeps at most 30 chats per song, 600 entries per chat and 20,000 characters per entry. "Export this chat..." writes it as Markdown (tool calls only when shown); the key never appears in it. Reopening a chat replays its requests and final replies as plain text (`Conversation::restore`); tool calls are not replayed, the model re-reads the song when it needs to. The API key is never written to the song.
+  - Opening, recovering or starting another song closes the running request (its pending edits are refused) and shows that song's latest chat.
+- **Consequences:** Song files that carry chats are larger and contain the user's prompts; a user who shares a song shares its chats (the history menu can delete one). Older builds ignore the key. A finished chat request marks the song as changed so its chat is saved.
+
 ---
 
 ## Dependency and licence register

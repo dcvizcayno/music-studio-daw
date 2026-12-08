@@ -41,6 +41,10 @@ namespace ms::assistant
         [[nodiscard]] static const std::vector<ToolSpec>& specs();
         [[nodiscard]] static const ToolSpec* find (const juce::String& name);
 
+        /** For calls that delete something from the song: a short phrase for a confirmation
+            ("remove a bus"). Empty for every other call. */
+        [[nodiscard]] static juce::String destructiveAction (const juce::String& name, const juce::var& input);
+
         /** Runs one tool. Never throws; unknown tools and bad input return failure(). */
         static ToolResult run (model::Project&, const juce::String& name, const juce::var& input);
 

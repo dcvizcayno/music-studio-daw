@@ -46,6 +46,10 @@ namespace ms::assistant
         juce::String system;
         std::vector<Message> messages;
         const std::vector<ToolSpec>* tools = nullptr;
+        /** Optional: called (on the calling thread) with each piece of reply text as it arrives,
+            with the index of the content block it belongs to. Providers that cannot stream
+            simply never call it. */
+        std::function<void (int block, const juce::String& text)> onTextDelta;
     };
 
     struct ModelResponse
@@ -69,9 +73,13 @@ namespace ms::assistant
     /** What the session reports while it works. */
     struct Activity
     {
-        enum class Kind { assistantText, toolDone, toolFailed, error, finished };
+        /** assistantTextDelta: a piece of a reply still being written (`block` says which).
+            assistantText: a finished reply block (replaces what streamed for it).
+            toolCall: a tool about to run, as "name {input}" (for the tool details view). */
+        enum class Kind { assistantText, assistantTextDelta, toolCall, toolDone, toolFailed, error, finished };
         Kind kind = Kind::assistantText;
         juce::String text;
+        int block = 0;
     };
 
     /** Runs the request -> tool calls -> results loop. The song is only touched through
@@ -96,6 +104,10 @@ namespace ms::assistant
         static constexpr size_t maxHistoryMessages = 160;
 
         void clear() { messages.clear(); }
+
+        /** Starts from an earlier chat's plain text (user requests and final replies, in turn
+            order). Tool calls are not replayed: the model re-reads the song when it needs to. */
+        void restore (const std::vector<std::pair<bool, juce::String>>& userAndReplies);
         [[nodiscard]] const std::vector<Message>& transcript() const noexcept { return messages; }
 
         /** The default instructions for the song assistant. */

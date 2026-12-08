@@ -1,5 +1,7 @@
 #include "AssistantPanel.h"
 
+#include <algorithm>
+
 #if JUCE_MAC || JUCE_LINUX || JUCE_BSD
  #include <sys/stat.h>
 #endif
@@ -54,10 +56,33 @@ namespace ms::app
        #endif
     }
 
+    bool AssistantSettingsStore::option (const juce::String& key, bool fallback) const
+    {
+        return props->getBoolValue (key, fallback);
+    }
+
+    void AssistantSettingsStore::setOption (const juce::String& key, bool value)
+    {
+        props->setValue (key, value);
+        props->saveIfNeeded();
+       #if JUCE_MAC || JUCE_LINUX || JUCE_BSD
+        ::chmod (props->getFile().getFullPathName().toRawUTF8(), 0600);
+       #endif
+    }
+
     // ------------------------------------------------------------------------- log
     namespace
     {
-        enum EntryKind { user = 0, reply = 1, change = 2, problem = 3, failure = 4, note = 5 };
+        enum EntryKind { user = 0, reply = 1, change = 2, problem = 3, failure = 4, note = 5, call = 6 };
+        constexpr int lastKind = call;
+
+        /** Tool calls and retries are details: shown only when the user asks for them. */
+        bool isDetail (EntryKind k) { return k == call || k == problem; }
+
+        // Chat history limits, so a song file never balloons.
+        constexpr int maxChats = 30;
+        constexpr int maxEntriesPerChat = 600;
+        constexpr int maxEntryChars = 20000;
 
         struct Entry
         {
@@ -73,12 +98,37 @@ namespace ms::app
     public:
         std::vector<Entry> entries;
         bool working = false;
+        bool showDetails = false;
         int phase = 0;
 
-        void add (EntryKind k, const juce::String& t)
+        size_t add (EntryKind k, const juce::String& t)
         {
             entries.push_back ({ k, t });
             relayout();
+            return entries.size() - 1;
+        }
+
+        void setText (size_t i, const juce::String& t)
+        {
+            if (i < entries.size()) { entries[i].text = t; relayout(); }
+        }
+
+        void appendText (size_t i, const juce::String& t)
+        {
+            if (i < entries.size()) { entries[i].text << t; relayout(); }
+        }
+
+        void remove (size_t i)
+        {
+            if (i < entries.size()) { entries.erase (entries.begin() + static_cast<std::ptrdiff_t> (i)); relayout(); }
+        }
+
+        [[nodiscard]] bool shown (size_t i) const { return showDetails || ! isDetail (entries[i].kind); }
+        [[nodiscard]] bool hasVisible() const
+        {
+            for (size_t i = 0; i < entries.size(); ++i)
+                if (shown (i)) return true;
+            return false;
         }
 
         void clear()
@@ -92,7 +142,8 @@ namespace ms::app
             const auto w = juce::jmax (120, getWidth());
             int y = logPad;
             for (size_t i = 0; i < entries.size(); ++i)
-                y += heightOf (entries[i], w) + gapAfter (i);
+                if (shown (i))
+                    y += heightOf (entries[i], w) + gapAfter (i);
             if (working) y += 28;
             setSize (w, y + logPad);
             repaint();
@@ -104,6 +155,8 @@ namespace ms::app
             int y = logPad;
             for (size_t i = 0; i < entries.size(); ++i)
             {
+                if (! shown (i))
+                    continue;
                 const auto& e = entries[i];
                 const auto h = heightOf (e, w);
                 paintEntry (g, e, { 0, y, w, h });
@@ -138,6 +191,7 @@ namespace ms::app
                 case problem: s.append (e.text, font (type::caption), colour::textFaint); break;
                 case failure: s.append (e.text, font (type::label), colour::danger.brighter (0.3f)); break;
                 case note:    s.append (e.text, font (type::label), colour::textFaint); break;
+                case call:    s.append (e.text, monoFont (type::caption), colour::textFaint); break;
             }
             return s;
         }
@@ -148,7 +202,8 @@ namespace ms::app
             {
                 case user:    return w - logPad * 2 - 40 - space::md * 2;
                 case change:
-                case problem: return w - logPad * 2 - 20;
+                case problem:
+                case call:    return w - logPad * 2 - 20;
                 case failure: return w - logPad * 2 - space::md * 2;
                 default:      return w - logPad * 2;
             }
@@ -169,10 +224,12 @@ namespace ms::app
 
         int gapAfter (size_t i) const
         {
-            if (i + 1 >= entries.size()) return 0;
-            const auto a = entries[i].kind, b = entries[i + 1].kind;
-            const auto small = (a == change || a == problem) && (b == change || b == problem);
-            return small ? space::xs : space::md;
+            size_t next = i + 1;
+            while (next < entries.size() && ! shown (next))
+                ++next;
+            if (next >= entries.size()) return 0;
+            const auto line = [] (EntryKind k) { return k == change || k == problem || k == call; };
+            return line (entries[i].kind) && line (entries[next].kind) ? space::xs : space::md;
         }
 
         static void paintEntry (juce::Graphics& g, const Entry& e, juce::Rectangle<int> r)
@@ -196,6 +253,7 @@ namespace ms::app
                 }
                 case change:
                 case problem:
+                case call:
                 {
                     auto iconArea = juce::Rectangle<float> (static_cast<float> (logPad), static_cast<float> (r.getY()) + 1.0f, 12.0f, 12.0f);
                     if (e.kind == change)
@@ -206,6 +264,12 @@ namespace ms::app
                         tick.lineTo (iconArea.getRight() - 1.0f, iconArea.getY() + 2.0f);
                         g.setColour (colour::success);
                         g.strokePath (tick, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    }
+                    else if (e.kind == call)
+                    {
+                        g.setColour (colour::textFaint);
+                        const auto glyph = icons::details();
+                        g.fillPath (glyph, glyph.getTransformToScaleToFit (iconArea.reduced (1.0f), true));
                     }
                     else
                     {
@@ -330,20 +394,10 @@ namespace ms::app
             const auto executor = [this] (const juce::String& name, const juce::var& input) { return runOnMessageThread (name, input); };
             const auto reporter = [this] (const as::Activity& a)
             {
-                juce::MessageManager::callAsync ([safe = panel, a]
+                juce::MessageManager::callAsync ([safe = panel, a, gen = generation]
                 {
-                    if (auto* p = safe.getComponent())
-                    {
-                        switch (a.kind)
-                        {
-                            case as::Activity::Kind::assistantText: p->log->add (reply, a.text); break;
-                            case as::Activity::Kind::toolDone:      p->log->add (change, a.text); break;
-                            case as::Activity::Kind::toolFailed:    p->log->add (problem, "Retrying: " + a.text); break;
-                            case as::Activity::Kind::error:         p->log->add (failure, a.text); break;
-                            case as::Activity::Kind::finished:      break;
-                        }
-                        p->viewport.setViewPosition (0, juce::jmax (0, p->log->getHeight() - p->viewport.getHeight()));
-                    }
+                    if (auto* p = safe.getComponent(); p != nullptr && p->loadedGeneration == gen)
+                        p->report (a);
                 });
             };
 
@@ -352,41 +406,80 @@ namespace ms::app
         }
 
         as::Conversation* conversation = nullptr;
+        int generation = -1;   // the song this request belongs to
 
     private:
         as::ToolResult runOnMessageThread (const juce::String& name, const juce::var& input)
         {
             auto result = std::make_shared<as::ToolResult> (as::ToolResult::failure ("the window closed"));
             auto done = std::make_shared<juce::WaitableEvent>();
-            juce::MessageManager::callAsync ([safe = panel, result, done, name, input]
+            auto abandoned = std::make_shared<std::atomic<bool>> (false);   // the request stopped while asking
+            juce::MessageManager::callAsync ([safe = panel, result, done, abandoned, name, input, gen = generation]
             {
-                if (auto* p = safe.getComponent())
+                auto* p = safe.getComponent();
+                if (p == nullptr || p->studio.songGeneration() != gen)
                 {
-                    auto& studio = p->studio;
-                    const auto* spec = as::SongTools::find (name);
-                    if (spec != nullptr && spec->editsSong)
-                    {
-                        // Snapshot before the first successful edit so the whole request undoes in one step.
-                        auto before = studio.project();
-                        *result = as::SongTools::run (studio.project(), name, input);
-                        if (result->ok && ! p->checkpointTaken)
-                        {
-                            studio.checkpointFrom (std::move (before));
-                            p->checkpointTaken = true;
-                        }
-                    }
-                    else
-                    {
-                        *result = as::SongTools::run (studio.project(), name, input);
-                    }
+                    *result = as::ToolResult::failure ("the song was closed, so nothing was changed");
+                    done->signal();
+                    return;
                 }
-                done->signal();
+
+                const auto action = as::SongTools::destructiveAction (name, input);
+                if (action.isEmpty() || ! p->store.option ("confirmRemovals", true))
+                {
+                    *result = runTool (*p, name, input);
+                    done->signal();
+                    return;
+                }
+
+                // Deleting something: ask first (the user can turn this off in the settings).
+                auto options = juce::MessageBoxOptions::makeOptionsOkCancel (
+                    juce::MessageBoxIconType::NoIcon, "Allow this removal?",
+                    "The co-producer wants to " + action + ".\n\nUndo takes it back with the rest of this request. "
+                    "You can turn this question off in the co-producer settings.",
+                    "Allow", "Don't allow", p->getTopLevelComponent());
+                juce::AlertWindow::showAsync (options, [safe, result, done, abandoned, name, input, gen] (int choice)
+                {
+                    auto* panelNow = safe.getComponent();
+                    if (abandoned->load())
+                        *result = as::ToolResult::failure ("cancelled by the user");
+                    else if (panelNow == nullptr || panelNow->studio.songGeneration() != gen)
+                        *result = as::ToolResult::failure ("the song was closed, so nothing was changed");
+                    else if (choice == 1)
+                        *result = runTool (*panelNow, name, input);
+                    else
+                        *result = as::ToolResult::failure ("the user declined this removal. Do not try it again; "
+                                                           "say what you would have removed and ask how to continue");
+                    done->signal();
+                });
             });
 
             while (! done->wait (100))
                 if (cancel.load() || threadShouldExit())
+                {
+                    abandoned->store (true);
                     return as::ToolResult::failure ("cancelled by the user");
+                }
             return *result;
+        }
+
+        /** Runs one tool on the message thread. The first successful edit snapshots the song
+            first, so the whole request undoes in one step. */
+        static as::ToolResult runTool (AssistantPanel& p, const juce::String& name, const juce::var& input)
+        {
+            auto& studio = p.studio;
+            const auto* spec = as::SongTools::find (name);
+            if (spec == nullptr || ! spec->editsSong)
+                return as::SongTools::run (studio.project(), name, input);
+
+            auto before = studio.project();
+            auto result = as::SongTools::run (studio.project(), name, input);
+            if (result.ok && ! p.checkpointTaken)
+            {
+                studio.checkpointFrom (std::move (before));
+                p.checkpointTaken = true;
+            }
+            return result;
         }
 
         juce::Component::SafePointer<AssistantPanel> panel;
@@ -407,18 +500,17 @@ namespace ms::app
         addAndMakeVisible (viewport);
         addAndMakeVisible (*composer);
 
-        for (auto* b : { &newChatButton, &settingsButton })
+        for (auto* b : { &historyButton, &detailsButton, &newChatButton, &settingsButton })
         {
             b->setFlat (true);
             addAndMakeVisible (*b);
         }
-        newChatButton.onClick = [this]
-        {
-            if (isBusy()) return;
-            conversation->clear();
-            log->clear();
-            refreshState();
-        };
+        newChatButton.onClick = [this] { newChat(); };
+        historyButton.onClick = [this] { showHistory(); };
+        detailsButton.setClickingTogglesState (true);
+        detailsButton.setToggleState (store.option ("showToolDetails", false), juce::dontSendNotification);
+        log->showDetails = detailsButton.getToggleState();
+        detailsButton.onClick = [this] { setShowDetails (detailsButton.getToggleState()); };
         settingsButton.onClick = [this] { showSettings(); };
 
         connectButton.onClick = [this] { showSettings(); };
@@ -438,11 +530,13 @@ namespace ms::app
         composer->onSend = [this] (const juce::String& t) { send (t); };
         composer->onStop = [this] { stop(); };
 
-        refreshState();
+        studio.addListener (this);
+        loadSongChats();
     }
 
     AssistantPanel::~AssistantPanel()
     {
+        studio.removeListener (this);
         stop();
         if (worker != nullptr)
             worker->stopThread (5000);
@@ -478,7 +572,8 @@ namespace ms::app
         for (auto* b : suggestions)
             b->setVisible (hasKey && empty);
         composer->setAvailable (hasKey);
-        newChatButton.setEnabled (! isBusy());
+        newChatButton.setEnabled (! isBusy() && ! log->entries.empty());
+        historyButton.setEnabled (! isBusy() && studio.assistantChats().size() > 0);
         repaint();
         resized();
     }
@@ -503,10 +598,14 @@ namespace ms::app
         log->add (user, text);
         log->working = true;
         log->relayout();
+        scrollToEnd();
         checkpointTaken = false;
+        streaming.clear();
+        requestGeneration = studio.songGeneration();
 
         worker = std::make_unique<Worker> (*this, settings, text);
         worker->conversation = conversation.get();
+        worker->generation = requestGeneration;
         composer->setBusy (true);
         refreshState();
         worker->startThread();
@@ -527,13 +626,319 @@ namespace ms::app
         log->working = false;
         log->relayout();
         composer->setBusy (false);
+        streaming.clear();
+        if (requestGeneration != loadedGeneration)
+        {
+            refreshState();   // the song was replaced while the request ran: nothing to keep
+            return;
+        }
         if (edits > 0)
         {
             const auto undoKey = juce::String (juce::SystemStats::getOperatingSystemType() & juce::SystemStats::MacOSX ? "Cmd+Z" : "Ctrl+Z");
             log->add (note, juce::String (edits) + (edits == 1 ? " change" : " changes") + ". " + undoKey + " undoes this request in one step.");
             studio.setMessage ("Co-producer made " + juce::String (edits) + (edits == 1 ? " change" : " changes"));
         }
+        storeChat();
+        scrollToEnd();
+        refreshState();
+    }
+
+    void AssistantPanel::scrollToEnd()
+    {
         viewport.setViewPosition (0, juce::jmax (0, log->getHeight() - viewport.getHeight()));
+    }
+
+    void AssistantPanel::report (const as::Activity& a)
+    {
+        using K = as::Activity::Kind;
+
+        // Streamed text for blocks the final reply did not keep (it can drop a block it
+        // replaced) goes once the reply moves on.
+        const auto dropLeftovers = [this]
+        {
+            std::vector<size_t> rows;
+            for (const auto& [block, row] : streaming)
+                rows.push_back (row);
+            std::sort (rows.rbegin(), rows.rend());
+            for (auto row : rows)
+                log->remove (row);
+            streaming.clear();
+        };
+
+        switch (a.kind)
+        {
+            case K::assistantTextDelta:
+                if (auto it = streaming.find (a.block); it != streaming.end())
+                    log->appendText (it->second, a.text);
+                else if (a.text.isNotEmpty())
+                    streaming[a.block] = log->add (reply, a.text);
+                break;
+
+            case K::assistantText:
+                if (auto it = streaming.find (a.block); it != streaming.end())
+                {
+                    log->setText (it->second, a.text);
+                    streaming.erase (it);
+                }
+                else
+                {
+                    log->add (reply, a.text);
+                }
+                break;
+
+            case K::toolCall:   dropLeftovers(); log->add (call, a.text); break;
+            case K::toolDone:   dropLeftovers(); log->add (change, a.text); break;
+            case K::toolFailed: dropLeftovers(); log->add (problem, "Retrying: " + a.text); break;
+            case K::error:      streaming.clear(); log->add (failure, a.text); break;   // keep what streamed before it
+            case K::finished:   dropLeftovers(); break;
+        }
+        scrollToEnd();
+    }
+
+    // ------------------------------------------------------------------------- chat history
+    namespace
+    {
+        juce::var entriesToVar (const std::vector<Entry>& entries)
+        {
+            juce::Array<juce::var> list;
+            const auto first = entries.size() > static_cast<size_t> (maxEntriesPerChat) ? entries.size() - maxEntriesPerChat : 0;
+            for (size_t i = first; i < entries.size(); ++i)
+            {
+                auto* o = new juce::DynamicObject();
+                o->setProperty ("kind", static_cast<int> (entries[i].kind));
+                o->setProperty ("text", entries[i].text.substring (0, maxEntryChars));
+                list.add (juce::var (o));
+            }
+            return list;
+        }
+
+        /** Reads a stored chat; anything malformed is skipped (the song file is user data). */
+        std::vector<Entry> entriesFromVar (const juce::var& chat)
+        {
+            std::vector<Entry> out;
+            if (const auto* list = chat["entries"].getArray())
+                for (const auto& v : *list)
+                {
+                    if (! v.isObject() || ! v["text"].isString())
+                        continue;
+                    const int kind = v["kind"];
+                    if (kind < 0 || kind > lastKind)
+                        continue;
+                    out.push_back ({ static_cast<EntryKind> (kind), v["text"].toString().substring (0, maxEntryChars) });
+                    if (out.size() >= static_cast<size_t> (maxEntriesPerChat))
+                        break;
+                }
+            return out;
+        }
+
+        juce::String chatTitle (const juce::var& chat)
+        {
+            auto t = chat["title"].toString().replaceCharacters ("\r\n\t", "   ").trim();
+            if (t.length() > 60)
+                t = t.substring (0, 57).trimEnd() + "...";
+            return t.isEmpty() ? juce::String ("Chat") : t;
+        }
+    }
+
+    void AssistantPanel::storeChat()
+    {
+        if (log->entries.empty())
+            return;
+
+        juce::Array<juce::var> chats;
+        if (const auto* existing = studio.assistantChats().getArray())
+            chats = *existing;
+
+        juce::String title;
+        for (const auto& e : log->entries)
+            if (e.kind == user) { title = e.text; break; }
+
+        auto* o = new juce::DynamicObject();
+        const auto now = juce::Time::currentTimeMillis();
+        o->setProperty ("title", title.substring (0, 200));
+        o->setProperty ("created", activeChat >= 0 && activeChat < chats.size() ? chats[activeChat].getProperty ("created", now) : juce::var (now));
+        o->setProperty ("updated", now);
+        o->setProperty ("entries", entriesToVar (log->entries));
+
+        if (activeChat >= 0 && activeChat < chats.size())
+            chats.set (activeChat, juce::var (o));
+        else
+        {
+            chats.add (juce::var (o));
+            activeChat = chats.size() - 1;
+        }
+
+        while (chats.size() > maxChats)   // drop the oldest chat that is not the open one
+        {
+            const int victim = activeChat == 0 ? 1 : 0;
+            chats.remove (victim);
+            if (victim < activeChat) --activeChat;
+        }
+
+        studio.setAssistantChats (chats);
+    }
+
+    void AssistantPanel::loadSongChats()
+    {
+        loadedGeneration = studio.songGeneration();
+        if (isBusy())
+            stop();   // its edits belong to the song that just closed; it refuses them
+        conversation->clear();
+        log->clear();
+        streaming.clear();
+        activeChat = -1;
+        const auto count = studio.assistantChats().size();
+        if (count > 0)
+            openChat (count - 1);   // the most recent chat
+        else
+            refreshState();
+    }
+
+    void AssistantPanel::projectChanged()
+    {
+        if (studio.songGeneration() != loadedGeneration)
+            loadSongChats();
+        else
+            refreshState();
+    }
+
+    void AssistantPanel::newChat()
+    {
+        if (isBusy())
+            return;
+        conversation->clear();
+        log->clear();
+        activeChat = -1;
+        refreshState();
+        focusPrompt();
+    }
+
+    void AssistantPanel::openChat (int index)
+    {
+        const auto& chats = studio.assistantChats();
+        if (isBusy() || index < 0 || index >= chats.size())
+            return;
+
+        log->clear();
+        std::vector<std::pair<bool, juce::String>> turns;
+        for (auto& e : entriesFromVar (chats[index]))
+        {
+            if (e.kind == user || e.kind == reply)
+                turns.emplace_back (e.kind == user, e.text);
+            log->entries.push_back (std::move (e));
+        }
+        log->relayout();
+        conversation->restore (turns);
+        activeChat = index;
+        refreshState();
+        scrollToEnd();
+    }
+
+    void AssistantPanel::showHistory()
+    {
+        const auto chats = studio.assistantChats();
+        if (isBusy() || chats.size() == 0)
+            return;
+
+        juce::PopupMenu m;
+        m.addSectionHeader ("Chats in this song");
+        for (int i = chats.size(); --i >= 0;)
+        {
+            const auto when = juce::Time (static_cast<juce::int64> (chats[i].getProperty ("updated", chats[i]["created"])));
+            m.addItem (1 + i, chatTitle (chats[i]) + "  ·  " + when.formatted ("%d %b, %H:%M"), true, i == activeChat);
+        }
+        m.addSeparator();
+        m.addItem (1001, "Export this chat...", ! log->entries.empty());
+        m.addItem (1000, "Delete this chat", activeChat >= 0);
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (historyButton),
+                         [safe = juce::Component::SafePointer<AssistantPanel> (this)] (int id)
+        {
+            auto* p = safe.getComponent();
+            if (p == nullptr || id == 0)
+                return;
+            if (id == 1001)
+            {
+                const auto start = p->studio.file() == juce::File()
+                    ? juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Co-producer chat.md")
+                    : p->studio.file().getSiblingFile (p->studio.songTitle() + " - chat.md");
+                p->chooser = std::make_unique<juce::FileChooser> ("Export chat", start, "*.md");
+                p->chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                             | juce::FileBrowserComponent::warnAboutOverwriting,
+                                         [safe] (const juce::FileChooser& fc)
+                {
+                    auto* panel = safe.getComponent();
+                    const auto target = fc.getResult();
+                    if (panel == nullptr || target == juce::File())
+                        return;
+                    const auto file = target.withFileExtension (".md");
+                    if (file.replaceWithText (panel->chatAsMarkdown(), false, false, "\n"))
+                        panel->studio.setMessage ("Exported the chat to " + file.getFileName());
+                    else
+                        panel->studio.setMessage ("Could not write " + file.getFullPathName());
+                });
+                return;
+            }
+            if (id != 1000)
+            {
+                p->openChat (id - 1);
+                return;
+            }
+
+            auto options = juce::MessageBoxOptions::makeOptionsOkCancel (
+                juce::MessageBoxIconType::NoIcon, "Delete this chat?",
+                "The chat is removed from this song's history. Changes it made to the song stay.", "Delete", "Cancel",
+                p->getTopLevelComponent());
+            juce::AlertWindow::showAsync (options, [safe] (int choice)
+            {
+                auto* panel = safe.getComponent();
+                if (panel == nullptr || choice != 1 || panel->activeChat < 0 || panel->isBusy())
+                    return;
+                juce::Array<juce::var> chats;
+                if (const auto* existing = panel->studio.assistantChats().getArray())
+                    chats = *existing;
+                if (panel->activeChat < chats.size())
+                    chats.remove (panel->activeChat);
+                panel->activeChat = -1;
+                panel->studio.setAssistantChats (chats);
+                panel->newChat();
+            });
+        });
+    }
+
+    juce::String AssistantPanel::chatAsMarkdown() const
+    {
+        juce::String md;
+        md << "# Co-producer chat: " << studio.songTitle() << "\n\n";
+        for (size_t i = 0; i < log->entries.size(); ++i)
+        {
+            if (! log->shown (i))
+                continue;
+            const auto& e = log->entries[i];
+            switch (e.kind)
+            {
+                case user:    md << "**You:** " << e.text << "\n\n"; break;
+                case reply:   md << "**Co-producer:** " << e.text << "\n\n"; break;
+                case change:  md << "- " << e.text << "\n"; break;
+                case call:    md << "- `" << e.text.replace ("`", "'") << "`\n"; break;
+                case problem: md << "- " << e.text << "\n"; break;
+                case failure: md << "> " << e.text << "\n\n"; break;
+                case note:    md << "_" << e.text << "_\n\n"; break;
+            }
+            const auto next = i + 1 < log->entries.size() ? log->entries[i + 1].kind : note;
+            const auto isLine = e.kind == change || e.kind == call || e.kind == problem;
+            if (isLine && ! (next == change || next == call || next == problem))
+                md << "\n";
+        }
+        return md.trimEnd() + "\n";
+    }
+
+    void AssistantPanel::setShowDetails (bool show)
+    {
+        detailsButton.setToggleState (show, juce::dontSendNotification);
+        store.setOption ("showToolDetails", show);
+        log->showDetails = show;
+        log->relayout();
         refreshState();
     }
 
@@ -545,7 +950,7 @@ namespace ms::app
 
     void AssistantPanel::addDemoEntry (int kind, const juce::String& text)
     {
-        log->add (static_cast<EntryKind> (juce::jlimit (0, 5, kind)), text);
+        log->add (static_cast<EntryKind> (juce::jlimit (0, static_cast<int> (lastKind), kind)), text);
         refreshState();
     }
 
@@ -606,6 +1011,10 @@ namespace ms::app
         settingsButton.setBounds (header.removeFromRight (header.getHeight()));
         header.removeFromRight (space::xxs);
         newChatButton.setBounds (header.removeFromRight (header.getHeight()));
+        header.removeFromRight (space::xxs);
+        historyButton.setBounds (header.removeFromRight (header.getHeight()));
+        header.removeFromRight (space::xxs);
+        detailsButton.setBounds (header.removeFromRight (header.getHeight()));
 
         const auto hasKey = connectButton.isVisible() == false;
         if (! hasKey)
@@ -669,10 +1078,12 @@ namespace ms::app
                 removeKey.onClick = [this] { apply (true); };
                 cancel.onClick = [this] { close(); };
                 removeKey.setEnabled (! fromEnv && s.apiKey.isNotEmpty());
+                confirmRemovals.setToggleState (store.option ("confirmRemovals", true), juce::dontSendNotification);
 
-                for (juce::Component* c : std::initializer_list<juce::Component*> { &key, &model, &effort, &getKey, &save, &removeKey, &cancel })
+                for (juce::Component* c : std::initializer_list<juce::Component*> { &key, &model, &effort, &getKey, &confirmRemovals,
+                                                                                    &save, &removeKey, &cancel })
                     addAndMakeVisible (c);
-                setSize (460, 360);
+                setSize (460, 400);
             }
 
             void paint (juce::Graphics& g) override
@@ -690,7 +1101,7 @@ namespace ms::app
                             "Requests send the song's structure, never audio.", font (type::caption), colour::textFaint);
                 juce::TextLayout layout;
                 layout.createLayout (s, 412.0f);
-                layout.draw (g, { 24.0f, 212.0f, 412.0f, 60.0f });
+                layout.draw (g, { 24.0f, 252.0f, 412.0f, 60.0f });
             }
 
             void resized() override
@@ -699,9 +1110,10 @@ namespace ms::app
                 getKey.setBounds (20, 78, 300, 22);
                 model.setBounds (24, 152, 212, 30);
                 effort.setBounds (248, 152, 188, 30);
-                removeKey.setBounds (24, 300, 110, 32);
-                cancel.setBounds (232, 300, 96, 32);
-                save.setBounds (340, 300, 96, 32);
+                confirmRemovals.setBounds (20, 200, 416, 28);
+                removeKey.setBounds (24, 340, 110, 32);
+                cancel.setBounds (232, 340, 96, 32);
+                save.setBounds (340, 340, 96, 32);
             }
 
         private:
@@ -714,6 +1126,7 @@ namespace ms::app
                 s.model = as::AnthropicSettings::models()[juce::jmax (0, model.getSelectedItemIndex())];
                 s.effort = as::AnthropicSettings::efforts()[juce::jmax (0, effort.getSelectedItemIndex())];
                 store.save (s);
+                store.setOption ("confirmRemovals", confirmRemovals.getToggleState());
                 if (onChanged) onChanged();
                 close();
             }
@@ -729,6 +1142,7 @@ namespace ms::app
             juce::TextEditor key;
             juce::ComboBox model, effort;
             juce::HyperlinkButton getKey { "Get a key in the Anthropic Console", {} };
+            juce::ToggleButton confirmRemovals { "Ask before the co-producer removes anything" };
             juce::TextButton save { "Save" }, removeKey { "Remove key" }, cancel { "Cancel" };
         };
     }

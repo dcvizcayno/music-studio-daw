@@ -46,6 +46,26 @@ namespace ms::assistant
                "- If the request is not about the song, answer briefly without calling tools.";
     }
 
+    void Conversation::restore (const std::vector<std::pair<bool, juce::String>>& userAndReplies)
+    {
+        messages.clear();
+        for (const auto& [isUser, text] : userAndReplies)
+        {
+            if (text.trim().isEmpty())
+                continue;
+            const auto role = isUser ? Message::Role::user : Message::Role::assistant;
+            if (! messages.empty() && messages.back().role == role)
+                messages.back().content.push_back (Block::makeText (text));   // keep turns alternating
+            else if (messages.empty() && ! isUser)
+                continue;                                                      // a transcript starts with the user
+            else
+                messages.push_back ({ role, { Block::makeText (text) } });
+        }
+        // It must end with the assistant so the next request is a new user turn.
+        if (! messages.empty() && messages.back().role == Message::Role::user)
+            messages.pop_back();
+    }
+
     void Conversation::dropTrailingIncompleteTurn()
     {
         // Keep the transcript valid for the next request: it must end with an assistant
@@ -83,7 +103,13 @@ namespace ms::assistant
                 return edits;
             }
 
-            ModelRequest request { system, messages, &SongTools::specs() };
+            ModelRequest request { system, messages, &SongTools::specs(), {} };
+            request.onTextDelta = [&report] (int block, const juce::String& text)
+            {
+                Activity a { Activity::Kind::assistantTextDelta, text };
+                a.block = block;
+                report (a);
+            };
             auto response = model.complete (request, cancel);
 
             if (response.error.isNotEmpty())
@@ -100,9 +126,16 @@ namespace ms::assistant
                 return edits;
             }
 
-            for (const auto& b : response.content)
+            for (size_t i = 0; i < response.content.size(); ++i)
+            {
+                const auto& b = response.content[i];
                 if (b.type == Block::Type::text && b.text.trim().isNotEmpty())
-                    report ({ Activity::Kind::assistantText, b.text.trim() });
+                {
+                    Activity a { Activity::Kind::assistantText, b.text.trim() };
+                    a.block = static_cast<int> (i);
+                    report (a);
+                }
+            }
 
             messages.push_back ({ Message::Role::assistant, response.content });
 
@@ -118,6 +151,7 @@ namespace ms::assistant
                     continue;
                 }
 
+                report ({ Activity::Kind::toolCall, b.toolName + " " + juce::JSON::toString (b.input, true) });
                 const auto result = executeTool (b.toolName, b.input);
                 if (result.ok)
                 {

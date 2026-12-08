@@ -50,6 +50,8 @@ namespace ms::ui
         juce::Path pen();       ///< draw clips
         juce::Path eraser();    ///< erase clips
         juce::Path ripple();    ///< ripple editing: later clips follow
+        juce::Path history();   ///< earlier chats: a clock face with a turning arrow
+        juce::Path details();   ///< show tool details: angle brackets around a line
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */

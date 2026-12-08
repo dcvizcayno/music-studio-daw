@@ -4,6 +4,8 @@
 
 #include <ms/assistant/AnthropicClient.h>
 
+#include <map>
+
 namespace ms::app
 {
     /** Where the assistant's settings live: a file in the user's app-data folder, readable
@@ -19,6 +21,10 @@ namespace ms::app
         [[nodiscard]] bool keyFromEnvironment() const;
         [[nodiscard]] juce::File file() const;
 
+        /** Panel options: "showToolDetails" (off) and "confirmRemovals" (on). */
+        [[nodiscard]] bool option (const juce::String& key, bool fallback) const;
+        void setOption (const juce::String& key, bool value);
+
     private:
         std::unique_ptr<juce::PropertiesFile> props;
     };
@@ -28,7 +34,8 @@ namespace ms::app
         their own API key and sends a request; what is sent is the song's structure (names,
         notes, steps, mixer settings), never audio. */
     class AssistantPanel final : public juce::Component,
-                                 private juce::Timer
+                                 private juce::Timer,
+                                 private Studio::Listener
     {
     public:
         explicit AssistantPanel (Studio&);
@@ -52,20 +59,41 @@ namespace ms::app
         /** For screenshots: show the connected layout even without a saved key. */
         void setDemoReady (bool);
 
+        /** Opens the menu of this song's earlier chats. */
+        void showHistory();
+        /** Starts a new chat; the current one stays in the song's history. */
+        void newChat();
+        /** Opens chat `index` of the song's history in the panel. */
+        void openChat (int index);
+        /** The chat in the panel as Markdown (requests, replies, changes; tool calls when shown). */
+        [[nodiscard]] juce::String chatAsMarkdown() const;
+        /** Shows or hides the tool calls behind each change. */
+        void setShowDetails (bool);
+        [[nodiscard]] int activeChatIndex() const noexcept { return activeChat; }
+
     private:
         class Log;
         class Worker;
         class Composer;
 
         void timerCallback() override;
+        void projectChanged() override;
         void refreshState();
         [[nodiscard]] bool ready() const;
         void finished (int edits);
+        void report (const assistant::Activity&);
+        void scrollToEnd();
+        /** Writes the chat in the panel into the song's chat history. */
+        void storeChat();
+        /** The song changed under the panel (new, open, recover): show its latest chat. */
+        void loadSongChats();
 
         Studio& studio;
         AssistantSettingsStore store;
 
-        ui::IconButton newChatButton { "New chat (forget this conversation)", ui::icons::plus() };
+        ui::IconButton historyButton { "Earlier chats for this song", ui::icons::history() };
+        ui::IconButton detailsButton { "Show the tool calls behind each change", ui::icons::details() };
+        ui::IconButton newChatButton { "New chat (the current one stays in this song's history)", ui::icons::plus() };
         ui::IconButton settingsButton { "Assistant settings: API key, model, depth", ui::icons::gear() };
         std::unique_ptr<Log> log;
         juce::Viewport viewport;
@@ -76,6 +104,11 @@ namespace ms::app
         std::unique_ptr<assistant::Conversation> conversation;
         std::unique_ptr<Worker> worker;
         bool checkpointTaken = false;
+        int activeChat = -1;            // index in the song's chat history, -1 until stored
+        int loadedGeneration = -1;      // the song the panel shows chats for
+        int requestGeneration = -1;     // the song the running request edits
+        std::map<int, size_t> streaming;   // reply block -> log entry still being written
+        std::unique_ptr<juce::FileChooser> chooser;
         bool demoReady = false;
         int spinnerPhase = 0;
 

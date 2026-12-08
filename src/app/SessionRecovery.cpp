@@ -87,12 +87,12 @@ namespace ms::app
         return base.getChildFile ("Music Studio").getChildFile ("Recovery");
     }
 
-    core::Result SessionRecovery::save (const model::Project& p, const juce::File& original)
+    core::Result SessionRecovery::save (const model::Project& p, const juce::File& original, const juce::var& extras)
     {
         if (! dir.isDirectory() && ! dir.createDirectory())
             return core::Result::failure ("Could not create " + dir.getFullPathName().toStdString());
 
-        if (auto r = saveProject (p, songFile (id)); r.failed())
+        if (auto r = saveProject (p, songFile (id), extras); r.failed())
             return r;
 
         const auto now = juce::Time::getCurrentTime();
@@ -148,9 +148,9 @@ namespace ms::app
         return found;
     }
 
-    core::Result SessionRecovery::restore (const Entry& e, model::Project& out)
+    core::Result SessionRecovery::restore (const Entry& e, model::Project& out, juce::var* extras)
     {
-        return loadProject (e.song, out);
+        return loadProject (e.song, out, extras);
     }
 
     void SessionRecovery::remove (const Entry& e)

@@ -639,3 +639,34 @@ TEST_CASE ("Direct outputs, send mute and polarity, graph positions survive a sa
     CHECK (loaded.mixer[4].sends.back().muted);
     CHECK (loaded.mixer[4].sends.back().inverted);
 }
+
+TEST_CASE ("Co-producer chats are saved in the song file, outside the model", "[songfile][assistant]")
+{
+    const auto original = model::Project::createDemo();
+
+    auto* chat = new juce::DynamicObject();
+    chat->setProperty ("title", "Make a beat");
+    chat->setProperty ("entries", juce::JSON::parse (R"([{ "kind": 0, "text": "Make a beat" }, { "kind": 1, "text": "Done." }])"));
+    juce::Array<juce::var> chats { juce::var (chat) };
+    auto* extras = new juce::DynamicObject();
+    extras->setProperty ("assistantChats", chats);
+    extras->setProperty ("bpm", 1.0);   // not an extra key: ignored, the model's value wins
+
+    const auto json = app::projectToJson (original, juce::var (extras));
+    model::Project loaded;
+    juce::var found;
+    REQUIRE (app::projectFromJson (json, loaded, &found).ok());
+
+    CHECK (loaded.bpm == original.bpm);
+    REQUIRE (found["assistantChats"].isArray());
+    CHECK (found["assistantChats"].size() == 1);
+    CHECK (found["assistantChats"][0]["title"].toString() == "Make a beat");
+    CHECK (found["assistantChats"][0]["entries"][1]["text"].toString() == "Done.");
+    CHECK (! found.hasProperty ("bpm"));
+
+    // A song without chats has none, and old readers that pass no extras still load it.
+    juce::var none;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded, &none).ok());
+    CHECK (! none.hasProperty ("assistantChats"));
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+}
