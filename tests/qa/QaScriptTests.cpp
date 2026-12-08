@@ -386,22 +386,28 @@ TEST_CASE ("EXP-02 Export format and rate matrix", "[qa][exp]")
     }
     if (app::findLame().existsAsFile())
     {
-        for (const auto kbps : { 128, 192, 256, 320 })
-        {
-            const auto out = attempt (app::ExportFormat::mp3, 16, 48000.0, 0, kbps);
-            INFO ("MP3 " << kbps << ": " << out.result.message());
-            CHECK (out.result.ok());
-            if (out.result.ok())
+        for (const auto sr : { 44100.0, 48000.0 })
+            for (const auto kbps : { 128, 192, 256, 320 })
             {
-                CHECK (out.files[0].getSize() > 0);
-                ++written;
+                const auto out = attempt (app::ExportFormat::mp3, 16, sr, 0, kbps);
+                INFO ("MP3 " << kbps << " @ " << sr << ": " << out.result.message());
+                CHECK (out.result.ok());
+                if (out.result.ok())
+                {
+                    CHECK (out.files[0].getSize() > 0);   // JUCE reads no MP3 here: the QA report decodes them with FFmpeg
+                    if (const auto dir = juce::SystemStats::getEnvironmentVariable ("MS_QA_OUT", {}); dir.isNotEmpty())
+                        out.files[0].copyFileTo (juce::File (dir).getChildFile ("EXP-02-" + out.files[0].getFileName()));
+                    // About 1 s at this bit rate (frames and padding aside).
+                    note ("EXP-02", "MP3 " + std::to_string (kbps) + " kbps @ " + std::to_string ((int) sr) + " bytes for 2 s", static_cast<double> (out.files[0].getSize()));
+                    ++written;
+                }
             }
-        }
         for (const auto sr : { 88200.0, 96000.0 })
         {
             const auto out = attempt (app::ExportFormat::mp3, 16, sr, 0, 320);
             note ("EXP-02", "MP3 at " + std::to_string ((int) sr) + " ok", out.result.ok() ? 1 : 0);
-            // MP3 cannot hold these rates: a clear refusal, or a file the report can flag.
+            // MP3 cannot hold these rates: a clear refusal, never a silently resampled file.
+            CHECK_FALSE (out.result.ok());
             if (! out.result.ok())
             {
                 CHECK (out.result.message().size() > 0);
@@ -1778,6 +1784,7 @@ TEST_CASE ("MID-07 Every General MIDI program and kit sounds", "[qa][mid][gm]")
     note ("MID-07", "drum kits listed", static_cast<double> (model::gm::kits().size()));
     note ("MID-07", "silent kit/key pairs", silentKits);
     CHECK (silentKits == 0);
+    CHECK (model::gm::kits().size() >= 12);   // the script lists 12 kits
     note ("MID-07", "key 36 label: " + std::string (model::gm::drumName (36)), 36);
     note ("MID-07", "key 38 label: " + std::string (model::gm::drumName (38)), 38);
     note ("MID-07", "key 42 label: " + std::string (model::gm::drumName (42)), 42);

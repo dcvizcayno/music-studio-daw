@@ -169,6 +169,11 @@ namespace ms::app
         if (f == ExportFormat::flac && depthBox.getSelectedId() == 32)
             depthBox.setSelectedId (24, juce::dontSendNotification);
         ditherToggle.setEnabled (lossless && depthBox.getSelectedId() != 32);
+        // MP3 holds at most 48 kHz: offer only the rates it can write, never resample silently.
+        for (const int hz : { 88200, 96000 })
+            rateBox.setItemEnabled (hz, f != ExportFormat::mp3);
+        if (f == ExportFormat::mp3 && rateBox.getSelectedId() > 48000)
+            rateBox.setSelectedId (48000, juce::dontSendNotification);
         const bool busy = job != nullptr;
         for (auto* c : std::initializer_list<juce::Component*> { &formatBox, &rateBox, &rangeBox, &normalizeBox, &targetBox, &stemsBox,
                                                                  &masterMixToggle })

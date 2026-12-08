@@ -311,6 +311,12 @@ namespace ms::app
             return out;
         }
 
+        if (o.format == ExportFormat::mp3 && o.sampleRate > 48000.0)
+        {
+            out.result = core::Result::failure ("MP3 cannot hold sample rates above 48 kHz. Choose 44.1 or 48 kHz, or export WAV or FLAC.");
+            return out;
+        }
+
         const auto range = rangeFor (song, o);
         if (range.samples <= 0)
         {

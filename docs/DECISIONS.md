@@ -555,6 +555,8 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Fix: an audio clip could play one sample past its end (rounding in samples per beat), which on a looping clip is the first sample of the next pass. Clip sample ranges are now half-open with a small tolerance.
   - Change: sends go up to +6 dB (`Send::maxLevel` = 2.0), as the script's aux test and common mixers expect; faders keep their +1.9 dB ceiling.
   - Fix: exporting an empty loop or time range said "the song is empty"; it now says the range is empty and what to do.
+  - Fix: MP3 at 88.2 or 96 kHz was resampled by LAME to 48 kHz without a word. Export now refuses it with a reason, and the dialog greys those rates out for MP3.
+  - Fix: the kit list showed 9 of the 13 drum kits in the bundled GeneralUser GS set; Standard 2, Standard 3, Dance and CM-64 are now listed too.
 - **Consequences:** Songs keep loading (send levels were already at most 1.25). The QA harness runs in CI with the other tests; it renders a few minutes of audio in total.
 
 ---
