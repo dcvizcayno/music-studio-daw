@@ -912,7 +912,7 @@ namespace ms::app
 
     void MainComponent::exportSong()
     {
-        ExportDialog::show (studio, appSettings.get());
+        ExportDialog::show (studio, appSettings.get(), arrangement.timeSelection());
     }
 
     void MainComponent::importMidi()
