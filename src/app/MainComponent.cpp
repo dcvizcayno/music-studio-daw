@@ -27,7 +27,7 @@ namespace ms::app
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
-            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock,
+            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
@@ -77,13 +77,15 @@ namespace ms::app
         dockHolder.addChildComponent (audioEditor);
         dockHolder.addChildComponent (looper);
         dockHolder.addChildComponent (score);
+        dockHolder.addChildComponent (routing);
+        routing.onShowInMixer = [this] (int) { showDock (Dock::mixer); };
         dockHolder.addAndMakeVisible (dockTabs);
         dockHolder.addAndMakeVisible (maximiseDock);
         dockHolder.onResize = [this]
         {
             // The switcher sits over the left part of the docked view's header row.
             auto r = dockHolder.getLocalBounds();
-            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &mixer, &takes, &audioEditor, &looper, &score })
+            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &mixer, &takes, &audioEditor, &looper, &score, &routing })
                 view->setBounds (r);
             auto tabs = r.removeFromTop (size::panelHeaderHeight + 4).reduced (space::sm, 4);
             dockTabs.setBounds (tabs.removeFromLeft (dockTabsWidth - space::sm * 2));
@@ -216,6 +218,7 @@ namespace ms::app
         audioEditor.setVisible (d == Dock::audio);
         looper.setVisible (d == Dock::looper);
         score.setVisible (d == Dock::score);
+        routing.setVisible (d == Dock::routing);
         dockTabs.toFront (false);
         maximiseDock.toFront (false);
     }
@@ -322,7 +325,7 @@ namespace ms::app
         g.drawText (deviceText, status.removeFromLeft (deviceWidth), juce::Justification::centredLeft, true);
 
         g.setColour (colour::textFaint);
-        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F8 takes   F9 mixer   F5 audio   F4 looper   F3 score   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
+        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F8 takes   F9 mixer   F5 audio   F4 looper   F3 score   F2 routing   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
         const auto hintWidth = static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), hints)) + 8;
         if (status.getWidth() > hintWidth + 200)
             g.drawText (hints, status.removeFromRight (hintWidth), juce::Justification::centredRight, true);
@@ -379,6 +382,7 @@ namespace ms::app
         if (key == juce::KeyPress (juce::KeyPress::F8Key))         { showDock (Dock::takes); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F5Key))         { showDock (Dock::audio); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F3Key))         { showDock (Dock::score); return true; }
+        if (key == juce::KeyPress (juce::KeyPress::F2Key))         { showDock (Dock::routing); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F4Key))         { showDock (Dock::looper); looper.grabKeyboardFocus(); return true; }
         if (key == juce::KeyPress (juce::KeyPress::F9Key))         { showDock (Dock::mixer); return true; }
         if (key == juce::KeyPress ('z', cmd, 0))                   { studio.undo(); return true; }
@@ -605,6 +609,7 @@ namespace ms::app
             m.addItem (item (cmdAudio, "Audio editor", keys (juce::KeyPress::F5Key), true, currentDock == Dock::audio));
             m.addItem (item (cmdTakes, "Takes", keys (juce::KeyPress::F8Key), true, currentDock == Dock::takes));
             m.addItem (item (cmdMixer, "Mixer", keys (juce::KeyPress::F9Key), true, currentDock == Dock::mixer));
+            m.addItem (item (cmdRouting, "Routing", keys (juce::KeyPress::F2Key), true, currentDock == Dock::routing));
             m.addItem (item (cmdBigDock, "Larger dock", {}, true, dockLarge));
             m.addSeparator();
             juce::PopupMenu lookMenu;
@@ -715,6 +720,7 @@ namespace ms::app
             case cmdAudio:        showDock (Dock::audio); break;
             case cmdLooper:       showDock (Dock::looper); break;
             case cmdScore:        showDock (Dock::score); break;
+            case cmdRouting:      showDock (Dock::routing); break;
             case cmdBigDock:      if (maximiseDock.onClick) maximiseDock.onClick(); break;
             case cmdPlay:         studio.togglePlay(); break;
             case cmdStop:         studio.stop(); break;
@@ -1003,6 +1009,14 @@ namespace ms::app
         player.resetLoudness();
         render (13.0, 3.5);
         shoot ("03-mixer");
+
+        showDock (Dock::routing);
+        routing.setMatrixMode (false);
+        routing.tick();
+        shoot ("25-routing-graph");
+        routing.setMatrixMode (true);
+        shoot ("26-routing-matrix");
+        routing.setMatrixMode (false);
 
         // The editor of the bass compressor (keyed by the kick), floating over the mixer.
         for (const auto& m : studio.project().mixer)

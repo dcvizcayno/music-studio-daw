@@ -242,6 +242,21 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path routing()
+        {
+            // Two source jacks on the left, cabled into one node on the right.
+            juce::Path cables;
+            cables.startNewSubPath (7.0f, 6.0f);
+            cables.cubicTo (12.0f, 6.0f, 10.0f, 12.0f, 15.0f, 12.0f);
+            cables.startNewSubPath (7.0f, 18.0f);
+            cables.cubicTo (12.0f, 18.0f, 10.0f, 12.0f, 15.0f, 12.0f);
+            auto out = stroked (cables, 1.5f);
+            out.addEllipse (2.5f, 3.5f, 5.0f, 5.0f);
+            out.addEllipse (2.5f, 15.5f, 5.0f, 5.0f);
+            out.addRoundedRectangle (15.0f, 7.0f, 7.0f, 10.0f, 1.5f);
+            return out;
+        }
+
         juce::Path pads()
         {
             // Four pads, one lit (drawn solid), the others as outlines.

@@ -1,6 +1,7 @@
 #include <ms/model/Routing.h>
 
 #include <algorithm>
+#include <functional>
 
 namespace ms::model::routing
 {
@@ -117,6 +118,93 @@ namespace ms::model::routing
             if (addSend (p, c, target, level))
                 ++added;
         return added;
+    }
+
+    bool canOutputTo (const Project& p, int channel, int target)
+    {
+        auto test = p;
+        return setOutput (test, channel, target);
+    }
+
+    bool canSendTo (const Project& p, int channel, int target)
+    {
+        auto test = p;
+        return addSend (test, channel, target, 0.5f);
+    }
+
+    bool retargetSend (Project& p, int channel, int sendIndex, int target)
+    {
+        if (channel <= 0 || ! valid (p, channel))
+            return false;
+        auto& sends = p.mixer[static_cast<size_t> (channel)].sends;
+        if (sendIndex < 0 || sendIndex >= static_cast<int> (sends.size()))
+            return false;
+        auto test = p;
+        auto& testSends = test.mixer[static_cast<size_t> (channel)].sends;
+        const auto keep = testSends[static_cast<size_t> (sendIndex)];
+        testSends.erase (testSends.begin() + sendIndex);
+        if (! addSend (test, channel, target, keep.level, keep.preFader))
+            return false;
+        // Back into the same slot, with its switches.
+        auto moved = testSends.back();
+        moved.muted = keep.muted;
+        moved.inverted = keep.inverted;
+        testSends.pop_back();
+        testSends.insert (testSends.begin() + sendIndex, moved);
+        p = std::move (test);
+        return true;
+    }
+
+    bool setSidechain (Project& p, int channel, Id effectId, int key)
+    {
+        if (channel <= 0 || ! valid (p, channel))
+            return false;
+        auto& effects = p.mixer[static_cast<size_t> (channel)].effects;
+        auto it = std::find_if (effects.begin(), effects.end(), [effectId] (const Effect& e) { return e.id == effectId; });
+        if (it == effects.end())
+            return false;
+        if (key <= 0 || key == channel)
+        {
+            it->sidechain = -1;
+            return true;
+        }
+        if (! valid (p, key))
+            return false;
+        auto test = p;
+        for (auto& e : test.mixer[static_cast<size_t> (channel)].effects)
+            if (e.id == effectId)
+                e.sidechain = -1;
+        if (! test.canRoute (key, channel))
+            return false;
+        it->sidechain = key;
+        return true;
+    }
+
+    std::vector<int> graphColumns (const Project& p)
+    {
+        const auto n = static_cast<int> (p.mixer.size());
+        std::vector<int> depth (static_cast<size_t> (std::max (n, 0)), -1);   // longest chain feeding the channel
+        std::vector<std::vector<int>> feeders (depth.size());
+        for (const auto& [from, to] : p.mixGraph().edges)
+            if (from > 0 && from < n && to > 0 && to < n)
+                feeders[static_cast<size_t> (to)].push_back (from);
+        // The graph has no cycles (mixGraph drops them), so a plain memoised walk ends.
+        std::function<int (int)> walk = [&] (int c) -> int
+        {
+            auto& d = depth[static_cast<size_t> (c)];
+            if (d >= 0)
+                return d;
+            int best = 0;
+            for (const auto f : feeders[static_cast<size_t> (c)])
+                best = std::max (best, walk (f) + 1);
+            return d = best;
+        };
+        int last = 0;
+        for (int c = 1; c < n; ++c)
+            last = std::max (last, walk (c) + 1);
+        if (n > 0)
+            depth[0] = last;   // the master closes the graph on the right
+        return depth;
     }
 
     int usersOf (const Project& p, int channel)

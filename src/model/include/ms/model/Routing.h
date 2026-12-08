@@ -37,6 +37,24 @@ namespace ms::model::routing
     /** Channels that play through `channel`: tracks, instruments and looper pads. */
     [[nodiscard]] int usersOf (const Project&, int channel);
 
+    /** True when `channel` may output to `target` (0 = master) without a loop. */
+    [[nodiscard]] bool canOutputTo (const Project&, int channel, int target);
+
+    /** True when `channel` may add a send to `target`: not the master, not itself, not a
+        channel it already sends to, a free send slot and no loop. */
+    [[nodiscard]] bool canSendTo (const Project&, int channel, int target);
+
+    /** Moves an existing send to another target, keeping its level and switches (ADR-0044). */
+    bool retargetSend (Project&, int channel, int sendIndex, int target);
+
+    /** Keys an effect on `channel` from `key` (-1 = itself). Refused when it would make a loop. */
+    bool setSidechain (Project&, int channel, Id effectId, int key);
+
+    /** Column of each mixer channel in the routing graph, left to right (ADR-0044): channels
+        nothing feeds start in column 0, every other one sits right of everything that feeds
+        it, and the master is in the last column. Index = channel. */
+    [[nodiscard]] std::vector<int> graphColumns (const Project&);
+
     /** Deletes a channel nobody plays through (a bus). Everything that pointed at it falls back
         to the master or is removed; higher channel numbers move down by one. */
     bool removeChannel (Project&, int channel);

@@ -22,7 +22,7 @@ namespace ms::app
     }
 
     /** Width of the dock's view switcher, drawn over the left of each docked view's header. */
-    inline constexpr int dockTabsWidth = 560;
+    inline constexpr int dockTabsWidth = 660;
 
     /** Grid snap shared by the arrangement and the piano roll. New values go at the end
         (the numbers are kept in settings); menus list them in musical order. */

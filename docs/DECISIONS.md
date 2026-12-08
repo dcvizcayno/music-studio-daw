@@ -438,6 +438,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** encoding direct outputs as negative `output` numbers (every reader would have to know the code); a separate output-routing matrix in the engine (the per-channel destination is enough for pairs).
 - **Known limits:** no device or channel chooser yet (the default device decides how many pairs exist); direct outputs were tested with a four-channel render, not on a multi-output interface.
 
+
+## ADR-0044: Routing view: graph and matrix
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part L, second half)
+- **Context:** Part one (ADR-0043) gave the model every route OpenDAW-class mixers have, but the only way to see them was one strip at a time. A song with groups, effects buses and sidechain keys needs a picture of the whole signal flow, and a fast way to patch it.
+- **Decision:** A Routing dock tab (F2, View > Routing) with two modes.
+  - **Graph:** one node per mixer channel, the master and each extra device output pair (pairs 2 to 4 the device has, plus any pair in use). Nodes show name, sources, effects, sends, mute/solo tags and a level bar; inaudible channels are dimmed. Output cables are solid, sends dashed with a level pill, sidechain keys dotted in the solo colour. Drag from OUT, SEND or the key jack to a node to patch (green or red outline and a one-line preview say if it will work); drop on empty space for a menu with New bus, New effects bus and, for outputs, None. Drag an existing cable to re-plug it (a send keeps its level, pre/post, mute and polarity: `routing::retargetSend`). Scroll or drag a send pill to change its level, double-click to type dB, right-click for pre-fader, mute, invert and remove. Click selects, Shift/Ctrl adds, box-select on empty space; Ctrl+G routes the selection to a new group, the node menu also sends each to a bus, mutes, deletes unused buses. Delete unplugs a selected cable (an output becomes None, with a message that undo restores it). Nodes can be dragged; places are saved in `graphX/graphY`. Arrange clears them; Fit zooms to all nodes; Ctrl+wheel zooms, wheel and middle/Alt-drag pan.
+  - **Matrix:** a row per channel, OUTPUT columns (master, each channel, device pairs, off) as a single choice, SEND TO columns as levels. Click to route or add a -6 dB send; drag, scroll or double-click a level; right-click for the send menu. Loop and self cells are blank or struck through, and tooltips say why.
+- **Model:** `routing::canOutputTo`, `canSendTo`, `retargetSend`, `setSidechain` (loop-checked), and `graphColumns` for the automatic layout (sources in column 0, every channel right of what feeds it, the master last). All edits in the view go through these, one undo step each; a refused edit changes nothing and shows the reason.
+- **Also:** the mixer's send menu item "Level +6 dB" set the maximum send gain (1.25, about +1.9 dB). It now reads "Level max (+1.9 dB)". The dock switcher is 660 px wide for the eighth tab.
+- **Not verified here:** live meter movement in the graph (the container has no audio device); multi-output hardware.
+
 ---
 
 ## Dependency and licence register
