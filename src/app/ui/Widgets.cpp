@@ -257,6 +257,35 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path history()
+        {
+            // A clock face that is not closed: the open end carries an arrow head (turn back).
+            juce::Path face;
+            face.addCentredArc (12.0f, 12.0f, 8.0f, 8.0f, 0.0f, -2.2f, 3.1416f * 0.95f, true);
+            face.startNewSubPath (12.0f, 8.0f);
+            face.lineTo (12.0f, 12.5f);
+            face.lineTo (15.0f, 14.5f);
+            auto out = stroked (face, 1.6f);
+            juce::Path head;
+            head.addTriangle (2.0f, 6.5f, 7.5f, 6.0f, 4.0f, 11.0f);
+            out.addPath (head);
+            return out;
+        }
+
+        juce::Path details()
+        {
+            juce::Path p;
+            p.startNewSubPath (8.0f, 6.0f);
+            p.lineTo (3.0f, 12.0f);
+            p.lineTo (8.0f, 18.0f);
+            p.startNewSubPath (16.0f, 6.0f);
+            p.lineTo (21.0f, 12.0f);
+            p.lineTo (16.0f, 18.0f);
+            p.startNewSubPath (10.5f, 12.0f);
+            p.lineTo (13.5f, 12.0f);
+            return stroked (p, 1.6f);
+        }
+
         juce::Path pads()
         {
             // Four pads, one lit (drawn solid), the others as outlines.

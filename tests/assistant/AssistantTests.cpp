@@ -288,6 +288,89 @@ TEST_CASE ("Claude request and response mapping", "[assistant][anthropic]")
     CHECK (bad.error.contains ("invalid x-api-key"));
 }
 
+TEST_CASE ("Streamed replies arrive piece by piece and rebuild every block", "[assistant][anthropic]")
+{
+    AnthropicSettings s;
+    ModelRequest req;
+    req.tools = &SongTools::specs();
+    req.messages.push_back ({ Message::Role::user, { Block::makeText ("hi") } });
+    const auto body = juce::JSON::parse (AnthropicClient::buildRequestBody (req, s));
+    CHECK (body["stream"] == juce::var (true));
+    CHECK (body["tools"][0]["eager_input_streaming"] == juce::var (true));
+
+    const auto sse = juce::String::fromUTF8 (
+        "event: message_start\r\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"content\":[]}}\r\n\r\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Plan\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+        "event: ping\ndata: {\"type\": \"ping\"}\n\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Setting the \"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"tempo \xc3\xa9.\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"set_song\",\"input\":{}}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"bpm\\\": \"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"90}\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n"
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":12}}\n\n"
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
+
+    juce::String shown;
+    AnthropicClient::StreamParser parser ([&shown] (int block, const juce::String& t) { CHECK (block == 1); shown << t; });
+    // Fed in awkward slices, as a network would.
+    for (int i = 0; i < sse.length(); i += 7)
+        parser.feed (sse.substring (i, i + 7));
+    const auto r = parser.finish();
+    CHECK (r.error.isEmpty());
+    CHECK (r.wantsTools);
+    CHECK (shown == juce::String::fromUTF8 ("Setting the tempo \xc3\xa9."));
+    REQUIRE (r.content.size() == 3);
+    CHECK (r.content[0].raw["thinking"] == juce::var ("Plan"));
+    CHECK (r.content[0].raw["signature"] == juce::var ("sig"));
+    CHECK (r.content[1].text == shown);
+    CHECK (r.content[2].toolName == "set_song");
+    CHECK (static_cast<int> (r.content[2].input["bpm"]) == 90);
+    CHECK (r.content[2].raw["input"]["bpm"] == juce::var (90));   // echoed back with its input
+
+    // A stream that ends early, or carries an error event, is an error, not a reply.
+    AnthropicClient::StreamParser cut;
+    cut.feed (sse.substring (0, 400));
+    CHECK (cut.finish().error.isNotEmpty());
+    AnthropicClient::StreamParser overloaded;
+    overloaded.feed ("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n");
+    CHECK (overloaded.finish().error.contains ("overloaded"));
+}
+
+TEST_CASE ("Blocks before a mid-reply fallback that cannot be echoed are dropped", "[assistant][anthropic]")
+{
+    const auto r = AnthropicClient::parseResponse (200, R"({"content": [
+        {"type": "thinking", "thinking": "a", "signature": "s"},
+        {"type": "text", "text": "Partial"},
+        {"type": "tool_use", "id": "toolu_x", "name": "get_song", "input": {}},
+        {"type": "fallback", "from": {"model": "m1"}, "to": {"model": "m2"}},
+        {"type": "thinking", "thinking": "b", "signature": "t"},
+        {"type": "text", "text": "Done."}], "stop_reason": "end_turn"})");
+    REQUIRE (r.content.size() == 4);
+    CHECK (r.content[0].text == "Partial");
+    CHECK (r.content[1].raw["type"] == juce::var ("fallback"));
+    CHECK (r.content[2].raw["thinking"] == juce::var ("b"));
+    CHECK (r.content[3].text == "Done.");
+    CHECK_FALSE (r.wantsTools);
+}
+
+TEST_CASE ("A restored chat keeps turns alternating and ends with the assistant", "[assistant]")
+{
+    Conversation c ("sys");
+    c.restore ({ { false, "orphan reply" }, { true, "make a beat" }, { false, "Done." }, { false, "Also set 90 BPM." },
+                 { true, "louder" }, { false, "Raised it." }, { true, "unanswered" } });
+    const auto& t = c.transcript();
+    REQUIRE (t.size() == 4);
+    CHECK (t[0].role == Message::Role::user);
+    CHECK (t[1].content.size() == 2);
+    CHECK (t[3].role == Message::Role::assistant);
+}
+
 TEST_CASE ("Claude client refuses to run without a key", "[assistant][anthropic]")
 {
     AnthropicClient client ({});
@@ -718,4 +801,23 @@ TEST_CASE ("The co-producer sets and reads tempo changes", "[assistant][tempo]")
     REQUIRE (SongTools::run (p, "set_song", json (R"({"tempo_changes": []})")).ok);
     CHECK (p.tempoPoints.empty());
     CHECK_FALSE (SongTools::describeSong (p).hasProperty ("tempo_changes"));
+}
+
+TEST_CASE ("Removals are flagged so the user can be asked first", "[assistant][confirm]")
+{
+    CHECK (SongTools::destructiveAction ("remove_instrument", json (R"({ "instrument_id": "1" })")).isNotEmpty());
+    CHECK (SongTools::destructiveAction ("remove_bus", json ("{}")).isNotEmpty());
+    CHECK (SongTools::destructiveAction ("clear_pattern", json ("{}")).isNotEmpty());
+    CHECK (SongTools::destructiveAction ("set_marker", json (R"({ "remove": true })")) == "remove a marker");
+    CHECK (SongTools::destructiveAction ("set_marker", json (R"({ "name": "Verse" })")).isEmpty());
+    CHECK (SongTools::destructiveAction ("set_send", json (R"({ "remove": true })")).isNotEmpty());
+    CHECK (SongTools::destructiveAction ("set_send", json (R"({ "level_db": -6 })")).isEmpty());
+    CHECK (SongTools::destructiveAction ("set_looper_pad", json (R"({ "clear": true })")).isNotEmpty());
+    CHECK (SongTools::destructiveAction ("add_notes", json ("{}")).isEmpty());
+    CHECK (SongTools::destructiveAction ("get_song", json ("{}")).isEmpty());
+
+    // Every flagged name is a real tool.
+    for (const auto* name : { "remove_instrument", "remove_clips", "remove_effect", "remove_bus", "remove_automation",
+                              "clear_pattern", "set_marker", "set_send", "set_looper_pad" })
+        CHECK (SongTools::find (name) != nullptr);
 }
