@@ -1,5 +1,6 @@
 #include "ms/assistant/SongTools.h"
 
+#include <ms/model/Routing.h>
 #include <ms/model/Analysis.h>
 #include <ms/model/GeneralMidi.h>
 #include <ms/model/Recording.h>
@@ -905,6 +906,7 @@ namespace ms::assistant
             const auto muted = a.boolean ("muted");
             const auto solo = a.boolean ("solo");
             const auto mono = a.boolean ("mono");
+            const auto directOut = a.integer ("direct_out", -1, 4);
             const auto output = a.integer ("output", 0, model::Project::maxMixerChannels - 1);
             if (! a.ok()) return ToolResult::failure (a.error);
             if (! validMixerChannel (p, *ch)) return ToolResult::failure ("mixer channel " + juce::String (*ch) + " does not exist");
@@ -925,6 +927,13 @@ namespace ms::assistant
             if (muted) { m.muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
             if (solo) { m.solo = *solo; changes.add (*solo ? "solo on" : "solo off"); }
             if (mono) { m.mono = *mono; changes.add (*mono ? "mono" : "stereo"); }
+            if (output) m.directOut = 0;
+            if (directOut && *ch > 0)
+            {
+                m.directOut = *directOut == 1 ? 0 : *directOut;
+                changes.add (*directOut < 0 ? juce::String ("output none") : *directOut <= 1 ? juce::String ("output normal")
+                                            : "direct to device outputs " + juce::String (*directOut * 2 - 1) + "/" + juce::String (*directOut * 2));
+            }
             if (output) { m.output = *output; changes.add ("output to " + channelLabel (p, *output)); }
             if (changes.isEmpty()) return ToolResult::failure ("nothing to change");
             p.changed();
@@ -1403,6 +1412,8 @@ namespace ms::assistant
             const auto level = a.number ("level_db", -100.0, 2.0);
             const auto pre = a.boolean ("pre_fader");
             const auto remove = a.boolean ("remove");
+            const auto muted = a.boolean ("muted");
+            const auto invert = a.boolean ("invert");
             if (! a.ok()) return ToolResult::failure (a.error);
             if (! validMixerChannel (p, *ch) || ! validMixerChannel (p, *target)) return ToolResult::failure ("both channels must exist");
 
@@ -1421,18 +1432,87 @@ namespace ms::assistant
                 if (static_cast<int> (sends.size()) >= model::MixerChannel::maxSends)
                     return ToolResult::failure ("this channel already has the maximum of " + juce::String (model::MixerChannel::maxSends) + " sends");
                 if (! p.canRoute (*ch, *target)) return ToolResult::failure ("that send would create a loop");
-                sends.push_back ({ *target, dbToGain (level.value_or (-6.0)), pre.value_or (false) });
+                sends.push_back ({ *target, dbToGain (level.value_or (-6.0)), pre.value_or (false), muted.value_or (false), invert.value_or (false) });
                 finalLevel = sends.back().level;
             }
             else
             {
                 if (level) it->level = dbToGain (*level);
                 if (pre) it->preFader = *pre;
+                if (muted) it->muted = *muted;
+                if (invert) it->inverted = *invert;
                 finalLevel = it->level;
             }
             p.changed();
             return ToolResult::success (var ("ok"), "Send from " + channelLabel (p, *ch) + " to " + channelLabel (p, *target) + " at "
                                                          + juce::String (gainToDb (finalLevel), 1) + " dB");
+        }
+
+        ToolResult addBus (model::Project& p, Args& a)
+        {
+            const auto name = a.text ("name", 40);
+            const auto effect = a.text ("effect", 20);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            int bus = -1;
+            if (effect)
+            {
+                const auto& kinds = std::vector<std::pair<juce::String, juce::String>> { { "reverb", "Reverb" }, { "delay", "Delay" }, { "chorus", "Chorus" }, { "phaser", "Phaser" } };
+                const auto it = std::find_if (kinds.begin(), kinds.end(), [&] (const auto& k) { return k.first == *effect; });
+                if (it == kinds.end()) return ToolResult::failure ("effect must be reverb, delay, chorus or phaser");
+                bus = model::routing::addEffectsBus (p, it->first.toStdString(), it->second.toStdString());
+                if (bus > 0 && name) p.mixer[static_cast<size_t> (bus)].name = name->toStdString();
+            }
+            else
+                bus = model::routing::addBus (p, name ? name->toStdString() : std::string());
+            if (bus < 0) return ToolResult::failure ("the mixer is full (16 channels plus the master)");
+            p.changed();
+            auto o = obj();
+            put (o, "channel", bus);
+            return ToolResult::success (o, "Added " + channelLabel (p, bus) + " as channel " + juce::String (bus));
+        }
+
+        ToolResult routeChannels (model::Project& p, Args& a)
+        {
+            const auto group = a.boolean ("to_new_group");
+            const auto sendTo = a.integer ("send_to", 1, model::Project::maxMixerChannels - 1);
+            const auto level = a.number ("level_db", -100.0, 2.0);
+            const auto raw = a.raw ("channels");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            std::vector<int> channels;
+            if (const auto* arr = raw.getArray())
+                for (const auto& v : *arr)
+                    if (v.isInt() || v.isInt64() || v.isDouble())
+                        channels.push_back (static_cast<int> (v));
+            if (channels.empty()) return ToolResult::failure ("'channels' must list channel numbers");
+            for (const auto c : channels)
+                if (c <= 0 || ! validMixerChannel (p, c)) return ToolResult::failure ("channel " + juce::String (c) + " does not exist (or is the master)");
+            if (group.value_or (false) == sendTo.has_value()) return ToolResult::failure ("give either to_new_group or send_to");
+            if (group.value_or (false))
+            {
+                const auto bus = model::routing::routeToNewGroup (p, channels);
+                if (bus < 0) return ToolResult::failure ("could not make the group (the mixer is full, or a route would loop)");
+                p.changed();
+                auto o = obj();
+                put (o, "channel", bus);
+                return ToolResult::success (o, "Grouped " + juce::String (static_cast<int> (channels.size())) + " channels into " + channelLabel (p, bus));
+            }
+            if (! validMixerChannel (p, *sendTo)) return ToolResult::failure ("send_to channel does not exist");
+            const auto added = model::routing::sendAll (p, channels, *sendTo, dbToGain (level.value_or (-6.0)));
+            if (added == 0) return ToolResult::failure ("no send could be added (loops, existing sends or full channels)");
+            p.changed();
+            return ToolResult::success (var ("ok"), "Added " + juce::String (added) + " sends to " + channelLabel (p, *sendTo));
+        }
+
+        ToolResult removeBus (model::Project& p, Args& a)
+        {
+            const auto ch = a.integer ("channel", 1, model::Project::maxMixerChannels - 1, true);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            if (! validMixerChannel (p, *ch)) return ToolResult::failure ("that channel does not exist");
+            if (model::routing::usersOf (p, *ch) > 0) return ToolResult::failure ("tracks, instruments or looper pads still play through that channel");
+            const auto label = channelLabel (p, *ch);
+            if (! model::routing::removeChannel (p, *ch)) return ToolResult::failure ("could not remove that channel");
+            p.changed();
+            return ToolResult::success (var ("ok"), "Removed " + label);
         }
 
         // ---------------------------------------------------------------- registry
@@ -1567,6 +1647,7 @@ namespace ms::assistant
                                   { "muted", prop ("boolean", "Mute.") },
                                   { "solo", prop ("boolean", "Solo (not master).") },
                                   { "mono", prop ("boolean", "Sum the channel to mono after its effects.") },
+                                  { "direct_out", prop ("integer", "-1 = nowhere (silent), 0 = normal output, 2..4 = straight to that audio device output pair, past the master.") },
                                   { "output", prop ("integer", "Where the channel goes: 0 = master, or another channel number to use it as a bus.") } },
                                 { "channel" }) }, setMixerChannel },
                     { { "add_effect", ("Add a built-in effect at the end of a mixer channel's chain (max 8). Effect types and their params:\n" + effectCatalogue()),
@@ -1657,8 +1738,21 @@ namespace ms::assistant
                                   { "target", prop ("integer", "Destination channel, 1 or more.") },
                                   { "level_db", prop ("number", "Send level in dB, -100..+2. Default -6 for a new send.") },
                                   { "pre_fader", prop ("boolean", "Tap before the source's fader.") },
+                                  { "muted", prop ("boolean", "Silence the send but keep it.") },
+                                  { "invert", prop ("boolean", "Flip the send's polarity.") },
                                   { "remove", prop ("boolean", "Remove this send.") } },
                                 { "channel", "target" }) }, setSend },
+                    { { "add_bus", "Add a bus channel (for sends or grouping). With effect, it becomes an effects bus holding that effect fully wet.",
+                        schema ({ { "name", prop ("string", "Bus name (default Bus N, or '<Effect> bus').") },
+                                  { "effect", enumProp ({ "reverb", "delay", "chorus", "phaser" }, "Make it an effects bus with this effect at 100% wet.") } }) }, addBus },
+                    { { "route_channels", "Route several channels at once: into one new group bus (their outputs move there), or add a send from each to a bus (their outputs stay).",
+                        schema ({ { "channels", prop ("array", "Source channel numbers, 1 or more each.") },
+                                  { "to_new_group", prop ("boolean", "Create a group bus and move the outputs into it.") },
+                                  { "send_to", prop ("integer", "Instead: add a send from each channel to this bus.") },
+                                  { "level_db", prop ("number", "Send level, default -6.") } },
+                                { "channels" }) }, routeChannels },
+                    { { "remove_bus", "Delete a bus nothing plays through. What pointed at it goes to the master; higher channel numbers move down by one.",
+                        schema ({ { "channel", prop ("integer", "The bus channel.") } }, { "channel" }) }, removeBus },
                 };
             }();
             return list;
@@ -1797,6 +1891,7 @@ namespace ms::assistant
             if (m.muted) put (o, "muted", true);
             if (m.solo) put (o, "solo", true);
             if (m.mono) put (o, "mono", true);
+            if (m.directOut != 0) put (o, "direct_out", m.directOut);
             if (c > 0) put (o, "output", m.output);
             if (! m.effects.empty())
             {
@@ -1813,6 +1908,8 @@ namespace ms::assistant
                     put (so, "target", sd.target);
                     put (so, "level_db", round2 (gainToDb (sd.level)));
                     if (sd.preFader) put (so, "pre_fader", true);
+                    if (sd.muted) put (so, "muted", true);
+                    if (sd.inverted) put (so, "invert", true);
                     sends.add (so);
                 }
                 put (o, "sends", sends);

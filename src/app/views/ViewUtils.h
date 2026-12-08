@@ -7,10 +7,20 @@
 #include <cmath>
 #include <iterator>
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace ms::app
 {
+    /** The effects buses offered in routing menus: built-in effect id and name (ADR-0043). */
+    [[nodiscard]] inline const std::vector<std::pair<std::string, std::string>>& effectsBusKinds()
+    {
+        static const std::vector<std::pair<std::string, std::string>> kinds {
+            { "reverb", "Reverb" }, { "delay", "Delay" }, { "chorus", "Chorus" }, { "phaser", "Phaser" } };
+        return kinds;
+    }
+
     /** Width of the dock's view switcher, drawn over the left of each docked view's header. */
     inline constexpr int dockTabsWidth = 560;
 

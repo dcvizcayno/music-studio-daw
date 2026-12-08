@@ -70,7 +70,7 @@ namespace ms::model
             for (int c = 1; c < n; ++c)
             {
                 const auto& m = mixer[static_cast<size_t> (c)];
-                if (m.output > 0 && m.output < n && m.output != c)
+                if (m.directOut == 0 && m.output > 0 && m.output < n && m.output != c)
                     out.push_back ({ c, m.output, false });
                 for (const auto& s : m.sends)
                     if (s.target > 0 && s.target < n && s.target != c)

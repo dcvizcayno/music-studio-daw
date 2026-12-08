@@ -139,6 +139,8 @@ namespace ms::engine
         /** The index of a plugin parameter named by an automation lane's param ("plugin:<id>"),
             or -1. Message thread. */
         [[nodiscard]] static int pluginParameterIndex (HostedPlugin&, const std::string& laneParam);
+        /** Output pairs the audio device had at the last block (1 = only the main pair). */
+        [[nodiscard]] int deviceOutputPairs() const noexcept { return std::max (1, deviceOutputs.load (std::memory_order_relaxed) / 2); }
         /** The prefix of automation lane params that name a plugin parameter. */
         static constexpr const char* pluginParamPrefix = "plugin:";
 
@@ -331,6 +333,7 @@ namespace ms::engine
         std::array<juce::AudioBuffer<float>, numChannels> buses;
         std::array<juce::AudioBuffer<float>, numChannels> taps;   // post-effects, pre-fader copies
         dsp::LoudnessMeter loudness;
+        std::atomic<int> deviceOutputs { 2 };
         std::array<std::atomic<model::Id>, maxOverrides> automationOverrides {};
         std::array<PeakHold, numChannels> peaks;
         std::array<float, numChannels> smoothedL {}, smoothedR {};

@@ -427,6 +427,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** an FFT phase-vocoder pitch shifter (better on chords, but more latency and code than the test cases need; can replace the delay-line shifter later behind the same id); a state-variable filter with modes (only low-pass is asked for; the EQ already has high and low cut).
 - **Known limits:** the pitch shifter warbles on fast transients and wide chords at large shifts; the picker lists plugins only through "Plugin..." until the plugin scan cache (6O) lands.
 
+## ADR-0043: Routing core: direct and silent outputs, send mute and polarity, effects buses, groups
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part L, first half)
+- **Model:** `MixerChannel::directOut` (0 = follow `output`, -1 = nowhere, k = device output pair k, past the master) and `graphX/graphY` (routing view node position, -1 = automatic). `Send::muted` and `Send::inverted`. A channel with a direct or silent output has no output edge in the mix graph, so loop checks and solo follow what is heard. Song file keys `directOut`, `graph` [x, y], send `muted`, `inverted`; old files load unchanged.
+- **One place for routing edits:** `model/Routing.h` (`addBus`, `addEffectsBus`, `setOutput`, `setDirectOut`, `addSend`, `routeToNewGroup`, `sendAll`, `usersOf`, `removeChannel`). The mixer and the co-producer use it now; the routing view (second half) will too. Removing a bus sends what pointed at it to the master, drops its sends and lanes, and renumbers higher channels everywhere (outputs, sends, sidechains, tracks, instruments, looper pads, frozen stems, lanes).
+- **Engine:** the device is opened with up to 8 outputs (the driver gives fewer when it has fewer). Channels with a direct output write into that pair after their fader, so the master, its loudness meter and every render leave them out; a pair the device lacks is silent. "None" still runs the channel (meters, sends) but adds it nowhere. Instrument preview and input monitoring stay on the main pair. Muted sends are skipped; inverted sends use a negative gain.
+- **Effects buses:** Reverb, Delay, Chorus and Phaser buses start with that built-in effect at 100% wet, so the send level sets the amount ("New effects bus" in every send and output menu).
+- **Co-producer:** `add_bus` (optionally an effects bus), `route_channels` (new group, or batch sends that keep dry outputs), `remove_bus`, `set_send` `muted` / `invert`, `set_mixer_channel` `direct_out`.
+- **Alternatives rejected:** encoding direct outputs as negative `output` numbers (every reader would have to know the code); a separate output-routing matrix in the engine (the per-channel destination is enough for pairs).
+- **Known limits:** no device or channel chooser yet (the default device decides how many pairs exist); direct outputs were tested with a four-channel render, not on a multi-output interface.
+
 ---
 
 ## Dependency and licence register
