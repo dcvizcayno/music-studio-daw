@@ -499,6 +499,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - The heavy tools are flagged in their spec. The panel takes a copy of the song on the message thread and measures it on the co-producer's own thread, so the app stays responsive; Stop cancels a render. `ms_analysis_tools` holds the tool glue so tests run it without the UI.
 - **Consequences:** Analysis is offline and repeatable; it does not hear live inputs, looper pads or plugins that only make sound when played live. Measurements are of the song as saved in memory, including unsaved edits.
 
+## ADR-0049: Co-producer mix goals, role buses and mix stages
+
+- **Status:** Accepted (8 Dec 2026, increment 6 part N-D)
+- **Context:** The parity script (AI-08, AI-09) asks the co-producer to act on mix goals in plain words ("make the vocal clearer", "tighter drums", "more space", "ready for streaming"), to group tracks into role buses, to set a level by a measured peak, and to take a set of mix changes back as one.
+- **Decision:**
+  - Goal tools live in `assistant/src/MixTools` and work on the built-in effects only: `apply_mix_preset` (seven EQ plus compressor shapes), `set_dynamics` (tighter, gentler, natural = compression bypassed), `set_reverb_space` (a send to a shared "<Character> reverb bus" per character, made once), `set_bus_glue`, `set_master_profile` (low cut, compressor, limiter last; streaming -14 LUFS / -1 dBTP, loud, dynamic, broadcast, off) and `adjust_track_level` (the channel fader for audio, the instruments' levels for MIDI). Each reuses the first insert of a type rather than stacking more.
+  - `suggest_roles` (read-only) and `create_role_buses` read a track's role from its name, its instruments' names and whether it plays a drum kit. Tracks with no clear role, on the master, or sharing a channel with another role are left alone and listed. Buses are reused on later runs.
+  - `measure_peak_target` is a heavy analysis tool that renders the track and returns the change in dB plus the `adjust_track_level` call to apply. The change stays a separate, visible tool call.
+  - `mix_stage` (start, commit, revert, list; at most 20) keeps a copy of the song when a stage starts, in the panel, for the open song only. Revert restores the mixer, each track's and instrument's channel and instrument levels; notes, clips and patterns stay. Revert asks first, like removals. The whole request is still one undo step.
+- **Consequences:** Goals are deterministic and testable without a model. Stages are not saved in the song file and are cleared when another song opens. Plugin effects are not tuned by goals; the co-producer can still set their parameters through automation tools.
+
 ---
 
 ## Dependency and licence register

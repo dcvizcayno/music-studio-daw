@@ -37,6 +37,16 @@ namespace ms::assistant
     /** What the co-producer can do outside the song itself: transport, saving, undo and the
         audio device (ADR-0047). The app implements it; it is called on the thread that owns
         the song. Methods that act return an empty string on success, or what went wrong. */
+    /** One mix stage (ADR-0049): the mix as it was when the stage started, so it can be put back. */
+    struct MixStage
+    {
+        juce::String label;
+        juce::int64 startedAt = 0;   ///< ms since 1970
+        bool committed = false;
+        juce::String summary;        ///< what changed, filled in on commit
+        model::Project before;
+    };
+
     class StudioHost
     {
     public:
@@ -58,6 +68,8 @@ namespace ms::assistant
         /** { playing, momentary_lufs, short_term_lufs, integrated_lufs, true_peak_dbtp, ... } of the
             master as it plays now. */
         [[nodiscard]] virtual juce::var liveLevels() = 0;
+        /** The co-producer's mix stages for the open song (kept by the app, outside undo). */
+        [[nodiscard]] virtual std::vector<MixStage>& mixStages() = 0;
         /** Runs one of the `heavy` analysis tools (they render audio). */
         virtual ToolResult analyse (const juce::String& tool, const juce::var& input) = 0;
     };
