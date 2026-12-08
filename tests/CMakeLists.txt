@@ -19,7 +19,8 @@ add_executable(ms_model_tests
     model/EditingTests.cpp
     model/NoteToolsTests.cpp
     model/LooperModelTests.cpp
-    model/AutomationTests.cpp)
+    model/AutomationTests.cpp
+    model/RoutingTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 

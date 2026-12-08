@@ -1,4 +1,5 @@
 #include <ms/engine/ProjectPlayer.h>
+#include <ms/model/Routing.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -1032,4 +1033,86 @@ TEST_CASE ("Plugin parameter automation reaches the plugin", "[player][automatio
     render (player, 2);
     CHECK_THAT (plugin->parameterValue (index), Catch::Matchers::WithinAbs (1.0, 1.0e-3));
     player.collectGarbage();
+}
+
+namespace
+{
+    std::array<std::vector<float>, 4> renderFour (engine::ProjectPlayer& player, int numBlocks)
+    {
+        std::array<std::vector<float>, 4> out;
+        for (auto& o : out) o.assign (static_cast<size_t> (numBlocks * block), 0.0f);
+        const juce::MidiBuffer none;
+        for (int b = 0; b < numBlocks; ++b)
+        {
+            float* outs[4];
+            for (size_t c = 0; c < 4; ++c) outs[c] = out[c].data() + b * block;
+            player.process (outs, 4, block, none);
+        }
+        return out;
+    }
+
+    /** Peak after the first few blocks (fader gains ramp in over the first block). */
+    float peakOf (const std::vector<float>& x)
+    {
+        float p = 0.0f;
+        for (size_t i = static_cast<size_t> (block) * 4; i < x.size(); ++i) p = std::max (p, std::fabs (x[i]));
+        return p;
+    }
+}
+
+TEST_CASE ("Direct outputs bypass the master; None is silent; send polarity and mute", "[player][routing]")
+{
+    auto project = model::Project::createDemo();
+    project.loopEnabled = false;
+    project.automation.clear();
+    // Only the kick's channel (1) plays: every other channel goes nowhere, no sends.
+    for (size_t c = 1; c < project.mixer.size(); ++c)
+    {
+        project.mixer[c].sends.clear();
+        project.mixer[c].directOut = c == 1 ? 0 : -1;
+    }
+    auto play = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        auto out = renderFour (player, static_cast<int> (sr / block));   // one second: the first beats
+        player.collectGarbage();
+        return out;
+    };
+
+    const auto normal = play (project);
+    CHECK (peakOf (normal[0]) > 0.01f);
+    CHECK (peakOf (normal[2]) == 0.0f);
+
+    project.mixer[1].directOut = 2;   // straight to outputs 3/4
+    const auto direct = play (project);
+    CHECK (peakOf (direct[0]) < 1.0e-6f);
+    CHECK (peakOf (direct[1]) < 1.0e-6f);
+    CHECK (peakOf (direct[2]) > 0.01f);
+    CHECK (peakOf (direct[3]) > 0.01f);
+
+    project.mixer[1].directOut = -1;  // nowhere
+    const auto none = play (project);
+    for (const auto& ch : none)
+        CHECK (peakOf (ch) < 1.0e-6f);
+
+    // A unity send to an empty bus at unity, inverted, cancels the dry path in the master.
+    project.mixer[1].directOut = 0;
+    const auto bus = model::routing::addBus (project);
+    REQUIRE (bus > 0);
+    project.mixer[static_cast<size_t> (bus)].volume = 1.0f;
+    project.mixer[1].volume = 1.0f;
+    project.mixer[0].effects.clear();   // no master compressor or limiter in the way
+    REQUIRE (model::routing::addSend (project, 1, bus, 1.0f));
+    const auto doubled = play (project);
+    project.mixer[1].sends[0].inverted = true;
+    const auto cancelled = play (project);
+    CHECK (peakOf (doubled[0]) > 0.02f);
+    CHECK (peakOf (cancelled[0]) < peakOf (doubled[0]) * 0.01f);
+    project.mixer[1].sends[0].inverted = false;
+    project.mixer[1].sends[0].muted = true;
+    const auto muted = play (project);
+    CHECK (std::abs (peakOf (muted[0]) - peakOf (doubled[0]) * 0.5f) < peakOf (doubled[0]) * 0.05f);
 }
