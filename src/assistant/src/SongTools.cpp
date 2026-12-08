@@ -45,6 +45,7 @@ namespace ms::assistant
 
             [[nodiscard]] bool has (const char* key) const { return in.getDynamicObject() != nullptr && in.hasProperty (key) && ! in[key].isVoid(); }
             [[nodiscard]] const var& raw (const char* key) const { static const var none; return has (key) ? in[key] : none; }
+            [[nodiscard]] const var& all() const noexcept { return in; }
 
             std::optional<double> number (const char* key, double lo, double hi, bool required = false)
             {
@@ -1739,6 +1740,23 @@ namespace ms::assistant
             return ToolResult::success (o, {});
         }
 
+        ToolResult liveLevels (model::Project&, Args&, StudioHost& h)
+        {
+            return ToolResult::success (h.liveLevels(), {});
+        }
+
+        template <const char* Name>
+        ToolResult forwardAnalysis (model::Project&, Args& a, StudioHost& h)
+        {
+            return h.analyse (Name, a.all());
+        }
+
+        constexpr char analyzeLevelsName[] = "analyze_levels";
+        constexpr char analyzeFrequencyName[] = "analyze_frequency";
+        constexpr char analyzeStereoName[] = "analyze_stereo";
+        constexpr char analyzeTransientsName[] = "analyze_transients";
+        constexpr char analyzeMaskingName[] = "analyze_masking";
+
         struct HostEntry
         {
             ToolSpec spec;
@@ -1750,6 +1768,7 @@ namespace ms::assistant
             static const std::vector<HostEntry> list = [] {
                 auto readOnly = [] (ToolSpec s) { s.editsSong = false; s.needsHost = true; return s; };
                 auto acts = [] (ToolSpec s) { s.editsSong = false; s.needsHost = true; return s; };
+                auto heavy = [] (ToolSpec s) { s.editsSong = false; s.needsHost = true; s.heavy = true; return s; };
                 return std::vector<HostEntry> {
                     { readOnly ({ "get_transport", "Read the transport: playing, recording, position (bar, beat in bar, seconds), tempo, time signature and loop.",
                                   schema ({}) }), getTransport },
@@ -1763,6 +1782,38 @@ namespace ms::assistant
                     { acts ({ "redo", "Redo the change undo took back.", schema ({}) }), redoTool },
                     { readOnly ({ "list_inputs", "List the audio device's inputs (by number and name), the stereo pairs, and which input each track records from.",
                                   schema ({}) }), listInputs },
+                    { readOnly ({ "get_live_levels", "The master as it plays right now: momentary, short-term and integrated loudness (LUFS), "
+                                                     "true peak and loudness range since the meter was reset. Start playback first for meaningful values.",
+                                  schema ({}) }), liveLevels },
+                    { heavy ({ "analyze_levels", "Measure levels offline (the song is rendered, playback is untouched): peak and RMS (dBFS), "
+                                                 "integrated loudness (LUFS), true peak (dBTP), crest factor and loudness range, for the mix and/or tracks as they sound in the mix.",
+                               schema ({ { "track_ids", prop ("array", "Tracks to measure one by one. Leave out for every track with clips (up to 16).") },
+                                         { "mix", prop ("boolean", "Also measure the whole mix. Default true.") },
+                                         { "from_bar", prop ("number", "1-based bar where the range starts. Default the song start.") },
+                                         { "to_bar", prop ("number", "Bar where it ends (exclusive). Default the end of the last clip.") } }) }),
+                      forwardAnalysis<analyzeLevelsName> },
+                    { heavy ({ "analyze_frequency", "Frequency balance of the mix or one track: level and share of energy in six bands "
+                                                    "(sub 20-60 Hz, bass 60-250, low mids 250-500, mids 500-2k, high mids 2k-6k, air 6k-20k).",
+                               schema ({ { "track_id", prop ("integer", "A track as it sounds in the mix; leave out for the mix.") },
+                                         { "from_bar", prop ("number", "Range start bar.") }, { "to_bar", prop ("number", "Range end bar (exclusive).") } }) }),
+                      forwardAnalysis<analyzeFrequencyName> },
+                    { heavy ({ "analyze_stereo", "Stereo image of the mix or one track: correlation (1 = mono, 0 = wide, below 0 = phase trouble), "
+                                                 "width (side share), left/right balance and how much level a mono sum loses.",
+                               schema ({ { "track_id", prop ("integer", "A track; leave out for the mix.") },
+                                         { "from_bar", prop ("number", "Range start bar.") }, { "to_bar", prop ("number", "Range end bar (exclusive).") } }) }),
+                      forwardAnalysis<analyzeStereoName> },
+                    { heavy ({ "analyze_transients", "Find attacks (onsets) in the mix or one track: how many, where (bar and beat), the spacing between them in beats and how regular it is.",
+                               schema ({ { "track_id", prop ("integer", "A track; leave out for the mix.") },
+                                         { "sensitivity_db", prop ("number", "How sharp a jump counts as an attack, 3..24 dB. Default 9; lower finds softer attacks.") },
+                                         { "from_bar", prop ("number", "Range start bar.") }, { "to_bar", prop ("number", "Range end bar (exclusive).") } }) }),
+                      forwardAnalysis<analyzeTransientsName> },
+                    { heavy ({ "analyze_masking", "How much two tracks compete for the same frequencies at the same time, per octave band (20 Hz-16 kHz), "
+                                                  "with an overall score 0..1 and the bands to carve. A muted track is silent here too.",
+                               schema ({ { "track_id_a", prop ("integer", "First track.") },
+                                         { "track_id_b", prop ("integer", "Second track.") },
+                                         { "from_bar", prop ("number", "Range start bar.") }, { "to_bar", prop ("number", "Range end bar (exclusive).") } },
+                                       { "track_id_a", "track_id_b" }) }),
+                      forwardAnalysis<analyzeMaskingName> },
                 };
             }();
             return list;

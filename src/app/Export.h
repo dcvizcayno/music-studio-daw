@@ -3,6 +3,7 @@
 #include <ms/core/Result.h>
 #include <ms/model/Project.h>
 
+#include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 
 #include <functional>
@@ -68,6 +69,12 @@ namespace ms::app
         failed or cancelled export never leaves half a file behind. */
     [[nodiscard]] ExportResult exportSong (const model::Project&, const juce::File& target, const ExportOptions&,
                                            const std::function<bool (float)>& progress = {});
+
+    /** Plays [fromBeat, toBeat) of the song plus `tailSeconds` through a private player and
+        hands each stereo block to `sink` (return false to stop). Loop is off. Used by export
+        and the co-producer's analysis. Returns false if `sink` stopped it. */
+    bool renderSong (const model::Project&, double fromBeat, double toBeat, double tailSeconds, double sampleRate,
+                     const std::function<bool (juce::AudioBuffer<float>&, int numSamples)>& sink);
 
     /** A delivery target for the Release Check. */
     struct ReleaseTarget
