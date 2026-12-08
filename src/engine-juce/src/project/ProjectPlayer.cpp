@@ -1585,6 +1585,8 @@ namespace ms::engine
             const auto beat = playhead.load();
             for (const auto& a : snap.automation)
             {
+                if (isAutomationOverridden (a.lane.id))
+                    continue;
                 const auto v = a.lane.valueAt (beat);
                 const auto c = static_cast<size_t> (a.lane.channel);
                 switch (a.lane.target)
@@ -2343,5 +2345,34 @@ namespace ms::engine
                 r[sampleOffset + i] += s;
             }
         }
+    }
+
+    void ProjectPlayer::setAutomationOverride (model::Id laneId, bool overridden) noexcept
+    {
+        if (laneId == model::invalidId)
+            return;
+        for (auto& slot : automationOverrides)
+            if (slot.load() == laneId)
+            {
+                if (! overridden)
+                    slot.store (model::invalidId);
+                return;
+            }
+        if (! overridden)
+            return;
+        for (auto& slot : automationOverrides)
+        {
+            auto expected = model::invalidId;
+            if (slot.compare_exchange_strong (expected, laneId))
+                return;
+        }
+    }
+
+    bool ProjectPlayer::isAutomationOverridden (model::Id laneId) const noexcept
+    {
+        for (const auto& slot : automationOverrides)
+            if (slot.load (std::memory_order_relaxed) == laneId)
+                return true;
+        return false;
     }
 }

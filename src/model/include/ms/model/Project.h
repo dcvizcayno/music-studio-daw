@@ -267,9 +267,27 @@ namespace ms::model
     {
         double beat = 0.0;
         float value = 0.0f;
+        /** Bend of the segment that leaves this point, -1 to 1 (0 = straight). Positive
+            stays near this point's value longer, then moves; negative moves early. */
+        float curve = 0.0f;
     };
 
     enum class AutomationTarget { volume, pan, effectParam };
+
+    /** How a lane behaves while the song plays (ADR-0040). Read plays the curve. Touch
+        writes while you hold a control, then returns to the curve. Latch writes from the
+        first touch until the transport stops. Write writes the control's value for the
+        whole pass. */
+    enum class AutomationMode { read, touch, latch, write };
+    [[nodiscard]] const char* automationModeName (AutomationMode) noexcept;
+    [[nodiscard]] AutomationMode automationModeFromName (const std::string&) noexcept;
+
+    /** Drops recorded points that a straight line between their neighbours already gives
+        to within `tolerance` (value units). Keeps the first and the last. */
+    [[nodiscard]] std::vector<AutomationPoint> thinAutomation (const std::vector<AutomationPoint>&, float tolerance);
+
+    /** Shape of a bent segment: progress 0..1 with a bend of -1..1. */
+    [[nodiscard]] float bendCurve (float t, float curve) noexcept;
 
     /** A curve that drives one mixer control over song time (linear between points,
         held flat before the first point and after the last). */
@@ -281,6 +299,8 @@ namespace ms::model
         Id effectId = invalidId;            ///< effectParam only
         std::string param;                  ///< effectParam only: the parameter id
         bool enabled = true;
+        AutomationMode mode = AutomationMode::read;
+        int rows = 1;                       ///< lane height in track rows, 1 to 3
         std::vector<AutomationPoint> points;   ///< kept sorted by beat
 
         /** Value at a song position. Requires at least one point. */
@@ -288,6 +308,10 @@ namespace ms::model
         /** Inserts in beat order; a point at the same beat is replaced. Returns its index. */
         int setPoint (AutomationPoint);
         void sortPoints();
+        /** Replaces every point in [fromBeat, toBeat] with `pass` (sorted, inside the range).
+            The curve before the range keeps its old shape (a point with the old value 1/64 beat
+            before it); with `holdAfter`, so does the curve after it (the same, just after). */
+        void replaceRange (double fromBeat, double toBeat, const std::vector<AutomationPoint>& pass, bool holdAfter = true);
 
         static constexpr size_t maxPoints = 4096;
     };

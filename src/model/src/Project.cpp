@@ -455,7 +455,104 @@ namespace ms::model
         if (span <= 0.0)
             return b.value;
         const auto t = static_cast<float> ((beat - a.beat) / span);
-        return a.value + (b.value - a.value) * t;
+        return a.value + (b.value - a.value) * bendCurve (t, a.curve);
+    }
+
+    float bendCurve (float t, float curve) noexcept
+    {
+        t = std::clamp (t, 0.0f, 1.0f);
+        curve = std::clamp (curve, -1.0f, 1.0f);
+        if (std::abs (curve) < 1.0e-4f)
+            return t;
+        // A power curve: exponent 1/8 to 8, symmetrical for opposite bends.
+        return std::pow (t, std::pow (8.0f, curve));
+    }
+
+    std::vector<AutomationPoint> thinAutomation (const std::vector<AutomationPoint>& in, float tolerance)
+    {
+        if (in.size() <= 2)
+            return in;
+        std::vector<AutomationPoint> out { in.front() };
+        size_t anchor = 0;
+        for (size_t i = 1; i + 1 < in.size(); ++i)
+        {
+            // Can the line from the anchor to the next point stand in for every point since the anchor?
+            const auto& a = in[anchor];
+            const auto& b = in[i + 1];
+            bool fits = true;
+            for (size_t k = anchor + 1; k <= i && fits; ++k)
+            {
+                const auto span = b.beat - a.beat;
+                const auto t = span > 0.0 ? static_cast<float> ((in[k].beat - a.beat) / span) : 0.0f;
+                fits = std::abs (a.value + (b.value - a.value) * t - in[k].value) <= tolerance;
+            }
+            if (! fits)
+            {
+                out.push_back (in[i]);
+                anchor = i;
+            }
+        }
+        out.push_back (in.back());
+        return out;
+    }
+
+    const char* automationModeName (AutomationMode m) noexcept
+    {
+        switch (m)
+        {
+            case AutomationMode::touch: return "touch";
+            case AutomationMode::latch: return "latch";
+            case AutomationMode::write: return "write";
+            case AutomationMode::read:  break;
+        }
+        return "read";
+    }
+
+    AutomationMode automationModeFromName (const std::string& name) noexcept
+    {
+        if (name == "touch") return AutomationMode::touch;
+        if (name == "latch") return AutomationMode::latch;
+        if (name == "write") return AutomationMode::write;
+        return AutomationMode::read;
+    }
+
+    void AutomationLane::replaceRange (double fromBeat, double toBeat, const std::vector<AutomationPoint>& pass, bool holdAfter)
+    {
+        if (toBeat < fromBeat)
+            std::swap (fromBeat, toBeat);
+        fromBeat = std::max (0.0, fromBeat);
+        constexpr double nudge = 1.0 / 64.0;   // a 1/64-beat step back to the old curve
+        const bool hadPoints = ! points.empty();
+        const auto after = toBeat + nudge;
+        const auto oldAfter = hadPoints ? valueAt (after) : 0.0f;
+        const auto before = fromBeat - nudge;
+        const bool pinBefore = hadPoints && before > 0.0 && points.front().beat < fromBeat;
+        const auto oldBefore = pinBefore ? valueAt (before) : 0.0f;
+
+        points.erase (std::remove_if (points.begin(), points.end(),
+                                      [&] (const AutomationPoint& p) { return p.beat >= fromBeat - 1.0e-9 && p.beat <= toBeat + 1.0e-9; }),
+                      points.end());
+        if (holdAfter && hadPoints)
+        {
+            // Keep the old curve from just after the range: drop what the nudge covers, then pin it.
+            points.erase (std::remove_if (points.begin(), points.end(),
+                                          [&] (const AutomationPoint& p) { return p.beat > toBeat && p.beat < after; }),
+                          points.end());
+        }
+        if (pinBefore)
+        {
+            points.erase (std::remove_if (points.begin(), points.end(),
+                                          [&] (const AutomationPoint& p) { return p.beat > before && p.beat < fromBeat; }),
+                          points.end());
+            if (points.size() < maxPoints)
+                points.push_back ({ before, oldBefore, 0.0f });
+        }
+        for (const auto& p : pass)
+            if (p.beat >= fromBeat - 1.0e-9 && p.beat <= toBeat + 1.0e-9 && points.size() < maxPoints)
+                points.push_back ({ std::clamp (p.beat, fromBeat, toBeat), p.value, p.curve });
+        if (holdAfter && hadPoints && points.size() < maxPoints)
+            points.push_back ({ after, oldAfter, 0.0f });
+        sortPoints();
     }
 
     int AutomationLane::setPoint (AutomationPoint p)
