@@ -466,6 +466,8 @@ namespace ms::app
 
         std::vector<std::string> inputs() override { return panel.studio.inputNames(); }
 
+        std::vector<as::MixStage>& mixStages() override { return panel.mixStages; }
+
         juce::var liveLevels() override
         {
             const auto r = panel.studio.player().loudnessReading();
@@ -610,7 +612,7 @@ namespace ms::app
                 return as::SongTools::run (studio.project(), name, input, p.host.get());
 
             auto before = studio.project();
-            auto result = as::SongTools::run (studio.project(), name, input);
+            auto result = as::SongTools::run (studio.project(), name, input, p.host.get());
             if (result.ok && ! p.checkpointTaken)
             {
                 studio.checkpointFrom (std::move (before));
@@ -924,6 +926,7 @@ namespace ms::app
         conversation->clear();
         log->clear();
         streaming.clear();
+        mixStages.clear();   // stages hold copies of the song that just closed
         activeChat = -1;
         const auto count = studio.assistantChats().size();
         if (count > 0)

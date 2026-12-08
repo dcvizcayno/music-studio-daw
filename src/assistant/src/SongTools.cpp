@@ -1,4 +1,5 @@
 #include "ms/assistant/SongTools.h"
+#include "MixTools.h"
 
 #include <ms/model/Routing.h>
 #include <ms/model/Analysis.h>
@@ -1756,6 +1757,7 @@ namespace ms::assistant
         constexpr char analyzeStereoName[] = "analyze_stereo";
         constexpr char analyzeTransientsName[] = "analyze_transients";
         constexpr char analyzeMaskingName[] = "analyze_masking";
+        constexpr char peakTargetName[] = "measure_peak_target";
 
         struct HostEntry
         {
@@ -1814,6 +1816,13 @@ namespace ms::assistant
                                          { "from_bar", prop ("number", "Range start bar.") }, { "to_bar", prop ("number", "Range end bar (exclusive).") } },
                                        { "track_id_a", "track_id_b" }) }),
                       forwardAnalysis<analyzeMaskingName> },
+                    { heavy ({ "measure_peak_target", "Measure a track's peak as it sounds in the mix and work out the change in dB that puts it on a target peak. "
+                                                      "Changes nothing: apply the returned 'next' call (adjust_track_level) to make the change.",
+                               schema ({ { "track_id", prop ("integer", "Track id.") },
+                                         { "peak_dbfs", prop ("number", "Target peak, -60..0 dBFS (for example -6).") },
+                                         { "from_bar", prop ("number", "Range start bar.") }, { "to_bar", prop ("number", "Range end bar (exclusive).") } },
+                                       { "track_id", "peak_dbfs" }) }),
+                      forwardAnalysis<peakTargetName> },
                 };
             }();
             return list;
@@ -2108,6 +2117,7 @@ namespace ms::assistant
             std::vector<ToolSpec> s;
             for (const auto& e : entries()) s.push_back (e.spec);
             for (const auto& e : hostEntries()) s.push_back (e.spec);
+            for (const auto& spec : mixtools::specs()) s.push_back (spec);
             return s;
         }();
         return list;
@@ -2135,6 +2145,8 @@ namespace ms::assistant
         if (name == "set_marker" && flag ("remove"))    return "remove a marker";
         if (name == "set_send" && flag ("remove"))      return "remove a send";
         if (name == "set_looper_pad" && flag ("clear")) return "empty a looper pad";
+        if (name == "mix_stage" && input.getProperty ("action", {}).toString() == "revert")
+            return "undo the mix changes made since a stage started";
         return {};
     }
 
@@ -2176,6 +2188,17 @@ namespace ms::assistant
             {
                 return ToolResult::failure (juce::String ("internal error: ") + ex.what());
             }
+        }
+        if (! input.isVoid() && input.getDynamicObject() == nullptr)
+            return ToolResult::failure ("input must be a JSON object");
+        try
+        {
+            if (auto r = mixtools::run (p, name, input, host))
+                return *r;
+        }
+        catch (const std::exception& ex)
+        {
+            return ToolResult::failure (juce::String ("internal error: ") + ex.what());
         }
         return ToolResult::failure ("unknown tool '" + name + "'");
     }

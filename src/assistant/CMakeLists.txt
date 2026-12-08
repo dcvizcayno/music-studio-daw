@@ -2,6 +2,7 @@
 # model providers plug in through ms::assistant::ModelClient.
 add_library(ms_assistant STATIC
     src/SongTools.cpp
+    src/MixTools.cpp
     src/Conversation.cpp
     src/AnthropicClient.cpp)
 target_include_directories(ms_assistant PUBLIC include)
