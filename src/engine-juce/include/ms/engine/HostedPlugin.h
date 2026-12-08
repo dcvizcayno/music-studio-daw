@@ -19,6 +19,16 @@ namespace ms::engine
         - process() runs on the audio thread, only between prepare() and release().
         - The engine guarantees that process() is never running while prepare(),
           release() or the destructor run. */
+    /** One automatable plugin parameter. Values cross this interface normalized to 0..1;
+        each host maps them onto the plugin's own range. */
+    struct PluginParameter
+    {
+        std::string id;          ///< stable id: the CLAP param id, or the JUCE parameter id
+        std::string name;
+        float defaultValue = 0.0f;   ///< normalized
+        int steps = 0;               ///< 0 = continuous, otherwise the number of discrete values
+    };
+
     class HostedPlugin
     {
     public:
@@ -49,6 +59,13 @@ namespace ms::engine
         /** Message thread. Restores a state written by saveState() of the same plugin.
             Returns false if the plugin rejected it. */
         virtual bool loadState (const std::vector<std::uint8_t>& data) = 0;
+
+        /** Message thread. The automatable parameters, in the plugin's order (index = position). */
+        [[nodiscard]] virtual std::vector<PluginParameter> parameters() { return {}; }
+        /** Message thread. A parameter's current value, normalized. */
+        [[nodiscard]] virtual float parameterValue (int /*index*/) { return 0.0f; }
+        /** Audio thread, before process(): sets a parameter (normalized) for the next block. */
+        virtual void setParameter (int /*index*/, float /*normalized*/) noexcept {}
     };
 
     /** Loads the plugin file and picks its first instrument (or first plugin).

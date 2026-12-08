@@ -21,6 +21,9 @@ namespace ms::engine
         [[nodiscard]] std::unique_ptr<juce::Component> createEditor() override;
         bool saveState (std::vector<std::uint8_t>& out) override;
         bool loadState (const std::vector<std::uint8_t>& data) override;
+        [[nodiscard]] std::vector<PluginParameter> parameters() override;
+        [[nodiscard]] float parameterValue (int index) override;
+        void setParameter (int index, float normalized) noexcept override;
 
     private:
         JucePluginHost (std::unique_ptr<juce::AudioPluginInstance>, juce::String formatName);
@@ -30,5 +33,6 @@ namespace ms::engine
         juce::AudioBuffer<float> buffer;  // max(in, out) channels, preallocated in prepare()
         juce::MidiBuffer midiScratch;
         bool prepared = false;
+        std::vector<juce::AudioProcessorParameter*> automatable;   // fixed at load, in order
     };
 }

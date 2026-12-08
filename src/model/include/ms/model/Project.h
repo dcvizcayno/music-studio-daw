@@ -255,6 +255,7 @@ namespace ms::model
         std::vector<Effect> effects;   ///< processed in order
         std::vector<Send> sends;
         int output = 0;                ///< 0 = master, or another channel (a bus)
+        bool mono = false;          ///< sums left and right after the effects, before pan (ADR-0041)
 
         static constexpr int maxEffects = 8;
         static constexpr int maxSends = 4;
@@ -297,7 +298,8 @@ namespace ms::model
         AutomationTarget target = AutomationTarget::volume;
         int channel = 1;                    ///< mixer channel (0 = master)
         Id effectId = invalidId;            ///< effectParam only
-        std::string param;                  ///< effectParam only: the parameter id
+        std::string param;                  ///< effectParam only: the parameter id ("plugin:<id>" for a plugin's)
+        std::string label;                  ///< plugin parameters: the parameter's name, for display
         bool enabled = true;
         AutomationMode mode = AutomationMode::read;
         int rows = 1;                       ///< lane height in track rows, 1 to 3

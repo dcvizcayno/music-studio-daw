@@ -223,7 +223,8 @@ namespace ms::engine
         {
             model::AutomationLane lane;          // a copy: points read on the audio thread
             EffectRuntime* effect = nullptr;     // effectParam only
-            int paramIndex = -1;
+            int paramIndex = -1;                 // built-in parameter, or plugin parameter index
+            float lastSent = -1.0f;              // plugin lanes: only changes are sent
         };
 
         struct ChannelState
@@ -231,6 +232,7 @@ namespace ms::engine
             bool active = false;
             bool audible = true;
             bool needsTap = false;   // keeps a post-effects, pre-fader copy (keys, pre-fader sends)
+            bool mono = false;       // sum to mono after the effects
             int output = 0;
             StereoGain gain;
             float volume = 0.8f, pan = 0.0f;   // fader values, before automation
@@ -379,6 +381,8 @@ namespace ms::engine
 
     void ProjectPlayer::playWithCountIn (double beats) noexcept
     {
+        if (! playing.load())
+            loudness.requestReset();
         chasePending.store (true);
         looperRestart.store (true);
         countIn.store (std::clamp (beats, 0.0, 64.0));
@@ -640,6 +644,7 @@ namespace ms::engine
             state.volume = std::clamp (mc.volume, 0.0f, 2.0f);
             state.pan = std::clamp (mc.pan, -1.0f, 1.0f);
             state.gain = panGains (state.volume, state.pan);
+            state.mono = mc.mono;
             state.output = c > 0 && graph.hasEdge (c, mc.output) ? mc.output : 0;
 
             for (const auto& sd : mc.sends)
@@ -718,7 +723,8 @@ namespace ms::engine
         }
         effectCache = std::move (newEffects);
 
-        // Automation lanes that point at something playable (built-in effects only for now).
+        // Automation lanes that point at something playable: volume, pan, built-in effect
+        // parameters and plugin parameters ("plugin:<id>", values normalized 0..1).
         for (const auto& lane : project.automation)
         {
             if (! lane.enabled || lane.points.empty() || lane.channel < 0 || lane.channel >= numMixer)
@@ -727,10 +733,13 @@ namespace ms::engine
             if (lane.target == model::AutomationTarget::effectParam)
             {
                 const auto it = effectCache.find (lane.effectId);
-                if (it == effectCache.end() || it->second->builtIn == nullptr)
+                if (it == effectCache.end())
                     continue;
                 play.effect = it->second.get();
-                play.paramIndex = dsp::paramIndex (play.effect->builtIn->type(), lane.param);
+                if (play.effect->builtIn != nullptr)
+                    play.paramIndex = dsp::paramIndex (play.effect->builtIn->type(), lane.param);
+                else if (play.effect->plugin != nullptr)
+                    play.paramIndex = pluginParameterIndex (*play.effect->plugin, lane.param);
                 if (play.paramIndex < 0)
                     continue;
             }
@@ -1583,7 +1592,7 @@ namespace ms::engine
         if (! snap.automation.empty())
         {
             const auto beat = playhead.load();
-            for (const auto& a : snap.automation)
+            for (auto& a : snap.automation)
             {
                 if (isAutomationOverridden (a.lane.id))
                     continue;
@@ -1593,7 +1602,15 @@ namespace ms::engine
                 {
                     case model::AutomationTarget::volume: autoVolume[c] = std::clamp (v, 0.0f, 2.0f); hasVolume[c] = true; break;
                     case model::AutomationTarget::pan:    autoPan[c] = std::clamp (v, -1.0f, 1.0f); hasPan[c] = true; break;
-                    case model::AutomationTarget::effectParam: a.effect->builtIn->setParam (a.paramIndex, v); break;
+                    case model::AutomationTarget::effectParam:
+                        if (a.effect->builtIn != nullptr)
+                            a.effect->builtIn->setParam (a.paramIndex, v);
+                        else if (a.effect->plugin != nullptr && std::abs (v - a.lastSent) > 1.0e-5f)
+                        {
+                            a.effect->plugin->setParameter (a.paramIndex, std::clamp (v, 0.0f, 1.0f));
+                            a.lastSent = v;
+                        }
+                        break;
                 }
             }
             for (size_t c = 0; c < static_cast<size_t> (numChannels); ++c)
@@ -1775,6 +1792,10 @@ namespace ms::engine
                     fx.plugin->process (bus.getArrayOfWritePointers(), 2, n, noMidi);
                 }
             }
+
+            if (state.mono)
+                for (int i = 0; i < n; ++i)
+                    l[i] = r[i] = 0.5f * (l[i] + r[i]);
 
             if (state.needsTap)
             {
@@ -2345,6 +2366,19 @@ namespace ms::engine
                 r[sampleOffset + i] += s;
             }
         }
+    }
+
+    int ProjectPlayer::pluginParameterIndex (HostedPlugin& plugin, const std::string& laneParam)
+    {
+        const std::string prefix (pluginParamPrefix);
+        if (laneParam.rfind (prefix, 0) != 0)
+            return -1;
+        const auto id = laneParam.substr (prefix.size());
+        const auto params = plugin.parameters();
+        for (size_t i = 0; i < params.size(); ++i)
+            if (params[i].id == id)
+                return static_cast<int> (i);
+        return -1;
     }
 
     void ProjectPlayer::setAutomationOverride (model::Id laneId, bool overridden) noexcept

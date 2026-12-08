@@ -3344,7 +3344,7 @@ namespace ms::app
         return -1;
     }
 
-    void ArrangementView::addAutomationLane (model::AutomationTarget target, int channel, model::Id effectId, std::string param)
+    void ArrangementView::addAutomationLane (model::AutomationTarget target, int channel, model::Id effectId, std::string param, std::string label)
     {
         auto& song = studio.project();
         if (const auto* existing = song.findLaneFor (target, channel, effectId, param))
@@ -3361,15 +3361,35 @@ namespace ms::app
             return;
         }
         studio.checkpoint();
-        song.addAutomationLane (target, channel, effectId, std::move (param));
+        const auto paramId = param;
+        const auto laneId = song.addAutomationLane (target, channel, effectId, std::move (param));
+        if (auto* lane = song.findLane (laneId); lane != nullptr && automation::isPluginLane (*lane))
+        {
+            // Plugins live in the engine: keep the name and the value the lane starts from.
+            lane->label = label;
+            if (auto* plugin = studio.player().effectPlugin (effectId))
+            {
+                const auto index = engine::ProjectPlayer::pluginParameterIndex (*plugin, paramId);
+                if (auto* fx = song.findEffect (effectId); fx != nullptr && index >= 0)
+                    fx->params[paramId] = plugin->parameterValue (index);
+            }
+        }
         vScroll.setCurrentRangeStart (std::max (0, laneRowY (static_cast<int> (song.automation.size()) - 1) + scrollY - size::trackHeight));
     }
 
     void ArrangementView::showAutomationMenu()
     {
-        auto menu = automation::targetsMenu (studio.project(), [this] (model::AutomationTarget t, int ch, model::Id fx, std::string param)
+        auto menu = automation::targetsMenu (studio.project(), [this] (model::AutomationTarget t, int ch, model::Id fx, std::string param, std::string label)
         {
-            addAutomationLane (t, ch, fx, std::move (param));
+            addAutomationLane (t, ch, fx, std::move (param), std::move (label));
+        },
+        [this] (model::Id effectId)
+        {
+            std::vector<std::pair<std::string, std::string>> list;
+            if (auto* plugin = studio.player().effectPlugin (effectId))
+                for (const auto& p : plugin->parameters())
+                    list.emplace_back (p.id, p.name);
+            return list;
         });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&automationButton));
     }

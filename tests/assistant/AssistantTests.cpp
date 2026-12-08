@@ -123,6 +123,8 @@ TEST_CASE ("Tools build a song from scratch", "[assistant]")
     const auto ch = p.findInstrument (bass)->mixerChannel;
     REQUIRE (SongTools::run (p, "set_mixer_channel", json (("{\"channel\": " + juce::String (ch) + ", \"volume_db\": -6, \"pan\": -0.3}").toRawUTF8())).ok);
     CHECK_THAT (p.mixer[static_cast<size_t> (ch)].volume, Catch::Matchers::WithinAbs (0.501, 0.002));
+    REQUIRE (SongTools::run (p, "set_mixer_channel", json (("{\"channel\": " + juce::String (ch) + ", \"mono\": true}").toRawUTF8())).ok);
+    CHECK (p.mixer[static_cast<size_t> (ch)].mono);
 
     // Changing the pattern length updates its clips.
     REQUIRE (SongTools::run (p, "set_pattern", jsonWithIds (R"({"pattern_id": PAT, "length_bars": 1})", { { "PAT", pat } })).ok);
