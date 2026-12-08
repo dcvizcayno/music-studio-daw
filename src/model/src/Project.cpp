@@ -707,6 +707,30 @@ namespace ms::model
         std::stable_sort (tempoPoints.begin(), tempoPoints.end(), [] (const TempoPoint& a, const TempoPoint& b) { return a.beat < b.beat; });
     }
 
+    void enableTempoMatch (Clip& clip, double sourceBpm) noexcept
+    {
+        if (clip.kind != ClipKind::audio || clip.audioFile.empty())
+            return;
+        disableTempoMatch (clip);
+        if (sourceBpm < 20.0)
+            return;
+        clip.tempoSourceFile = clip.audioFile;
+        clip.sourceBpm = std::min (999.0, sourceBpm);
+        clip.fittedBpm = 0.0;   // still playing the source as it is
+    }
+
+    void disableTempoMatch (Clip& clip) noexcept
+    {
+        if (clip.sourceBpm > 0.0 && ! clip.tempoSourceFile.empty())
+        {
+            if (clip.fittedBpm > 0.0)
+                clip.audioOffsetSeconds = clip.audioOffsetSeconds * clip.fittedBpm / clip.sourceBpm;
+            clip.audioFile = clip.tempoSourceFile;
+        }
+        clip.sourceBpm = clip.fittedBpm = 0.0;
+        clip.tempoSourceFile.clear();
+    }
+
     float fadeCurve (FadeShape shape, double t) noexcept
     {
         t = std::clamp (t, 0.0, 1.0);

@@ -477,6 +477,19 @@ TEST_CASE ("Clip tools split clips and set audio clip gain and fades", "[assista
     CHECK_FALSE (SongTools::run (p, "edit_audio_clips", json (("{\"track_id\": " + idText + "}").toRawUTF8())).ok);
     CHECK_FALSE (SongTools::run (p, "edit_audio_clips", json (("{\"track_id\": " + idText + ", \"gain_db\": 40}").toRawUTF8())).ok);
     CHECK (juce::JSON::toString (SongTools::run (p, "get_song", json ("{}")).data).contains ("fade_in_beats"));
+
+    // Tempo matching: the clip remembers its recording and tempo; the app does the stretching.
+    r = SongTools::run (p, "edit_audio_clips", json (("{\"track_id\": " + idText + ", \"source_bpm\": 96}").toRawUTF8()));
+    REQUIRE (r.ok);
+    clip = p.findClip (audio);
+    CHECK (clip->sourceBpm == 96.0);
+    CHECK (clip->tempoSourceFile == "/audio/take.wav");
+    CHECK (juce::JSON::toString (SongTools::run (p, "get_song", json ("{}")).data).contains ("source_bpm"));
+    CHECK_FALSE (SongTools::run (p, "edit_audio_clips", json (("{\"track_id\": " + idText + ", \"source_bpm\": 5}").toRawUTF8())).ok);
+    REQUIRE (SongTools::run (p, "edit_audio_clips", json (("{\"track_id\": " + idText + ", \"source_bpm\": 0}").toRawUTF8())).ok);
+    clip = p.findClip (audio);
+    CHECK (clip->sourceBpm == 0.0);
+    CHECK (clip->audioFile == "/audio/take.wav");
 }
 
 TEST_CASE ("The co-producer can quantize notes", "[assistant][recording]")

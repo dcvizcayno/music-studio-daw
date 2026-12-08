@@ -21,8 +21,18 @@ namespace ms::app
         reverse,    ///< play the range backwards
         gain,       ///< change the range's level by some dB
         invert,     ///< flip the polarity of the range
-        paste       ///< insert audio at a point
+        paste,          ///< insert audio at a point
+        insertSilence,  ///< insert `insertSeconds` of silence at a point
+        swapChannels,   ///< exchange left and right in the range (stereo only)
+        mixToMono,      ///< both sides become their average in the range
+        removeDc,       ///< subtract each channel's average (DC offset) over the range
+        crossfadeAt     ///< smooth an abrupt join at a point over `crossfadeSeconds`
     };
+
+    /** True for edits that keep the file's length (they can change every clip that plays the file). */
+    [[nodiscard]] bool keepsLength (AudioEdit) noexcept;
+    /** True for edits made at a point (fromSeconds) rather than over a range. */
+    [[nodiscard]] bool isPointEdit (AudioEdit) noexcept;
 
     enum class FadeCurve { linear, smooth, fast, slow };
 
@@ -42,6 +52,8 @@ namespace ms::app
         float normalizeDb = -1.0f;     ///< normalize: peak level to reach, dBFS
         FadeCurve curve = FadeCurve::smooth;
         const AudioClipboard* insertion = nullptr;   ///< paste
+        double insertSeconds = 0.5;    ///< insertSilence
+        double crossfadeSeconds = 0.01;   ///< crossfadeAt: total length, centred on the point
     };
 
     /** Gain of a fade at position t (0 to 1) going up from silence. Fade outs use 1 - t. */
@@ -85,6 +97,25 @@ namespace ms::app
     /** Copies [from, to) seconds of the clip's file (clamped to what the clip plays). */
     [[nodiscard]] core::Result copyAudioRange (const model::Clip&, double bpm, double fromSeconds, double toSeconds,
                                                AudioClipboard& into);
+
+    /** Time stretch that keeps the pitch (WSOLA: overlapped windows, each placed where it
+        best continues the last). `factor` is the new length over the old (1.25 = 25 percent
+        longer, slower). Good for loops and speech within about 0.5 to 2. */
+    [[nodiscard]] juce::AudioBuffer<float> timeStretched (const juce::AudioBuffer<float>&, double sampleRate, double factor);
+
+    /** Writes the clip's gain or its fades into a new file and resets them on the clip, so
+        nothing is applied twice. The file keeps its length and timing. */
+    enum class BakeWhat { gain, fades };
+    [[nodiscard]] core::Result bakeClip (model::Clip&, double bpm, BakeWhat, const juce::File& folder,
+                                         juce::File* written = nullptr);
+
+    /** Loudest sample (absolute) of the part of its file the clip plays, before clip gain. */
+    [[nodiscard]] core::Result clipPeak (const model::Clip&, double bpm, float& peak);
+
+    /** Tempo matching: when `clip.sourceBpm` is set, makes the clip play `tempoSourceFile`
+        stretched from sourceBpm to `bpm` (a cached file in `folder`), keeping its place in the
+        music. Does nothing when it already fits. */
+    [[nodiscard]] core::Result fitClipTempo (model::Clip&, double bpm, const juce::File& folder);
 
     /** "Delete", "Fade in" and so on, for undo and status messages. */
     [[nodiscard]] const char* editName (AudioEdit) noexcept;
