@@ -11,11 +11,12 @@
 namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
-    enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator };
+    enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift };
 
-    inline constexpr std::array<EffectType, 8> allEffectTypes {
-        EffectType::eq, EffectType::compressor, EffectType::gate, EffectType::limiter,
-        EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::saturator };
+    inline constexpr std::array<EffectType, 11> allEffectTypes {
+        EffectType::eq, EffectType::filter, EffectType::compressor, EffectType::gate, EffectType::limiter,
+        EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::phaser, EffectType::saturator,
+        EffectType::pitchShift };
 
     [[nodiscard]] const char* toString (EffectType) noexcept;            ///< stable id, e.g. "compressor"
     [[nodiscard]] const char* displayName (EffectType) noexcept;         ///< UI name, e.g. "Compressor"
@@ -27,7 +28,7 @@ namespace ms::dsp
     {
         const char* id;          ///< stable, stored in song files
         const char* name;        ///< UI label
-        const char* unit;        ///< "dB", "Hz", "ms", "%", "beats", ":1" or ""
+        const char* unit;        ///< "dB", "Hz", "ms", "%", "beats", ":1", "st" (semitones), "ct" (cents) or ""
         float min, max, defaultValue;
         bool logarithmic = false;  ///< knob travel is logarithmic (frequencies, times)
         bool toggle = false;       ///< 0 or 1
