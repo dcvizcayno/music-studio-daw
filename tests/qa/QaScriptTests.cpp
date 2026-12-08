@@ -651,6 +651,7 @@ TEST_CASE ("EXP-05 Loudness report, silence, hot mix and failed exports", "[qa][
     note ("EXP-05", "empty range refused", emptyOut.result.ok() ? 0 : 1);
     note ("EXP-05", "empty range message: " + emptyOut.result.message(), 0);
     CHECK_FALSE (emptyOut.result.ok());
+    CHECK (juce::String (emptyOut.result.message()).contains ("range"));   // says what is wrong
 }
 
 // =========================================================================================

@@ -554,6 +554,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Fix: every offline render (export, freeze, bounce, analysis) faded in over its first block (about 10 ms), because the per-channel fader smoothing started from silence. A channel's first block after `prepare()` now starts at the fader's value. Live playback is unchanged (the device runs before the transport starts).
   - Fix: an audio clip could play one sample past its end (rounding in samples per beat), which on a looping clip is the first sample of the next pass. Clip sample ranges are now half-open with a small tolerance.
   - Change: sends go up to +6 dB (`Send::maxLevel` = 2.0), as the script's aux test and common mixers expect; faders keep their +1.9 dB ceiling.
+  - Fix: exporting an empty loop or time range said "the song is empty"; it now says the range is empty and what to do.
 - **Consequences:** Songs keep loading (send levels were already at most 1.25). The QA harness runs in CI with the other tests; it renders a few minutes of audio in total.
 
 ---

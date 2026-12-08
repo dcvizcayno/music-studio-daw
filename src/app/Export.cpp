@@ -314,7 +314,9 @@ namespace ms::app
         const auto range = rangeFor (song, o);
         if (range.samples <= 0)
         {
-            out.result = core::Result::failure ("Nothing to export: the song is empty.");
+            out.result = core::Result::failure (o.toBeat >= 0.0 && song.contentEndBeat() > 0.0 && ! song.tracks.empty()
+                                                    ? "Nothing to export: the chosen range is empty. Set a loop or select a time range, or export the whole song."
+                                                    : "Nothing to export: the song is empty.");
             return out;
         }
 
