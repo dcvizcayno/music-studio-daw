@@ -787,9 +787,13 @@ namespace ms::app
         juce::String text;
         text << "Version " << applog::describeBuild (juce::JUCEApplication::getInstance()->getApplicationVersion(), ms::app::buildId()) << "\n"
              << juce::SystemStats::getOperatingSystemName() << "\n\n"
-             << "Copyright (c) 2026 Daniel Vizcayno. All rights reserved.\n\n"
-             << "Built with JUCE. Uses TinySoundFont (MIT), GeneralUser GS (its own licence), the Inter, JetBrains Mono, "
-             << "Instrument Serif and Bravura fonts (SIL Open Font License 1.1) and the CLAP and VST3 SDKs (MIT).\n\n"
+             << "Copyright (C) 2026 Daniel Vizcayno.\n"
+             << "Free software under the GNU Affero General Public License v3 (AGPL-3.0-only), with NO WARRANTY. "
+             << "See LICENSE.txt and THIRD_PARTY_NOTICES.md in the Licences folder next to the app. "
+             << "Source: github.com/dcvizcayno/music-studio-daw\n\n"
+             << "Built with JUCE (AGPLv3). Uses the VST3 SDK (GPLv3), the CLAP headers and TinySoundFont (MIT), "
+             << "GeneralUser GS (its own licence), and the Inter, JetBrains Mono, Instrument Serif and Bravura fonts "
+             << "(SIL Open Font License 1.1).\n\n"
              << "Logs: " << applog::folder().getFullPathName();
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::NoIcon)

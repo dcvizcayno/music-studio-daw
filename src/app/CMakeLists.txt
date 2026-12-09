@@ -108,6 +108,28 @@ endif()
 
 ms_enable_warnings(MusicStudio)
 
+# Licence texts go next to the app (inside the bundle on macOS) so every build carries them:
+# our AGPLv3 licence, the third-party notices, and the licence texts our dependencies require.
+if(APPLE)
+    set(_ms_licences_dir "$<TARGET_BUNDLE_CONTENT_DIR:MusicStudio>/Resources/Licences")
+else()
+    set(_ms_licences_dir "$<TARGET_FILE_DIR:MusicStudio>/Licences")
+endif()
+set(_ms_licence_copies
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/LICENSE" "${_ms_licences_dir}/LICENSE.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${_ms_licences_dir}/THIRD_PARTY_NOTICES.md"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${juce_SOURCE_DIR}/LICENSE.md" "${_ms_licences_dir}/JUCE-LICENSE.md"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${juce_SOURCE_DIR}/modules/juce_audio_processors/format_types/VST3_SDK/LICENSE.txt" "${_ms_licences_dir}/VST3-SDK-LICENSE.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${clap_SOURCE_DIR}/LICENSE" "${_ms_licences_dir}/CLAP-LICENSE.txt")
+foreach(_ms_font Inter JetBrainsMono InstrumentSerif Bravura)
+    list(APPEND _ms_licence_copies
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/resources/fonts/${_ms_font}-OFL.txt" "${_ms_licences_dir}/${_ms_font}-OFL.txt")
+endforeach()
+add_custom_command(TARGET MusicStudio POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${_ms_licences_dir}"
+    ${_ms_licence_copies}
+    VERBATIM)
+
 # The General MIDI SoundFont goes next to the app (inside the bundle on macOS).
 if(MS_GM_SOUNDFONT)
     if(APPLE)

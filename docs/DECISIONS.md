@@ -6,7 +6,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ## ADR-0001: Licence model deferred until after Phase 0
 
-- **Status:** Accepted (6 Dec 2026)
+- **Status:** Superseded by ADR-0054 (9 Dec 2026)
 - **Context:** The product could be open source (AGPL/GPL) or proprietary. JUCE is dual AGPLv3/commercial; Tracktion Engine is GPLv3/commercial; the ASIO SDK is GPLv3/proprietary.
 - **Decision:** Decide after Phase 0. Until then:
   - Nothing is distributed outside the developer's own machines and CI.
@@ -255,7 +255,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ## ADR-0027: Source published for viewing only, all rights reserved
 
-- **Status:** Accepted (7 Dec 2026, owner's decision when the repository was made public)
+- **Status:** Superseded by ADR-0054 (9 Dec 2026). Accepted 7 Dec 2026, owner's decision when the repository was made public.
 - **What:** the repository is public so the code can be read. `LICENSE` reserves all rights: viewing is allowed; copying, modifying, distributing and commercial use need written permission. GitHub's Terms of Service still let GitHub users view and fork a public repository on GitHub; a fork gets no other rights. Third-party code keeps its own licence (register below).
 - **Relation to ADR-0001:** this settles the licence of our own source. The licence for distributing the app itself still depends on the JUCE and ASIO decisions below; ADR-0001's rule (no distribution beyond the developer's machines and CI) stays until those are made.
 - **Consequences for dependencies:**
@@ -560,9 +560,20 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Fix: the kit list showed 9 of the 13 drum kits in the bundled GeneralUser GS set; Standard 2, Standard 3, Dance and CM-64 are now listed too.
 - **Consequences:** Songs keep loading (send levels were already at most 1.25). The QA harness runs in CI with the other tests; it renders a few minutes of audio in total.
 
+## ADR-0054: Music Studio is licensed under AGPL-3.0-only
+
+- **Status:** Accepted (9 Dec 2026, owner's decision)
+- **Context:** ADR-0027 reserved all rights. Checking it against the dependencies found a gap. CI attaches app builds to runs of a public repository, which counts as distributing them. (1) JUCE 8.0.9 is AGPLv3 or the JUCE 8 EULA; an all-rights-reserved app can only use the EULA. (2) The VST3 SDK that JUCE 8.0.9 bundles (3.7.x; JUCE 8.0.10 is the same) is GPLv3 or Steinberg's proprietary licence, which needs an agreement signed by Steinberg before a build is published. The register wrongly listed it as MIT: MIT applies only from VST3 SDK 3.8. The app is for the owner's personal use, not for sale.
+- **Decision:** our own code is licensed under the GNU AGPL v3 only (`LICENSE`, the unmodified FSF text). JUCE is used under AGPLv3 and the VST3 SDK under GPLv3, which AGPLv3 and GPLv3 section 13 allow to be combined. "Only" rather than "or later" keeps the choice of any future version with the owner.
+- **Compatibility check (9 Dec 2026):** CLAP, TinySoundFont, AppImage runtime, libcurl: MIT or MIT style. LV2/lilv, CHOC: ISC. HarfBuzz, Mesa, Khronos, QuickJS: MIT. FLAC, Ogg Vorbis, GLEW: BSD. pnglib, zlib, Box2D: zlib. SheenBidi, Oboe, AudioUnitSDK: Apache 2.0 (compatible with GPLv3 and AGPLv3). jpeglib: IJG. Fonts: SIL OFL 1.1, which allows bundling with any software. GeneralUser GS: data under its own permissive licence, shipped as a separate file. FFmpeg and LAME: separate programs the user installs. Inno Setup: a build tool whose stubs its licence lets us ship. AAX (proprietary or GPLv3) is not used: we build no plugins. No conflict remains.
+- **What ships:** every build has a `Licences` folder next to the app (inside the bundle on macOS) with `LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, JUCE's `LICENSE.md`, the bundled VST3 SDK licence, the CLAP licence and the four OFL texts; GeneralUser GS keeps its licence in `Sounds/`. Help > About names the licence, the lack of warranty and the source address (AGPLv3 section 5(d), "Appropriate Legal Notices"). The source of each build is its commit in the public repository, which the build reports (AGPLv3 section 6(d)).
+- **Consequences:** anyone may use, change and share Music Studio, but shared builds and changed versions must also be AGPLv3 with full source. No JUCE or Steinberg agreement is needed. ADR-0001's rule against distribution and ADR-0027 are superseded. ASIO can now be weighed again: Steinberg's ASIO SDK is also GPLv3 or proprietary, so enabling it under GPLv3 is possible, but stays off until decided separately.
+- **Alternatives rejected:** keeping all rights reserved and accepting the JUCE 8 EULA (Starter tier, free up to USD 20,000 a year) plus signing Steinberg's VST3 agreement (paperwork and a signature before any shared build); keeping all rights reserved and stopping CI from attaching app builds (the owner would have to build every version locally).
+- **If reversed:** copies already published under AGPLv3 keep that licence. A later change only applies to new versions, and to code from outside contributors only with their permission.
+
 ## ADR-0055: Local models for the co-producer
 
-- **Status:** Accepted (9 Dec 2026, Daniel chose "Local and Claude, switchable"). Fulfils the "local model later" part of ADR-0008. (ADR-0054 is reserved for the licence decision.)
+- **Status:** Accepted (9 Dec 2026, Daniel chose "Local and Claude, switchable"). Fulfils the "local model later" part of ADR-0008.
 - **Context:** The co-producer needed the user's own Anthropic API key. Daniel wants to run it on Qwen or another model on his own computer, with no key and nothing leaving the machine.
 - **Decision:**
   - A second `ModelClient`, `LocalModelClient` (`src/assistant`), speaks the OpenAI-compatible `POST /v1/chat/completions` API with `tools` and `stream: true`. Ollama, LM Studio and llama.cpp's `llama-server` all offer it, so one client covers the three. Ollama's own `/api/chat` was not used, so LM Studio and llama.cpp need no second code path. `tool_choice` is not sent (Ollama does not support it).
@@ -580,12 +591,12 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 | Dependency | Version | Licence | Used for | Shipped? |
 | --- | --- | --- | --- | --- |
-| JUCE | 8.0.9 | AGPLv3 or commercial JUCE licence | Audio I/O, file formats, UI | Not yet (ADR-0001) |
+| JUCE | 8.0.9 | AGPLv3 or commercial JUCE licence; used under AGPLv3 (ADR-0054) | Audio I/O, file formats, UI | Yes (compiled in) |
 | Catch2 | 3.8.1 | BSL-1.0 | Tests only | No |
 | Tracktion Engine | not yet added | GPLv3 or commercial | Planned (spike 3) | n/a |
-| CLAP headers | 1.2.11 | MIT | CLAP hosting | Not yet (ADR-0001) |
-| VST3 SDK | bundled with JUCE 8.0.9 | MIT since 3.8 (check the copy JUCE bundles before release) | VST3 hosting | Not yet (ADR-0001) |
-| LV2 / lilv (bundled with JUCE) | bundled with JUCE 8.0.9 | ISC | LV2 hosting | Not yet (ADR-0001) |
+| CLAP headers | 1.2.11 | MIT | CLAP hosting | Yes (compiled in) |
+| VST3 SDK | 3.7.x, bundled with JUCE 8.0.9 | GPLv3 or proprietary Steinberg licence (MIT only from 3.8, which JUCE 8.0.9 does not bundle); used under GPLv3 (ADR-0054) | VST3 hosting | Yes (compiled in) |
+| LV2 / lilv (bundled with JUCE) | bundled with JUCE 8.0.9 | ISC | LV2 hosting | Yes (compiled in) |
 | Inter typeface | 4.1 | SIL OFL 1.1 | UI font, embedded | Yes (OFL allows bundling) |
 | JetBrains Mono typeface | 2.304 | SIL OFL 1.1 | Numbers and time, embedded | Yes (OFL allows bundling) |
 | TinySoundFont | 0.9 (a3621a1) | MIT | Plays SoundFont 2 banks for the General MIDI sounds | Yes (compiled in) |
@@ -595,3 +606,4 @@ Short records of decisions that shape the project. Newest last. Status is one of
 | Inno Setup | 6 (CI image) | Inno Setup licence (permissive); the author requests a paid commercial licence from for-profit users above USD 5,000 a year in revenue (jrsoftware.org/isorder.php, not strictly required) | Builds the Windows setup | Its setup and uninstall stubs, yes |
 | appimagetool and AppImage type 2 runtime | continuous (checksum in CI log) | MIT | Builds the Linux AppImage | The runtime, at the start of the AppImage |
 | Instrument Serif typeface | upstream 2022 release | SIL OFL 1.1 | Editorial headings, embedded | Yes (OFL allows bundling) |
+| libcurl | system (Linux) | curl licence (MIT style) | HTTPS for the opt-in co-producer | No (system library) |

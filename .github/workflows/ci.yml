@@ -154,6 +154,7 @@ jobs:
           test "$minos" = "11.0" || { echo "minos is $minos, expected 11.0"; exit 1; }
           plutil -lint "$app/Contents/Info.plist"
           test -s "$app/Contents/Resources/Sounds/GeneralUser-GS.sf2"
+          test -s "$app/Contents/Resources/Licences/LICENSE.txt"
           codesign --force --deep -s - "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
           # A disk image keeps the app bundle intact through GitHub's artifact zip.
@@ -197,11 +198,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $release = "build/src/app/MusicStudio_artefacts/Release"
           if (-not (Test-Path "$release/Sounds/GeneralUser-GS.sf2")) { throw "General MIDI SoundFont missing" }
+          if (-not (Test-Path "$release/Licences/LICENSE.txt")) { throw "Licence texts missing" }
           New-Item -ItemType Directory -Force package, portable | Out-Null
 
           # Portable zip
           Copy-Item "$release/Music Studio.exe" portable/
           Copy-Item -Recurse "$release/Sounds" portable/
+          Copy-Item -Recurse "$release/Licences" portable/
           Set-Content portable/portable "This file makes Music Studio keep its logs in this folder."
           Compress-Archive -Path portable/* -DestinationPath package/MusicStudio-Windows-Portable.zip
           Expand-Archive package/MusicStudio-Windows-Portable.zip -DestinationPath "$env:RUNNER_TEMP/ms-portable"
