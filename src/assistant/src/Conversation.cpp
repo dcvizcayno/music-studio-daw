@@ -109,6 +109,7 @@ namespace ms::assistant
         messages.push_back ({ Message::Role::user, { Block::makeText (userText) } });
 
         int edits = 0;
+        juce::String lastNotice;
         for (int call = 0; call < maxModelCalls; ++call)
         {
             if (cancel.load())
@@ -126,6 +127,12 @@ namespace ms::assistant
                 report (a);
             };
             auto response = model.complete (request, cancel);
+
+            if (const auto notice = model.notice(); notice.isNotEmpty() && notice != lastNotice)
+            {
+                lastNotice = notice;   // once per request, not once per step
+                report ({ Activity::Kind::notice, notice });
+            }
 
             if (response.error.isNotEmpty())
             {
@@ -167,7 +174,13 @@ namespace ms::assistant
                 }
 
                 report ({ Activity::Kind::toolCall, b.toolName + " " + juce::JSON::toString (b.input, true) });
-                const auto result = executeTool (b.toolName, b.input);
+                // A local model can write arguments that are not a JSON object; tell it so
+                // instead of running the tool on nothing.
+                const auto result = b.input.isVoid() || b.input.getDynamicObject() != nullptr
+                                        ? executeTool (b.toolName, b.input)
+                                        : ToolResult::failure ("the arguments were not one JSON object (got: "
+                                                               + b.input.toString().substring (0, 200)
+                                                               + "). Call the tool again with its arguments as a single JSON object.");
                 if (result.ok)
                 {
                     if (result.summary.isNotEmpty())
