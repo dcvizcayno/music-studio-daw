@@ -1,5 +1,5 @@
 ; Music Studio Windows setup (Inno Setup 6). Built by CI (ADR-0052):
-;   iscc /DAppVersion=0.0.1 /DBuildId=abc1234 /DSourceDir=<folder with Music Studio.exe and Sounds> /DOutputDir=<out> MusicStudio.iss
+;   iscc /DAppVersion=0.0.1 /DBuildId=abc1234 /DSourceDir=<folder with Music Studio.exe, Sounds and Licences> /DOutputDir=<out> MusicStudio.iss
 ; Installs for all users under Program Files, adds a Start menu entry, and uninstalls only the
 ; app itself: songs, settings, logs and autosaves in the user's folders are never removed.
 
@@ -44,6 +44,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#SourceDir}\Music Studio.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Sounds\*"; DestDir: "{app}\Sounds"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceDir}\Licences\*"; DestDir: "{app}\Licences"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{autoprograms}\Music Studio"; Filename: "{app}\Music Studio.exe"

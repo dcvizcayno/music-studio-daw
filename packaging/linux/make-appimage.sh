@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds MusicStudio-Linux-x86_64.AppImage from a release build (ADR-0052).
 # Usage: packaging/linux/make-appimage.sh <release folder> <output folder> <appimagetool>
-# The release folder holds "Music Studio" and Sounds/.
+# The release folder holds "Music Studio", Sounds/ and Licences/.
 set -euo pipefail
 src="$1"; out="$2"; tool="$3"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -13,6 +13,8 @@ mkdir -p "$app/usr/lib/music-studio" "$app/usr/share/applications" "$app/usr/sha
 cp "$src/Music Studio" "$app/usr/lib/music-studio/"
 cp -R "$src/Sounds" "$app/usr/lib/music-studio/"
 test -s "$app/usr/lib/music-studio/Sounds/GeneralUser-GS.sf2"
+cp -R "$src/Licences" "$app/usr/lib/music-studio/"
+test -s "$app/usr/lib/music-studio/Licences/LICENSE.txt"
 cp "$here/AppRun" "$app/AppRun"
 chmod +x "$app/AppRun"
 cp "$here/music-studio.desktop" "$app/"

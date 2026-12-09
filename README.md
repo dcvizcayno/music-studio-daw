@@ -120,9 +120,15 @@ Local-first and private (no telemetry; the only network use is the opt-in co-pro
 
 ## Licence
 
-Copyright (c) 2026 Daniel Vizcayno. All rights reserved.
+Copyright (C) 2026 Daniel Vizcayno.
 
-This source code is published so it can be read, not reused. You may view it, but you may not copy,
-modify, distribute or use it commercially without written permission. See [LICENSE](LICENSE) for the
-full terms and ADR-0027. Third-party components keep their own licences (see the register in
-docs/DECISIONS.md).
+Music Studio is free software: you can redistribute it and/or modify it under the terms of the
+[GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). It comes with no warranty.
+
+In plain words: you may use, study, change and share it. If you share a build, or a changed version,
+you must share its complete source under the same licence. Why this licence, and how it fits JUCE and
+the VST3 SDK, is in ADR-0054 in `docs/DECISIONS.md`.
+
+Third-party components keep their own licences, all compatible with AGPLv3; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Every build carries these texts in a `Licences` folder
+next to the app.
