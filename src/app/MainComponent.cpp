@@ -1129,6 +1129,17 @@ namespace ms::app
         assistantVisible = false;
         toggleAssistant();
         shoot ("04-co-producer-setup");
+        for (const auto local : { false, true })
+        {
+            juce::PNGImageFormat png;
+            juce::FileOutputStream out (folder.getChildFile (local ? "27-co-producer-local-model.png" : "28-co-producer-claude.png"));
+            if (out.openedOk())
+            {
+                out.setPosition (0);
+                out.truncate();
+                png.writeImageToStream (assistant.settingsSnapshot (local), out);
+            }
+        }
 
         assistant.setDemoReady (true);
         assistant.addDemoEntry (0, "Add a pad that holds Am - F - C - G under the beat, one chord per bar, and sit it at -9 dB");

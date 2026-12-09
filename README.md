@@ -33,7 +33,7 @@ An original, local-first DAW for artists who write, produce and record their own
 | **Edit tools** | Smart, Range, Razor, Pen and Eraser tools (keys 1 to 5), range split, copy, paste and delete across tracks, ripple editing, multi-clip selection, nudge and duplicate |
 | **MIDI files** | Import `.mid` files from the browser (double-click, or drag to the arrangement), from the desktop, or with Ctrl+I. Each part becomes a track playing the General MIDI sound its program asks for, and channel 10 plays a drum kit (without the General MIDI set, the built-in synth and drum voices play instead) |
 | **Files** | Save and open songs (`.mssong`, readable JSON, written safely through a temporary file). Export the song or its loop to a 24-bit WAV (Ctrl+E). Unlimited undo / redo (200 steps). Autosave every 30 seconds while there are unsaved changes; after a crash the next start offers the work back (Recover, Discard or Later). Autosaves stay on your computer |
-| **Co-producer** | Describe a change ("8-bar lo-fi beat at 82 BPM", "pan the keys left") and Claude makes it: instruments, patterns, steps, notes, tracks (including solo and order), clips, mixer, effects, sends, buses, automation and clip edits (split, fades, gain). One request is one undo step. It can also arm tracks, pick inputs, run the transport, save and undo, measure the song (levels, loudness, frequency balance, stereo image, transients, masking between two tracks), and work toward mix goals (vocal clarity, tighter drums, reverb space, bus glue, streaming-ready master, role buses, a peak target) in stages you can revert. It can list the installed plugins and add one as an instrument or effect. Replies stream in, tool calls can be shown, removals ask first, and each song keeps its chats (history menu). Opt-in with your own Anthropic API key; sends song structure only, never audio. Ctrl+Shift+Space |
+| **Co-producer** | Describe a change ("8-bar lo-fi beat at 82 BPM", "pan the keys left") and Claude makes it: instruments, patterns, steps, notes, tracks (including solo and order), clips, mixer, effects, sends, buses, automation and clip edits (split, fades, gain). One request is one undo step. It can also arm tracks, pick inputs, run the transport, save and undo, measure the song (levels, loudness, frequency balance, stereo image, transients, masking between two tracks), and work toward mix goals (vocal clarity, tighter drums, reverb space, bus glue, streaming-ready master, role buses, a peak target) in stages you can revert. It can list the installed plugins and add one as an instrument or effect. Replies stream in, tool calls can be shown, removals ask first, and each song keeps its chats (history menu). Runs on Claude (opt-in with your own Anthropic API key; sends song structure only, never audio) or on a local model such as Qwen through Ollama, LM Studio or llama.cpp, where nothing leaves your computer ([setup guide](docs/LOCAL-MODELS.md)). Ctrl+Shift+Space |
 | **Video** | File > Import video (MP4, MOV, MKV, AVI, WebM, WMV and anything else your FFmpeg reads): a video lane with thumbnails under the ruler and a player window with timecode and frame number that follows the playhead. Move the video's start to the playhead from the lane menu, replace or remove it, hide the lane or player. Needs `ffmpeg` and `ffprobe` installed on your computer (nothing is bundled) |
 | **Browser** | Built-in instruments, the song's patterns, scanned plugins (each probed once in a separate process and cached; failed ones listed with the reason), audio and MIDI files in `Music/Music Studio`. Drag into the rack, the arrangement or a mixer slot, or double-click |
 
@@ -96,7 +96,7 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 | `src/dsp` | Built-in effects (EQ, filter, compressor, gate, limiter, reverb, delay, chorus, phaser, saturator, pitch shifter) and the EBU R 128 loudness meter. Pure C++ |
 | `src/model` | The song document: tracks, clips, patterns, notes, mixer. Pure C++ |
 | `src/engine-juce/src/project` | Song player (scheduling, mixer, meters, metronome) and built-in instruments |
-| `src/assistant` | The co-producer: song tools, the tool-use loop, the Claude provider |
+| `src/assistant` | The co-producer: song tools, the tool-use loop, the Claude and local-model providers |
 | `src/app` | The studio app: design system (`Theme`, `ui/`), views (`views/`), app state and undo (`Studio`), song files |
 | `resources/fonts` | Inter, JetBrains Mono and Instrument Serif (SIL Open Font License 1.1) |
 | `tests` | Core, model, song file, engine, song player and plugin hosting tests (no audio device needed) |
@@ -116,7 +116,7 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 
 ## Principles
 
-Local-first and private (no telemetry; the only network use is the opt-in co-producer), real-time safe audio thread, never lose a take, original design. Research uses public sources only; no proprietary software is reverse engineered.
+Local-first and private (no telemetry; the only network use is the opt-in co-producer, which can also run on a local model), real-time safe audio thread, never lose a take, original design. Research uses public sources only; no proprietary software is reverse engineered.
 
 ## Licence
 

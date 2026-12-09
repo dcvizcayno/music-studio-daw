@@ -76,6 +76,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Privacy:** off until the user adds their own Anthropic API key. The key is stored in the user's app-data folder (owner-only permissions on macOS and Linux) or read from `ANTHROPIC_API_KEY`, and sent only to api.anthropic.com. Requests carry the song's structure (names, notes, steps, mixer settings), never audio. The panel says this before the first request.
 - **Undo:** one request is one undo step; the snapshot is taken just before the first successful edit.
 - **Threads:** network calls run on a worker thread; every tool runs on the message thread, the only thread that edits the song.
+- **Amended by ADR-0055:** a local model (Ollama, LM Studio, llama.cpp) is now a second provider.
 - **Known limits:** no streaming display yet (replies appear when each step finishes), chats are not saved with the song, the key is not in the OS keychain, no plugin or effect-parameter tools yet, no audio analysis tools.
 - **Inspiration:** the idea of an in-DAW assistant that acts through tools comes from OpenDaw's public README. OpenDaw is GPLv3; none of its code was read or used.
 
@@ -569,6 +570,20 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** anyone may use, change and share Music Studio, but shared builds and changed versions must also be AGPLv3 with full source. No JUCE or Steinberg agreement is needed. ADR-0001's rule against distribution and ADR-0027 are superseded. ASIO can now be weighed again: Steinberg's ASIO SDK is also GPLv3 or proprietary, so enabling it under GPLv3 is possible, but stays off until decided separately.
 - **Alternatives rejected:** keeping all rights reserved and accepting the JUCE 8 EULA (Starter tier, free up to USD 20,000 a year) plus signing Steinberg's VST3 agreement (paperwork and a signature before any shared build); keeping all rights reserved and stopping CI from attaching app builds (the owner would have to build every version locally).
 - **If reversed:** copies already published under AGPLv3 keep that licence. A later change only applies to new versions, and to code from outside contributors only with their permission.
+
+## ADR-0055: Local models for the co-producer
+
+- **Status:** Accepted (9 Dec 2026, Daniel chose "Local and Claude, switchable"). Fulfils the "local model later" part of ADR-0008.
+- **Context:** The co-producer needed the user's own Anthropic API key. Daniel wants to run it on Qwen or another model on his own computer, with no key and nothing leaving the machine.
+- **Decision:**
+  - A second `ModelClient`, `LocalModelClient` (`src/assistant`), speaks the OpenAI-compatible `POST /v1/chat/completions` API with `tools` and `stream: true`. Ollama, LM Studio and llama.cpp's `llama-server` all offer it, so one client covers the three. Ollama's own `/api/chat` was not used, so LM Studio and llama.cpp need no second code path. `tool_choice` is not sent (Ollama does not support it).
+  - Settings: provider (Claude, the default, or local), server address (presets for Ollama `:11434/v1`, LM Studio `:1234/v1`, llama.cpp `:8080/v1`), model name (Check server fills it from `GET /models`), optional API key (sent as a Bearer token only to that server), and "Allow a server on another computer" (off). Stored with the Claude settings in the owner-only settings file.
+  - Network rule: only loopback (`localhost`, `127.0.0.0/8`, `::1`) is accepted unless the user turns on remote servers; the client checks this before every request, and the URL parser ignores user-info tricks (`http://localhost@host`). No telemetry. Besides chat and the model list, the client asks Ollama's `/api/ps` (loopback only) for the context length the model was loaded with.
+  - Small models break the tool protocol, so replies are read forgivingly: arguments may be streamed in pieces, sent as an object, fenced, wrapped in chatter or JSON-encoded twice; Hermes `<tool_call>` tags written as text (Qwen's format when a server's parser misses them) and a whole reply that is one JSON call to a known tool become real tool calls; `<think>` reasoning is never shown or kept. Arguments that still are not a JSON object go back to the model as a tool error (in `Conversation`, so every provider gets it) instead of running the tool on nothing.
+  - Errors are written for the user: server not running, model not installed (with the `ollama pull` command), model without tool support, key refused, out of memory. Ollama silently cuts prompts to its context (4,096 tokens under 24 GB of VRAM), while the fixed prompt (instructions and tools) is about 12,000 tokens, so the chat shows a notice when the loaded context is smaller than the request.
+  - Stop: the request runs on a `juce::WebInputStream` with a watcher that cancels it when Stop is pressed, so a request still waiting for its first token ends at once. The read timeout is 10 minutes (a large prompt on a CPU is slow).
+  - Claude is unchanged: `AnthropicClient` and its settings keep their behaviour and storage keys.
+- **Consequences:** Setup guide in `docs/LOCAL-MODELS.md`, with Qwen sizes by GPU memory. Quality depends on the model; Qwen 3.5 9B is the default suggestion and multi-step mix work is better with 27B or larger, or Claude. On macOS, plain `http://` to another computer is blocked by App Transport Security (loopback is exempt). Tests run the full loop against a mock HTTP server on 127.0.0.1 (`tests/assistant/LocalModelTests.cpp`).
 
 ---
 
