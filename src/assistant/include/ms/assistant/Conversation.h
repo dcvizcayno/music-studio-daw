@@ -68,6 +68,9 @@ namespace ms::assistant
         virtual ~ModelClient() = default;
         [[nodiscard]] virtual juce::String displayName() const = 0;
         virtual ModelResponse complete (const ModelRequest&, const std::atomic<bool>& cancel) = 0;
+        /** Advice about the model's setup from the last complete() that does not stop the
+            request (a local model's context is too small), or empty. */
+        [[nodiscard]] virtual juce::String notice() const { return {}; }
     };
 
     /** What the session reports while it works. */
@@ -75,8 +78,9 @@ namespace ms::assistant
     {
         /** assistantTextDelta: a piece of a reply still being written (`block` says which).
             assistantText: a finished reply block (replaces what streamed for it).
-            toolCall: a tool about to run, as "name {input}" (for the tool details view). */
-        enum class Kind { assistantText, assistantTextDelta, toolCall, toolDone, toolFailed, error, finished };
+            toolCall: a tool about to run, as "name {input}" (for the tool details view).
+            notice: advice about the model setup that does not stop the request. */
+        enum class Kind { assistantText, assistantTextDelta, toolCall, toolDone, toolFailed, error, finished, notice };
         Kind kind = Kind::assistantText;
         juce::String text;
         int block = 0;

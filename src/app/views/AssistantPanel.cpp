@@ -33,9 +33,34 @@ namespace ms::app
             && juce::SystemStats::getEnvironmentVariable ("ANTHROPIC_API_KEY", {}).isNotEmpty();
     }
 
-    as::AnthropicSettings AssistantSettingsStore::load() const
+    bool AssistantSettings::ready() const
     {
-        as::AnthropicSettings s;
+        if (provider == Provider::local)
+            return local.baseUrl.trim().isNotEmpty() && local.model.trim().isNotEmpty();
+        return claude.apiKey.isNotEmpty();
+    }
+
+    std::unique_ptr<as::ModelClient> AssistantSettings::makeClient() const
+    {
+        if (provider == Provider::local)
+            return std::make_unique<as::LocalModelClient> (local);
+        return std::make_unique<as::AnthropicClient> (claude);
+    }
+
+    juce::String AssistantSettings::caption() const
+    {
+        if (provider == Provider::local)
+            return as::LocalModelClient (local).displayName()
+                 + (local.checkUrl().isEmpty() && ! local.allowRemote ? "  ·  stays on this computer" : "  ·  song structure only, no audio");
+        return as::AnthropicClient (claude).displayName() + "  ·  song structure only, no audio";
+    }
+
+    AssistantSettings AssistantSettingsStore::load() const
+    {
+        AssistantSettings all;
+        all.provider = props->getValue ("provider") == "local" ? AssistantSettings::Provider::local : AssistantSettings::Provider::claude;
+
+        auto& s = all.claude;
         s.apiKey = props->getValue ("apiKey");
         if (s.apiKey.isEmpty())
             s.apiKey = juce::SystemStats::getEnvironmentVariable ("ANTHROPIC_API_KEY", {});
@@ -43,17 +68,29 @@ namespace ms::app
         if (as::AnthropicSettings::models().contains (model)) s.model = model;
         const auto effort = props->getValue ("effort", s.effort);
         if (as::AnthropicSettings::efforts().contains (effort)) s.effort = effort;
-        return s;
+
+        auto& l = all.local;
+        l.baseUrl = props->getValue ("localBaseUrl", l.baseUrl);
+        l.model = props->getValue ("localModel", l.model);
+        l.apiKey = props->getValue ("localApiKey");
+        l.allowRemote = props->getBoolValue ("localAllowRemote", false);
+        return all;
     }
 
-    void AssistantSettingsStore::save (const as::AnthropicSettings& s)
+    void AssistantSettingsStore::save (const AssistantSettings& all)
     {
+        const auto& s = all.claude;
+        props->setValue ("provider", all.provider == AssistantSettings::Provider::local ? "local" : "claude");
         props->setValue ("apiKey", s.apiKey.trim());
         props->setValue ("model", s.model);
         props->setValue ("effort", s.effort);
+        props->setValue ("localBaseUrl", all.local.baseUrl.trim());
+        props->setValue ("localModel", all.local.model.trim());
+        props->setValue ("localApiKey", all.local.apiKey.trim());
+        props->setValue ("localAllowRemote", all.local.allowRemote);
         props->saveIfNeeded();
        #if JUCE_MAC || JUCE_LINUX || JUCE_BSD
-        // The key is a credential: owner read/write only.
+        // The keys are credentials: owner read/write only.
         ::chmod (props->getFile().getFullPathName().toRawUTF8(), 0600);
        #endif
     }
@@ -508,8 +545,8 @@ namespace ms::app
     class AssistantPanel::Worker final : public juce::Thread
     {
     public:
-        Worker (AssistantPanel& p, as::AnthropicSettings s, juce::String request)
-            : juce::Thread ("Co-producer"), panel (&p), client (std::move (s)), text (std::move (request)) {}
+        Worker (AssistantPanel& p, const AssistantSettings& s, juce::String request)
+            : juce::Thread ("Co-producer"), panel (&p), client (s.makeClient()), text (std::move (request)) {}
 
         std::atomic<bool> cancel { false };
 
@@ -525,7 +562,7 @@ namespace ms::app
                 });
             };
 
-            const auto edits = conversation->send (client, text, executor, reporter, cancel);
+            const auto edits = conversation->send (*client, text, executor, reporter, cancel);
             juce::MessageManager::callAsync ([safe = panel, edits] { if (auto* p = safe.getComponent()) p->finished (edits); });
         }
 
@@ -631,7 +668,7 @@ namespace ms::app
         }
 
         juce::Component::SafePointer<AssistantPanel> panel;
-        as::AnthropicClient client;
+        std::unique_ptr<as::ModelClient> client;
         juce::String text;
     };
 
@@ -705,7 +742,7 @@ namespace ms::app
 
     bool AssistantPanel::isBusy() const noexcept { return worker != nullptr && worker->isThreadRunning(); }
 
-    bool AssistantPanel::ready() const { return demoReady || store.load().apiKey.isNotEmpty(); }
+    bool AssistantPanel::ready() const { return demoReady || store.load().ready(); }
 
     void AssistantPanel::setDemoReady (bool d)
     {
@@ -735,7 +772,7 @@ namespace ms::app
             return;
 
         const auto settings = store.load();
-        if (settings.apiKey.isEmpty())
+        if (! settings.ready())
         {
             showSettings();
             return;
@@ -840,6 +877,7 @@ namespace ms::app
             case K::toolFailed: dropLeftovers(); log->add (problem, "Retrying: " + a.text); break;
             case K::error:      streaming.clear(); log->add (failure, a.text); break;   // keep what streamed before it
             case K::finished:   dropLeftovers(); break;
+            case K::notice:     dropLeftovers(); log->add (note, a.text); break;
         }
         scrollToEnd();
     }
@@ -1130,8 +1168,9 @@ namespace ms::app
             s.setJustification (juce::Justification::centred);
             s.append ("Ask for a beat, a bass line, chords or a mix change, and the co-producer makes the edits for you. "
                       "One request is one undo step.\n\n"
-                      "It runs on Claude with your own Anthropic API key. Nothing is sent until you add a key and send a request. "
-                      "Then the song's structure (names, notes, steps, mixer settings) goes to Anthropic; audio never does.",
+                      "It runs on Claude with your own Anthropic API key, or on a model on this computer (Ollama, LM Studio "
+                      "or llama.cpp). Nothing is sent until you set it up and send a request. With Claude, the song's structure "
+                      "(names, notes, steps, mixer settings) goes to Anthropic; audio never does. A local model keeps everything here.",
                       font (type::label), colour::textDim);
             juce::TextLayout layout;
             layout.createLayout (s, static_cast<float> (body.getWidth()));
@@ -1150,7 +1189,7 @@ namespace ms::app
         // Footer caption under the composer.
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption));
-        g.drawText (as::AnthropicClient (settings).displayName() + "  ·  song structure only, no audio",
+        g.drawText (settings.caption(),
                     getLocalBounds().removeFromBottom (space::lg + space::xs).reduced (space::md, 0), juce::Justification::centredLeft);
     }
 
@@ -1205,35 +1244,77 @@ namespace ms::app
         public:
             SettingsDialog (AssistantSettingsStore& st, std::function<void()> changed) : store (st), onChanged (std::move (changed))
             {
-                const auto s = store.load();
+                const auto all = store.load();
+                const auto& s = all.claude;
                 const auto fromEnv = store.keyFromEnvironment();
 
+                provider.addItemList ({ "Claude (your Anthropic API key)", "Local model on this computer (Ollama, LM Studio, llama.cpp)" }, 1);
+                provider.setSelectedItemIndex (all.provider == AssistantSettings::Provider::local ? 1 : 0, juce::dontSendNotification);
+                provider.onChange = [this] { showProvider(); };
+
+                // Claude
                 key.setPasswordCharacter (static_cast<juce::juce_wchar> (0x2022));
                 key.setText (fromEnv ? juce::String() : s.apiKey, false);
                 key.setTextToShowWhenEmpty (fromEnv ? "Using ANTHROPIC_API_KEY from the environment" : "sk-ant-...", colour::textFaint);
-                key.setFont (monoFont (type::label));
-                key.setIndents (space::sm, space::sm);
-
                 const juce::StringArray modelNames { "Claude Opus 5.5 (best results)", "Claude Sonnet 5.5 (faster, cheaper)", "Claude Haiku 5.5 (fastest, cheapest)" };
                 model.addItemList (modelNames, 1);
                 model.setSelectedItemIndex (juce::jmax (0, as::AnthropicSettings::models().indexOf (s.model)), juce::dontSendNotification);
-
                 effort.addItemList ({ "Quick", "Balanced", "Thorough" }, 1);
                 effort.setSelectedItemIndex (juce::jmax (0, as::AnthropicSettings::efforts().indexOf (s.effort)), juce::dontSendNotification);
-
                 getKey.setURL (juce::URL ("https://console.anthropic.com/settings/keys"));
                 getKey.setFont (font (type::label), false, juce::Justification::centredLeft);
+                removeKey.setEnabled (! fromEnv && s.apiKey.isNotEmpty());
+
+                // Local
+                const auto& presets = as::LocalModelSettings::presets();
+                for (size_t i = 0; i < presets.size(); ++i)
+                    server.addItem (presets[i].name, static_cast<int> (i) + 1);
+                server.addItem ("Other server", static_cast<int> (presets.size()) + 1);
+                server.onChange = [this] { pickPreset(); };
+                baseUrl.setText (all.local.baseUrl, false);
+                baseUrl.setTextToShowWhenEmpty ("http://localhost:11434/v1", colour::textFaint);
+                baseUrl.onTextChange = [this] { matchPreset(); };
+                matchPreset();
+                localModel.setEditableText (true);
+                localModel.setText (all.local.model, juce::dontSendNotification);
+                localModel.setTextWhenNothingSelected ("qwen3.5:9b");
+                localKey.setPasswordCharacter (static_cast<juce::juce_wchar> (0x2022));
+                localKey.setText (all.local.apiKey, false);
+                localKey.setTextToShowWhenEmpty ("Only if your server asks for one", colour::textFaint);
+                allowRemote.setToggleState (all.local.allowRemote, juce::dontSendNotification);
+                checkServer.onClick = [this] { check(); };
+                status.setColour (juce::Label::textColourId, colour::textDim);
+                status.setFont (font (type::caption));
+                status.setJustificationType (juce::Justification::topLeft);
+                status.setMinimumHorizontalScale (1.0f);
+
+                for (auto* e : { &key, &baseUrl, &localKey })
+                {
+                    e->setFont (monoFont (type::label));
+                    e->setIndents (space::sm, space::sm);
+                }
 
                 save.onClick = [this] { apply (false); };
                 removeKey.onClick = [this] { apply (true); };
                 cancel.onClick = [this] { close(); };
-                removeKey.setEnabled (! fromEnv && s.apiKey.isNotEmpty());
                 confirmRemovals.setToggleState (store.option ("confirmRemovals", true), juce::dontSendNotification);
 
-                for (juce::Component* c : std::initializer_list<juce::Component*> { &key, &model, &effort, &getKey, &confirmRemovals,
-                                                                                    &save, &removeKey, &cancel })
-                    addAndMakeVisible (c);
-                setSize (460, 400);
+                for (juce::Component* c : std::initializer_list<juce::Component*> { &provider, &key, &model, &effort, &getKey, &server, &baseUrl,
+                                                                                    &localModel, &checkServer, &status, &localKey, &allowRemote,
+                                                                                    &confirmRemovals, &save, &removeKey, &cancel })
+                    addChildComponent (c);
+                for (juce::Component* c : std::initializer_list<juce::Component*> { &provider, &confirmRemovals, &save, &cancel })
+                    c->setVisible (true);
+                showProvider();
+            }
+
+            ~SettingsDialog() override { alive->store (false); }
+
+            /** Screenshots: show one provider's fields without saving anything. */
+            void preview (bool local)
+            {
+                provider.setSelectedItemIndex (local ? 1 : 0, juce::dontSendNotification);
+                showProvider();
             }
 
             void paint (juce::Graphics& g) override
@@ -1241,41 +1322,206 @@ namespace ms::app
                 g.fillAll (colour::panel);
                 g.setColour (colour::textDim);
                 g.setFont (font (type::label, Weight::medium));
-                g.drawText ("Anthropic API key", 24, 20, 300, 16, juce::Justification::centredLeft);
-                g.drawText ("Model", 24, 132, 200, 16, juce::Justification::centredLeft);
-                g.drawText ("Depth", 248, 132, 180, 16, juce::Justification::centredLeft);
+                for (const auto& [text, area] : labels)
+                    g.drawText (text, area, juce::Justification::centredLeft);
 
                 juce::AttributedString s;
-                s.append ("The key is stored only on this computer, in " + store.file().getFileName()
-                          + ", and is sent only to api.anthropic.com. Usage is billed to your Anthropic account. "
-                            "Requests send the song's structure, never audio.", font (type::caption), colour::textFaint);
+                s.append (isLocal() ? "Requests go only to the server above. With a server on this computer, nothing leaves it. "
+                                      "Settings are stored in " + store.file().getFileName() + ". Requests send the song's structure, never audio."
+                                    : "The key is stored only on this computer, in " + store.file().getFileName()
+                                          + ", and is sent only to api.anthropic.com. Usage is billed to your Anthropic account. "
+                                            "Requests send the song's structure, never audio.",
+                          font (type::caption), colour::textFaint);
                 juce::TextLayout layout;
-                layout.createLayout (s, 412.0f);
-                layout.draw (g, { 24.0f, 252.0f, 412.0f, 60.0f });
+                layout.createLayout (s, static_cast<float> (noteArea.getWidth()));
+                layout.draw (g, noteArea.toFloat());
             }
 
             void resized() override
             {
-                key.setBounds (24, 40, 412, 32);
-                getKey.setBounds (20, 78, 300, 22);
-                model.setBounds (24, 152, 212, 30);
-                effort.setBounds (248, 152, 188, 30);
-                confirmRemovals.setBounds (20, 200, 416, 28);
-                removeKey.setBounds (24, 340, 110, 32);
-                cancel.setBounds (232, 340, 96, 32);
-                save.setBounds (340, 340, 96, 32);
+                labels.clear();
+                constexpr int x = 24, w = 432, row = 30;
+                int y = 20;
+                const auto label = [&] (const juce::String& text, int lx, int lw)
+                {
+                    labels.push_back ({ text, { lx, y, lw, 16 } });
+                };
+
+                label ("Runs on", x, 200);
+                y += 20;
+                provider.setBounds (x, y, w, row);
+                y += row + space::lg;
+
+                if (! isLocal())
+                {
+                    label ("Anthropic API key", x, 300);
+                    y += 20;
+                    key.setBounds (x, y, w, 32);
+                    y += 32 + space::xs;
+                    getKey.setBounds (x - 4, y, 300, 22);
+                    y += 22 + space::md;
+                    label ("Model", x, 200);
+                    label ("Depth", 248, 180);
+                    y += 20;
+                    model.setBounds (x, y, 212, row);
+                    effort.setBounds (248, y, 188, row);
+                    y += row + space::md;
+                }
+                else
+                {
+                    label ("Server", x, 150);
+                    label ("Address", 184, 200);
+                    y += 20;
+                    server.setBounds (x, y, 150, row);
+                    baseUrl.setBounds (184, y, w - 160, row);
+                    y += row + space::md;
+                    label ("Model", x, 200);
+                    y += 20;
+                    localModel.setBounds (x, y, w - 128, row);
+                    checkServer.setBounds (x + w - 120, y, 120, row);
+                    y += row + space::xs;
+                    status.setBounds (x - 4, y, w + 4, 34);
+                    y += 34 + space::xs;
+                    label ("API key (optional)", x, 300);
+                    y += 20;
+                    localKey.setBounds (x, y, w, row);
+                    y += row + space::xs;
+                    allowRemote.setBounds (x - 4, y, w + 4, 28);
+                    y += 28;
+                }
+
+                confirmRemovals.setBounds (x - 4, y, w + 4, 28);
+                y += 28 + space::md;
+                noteArea = { x, y, w, 48 };
+                y += 48 + space::md;
+                removeKey.setBounds (x, y, 110, 32);
+                cancel.setBounds (232, y, 96, 32);
+                save.setBounds (340, y, 96, 32);
+                y += 32 + space::lg;
+                if (getHeight() != y)
+                    setSize (480, y);
             }
 
         private:
+            bool isLocal() const { return provider.getSelectedItemIndex() == 1; }
+
+            void showProvider()
+            {
+                const auto local = isLocal();
+                for (juce::Component* c : std::initializer_list<juce::Component*> { &key, &model, &effort, &getKey, &removeKey })
+                    c->setVisible (! local);
+                for (juce::Component* c : std::initializer_list<juce::Component*> { &server, &baseUrl, &localModel, &checkServer, &status,
+                                                                                    &localKey, &allowRemote })
+                    c->setVisible (local);
+                if (local && status.getText().isEmpty())
+                    status.setText ("Start your model server, then press Check server to list its models.", juce::dontSendNotification);
+                if (getWidth() == 0)
+                    setSize (480, 480);
+                resized();
+                if (auto* w = findParentComponentOfClass<juce::DialogWindow>())
+                    w->setContentComponentSize (getWidth(), getHeight());
+                repaint();
+            }
+
+            void pickPreset()
+            {
+                const auto& presets = as::LocalModelSettings::presets();
+                const auto i = server.getSelectedItemIndex();
+                if (i < 0 || i >= static_cast<int> (presets.size()))
+                {
+                    baseUrl.grabKeyboardFocus();
+                    return;
+                }
+                baseUrl.setText (presets[static_cast<size_t> (i)].baseUrl, false);
+                if (juce::String (presets[static_cast<size_t> (i)].exampleModel).isNotEmpty() && localModel.getText().trim().isEmpty())
+                    localModel.setText (presets[static_cast<size_t> (i)].exampleModel, juce::dontSendNotification);
+                status.setText ({}, juce::dontSendNotification);
+                showProvider();
+            }
+
+            void matchPreset()
+            {
+                const auto& presets = as::LocalModelSettings::presets();
+                auto index = static_cast<int> (presets.size());
+                for (size_t i = 0; i < presets.size(); ++i)
+                    if (baseUrl.getText().trim().trimCharactersAtEnd ("/") == presets[i].baseUrl)
+                        index = static_cast<int> (i);
+                server.setSelectedItemIndex (index, juce::dontSendNotification);
+            }
+
+            as::LocalModelSettings localSettings() const
+            {
+                as::LocalModelSettings l;
+                l.baseUrl = baseUrl.getText().trim();
+                l.model = localModel.getText().trim();
+                l.apiKey = localKey.getText().trim();
+                l.allowRemote = allowRemote.getToggleState();
+                return l;
+            }
+
+            void check()
+            {
+                checkServer.setEnabled (false);
+                status.setText ("Checking " + baseUrl.getText().trim() + " ...", juce::dontSendNotification);
+                juce::Thread::launch ([settings = localSettings(), alive = alive, safe = juce::Component::SafePointer<SettingsDialog> (this)]
+                {
+                    juce::StringArray models;
+                    auto problem = as::LocalModelClient::listModels (settings, models);
+                    juce::MessageManager::callAsync ([safe, alive, problem, models, settings]
+                    {
+                        auto* d = safe.getComponent();
+                        if (d == nullptr || ! alive->load())
+                            return;
+                        d->checkServer.setEnabled (true);
+                        if (problem.isNotEmpty())
+                        {
+                            d->status.setText (problem, juce::dontSendNotification);
+                            return;
+                        }
+                        const auto current = d->localModel.getText();
+                        d->localModel.clear (juce::dontSendNotification);
+                        d->localModel.addItemList (models, 1);
+                        d->localModel.setText (current, juce::dontSendNotification);
+                        if (models.isEmpty())
+                            d->status.setText ("The server is running but has no models. In Ollama run: ollama pull qwen3.5:9b", juce::dontSendNotification);
+                        else if (current.trim().isNotEmpty() && ! models.contains (current.trim()))
+                            d->status.setText ("Connected. \"" + current.trim() + "\" is not on this server: pick one of its "
+                                                   + juce::String (models.size()) + " models from the list.", juce::dontSendNotification);
+                        else
+                            d->status.setText ("Connected. The server has " + juce::String (models.size())
+                                                   + (models.size() == 1 ? " model." : " models."), juce::dontSendNotification);
+                    });
+                });
+            }
+
             void apply (bool forget)
             {
-                auto s = store.load();
+                auto all = store.load();
+                auto& s = all.claude;
+                all.provider = isLocal() ? AssistantSettings::Provider::local : AssistantSettings::Provider::claude;
                 s.apiKey = forget ? juce::String() : key.getText().trim();
                 if (! forget && s.apiKey.isEmpty() && store.keyFromEnvironment())
                     s.apiKey = {};   // keep using the environment variable
                 s.model = as::AnthropicSettings::models()[juce::jmax (0, model.getSelectedItemIndex())];
                 s.effort = as::AnthropicSettings::efforts()[juce::jmax (0, effort.getSelectedItemIndex())];
-                store.save (s);
+
+                if (isLocal())
+                {
+                    const auto l = localSettings();
+                    if (const auto problem = l.checkUrl(); problem.isNotEmpty())
+                    {
+                        status.setText (problem, juce::dontSendNotification);
+                        return;
+                    }
+                    if (l.model.isEmpty())
+                    {
+                        status.setText ("Enter a model name, for example qwen3.5:9b, or press Check server.", juce::dontSendNotification);
+                        return;
+                    }
+                    all.local = l;
+                }
+
+                store.save (all);
                 store.setOption ("confirmRemovals", confirmRemovals.getToggleState());
                 if (onChanged) onChanged();
                 close();
@@ -1289,12 +1535,31 @@ namespace ms::app
 
             AssistantSettingsStore& store;
             std::function<void()> onChanged;
+            std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
+            std::vector<std::pair<juce::String, juce::Rectangle<int>>> labels;
+            juce::Rectangle<int> noteArea;
+
+            juce::ComboBox provider;
             juce::TextEditor key;
             juce::ComboBox model, effort;
             juce::HyperlinkButton getKey { "Get a key in the Anthropic Console", {} };
+
+            juce::ComboBox server, localModel;
+            juce::TextEditor baseUrl, localKey;
+            juce::TextButton checkServer { "Check server" };
+            juce::Label status;
+            juce::ToggleButton allowRemote { "Allow a server on another computer" };
+
             juce::ToggleButton confirmRemovals { "Ask before the co-producer removes anything" };
             juce::TextButton save { "Save" }, removeKey { "Remove key" }, cancel { "Cancel" };
         };
+    }
+
+    juce::Image AssistantPanel::settingsSnapshot (bool local)
+    {
+        SettingsDialog dialog (store, {});
+        dialog.preview (local);
+        return dialog.createComponentSnapshot (dialog.getLocalBounds(), true, 1.0f);
     }
 
     void AssistantPanel::showSettings()

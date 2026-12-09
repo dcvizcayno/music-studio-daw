@@ -3,12 +3,30 @@
 #include "ViewUtils.h"
 
 #include <ms/assistant/AnthropicClient.h>
+#include <ms/assistant/LocalModelClient.h>
 
 #include <map>
 #include <vector>
 
 namespace ms::app
 {
+    /** Which model the co-producer runs on, and the settings for each (ADR-0055). Claude stays
+        the default; a local model is chosen in the settings dialog. */
+    struct AssistantSettings
+    {
+        enum class Provider { claude, local };
+
+        Provider provider = Provider::claude;
+        assistant::AnthropicSettings claude;
+        assistant::LocalModelSettings local;
+
+        /** Ready to send: Claude has a key, or a local model has a server and a model name. */
+        [[nodiscard]] bool ready() const;
+        [[nodiscard]] std::unique_ptr<assistant::ModelClient> makeClient() const;
+        /** The caption under the prompt box: model, and where the song's structure goes. */
+        [[nodiscard]] juce::String caption() const;
+    };
+
     /** Where the assistant's settings live: a file in the user's app-data folder, readable
         only by the user on macOS and Linux. The ANTHROPIC_API_KEY environment variable is
         used when no key has been saved. */
@@ -17,8 +35,8 @@ namespace ms::app
     public:
         AssistantSettingsStore();
 
-        [[nodiscard]] assistant::AnthropicSettings load() const;
-        void save (const assistant::AnthropicSettings&);
+        [[nodiscard]] AssistantSettings load() const;
+        void save (const AssistantSettings&);
         [[nodiscard]] bool keyFromEnvironment() const;
         [[nodiscard]] juce::File file() const;
 
@@ -32,8 +50,9 @@ namespace ms::app
 
     /** The co-producer: a chat panel that edits the song through the assistant's tools.
         Each request is one undo step. Nothing leaves the computer until the user has added
-        their own API key and sends a request; what is sent is the song's structure (names,
-        notes, steps, mixer settings), never audio. */
+        their own API key and sends a request (or, with a local model, nothing leaves it at
+        all); what is sent is the song's structure (names, notes, steps, mixer settings), never
+        audio. */
     class AssistantPanel final : public juce::Component,
                                  private juce::Timer,
                                  private Studio::Listener
@@ -52,8 +71,10 @@ namespace ms::app
         void stop();
         [[nodiscard]] bool isBusy() const noexcept;
 
-        /** Opens the settings dialog (API key, model, effort). */
+        /** Opens the settings dialog (Claude or a local model, and their options). */
         void showSettings();
+        /** For screenshots: the settings dialog showing Claude's or the local model's fields. */
+        [[nodiscard]] juce::Image settingsSnapshot (bool local);
 
         /** For screenshots and tests: put entries in the log without a model. */
         void addDemoEntry (int kind, const juce::String& text);
@@ -96,11 +117,11 @@ namespace ms::app
         ui::IconButton historyButton { "Earlier chats for this song", ui::icons::history() };
         ui::IconButton detailsButton { "Show the tool calls behind each change", ui::icons::details() };
         ui::IconButton newChatButton { "New chat (the current one stays in this song's history)", ui::icons::plus() };
-        ui::IconButton settingsButton { "Assistant settings: API key, model, depth", ui::icons::gear() };
+        ui::IconButton settingsButton { "Co-producer settings: Claude or a local model", ui::icons::gear() };
         std::unique_ptr<Log> log;
         juce::Viewport viewport;
         std::unique_ptr<Composer> composer;
-        juce::TextButton connectButton { "Add API key" };
+        juce::TextButton connectButton { "Set up the co-producer" };
         juce::OwnedArray<juce::TextButton> suggestions;
 
         std::unique_ptr<assistant::Conversation> conversation;
