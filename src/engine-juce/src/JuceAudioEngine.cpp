@@ -33,6 +33,25 @@ namespace ms::engine
         return core::Result::success();
     }
 
+    core::Result JuceAudioEngine::openSavedDevice (int numInputChannels, int numOutputChannels, const juce::XmlElement* saved)
+    {
+        if (saved == nullptr)
+            return openDefaultDevice (numInputChannels, numOutputChannels);
+
+        // The last argument falls back to the default device when the saved one is missing.
+        const auto error = devices.initialise (numInputChannels, numOutputChannels, saved, true);
+        if (error.isNotEmpty() || devices.getCurrentAudioDevice() == nullptr)
+            return openDefaultDevice (numInputChannels, numOutputChannels);
+        return core::Result::success();
+    }
+
+    int JuceAudioEngine::underrunCount() const
+    {
+        if (auto* device = devices.getCurrentAudioDevice())
+            return device->getXRunCount();
+        return -1;
+    }
+
     void JuceAudioEngine::closeDevice()
     {
         devices.closeAudioDevice();

@@ -49,7 +49,17 @@ namespace ms::app
 
         // Up to 8 outputs: pairs 2 to 4 carry channels routed straight to the device (ADR-0043).
         // Up to 8 inputs, so each track can record its own input (ADR-0047).
-        if (audio.openDefaultDevice (8, 8).failed() && audio.openDefaultDevice (2, 8).failed())
+        // The device chosen in Setup > Audio, and the other Setup choices, from the user's settings.
+        // (Read only here; the main window owns the file and writes it.)
+        std::unique_ptr<juce::XmlElement> savedDevice;
+        {
+            juce::PropertiesFile settings (setup::appSettingsOptions());
+            savedDevice = settings.getXmlValue (setup::key::audioDevice);
+            userFolders = setup::loadFolders (settings);
+            audio.setMidiInputPlays (settings.getBoolValue (setup::key::midiInputPlays, true));
+            audio.projectPlayer().setResampling (dsp::resamplingFromIndex (settings.getIntValue (setup::key::resampling, 1)));
+        }
+        if (audio.openSavedDevice (8, 8, savedDevice.get()).failed() && audio.openDefaultDevice (2, 8).failed())
         {
             // No input (or no device at all): try output only, so playback still works.
             if (const auto outputOnly = audio.openDefaultDevice (0, 8); outputOnly.failed())
@@ -176,7 +186,7 @@ namespace ms::app
             listeners.call ([] (Listener& l) { l.pluginsChanged(); });
         };
         scanStatus = "Looking for plugins...";
-        scanner = std::make_unique<engine::PluginScanner> (engine::standardPluginFolders(), plugins, everything, probe, std::move (cb));
+        scanner = std::make_unique<engine::PluginScanner> (pluginFolders(), plugins, everything, probe, std::move (cb));
         scanner->start();
         listeners.call ([] (Listener& l) { l.pluginsChanged(); });
     }
@@ -902,6 +912,14 @@ namespace ms::app
         return userLibraryFolder().getChildFile ("Recordings");
     }
 
+    juce::Array<juce::File> Studio::pluginFolders() const
+    {
+        auto dirs = engine::standardPluginFolders();
+        for (const auto& extra : userFolders.plugins)
+            dirs.addIfNotAlreadyThere (juce::File (extra));
+        return dirs;
+    }
+
     juce::File Studio::userLibraryFolder() const
     {
         return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Music Studio");
@@ -1411,7 +1429,7 @@ namespace ms::app
         else
         {
             devices.restartLastAudioDevice();
-            setMessage (engineRunning() ? "Audio engine on" : "Audio engine could not reopen the device: choose one in Audio and MIDI settings");
+            setMessage (engineRunning() ? "Audio engine on" : "Audio engine could not reopen the device: choose one in Setup > Audio");
         }
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }

@@ -2,6 +2,7 @@
 
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/EngineProcessor.h>
+#include <ms/engine/MidiMonitor.h>
 
 #include <juce_audio_devices/juce_audio_devices.h>
 
@@ -9,8 +10,8 @@ namespace ms::engine
 {
     /** ms::engine::AudioEngine backed by juce::AudioDeviceManager.
 
-        Supported device types come from JUCE: WASAPI and DirectSound on Windows (ASIO is
-        disabled until ADR-0001 is decided), CoreAudio on macOS, ALSA and JACK on Linux. */
+        Supported device types come from JUCE: WASAPI, DirectSound and (when the build has the
+        Steinberg ASIO SDK, ADR-0057) ASIO on Windows, CoreAudio on macOS, ALSA and JACK on Linux. */
     class JuceAudioEngine final : public AudioEngine
     {
     public:
@@ -27,6 +28,19 @@ namespace ms::engine
         bool queueMidi (const juce::MidiMessage& m) noexcept { return processor.queueMidi (m); }
 
         core::Result openDefaultDevice (int numInputChannels, int numOutputChannels) override;
+        /** Opens the device described by `saved` (from AudioDeviceManager::createStateXml), or the
+            default device when it is null or that device is gone. */
+        core::Result openSavedDevice (int numInputChannels, int numOutputChannels, const juce::XmlElement* saved);
+
+        /** MIDI from input devices reaches instruments only while this is on (the Setup
+            window's "Play instruments from MIDI inputs"). The monitor sees everything. */
+        void setMidiInputPlays (bool on) noexcept                               { midiForwarder.plays.store (on); }
+        [[nodiscard]] bool midiInputPlays() const noexcept                      { return midiForwarder.plays.load(); }
+        [[nodiscard]] const MidiMonitor& midiMonitor() const noexcept           { return midiForwarder.monitor; }
+
+        /** Buffer underruns the driver reported since the device opened, or -1 when it does
+            not count them. */
+        [[nodiscard]] int underrunCount() const;
         void closeDevice() override;
         [[nodiscard]] DeviceStatus deviceStatus() const override;
 
@@ -87,10 +101,18 @@ namespace ms::engine
         {
         public:
             explicit MidiInputForwarder (EngineProcessor& p) : processor (p) {}
-            void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message) override
+            void handleIncomingMidiMessage (juce::MidiInput* source, const juce::MidiMessage& message) override
             {
-                processor.queueMidi (message);
+                const bool play = plays.load (std::memory_order_relaxed);
+                if (play)
+                    processor.queueMidi (message);
+                // Active sensing (0xFE) arrives several times a second from many keyboards: it
+                // would flood the monitor and keep the light on, and it carries nothing to play.
+                if (! message.isActiveSense())
+                    monitor.push (source != nullptr ? source->getName() : juce::String(), message, play);
             }
+            std::atomic<bool> plays { true };
+            MidiMonitor monitor;
         private:
             EngineProcessor& processor;
         };

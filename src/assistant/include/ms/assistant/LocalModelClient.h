@@ -2,6 +2,8 @@
 
 #include "Conversation.h"
 
+#include <cmath>
+
 namespace ms::assistant
 {
     /** Settings for a model served on the user's own computer through the OpenAI-compatible
@@ -113,6 +115,28 @@ namespace ms::assistant
 
         /** Ollama only: the context length it loaded `model` with (GET /api/ps), or 0. */
         [[nodiscard]] static int ollamaContextLength (const LocalModelSettings&);
+
+        /** A model Ollama holds in memory, from GET /api/ps. */
+        struct LoadedModel
+        {
+            juce::String name;
+            juce::int64 bytes = 0;       ///< total memory the model takes
+            juce::int64 gpuBytes = 0;    ///< of that, in GPU memory ("size_vram")
+            int contextLength = 0;
+            /** Share of the model in GPU memory, 0 to 100. */
+            [[nodiscard]] int gpuPercent() const noexcept
+            {
+                return bytes > 0 ? static_cast<int> (std::llround (100.0 * static_cast<double> (gpuBytes) / static_cast<double> (bytes))) : 0;
+            }
+        };
+        /** Reads the body of GET /api/ps. */
+        [[nodiscard]] static std::vector<LoadedModel> parseLoadedModels (const juce::String& json);
+        /** Ollama only: the models it has loaded now. Returns an error worded for the user, or
+            empty on success (the list can still be empty: no model loaded). Blocks for at most
+            about `timeoutMs`; call it off the message thread. */
+        static juce::String ollamaLoadedModels (const LocalModelSettings&, std::vector<LoadedModel>& out, int timeoutMs = 3000);
+        /** True when `baseUrl` points at Ollama's usual port. */
+        [[nodiscard]] static bool isOllama (const LocalModelSettings& s) { return s.baseUrl.contains (":11434"); }
 
     private:
         LocalModelSettings settings;

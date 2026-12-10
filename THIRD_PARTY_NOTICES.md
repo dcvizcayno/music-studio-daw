@@ -19,6 +19,7 @@ to it (inside the app bundle on macOS).
 | Libraries bundled inside JUCE: FLAC, Ogg Vorbis, GLEW, jpeglib, CHOC, QuickJS, LV2 / lilv, pslextensions, pnglib, zlib, HarfBuzz, SheenBidi | as shipped with JUCE 8.0.9 | their authors, listed in `JUCE-LICENSE.md` | BSD, MIT, ISC, IJG, zlib, Apache 2.0, public domain (per library, in `JUCE-LICENSE.md`) | `JUCE-LICENSE.md` and the JUCE source tree |
 | VST3 SDK (bundled with JUCE, used for VST3 hosting) | 3.7.x, as shipped with JUCE 8.0.9 | Steinberg Media Technologies GmbH | Used under GPLv3 (the SDK is GPLv3 or Steinberg's proprietary licence); GPLv3 code may be combined with AGPLv3 code (section 13 of both licences) | `VST3-SDK-LICENSE.txt` |
 | CLAP headers | 1.2.11 | Alexandre Bique | MIT | `CLAP-LICENSE.txt` |
+| ASIO SDK headers (Windows builds only, for ASIO driver support) | 2.3.4 (2025-10-15) | Steinberg Media Technologies GmbH | Used under GPLv3 (the SDK is GPLv3 or Steinberg's proprietary licence); GPLv3 code may be combined with AGPLv3 code (section 13 of both licences). ASIO is a trademark of Steinberg Media Technologies GmbH. | `ASIO-SDK-LICENSE.txt` (Windows builds) |
 | TinySoundFont | 0.9 (a3621a1) | Bernhard Schelling; based on SFZero by Steve Folta | MIT | in `third_party/tinysoundfont/tsf.h` |
 | Inter typeface | 4.1 | The Inter Project Authors | SIL Open Font License 1.1 | `Inter-OFL.txt` |
 | JetBrains Mono typeface | 2.304 | The JetBrains Mono Project Authors | SIL Open Font License 1.1 | `JetBrainsMono-OFL.txt` |

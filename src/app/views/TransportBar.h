@@ -47,7 +47,7 @@ namespace ms::app
                        loopButton { "Loop (L)", ui::icons::loop() },
                        metronomeButton { "Metronome (M)", ui::icons::metronome() },
                        recordOptionsButton { "Recording options: count-in, punch, pre-roll and post-roll, offset", ui::icons::punch(), ui::colour::record },
-                       settingsButton { "Audio and MIDI settings", ui::icons::gear() };
+                       settingsButton { "Setup: audio, MIDI, files (Ctrl+,)", ui::icons::gear() };
         ui::DragNumber tempo { 20.0, 999.0, 0.1, 1 };
         ui::LevelMeter outputMeter;
         juce::Rectangle<int> positionArea, signatureArea, cpuArea, titleArea;

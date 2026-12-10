@@ -55,7 +55,6 @@ namespace ms::app
         std::vector<Item> allItems;
         std::vector<juce::File> audioFiles;
         std::array<bool, 4> collapsed { false, false, false, false };
-        juce::StringArray extraFolders;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BrowserPanel)
     };

@@ -67,7 +67,8 @@ target_link_libraries(ms_assistant_tests PRIVATE ms_assistant Catch2::Catch2With
 catch_discover_tests(ms_assistant_tests)
 
 add_executable(ms_dsp_tests
-    dsp/DspTests.cpp)
+    dsp/DspTests.cpp
+    dsp/InterpolationTests.cpp)
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 catch_discover_tests(ms_dsp_tests)
 
@@ -80,6 +81,11 @@ catch_discover_tests(ms_export_tests)
 add_executable(ms_video_tests app/VideoTests.cpp)
 target_link_libraries(ms_video_tests PRIVATE ms_video ms_songfile Catch2::Catch2WithMain)
 catch_discover_tests(ms_video_tests)
+
+# Setup settings: folders, buffer readouts, wireless device warning.
+add_executable(ms_setup_tests app/SetupSettingsTests.cpp)
+target_link_libraries(ms_setup_tests PRIVATE ms_setup Catch2::Catch2WithMain)
+catch_discover_tests(ms_setup_tests)
 
 # Audio clip editor: edits in memory, clip window maths and new files on disk.
 add_executable(ms_audioedit_tests app/AudioEditTests.cpp)

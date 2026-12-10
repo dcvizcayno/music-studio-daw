@@ -3,6 +3,7 @@
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/HostedPlugin.h>
 #include <ms/dsp/Effects.h>
+#include <ms/dsp/Interpolation.h>
 #include <ms/dsp/Loudness.h>
 #include <ms/model/Project.h>
 
@@ -90,6 +91,9 @@ namespace ms::engine
         [[nodiscard]] bool isPlaying() const noexcept      { return playing.load (std::memory_order_relaxed); }
         void setMetronome (bool on) noexcept               { metronomeOn.store (on); }
         [[nodiscard]] bool metronome() const noexcept      { return metronomeOn.load(); }
+        /** How audio clips are read between samples (Setup > Audio). Any thread. */
+        void setResampling (dsp::Resampling r) noexcept    { resamplingQuality.store (r); }
+        [[nodiscard]] dsp::Resampling resampling() const noexcept { return resamplingQuality.load(); }
 
         /** Plays a note on one instrument immediately (step and piano roll previews). */
         void previewNote (model::Id instrument, int key, float velocity, bool isNoteOn) noexcept;
@@ -305,6 +309,7 @@ namespace ms::engine
         // Transport (atomics shared with the audio thread)
         std::atomic<bool> playing { false };
         std::atomic<bool> metronomeOn { false };
+        std::atomic<dsp::Resampling> resamplingQuality { dsp::Resampling::cubic };
         std::atomic<double> countIn { 0.0 };
         std::atomic<double> playhead { 0.0 };
         std::atomic<double> pendingSeek { -1.0 };

@@ -1,0 +1,55 @@
+#pragma once
+
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_data_structures/juce_data_structures.h>
+
+namespace ms::app::setup
+{
+    /** The per-user settings file, "Music Studio/app.settings" in the app-data folder. One
+        place for its options so every reader opens the same file. */
+    [[nodiscard]] juce::PropertiesFile::Options appSettingsOptions();
+
+    /** Keys in app.settings written by the Setup window. */
+    namespace key
+    {
+        inline constexpr const char* audioDevice = "audioDeviceState";   ///< AudioDeviceManager XML
+        inline constexpr const char* midiInputPlays = "midiInputPlays";
+        inline constexpr const char* resampling = "resampling";          ///< 0 linear, 1 cubic, 2 sinc
+        inline constexpr const char* songsFolder = "songsFolder";
+        inline constexpr const char* sampleFolders = "sampleFolders";    ///< one path per line
+        inline constexpr const char* pluginFolders = "pluginFolders";    ///< one path per line
+    }
+
+    /** Where songs, samples and extra plugins live (Setup > Files). */
+    struct Folders
+    {
+        juce::File songs;
+        juce::StringArray samples;   ///< extra Browser folders, beside Music/Music Studio
+        juce::StringArray plugins;   ///< extra plugin folders, beside the standard ones
+    };
+
+    /** New songs go to Documents/Music Studio/Songs. A user who already keeps songs in the
+        folder earlier versions used (Music/Music Studio/Songs) keeps that one. */
+    [[nodiscard]] juce::File defaultSongsFolder (const juce::File& documents, const juce::File& earlierSongs);
+    [[nodiscard]] juce::File defaultSongsFolder();
+
+    [[nodiscard]] Folders loadFolders (const juce::PropertiesFile&);
+    void saveFolders (juce::PropertiesFile&, const Folders&);
+
+    /** One absolute path per line; blanks, relative paths and repeats are dropped. */
+    [[nodiscard]] juce::StringArray splitFolders (const juce::String&);
+    [[nodiscard]] juce::String joinFolders (const juce::StringArray&);
+
+    /** Adds `folder` unless it is already listed, is inside a listed folder, or is the
+        program's own folder. Returns why not, or empty when it was added. */
+    [[nodiscard]] juce::String addFolder (juce::StringArray& list, const juce::File& folder, const juce::File& programFolder);
+
+    /** "512 samples (10.7 ms)" at the given rate. */
+    [[nodiscard]] juce::String describeBuffer (int samples, double sampleRate);
+    /** Whole milliseconds with one decimal for a sample count. */
+    [[nodiscard]] double samplesToMs (int samples, double sampleRate);
+
+    /** True for device names that are wireless (Bluetooth headsets and earbuds), which add
+        a large, varying delay. */
+    [[nodiscard]] bool looksWireless (const juce::String& deviceName);
+}

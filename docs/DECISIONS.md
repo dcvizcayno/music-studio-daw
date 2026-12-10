@@ -243,8 +243,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** a fixed split note only (breaks on any left-hand melody or wide right-hand voicing); a trained model (needs data and a runtime we do not ship); sending notes to the co-producer to analyse (network, and slower than local maths).
 - **Known limits:** two hands only (no third staff), no fingering, chord detection knows triads, sixths, sevenths and sus chords, not altered or polychords; analysis ignores drum kits.
 
-
-
 ## ADR-0026: CI minutes budget
 
 - **Status:** Accepted (7 Dec 2026, after the 3,000 included minutes ran out)
@@ -439,7 +437,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** encoding direct outputs as negative `output` numbers (every reader would have to know the code); a separate output-routing matrix in the engine (the per-channel destination is enough for pairs).
 - **Known limits:** no device or channel chooser yet (the default device decides how many pairs exist); direct outputs were tested with a four-channel render, not on a multi-output interface.
 
-
 ## ADR-0044: Routing view: graph and matrix
 
 - **Status:** Accepted (8 Dec 2026, increment 6 part L, second half)
@@ -450,7 +447,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Model:** `routing::canOutputTo`, `canSendTo`, `retargetSend`, `setSidechain` (loop-checked), and `graphColumns` for the automatic layout (sources in column 0, every channel right of what feeds it, the master last). All edits in the view go through these, one undo step each; a refused edit changes nothing and shows the reason.
 - **Also:** the mixer's send menu item "Level +6 dB" set the maximum send gain (1.25, about +1.9 dB). It now reads "Level max (+1.9 dB)". The dock switcher is 660 px wide for the eighth tab.
 - **Not verified here:** live meter movement in the graph (the container has no audio device); multi-output hardware.
-
 
 ## ADR-0045: Export: bus stems, name tokens, master effects choice, more rates
 
@@ -600,6 +596,21 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** a song made before this change keeps its routing until the user picks "A channel for each audio track". Cutting at the last clip's end also cuts any reverb or delay tail there; export already adds its own tail.
 - **Alternatives rejected:** making tracks and mixer channels one object (a larger model change that breaks the FL-style instrument channels the rack depends on); stopping inside the audio callback (more precise, but the message-thread check reuses the transport's normal stop path and needs no engine change); auto-pulling a model from Ollama (downloads gigabytes without the user asking).
 
+## ADR-0057: Setup window, saved devices and ASIO on Windows
+
+- **Status:** Accepted (10 Dec 2026). Daniel asked for a Setup menu with Audio, MIDI and File settings, ASIO driver support with the driver's panel, and a GPU setting for the local co-producer model. Supersedes the "ASIO stays off" lines of ADR-0001 and ADR-0054.
+- **Context:** Device choice lived in JUCE's stock selector under Edit, was not saved (every start opened the system default), MIDI inputs had to be switched on there by hand each time, and Windows had no ASIO. Steinberg's ASIO SDK 2.3.4 (15 Oct 2025) is offered under GPLv3 or Steinberg's proprietary licence; Music Studio is AGPL-3.0-only (ADR-0054), and GPLv3 code may be combined with AGPLv3 code (section 13 of both).
+- **Decision:**
+  - A **Setup** menu (Audio, MIDI, Files, Local AI; Ctrl+, opens Audio; the transport's gear opens it too) opens one window with a page rail. Its design is our own (tokens only, every look); no layout, wording or art was taken from another product.
+  - **Audio:** driver type, output and input device (one device for drivers without separate inputs, like ASIO), sample rate (44.1 and 48 kHz marked as recommended), buffer length as a slider over the lengths the device offers with samples and milliseconds, the driver's own panel when it has one (ASIO), status with the driver-reported delays, underruns (`AudioIODevice::getXRunCount`, or "not counted") and audio-thread load, a warning for Bluetooth-style devices, and **resampling quality** for audio clips: linear, cubic (4-point Hermite, the new default) or a 16-point Blackman-windowed sinc with its cut-off at 0.9 of the source's Nyquist (`ms::dsp::readAt`), used by playback and exports alike.
+  - The device setup (AudioDeviceManager state XML, MIDI inputs included) is saved in `app.settings` (`audioDeviceState`) on every change and reopened at start, falling back to the default device when it is gone.
+  - **MIDI:** a switch for whether MIDI inputs play instruments, each input on or off with its own activity light, the outputs found (listed only: sending MIDI out is not built), and a monitor of the last 300 messages. Inputs seen for the first time are switched on (remembered in `knownMidiInputs`), and plugging one in while the app runs does the same (`juce::MidiDeviceListConnection`). The engine's MIDI callback records into a fixed ring under a spin lock on the MIDI thread, never the audio thread; active sensing is not recorded.
+  - **Files:** songs folder (default Documents/Music Studio/Songs; users with songs in the earlier Music/Music Studio/Songs keep it), extra Browser folders for samples and loops, extra plugin folders added to the standard ones, and a rescan. Folders inside the program folder are refused.
+  - **Local AI:** shows which model the co-producer uses and, for Ollama, how much of each loaded model is in GPU memory (`GET /api/ps`: `size` and `size_vram`, loopback by default like the rest of ADR-0055), with advice for Ollama, LM Studio and llama.cpp. GPU offload itself is set in those servers; their OpenAI-compatible API has no per-request GPU setting.
+  - **ASIO:** Windows builds fetch the ASIO SDK 2.3.4 zip from Steinberg (SHA-512 pinned) and compile JUCE's ASIO support against its headers (`JUCE_ASIO=1`). The SDK is not committed; its licence text ships in `Licences/ASIO-SDK-LICENSE.txt`. `-DMS_WITH_ASIO=OFF` builds without it.
+- **Not built (said plainly in the window):** multi-core mixing (the mix runs on one audio thread), "smart disable" of idle plugins, named controller profiles (every controller is generic), MIDI output to hardware, and bit-depth choice (JUCE picks the device's best format).
+- **Consequences:** Windows users with an audio interface get ASIO's shorter delays and the driver's panel. A changed buffer or sample rate restarts the device for a moment. Settings files from earlier versions keep working: missing keys take the defaults above.
+
 ## ADR-0058: Song info: required credits for every new song, saved and tagged
 
 - **Status:** Accepted (10 Dec 2026, Daniel asked for New song to clear the project and require the song's metadata).
@@ -623,6 +634,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
 | Catch2 | 3.8.1 | BSL-1.0 | Tests only | No |
 | Tracktion Engine | not yet added | GPLv3 or commercial | Planned (spike 3) | n/a |
 | CLAP headers | 1.2.11 | MIT | CLAP hosting | Yes (compiled in) |
+| Steinberg ASIO SDK | 2.3.4 (2025-10-15), Windows only | GPLv3 or proprietary Steinberg licence; used under GPLv3 (ADR-0057) | ASIO driver support | Yes, Windows builds (headers compiled in) |
 | VST3 SDK | 3.7.x, bundled with JUCE 8.0.9 | GPLv3 or proprietary Steinberg licence (MIT only from 3.8, which JUCE 8.0.9 does not bundle); used under GPLv3 (ADR-0054) | VST3 hosting | Yes (compiled in) |
 | LV2 / lilv (bundled with JUCE) | bundled with JUCE 8.0.9 | ISC | LV2 hosting | Yes (compiled in) |
 | Inter typeface | 4.1 | SIL OFL 1.1 | UI font, embedded | Yes (OFL allows bundling) |

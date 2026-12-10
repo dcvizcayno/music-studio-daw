@@ -5,6 +5,7 @@
 
 #include <ms/core/Paths.h>
 #include <ms/dsp/Effects.h>
+#include <ms/dsp/Interpolation.h>
 #include <ms/model/Controls.h>
 #include <ms/model/Editing.h>
 
@@ -347,6 +348,7 @@ namespace ms::engine
         const std::lock_guard lock (runtimeMutex);
         sampleRate = newSampleRate;
         blockSize = std::max (1, maximumBlockSize);
+        dsp::prepareResampling();
 
         for (auto& bus : buses)
         {
@@ -2324,6 +2326,7 @@ namespace ms::engine
             const auto srcL = src.getReadPointer (0);
             const auto srcR = src.getReadPointer (std::min (1, src.getNumChannels() - 1));
             const auto ratio = clip.asset->sampleRate;
+            const auto quality = resamplingQuality.load (std::memory_order_relaxed);
             auto& bus = buses[static_cast<size_t> (clip.channel)];
             auto* outL = bus.getWritePointer (0) + sampleOffset;
             auto* outR = bus.getWritePointer (1) + sampleOffset;
@@ -2349,8 +2352,6 @@ namespace ms::engine
                 const auto i0 = static_cast<int> (pos);
                 if (i0 >= srcFrames || (! clip.loop && i0 + 1 >= srcFrames))
                     break;
-                const auto i1 = i0 + 1 < srcFrames ? i0 + 1 : 0;   // a loop reads its last sample into its first
-                const auto frac = static_cast<float> (pos - i0);
                 auto gain = clip.gain;
                 if (clip.fadeInBeats > 0.0 && beat < clip.startBeat + clip.fadeInBeats)
                     gain *= model::fadeCurve (clip.fadeInShape, (beat - clip.startBeat) / clip.fadeInBeats);
@@ -2361,8 +2362,10 @@ namespace ms::engine
                 if (clip.crossfadeOutBeats > 0.0 && beat > clip.endBeat - clip.crossfadeOutBeats)
                     gain *= model::crossfadeCurve ((clip.endBeat - beat) / clip.crossfadeOutBeats);
                 gain = std::max (0.0f, gain);
-                outL[i] += gain * (srcL[i0] + frac * (srcL[i1] - srcL[i0]));
-                outR[i] += gain * (srcR[i0] + frac * (srcR[i1] - srcR[i0]));
+                // A loop reads its last samples into its first; a one-shot reads silence past its ends.
+                outL[i] += gain * dsp::readAt (srcL, srcFrames, pos, clip.loop, quality);
+                outR[i] += gain * (srcR == srcL ? dsp::readAt (srcL, srcFrames, pos, clip.loop, quality)
+                                                : dsp::readAt (srcR, srcFrames, pos, clip.loop, quality));
             }
         }
     }
