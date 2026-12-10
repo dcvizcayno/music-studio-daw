@@ -514,7 +514,7 @@ namespace ms::app
         {
             if (! ok)
                 return;
-            // The song info form chooses empty or demo, and only clears the project when confirmed (ADR-0056).
+            // The song info form chooses empty or demo, and only clears the project when confirmed (ADR-0058).
             SongInfoDialog::show (studio, appSettings.get(), SongInfoDialog::Mode::newSong, [this] { closeAllPluginEditors(); });
         });
     }
@@ -1180,7 +1180,7 @@ namespace ms::app
         }
         setLook (savedLook, false);
 
-        // The song info form (ADR-0056) in every look, filled in, and once with missing fields.
+        // The song info form (ADR-0058) in every look, filled in, and once with missing fields.
         {
             model::SongInfo info;
             info[model::SongField::title] = "Door Half-Open";

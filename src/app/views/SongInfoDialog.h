@@ -10,7 +10,7 @@
 
 namespace ms::app
 {
-    /** The song info form (ADR-0056): title, author, release type, key, recording date and
+    /** The song info form (ADR-0058): title, author, release type, key, recording date and
         every credit, all required. Opens for File > New song, where confirming replaces the
         song with an empty or demo song carrying the info, and for File > Song info, where it
         edits the info of the open song as one undo step.

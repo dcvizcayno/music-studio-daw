@@ -11,6 +11,7 @@
 
 #include <ms/engine/TrackFreeze.h>
 #include <ms/model/Takes.h>
+#include <ms/model/Routing.h>
 #include <ms/model/Analysis.h>
 
 #include <ms/core/Paths.h>
@@ -729,8 +730,49 @@ namespace ms::app
         }
         else
         {
+            // After stopping by itself at the end, Play starts the song again from the top.
+            if (stoppedAtEnd && std::abs (p.playheadBeat() - song.contentEndBeat()) < 1.0e-3)
+                p.setPlayheadBeat (song.loopEnabled && song.loopEndBeat > song.loopStartBeat ? song.loopStartBeat : 0.0);
             p.play();
         }
+        stoppedAtEnd = false;
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::stopAtSongEnd()
+    {
+        auto& player = audio.projectPlayer();
+        if (! player.isPlaying())
+        {
+            endWatchBeat = -1.0;
+            return;
+        }
+        const auto beat = player.playheadBeat();
+        const auto previous = endWatchBeat;
+        endWatchBeat = beat;
+        if (previous < 0.0 || isRecording())
+            return;
+        const bool anyClip = std::any_of (song.tracks.begin(), song.tracks.end(), [] (const model::Track& t) { return ! t.clips.empty(); });
+        if (! anyClip)
+            return;   // an empty song keeps running, for playing along or the looper
+        const auto end = song.contentEndBeat();
+        if (! (previous < end && beat >= end))
+            return;   // only when the playhead crosses the end, so starting past it plays on
+        // A loop that reaches past the last clip brings the playhead back by itself.
+        if (song.loopEnabled && song.loopEndBeat > song.loopStartBeat && beat < song.loopEndBeat && previous >= song.loopStartBeat - 1.0e-6)
+            return;
+        // Looper pads that play or record keep the transport running.
+        if (player.looperRecordPhase() != engine::ProjectPlayer::LoopRecordPhase::none)
+            return;
+        for (int pad = 0; pad < model::Looper::numPads; ++pad)
+            if (player.looperPadState (pad) != engine::ProjectPlayer::PadState::stopped)
+                return;
+
+        player.stop();
+        player.setPlayheadBeat (end);
+        endWatchBeat = -1.0;
+        stoppedAtEnd = true;
+        setMessage ("Stopped at the end of the song. Play starts it again from the top.");
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
@@ -1335,7 +1377,10 @@ namespace ms::app
         }
         checkpoint();
         if (song.findTrack (trackId) == nullptr)
+        {
             trackId = song.addTrack (file.getFileNameWithoutExtension().toStdString());
+            (void) model::routing::giveTrackChannel (song, trackId);   // its own mixer strip (ADR-0056)
+        }
         const auto lengthBeats = song.beatsForSeconds (std::max (0.0, atBeat), asset->lengthSeconds());
         const auto clip = song.addAudioClip (trackId, path, std::max (0.0, atBeat), lengthBeats);
         changed();
@@ -1569,8 +1614,8 @@ namespace ms::app
         (void) kick;
         (void) keys;
         (void) p.addPattern ("Pattern 1");
-        for (int i = 1; i <= 4; ++i)   // four empty audio tracks; a pattern dropped on one makes it a MIDI track
-            p.addTrack ("Audio " + std::to_string (i), model::TrackKind::audio);
+        for (int i = 1; i <= 4; ++i)   // four empty audio tracks, each with its own channel; a pattern dropped on one makes it a MIDI track
+            (void) model::routing::giveTrackChannel (p, p.addTrack ("Audio " + std::to_string (i), model::TrackKind::audio));
         p.info = model::sanitised (info);
         replaceProject (std::move (p));
     }
@@ -1670,6 +1715,8 @@ namespace ms::app
             drainRecordedMidi();   // keeps the capture FIFO from filling on long takes
             updateLivePreview();
         }
+
+        stopAtSongEnd();
 
         if (recovery != nullptr && ! isRecording()
             && juce::Time::getMillisecondCounter() - lastAutosaveCheck >= static_cast<juce::uint32> (autosaveIntervalMs))

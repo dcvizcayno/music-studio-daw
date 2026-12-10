@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-/** Song info (ADR-0056): the title, release type, key, recording date and the people who
+/** Song info (ADR-0058): the title, release type, key, recording date and the people who
     made the song. Every field is required for a new song; songs saved before this existed
     open with it empty and can be filled in later. Saved in the song file and written into
     exported audio as tags. Pure model code, no JUCE. */

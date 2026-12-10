@@ -163,3 +163,145 @@ TEST_CASE ("Can-route checks, send re-plugging and sidechain keys", "[routing]")
     CHECK (routing::setSidechain (p, 2, fx, -1));
     CHECK (p.mixer[2].effects.back().sidechain == -1);
 }
+
+// ADR-0056: the rack, mixer and routing follow the arrangement's tracks.
+TEST_CASE ("An audio track gets its own channel, named after it and at unity", "[routing][tracks]")
+{
+    Project p;
+    const auto before = p.mixer.size();
+    const auto vocal = p.addTrack ("Lead Vocal");
+    const auto ch = routing::giveTrackChannel (p, vocal);
+    REQUIRE (ch == static_cast<int> (before));
+    CHECK (p.findTrack (vocal)->mixerChannel == ch);
+    CHECK (p.mixer[static_cast<size_t> (ch)].name == "Lead Vocal");
+    CHECK (p.mixer[static_cast<size_t> (ch)].volume == 1.0f);
+    CHECK (routing::giveTrackChannel (p, vocal) == -1);   // already has one
+
+    const auto midi = p.addTrack ("Piano", TrackKind::midi);
+    CHECK (routing::giveTrackChannel (p, midi) == -1);     // its instruments have the channels
+
+    // Renaming carries over to a channel only that track uses.
+    CHECK (routing::renameTrack (p, vocal, "Lead Vox"));
+    CHECK (p.mixer[static_cast<size_t> (ch)].name == "Lead Vox");
+}
+
+TEST_CASE ("A full mixer leaves new tracks on the master", "[routing][tracks]")
+{
+    Project p;
+    while (static_cast<int> (p.mixer.size()) < Project::maxMixerChannels)
+        p.mixer.push_back ({});
+    const auto t = p.addTrack ("Late");
+    CHECK (routing::giveTrackChannel (p, t) == -1);
+    CHECK (p.findTrack (t)->mixerChannel == 0);
+}
+
+TEST_CASE ("Giving every track a channel touches only audio tracks on the master", "[routing][tracks]")
+{
+    Project p;
+    for (const auto* name : { "Lead Vocal", "Backing Vocal", "Drums", "Bass", "Guitar" })
+        p.addTrack (name);
+    const auto midi = p.addTrack ("Keys", TrackKind::midi);
+    const auto before = p.mixer.size();
+    CHECK (routing::giveEveryTrackAChannel (p) == 5);
+    CHECK (p.mixer.size() == before + 5);
+    CHECK (p.findTrack (midi)->mixerChannel == 0);
+    CHECK (routing::giveEveryTrackAChannel (p) == 0);
+}
+
+TEST_CASE ("Removing a track takes the instruments and channels only it used", "[routing][tracks]")
+{
+    Project p;
+    const auto kick = p.addInstrument ("Kick", InstrumentKind::kick);
+    const auto bass = p.addInstrument ("Bass", InstrumentKind::synth);
+    const auto sketch = p.addInstrument ("Sketch", InstrumentKind::synth);
+    const auto drums = p.addPattern ("Drums");
+    const auto line = p.addPattern ("Line");
+    const auto idea = p.addPattern ("Idea");   // on no track: rack work in progress
+    p.toggleStep (drums, kick, 0);
+    p.addNote (line, bass, { invalidId, 0.0, 1.0, 40, 0.8f });
+    p.addNote (idea, sketch, { invalidId, 0.0, 1.0, 60, 0.8f });
+    p.addNote (idea, bass, { invalidId, 1.0, 1.0, 43, 0.8f });
+
+    const auto drumTrack = p.addTrack ("Drums", TrackKind::midi);
+    const auto bassTrack = p.addTrack ("Bass", TrackKind::midi);
+    const auto vocal = p.addTrack ("Vocal");
+    p.addPatternClip (drumTrack, drums, 0.0);
+    p.addPatternClip (bassTrack, line, 0.0);
+    const auto vocalCh = routing::giveTrackChannel (p, vocal);
+    p.addAutomationLane (AutomationTarget::volume, vocalCh);
+    const auto kickCh = p.findInstrument (kick)->mixerChannel;
+    p.addAutomationLane (AutomationTarget::pan, kickCh);
+    const auto bassCh = p.findInstrument (bass)->mixerChannel;
+    const auto comp = p.addEffect (bassCh, "compressor");
+    REQUIRE (routing::setSidechain (p, bassCh, comp, kickCh));   // the kick ducks the bass
+    const auto channels = p.mixer.size();
+
+    // The drum track alone plays the kick: the kick and its channel go with it.
+    auto r = routing::removeTrack (p, drumTrack);
+    REQUIRE (r.removed);
+    REQUIRE (r.instruments.size() == 1);
+    CHECK (r.instruments[0] == "Kick");
+    CHECK (r.channels == 1);
+    CHECK (p.findInstrument (kick) == nullptr);
+    CHECK (p.mixer.size() == channels - 1);
+    for (const auto& m : p.mixer)
+        CHECK (m.name != "Kick");
+    // Channels above it moved down and everything that pointed at them followed.
+    CHECK (p.mixer[static_cast<size_t> (p.findTrack (vocal)->mixerChannel)].name == "Vocal");
+    CHECK (p.mixer[static_cast<size_t> (p.findInstrument (bass)->mixerChannel)].name == "Bass");
+    for (const auto& lane : p.automation)
+        CHECK (p.mixer[static_cast<size_t> (lane.channel)].name == "Vocal");
+    // The compressor keyed by the gone kick listens to its own channel again.
+    CHECK (p.findEffect (comp)->sidechain == -1);
+
+    // The bass also has notes in a pattern no track places, so it stays in the rack.
+    r = routing::removeTrack (p, bassTrack);
+    CHECK (r.removed);
+    CHECK (r.instruments.empty());
+    CHECK (p.findInstrument (bass) != nullptr);
+    CHECK (p.findInstrument (sketch) != nullptr);
+
+    // An audio track's own channel goes with it, and its automation lane too.
+    const auto before = p.mixer.size();
+    r = routing::removeTrack (p, vocal);
+    CHECK (r.channels == 1);
+    CHECK (p.mixer.size() == before - 1);
+    CHECK (p.automation.empty());
+}
+
+TEST_CASE ("A channel something routes into is kept when its track goes", "[routing][tracks]")
+{
+    Project p;
+    const auto bus = routing::addBus (p, "Vox bus");
+    const auto busTrack = p.addTrack ("Vox bus", TrackKind::bus);
+    p.findTrack (busTrack)->mixerChannel = bus;
+    const auto vocal = p.addTrack ("Vocal");
+    const auto vocalCh = routing::giveTrackChannel (p, vocal);
+    REQUIRE (routing::setOutput (p, vocalCh, bus));
+
+    CHECK_FALSE (routing::isUnused (p, bus));
+    const auto r = routing::removeTrack (p, busTrack);
+    CHECK (r.removed);
+    CHECK (r.channels == 0);
+    CHECK (p.mixer[static_cast<size_t> (bus)].name == "Vox bus");
+    CHECK (p.mixer[static_cast<size_t> (vocalCh)].output == bus);
+
+    // Shared channels keep their name when one of their tracks is renamed.
+    const auto second = p.addTrack ("Double");
+    p.findTrack (second)->mixerChannel = vocalCh;
+    routing::renameTrack (p, second, "Double take");
+    CHECK (p.mixer[static_cast<size_t> (vocalCh)].name == "Vocal");
+}
+
+TEST_CASE ("Removing a rack instrument frees its channel when nothing else uses it", "[routing][tracks]")
+{
+    Project p;
+    const auto a = p.addInstrument ("Keys", InstrumentKind::synth);
+    const auto b = p.addInstrument ("Pad", InstrumentKind::synth);
+    p.findInstrument (b)->mixerChannel = p.findInstrument (a)->mixerChannel;   // share Keys' channel
+    const auto n = p.mixer.size();
+    CHECK_FALSE (routing::removeInstrument (p, a));   // Pad still plays through it
+    CHECK (p.mixer.size() == n);
+    CHECK (routing::removeInstrument (p, b));
+    CHECK (p.mixer.size() == n - 1);
+}

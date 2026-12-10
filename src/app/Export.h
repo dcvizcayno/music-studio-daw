@@ -103,7 +103,7 @@ namespace ms::app
     [[nodiscard]] juce::String stemFileName (const std::string& pattern, const juce::String& project, int number,
                                              const std::string& name, const char* kind, double bpm);
 
-    /** A song's tags for exported files (ADR-0056), as Vorbis comment names and values in a
+    /** A song's tags for exported files (ADR-0058), as Vorbis comment names and values in a
         fixed order: TITLE, ARTIST, DATE, KEY, RELEASETYPE, COMPOSER, LYRICIST, PRODUCER,
         MIXER, ENGINEER, PERFORMER ("Name (role)", one per performer), COMMENT (the credits),
         ENCODER. Empty and "None" values are left out; an empty song info gives no tags. */
