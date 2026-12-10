@@ -1616,7 +1616,7 @@ namespace ms::assistant
             }
             else
                 bus = model::routing::addBus (p, name ? name->toStdString() : std::string());
-            if (bus < 0) return ToolResult::failure ("the mixer is full (16 channels plus the master)");
+            if (bus < 0) return ToolResult::failure ("the mixer is full (" + juce::String (model::Project::maxMixerChannels - 1) + " channels plus the master)");
             p.changed();
             auto o = obj();
             put (o, "channel", bus);

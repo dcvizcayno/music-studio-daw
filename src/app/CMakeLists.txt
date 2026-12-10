@@ -58,6 +58,7 @@ target_sources(MusicStudio PRIVATE
     Main.cpp
     AppLog.cpp
     MainComponent.cpp
+    QaSession.cpp
     Studio.cpp
     Theme.cpp
     ui/LookAndFeel.cpp
