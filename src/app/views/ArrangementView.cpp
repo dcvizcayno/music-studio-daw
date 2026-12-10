@@ -1,4 +1,6 @@
 #include "ArrangementView.h"
+
+#include <ms/model/Routing.h>
 #include "AutomationUi.h"
 #include "VideoViews.h"
 #include <map>
@@ -674,10 +676,10 @@ namespace ms::app
             name.setEditable (false, true, false);
             name.onTextChange = [this]
             {
-                if (auto* t = owner.studio.project().findTrack (trackId))
+                if (owner.studio.project().findTrack (trackId) != nullptr)
                 {
                     owner.studio.checkpoint();
-                    t->name = name.getText().toStdString();
+                    model::routing::renameTrack (owner.studio.project(), trackId, name.getText().toStdString());   // its own channel too
                     owner.studio.changed();
                 }
             };
@@ -3303,6 +3305,8 @@ namespace ms::app
         auto* t = song.findTrack (id);
         if (busChannel >= 0)
             t->mixerChannel = busChannel;
+        else if (kind == model::TrackKind::audio)
+            (void) model::routing::giveTrackChannel (song, id);   // its own mixer strip (ADR-0056)
 
         // After the selected track, in its folder (folders go at its level).
         if (const auto sel = song.trackIndex (studio.selectedTrack()); sel >= 0 && song.tracks[static_cast<size_t> (sel)].id != id)
@@ -3327,9 +3331,20 @@ namespace ms::app
         }
         const auto name = juce::String::fromUTF8 (song.findTrack (id)->name.c_str());
         studio.checkpoint();
-        song.removeTrack (id);
+        const auto removed = model::routing::removeTrack (song, id);   // and what only it used (ADR-0056)
         studio.changed();
-        studio.setMessage ("Removed " + name + " (Ctrl+Z brings it back)");
+        juce::StringArray also;
+        if (! removed.instruments.empty())
+        {
+            juce::StringArray names;
+            for (const auto& n : removed.instruments)
+                names.add (juce::String::fromUTF8 (n.c_str()));
+            also.add ((names.size() == 1 ? "instrument " : "instruments ") + names.joinIntoString (", "));
+        }
+        if (removed.channels > 0)
+            also.add (juce::String (removed.channels) + (removed.channels == 1 ? " mixer channel" : " mixer channels"));
+        studio.setMessage ("Removed " + name + (also.isEmpty() ? juce::String() : " with its " + also.joinIntoString ("; "))
+                           + ". Ctrl+Z brings it back");
     }
 
     void ArrangementView::moveTrack (model::Id trackId, int newIndex)
@@ -3982,9 +3997,10 @@ namespace ms::app
         studio.checkpoint();
         if (row < 0)
         {
-            song.addTrack (kind == "audio" ? "Audio " + std::to_string (song.tracks.size() + 1)
-                                           : "MIDI " + std::to_string (song.tracks.size() + 1),
-                           kind == "audio" ? model::TrackKind::audio : model::TrackKind::midi);
+            const auto added = song.addTrack (kind == "audio" ? "Audio " + std::to_string (song.tracks.size() + 1)
+                                                              : "MIDI " + std::to_string (song.tracks.size() + 1),
+                                              kind == "audio" ? model::TrackKind::audio : model::TrackKind::midi);
+            (void) model::routing::giveTrackChannel (song, added);   // audio tracks get their own strip
             row = static_cast<int> (song.tracks.size()) - 1;
         }
         const auto trackId = song.tracks[static_cast<size_t> (row)].id;

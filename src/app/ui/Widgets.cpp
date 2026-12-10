@@ -803,14 +803,28 @@ namespace ms::ui
     void DragNumber::mouseDown (const juce::MouseEvent&)
     {
         dragStartValue = value;
-        if (onGestureStart)
-            onGestureStart();
+        gestureStarted = false;
     }
 
     void DragNumber::mouseDrag (const juce::MouseEvent& e)
     {
+        if (! e.mouseWasDraggedSinceMouseDown())
+            return;
+        if (! gestureStarted)
+        {
+            gestureStarted = true;   // one undo step per drag, none for a plain click
+            if (onGestureStart)
+                onGestureStart();
+        }
         const auto fine = e.mods.isShiftDown() ? 0.1 : 1.0;
         setValue (dragStartValue - e.getDistanceFromDragStartY() * step * fine * (decimals > 0 ? 1.0 : 0.5), true);
+    }
+
+    void DragNumber::mouseUp (const juce::MouseEvent& e)
+    {
+        // A click without a drag types the value (ADR-0056): the field is a text box too.
+        if (! e.mouseWasDraggedSinceMouseDown() && ! e.mods.isPopupMenu())
+            showEditor();
     }
 
     void DragNumber::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
@@ -820,39 +834,65 @@ namespace ms::ui
         setValue (value + (w.deltaY > 0 ? step : -step), true);
     }
 
-    void DragNumber::mouseDoubleClick (const juce::MouseEvent&)
+    void DragNumber::mouseDoubleClick (const juce::MouseEvent&) { showEditor(); }
+
+    std::optional<double> DragNumber::parse (const juce::String& typed)
     {
+        // Accepts "128", "128.5", "128,5", " 128 bpm"; anything without a number is not a value.
+        const auto text = typed.trim().replaceCharacter (',', '.');
+        const auto number = text.initialSectionContainingOnly ("0123456789.-+");
+        if (! number.containsAnyOf ("0123456789"))
+            return std::nullopt;
+        return number.getDoubleValue();
+    }
+
+    void DragNumber::showEditor()
+    {
+        if (editor != nullptr)
+        {
+            editor->grabKeyboardFocus();
+            return;
+        }
         editor = std::make_unique<juce::TextEditor>();
         editor->setFont (monoFont (14.0f));
         editor->setJustification (juce::Justification::centredLeft);
+        editor->setInputRestrictions (12, "0123456789.,-+ bpmBPM");
         editor->setText (juce::String (value, decimals), false);
-        editor->selectAll();
+        editor->setTitle (caption.isNotEmpty() ? caption : juce::String ("Value"));
+        editor->setTooltip ("Type a value and press Enter (Esc cancels)");
         editor->setBounds (getLocalBounds());
         addAndMakeVisible (*editor);
+        editor->selectAll();
         editor->grabKeyboardFocus();
 
-        auto commit = [this]
+        auto finish = [this] (bool apply)
         {
-            if (editor == nullptr)
+            if (editor == nullptr || closing)
                 return;
-            const auto text = editor->getText();
-            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<DragNumber> (this), text]
+            closing = true;
+            const auto typed = apply ? parse (editor->getText()) : std::nullopt;
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<DragNumber> (this), typed]
             {
                 if (safe == nullptr)
                     return;
-                if (safe->onGestureStart)
-                    safe->onGestureStart();
-                safe->setValue (text.getDoubleValue(), true);
+                if (typed.has_value())
+                {
+                    const auto next = juce::jlimit (safe->min, safe->max, std::round (*typed / safe->step) * safe->step);
+                    if (std::abs (next - safe->value) >= safe->step * 0.5)
+                    {
+                        if (safe->onGestureStart)
+                            safe->onGestureStart();
+                        safe->setValue (next, true);
+                    }
+                }
                 safe->editor.reset();
+                safe->closing = false;
+                safe->repaint();
             });
         };
-        editor->onReturnKey = commit;
-        editor->onFocusLost = commit;
-        editor->onEscapeKey = [this]
-        {
-            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<DragNumber> (this)]
-            { if (safe != nullptr) safe->editor.reset(); });
-        };
+        editor->onReturnKey = [finish] { finish (true); };
+        editor->onFocusLost = [finish] { finish (true); };
+        editor->onEscapeKey = [finish] { finish (false); };
     }
 
     // ---------------------------------------------------------------------------------

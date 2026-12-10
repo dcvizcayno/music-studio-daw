@@ -1294,7 +1294,7 @@ namespace ms::model
         const auto drums = p.addTrack ("Drums");
         const auto bassTrack = p.addTrack ("Bass");
         const auto keysTrack = p.addTrack ("Keys");
-        p.addTrack ("Vocals");
+        const auto vocals = p.addTrack ("Vocals");
 
         for (int bar = 0; bar < 8; ++bar)
             p.addPatternClip (drums, beat, bar * 4.0);
@@ -1345,6 +1345,12 @@ namespace ms::model
         p.addMarker (0.0, "Intro");
         p.addMarker (4.0 * p.beatsPerBar(), "Verse");
 
+        // The vocal track gets its own strip, ready to record (ADR-0056), after the demo's other channels.
+        if (static_cast<int> (p.mixer.size()) < maxMixerChannels)
+        {
+            p.mixer.push_back ({ "Vocals", 1.0f, 0.0f, false, false, {}, {}, 0 });   // its own strip, ready to record (ADR-0056)
+            p.findTrack (vocals)->mixerChannel = static_cast<int> (p.mixer.size()) - 1;
+        }
         return p;
     }
 }

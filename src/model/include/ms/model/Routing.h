@@ -58,4 +58,43 @@ namespace ms::model::routing
     /** Deletes a channel nobody plays through (a bus). Everything that pointed at it falls back
         to the master or is removed; higher channel numbers move down by one. */
     bool removeChannel (Project&, int channel);
+
+    // Tracks and their channels (ADR-0056) ---------------------------------------------
+
+    /** True when nothing plays through `channel` (tracks, instruments, looper pads) and no
+        other channel outputs or sends into it. Never the master. */
+    [[nodiscard]] bool isUnused (const Project&, int channel);
+
+    /** Removes `channel` when isUnused(). Returns true when it went. */
+    bool removeChannelIfUnused (Project&, int channel);
+
+    /** Gives an audio track that plays to the master its own mixer channel, named after it, at
+        unity so the track sounds the same. Returns the channel, or -1 when the track is not an
+        audio track, already has a channel, or the mixer is full. */
+    int giveTrackChannel (Project&, Id trackId);
+
+    /** giveTrackChannel() for every audio track that plays to the master. Returns how many got one. */
+    int giveEveryTrackAChannel (Project&);
+
+    /** Renames a track. Its channel takes the name too when the track is the only thing that
+        plays through it (an instrument's or a shared channel keeps its own name). */
+    bool renameTrack (Project&, Id trackId, const std::string& name);
+
+    /** What removeTrack() took with the track. */
+    struct TrackRemoval
+    {
+        bool removed = false;
+        std::vector<std::string> instruments;   ///< rack instruments that only this track played
+        int channels = 0;                      ///< mixer channels left with nothing to do
+    };
+
+    /** Removes a track and what only it used, so the rack, mixer and routing follow the
+        arrangement: the instruments its pattern clips play when no other track's clips play
+        them (with their notes in every pattern), then each of their channels and the track's own
+        channel once isUnused(). A bus track's bus goes only when nothing routes into it. */
+    TrackRemoval removeTrack (Project&, Id trackId);
+
+    /** Removes a rack instrument and then its channel when isUnused(). Returns true when the
+        channel went too. */
+    bool removeInstrument (Project&, Id instrumentId);
 }
