@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "AppLog.h"
+#include "QaSession.h"
 #include "ui/LookAndFeel.h"
 
 #include <ms/engine/PluginCatalog.h>
@@ -96,6 +97,34 @@ namespace
                     const auto result = content->getStudio().exportWav (target);
                     if (result.failed())
                         std::fprintf (stderr, "Render failed: %s\n", result.message().c_str());
+                    quit();
+                });
+                return;
+            }
+
+            // --qa-session <stems> <out> [--model m] [--bpm n] [--title t] [--key k] [--date d] [--credit c]:
+            // a headless QA pass on real stems (see QaSession.h), then quit.
+            if (const auto q = args.indexOf ("--qa-session"); q >= 0 && q + 2 < args.size())
+            {
+                const auto cwd = juce::File::getCurrentWorkingDirectory();
+                ms::app::QaSessionArgs qa;
+                qa.stems = cwd.getChildFile (args[q + 1].unquoted());
+                qa.out = cwd.getChildFile (args[q + 2].unquoted());
+                auto value = [&args] (const char* flag, const juce::String& fallback)
+                {
+                    const auto i = args.indexOf (flag);
+                    return i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted() : fallback;
+                };
+                qa.model = value ("--model", {});
+                qa.bpm = value ("--bpm", "0").getDoubleValue();
+                qa.title = value ("--title", "QA song");
+                qa.key = value ("--key", "C");
+                qa.date = value ("--date", juce::Time::getCurrentTime().formatted ("%Y-%m-%d"));
+                qa.credit = value ("--credit", "QA");
+                juce::MessageManager::callAsync ([this, qa]
+                {
+                    if (! ms::app::runQaSession (content->getStudio(), qa))
+                        std::fprintf (stderr, "QA session stopped early: see report.json\n");
                     quit();
                 });
                 return;
