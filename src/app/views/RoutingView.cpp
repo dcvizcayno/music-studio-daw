@@ -175,7 +175,7 @@ namespace ms::app
                 {
                     if (static_cast<int> (studio.project().mixer.size()) >= model::Project::maxMixerChannels)
                     {
-                        studio.setMessage ("This version has 16 mixer channels plus the master.");
+                        studio.setMessage ("This version has " + juce::String (model::Project::maxMixerChannels - 1) + " mixer channels plus the master.");
                         return;
                     }
                     apply (studio, [=] (model::Project& p)

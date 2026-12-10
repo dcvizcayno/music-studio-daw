@@ -255,7 +255,7 @@ namespace ms::assistant::mixtools
             if (created)
             {
                 bus = model::routing::addEffectsBus (p, "reverb", (juce::String (shape.name) + " reverb").toStdString());
-                if (bus < 0) return ToolResult::failure ("the mixer is full (16 channels plus the master)");
+                if (bus < 0) return ToolResult::failure ("the mixer is full (" + juce::String (model::Project::maxMixerChannels - 1) + " channels plus the master)");
             }
             if (bus == *ch) return ToolResult::failure ("that is the reverb bus itself");
             for (auto& e : p.mixer[static_cast<size_t> (bus)].effects)
@@ -506,7 +506,7 @@ namespace ms::assistant::mixtools
                 if (bus < 0)
                 {
                     bus = model::routing::addBus (p, busName.toStdString());
-                    if (bus < 0) return ToolResult::failure ("the mixer is full (16 channels plus the master); " + done.joinIntoString ("; "));
+                    if (bus < 0) return ToolResult::failure ("the mixer is full (" + juce::String (model::Project::maxMixerChannels - 1) + " channels plus the master)" + "; " + done.joinIntoString ("; "));
                 }
                 int routed = 0;
                 for (const auto c : chans)

@@ -752,7 +752,7 @@ namespace ms::app
     {
         auto& song = studio.project();
         if (static_cast<int> (song.mixer.size()) >= model::Project::maxMixerChannels)
-            studio.setMessage ("All 16 mixer channels are used; the new instrument goes to the master.");
+            studio.setMessage ("All " + juce::String (model::Project::maxMixerChannels - 1) + " mixer channels are used; the new instrument goes to the master.");
 
         studio.checkpoint();
         model::Id id = model::invalidId;
