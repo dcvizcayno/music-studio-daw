@@ -29,8 +29,8 @@ target_compile_definitions(ms_juce
         $<$<PLATFORM_ID:Linux>:JUCE_LOAD_CURL_SYMBOLS_LAZILY=1>
         JUCE_STANDALONE_APPLICATION=1
         JUCE_DISPLAY_SPLASH_SCREEN=0
-        # ASIO stays off until the licence decision (ADR-0001); WASAPI is used on Windows.
-        JUCE_ASIO=0
+        # ASIO on Windows when the Steinberg SDK was fetched (ADR-0057); WASAPI and DirectSound always.
+        $<IF:$<BOOL:${MS_ASIO_INCLUDE_DIR}>,JUCE_ASIO=1,JUCE_ASIO=0>
         # Plugin hosting (spike 2). CLAP is hosted by our own adapter, not JUCE.
         JUCE_PLUGINHOST_VST3=1
         JUCE_PLUGINHOST_LV2=1
@@ -38,6 +38,10 @@ target_compile_definitions(ms_juce
         $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
         $<$<PLATFORM_ID:Linux>:JUCE_JACK=1>
         $<$<PLATFORM_ID:Linux>:JUCE_ALSA=1>)
+
+if(MS_ASIO_INCLUDE_DIR)
+    target_include_directories(ms_juce PRIVATE "${MS_ASIO_INCLUDE_DIR}")
+endif()
 
 # Re-export the include paths and definitions that JUCE attaches to its module
 # targets, so that code linking ms_juce can include <juce_*/juce_*.h>.

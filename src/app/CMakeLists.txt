@@ -4,6 +4,12 @@ target_include_directories(ms_songfile PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_songfile PUBLIC ms_model ms_core ms_juce)
 ms_enable_warnings(ms_songfile)
 
+# Per-user Setup settings (app.settings keys, folders), separate so tests can use them.
+add_library(ms_setup STATIC SetupSettings.cpp)
+target_include_directories(ms_setup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_setup PUBLIC ms_juce)
+ms_enable_warnings(ms_setup)
+
 # Offline export (formats, stems, normalizing, Release Check), separate so tests can use it.
 add_library(ms_export STATIC Export.cpp PdfWriter.cpp MixAnalysis.cpp)
 target_include_directories(ms_export PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -74,11 +80,12 @@ target_sources(MusicStudio PRIVATE
     views/RoutingView.cpp
     views/VideoViews.cpp
     views/ScoreView.cpp
+    views/SetupWindow.cpp
     views/TakesView.cpp
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_model ms_juce ms_app_fonts)
 
 # Build identity shown in About, the log and --version, so a tester can tell which build a
 # package holds. CI passes the commit; a local build asks git, or says "local".
@@ -122,6 +129,10 @@ set(_ms_licence_copies
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${juce_SOURCE_DIR}/LICENSE.md" "${_ms_licences_dir}/JUCE-LICENSE.md"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${juce_SOURCE_DIR}/modules/juce_audio_processors/format_types/VST3_SDK/LICENSE.txt" "${_ms_licences_dir}/VST3-SDK-LICENSE.txt"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${clap_SOURCE_DIR}/LICENSE" "${_ms_licences_dir}/CLAP-LICENSE.txt")
+if(MS_ASIO_LICENSE_FILE)
+    list(APPEND _ms_licence_copies
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MS_ASIO_LICENSE_FILE}" "${_ms_licences_dir}/ASIO-SDK-LICENSE.txt")
+endif()
 foreach(_ms_font Inter JetBrainsMono InstrumentSerif Bravura)
     list(APPEND _ms_licence_copies
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/resources/fonts/${_ms_font}-OFL.txt" "${_ms_licences_dir}/${_ms_font}-OFL.txt")

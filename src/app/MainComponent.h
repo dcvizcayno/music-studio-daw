@@ -10,6 +10,7 @@
 #include "views/PianoRollView.h"
 #include "views/LooperView.h"
 #include "views/RoutingView.h"
+#include "views/SetupWindow.h"
 #include "views/ScoreView.h"
 #include "views/TakesView.h"
 #include "views/TransportBar.h"
@@ -126,6 +127,19 @@ namespace ms::app
         juce::TooltipWindow tooltips { this, 600 };
         std::unique_ptr<juce::FileChooser> chooser;
         std::unique_ptr<juce::PropertiesFile> appSettings;
+
+        // Setup window (ADR-0057) and keeping its device choices.
+        std::unique_ptr<SetupWindow> setupWindow;
+        void showSetup (SetupWindow::Page);
+        void saveDeviceState();
+        void enableNewMidiInputs();
+        struct DeviceWatcher final : juce::ChangeListener
+        {
+            std::function<void()> onChange;
+            void changeListenerCallback (juce::ChangeBroadcaster*) override { if (onChange) onChange(); }
+        };
+        DeviceWatcher deviceWatcher;
+        juce::MidiDeviceListConnection midiDevicesConnection;
         juce::StringArray recentSongs;   ///< full paths, newest first, at most 10
         juce::File lastRecentFile;
         void rememberRecent();

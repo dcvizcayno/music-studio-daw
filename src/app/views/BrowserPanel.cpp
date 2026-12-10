@@ -286,7 +286,7 @@ namespace ms::app
     {
         audioFiles.clear();
         juce::Array<juce::File> audioDirs { studio.userLibraryFolder(), studio.recordingsFolder() };
-        for (const auto& extra : extraFolders)
+        for (const auto& extra : studio.folders().samples)   // Setup > Files
             audioDirs.addIfNotAlreadyThere (juce::File (extra));
         for (const auto& dir : audioDirs)
         {
@@ -458,7 +458,7 @@ namespace ms::app
             items.insert (items.end(), section.begin(), section.end());
             Item i;
             i.type = Item::Type::folderAction;
-            i.label = section.empty() ? "Put audio or MIDI files in Music/Music Studio. Rescan" : "Rescan library";
+            i.label = section.empty() ? "Put audio or MIDI files in Music/Music Studio, or add folders in Setup > Files. Rescan" : "Rescan library";
             i.payload = "audio";
             i.icon = icons::folder();
             i.colour = colour::textFaint;
