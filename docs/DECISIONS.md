@@ -243,8 +243,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** a fixed split note only (breaks on any left-hand melody or wide right-hand voicing); a trained model (needs data and a runtime we do not ship); sending notes to the co-producer to analyse (network, and slower than local maths).
 - **Known limits:** two hands only (no third staff), no fingering, chord detection knows triads, sixths, sevenths and sus chords, not altered or polychords; analysis ignores drum kits.
 
-
-
 ## ADR-0026: CI minutes budget
 
 - **Status:** Accepted (7 Dec 2026, after the 3,000 included minutes ran out)
@@ -439,7 +437,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Alternatives rejected:** encoding direct outputs as negative `output` numbers (every reader would have to know the code); a separate output-routing matrix in the engine (the per-channel destination is enough for pairs).
 - **Known limits:** no device or channel chooser yet (the default device decides how many pairs exist); direct outputs were tested with a four-channel render, not on a multi-output interface.
 
-
 ## ADR-0044: Routing view: graph and matrix
 
 - **Status:** Accepted (8 Dec 2026, increment 6 part L, second half)
@@ -450,7 +447,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Model:** `routing::canOutputTo`, `canSendTo`, `retargetSend`, `setSidechain` (loop-checked), and `graphColumns` for the automatic layout (sources in column 0, every channel right of what feeds it, the master last). All edits in the view go through these, one undo step each; a refused edit changes nothing and shows the reason.
 - **Also:** the mixer's send menu item "Level +6 dB" set the maximum send gain (1.25, about +1.9 dB). It now reads "Level max (+1.9 dB)". The dock switcher is 660 px wide for the eighth tab.
 - **Not verified here:** live meter movement in the graph (the container has no audio device); multi-output hardware.
-
 
 ## ADR-0045: Export: bus stems, name tokens, master effects choice, more rates
 
@@ -585,6 +581,21 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Claude is unchanged: `AnthropicClient` and its settings keep their behaviour and storage keys.
 - **Consequences:** Setup guide in `docs/LOCAL-MODELS.md`, with Qwen sizes by GPU memory. Quality depends on the model; Qwen 3.5 9B is the default suggestion and multi-step mix work is better with 27B or larger, or Claude. On macOS, plain `http://` to another computer is blocked by App Transport Security (loopback is exempt). Tests run the full loop against a mock HTTP server on 127.0.0.1 (`tests/assistant/LocalModelTests.cpp`).
 
+## ADR-0056: Tracks own their channels, playback stops at the song's end
+
+- **Status:** Accepted (10 Dec 2026). From Daniel's Windows test: after deleting and adding tracks, the mixer and routing still showed the old Kick and Snare channels and the new audio tracks played straight into the master; the tempo box could not be typed into; playback ran on past the last clip; a local co-producer model that was never downloaded gave only an error.
+- **Decision:**
+  - New audio tracks (the Track button, a dropped audio file, the new-song template, the co-producer's `add_track`) get their own mixer channel, named after the track and at unity gain, so adding one never changes the sound. MIDI tracks get none: their instruments have the channels. A full mixer (16 channels) leaves the track on the master, as before.
+  - Deleting a track also deletes what only it used (`routing::removeTrack`): the rack instruments its pattern clips play when no other track's clips play them and they have no notes in a pattern that track does not place (so unplaced rack work stays), then each of their channels and the track's own channel once nothing plays through it and no other channel outputs or sends into it. A sidechain key alone does not keep a channel; the effect listens to its own channel again. Removing a rack instrument frees its channel the same way. One undo step brings everything back; the status line says what went.
+  - Renaming a track renames its channel when that track is the only thing playing through it.
+  - The mixer's "+ Channel" button is now a menu: New channel, A channel for each audio track (for songs made before this change), and Remove unused channels (listed by name).
+  - The demo's Vocals track has its own channel, added after the demo's other channels so their numbers stay.
+  - The transport stops by itself when the playhead crosses the end of the last clip, unless it is recording, a loop that reaches past the end is running, or looper pads are playing or recording. Starting past the end plays on (nothing to cross). Play after such a stop starts from the top (the loop start when Loop is on). The check runs on the message thread at 30 Hz, so it can stop up to about 33 ms late.
+  - Number fields (the tempo) open for typing on a single click without a drag as well as a double-click; a drag is one undo step and a plain click none. Text without a number is ignored instead of becoming the minimum (it used to set 20 BPM); "128,5" and "128 bpm" are read.
+  - Co-producer, local model: after an error, the panel asks the user's model server for its models (the address the user set, nothing else). When the chosen model is not there it offers "Use <model>" for up to three installed ones, which saves the choice and sends the request again, and "Copy: ollama pull <model>" for Ollama. Opening the settings with a local model checks the server at once and, when the saved model is missing, selects an installed one (saved only with Save).
+- **Consequences:** a song made before this change keeps its routing until the user picks "A channel for each audio track". Cutting at the last clip's end also cuts any reverb or delay tail there; export already adds its own tail.
+- **Alternatives rejected:** making tracks and mixer channels one object (a larger model change that breaks the FL-style instrument channels the rack depends on); stopping inside the audio callback (more precise, but the message-thread check reuses the transport's normal stop path and needs no engine change); auto-pulling a model from Ollama (downloads gigabytes without the user asking).
+
 ## ADR-0057: Setup window, saved devices and ASIO on Windows
 
 - **Status:** Accepted (10 Dec 2026). Daniel asked for a Setup menu with Audio, MIDI and File settings, ASIO driver support with the driver's panel, and a GPU setting for the local co-producer model. Supersedes the "ASIO stays off" lines of ADR-0001 and ADR-0054.
@@ -599,6 +610,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - **ASIO:** Windows builds fetch the ASIO SDK 2.3.4 zip from Steinberg (SHA-512 pinned) and compile JUCE's ASIO support against its headers (`JUCE_ASIO=1`). The SDK is not committed; its licence text ships in `Licences/ASIO-SDK-LICENSE.txt`. `-DMS_WITH_ASIO=OFF` builds without it.
 - **Not built (said plainly in the window):** multi-core mixing (the mix runs on one audio thread), "smart disable" of idle plugins, named controller profiles (every controller is generic), MIDI output to hardware, and bit-depth choice (JUCE picks the device's best format).
 - **Consequences:** Windows users with an audio interface get ASIO's shorter delays and the driver's panel. A changed buffer or sample rate restarts the device for a moment. Settings files from earlier versions keep working: missing keys take the defaults above.
+
+## ADR-0058: Song info: required credits for every new song, saved and tagged
+
+- **Status:** Accepted (10 Dec 2026, Daniel asked for New song to clear the project and require the song's metadata).
+- **Context:** Daniel releases his songs with a fixed set of credits (title, author, release type, songwriter's legal name, beat, lyrics, produced, mastered, mixed, vocal, background vocals, acoustic and electric guitar, keyboard, recording engineer, key, date recorded) and kept them by hand in another program's comment box. Music Studio had no place for them, and New song asked only "Empty or demo".
+- **Decision:**
+  - `model::SongInfo` (`src/model`, no JUCE) holds the 17 fields in one table (`songFields()`): label, stable file key, kind (text, person, release, key, date) and form group. Every field is required (`songInfoProblems`). Release type is Single, Album or EP; key is one of 24 written as musicians do (C, Db ... Bm); the date is ISO 8601 (YYYY-MM-DD) and must exist. Text is trimmed, kept on one line and capped at 200 bytes of UTF-8 without splitting a character. A role nobody played is entered as "None" and left out of credits and tags.
+  - The info lives in `Project`, so it is part of undo, autosave and crash recovery. The song file stores it as a `songInfo` object (only filled fields); loading drops an invalid key, date or release type. The format version is unchanged: older songs load with empty info, and older versions of the app ignore the key.
+  - File > New song opens the song info form instead of the empty/demo menu. "Start from" (empty or demo) is a field on the form; the project is cleared only when the form is confirmed, so Cancel leaves the open song untouched. File > Song info edits the info later as one undo step. Songs without info open as before and are not forced through the form.
+  - Fast to fill: the author, release type and every credit from the last confirmed form are offered again (app settings, `songInfoDefaults`, never the title, key or date); "Fill empty credits" copies the songwriter's name into every empty credit; the date starts at today. A song written and produced by one person takes a title, a key and one click.
+  - The title becomes the song's name in the window, the transport and the default Save and Export file names (made legal for the file system).
+  - Exports carry the info as tags, the mix and every stem (stems add their part to the title): WAV as RIFF INFO (title, artist, date, composer, lyricist, producer, engineer, comment, software), FLAC as a Vorbis comment block written after encoding (title, artist, date, key, release type, composer, lyricist, producer, mixer, engineer, one performer entry per role, comment), Ogg Vorbis as title, artist, date and comment (the set JUCE's writer supports), MP3 as an ID3v2.3 tag in UTF-16 through LAME's own options (title, artist, year, recording date TRDA, key TKEY, composer TCOM, lyricist TEXT, comment, software, and TXXX frames for release type, producer, mixer, engineer and performers). The comment always holds the full credits as "Label: value" lines, so every format carries all of them.
+- **Consequences:** Formats that cannot hold a field get it through the comment. Ogg files do not carry the key or per-role credits as separate fields (adding them would mean rewriting Ogg pages ourselves). The export report says whether the file was tagged. Tests: `tests/model/SongInfoTests.cpp`, song file round trip in `tests/app/ProjectFileTests.cpp`, tags read back from WAV, FLAC and Ogg and found in the MP3 bytes (skipped without LAME) in `tests/app/ExportTests.cpp`. Screenshots 29 (every look) and 30 (missing fields).
 
 ---
 

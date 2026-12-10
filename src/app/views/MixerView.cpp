@@ -941,18 +941,7 @@ namespace ms::app
 
         addChannelButton.setLabel ("Channel");
         addChannelButton.setFlat (true);
-        addChannelButton.onClick = [this]
-        {
-            auto& song = studio.project();
-            if (static_cast<int> (song.mixer.size()) >= model::Project::maxMixerChannels)
-            {
-                studio.setMessage ("This version has 16 mixer channels plus the master.");
-                return;
-            }
-            studio.checkpoint();
-            studio.project().mixer.push_back ({ "Audio " + std::to_string (studio.project().mixer.size()), 0.8f, 0.0f, false, false, {}, {}, 0 });
-            studio.changed();
-        };
+        addChannelButton.onClick = [this] { showChannelMenu(); };
         addAndMakeVisible (addChannelButton);
 
         studio.addListener (this);
@@ -963,6 +952,61 @@ namespace ms::app
     MixerView::~MixerView()
     {
         studio.removeListener (this);
+    }
+
+    void MixerView::showChannelMenu()
+    {
+        const auto& song = studio.project();
+        const bool full = static_cast<int> (song.mixer.size()) >= model::Project::maxMixerChannels;
+        int tracksOnMaster = 0;
+        for (const auto& t : song.tracks)
+            tracksOnMaster += t.kind == model::TrackKind::audio && t.mixerChannel == 0 ? 1 : 0;
+        juce::StringArray unused;
+        for (int c = 1; c < static_cast<int> (song.mixer.size()); ++c)
+            if (model::routing::isUnused (song, c))
+                unused.add (juce::String::fromUTF8 (song.mixer[static_cast<size_t> (c)].name.c_str()));
+
+        juce::PopupMenu m;
+        m.addItem (1, full ? "New channel (the mixer is full)" : "New channel", ! full);
+        m.addItem (2, tracksOnMaster == 0 ? juce::String ("A channel for each audio track (all have one)")
+                                          : "A channel for each audio track (" + juce::String (tracksOnMaster) + " on the master)",
+                   tracksOnMaster > 0 && ! full);
+        m.addSeparator();
+        m.addItem (3, unused.isEmpty() ? juce::String ("Remove unused channels (none)")
+                                       : "Remove unused channels: " + unused.joinIntoString (", "),
+                   ! unused.isEmpty());
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addChannelButton), [this] (int r)
+        {
+            auto& p = studio.project();
+            if (r == 1)
+            {
+                if (static_cast<int> (p.mixer.size()) >= model::Project::maxMixerChannels)
+                    return;
+                studio.checkpoint();
+                p.mixer.push_back ({ "Audio " + std::to_string (p.mixer.size()), 0.8f, 0.0f, false, false, {}, {}, 0 });
+                studio.changed();
+            }
+            else if (r == 2)
+            {
+                studio.checkpoint();
+                const auto n = model::routing::giveEveryTrackAChannel (p);
+                studio.changed();
+                int left = 0;
+                for (const auto& t : p.tracks)
+                    left += t.kind == model::TrackKind::audio && t.mixerChannel == 0 ? 1 : 0;
+                studio.setMessage (juce::String (n) + (n == 1 ? " track has" : " tracks have") + " a channel of its own"
+                                   + (left > 0 ? ". " + juce::String (left) + " still play to the master: the mixer is full" : juce::String()));
+            }
+            else if (r == 3)
+            {
+                studio.checkpoint();
+                int n = 0;
+                for (int c = static_cast<int> (p.mixer.size()) - 1; c > 0; --c)
+                    n += model::routing::removeChannelIfUnused (p, c) ? 1 : 0;
+                studio.changed();
+                studio.setMessage ("Removed " + juce::String (n) + (n == 1 ? " unused channel" : " unused channels") + " (Ctrl+Z brings them back)");
+            }
+        });
     }
 
     int MixerView::createBus()

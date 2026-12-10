@@ -410,8 +410,8 @@ namespace ms::assistant
         if (lower.contains ("does not support tools"))
             what = "\"" + model + "\" cannot call tools, which the co-producer needs. Choose a model with tool support, such as qwen3.5.";
         else if (status == 404 && (lower.contains ("not found") || lower.contains ("model")))
-            what = looksLikeOllama (s) ? "Ollama has no model called \"" + model + "\". Download it with: ollama pull " + model
-                                       : "The server has no model called \"" + model + "\". Load it in your model server, or pick one with Check server.";
+            what = looksLikeOllama (s) ? "Ollama has no model called \"" + model + "\". Pick a model it has (below, or in Co-producer settings), or download this one with: ollama pull " + model
+                                       : "The server has no model called \"" + model + "\". Load it in your model server, or pick a model it has (below, or Check server in Co-producer settings).";
         else if (status == 404)
             what = "Nothing answered at " + s.chatUrl() + ". Check the server address (it usually ends in /v1).";
         else if (status == 401 || status == 403)

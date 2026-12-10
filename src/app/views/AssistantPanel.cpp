@@ -781,6 +781,8 @@ namespace ms::app
         if (worker != nullptr)
             worker->stopThread (1000);
 
+        clearModelFixes();
+        lastRequest = text;
         log->add (user, text);
         log->working = true;
         log->relayout();
@@ -829,6 +831,81 @@ namespace ms::app
         refreshState();
     }
 
+    void AssistantPanel::clearModelFixes()
+    {
+        if (modelFixes.isEmpty())
+            return;
+        modelFixes.clear();
+        resized();
+    }
+
+    void AssistantPanel::offerInstalledModels()
+    {
+        const auto settings = store.load();
+        if (settings.provider != AssistantSettings::Provider::local || demoReady)
+            return;
+        // Ask the user's own model server (the address they chose) which models it has.
+        juce::Thread::launch ([local = settings.local, safe = juce::Component::SafePointer<AssistantPanel> (this)]
+        {
+            juce::StringArray models;
+            const auto problem = as::LocalModelClient::listModels (local, models, 3000);
+            juce::MessageManager::callAsync ([safe, local, models, problem]
+            {
+                auto* panel = safe.getComponent();
+                if (panel == nullptr || panel->isBusy() || problem.isNotEmpty())
+                    return;
+                const auto wanted = local.model.trim();
+                if (models.contains (wanted))
+                    return;   // the model is there: the error was something else
+                panel->clearModelFixes();
+                const bool ollama = local.baseUrl.contains (":11434");
+                for (int i = 0; i < juce::jmin (3, models.size()); ++i)
+                {
+                    auto* b = panel->modelFixes.add (new juce::TextButton ("Use " + models[i]));
+                    b->setTooltip ("Switch the co-producer to " + models[i] + ", which this server has, and send the request again");
+                    b->onClick = [safe, name = models[i]]
+                    {
+                        auto* p = safe.getComponent();
+                        if (p == nullptr)
+                            return;
+                        auto all = p->store.load();
+                        all.local.model = name;
+                        p->store.save (all);
+                        p->studio.setMessage ("Co-producer now uses " + name);
+                        const auto again = p->lastRequest;
+                        juce::MessageManager::callAsync ([safe, again]
+                        {
+                            if (auto* q = safe.getComponent())
+                            {
+                                q->clearModelFixes();
+                                q->repaint();   // the caption names the model
+                                q->send (again);
+                            }
+                        });
+                    };
+                }
+                if (ollama && wanted.isNotEmpty())
+                {
+                    auto* b = panel->modelFixes.add (new juce::TextButton ("Copy: ollama pull " + wanted));
+                    b->setTooltip ("Copies the command that downloads " + wanted + ". Run it in a terminal, then send the request again");
+                    b->onClick = [safe, wanted]
+                    {
+                        juce::SystemClipboard::copyTextToClipboard ("ollama pull " + wanted);
+                        if (auto* p = safe.getComponent())
+                            p->studio.setMessage ("Copied: ollama pull " + wanted + ". Run it in a terminal, then send again.");
+                    };
+                }
+                for (auto* b : panel->modelFixes)
+                {
+                    b->setColour (juce::TextButton::buttonColourId, colour::control);
+                    b->setColour (juce::TextButton::textColourOffId, colour::text);
+                    panel->addAndMakeVisible (b);
+                }
+                panel->resized();
+            });
+        });
+    }
+
     void AssistantPanel::scrollToEnd()
     {
         viewport.setViewPosition (0, juce::jmax (0, log->getHeight() - viewport.getHeight()));
@@ -875,7 +952,7 @@ namespace ms::app
             case K::toolCall:   dropLeftovers(); log->add (call, a.text); break;
             case K::toolDone:   dropLeftovers(); log->add (change, a.text); break;
             case K::toolFailed: dropLeftovers(); log->add (problem, "Retrying: " + a.text); break;
-            case K::error:      streaming.clear(); log->add (failure, a.text); break;   // keep what streamed before it
+            case K::error:      streaming.clear(); log->add (failure, a.text); offerInstalledModels(); break;   // keep what streamed before it
             case K::finished:   dropLeftovers(); break;
             case K::notice:     dropLeftovers(); log->add (note, a.text); break;
         }
@@ -1049,7 +1126,7 @@ namespace ms::app
             {
                 const auto start = p->studio.file() == juce::File()
                     ? juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Co-producer chat.md")
-                    : p->studio.file().getSiblingFile (p->studio.songTitle() + " - chat.md");
+                    : p->studio.file().getSiblingFile (juce::File::createLegalFileName (p->studio.songTitle() + " - chat.md"));
                 p->chooser = std::make_unique<juce::FileChooser> ("Export chat", start, "*.md");
                 p->chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                              | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -1221,6 +1298,17 @@ namespace ms::app
         composer->setBounds (r.removeFromBottom (76).reduced (space::md, 0));
         r.removeFromBottom (space::sm);
 
+        if (! modelFixes.isEmpty())
+        {
+            // One button per row, newest choice nearest the prompt box.
+            for (int i = modelFixes.size(); --i >= 0;)
+            {
+                modelFixes[i]->setBounds (r.removeFromBottom (28).reduced (space::md, 0));
+                r.removeFromBottom (space::xs);
+            }
+            r.removeFromBottom (space::xs);
+        }
+
         if (suggestions.getFirst() != nullptr && suggestions.getFirst()->isVisible())
         {
             auto area = r.reduced (space::lg).withTrimmedTop (space::md + 24);
@@ -1309,6 +1397,14 @@ namespace ms::app
             }
 
             ~SettingsDialog() override { alive->store (false); }
+
+            /** With a local model chosen, asks the server for its models at once, so the list is
+                ready and a model the server does not have is replaced by one it has. */
+            void checkOnOpen()
+            {
+                if (isLocal() && localSettings().checkUrl().isEmpty())
+                    check (true);
+            }
 
             /** Screenshots: show one provider's fields without saving anything. */
             void preview (bool local)
@@ -1459,15 +1555,15 @@ namespace ms::app
                 return l;
             }
 
-            void check()
+            void check (bool pickInstalled = false)
             {
                 checkServer.setEnabled (false);
                 status.setText ("Checking " + baseUrl.getText().trim() + " ...", juce::dontSendNotification);
-                juce::Thread::launch ([settings = localSettings(), alive = alive, safe = juce::Component::SafePointer<SettingsDialog> (this)]
+                juce::Thread::launch ([settings = localSettings(), alive = alive, safe = juce::Component::SafePointer<SettingsDialog> (this), pickInstalled]
                 {
                     juce::StringArray models;
                     auto problem = as::LocalModelClient::listModels (settings, models);
-                    juce::MessageManager::callAsync ([safe, alive, problem, models, settings]
+                    juce::MessageManager::callAsync ([safe, alive, problem, models, settings, pickInstalled]
                     {
                         auto* d = safe.getComponent();
                         if (d == nullptr || ! alive->load())
@@ -1484,6 +1580,14 @@ namespace ms::app
                         d->localModel.setText (current, juce::dontSendNotification);
                         if (models.isEmpty())
                             d->status.setText ("The server is running but has no models. In Ollama run: ollama pull qwen3.5:9b", juce::dontSendNotification);
+                        else if (pickInstalled && ! models.contains (current.trim()))
+                        {
+                            d->localModel.setText (models[0], juce::dontSendNotification);
+                            d->status.setText ((current.trim().isEmpty() ? juce::String ("No model was chosen")
+                                                                         : "\"" + current.trim() + "\" is not on this server")
+                                                   + ", so " + models[0] + " is selected. Pick another of its " + juce::String (models.size())
+                                                   + (models.size() == 1 ? " model" : " models") + " if you like, then Save.", juce::dontSendNotification);
+                        }
                         else if (current.trim().isNotEmpty() && ! models.contains (current.trim()))
                             d->status.setText ("Connected. \"" + current.trim() + "\" is not on this server: pick one of its "
                                                    + juce::String (models.size()) + " models from the list.", juce::dontSendNotification);
@@ -1566,14 +1670,17 @@ namespace ms::app
     {
         juce::DialogWindow::LaunchOptions o;
         o.dialogTitle = "Co-producer settings";
-        o.content.setOwned (new SettingsDialog (store, [safe = juce::Component::SafePointer<AssistantPanel> (this)]
+        auto* dialog = new SettingsDialog (store, [safe = juce::Component::SafePointer<AssistantPanel> (this)]
         {
             if (auto* p = safe.getComponent())
             {
+                p->clearModelFixes();
                 p->refreshState();
                 p->resized();
             }
-        }));
+        });
+        dialog->checkOnOpen();   // a local server lists its models straight away
+        o.content.setOwned (dialog);
         o.dialogBackgroundColour = colour::panel;
         o.escapeKeyTriggersCloseButton = true;
         o.useNativeTitleBar = true;
