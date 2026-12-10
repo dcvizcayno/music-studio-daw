@@ -459,11 +459,21 @@ TEST_CASE ("Changing the tempo keeps audio clips the same length in seconds", "[
     }
 
     // With a tempo change inside the clip the seconds still hold.
-    // (Adding the point itself is a tempo-map edit and is not covered here.)
-    REQUIRE (p.setTempoPoint (64.0, 90.0));
-    const auto withPoint = p.secondsBetween (clip->startBeat, clip->endBeat());
+    // Tempo points added, changed or removed as an edit keep the seconds too ...
+    REQUIRE (p.setTempoPoint (64.0, 90.0, true));
+    CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - 146.52) < 1.0e-6);
     p.setTempo (128.0);
-    CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - withPoint) < 1.0e-6);
+    CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - 146.52) < 1.0e-6);
+    REQUIRE (p.setTempoPoint (64.0, 150.0, true));
+    CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - 146.52) < 1.0e-6);
+    p.removeTempoPoint (0, true);
+    CHECK (p.tempoPoints.empty());
+    CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - 146.52) < 1.0e-6);
+    // ... but loading a song (no keepAudioTime) takes the saved beats as they are.
+    const auto beats = clip->lengthBeats;
+    REQUIRE (p.setTempoPoint (64.0, 90.0));
+    CHECK (clip->lengthBeats == beats);
+    p.removeTempoPoint (0);
 
     // A tempo-matched clip follows the song tempo in beats instead.
     const auto matchedId = p.addAudioClip (track, "loop.wav", 0.0, 8.0);
