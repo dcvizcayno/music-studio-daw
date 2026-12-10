@@ -479,6 +479,149 @@ namespace ms::app
             }
         }
 
+        // 10 The delivery mix, from the imported song (not the test effects above): free the
+        //    template's unused rack channels, then mix with the co-producer's own mix tools.
+        {
+            auto song = base;
+            auto d = obj();
+            juce::Array<var> calls;
+            auto tool = [&] (const juce::String& name, const juce::String& json)
+            {
+                const auto r = assistant::SongTools::run (song, name, juce::JSON::parse (json), nullptr);
+                auto c = obj();
+                put (c, "tool", name);
+                put (c, "input", json);
+                put (c, "ok", r.ok);
+                put (c, "summary", r.summary);
+                put (c, "error", r.error);
+                calls.add (c);
+                std::fprintf (stderr, "[qa]   %s %s: %s\n", name.toRawUTF8(), r.ok ? "ok" : "FAILED", (r.ok ? r.summary : r.error).toRawUTF8());
+                return r.ok;
+            };
+            auto idOf = [&song] (const char* prefix)
+            {
+                const auto* t = trackStarting (song, prefix);
+                return juce::String (t != nullptr ? static_cast<juce::int64> (t->id) : -1);
+            };
+            auto chNamed = [&song] (const juce::String& name)
+            {
+                for (size_t c = 1; c < song.mixer.size(); ++c)
+                    if (juce::String::fromUTF8 (song.mixer[c].name.c_str()).equalsIgnoreCase (name))
+                        return static_cast<int> (c);
+                return -1;
+            };
+
+            std::vector<model::Id> rack;
+            for (const auto& i : song.instruments)
+                rack.push_back (i.id);
+            int freed = 0;
+            for (const auto id : rack)
+                freed += model::routing::removeInstrument (song, id) ? 1 : 0;
+            put (d, "rackChannelsFreed", freed);
+            put (d, "channelsAfterCleanup", static_cast<int> (song.mixer.size()) - 1);
+
+            tool ("create_role_buses", "{}");
+            tool ("apply_mix_preset", "{\"track_id\":" + idOf ("0 ") + ",\"preset\":\"vocal_clarity\"}");
+            tool ("apply_mix_preset", "{\"track_id\":" + idOf ("1 ") + ",\"preset\":\"warm_vocal\"}");
+            tool ("apply_mix_preset", "{\"track_id\":" + idOf ("2 ") + ",\"preset\":\"punchy_drums\"}");
+            tool ("apply_mix_preset", "{\"track_id\":" + idOf ("3 ") + ",\"preset\":\"tight_bass\"}");
+            tool ("apply_mix_preset", "{\"track_id\":" + idOf ("4 ") + ",\"preset\":\"clean_guitar\"}");
+            tool ("apply_mix_preset", "{\"track_id\":" + idOf ("5 ") + ",\"preset\":\"bright_keys\"}");
+            tool ("apply_mix_preset", "{\"track_id\":" + idOf ("7 ") + ",\"preset\":\"smooth_pad\"}");
+            tool ("set_reverb_space", "{\"track_id\":" + idOf ("0 ") + ",\"character\":\"plate\",\"amount\":0.2}");
+            tool ("set_reverb_space", "{\"track_id\":" + idOf ("1 ") + ",\"character\":\"plate\",\"amount\":0.3}");
+            tool ("set_reverb_space", "{\"track_id\":" + idOf ("4 ") + ",\"character\":\"room\",\"amount\":0.15}");
+            tool ("set_reverb_space", "{\"track_id\":" + idOf ("5 ") + ",\"character\":\"room\",\"amount\":0.15}");
+            juce::Array<int> roleBuses;   // the role buses create_role_buses made (not the reverb returns)
+            for (size_t c = 1; c < song.mixer.size(); ++c)
+            {
+                const auto n = juce::String::fromUTF8 (song.mixer[c].name.c_str()).toLowerCase();
+                if (n.endsWith (" bus") && ! n.contains ("reverb") && ! n.contains ("delay"))
+                    roleBuses.add (static_cast<int> (c));
+            }
+            for (const auto c : roleBuses)
+                tool ("set_bus_glue", "{\"channel\":" + juce::String (c) + ",\"amount\":0.25}");
+            (void) chNamed;
+
+            // The delay return refused in step 5 (mixer full), now with room for it.
+            const auto delay = model::routing::addEffectsBus (song, "delay", "Vocal delay");
+            const auto lead = channelOf (song, "0 ");
+            put (d, "delayBus", delay);
+            put (d, "delaySend", delay > 0 && model::routing::addSend (song, lead, delay, 0.12f));
+            put (d, "channelsUsed", static_cast<int> (song.mixer.size()) - 1);
+
+            auto noDelay = song;
+            if (delay > 0)
+                noDelay.mixer[static_cast<size_t> (delay)].muted = true;
+
+            tool ("set_master_profile", "{\"profile\":\"streaming_balanced\"}");
+            put (d, "calls", calls);
+            put (d, "tracks", tracksInfo (song));
+            put (d, "mixer", mixerInfo (song));
+            log.step ("delivery mix", d);
+
+            auto o = linear();
+            o.tailSeconds = 3.0;
+            render (log, song, "G0 mix pre-master.wav", o, "delivery mix, master effects off");
+            noDelay.mixer[0].effects.clear();
+            render (log, noDelay, "G0 mix pre-master no delay.wav", o, "same with the delay return muted; the difference is the delay");
+
+            // Loudness with the limiter's input gain, ceiling lowered until the true peak is under -1 dBTP.
+            model::Effect* limiter = nullptr;
+            for (auto& e : song.mixer[0].effects)
+                if (e.type == "limiter" && ! e.bypassed)
+                    limiter = &e;
+            auto t = obj();
+            if (limiter != nullptr)
+            {
+                ExportOptions m;
+                m.bitDepth = 24;
+                m.tailSeconds = 3.0;
+                m.masterEffects = true;
+                m.normalize = Normalize::off;
+                juce::Array<var> passes;
+                const auto probe = a.out.getChildFile ("G probe.wav");
+                for (int pass = 0; pass < 8; ++pass)
+                {
+                    const auto r = exportSong (song, probe, m);
+                    auto pv = obj();
+                    put (pv, "inputGainDb", limiter->params["gain"]);
+                    put (pv, "ceilingDb", limiter->params["ceiling"]);
+                    put (pv, "report", reportVar (r.report));
+                    passes.add (pv);
+                    if (! r.result.ok())
+                        break;
+                    const bool loudOk = std::abs (r.report.integratedLufs + 14.0f) < 0.15f;
+                    const bool peakOk = r.report.truePeakDbtp <= -1.1f;
+                    if (loudOk && peakOk)
+                        break;
+                    if (! peakOk)
+                        limiter->params["ceiling"] = juce::jlimit (-12.0f, 0.0f, limiter->params["ceiling"] - (r.report.truePeakDbtp + 1.1f) - 0.05f);
+                    if (! loudOk)
+                        limiter->params["gain"] = juce::jlimit (0.0f, 24.0f, limiter->params["gain"] + (-14.0f - r.report.integratedLufs));
+                }
+                probe.deleteFile();
+                put (t, "passes", passes);
+                log.step ("tune delivery master", t);
+                render (log, song, "G1 Door Half-Open master 24bit.wav", m, "delivery master, -14 LUFS by limiter input gain, true peak under -1 dBTP");
+                m.format = ExportFormat::flac;
+                render (log, song, "G2 Door Half-Open master.flac", m, "delivery master, FLAC with tags");
+                m.format = ExportFormat::wav;
+                m.stems = StemMode::buses;
+                m.stemNames = "{n} {name}";
+                m.masterEffectsOnStems = false;
+                a.out.getChildFile ("G3 bus stems").createDirectory();
+                render (log, song, "G3 bus stems/master.wav", m, "the master with a stem per bus, for checking the balance");
+            }
+            else
+            {
+                put (t, "error", "no limiter on the master");
+                log.step ("tune delivery master", t);
+            }
+            if (saveProject (song, a.out.getChildFile ("03 delivery mix.mssong")).failed())
+                log.step ("save delivery failed", obj());
+        }
+
         const auto saved = saveProject (mixed, a.out.getChildFile ("02 mixed and mastered.mssong"));
         auto d = obj();
         put (d, "ok", saved.ok());
