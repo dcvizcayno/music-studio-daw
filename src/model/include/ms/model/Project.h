@@ -527,7 +527,7 @@ namespace ms::model
         [[nodiscard]] const Marker* nextMarker (double beat) const;
         [[nodiscard]] const Marker* previousMarker (double beat) const;
 
-        static constexpr int maxMixerChannels = 17;  ///< master + 16
+        static constexpr int maxMixerChannels = 33;  ///< master + 32 (raised from 16 after the stems QA, ADR-0059)
 
         [[nodiscard]] Id newId() noexcept { return nextId++; }
         void setNextId (Id id) noexcept { nextId = id; }

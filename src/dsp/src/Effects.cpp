@@ -315,18 +315,40 @@ namespace ms::dsp
         };
 
         // ---------------------------------------------------------------------------------- limiter
-        /** Look-ahead peak limiter. The gain applied to each delayed sample is the minimum gain
-            required by every sample in the look-ahead window, so sample peaks never pass the ceiling. */
+        /** Look-ahead true-peak limiter (ADR-0059). Each sample's level is its true peak: the
+            largest of the sample and the signal between it and the previous sample, rebuilt at 4x
+            with windowed-sinc interpolation (as a BS.1770 true-peak meter does). The gain applied
+            to each delayed sample is the minimum gain required by every sample in the look-ahead
+            window, so neither samples nor the peaks between them pass the ceiling. */
         class Limiter final : public Effect
         {
         public:
-            Limiter() : Effect (EffectType::limiter) {}
+            Limiter() : Effect (EffectType::limiter)
+            {
+                // Three in-between phases (1/4, 1/2, 3/4) of a Hann-windowed sinc, taps -half+1..half,
+                // each normalised to unity gain at DC.
+                for (int p = 0; p < phases; ++p)
+                {
+                    const double frac = (p + 1) / 4.0;
+                    double sum = 0.0;
+                    for (int k = 0; k < taps; ++k)
+                    {
+                        const double x = (k - (half - 1)) - frac;   // distance from the interpolated point
+                        const double sinc = std::abs (x) < 1.0e-9 ? 1.0 : std::sin (pi * x) / (pi * x);
+                        const double w = 0.5 + 0.5 * std::cos (pi * x / half);
+                        coef[static_cast<size_t> (p)][static_cast<size_t> (k)] = static_cast<float> (sinc * w);
+                        sum += sinc * w;
+                    }
+                    for (auto& c : coef[static_cast<size_t> (p)])
+                        c = static_cast<float> (c / sum);
+                }
+            }
 
             void prepare (double sr, int) override
             {
                 sampleRate = sr;
                 lookahead = std::max (1, static_cast<int> (std::lround (0.0015 * sr)));
-                for (auto& d : delay) d.allocate (lookahead + 4);
+                for (auto& d : delay) d.allocate (lookahead + half + 4);
                 required.assign (static_cast<size_t> (lookahead + 1), 1.0f);
                 reset();
             }
@@ -334,12 +356,15 @@ namespace ms::dsp
             void reset() noexcept override
             {
                 for (auto& d : delay) d.clear();
+                for (auto& h : history) h.fill (0.0f);
                 std::fill (required.begin(), required.end(), 1.0f);
                 pos = 0;
+                hpos = 0;
                 gain = 1.0f;
             }
 
-            int latencySamples() const noexcept override { return lookahead; }
+            /** The look-ahead plus how far ahead the interpolator reads. */
+            int latencySamples() const noexcept override { return lookahead + reach; }
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
@@ -352,7 +377,26 @@ namespace ms::dsp
                 for (int i = 0; i < n; ++i)
                 {
                     const auto inL = l[i] * inGain, inR = r[i] * inGain;
-                    const auto peak = std::max (std::fabs (inL), std::fabs (inR));
+                    history[0][static_cast<size_t> (hpos)] = inL;
+                    history[1][static_cast<size_t> (hpos)] = inR;
+                    if (++hpos >= taps) hpos = 0;   // hpos is now the oldest of the last `taps` inputs
+
+                    // The sample `reach` inputs back (tap `half`), and the peaks between it and the one
+                    // before (between taps `half - 1` and `half`).
+                    float peak = 0.0f;
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        const auto& h = history[static_cast<size_t> (c)];
+                        peak = std::max (peak, std::fabs (h[static_cast<size_t> ((hpos + half) % taps)]));
+                        for (int p = 0; p < phases; ++p)
+                        {
+                            const auto& k = coef[static_cast<size_t> (p)];
+                            float v = 0.0f;
+                            for (int t = 0; t < taps; ++t)
+                                v += k[static_cast<size_t> (t)] * h[static_cast<size_t> ((hpos + t) % taps)];
+                            peak = std::max (peak, std::fabs (v));
+                        }
+                    }
                     required[static_cast<size_t> (pos)] = peak > ceiling ? ceiling / peak : 1.0f;
                     if (++pos >= window) pos = 0;
 
@@ -364,16 +408,20 @@ namespace ms::dsp
 
                     delay[0].push (inL);
                     delay[1].push (inR);
-                    l[i] = delay[0].read (lookahead) * gain;
-                    r[i] = delay[1].read (lookahead) * gain;
+                    l[i] = delay[0].read (lookahead + reach) * gain;
+                    r[i] = delay[1].read (lookahead + reach) * gain;
                     lowest = std::min (lowest, gain);
                 }
                 reduction.store (gainToDb (lowest), std::memory_order_relaxed);
             }
 
         private:
+            static constexpr int taps = 32, half = taps / 2, reach = half - 1, phases = 3;
+            static constexpr double pi = 3.14159265358979323846;
+            std::array<std::array<float, taps>, phases> coef {};
+            std::array<std::array<float, taps>, 2> history {};
             double sampleRate = 48000.0;
-            int lookahead = 72, pos = 0;
+            int lookahead = 72, pos = 0, hpos = 0;
             float gain = 1.0f;
             std::array<DelayLine, 2> delay;
             std::vector<float> required;
@@ -825,7 +873,7 @@ namespace ms::dsp
             case EffectType::eq:         return "Low and high cut, low shelf, one bell, high shelf.";
             case EffectType::compressor: return "Evens out level. Can be keyed from another channel (sidechain).";
             case EffectType::gate:       return "Silences the signal below a threshold. Can be keyed from another channel.";
-            case EffectType::limiter:    return "Look-ahead peak limiter: nothing passes the ceiling. Adds 1.5 ms of delay.";
+            case EffectType::limiter:    return "Look-ahead true-peak limiter: neither samples nor the peaks between them pass the ceiling. Adds about 1.8 ms of delay.";
             case EffectType::reverb:     return "Stereo room and hall reverb with pre-delay.";
             case EffectType::delay:      return "Echo, synced to the tempo or free in milliseconds, optional ping-pong.";
             case EffectType::chorus:     return "Two modulated voices for width and movement.";
