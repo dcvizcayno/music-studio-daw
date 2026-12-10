@@ -11,7 +11,10 @@
 #include <ms/model/SongInfo.h>
 
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <thread>
 
 namespace ms::app
 {
@@ -239,12 +242,15 @@ namespace ms::app
         if (a.bpm > 0.0)
         {
             studio.checkpoint();
-            studio.project().bpm = a.bpm;
+            studio.project().setTempo (a.bpm);   // what the transport's tempo box calls
             studio.changed();
             auto& p = studio.project();
             auto d = obj();
             put (d, "bpm", p.bpm);
             put (d, "contentEndSeconds", p.secondsAt (p.contentEndBeat()));
+            auto fast = p;
+            fast.setTempo (140.0);
+            put (d, "contentEndSecondsAt140", fast.secondsAt (fast.contentEndBeat()));
             juce::Array<var> clips;
             for (const auto& t : p.tracks)
                 for (const auto& c : t.clips)
@@ -271,6 +277,9 @@ namespace ms::app
             o.stemNames = "{n} {name}";
             a.out.getChildFile ("A2 stems").createDirectory();
             render (log, base, "A2 stems/mix.wav", o, "per-track stems");
+            auto fast = base;
+            fast.setTempo (140.0);
+            render (log, fast, "A3 unity mix at 140 BPM.wav", linear(), "same mix after a faster tempo; should null against A1");
         }
 
         // 5 Routing: vocal and drum groups, reverb and delay returns, bus level and mute.
@@ -282,6 +291,9 @@ namespace ms::app
             drums = model::routing::routeToNewGroup (routed, { channelOf (routed, "2 "), channelOf (routed, "6 ") });
             put (d, "vocalBus", vocals);
             put (d, "drumBus", drums);
+            put (d, "valid", vocals > 0 && drums > 0);
+            if (vocals <= 0 || drums <= 0)
+                std::fprintf (stderr, "[qa] FAIL: group buses were refused (mixer has %d channels); B results are not valid\n", static_cast<int> (routed.mixer.size()));
             put (d, "mixer", mixerInfo (routed));
             log.step ("route groups", d);
             render (log, routed, "B1 groups dry.wav", linear(), "vocals and drums through unity groups; should null against A1");
@@ -349,6 +361,14 @@ namespace ms::app
                 " BPM and lasts about 146 seconds. Add a soft pad instrument on its own new MIDI track that holds the chords "
                 "D, Bm, G, A (one bar each, repeating) from bar 9 to bar 25. Keep it quiet under the vocals.";
             const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            std::atomic<bool> finished { false };
+            std::thread watchdog ([&]
+            {
+                for (int i = 0; i < 900 && ! finished; ++i)   // 15 minutes at most
+                    std::this_thread::sleep_for (std::chrono::seconds (1));
+                if (! finished)
+                    cancel = true;
+            });
             const auto edits = chat.send (client, prompt,
                 [&copy] (const juce::String& name, const juce::var& input) { return assistant::SongTools::run (copy, name, input, nullptr); },
                 [&activity] (const assistant::Activity& act)
@@ -361,6 +381,9 @@ namespace ms::app
                     activity.add (o);
                 },
                 cancel);
+            finished = true;
+            watchdog.join();
+            put (d, "timedOut", cancel.load());
             put (d, "model", a.model);
             put (d, "prompt", prompt);
             put (d, "edits", edits);
@@ -410,6 +433,50 @@ namespace ms::app
             auto t = obj();
             put (t, "tags", tags);
             log.step ("flac tags", t);
+        }
+
+        // 9 The delivery master: the same chain, loudness reached with the limiter's input gain
+        //   (not export normalizing) and the ceiling set so the true peak stays under -1 dBTP.
+        {
+            model::Effect* limiter = nullptr;
+            for (auto& e : mixed.mixer[0].effects)
+                if (e.type == "limiter" && ! e.bypassed)
+                    limiter = &e;
+            auto d = obj();
+            if (limiter != nullptr)
+            {
+                limiter->params["ceiling"] = -1.5f;   // sample-peak limiter: leave room for inter-sample peaks
+                ExportOptions o;
+                o.bitDepth = 24;
+                o.tailSeconds = 3.0;
+                o.masterEffects = true;
+                o.normalize = Normalize::off;
+                juce::Array<var> passes;
+                const auto probe = a.out.getChildFile ("F0 probe.wav");
+                for (int pass = 0; pass < 4; ++pass)
+                {
+                    const auto r = exportSong (mixed, probe, o);
+                    auto pv = obj();
+                    put (pv, "inputGainDb", limiter->params["gain"]);
+                    put (pv, "report", reportVar (r.report));
+                    passes.add (pv);
+                    if (! r.result.ok() || std::abs (r.report.integratedLufs + 14.0f) < 0.15f)
+                        break;
+                    limiter->params["gain"] = juce::jlimit (0.0f, 24.0f, limiter->params["gain"] + (-14.0f - r.report.integratedLufs));
+                }
+                probe.deleteFile();
+                put (d, "passes", passes);
+                put (d, "mixer", mixerInfo (mixed));
+                log.step ("tune master", d);
+                render (log, mixed, "F1 Door Half-Open master 24bit.wav", o, "delivery master: limiter input gain to -14 LUFS, ceiling -1.5 dBFS");
+                o.format = ExportFormat::flac;
+                render (log, mixed, "F2 Door Half-Open master.flac", o, "delivery master, FLAC with tags");
+            }
+            else
+            {
+                put (d, "error", "no limiter on the master");
+                log.step ("tune master", d);
+            }
         }
 
         const auto saved = saveProject (mixed, a.out.getChildFile ("02 mixed and mastered.mssong"));
