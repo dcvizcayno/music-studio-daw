@@ -438,7 +438,7 @@ namespace ms::assistant
             }
 
             juce::StringArray changes;
-            if (bpm) { p.bpm = round2 (*bpm); changes.add ("tempo " + juce::String (p.bpm) + " BPM"); }
+            if (bpm) { p.setTempo (round2 (*bpm)); changes.add ("tempo " + juce::String (p.bpm) + " BPM"); }
             if (sig)
             {
                 p.timeSigNumerator = sig->first;
@@ -457,9 +457,12 @@ namespace ms::assistant
             if (loopOn) { p.loopEnabled = *loopOn; changes.add (*loopOn ? "loop on" : "loop off"); }
             if (tempoChanges)
             {
-                p.tempoPoints.clear();
-                for (const auto& tc : *tempoChanges)   // bars convert after any time signature change above
-                    p.setTempoPoint (barToBeat (p, tc.beat), tc.bpm);
+                p.keepAudioSeconds ([&]   // audio clips keep their seconds (ADR-0033)
+                {
+                    p.tempoPoints.clear();
+                    for (const auto& tc : *tempoChanges)   // bars convert after any time signature change above
+                        p.setTempoPoint (barToBeat (p, tc.beat), tc.bpm);
+                });
                 changes.add (p.tempoPoints.empty() ? juce::String ("no tempo changes") : juce::String (p.tempoPoints.size()) + " tempo changes");
             }
             if (changes.isEmpty()) return ToolResult::failure ("nothing to change: give bpm, time_signature, tempo_changes or loop fields");
