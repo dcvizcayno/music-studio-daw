@@ -41,7 +41,7 @@ namespace ms::app
         tempo.onGestureStart = [this] { studio.checkpoint(); };
         tempo.onChange = [this] (double bpm)
         {
-            studio.project().bpm = bpm;
+            studio.project().setTempo (bpm);   // audio clips keep their length in seconds
             studio.changed();
         };
         addAndMakeVisible (tempo);

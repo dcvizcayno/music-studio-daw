@@ -438,7 +438,7 @@ namespace ms::assistant
             }
 
             juce::StringArray changes;
-            if (bpm) { p.bpm = round2 (*bpm); changes.add ("tempo " + juce::String (p.bpm) + " BPM"); }
+            if (bpm) { p.setTempo (round2 (*bpm)); changes.add ("tempo " + juce::String (p.bpm) + " BPM"); }
             if (sig)
             {
                 p.timeSigNumerator = sig->first;

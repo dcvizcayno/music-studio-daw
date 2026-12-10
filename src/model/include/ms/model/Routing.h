@@ -73,6 +73,10 @@ namespace ms::model::routing
         audio track, already has a channel, or the mixer is full. */
     int giveTrackChannel (Project&, Id trackId);
 
+    /** The first audio track still as the new-song template made it: named "Audio N", no clips
+        or takes, and on a channel of its own that still carries its name. invalidId when none. */
+    [[nodiscard]] Id emptyTemplateTrack (const Project&);
+
     /** giveTrackChannel() for every audio track that plays to the master. Returns how many got one. */
     int giveEveryTrackAChannel (Project&);
 

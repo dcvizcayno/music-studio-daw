@@ -836,6 +836,34 @@ namespace ms::model
         return true;
     }
 
+    void Project::setTempo (double newBpm)
+    {
+        if (! std::isfinite (newBpm))
+            return;
+        newBpm = std::clamp (newBpm, 20.0, 999.0);
+
+        struct Timed { Clip* clip; double seconds, fadeIn, fadeOut; };
+        std::vector<Timed> timed;
+        for (auto& t : tracks)
+            for (auto& c : t.clips)
+                if (c.kind == ClipKind::audio && ! (c.sourceBpm > 0.0 && ! c.tempoSourceFile.empty()))
+                    timed.push_back ({ &c, secondsBetween (c.startBeat, c.endBeat()),
+                                       secondsBetween (c.startBeat, c.startBeat + c.fadeInBeats),
+                                       secondsBetween (c.endBeat() - c.fadeOutBeats, c.endBeat()) });
+
+        bpm = newBpm;
+
+        for (auto& t : timed)
+        {
+            auto& c = *t.clip;
+            c.lengthBeats = std::max (1.0e-3, beatsForSeconds (c.startBeat, t.seconds));
+            c.fadeInBeats = t.fadeIn > 0.0 ? beatsForSeconds (c.startBeat, t.fadeIn) : 0.0;
+            c.fadeOutBeats = t.fadeOut > 0.0 ? c.endBeat() - beatAt (secondsAt (c.endBeat()) - t.fadeOut) : 0.0;
+            c.clampFades();
+        }
+        changed();
+    }
+
     void Project::removeTempoPoint (size_t index)
     {
         if (index < tempoPoints.size())
