@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <random>
+#include <unordered_map>
 
 namespace ms::app
 {
@@ -62,10 +64,52 @@ namespace ms::app
             return true;
         }
 
-        std::unique_ptr<juce::AudioFormatWriter> makeWriter (ExportFormat format, std::unique_ptr<juce::OutputStream>& stream,
-                                                             double sampleRate, int bits, int oggQuality)
+        using Metadata = std::unordered_map<juce::String, juce::String>;
+
+        juce::String u (const std::string& s) { return juce::String::fromUTF8 (s.c_str()); }
+
+        /** The tags JUCE's own writers can carry: RIFF INFO for WAV, the fixed comment set for
+            OGG. FLAC tags are added after writing, MP3 tags by LAME. */
+        Metadata writerMetadata (ExportFormat format, const AudioTags& tags)
         {
-            auto options = juce::AudioFormatWriterOptions{}.withSampleRate (sampleRate).withNumChannels (2);
+            Metadata m;
+            if (tags.empty())
+                return m;
+            auto add = [&m] (const char* key, const std::string& value)
+            {
+                auto& slot = m[key];
+                slot = slot.isEmpty() ? u (value) : slot + "; " + u (value);
+            };
+            for (const auto& [name, value] : tags)
+            {
+                if (format == ExportFormat::wav)
+                {
+                    if (name == "TITLE")         add (juce::WavAudioFormat::riffInfoTitle, value);
+                    else if (name == "ARTIST")   add (juce::WavAudioFormat::riffInfoArtist, value);
+                    else if (name == "DATE")     add (juce::WavAudioFormat::riffInfoDateCreated, value);
+                    else if (name == "COMPOSER") add (juce::WavAudioFormat::riffInfoMusicBy, value);
+                    else if (name == "LYRICIST") add (juce::WavAudioFormat::riffInfoWrittenBy, value);
+                    else if (name == "PRODUCER") add (juce::WavAudioFormat::riffInfoProducedBy, value);
+                    else if (name == "ENGINEER") add (juce::WavAudioFormat::riffInfoEngineer, value);
+                    else if (name == "COMMENT")  add (juce::WavAudioFormat::riffInfoComment, value);
+                    else if (name == "ENCODER")  add (juce::WavAudioFormat::riffInfoSoftware, value);
+                }
+                else if (format == ExportFormat::ogg)
+                {
+                    if (name == "TITLE")         add (juce::OggVorbisAudioFormat::id3title, value);
+                    else if (name == "ARTIST")   add (juce::OggVorbisAudioFormat::id3artist, value);
+                    else if (name == "DATE")     add (juce::OggVorbisAudioFormat::id3date, value);
+                    else if (name == "COMMENT")  add (juce::OggVorbisAudioFormat::id3comment, value);
+                    else if (name == "ENCODER")  add (juce::OggVorbisAudioFormat::encoderName, value);
+                }
+            }
+            return m;
+        }
+
+        std::unique_ptr<juce::AudioFormatWriter> makeWriter (ExportFormat format, std::unique_ptr<juce::OutputStream>& stream,
+                                                             double sampleRate, int bits, int oggQuality, const Metadata& metadata = {})
+        {
+            auto options = juce::AudioFormatWriterOptions{}.withSampleRate (sampleRate).withNumChannels (2).withMetadataValues (metadata);
             switch (format)
             {
                 case ExportFormat::wav:
@@ -119,7 +163,9 @@ namespace ms::app
             if (stream == nullptr)
                 return core::Result::failure ("Cannot write " + target.getFullPathName().toStdString());
             const auto bits = integerBits (o);
-            auto writer = makeWriter (o.format, stream, o.sampleRate, o.format == ExportFormat::wav ? o.bitDepth : bits, o.oggQualityIndex);
+            const auto tags = songTags (song.info);
+            auto writer = makeWriter (o.format, stream, o.sampleRate, o.format == ExportFormat::wav ? o.bitDepth : bits, o.oggQualityIndex,
+                                      mp3 ? Metadata {} : writerMetadata (o.format, tags));
             if (writer == nullptr)
                 return core::Result::failure ("Could not create a writer for " + target.getFileName().toStdString());
 
@@ -186,13 +232,19 @@ namespace ms::app
                 if (! o.lameExecutable.existsAsFile())
                     return core::Result::failure ("MP3 needs the free LAME encoder. Install it (for example from your package manager) and try again.");
                 juce::ChildProcess lame;
-                const juce::StringArray args { o.lameExecutable.getFullPathName(), "--quiet", "--cbr", "-b",
-                                               juce::String (std::clamp (o.mp3Kbps, 32, 320)), "-q", "2",
-                                               wavFile.getFullPathName(), temp.getFile().getFullPathName() };
+                juce::StringArray args { o.lameExecutable.getFullPathName(), "--quiet", "--cbr", "-b",
+                                         juce::String (std::clamp (o.mp3Kbps, 32, 320)), "-q", "2" };
+                args.addArray (lameTagArguments (tags));
+                args.add (wavFile.getFullPathName());
+                args.add (temp.getFile().getFullPathName());
                 if (! lame.start (args, 0) || ! lame.waitForProcessToFinish (10 * 60 * 1000) || lame.getExitCode() != 0
                     || temp.getFile().getSize() <= 0)
                     return core::Result::failure ("The LAME encoder failed to make the MP3.");
             }
+
+            if (o.format == ExportFormat::flac && ! tags.empty())
+                if (auto r = writeFlacTags (temp.getFile(), tags); r.failed())
+                    return r;
 
             if (! temp.overwriteTargetFileWithTemporary())
                 return core::Result::failure ("Could not replace " + target.getFullPathName().toStdString());
@@ -422,13 +474,16 @@ namespace ms::app
         const auto project = target.getFileNameWithoutExtension();
         std::vector<juce::String> used;
         int number = 0;
-        for (const auto& stem : stems)
+        for (auto& stem : stems)
         {
             auto name = stemFileName (o.stemNames, project, ++number, stem.name, stem.kind, original.bpm);
             for (int k = 2; std::find (used.begin(), used.end(), name.toLowerCase()) != used.end() || name == project; ++k)
                 name = stemFileName (o.stemNames, project, number, stem.name, stem.kind, original.bpm) + " (" + juce::String (k) + ")";
             used.push_back (name.toLowerCase());
             const auto file = target.getSiblingFile (name + extensionFor (o.format));
+            auto& stemTitle = stem.song.info[model::SongField::title];
+            if (! stemTitle.empty())
+                stemTitle = model::cleanSongText (stemTitle + " (" + stem.name + ")");
             if (auto r = writeOne (stem.song, range, file, o, gainDb, nullptr, advance); r.failed())
             {
                 out.result = core::Result::failure ("The mix was saved, but a stem failed: " + r.message());
@@ -511,5 +566,193 @@ namespace ms::app
                 return f;
         }
         return {};
+    }
+
+    // Tags (ADR-0056) -------------------------------------------------------------------------
+    AudioTags songTags (const model::SongInfo& raw)
+    {
+        using F = model::SongField;
+        AudioTags tags;
+        const auto info = model::sanitised (raw);
+        if (info.empty())
+            return tags;
+
+        auto add = [&tags] (const char* name, const std::string& value)
+        {
+            if (! value.empty() && ! model::isNobody (value))
+                tags.emplace_back (name, value);
+        };
+        add ("TITLE", info[F::title]);
+        add ("ARTIST", info[F::author]);
+        add ("DATE", info[F::dateRecorded]);
+        add ("KEY", info[F::key]);
+        if (const auto& r = info[F::released]; ! r.empty())
+            add ("RELEASETYPE", juce::String (r).toLowerCase().toStdString());
+        add ("COMPOSER", info[F::songwriter]);
+        add ("LYRICIST", info[F::lyrics]);
+        add ("PRODUCER", info[F::produced]);
+        add ("MIXER", info[F::mixed]);
+        add ("ENGINEER", info[F::recordingEngineer]);
+        for (const auto f : { F::vocal, F::backgroundVocals, F::acousticGuitar, F::electricGuitar, F::keyboard })
+            if (const auto& who = info[f]; ! who.empty() && ! model::isNobody (who))
+                tags.emplace_back ("PERFORMER", who + " (" + juce::String (model::songFieldSpec (f).label).toLowerCase().toStdString() + ")");
+        add ("COMMENT", model::songCredits (info));
+        tags.emplace_back ("ENCODER", "Music Studio");
+        return tags;
+    }
+
+    namespace
+    {
+        constexpr std::uint8_t flacStreamInfo = 0, flacVorbisComment = 4;
+
+        struct FlacBlock
+        {
+            std::uint8_t type = 0;
+            juce::MemoryBlock data;
+        };
+
+        /** Reads the metadata blocks after "fLaC". False when the file is not FLAC. The stream
+            is left at the first audio frame. */
+        bool readFlacBlocks (juce::InputStream& in, std::vector<FlacBlock>& blocks)
+        {
+            char magic[4] {};
+            if (in.read (magic, 4) != 4 || std::memcmp (magic, "fLaC", 4) != 0)
+                return false;
+            for (bool last = false; ! last;)
+            {
+                std::uint8_t header[4] {};
+                if (in.read (header, 4) != 4)
+                    return false;
+                last = (header[0] & 0x80) != 0;
+                const auto length = (static_cast<size_t> (header[1]) << 16) | (static_cast<size_t> (header[2]) << 8) | header[3];
+                FlacBlock b;
+                b.type = static_cast<std::uint8_t> (header[0] & 0x7f);
+                if (length > 0 && in.readIntoMemoryBlock (b.data, static_cast<juce::pointer_sized_int> (length)) != length)
+                    return false;
+                blocks.push_back (std::move (b));
+            }
+            return ! blocks.empty() && blocks.front().type == flacStreamInfo;
+        }
+
+        void putLittle32 (juce::MemoryOutputStream& out, std::uint32_t v) { out.writeInt (static_cast<int> (v)); }   // JUCE streams are little-endian
+    }
+
+    core::Result writeFlacTags (const juce::File& file, const AudioTags& tags)
+    {
+        auto in = file.createInputStream();
+        std::vector<FlacBlock> blocks;
+        if (in == nullptr || ! readFlacBlocks (*in, blocks))
+            return core::Result::failure ("Could not read the FLAC file to tag it.");
+
+        juce::MemoryOutputStream comment;
+        const std::string vendor = "Music Studio";
+        putLittle32 (comment, static_cast<std::uint32_t> (vendor.size()));
+        comment.write (vendor.data(), vendor.size());
+        putLittle32 (comment, static_cast<std::uint32_t> (tags.size()));
+        for (const auto& [name, value] : tags)
+        {
+            const auto entry = name + "=" + value;
+            putLittle32 (comment, static_cast<std::uint32_t> (entry.size()));
+            comment.write (entry.data(), entry.size());
+        }
+        if (comment.getDataSize() >= (1u << 24))
+            return core::Result::failure ("The song info is too long for a FLAC tag.");
+
+        // STREAMINFO first (required), then the new comment, then the other blocks minus any old comment.
+        std::vector<FlacBlock> out;
+        out.push_back (blocks.front());
+        out.push_back ({ flacVorbisComment, comment.getMemoryBlock() });
+        for (size_t i = 1; i < blocks.size(); ++i)
+            if (blocks[i].type != flacVorbisComment)
+                out.push_back (blocks[i]);
+
+        juce::TemporaryFile temp (file);
+        {
+            auto os = temp.getFile().createOutputStream();
+            if (os == nullptr)
+                return core::Result::failure ("Could not write the FLAC tags.");
+            os->write ("fLaC", 4);
+            for (size_t i = 0; i < out.size(); ++i)
+            {
+                const auto size = out[i].data.getSize();
+                const std::uint8_t header[4] { static_cast<std::uint8_t> ((i + 1 == out.size() ? 0x80 : 0) | out[i].type),
+                                               static_cast<std::uint8_t> ((size >> 16) & 0xff), static_cast<std::uint8_t> ((size >> 8) & 0xff),
+                                               static_cast<std::uint8_t> (size & 0xff) };
+                os->write (header, 4);
+                os->write (out[i].data.getData(), size);
+            }
+            const auto rest = in->getTotalLength() - in->getPosition();
+            const auto copied = os->writeFromInputStream (*in, rest);
+            os->flush();
+            if (copied != rest || os->getStatus().failed())
+                return core::Result::failure ("Could not write the FLAC tags (is the disk full?).");
+        }
+        in.reset();
+        if (! temp.overwriteTargetFileWithTemporary())
+            return core::Result::failure ("Could not replace " + file.getFullPathName().toStdString());
+        return core::Result::success();
+    }
+
+    AudioTags readFlacTags (const juce::File& file)
+    {
+        AudioTags tags;
+        auto in = file.createInputStream();
+        std::vector<FlacBlock> blocks;
+        if (in == nullptr || ! readFlacBlocks (*in, blocks))
+            return tags;
+        for (const auto& b : blocks)
+        {
+            if (b.type != flacVorbisComment)
+                continue;
+            juce::MemoryInputStream c (b.data, false);
+            auto skip = static_cast<juce::int64> (static_cast<std::uint32_t> (c.readInt()));
+            c.skipNextBytes (skip);
+            const auto count = static_cast<std::uint32_t> (c.readInt());
+            for (std::uint32_t i = 0; i < count && ! c.isExhausted(); ++i)
+            {
+                const auto length = static_cast<size_t> (static_cast<std::uint32_t> (c.readInt()));
+                if (length > static_cast<size_t> (c.getNumBytesRemaining()))
+                    break;
+                std::string entry (length, '\0');
+                c.read (entry.data(), static_cast<int> (length));
+                if (const auto eq = entry.find ('='); eq != std::string::npos)
+                    tags.emplace_back (entry.substr (0, eq), entry.substr (eq + 1));
+            }
+        }
+        return tags;
+    }
+
+    juce::StringArray lameTagArguments (const AudioTags& tags)
+    {
+        juce::StringArray args;
+        if (tags.empty())
+            return args;
+        // A double quote or a trailing backslash would break the command line on Windows.
+        auto safe = [] (const std::string& v)
+        {
+            auto s = u (v).replaceCharacter ('"', '\'');
+            while (s.endsWithChar ('\\'))
+                s = s.dropLastCharacters (1);
+            return s;
+        };
+        args.addArray ({ "--add-id3v2", "--id3v2-utf16" });   // UTF-16 keeps names with accents intact
+        juce::StringArray performers;
+        for (const auto& [name, value] : tags)
+        {
+            const auto v = safe (value);
+            if (name == "TITLE")            args.addArray ({ "--tt", v });
+            else if (name == "ARTIST")      args.addArray ({ "--ta", v });
+            else if (name == "DATE")        args.addArray ({ "--ty", v.substring (0, 4), "--tv", "TRDA=" + v });
+            else if (name == "KEY")         args.addArray ({ "--tv", "TKEY=" + v });
+            else if (name == "COMPOSER")    args.addArray ({ "--tv", "TCOM=" + v });
+            else if (name == "LYRICIST")    args.addArray ({ "--tv", "TEXT=" + v });
+            else if (name == "COMMENT")     args.addArray ({ "--tc", v });
+            else if (name == "ENCODER")     args.addArray ({ "--tv", "TSSE=" + v });
+            else if (name == "PERFORMER")   performers.add (v);
+            else                            args.addArray ({ "--tv", "TXXX=" + u (name) + "=" + v });   // RELEASETYPE, PRODUCER, MIXER, ENGINEER
+        }
+        if (! performers.isEmpty())
+            args.addArray ({ "--tv", "TXXX=PERFORMER=" + performers.joinIntoString ("; ") });
+        return args;
     }
 }

@@ -1049,7 +1049,7 @@ namespace ms::app
             {
                 const auto start = p->studio.file() == juce::File()
                     ? juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Co-producer chat.md")
-                    : p->studio.file().getSiblingFile (p->studio.songTitle() + " - chat.md");
+                    : p->studio.file().getSiblingFile (juce::File::createLegalFileName (p->studio.songTitle() + " - chat.md"));
                 p->chooser = std::make_unique<juce::FileChooser> ("Export chat", start, "*.md");
                 p->chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                                              | juce::FileBrowserComponent::warnAboutOverwriting,

@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "SongInfo.h"
+
 namespace ms::model
 {
     using Id = std::uint64_t;
@@ -472,6 +474,7 @@ namespace ms::model
         bool loopEnabled = true;
         double loopStartBeat = 0.0;
         double loopEndBeat = 16.0;
+        SongInfo info;   ///< title, credits, key and recording date (ADR-0056)
 
         std::vector<Instrument> instruments;
         std::vector<Pattern> patterns;

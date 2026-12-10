@@ -687,3 +687,39 @@ TEST_CASE ("A track's input is saved, and odd values are clamped", "[songfile][i
     CHECK (loaded.tracks[0].input.channels == 2);
     CHECK (loaded.tracks[0].input.first == model::TrackInput::maxInputs - 2);
 }
+
+TEST_CASE ("Song info is saved, loaded and checked", "[songfile][songinfo]")
+{
+    auto song = model::Project::createDemo();
+    using F = model::SongField;
+    song.info[F::title] = "Door Half-Open";
+    song.info[F::author] = "Danyel OZ (Danielito C. Vizcayno)";
+    song.info[F::released] = "Single";
+    song.info[F::key] = "D";
+    song.info[F::dateRecorded] = "2026-11-26";
+    (void) model::fillEmptyPeople (song.info, "Danielito C. Vizcayño");   // non-ASCII survives
+
+    const auto json = app::projectToJson (song);
+    CHECK (json.contains ("\"songInfo\""));
+    CHECK (json.contains ("\"dateRecorded\": \"2026-11-26\""));
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    CHECK (back.info == song.info);
+    CHECK (model::isSongInfoComplete (back.info));
+
+    // Songs from before song info have none, and still load.
+    model::Project plain;
+    CHECK_FALSE (app::projectToJson (plain).contains ("songInfo"));
+    model::Project plainBack;
+    REQUIRE (app::projectFromJson (app::projectToJson (plain), plainBack).ok());
+    CHECK (plainBack.info.empty());
+
+    // A hand-edited file cannot smuggle in a bad key, date or release type.
+    auto edited = json.replace ("\"key\": \"D\"", "\"key\": \"Z\"").replace ("2026-11-26", "2026-02-31").replace ("\"Single\"", "\"Bootleg\"");
+    model::Project fixed;
+    REQUIRE (app::projectFromJson (edited, fixed).ok());
+    CHECK (fixed.info[F::key].empty());
+    CHECK (fixed.info[F::dateRecorded].empty());
+    CHECK (fixed.info[F::released].empty());
+    CHECK (fixed.info[F::title] == "Door Half-Open");
+}
