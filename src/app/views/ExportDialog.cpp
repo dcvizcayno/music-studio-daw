@@ -244,7 +244,7 @@ namespace ms::app
         const auto ext = juce::String (extensionFor (format()));
         const auto folder = studio.userLibraryFolder().getChildFile ("Exports");
         folder.createDirectory();
-        chooser = std::make_unique<juce::FileChooser> ("Export audio", folder.getChildFile (studio.songTitle() + ext), "*" + ext);
+        chooser = std::make_unique<juce::FileChooser> ("Export audio", folder.getChildFile (juce::File::createLegalFileName (studio.songTitle()) + ext), "*" + ext);
         juce::Component::SafePointer<ExportDialog> safe (this);
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                               [safe, ext] (const juce::FileChooser& fc)
@@ -313,6 +313,10 @@ namespace ms::app
             reportLines.add ("Peaks " + db (r.truePeakDbtp) + " dBTP true, " + db (r.samplePeakDbfs) + " dBFS sample");
             if (std::abs (r.gainDb) > 0.05f)
                 reportLines.add ("Normalizing gain " + juce::String (r.gainDb > 0 ? "+" : "") + db (r.gainDb) + " dB");
+            const auto& info = finished->song.info;
+            reportLines.add (info.empty() ? juce::String ("No song info to tag the file with (File > Song info)")
+                           : model::isSongInfoComplete (info) ? juce::String ("Tagged with the song info")
+                                                              : juce::String ("Tagged with the song info so far (File > Song info to finish it)"));
             for (const auto& f : releaseCheck (r, target()))
                 findings.add (juce::String::fromUTF8 (f.c_str()));
             studio.setMessage ("Exported " + lastFile.getFileName() + ", " + db (r.integratedLufs) + " LUFS, " + db (r.truePeakDbtp) + " dBTP");

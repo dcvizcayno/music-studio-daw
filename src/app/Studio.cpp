@@ -1593,12 +1593,14 @@ namespace ms::app
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
-    void Studio::newSong (bool demo)
+    void Studio::newSong (bool demo, const model::SongInfo& info)
     {
         currentFile = juce::File();
         if (demo)
         {
-            replaceProject (model::Project::createDemo());
+            auto p = model::Project::createDemo();
+            p.info = model::sanitised (info);
+            replaceProject (std::move (p));
             return;
         }
 
@@ -1614,7 +1616,18 @@ namespace ms::app
         (void) p.addPattern ("Pattern 1");
         for (int i = 1; i <= 4; ++i)   // four empty audio tracks, each with its own channel; a pattern dropped on one makes it a MIDI track
             (void) model::routing::giveTrackChannel (p, p.addTrack ("Audio " + std::to_string (i), model::TrackKind::audio));
+        p.info = model::sanitised (info);
         replaceProject (std::move (p));
+    }
+
+    void Studio::setSongInfo (const model::SongInfo& info)
+    {
+        const auto clean = model::sanitised (info);
+        if (clean == song.info)
+            return;
+        checkpoint();
+        song.info = clean;
+        changed();
     }
 
     core::Result Studio::saveTo (const juce::File& f)
@@ -1669,6 +1682,8 @@ namespace ms::app
 
     juce::String Studio::songTitle() const
     {
+        if (const auto& title = song.info[model::SongField::title]; ! title.empty())
+            return juce::String::fromUTF8 (title.c_str());
         return currentFile == juce::File() ? juce::String ("Untitled song") : currentFile.getFileNameWithoutExtension();
     }
 

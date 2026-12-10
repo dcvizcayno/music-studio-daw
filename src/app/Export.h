@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ms::app
@@ -101,6 +102,22 @@ namespace ms::app
     /** A stem's file name (without extension) from a template; never empty, never a path. */
     [[nodiscard]] juce::String stemFileName (const std::string& pattern, const juce::String& project, int number,
                                              const std::string& name, const char* kind, double bpm);
+
+    /** A song's tags for exported files (ADR-0058), as Vorbis comment names and values in a
+        fixed order: TITLE, ARTIST, DATE, KEY, RELEASETYPE, COMPOSER, LYRICIST, PRODUCER,
+        MIXER, ENGINEER, PERFORMER ("Name (role)", one per performer), COMMENT (the credits),
+        ENCODER. Empty and "None" values are left out; an empty song info gives no tags. */
+    using AudioTags = std::vector<std::pair<std::string, std::string>>;
+    [[nodiscard]] AudioTags songTags (const model::SongInfo&);
+
+    /** Writes `tags` into a FLAC file as its VORBIS_COMMENT block, replacing any there,
+        rewriting the file through a temporary copy. */
+    [[nodiscard]] core::Result writeFlacTags (const juce::File&, const AudioTags&);
+    /** The VORBIS_COMMENT tags of a FLAC file (empty when it has none or is not FLAC). */
+    [[nodiscard]] AudioTags readFlacTags (const juce::File&);
+
+    /** LAME command line options that write `tags` as an ID3v2.3 tag in UTF-16. */
+    [[nodiscard]] juce::StringArray lameTagArguments (const AudioTags&);
 
     /** The channels "Each bus" stems render: every channel that reaches the master directly and
         has something flowing into it, in channel order. */

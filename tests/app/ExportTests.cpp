@@ -7,6 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <cstring>
+
 using namespace ms;
 using Catch::Matchers::WithinAbs;
 
@@ -352,4 +354,161 @@ TEST_CASE ("Master effects can be left off the mix, and 88.2 kHz is written as a
     CHECK (a.audio.getNumSamples() == b.audio.getNumSamples());
     CHECK (on.report.integratedLufs < off.report.integratedLufs - 1.0f);   // the low-pass took energy out
     CHECK (off.report.loudnessRange >= 0.0f);
+}
+
+namespace
+{
+    model::SongInfo creditedInfo()
+    {
+        using F = model::SongField;
+        model::SongInfo i;
+        i[F::title] = "Door Half-Open";
+        i[F::author] = "Danyel OZ";
+        i[F::released] = "Single";
+        i[F::key] = "Dm";
+        i[F::dateRecorded] = "2026-11-26";
+        (void) model::fillEmptyPeople (i, "Danielito C. Vizcayño");
+        i[F::electricGuitar] = "None";
+        return i;
+    }
+
+    std::string tag (const app::AudioTags& tags, const std::string& name)
+    {
+        for (const auto& [n, v] : tags)
+            if (n == name)
+                return v;
+        return {};
+    }
+}
+
+TEST_CASE ("Song info becomes tags, leaving out roles nobody played", "[export][tags]")
+{
+    CHECK (app::songTags ({}).empty());
+    const auto tags = app::songTags (creditedInfo());
+    CHECK (tag (tags, "TITLE") == "Door Half-Open");
+    CHECK (tag (tags, "ARTIST") == "Danyel OZ");
+    CHECK (tag (tags, "DATE") == "2026-11-26");
+    CHECK (tag (tags, "KEY") == "Dm");
+    CHECK (tag (tags, "RELEASETYPE") == "single");
+    CHECK (tag (tags, "COMPOSER") == "Danielito C. Vizcayño");
+    CHECK (tag (tags, "ENGINEER") == "Danielito C. Vizcayño");
+    int performers = 0;
+    for (const auto& [n, v] : tags)
+        if (n == "PERFORMER")
+        {
+            ++performers;
+            CHECK (v.find ("Electric") == std::string::npos);
+        }
+    CHECK (performers == 4);   // vocal, background vocals, acoustic guitar, keyboard
+    CHECK (tag (tags, "COMMENT").find ("Lyrics: Danielito C. Vizcayño") != std::string::npos);
+
+    const auto args = app::lameTagArguments (tags);
+    CHECK (args.contains ("--id3v2-utf16"));
+    CHECK (args.contains ("TKEY=Dm"));
+    CHECK (args.contains ("TRDA=2026-11-26"));
+    CHECK (args.contains ("2026"));   // the year for --ty
+    CHECK (app::lameTagArguments ({}).isEmpty());
+}
+
+TEST_CASE ("Exported WAV, FLAC and Ogg files carry the song info", "[export][tags]")
+{
+    TempDir tmp;
+    auto song = shortDemo();
+    song.info = creditedInfo();
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+
+    for (const auto format : { app::ExportFormat::wav, app::ExportFormat::flac, app::ExportFormat::ogg })
+    {
+        auto o = twoBars();
+        o.format = format;
+        o.bitDepth = 16;
+        o.tailSeconds = 0.0;
+        const auto file = tmp.dir.getChildFile (juce::String ("tagged") + app::extensionFor (format));
+        const auto out = app::exportSong (song, file, o);
+        INFO (out.result.message());
+        REQUIRE (out.result.ok());
+        const auto audio = readBack (file);   // tags never break the audio
+        CHECK (audio.audio.getMagnitude (0, audio.audio.getNumSamples()) > 0.01f);
+
+        if (format == app::ExportFormat::flac)
+        {
+            const auto tags = app::readFlacTags (file);
+            CHECK (tag (tags, "TITLE") == "Door Half-Open");
+            CHECK (tag (tags, "COMPOSER") == "Danielito C. Vizcayño");
+            CHECK (tag (tags, "KEY") == "Dm");
+            // Tagging again replaces the block instead of adding a second one.
+            REQUIRE (app::writeFlacTags (file, { { "TITLE", "Again" } }).ok());
+            const auto again = app::readFlacTags (file);
+            REQUIRE (again.size() == 1);
+            CHECK (again.front().second == "Again");
+            CHECK (readBack (file).audio.getNumSamples() == audio.audio.getNumSamples());
+            continue;
+        }
+
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        REQUIRE (reader != nullptr);
+        const auto& meta = reader->metadataValues;
+        if (format == app::ExportFormat::wav)
+        {
+            CHECK (meta[juce::WavAudioFormat::riffInfoTitle] == "Door Half-Open");
+            CHECK (meta[juce::WavAudioFormat::riffInfoArtist] == "Danyel OZ");
+            CHECK (meta[juce::WavAudioFormat::riffInfoDateCreated] == "2026-11-26");
+            CHECK (meta[juce::WavAudioFormat::riffInfoComment].contains ("Key: Dm"));
+        }
+        else
+        {
+            CHECK (meta[juce::OggVorbisAudioFormat::id3title] == "Door Half-Open");
+            CHECK (meta[juce::OggVorbisAudioFormat::id3artist] == "Danyel OZ");
+            CHECK (meta[juce::OggVorbisAudioFormat::id3comment].contains ("Released: Single"));
+        }
+    }
+}
+
+TEST_CASE ("Stems are tagged with their part in the title", "[export][tags][stems]")
+{
+    TempDir tmp;
+    auto song = shortDemo();
+    song.info = creditedInfo();
+    auto o = twoBars();
+    o.format = app::ExportFormat::flac;
+    o.stems = app::StemMode::tracks;
+    o.tailSeconds = 0.0;
+    const auto out = app::exportSong (song, tmp.dir.getChildFile ("mix.flac"), o);
+    INFO (out.result.message());
+    REQUIRE (out.result.ok());
+    REQUIRE (out.files.size() > 1);
+    CHECK (tag (app::readFlacTags (out.files[0]), "TITLE") == "Door Half-Open");
+    CHECK (juce::String (tag (app::readFlacTags (out.files[1]), "TITLE")).startsWith ("Door Half-Open ("));
+}
+
+TEST_CASE ("MP3 export through LAME writes the song info", "[export][tags][mp3]")
+{
+    const auto lame = app::findLame();
+    if (! lame.existsAsFile())
+    {
+        SKIP ("LAME is not installed");
+    }
+    TempDir tmp;
+    auto song = shortDemo();
+    song.info = creditedInfo();
+    auto o = twoBars();
+    o.format = app::ExportFormat::mp3;
+    o.sampleRate = 44100.0;
+    o.tailSeconds = 0.0;
+    o.lameExecutable = lame;
+    const auto file = tmp.dir.getChildFile ("tagged.mp3");
+    const auto out = app::exportSong (song, file, o);
+    INFO (out.result.message());
+    REQUIRE (out.result.ok());
+    juce::MemoryBlock data;
+    REQUIRE (file.loadFileAsData (data));
+    REQUIRE (data.getSize() > 10);
+    CHECK (std::memcmp (data.getData(), "ID3", 3) == 0);
+    // UTF-16 text: look for the frame ids, and the title as UTF-16LE bytes.
+    const auto bytes = std::string (static_cast<const char*> (data.getData()), std::min<size_t> (data.getSize(), 8192));
+    for (const auto* frame : { "TIT2", "TPE1", "TCOM", "TKEY", "TRDA", "TXXX", "COMM" })
+        CHECK (bytes.find (frame) != std::string::npos);
+    const std::string utf16Title { 'D', '\0', 'o', '\0', 'o', '\0', 'r', '\0' };
+    CHECK (bytes.find (utf16Title) != std::string::npos);
 }
