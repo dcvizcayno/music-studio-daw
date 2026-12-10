@@ -37,6 +37,7 @@ namespace ms::app
 
         tempo.setCaption ("Tempo");
         tempo.setSuffix ("");
+        tempo.setTooltip ("Tempo in BPM: click to type a value (Enter sets it), or drag up and down (Shift for fine steps)");
         tempo.onGestureStart = [this] { studio.checkpoint(); };
         tempo.onChange = [this] (double bpm)
         {
