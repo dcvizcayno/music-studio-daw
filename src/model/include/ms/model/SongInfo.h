@@ -1,0 +1,97 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/** Song info (ADR-0058): the title, release type, key, recording date and the people who
+    made the song. Every field is required for a new song; songs saved before this existed
+    open with it empty and can be filled in later. Saved in the song file and written into
+    exported audio as tags. Pure model code, no JUCE. */
+namespace ms::model
+{
+    enum class SongField
+    {
+        title, author, released, songwriter, beat, lyrics, produced, mastered, mixed,
+        vocal, backgroundVocals, acousticGuitar, electricGuitar, keyboard, recordingEngineer,
+        key, dateRecorded
+    };
+
+    inline constexpr std::size_t songFieldCount = 17;
+
+    /** How a field is entered and checked. */
+    enum class SongFieldKind
+    {
+        text,      ///< free text (title, author)
+        person,    ///< a name; "Fill empty credits" and remembered defaults apply
+        release,   ///< one of releaseTypes()
+        key,       ///< one of songKeys()
+        date       ///< ISO 8601 calendar date, YYYY-MM-DD
+    };
+
+    /** Which group the form shows a field in. */
+    enum class SongFieldGroup { song, credits, performers };
+
+    struct SongFieldSpec
+    {
+        SongField field;
+        const char* label;     ///< shown in the form and in the credits text
+        const char* jsonKey;   ///< stable key in the song file; never rename
+        SongFieldKind kind;
+        SongFieldGroup group;
+    };
+
+    /** Every field, in the order the credits list them. The form groups them by `group`. */
+    [[nodiscard]] const std::array<SongFieldSpec, songFieldCount>& songFields() noexcept;
+    [[nodiscard]] const SongFieldSpec& songFieldSpec (SongField) noexcept;
+
+    /** "Single", "Album", "EP". */
+    [[nodiscard]] const std::vector<std::string>& releaseTypes();
+    /** The 24 keys as musicians write them: "C", "Db" ... "B", then "Cm", "C#m" ... "Bm". */
+    [[nodiscard]] const std::vector<std::string>& songKeys();
+
+    /** Longest value kept, in bytes of UTF-8. */
+    inline constexpr std::size_t maxSongFieldBytes = 200;
+
+    /** Trims, turns tabs and line breaks into spaces, drops other control characters and
+        cuts to maxSongFieldBytes without splitting a UTF-8 character. */
+    [[nodiscard]] std::string cleanSongText (std::string_view);
+
+    /** True for a real calendar date written YYYY-MM-DD (years 1000 to 9999). */
+    [[nodiscard]] bool isIsoDate (std::string_view) noexcept;
+
+    struct SongInfo
+    {
+        std::array<std::string, songFieldCount> values;
+
+        [[nodiscard]] std::string& operator[] (SongField f) noexcept { return values[static_cast<std::size_t> (f)]; }
+        [[nodiscard]] const std::string& operator[] (SongField f) const noexcept { return values[static_cast<std::size_t> (f)]; }
+
+        /** True when no field has a value (a song from before song info existed). */
+        [[nodiscard]] bool empty() const noexcept;
+        [[nodiscard]] bool operator== (const SongInfo&) const = default;
+    };
+
+    /** Why a value is not acceptable for its field, or an empty string when it is. */
+    [[nodiscard]] std::string songFieldProblem (SongField, std::string_view value);
+
+    /** Fields that are missing or invalid, in field order. Empty means the info is complete. */
+    [[nodiscard]] std::vector<SongField> songInfoProblems (const SongInfo&);
+    [[nodiscard]] inline bool isSongInfoComplete (const SongInfo& i) { return songInfoProblems (i).empty(); }
+
+    /** Cleans every value and drops a release type, key or date that is not valid. */
+    [[nodiscard]] SongInfo sanitised (SongInfo);
+
+    /** True for a value that says nobody did this role: "None", "N/A", "-" (any case). */
+    [[nodiscard]] bool isNobody (std::string_view);
+
+    /** Sets every empty person field to `name`. Returns how many it filled. */
+    int fillEmptyPeople (SongInfo&, std::string_view name);
+
+    /** The credits as "Label: value" lines (filled fields after the title and author), the
+        text used for comment tags. Roles marked as nobody (isNobody) are left out. Empty
+        when there is nothing to list. */
+    [[nodiscard]] std::string songCredits (const SongInfo&);
+}

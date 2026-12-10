@@ -266,10 +266,14 @@ namespace ms::app
         [[nodiscard]] double playhead() const noexcept { return audio.projectPlayer().playheadBeat(); }
 
         // Files
-        void newSong (bool demo);
+        /** Replaces the song with an empty or demo song that carries `info` (ADR-0058). */
+        void newSong (bool demo, const model::SongInfo& info = {});
+        /** Changes the song info as one undo step. */
+        void setSongInfo (const model::SongInfo&);
         core::Result saveTo (const juce::File&);
         core::Result openFrom (const juce::File&);
         [[nodiscard]] const juce::File& file() const noexcept { return currentFile; }
+        /** The song info's title, else the file name, else "Untitled song". */
         [[nodiscard]] juce::String songTitle() const;
         [[nodiscard]] juce::File recordingsFolder() const;
 

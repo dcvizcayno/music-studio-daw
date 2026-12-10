@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "views/ExportDialog.h"
+#include "views/SongInfoDialog.h"
 
 #include <ms/model/Controls.h>
 #include <ms/model/GeneralMidi.h>
@@ -22,7 +23,7 @@ namespace ms::app
 
         enum Command
         {
-            cmdNew = 1, cmdOpen, cmdSave, cmdSaveAs, cmdImportAudio, cmdImportMidi, cmdExport, cmdClearRecent, cmdQuit,
+            cmdNew = 1, cmdOpen, cmdSave, cmdSaveAs, cmdImportAudio, cmdImportMidi, cmdExport, cmdClearRecent, cmdQuit, cmdSongInfo,
             cmdUndo = 20, cmdRedo, cmdDelete, cmdSplit, cmdAddMarker, cmdSplitHands, cmdSettings,
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
@@ -513,17 +514,8 @@ namespace ms::app
         {
             if (! ok)
                 return;
-            juce::PopupMenu m;
-            m.addItem (1, "Empty song");
-            m.addItem (2, "Demo song");
-            m.showMenuAsync (juce::PopupMenu::Options(), [this] (int r)
-            {
-                if (r > 0)
-                {
-                    closeAllPluginEditors();
-                    studio.newSong (r == 2);
-                }
-            });
+            // The song info form chooses empty or demo, and only clears the project when confirmed (ADR-0058).
+            SongInfoDialog::show (studio, appSettings.get(), SongInfoDialog::Mode::newSong, [this] { closeAllPluginEditors(); });
         });
     }
 
@@ -561,7 +553,8 @@ namespace ms::app
         juce::PopupMenu m;
         if (index == 0)
         {
-            m.addItem (item (cmdNew, "New song", keys ('n', cmd)));
+            m.addItem (item (cmdNew, "New song...", keys ('n', cmd)));
+            m.addItem (item (cmdSongInfo, "Song info..."));
             m.addItem (item (cmdOpen, "Open...", keys ('o', cmd)));
             juce::PopupMenu recent;
             for (int i = 0; i < recentSongs.size() && i < 10; ++i)
@@ -706,6 +699,7 @@ namespace ms::app
         switch (c)
         {
             case cmdNew:          newSong(); break;
+            case cmdSongInfo:     SongInfoDialog::show (studio, appSettings.get(), SongInfoDialog::Mode::edit); break;
             case cmdOpen:         openSong(); break;
             case cmdSave:         saveSong (false); break;
             case cmdSaveAs:       saveSong (true); break;
@@ -934,7 +928,7 @@ namespace ms::app
 
         const auto folder = studio.userLibraryFolder().getChildFile ("Songs");
         folder.createDirectory();
-        chooser = std::make_unique<juce::FileChooser> ("Save song", folder.getChildFile (studio.songTitle() + songFileExtension),
+        chooser = std::make_unique<juce::FileChooser> ("Save song", folder.getChildFile (juce::File::createLegalFileName (studio.songTitle()) + songFileExtension),
                                                        juce::String ("*") + songFileExtension);
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                               [this, then] (const juce::FileChooser& fc)
@@ -1185,6 +1179,43 @@ namespace ms::app
             shoot (juce::String (n++).paddedLeft ('0', 2) + "-look-" + look.id);
         }
         setLook (savedLook, false);
+
+        // The song info form (ADR-0058) in every look, filled in, and once with missing fields.
+        {
+            model::SongInfo info;
+            info[model::SongField::title] = "Door Half-Open";
+            info[model::SongField::author] = "Danyel OZ";
+            info[model::SongField::released] = "Single";
+            info[model::SongField::key] = "D";
+            info[model::SongField::dateRecorded] = "2026-11-26";
+            (void) model::fillEmptyPeople (info, "Danielito C. Vizcayno");
+            auto snapshot = [&folder] (juce::Component& c, const juce::String& name)
+            {
+                juce::PNGImageFormat png;
+                juce::FileOutputStream out (folder.getChildFile (name + ".png"));
+                if (out.openedOk())
+                {
+                    out.setPosition (0);
+                    out.truncate();
+                    png.writeImageToStream (c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f), out);
+                }
+            };
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                SongInfoDialog form (studio, nullptr, SongInfoDialog::Mode::newSong);
+                form.setInfo (info);
+                snapshot (form, "29-song-info-" + look.id);
+            }
+            setLook (savedLook, false);
+            SongInfoDialog form (studio, nullptr, SongInfoDialog::Mode::edit);
+            auto partial = info;
+            for (const auto f : { model::SongField::beat, model::SongField::mastered, model::SongField::key, model::SongField::vocal })
+                partial[f].clear();
+            form.setInfo (partial);
+            (void) form.confirm();   // incomplete: marks the missing fields and changes nothing
+            snapshot (form, "30-song-info-missing-fields");
+        }
 
         studio.undo();
         assistant.setDemoReady (false);

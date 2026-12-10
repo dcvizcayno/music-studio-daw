@@ -58,6 +58,15 @@ namespace ms::app
         set (root, "loopStart", p.loopStartBeat);
         set (root, "loopEnd", p.loopEndBeat);
 
+        if (const auto info = model::sanitised (p.info); ! info.empty())
+        {
+            auto io = obj();
+            for (const auto& spec : model::songFields())
+                if (! info[spec.field].empty())
+                    set (io, spec.jsonKey, utf8 (info[spec.field]));
+            set (root, "songInfo", io);
+        }
+
         juce::Array<var> instruments;
         for (const auto& i : p.instruments)
         {
@@ -490,6 +499,14 @@ namespace ms::app
         p.loopEnabled = flag (root["loopEnabled"], true);
         p.loopStartBeat = num (root["loopStart"], 0.0);
         p.loopEndBeat = num (root["loopEnd"], 16.0);
+
+        if (const auto& io = root["songInfo"]; io.isObject())
+        {
+            for (const auto& spec : model::songFields())
+                if (const auto& v = io[spec.jsonKey]; v.isString())
+                    p.info[spec.field] = str (v);
+            p.info = model::sanitised (std::move (p.info));   // a hand-edited file cannot carry a bad key or date
+        }
 
         model::Id maxId = 0;
         auto track = [&maxId] (model::Id id) { maxId = std::max (maxId, id); return id; };
