@@ -503,6 +503,11 @@ namespace ms::model
         /** Adds a tempo point, or changes the one already at that beat. False when the beat is
             not after 0 or the map is full. bpm is clamped to 20..999. */
         bool setTempoPoint (double beat, double bpm);
+        /** Sets the song's starting tempo (clamped to 20..999). Audio clips that are not tempo
+            matched play their file by seconds (ADR-0033), so each keeps its start beat and gets
+            the length in beats (and fades) that covers the same seconds at the new tempo:
+            nothing is cut off at a faster tempo and no silence is added at a slower one. */
+        void setTempo (double bpm);
         void removeTempoPoint (size_t index);
         void sortTempoPoints();
 

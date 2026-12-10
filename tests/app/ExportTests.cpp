@@ -7,7 +7,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cstring>
+#include <string>
 
 using namespace ms;
 using Catch::Matchers::WithinAbs;
@@ -332,6 +334,67 @@ TEST_CASE ("Bus stems add up to the mix", "[export][stems]")
         }
     CHECK (peak > 0.01f);
     CHECK (worst < 1.0e-3f);
+}
+
+TEST_CASE ("Release Check does not ask for a limiter the master already has", "[export][release]")
+{
+    app::LoudnessReport r;
+    r.integratedLufs = -15.8f;
+    r.truePeakDbtp = -1.0f;
+    r.heldByCeiling = true;
+    const auto& target = app::releaseTargets().front();
+    auto said = [&] (const char* text)
+    {
+        const auto f = app::releaseCheck (r, target);
+        return std::any_of (f.begin(), f.end(), [&] (const std::string& s) { return s.find (text) != std::string::npos; });
+    };
+    CHECK (said ("A limiter on the master would let it get louder"));
+    r.masterLimiter = true;
+    CHECK_FALSE (said ("A limiter on the master would let it get louder"));
+    CHECK (said ("input gain"));
+}
+
+TEST_CASE ("A part that plays straight into the master gets its own bus stem, not a copy in every one", "[export][stems]")
+{
+    // Found in QA: a track left on the master (the mixer was full) played in every bus stem.
+    TempDir tmp;
+    auto song = shortDemo();
+    REQUIRE_FALSE (song.instruments.empty());
+    for (auto& i : song.instruments)
+        i.mixerChannel = 0;   // the whole rack straight into the master
+    const auto busCount = app::busStemChannels (song).size();
+    auto o = twoBars();
+    o.bitDepth = 32;
+    o.dither = false;
+    o.masterEffects = false;
+    o.masterEffectsOnStems = false;
+    o.stems = app::StemMode::buses;
+    o.stemNames = "{n}-{name}";
+    const auto out = app::exportSong (song, tmp.dir.getChildFile ("Mix.wav"), o);
+    REQUIRE (out.result.ok());
+    REQUIRE (out.files.size() == busCount + 2);   // the mix, each bus, and the direct stem
+    CHECK (out.files.back().getFileNameWithoutExtension().endsWith ("Direct to master"));
+
+    const auto mix = readBack (out.files[0]);
+    juce::AudioBuffer<float> sum (mix.audio.getNumChannels(), mix.audio.getNumSamples());
+    sum.clear();
+    for (size_t i = 1; i < out.files.size(); ++i)
+    {
+        const auto stem = readBack (out.files[i]);
+        REQUIRE (stem.audio.getNumSamples() == mix.audio.getNumSamples());
+        for (int c = 0; c < sum.getNumChannels(); ++c)
+            sum.addFrom (c, 0, stem.audio, c, 0, sum.getNumSamples());
+    }
+    float worst = 0.0f, peak = 0.0f;
+    for (int c = 0; c < sum.getNumChannels(); ++c)
+        for (int i = 0; i < sum.getNumSamples(); ++i)
+        {
+            worst = std::max (worst, std::abs (sum.getSample (c, i) - mix.audio.getSample (c, i)));
+            peak = std::max (peak, std::abs (mix.audio.getSample (c, i)));
+        }
+    CHECK (peak > 0.01f);
+    CHECK (worst < 1.0e-3f);
+    CHECK (readBack (out.files.back()).audio.getMagnitude (0, mix.audio.getNumSamples()) > 0.01f);
 }
 
 TEST_CASE ("Master effects can be left off the mix, and 88.2 kHz is written as asked", "[export]")

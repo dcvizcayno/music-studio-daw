@@ -400,14 +400,45 @@ namespace ms::app
         else if (o.stems == StemMode::buses)
         {
             const auto channels = busStemChannels (stemSong);
+            // Sources that play straight into the master (channel 0) are on no bus: keep them out
+            // of every bus stem and give them a stem of their own, so the stems add up to the mix.
+            auto silenceDirect = [] (model::Project& p)
+            {
+                for (auto& t : p.tracks)
+                    if (t.mixerChannel == 0)
+                        t.clips.erase (std::remove_if (t.clips.begin(), t.clips.end(),
+                                                       [] (const model::Clip& c) { return c.kind == model::ClipKind::audio; }),
+                                       t.clips.end());
+                for (auto& i : p.instruments)
+                    if (i.mixerChannel == 0)
+                        i.muted = true;
+                for (auto& pad : p.looper.pads)
+                    if (pad.mixerChannel == 0)
+                        pad.audioFile.clear();
+            };
             for (const auto c : channels)
             {
                 auto only = stemSong;
                 for (const auto other : channels)
                     if (other != c)
                         only.mixer[static_cast<size_t> (other)].directOut = -1;   // silent: only this path reaches the master
+                silenceDirect (only);
                 const auto& name = stemSong.mixer[static_cast<size_t> (c)].name;
                 stems.push_back ({ std::move (only), name.empty() ? "Channel " + std::to_string (c) : name, "bus" });
+            }
+            const bool direct = std::any_of (stemSong.tracks.begin(), stemSong.tracks.end(), [] (const model::Track& t)
+                                             {
+                                                 return t.mixerChannel == 0 && ! t.muted
+                                                     && std::any_of (t.clips.begin(), t.clips.end(), [] (const model::Clip& c) { return c.kind == model::ClipKind::audio; });
+                                             })
+                             || std::any_of (stemSong.instruments.begin(), stemSong.instruments.end(), [] (const model::Instrument& i) { return i.mixerChannel == 0 && ! i.muted; })
+                             || std::any_of (stemSong.looper.pads.begin(), stemSong.looper.pads.end(), [] (const auto& pad) { return pad.mixerChannel == 0 && ! pad.audioFile.empty(); });
+            if (direct)
+            {
+                auto only = stemSong;
+                for (const auto c : channels)
+                    only.mixer[static_cast<size_t> (c)].directOut = -1;
+                stems.push_back ({ std::move (only), "Direct to master", "bus" });
             }
         }
 
@@ -467,6 +498,9 @@ namespace ms::app
         }
         report.gainDb = gainDb;
         report.heldByCeiling = held;
+        report.masterLimiter = ! song.mixer.empty()
+                            && std::any_of (song.mixer[0].effects.begin(), song.mixer[0].effects.end(),
+                                            [] (const model::Effect& e) { return e.type == "limiter" && ! e.bypassed; });
         out.files.push_back (target);
         out.report = report;
 
@@ -528,7 +562,10 @@ namespace ms::app
             out.push_back ("Loudness " + num (r.integratedLufs) + " LUFS is " + num (-diff) + " LU quieter than " + num (t.lufs)
                            + " LUFS. Some services turn quiet songs up only as far as the peaks allow.");
         if (r.heldByCeiling)
-            out.push_back ("Normalizing stopped at the peak ceiling before reaching the target. A limiter on the master would let it get louder.");
+            out.push_back (r.masterLimiter
+                               ? "Normalizing stopped at the peak ceiling before reaching the target. Export normalizing only adds gain, it does not limit: "
+                                 "raise the master limiter's input gain instead, then export without normalizing."
+                               : "Normalizing stopped at the peak ceiling before reaching the target. A limiter on the master would let it get louder.");
         if (out.empty())
             out.push_back ("Ready: " + num (r.integratedLufs) + " LUFS, true peak " + num (r.truePeakDbtp) + " dBTP, no clipping.");
         return out;
