@@ -530,8 +530,10 @@ namespace ms::app
             tool ("apply_mix_preset", "{\"track_id\":" + idOf ("7 ") + ",\"preset\":\"smooth_pad\"}");
             tool ("set_reverb_space", "{\"track_id\":" + idOf ("0 ") + ",\"character\":\"plate\",\"amount\":0.2}");
             tool ("set_reverb_space", "{\"track_id\":" + idOf ("1 ") + ",\"character\":\"plate\",\"amount\":0.3}");
-            tool ("set_reverb_space", "{\"track_id\":" + idOf ("4 ") + ",\"character\":\"room\",\"amount\":0.15}");
-            tool ("set_reverb_space", "{\"track_id\":" + idOf ("5 ") + ",\"character\":\"room\",\"amount\":0.15}");
+            // Guitar and keys share the vocals' plate: with 9 stems, 5 role buses and a reverb the
+            // 16-channel mixer has room for one more return, which the delay takes below.
+            tool ("set_reverb_space", "{\"track_id\":" + idOf ("4 ") + ",\"character\":\"plate\",\"amount\":0.1}");
+            tool ("set_reverb_space", "{\"track_id\":" + idOf ("5 ") + ",\"character\":\"plate\",\"amount\":0.1}");
             juce::Array<int> roleBuses;   // the role buses create_role_buses made (not the reverb returns)
             for (size_t c = 1; c < song.mixer.size(); ++c)
             {
@@ -559,6 +561,35 @@ namespace ms::app
             put (d, "tracks", tracksInfo (song));
             put (d, "mixer", mixerInfo (song));
             log.step ("delivery mix", d);
+
+            // Gain staging: the presets' makeup gain leaves the mix hot. Bring every channel that
+            // feeds the master down together (the balance stays) so the mix sits near -18 LUFS
+            // before the master chain.
+            {
+                ExportOptions pre = linear();
+                const auto probe = a.out.getChildFile ("G probe pre.wav");
+                const auto r = exportSong (song, probe, pre);
+                probe.deleteFile();
+                auto s = obj();
+                put (s, "preMasterLufs", r.report.integratedLufs);
+                put (s, "preMasterPeakDbfs", r.report.samplePeakDbfs);
+                if (r.result.ok() && r.report.integratedLufs > -18.0f)
+                {
+                    const auto trimDb = -18.0f - r.report.integratedLufs;
+                    const auto g = juce::Decibels::decibelsToGain (trimDb);
+                    juce::StringArray trimmed;
+                    for (size_t c = 1; c < song.mixer.size(); ++c)
+                        if (song.mixer[c].output == 0 && song.mixer[c].directOut == 0)
+                        {
+                            song.mixer[c].volume *= g;
+                            noDelay.mixer[c].volume *= g;
+                            trimmed.add (juce::String::fromUTF8 (song.mixer[c].name.c_str()));
+                        }
+                    put (s, "trimDb", trimDb);
+                    put (s, "trimmed", trimmed);
+                }
+                log.step ("gain staging", s);
+            }
 
             auto o = linear();
             o.tailSeconds = 3.0;
