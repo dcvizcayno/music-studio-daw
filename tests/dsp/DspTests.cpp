@@ -126,7 +126,36 @@ TEST_CASE ("limiter never lets a sample past the ceiling", "[dsp]")
     run (*fx, s);
     CHECK (peakDb (s.l) <= -1.0f + 0.01f);
     CHECK (peakDb (s.r) <= -1.0f + 0.01f);
-    CHECK (fx->latencySamples() == 72);
+    CHECK (fx->latencySamples() == 72 + 15);   // look-ahead plus the true-peak interpolator's reach
+}
+
+TEST_CASE ("limiter holds the true peak, not just the samples, under the ceiling", "[dsp]")
+{
+    // Found in the stems QA: a -1 dB ceiling gave -0.65 dBTP. A quarter-rate sine at 45 degrees
+    // has samples at 0.707 of its peak, so a sample-peak limiter lets the true peak through 3 dB high.
+    auto truePeak = [] (const Stereo& s)
+    {
+        LoudnessMeter m;
+        m.prepare (48000.0);
+        m.process (s.l.data(), s.r.data(), static_cast<int> (s.l.size()));
+        return m.reading().truePeakDb;
+    };
+    auto quarter = sine (48000.0, 1.0, 12000.0, 2.0f, std::numbers::pi / 4.0);
+    REQUIRE (truePeak (quarter) > 5.5f);
+    auto fx = make (EffectType::limiter);
+    set (*fx, "ceiling", -1.0f);
+    run (*fx, quarter);
+    CHECK (truePeak (quarter) <= -1.0f + 0.1f);
+    CHECK (peakDb (quarter.l) <= -3.5f);   // the samples sit about 3 dB under it
+
+    std::mt19937 rng (11);
+    std::uniform_real_distribution<float> d (-1.0f, 1.0f);
+    Stereo noise (48000);
+    for (size_t i = 0; i < noise.l.size(); ++i) { noise.l[i] = 2.0f * d (rng); noise.r[i] = 2.0f * d (rng); }
+    auto again = make (EffectType::limiter);
+    set (*again, "ceiling", -1.0f);
+    run (*again, noise);
+    CHECK (truePeak (noise) <= -1.0f + 0.5f);   // full-band noise: both 4x estimates miss a little near Nyquist
 }
 
 TEST_CASE ("compressor settles at threshold plus over divided by ratio", "[dsp]")
