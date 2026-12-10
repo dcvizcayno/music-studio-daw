@@ -498,7 +498,7 @@ namespace ms::app
             {
                 auto& song = owner.studio.project();
                 const auto before = song;
-                if (song.setTempoPoint (beat, bpm))
+                if (song.setTempoPoint (beat, bpm, true))
                 {
                     owner.studio.checkpointFrom (before);
                     owner.studio.changed();
@@ -518,7 +518,7 @@ namespace ms::app
             {
                 auto& song = owner.studio.project();
                 const auto before = song;
-                if (song.setTempoPoint (pt.beat, bpm))
+                if (song.setTempoPoint (pt.beat, bpm, true))
                 {
                     owner.studio.checkpointFrom (before);
                     owner.studio.changed();
@@ -532,7 +532,7 @@ namespace ms::app
             if (index < 0 || index >= static_cast<int> (song.tempoPoints.size()))
                 return;
             owner.studio.checkpoint();
-            song.removeTempoPoint (static_cast<size_t> (index));
+            song.removeTempoPoint (static_cast<size_t> (index), true);
             owner.studio.changed();
         }
 

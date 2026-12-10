@@ -816,10 +816,16 @@ namespace ms::model
     double Project::secondsAt (double beat) const noexcept { return tempo::secondsAt (bpm, tempoPoints, beat); }
     double Project::beatAt (double seconds) const noexcept { return tempo::beatAt (bpm, tempoPoints, seconds); }
 
-    bool Project::setTempoPoint (double beat, double newBpm)
+    bool Project::setTempoPoint (double beat, double newBpm, bool keepAudioTime)
     {
         if (! (beat > 1.0e-6) || ! std::isfinite (beat) || ! std::isfinite (newBpm))
             return false;
+        if (keepAudioTime)
+        {
+            bool ok = false;
+            keepAudioSeconds ([&] { ok = setTempoPoint (beat, newBpm, false); });
+            return ok;
+        }
         newBpm = std::clamp (newBpm, 20.0, 999.0);
         for (auto& pt : tempoPoints)
             if (std::abs (pt.beat - beat) < 1.0e-6)
@@ -841,7 +847,12 @@ namespace ms::model
         if (! std::isfinite (newBpm))
             return;
         newBpm = std::clamp (newBpm, 20.0, 999.0);
+        keepAudioSeconds ([&] { bpm = newBpm; });
+        changed();
+    }
 
+    void Project::keepAudioSeconds (const std::function<void()>& edit)
+    {
         struct Timed { Clip* clip; double seconds, fadeIn, fadeOut; };
         std::vector<Timed> timed;
         for (auto& t : tracks)
@@ -851,7 +862,7 @@ namespace ms::model
                                        secondsBetween (c.startBeat, c.startBeat + c.fadeInBeats),
                                        secondsBetween (c.endBeat() - c.fadeOutBeats, c.endBeat()) });
 
-        bpm = newBpm;
+        edit();
 
         for (auto& t : timed)
         {
@@ -861,11 +872,15 @@ namespace ms::model
             c.fadeOutBeats = t.fadeOut > 0.0 ? c.endBeat() - beatAt (secondsAt (c.endBeat()) - t.fadeOut) : 0.0;
             c.clampFades();
         }
-        changed();
     }
 
-    void Project::removeTempoPoint (size_t index)
+    void Project::removeTempoPoint (size_t index, bool keepAudioTime)
     {
+        if (keepAudioTime)
+        {
+            keepAudioSeconds ([&] { removeTempoPoint (index, false); });
+            return;
+        }
         if (index < tempoPoints.size())
         {
             tempoPoints.erase (tempoPoints.begin() + static_cast<std::ptrdiff_t> (index));
