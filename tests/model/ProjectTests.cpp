@@ -433,6 +433,60 @@ TEST_CASE ("The tempo map converts between beats and seconds", "[model][tempo]")
         CHECK (std::abs (p.beatAt (p.secondsAt (beat)) - beat) < 1.0e-9);
 }
 
+TEST_CASE ("Changing the tempo keeps audio clips the same length in seconds", "[model][tempo]")
+{
+    // Found in QA: stems imported at 120 BPM, then the song set to 106, ran 19 s past their end.
+    Project p;
+    p.bpm = 120.0;
+    const auto track = p.addTrack ("Vocals");
+    const auto clipId = p.addAudioClip (track, "vocals.wav", 4.0, 293.04);   // 146.52 s at 120 BPM
+    auto* clip = p.findClip (clipId);
+    REQUIRE (clip != nullptr);
+    clip->fadeInBeats = 2.0;    // 1 s
+    clip->fadeOutBeats = 4.0;   // 2 s
+    const auto start = p.secondsAt (clip->startBeat);
+
+    for (const double bpm : { 106.0, 140.0, 61.5 })
+    {
+        p.setTempo (bpm);
+        CHECK (p.bpm == bpm);
+        CHECK (clip->startBeat == 4.0);
+        CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - 146.52) < 1.0e-6);
+        CHECK (std::abs (p.secondsAt (clip->startBeat) - start * 120.0 / bpm) < 1.0e-9);
+        CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->startBeat + clip->fadeInBeats) - 1.0) < 1.0e-6);
+        CHECK (std::abs (p.secondsBetween (clip->endBeat() - clip->fadeOutBeats, clip->endBeat()) - 2.0) < 1.0e-6);
+        CHECK (std::abs (p.secondsAt (p.contentEndBeat()) - p.secondsAt (clip->endBeat())) < 1.0e-6);
+    }
+
+    // With a tempo change inside the clip the seconds still hold.
+    // Tempo points added, changed or removed as an edit keep the seconds too ...
+    REQUIRE (p.setTempoPoint (64.0, 90.0, true));
+    CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - 146.52) < 1.0e-6);
+    p.setTempo (128.0);
+    CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - 146.52) < 1.0e-6);
+    REQUIRE (p.setTempoPoint (64.0, 150.0, true));
+    CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - 146.52) < 1.0e-6);
+    p.removeTempoPoint (0, true);
+    CHECK (p.tempoPoints.empty());
+    CHECK (std::abs (p.secondsBetween (clip->startBeat, clip->endBeat()) - 146.52) < 1.0e-6);
+    // ... but loading a song (no keepAudioTime) takes the saved beats as they are.
+    const auto beats = clip->lengthBeats;
+    REQUIRE (p.setTempoPoint (64.0, 90.0));
+    CHECK (clip->lengthBeats == beats);
+    p.removeTempoPoint (0);
+
+    // A tempo-matched clip follows the song tempo in beats instead.
+    const auto matchedId = p.addAudioClip (track, "loop.wav", 0.0, 8.0);
+    auto* matched = p.findClip (matchedId);
+    REQUIRE (matched != nullptr);
+    enableTempoMatch (*matched, 100.0);
+    p.setTempo (90.0);
+    CHECK (matched->lengthBeats == 8.0);
+
+    p.setTempo (5000.0);
+    CHECK (p.bpm == 999.0);
+}
+
 TEST_CASE ("Track inputs read and print as devices label them", "[model][tracks][inputs]")
 {
     using ms::model::TrackInput;

@@ -501,9 +501,18 @@ namespace ms::model
         /** How many beats `seconds` of audio covers when it starts at `startBeat`. */
         [[nodiscard]] double beatsForSeconds (double startBeat, double seconds) const noexcept { return beatAt (secondsAt (startBeat) + seconds) - startBeat; }
         /** Adds a tempo point, or changes the one already at that beat. False when the beat is
-            not after 0 or the map is full. bpm is clamped to 20..999. */
-        bool setTempoPoint (double beat, double bpm);
-        void removeTempoPoint (size_t index);
+            not after 0 or the map is full. bpm is clamped to 20..999. With keepAudioTime (every
+            edit a person or the co-producer makes), audio clips keep their seconds as setTempo()
+            describes; loading a file leaves it off, since the saved lengths already fit the map. */
+        bool setTempoPoint (double beat, double bpm, bool keepAudioTime = false);
+        /** Sets the song's starting tempo (clamped to 20..999). Audio clips that are not tempo
+            matched play their file by seconds (ADR-0033), so each keeps its start beat and gets
+            the length in beats (and fades) that covers the same seconds at the new tempo:
+            nothing is cut off at a faster tempo and no silence is added at a slower one. */
+        void setTempo (double bpm);
+        void removeTempoPoint (size_t index, bool keepAudioTime = false);
+        /** Runs a tempo-map edit so that audio clips keep their length (and fades) in seconds. */
+        void keepAudioSeconds (const std::function<void()>& edit);
         void sortTempoPoints();
 
         // Markers
