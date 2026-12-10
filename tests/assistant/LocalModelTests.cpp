@@ -591,3 +591,20 @@ TEST_CASE ("A local model reports server problems and can be stopped", "[assista
         CHECK (client.complete ({}, cancel).error.contains ("only talks to a model server on this computer"));
     }
 }
+
+TEST_CASE ("Ollama's loaded models report how much sits in GPU memory", "[assistant][local]")
+{
+    const auto body = R"({"models":[
+        {"name":"qwen3.5:9b","model":"qwen3.5:9b","size":7000000000,"size_vram":7000000000,"context_length":32768},
+        {"name":"big:27b","size":20000000000,"size_vram":5000000000,"context_length":4096},
+        {"model":"cpu-only","size":1000,"size_vram":0}]})";
+    const auto models = ms::assistant::LocalModelClient::parseLoadedModels (body);
+    REQUIRE (models.size() == 3);
+    CHECK (models[0].gpuPercent() == 100);
+    CHECK (models[0].contextLength == 32768);
+    CHECK (models[1].gpuPercent() == 25);
+    CHECK (models[2].name == "cpu-only");
+    CHECK (models[2].gpuPercent() == 0);
+    CHECK (ms::assistant::LocalModelClient::parseLoadedModels ("not json").empty());
+    CHECK (ms::assistant::LocalModelClient::parseLoadedModels (R"({"models":[]})").empty());
+}

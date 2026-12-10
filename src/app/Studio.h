@@ -2,6 +2,7 @@
 
 #include "AudioEdit.h"
 #include "SessionRecovery.h"
+#include "SetupSettings.h"
 
 #include <ms/engine/JuceAudioEngine.h>
 #include <ms/engine/PluginCatalog.h>
@@ -67,6 +68,13 @@ namespace ms::app
         [[nodiscard]] bool isScanningPlugins() const noexcept { return scanner != nullptr; }
         /** "Scanning 3 of 12: Name.vst3", or empty when no scan runs. */
         [[nodiscard]] juce::String pluginScanStatus() const { return scanStatus; }
+
+        // Folders (Setup > Files)
+        [[nodiscard]] const setup::Folders& folders() const noexcept { return userFolders; }
+        /** Takes effect on the next Browser rescan and plugin scan. */
+        void setFolders (setup::Folders f) { userFolders = std::move (f); }
+        /** The standard plugin folders plus the user's own. */
+        [[nodiscard]] juce::Array<juce::File> pluginFolders() const;
 
         // Selection
         [[nodiscard]] model::Id selectedPattern() const noexcept { return patternSel; }
@@ -376,6 +384,7 @@ namespace ms::app
         bool lastPlaying = false;
         juce::String message;
         juce::String deviceError;
+        setup::Folders userFolders;
 
         juce::ListenerList<Listener> listeners;
 

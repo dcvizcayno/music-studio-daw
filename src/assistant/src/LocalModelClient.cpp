@@ -699,6 +699,46 @@ namespace ms::assistant
         return 0;
     }
 
+    std::vector<LocalModelClient::LoadedModel> LocalModelClient::parseLoadedModels (const juce::String& body)
+    {
+        std::vector<LoadedModel> out;
+        const auto json = juce::JSON::parse (body);
+        if (const auto* models = json["models"].getArray())
+            for (const auto& m : *models)
+            {
+                LoadedModel l;
+                l.name = m["name"].toString();
+                if (l.name.isEmpty())
+                    l.name = m["model"].toString();
+                l.bytes = static_cast<juce::int64> (m["size"]);
+                l.gpuBytes = static_cast<juce::int64> (m["size_vram"]);
+                l.contextLength = static_cast<int> (m["context_length"]);
+                if (l.name.isNotEmpty())
+                    out.push_back (l);
+            }
+        return out;
+    }
+
+    juce::String LocalModelClient::ollamaLoadedModels (const LocalModelSettings& s, std::vector<LoadedModel>& out, int timeoutMs)
+    {
+        out.clear();
+        if (const auto problem = s.checkUrl(); problem.isNotEmpty())
+            return problem;
+        auto root = serverRoot (s);
+        if (! root.endsWith ("/v1"))
+            return "The server address should end in /v1 (for Ollama: http://localhost:11434/v1).";
+        root = root.dropLastCharacters (3);
+        int status = 0;
+        auto stream = juce::URL (root + "/api/ps").createInputStream (
+            juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress).withConnectionTimeoutMs (timeoutMs).withStatusCode (&status));
+        if (stream == nullptr || status == 0)
+            return "Nothing is answering at " + root + ". Start Ollama, then check again.";
+        if (status != 200)
+            return "This server does not report GPU use (HTTP " + juce::String (status) + "). Ollama does; LM Studio and llama.cpp show it in their own window.";
+        out = parseLoadedModels (stream->readEntireStreamAsString());
+        return {};
+    }
+
     juce::String LocalModelClient::listModels (const LocalModelSettings& s, juce::StringArray& models, int timeoutMs)
     {
         models.clear();

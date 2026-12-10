@@ -74,7 +74,7 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **P0 | Setup.** D with two supported buffer sizes and headphones.
 
-1. Open Edit > Audio Settings. On Windows repeat with each available WASAPI, ASIO and DirectSound backend. Select an output, 48 kHz and 256 samples where available.
+1. Open Setup > Audio (Ctrl+,). On Windows repeat with each available WASAPI, ASIO and DirectSound backend. Select an output, 48 kHz and 256 samples where available.
 
 2. Play T, change to a second supported buffer size, then restart the app. Compare displayed latency and saved settings.
 

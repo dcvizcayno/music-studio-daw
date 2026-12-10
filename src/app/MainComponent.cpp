@@ -31,6 +31,7 @@ namespace ms::app
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
+            cmdSetupAudio = 85, cmdSetupMidi, cmdSetupFiles, cmdSetupLocalAi,
             cmdImportVideo = 90, cmdVideoLane, cmdVideoPlayer, cmdRemoveVideo,
             cmdRecentBase = 100,   // + index
             cmdLookBase = 200      // + index
@@ -174,14 +175,13 @@ namespace ms::app
             showDock (Dock::rack);
         };
 
-        {
-            juce::PropertiesFile::Options o;
-            o.applicationName = "app";
-            o.folderName = "Music Studio";
-            o.filenameSuffix = ".settings";
-            o.osxLibrarySubFolder = "Application Support";
-            appSettings = std::make_unique<juce::PropertiesFile> (o);
-        }
+        appSettings = std::make_unique<juce::PropertiesFile> (setup::appSettingsOptions());
+        // Keep the audio and MIDI device choices (made here or in the driver's own panel), and
+        // switch on MIDI inputs the first time they appear.
+        deviceWatcher.onChange = [this] { saveDeviceState(); };
+        studio.engine().deviceManager().addChangeListener (&deviceWatcher);
+        enableNewMidiInputs();
+        midiDevicesConnection = juce::MidiDeviceListConnection::make ([this] { enableNewMidiInputs(); });
         transport.onPickLook = [this] { showLookMenu(); };
         {
             // Recording options (ADR-0034). Older settings kept the count-in as "countInBars".
@@ -223,6 +223,8 @@ namespace ms::app
 
     MainComponent::~MainComponent()
     {
+        studio.engine().deviceManager().removeChangeListener (&deviceWatcher);
+        setupWindow.reset();
        #if JUCE_MAC
         juce::MenuBarModel::setMacMainMenu (nullptr);
        #endif
@@ -388,6 +390,7 @@ namespace ms::app
         if (key == juce::KeyPress ('.', cmd, 0)
             || key == juce::KeyPress ('p', cmd | shift, 0))        { studio.panic(); return true; }
         if (key == juce::KeyPress ('q', cmd, 0))                   { perform (cmdQuit); return true; }
+        if (key == juce::KeyPress (',', cmd, 0))                   { perform (cmdSetupAudio); return true; }
         if (key == juce::KeyPress ('t', cmd, 0))                   { perform (cmdAddAudioTrack); return true; }
         if (key == juce::KeyPress ('t', cmd | shift, 0))           { perform (cmdAddMidiTrack); return true; }
         if (key.getModifiers() == juce::ModifierKeys (cmd) && key.getKeyCode() >= '1' && key.getKeyCode() <= '9')
@@ -533,7 +536,9 @@ namespace ms::app
         {
             if (! ok)
                 return;
-            chooser = std::make_unique<juce::FileChooser> ("Open a song", studio.userLibraryFolder(), juce::String ("*") + songFileExtension);
+            const auto songs = studio.folders().songs;
+            chooser = std::make_unique<juce::FileChooser> ("Open a song", songs.isDirectory() ? songs : studio.userLibraryFolder(),
+                                                           juce::String ("*") + songFileExtension);
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this] (const juce::FileChooser& fc)
                                   {
@@ -551,7 +556,7 @@ namespace ms::app
     // Menu bar ---------------------------------------------------------------------------------
     juce::StringArray MainComponent::getMenuBarNames()
     {
-        return { "File", "Edit", "View", "Transport", "Help" };
+        return { "File", "Edit", "View", "Transport", "Setup", "Help" };
     }
 
     juce::PopupMenu MainComponent::getMenuForIndex (int index, const juce::String&)
@@ -621,8 +626,6 @@ namespace ms::app
             m.addItem (item (cmdAddBusTrack, "Add bus"));
             m.addItem (item (cmdAddFolder, "Add folder"));
             m.addItem (item (cmdRemoveTrack, "Remove selected track", {}, studio.project().trackIndex (studio.selectedTrack()) >= 0));
-            m.addSeparator();
-            m.addItem (item (cmdSettings, "Audio and MIDI settings..."));
         }
         else if (index == 2)
         {
@@ -671,6 +674,13 @@ namespace ms::app
             m.addItem (item (cmdEngine, "Audio engine on", {}, true, studio.engineRunning()));
         }
         else if (index == 4)
+        {
+            m.addItem (item (cmdSetupAudio, "Audio...", keys (',', cmd)));
+            m.addItem (item (cmdSetupMidi, "MIDI..."));
+            m.addItem (item (cmdSetupFiles, "Files..."));
+            m.addItem (item (cmdSetupLocalAi, "Local AI..."));
+        }
+        else if (index == 5)
         {
            #if ! JUCE_MAC
             m.addItem (item (cmdAbout, "About Music Studio"));
@@ -751,6 +761,10 @@ namespace ms::app
             case cmdAddMarker:    studio.addMarker (studio.playhead()); break;
             case cmdSplitHands:   studio.splitIntoHands (studio.selectedInstrument()); break;
             case cmdSettings:     showSettings(); break;
+            case cmdSetupAudio:   showSetup (SetupWindow::Page::audio); break;
+            case cmdSetupMidi:    showSetup (SetupWindow::Page::midi); break;
+            case cmdSetupFiles:   showSetup (SetupWindow::Page::files); break;
+            case cmdSetupLocalAi: showSetup (SetupWindow::Page::localAi); break;
             case cmdBrowser:      toggleBrowser(); break;
             case cmdAssistant:    toggleAssistant(); break;
             case cmdRack:         showDock (Dock::rack); break;
@@ -815,7 +829,7 @@ namespace ms::app
             "Song\n"
             "  Ctrl+N  new      Ctrl+O  open      Ctrl+S  save      Ctrl+Shift+S  save as\n"
             "  Ctrl+I  import MIDI      Ctrl+Shift+I  import audio      Ctrl+E  export\n"
-            "  Ctrl+Z  undo      Ctrl+Shift+Z or Ctrl+Y  redo      Ctrl+Q  quit\n\n"
+            "  Ctrl+Z  undo      Ctrl+Shift+Z or Ctrl+Y  redo      Ctrl+Q  quit      Ctrl+,  setup\n\n"
             "Arrangement\n"
             "  1-5  smart, range, razor, pen, eraser      S  split      Delete  delete selection\n"
             "  Ctrl-drag  copy clip      Alt-drag  slip contents      Ctrl-drag right edge  loop audio\n"
@@ -932,7 +946,7 @@ namespace ms::app
             return;
         }
 
-        const auto folder = studio.userLibraryFolder().getChildFile ("Songs");
+        const auto folder = studio.folders().songs;   // Setup > Files
         folder.createDirectory();
         chooser = std::make_unique<juce::FileChooser> ("Save song", folder.getChildFile (studio.songTitle() + songFileExtension),
                                                        juce::String ("*") + songFileExtension);
@@ -1024,16 +1038,58 @@ namespace ms::app
 
     void MainComponent::showSettings()
     {
-        auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (studio.engine().deviceManager(), 0, 2, 0, 2,
-                                                                              true, false, true, false);
-        selector->setSize (560, 460);
-        juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned (selector.release());
-        options.dialogTitle = "Audio and MIDI settings";
-        options.dialogBackgroundColour = colour::panel;
-        options.useNativeTitleBar = true;
-        options.resizable = false;
-        options.launchAsync();
+        showSetup (SetupWindow::Page::audio);
+    }
+
+    void MainComponent::showSetup (SetupWindow::Page page)
+    {
+        if (setupWindow == nullptr)
+        {
+            SetupWindow::Hooks hooks;
+            hooks.foldersChanged = [this] { browser.rescan(); };
+            hooks.openCoProducerSettings = [this]
+            {
+                if (! assistantVisible)
+                    toggleAssistant();
+                assistant.showSettings();
+            };
+            setupWindow = std::make_unique<SetupWindow> (studio, *appSettings, std::move (hooks));
+        }
+        setupWindow->showPage (page);
+    }
+
+    void MainComponent::saveDeviceState()
+    {
+        if (appSettings == nullptr)
+            return;
+        // Null while the device is the system default and nothing was chosen: nothing to keep.
+        if (auto xml = studio.engine().deviceManager().createStateXml())
+        {
+            appSettings->setValue (setup::key::audioDevice, xml.get());
+            appSettings->saveIfNeeded();
+        }
+    }
+
+    void MainComponent::enableNewMidiInputs()
+    {
+        if (appSettings == nullptr)
+            return;
+        auto known = juce::StringArray::fromLines (appSettings->getValue ("knownMidiInputs"));
+        known.removeEmptyStrings();
+        bool changed = false;
+        for (const auto& info : juce::MidiInput::getAvailableDevices())
+            if (! known.contains (info.identifier))
+            {
+                known.add (info.identifier);
+                studio.engine().deviceManager().setMidiInputDeviceEnabled (info.identifier, true);
+                applog::write ("MIDI input found and switched on: " + info.name);
+                changed = true;
+            }
+        if (changed)
+        {
+            appSettings->setValue ("knownMidiInputs", known.joinIntoString ("\n"));
+            appSettings->saveIfNeeded();
+        }
     }
 
     // Screenshots ----------------------------------------------------------------------------
@@ -1434,6 +1490,38 @@ namespace ms::app
             showDock (Dock::score);
             shoot ("24-score");
             studio.undo();
+        }
+
+        // Setup: every page in the first look, and the Audio page in every look.
+        {
+            auto shootSetup = [&] (SetupWindow::Page page, const juce::String& name)
+            {
+                showSetup (page);
+                auto& content = setupWindow->content();
+                content.setSize (900, 760);
+                const auto image = content.createComponentSnapshot (content.getLocalBounds(), true, 1.0f);
+                juce::PNGImageFormat png;
+                juce::FileOutputStream out (folder.getChildFile (name + ".png"));
+                if (out.openedOk())
+                {
+                    out.setPosition (0);
+                    out.truncate();
+                    png.writeImageToStream (image, out);
+                }
+            };
+            shootSetup (SetupWindow::Page::audio, "29-setup-audio");
+            shootSetup (SetupWindow::Page::midi, "30-setup-midi");
+            shootSetup (SetupWindow::Page::files, "31-setup-files");
+            shootSetup (SetupWindow::Page::localAi, "32-setup-local-ai");
+            const auto savedSetupLook = currentLook().id;
+            for (const auto& look : looks())
+                if (look.id != looks().front().id)
+                {
+                    setLook (look.id, false);
+                    shootSetup (SetupWindow::Page::audio, "33-setup-audio-" + look.id);
+                }
+            setLook (savedSetupLook, false);
+            setupWindow->setVisible (false);
         }
 
         if (offline)

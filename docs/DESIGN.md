@@ -75,6 +75,7 @@ Widgets live in src/app/ui/Widgets.h and are reused, never re-drawn per view.
 - **Panel header:** `ui::drawPanelHeader` draws serif sentence case or caps labels depending on the look.
 - **Mixer strip:** name, effect slots (green dot = on, faint = bypassed, a warning-colour bar under dynamics shows gain reduction), send rows (the fill is the level; drag sideways to change it), pan with mute and solo on one row, fader and meter, the output pill ("→ Master" or a bus), and the dB readout. The master strip shows S, I and TP loudness instead of sends and output.
 - **Effect editor:** a card with a serif title, one-line description, one knob per parameter with its value in mono figures, an On toggle, and for dynamics a sidechain picker and a gain-reduction bar. Opens as a call-out from the mixer slot.
+- **Setup window:** a rail of pages on `canvas` (icon, name, one-line caption; the open page has an `accentSoft` fill, keyboard focus an `accent` ring, arrow keys move between pages) and a form on `panel`: page title, intro in `textDim`, sections divided by a hairline (caps labels or serif headings by look), a 168 px label column, controls on the right, hints in `textFaint` under the control. Warnings keep their text in `text` and carry a `warning` bar at the left, so meaning never rests on the warning colour's contrast. Screenshots: 29 to 33.
 - **Co-producer panel:** chat bubbles use `accentSoft`; changes use `success`; problems use `warning` and `danger`.
 
 ## 7. Rules for contributors (and agents)
