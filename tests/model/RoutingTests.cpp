@@ -305,3 +305,29 @@ TEST_CASE ("Removing a rack instrument frees its channel when nothing else uses 
     CHECK (routing::removeInstrument (p, b));
     CHECK (p.mixer.size() == n - 1);
 }
+
+TEST_CASE ("Imports fill the template's empty audio tracks first", "[routing][import]")
+{
+    // Found in QA: nine stems in a new song took channels 9 to 16 and the last fell onto the
+    // master, while the template's four empty "Audio N" tracks kept their channels idle.
+    Project p;
+    p.mixer.resize (1);
+    const auto a1 = p.addTrack ("Audio 1", TrackKind::audio);
+    const auto a2 = p.addTrack ("Audio 2", TrackKind::audio);
+    const auto bass = p.addTrack ("Bass", TrackKind::audio);
+    p.findTrack (a1)->mixerChannel = 0;
+    p.findTrack (a2)->mixerChannel = 0;
+    p.findTrack (bass)->mixerChannel = 0;
+    REQUIRE (routing::giveTrackChannel (p, a1) > 0);
+    REQUIRE (routing::giveTrackChannel (p, a2) > 0);
+    REQUIRE (routing::giveTrackChannel (p, bass) > 0);
+
+    CHECK (routing::emptyTemplateTrack (p) == a1);
+    REQUIRE (p.addAudioClip (a1, "lead.wav", 0.0, 8.0) != invalidId);
+    CHECK (routing::emptyTemplateTrack (p) == a2);           // a1 is in use now
+    p.mixer[static_cast<size_t> (p.findTrack (a2)->mixerChannel)].name = "Lead vox";
+    CHECK (routing::emptyTemplateTrack (p) == invalidId);    // its channel was made the user's own; Bass is not a template name
+
+    CHECK (routing::renameTrack (p, a1, "0 Lead Vocals"));
+    CHECK (p.mixer[static_cast<size_t> (p.findTrack (a1)->mixerChannel)].name == "0 Lead Vocals");
+}

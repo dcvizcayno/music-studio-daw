@@ -55,6 +55,7 @@ namespace ms::app
         juce::int64 clippedSamples = 0;   ///< samples at or over full scale (either channel)
         float gainDb = 0.0f;              ///< normalizing gain applied
         bool heldByCeiling = false;       ///< loudness normalizing stopped short to keep the peak ceiling
+        bool masterLimiter = false;       ///< the mix went through a limiter on the master
     };
 
     struct ExportResult

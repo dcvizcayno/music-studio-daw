@@ -288,6 +288,24 @@ namespace ms::model::routing
         return t->mixerChannel;
     }
 
+    Id emptyTemplateTrack (const Project& p)
+    {
+        for (const auto& t : p.tracks)
+        {
+            if (t.kind != TrackKind::audio || ! t.clips.empty() || ! t.takeGroups.empty() || t.armed
+                || t.mixerChannel <= 0 || t.mixerChannel >= static_cast<int> (p.mixer.size()))
+                continue;
+            const auto& n = t.name;
+            const bool templateName = n.size() > 6 && n.compare (0, 6, "Audio ") == 0
+                                   && std::all_of (n.begin() + 6, n.end(), [] (char c) { return c >= '0' && c <= '9'; });
+            if (! templateName || p.mixer[static_cast<size_t> (t.mixerChannel)].name != n)
+                continue;
+            if (usersOf (p, t.mixerChannel) == 1)
+                return t.id;
+        }
+        return invalidId;
+    }
+
     int giveEveryTrackAChannel (Project& p)
     {
         int n = 0;

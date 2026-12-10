@@ -1394,17 +1394,31 @@ namespace ms::app
             return core::Result::failure (text.toStdString());
         }
         checkpoint();
+        bool onMaster = false;
         if (song.findTrack (trackId) == nullptr)
         {
-            trackId = song.addTrack (file.getFileNameWithoutExtension().toStdString());
-            (void) model::routing::giveTrackChannel (song, trackId);   // its own mixer strip (ADR-0056)
+            const auto name = file.getFileNameWithoutExtension().toStdString();
+            // An empty "Audio N" track from the new-song template takes the file first, so its
+            // channel is used rather than left idle while the import runs out of channels.
+            trackId = model::routing::emptyTemplateTrack (song);
+            if (trackId != model::invalidId)
+                (void) model::routing::renameTrack (song, trackId, name);
+            else
+            {
+                trackId = song.addTrack (name);
+                onMaster = model::routing::giveTrackChannel (song, trackId) < 0;   // its own mixer strip (ADR-0056)
+            }
         }
         const auto lengthBeats = song.beatsForSeconds (std::max (0.0, atBeat), asset->lengthSeconds());
         const auto clip = song.addAudioClip (trackId, path, std::max (0.0, atBeat), lengthBeats);
         changed();
         selectTrack (trackId);
         selectClip (clip);
-        setMessage ("Added " + file.getFileName() + " (" + juce::String (asset->lengthSeconds(), 1) + " s)");
+        if (onMaster)
+            setMessage ("Added " + file.getFileName() + " on the master: the mixer is full (" + juce::String (model::Project::maxMixerChannels - 1)
+                        + " channels), so it has no channel of its own. Remove unused tracks or instruments to free one.");
+        else
+            setMessage ("Added " + file.getFileName() + " (" + juce::String (asset->lengthSeconds(), 1) + " s)");
         return core::Result::success();
     }
 
