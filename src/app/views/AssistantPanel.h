@@ -111,6 +111,11 @@ namespace ms::app
         /** The song changed under the panel (new, open, recover): show its latest chat. */
         void loadSongChats();
 
+        /** After a local-model error: when the chosen model is not on the server, offers the
+            models it has ("Use llama3.2", which retries the request) or the download command. */
+        void offerInstalledModels();
+        void clearModelFixes();
+
         Studio& studio;
         AssistantSettingsStore store;
 
@@ -123,6 +128,8 @@ namespace ms::app
         std::unique_ptr<Composer> composer;
         juce::TextButton connectButton { "Set up the co-producer" };
         juce::OwnedArray<juce::TextButton> suggestions;
+        juce::OwnedArray<juce::TextButton> modelFixes;   // shown above the prompt after a missing-model error
+        juce::String lastRequest;                         // the request a model fix sends again
 
         std::unique_ptr<assistant::Conversation> conversation;
         std::unique_ptr<Worker> worker;

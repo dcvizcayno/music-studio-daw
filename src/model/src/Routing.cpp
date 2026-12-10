@@ -247,4 +247,176 @@ namespace ms::model::routing
         for (auto& l : p.automation) shift (l.channel, 0);
         return true;
     }
+
+    // Tracks and their channels (ADR-0056) ---------------------------------------------
+    bool isUnused (const Project& p, int channel)
+    {
+        if (channel <= 0 || ! valid (p, channel) || usersOf (p, channel) > 0)
+            return false;
+        for (size_t c = 0; c < p.mixer.size(); ++c)
+        {
+            if (static_cast<int> (c) == channel)
+                continue;
+            const auto& m = p.mixer[c];
+            if (c > 0 && m.output == channel && m.directOut == 0)
+                return false;
+            for (const auto& s : m.sends)
+                if (s.target == channel)
+                    return false;
+            // A sidechain key alone does not keep a channel: with nothing playing through it,
+            // it only keys from silence. removeChannel() hands the effect back its own signal.
+        }
+        return true;
+    }
+
+    bool removeChannelIfUnused (Project& p, int channel)
+    {
+        return isUnused (p, channel) && removeChannel (p, channel);
+    }
+
+    int giveTrackChannel (Project& p, Id trackId)
+    {
+        auto* t = p.findTrack (trackId);
+        if (t == nullptr || t->kind != TrackKind::audio || t->mixerChannel != 0
+            || static_cast<int> (p.mixer.size()) >= Project::maxMixerChannels)
+            return -1;
+        MixerChannel m;
+        m.name = t->name;
+        m.volume = 1.0f;   // unity: the track sounds as it did straight into the master
+        p.mixer.push_back (std::move (m));
+        t->mixerChannel = static_cast<int> (p.mixer.size()) - 1;
+        return t->mixerChannel;
+    }
+
+    int giveEveryTrackAChannel (Project& p)
+    {
+        int n = 0;
+        std::vector<Id> ids;
+        for (const auto& t : p.tracks)
+            ids.push_back (t.id);
+        for (const auto id : ids)
+            n += giveTrackChannel (p, id) > 0 ? 1 : 0;
+        return n;
+    }
+
+    bool renameTrack (Project& p, Id trackId, const std::string& name)
+    {
+        auto* t = p.findTrack (trackId);
+        if (t == nullptr)
+            return false;
+        t->name = name;
+        const auto ch = t->mixerChannel;
+        if (ch > 0 && valid (p, ch) && usersOf (p, ch) == 1 && ! name.empty())
+            p.mixer[static_cast<size_t> (ch)].name = name;
+        return true;
+    }
+
+    namespace
+    {
+        /** Instruments with steps, notes or controllers in the pattern. */
+        void instrumentsIn (const Pattern& pattern, std::vector<Id>& out)
+        {
+            auto add = [&out] (Id id) { if (std::find (out.begin(), out.end(), id) == out.end()) out.push_back (id); };
+            for (const auto& [id, steps] : pattern.steps)
+                if (std::any_of (steps.begin(), steps.end(), [] (std::uint8_t v) { return v > 0; }))
+                    add (id);
+            for (const auto& [id, notes] : pattern.notes)
+                if (! notes.empty())
+                    add (id);
+            for (const auto& [id, lanes] : pattern.controls)
+                for (const auto& [lane, points] : lanes)
+                    if (! points.empty())
+                        add (id);
+        }
+
+        std::vector<Id> instrumentsPlayedBy (const Project& p, const Track& t)
+        {
+            std::vector<Id> ids;
+            for (const auto& c : t.clips)
+                if (c.kind == ClipKind::pattern)
+                    if (const auto* pattern = p.findPattern (c.patternId))
+                        instrumentsIn (*pattern, ids);
+            return ids;
+        }
+
+        void removeChannelsIfUnused (Project& p, std::vector<int> channels, int& removed)
+        {
+            // Highest first: removing a channel renumbers the ones above it.
+            std::sort (channels.begin(), channels.end(), std::greater<>());
+            channels.erase (std::unique (channels.begin(), channels.end()), channels.end());
+            for (const auto ch : channels)
+                if (removeChannelIfUnused (p, ch))
+                    ++removed;
+        }
+    }
+
+    TrackRemoval removeTrack (Project& p, Id trackId)
+    {
+        TrackRemoval r;
+        const auto* t = p.findTrack (trackId);
+        if (t == nullptr)
+            return r;
+
+        std::vector<int> channels;
+        if (t->mixerChannel > 0)
+            channels.push_back (t->mixerChannel);
+
+        // Instruments only this track plays. One that no track plays at all (still being
+        // written in the rack) is not this track's to take.
+        auto candidates = instrumentsPlayedBy (p, *t);
+        for (const auto& other : p.tracks)
+        {
+            if (other.id == trackId)
+                continue;
+            const auto played = instrumentsPlayedBy (p, other);
+            candidates.erase (std::remove_if (candidates.begin(), candidates.end(),
+                                              [&played] (Id id) { return std::find (played.begin(), played.end(), id) != played.end(); }),
+                              candidates.end());
+        }
+
+        // ... and one with notes in a pattern this track does not place stays too (rack work).
+        std::vector<Id> ownPatterns;
+        for (const auto& c : t->clips)
+            if (c.kind == ClipKind::pattern)
+                ownPatterns.push_back (c.patternId);
+        for (const auto& pattern : p.patterns)
+        {
+            if (std::find (ownPatterns.begin(), ownPatterns.end(), pattern.id) != ownPatterns.end())
+                continue;
+            std::vector<Id> inPattern;
+            instrumentsIn (pattern, inPattern);
+            candidates.erase (std::remove_if (candidates.begin(), candidates.end(),
+                                              [&inPattern] (Id id) { return std::find (inPattern.begin(), inPattern.end(), id) != inPattern.end(); }),
+                              candidates.end());
+        }
+
+        if (! p.removeTrack (trackId))   // calls changed(); the rest below is one edit with it
+            return r;
+        r.removed = true;
+
+        for (const auto id : candidates)
+            if (const auto* inst = p.findInstrument (id))
+            {
+                r.instruments.push_back (inst->name);
+                if (inst->mixerChannel > 0)
+                    channels.push_back (inst->mixerChannel);
+                p.removeInstrument (id);
+            }
+        removeChannelsIfUnused (p, channels, r.channels);
+        p.pruneAutomation();
+        return r;
+    }
+
+    bool removeInstrument (Project& p, Id instrumentId)
+    {
+        const auto* inst = p.findInstrument (instrumentId);
+        if (inst == nullptr)
+            return false;
+        const auto ch = inst->mixerChannel;
+        p.removeInstrument (instrumentId);
+        int removed = 0;
+        if (ch > 0)
+            removeChannelsIfUnused (p, { ch }, removed);
+        return removed > 0;
+    }
 }

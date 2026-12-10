@@ -374,6 +374,10 @@ namespace ms::app
         juce::File recordingFile;
         double recordStartFallback = 0.0;
         bool lastPlaying = false;
+        double endWatchBeat = -1.0;     // playhead at the last timer tick while playing (-1 = stopped)
+        bool stoppedAtEnd = false;      // the transport stopped itself at the song's end
+        /** Stops the transport when the playhead passes the end of the last clip (ADR-0056). */
+        void stopAtSongEnd();
         juce::String message;
         juce::String deviceError;
 

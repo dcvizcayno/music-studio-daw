@@ -1,5 +1,7 @@
 #include "PatternView.h"
 
+#include <ms/model/Routing.h>
+
 #include <ms/core/Paths.h>
 #include <ms/engine/SoundFonts.h>
 #include <ms/model/GeneralMidi.h>
@@ -450,7 +452,8 @@ namespace ms::app
                 else if (r == 4)
                 {
                     owner.studio.checkpoint();
-                    s.removeInstrument (instrumentId);
+                    if (model::routing::removeInstrument (s, instrumentId))   // its channel too when nothing else uses it
+                        owner.studio.changed();
                 }
                 else if (r >= 100)
                     edit ([r] (model::Instrument& target) { target.mixerChannel = r - 100; });

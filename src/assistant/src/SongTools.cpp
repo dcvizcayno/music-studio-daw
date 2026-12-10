@@ -605,8 +605,8 @@ namespace ms::assistant
             const auto* inst = p.findInstrument (*iid);
             if (inst == nullptr) return ToolResult::failure ("no instrument with id " + juce::String (static_cast<juce::int64> (*iid)));
             const auto label = instrumentLabel (*inst);
-            p.removeInstrument (*iid);
-            return ToolResult::success (var ("ok"), "Removed instrument " + label);
+            const auto channelGone = model::routing::removeInstrument (p, *iid);   // and its channel when nothing else uses it
+            return ToolResult::success (var ("ok"), "Removed instrument " + label + (channelGone ? " and its mixer channel" : ""));
         }
 
         ToolResult addPattern (model::Project& p, Args& a)
@@ -774,6 +774,7 @@ namespace ms::assistant
             const auto id = p.addTrack (name->toStdString(), kind);
             auto* t = p.findTrack (id);
             if (ch) t->mixerChannel = *ch;
+            else (void) model::routing::giveTrackChannel (p, id);   // an audio track gets its own channel (ADR-0056)
             if (folder && ! p.setTrackFolder (id, *folder))
                 return ToolResult::failure ("folder_id is not a folder track");
             p.changed();
@@ -822,7 +823,7 @@ namespace ms::assistant
                            : *monitorText == "auto"   ? model::InputMonitor::armed : model::InputMonitor::off;
                 changes.add ("monitoring " + *monitorText);
             }
-            if (name) { t->name = name->toStdString(); changes.add ("renamed"); }
+            if (name) { model::routing::renameTrack (p, t->id, name->toStdString()); changes.add ("renamed"); }
             if (muted) { t->muted = *muted; changes.add (*muted ? "muted" : "unmuted"); }
             if (solo) { t->solo = *solo; changes.add (*solo ? "soloed" : "unsoloed"); }
             if (ch) { t->mixerChannel = *ch; changes.add ("to mixer " + juce::String (*ch)); }
@@ -849,10 +850,16 @@ namespace ms::assistant
             if (t == nullptr) return ToolResult::failure ("no track with id " + juce::String (static_cast<juce::int64> (*tid)));
             const auto name = utf8 (t->name);
             const auto clips = static_cast<int> (t->clips.size());
-            if (! p.removeTrack (*tid))
+            const auto removed = model::routing::removeTrack (p, *tid);   // with the instruments and channels only it used
+            if (! removed.removed)
                 return ToolResult::failure ("the track could not be removed");
             p.changed();
-            return ToolResult::success (var ("ok"), "Removed track '" + name + "'" + (clips > 0 ? " and its " + juce::String (clips) + " clip(s)" : juce::String()));
+            juce::String text = "Removed track '" + name + "'" + (clips > 0 ? " and its " + juce::String (clips) + " clip(s)" : juce::String());
+            if (! removed.instruments.empty())
+                text << ", " << static_cast<int> (removed.instruments.size()) << " instrument(s) only it played";
+            if (removed.channels > 0)
+                text << ", " << removed.channels << " unused mixer channel(s)";
+            return ToolResult::success (var ("ok"), text);
         }
 
         ToolResult removeNotes (model::Project& p, Args& a)
@@ -2025,7 +2032,7 @@ namespace ms::assistant
                                   { "mixer_channel", prop ("integer", "Mixer channel to route to; 0 is master.") },
                                   { "midi_channel", prop ("integer", "1..16: the MIDI channel a plugin instrument receives its notes on.") } },
                                 { "instrument_id" }) }, setInstrument },
-                    { { "remove_instrument", "Delete an instrument and all its steps and notes in every pattern.",
+                    { { "remove_instrument", "Delete an instrument and all its steps and notes in every pattern (its mixer channel goes too when nothing else uses it).",
                         schema ({ { "instrument_id", idProp ("Instrument id.") } }, { "instrument_id" }) }, removeInstrument },
                     { { "add_pattern", "Create an empty pattern. Fill it with set_steps (drums) or add_notes (melodic), then place it on a track. Returns its id.",
                         schema ({ { "name", prop ("string", "Display name.") },
@@ -2053,7 +2060,7 @@ namespace ms::assistant
                         schema ({ { "pattern_id", idProp ("Pattern id.") },
                                   { "instrument_id", idProp ("Optional: only clear this instrument.") } },
                                 { "pattern_id" }) }, clearPattern },
-                    { { "add_track", "Add an arrangement track: audio or midi (hold clips), bus (stands for a bus mixer channel) or folder (groups tracks; its mute and solo reach them). Pattern clips play their own instruments; mixer_channel is used for audio clips. Returns its id.",
+                    { { "add_track", "Add an arrangement track: audio or midi (hold clips), bus (stands for a bus mixer channel) or folder (groups tracks; its mute and solo reach them). Pattern clips play their own instruments; mixer_channel is used for audio clips (an audio track without one gets its own new channel). Returns its id.",
                         schema ({ { "name", prop ("string", "Display name.") },
                                   { "kind", enumProp ({ "audio", "midi", "bus", "folder" }, "Default audio.") },
                                   { "folder_id", idProp ("Put the track inside this folder track.") },
@@ -2070,7 +2077,7 @@ namespace ms::assistant
                                   { "input", prop ("string", "Device input it records and monitors: a stereo pair such as \"1+2\", one input such as \"3\", or \"none\". See list_inputs.") },
                                   { "monitor", enumProp ({ "off", "auto", "always" }, "Hear the input through the track: never, while armed, or always.") } },
                                 { "track_id" }) }, setTrack },
-                    { { "remove_track", "Delete a track and its clips. Its mixer channel stays.",
+                    { { "remove_track", "Delete a track and its clips, the instruments only its pattern clips play, and mixer channels left with nothing to do.",
                         schema ({ { "track_id", idProp ("Track id.") } }, { "track_id" }) }, removeTrack },
                     { { "remove_notes", "Delete some notes of one instrument in a pattern: those at a key, starting in a beat range, or the one at an index from get_pattern.",
                         schema ({ { "pattern_id", idProp ("Pattern id.") },

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "../Theme.h"
 
 #include <functional>
@@ -120,7 +122,7 @@ namespace ms::ui
     };
 
     /** A number you drag vertically or double-click to type (BPM, bars). */
-    class DragNumber final : public juce::Component
+    class DragNumber final : public juce::Component, public juce::SettableTooltipClient
     {
     public:
         DragNumber (double min, double max, double step, int decimals);
@@ -136,14 +138,23 @@ namespace ms::ui
         void paint (juce::Graphics&) override;
         void mouseDown (const juce::MouseEvent&) override;
         void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
         void mouseDoubleClick (const juce::MouseEvent&) override;
         void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+        /** Click (without dragging) or double-click: type the value. Enter or leaving the box
+            sets it, Esc cancels. */
+        void showEditor();
+        [[nodiscard]] bool isEditing() const noexcept { return editor != nullptr; }
+        /** The number in typed text ("128", "128,5", "128 bpm"), or nothing when there is none. */
+        [[nodiscard]] static std::optional<double> parse (const juce::String&);
 
     private:
         double min, max, step, value = 0.0, dragStartValue = 0.0;
         int decimals;
         juce::String suffix, caption;
         std::unique_ptr<juce::TextEditor> editor;
+        bool gestureStarted = false, closing = false;
     };
 
     /** Segmented control used for view switching. */

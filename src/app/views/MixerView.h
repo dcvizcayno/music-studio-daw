@@ -31,6 +31,8 @@ namespace ms::app
         void timerCallback() override;
         void rebuild();
         /** Adds an empty channel named "Bus N" for sends and routing. Returns it, or -1 if full. */
+        /** "+ Channel": a new channel, a channel for each audio track, or remove the unused ones. */
+        void showChannelMenu();
         int createBus();
         /** A bus with one built-in effect fully wet ("Reverb bus"). Returns it, or -1 if full. */
         int createEffectsBus (const std::string& type, const std::string& label);
@@ -39,7 +41,7 @@ namespace ms::app
         std::unique_ptr<StripRow> row;
         std::unique_ptr<Strip> master;
         juce::Viewport viewport;
-        ui::IconButton addChannelButton { "Add mixer channel (for audio tracks)", ui::icons::plus() };
+        ui::IconButton addChannelButton { "Channels: add one, give each audio track its own, or remove unused ones", ui::icons::plus() };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerView)
     };
