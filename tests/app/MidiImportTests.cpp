@@ -231,3 +231,117 @@ TEST_CASE ("Program changes after the first note become the pattern's program la
     CHECK_THAT (lane.back().beat, WithinAbs (2.0, 1e-9));
     CHECK (std::lround (lane.back().value * 127.0f) == 48);
 }
+
+namespace
+{
+    /** One part, "Synth Choir", with notes in bars 1, 20, 40 and 60 (silence between). */
+    juce::MemoryBlock makeLongPart()
+    {
+        constexpr int ppq = 480;
+        juce::MidiMessageSequence part;
+        part.addEvent (juce::MidiMessage::textMetaEvent (3, "Synth Choir"), 0);
+        part.addEvent (juce::MidiMessage::programChange (1, 54), 0);   // Synth Voice
+        for (const int bar : { 0, 19, 39, 59 })
+        {
+            part.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), bar * 4 * ppq);
+            part.addEvent (juce::MidiMessage::noteOff (1, 57), bar * 4 * ppq + 2 * ppq);
+        }
+        part.updateMatchedPairs();
+        juce::MidiFile file;
+        file.setTicksPerQuarterNote (ppq);
+        file.addTrack (part);
+        juce::MemoryOutputStream out;
+        REQUIRE (file.writeTo (out, 1));
+        return out.getMemoryBlock();
+    }
+}
+
+TEST_CASE ("A long MIDI part imports as one pattern unless splitting is asked for", "[midi][import][adr61]")
+{
+    const auto bytes = makeLongPart();
+
+    model::Project song;
+    app::MidiImportResult info;
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "File", song, 0.0, info, true).ok());
+    CHECK (info.tracks == 1);
+    CHECK (info.patterns == 1);
+    REQUIRE (song.tracks.size() == 1);
+    REQUIRE (song.tracks[0].clips.size() == 1);
+    const auto* pattern = song.findPattern (song.tracks[0].clips[0].patternId);
+    REQUIRE (pattern != nullptr);
+    CHECK (pattern->name == "Synth Choir");
+    CHECK (pattern->lengthSteps == 60 * 16);   // bars 1 to 60
+    CHECK (pattern->notes.begin()->second.size() == 4);
+
+    // Splitting into 16-bar patterns is still there when asked for (the old behaviour).
+    model::Project split;
+    app::MidiImportOptions options;
+    options.generalMidi = true;
+    options.splitBars = 16;
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "File", split, 0.0, info, options).ok());
+    CHECK (info.patterns == 4);
+    CHECK (split.tracks.at (0).clips.size() == 4);
+}
+
+TEST_CASE ("Each MIDI part can play a chosen sound", "[midi][import][adr61]")
+{
+    const auto bytes = makeMidiFile();   // piano part and drum part
+    app::MidiScan scan;
+    REQUIRE (app::scanMidiData (bytes.getData(), bytes.getSize(), "Song", scan).ok());
+    REQUIRE (scan.parts.size() == 2);
+    CHECK (scan.parts[0].trackName == "Piano");
+    CHECK (scan.parts[0].notes == 2);
+    CHECK_FALSE (scan.parts[0].drums());
+    CHECK (scan.parts[1].trackName == "Drums");
+    CHECK (scan.parts[1].drums());
+    CHECK (scan.parts[1].notes == 3);
+
+    model::Project song;
+    const auto pad = song.addInstrument ("My pad", model::InstrumentKind::synth);
+    song.findInstrument (pad)->preset = "pad";
+    app::MidiImportOptions options;
+    options.sounds = { "rack:" + std::to_string (pad), "gm:128:25" };
+    app::MidiImportResult info;
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "Song", song, 0.0, info, options).ok());
+    CHECK (info.skippedDrumNotes == 0);   // a kit plays every drum note
+    CHECK (song.instruments.size() == 2);  // the pad was reused; one kit was added
+    const auto* piano = song.findPattern (song.tracks.at (0).clips.at (0).patternId);
+    CHECK (piano->notes.count (pad) == 1);
+    const auto& kit = song.instruments.back();
+    CHECK (kit.kind == model::InstrumentKind::soundfont);
+    CHECK (kit.bank == 128);
+    CHECK (kit.program == 25);
+
+    // Built-in synth and plugin choices make new instruments named after the part.
+    model::Project other;
+    options.sounds = { "synth:lead", "plugin:/no/such/Synth.vst3" };
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "Song", other, 0.0, info, options).ok());
+    REQUIRE (other.instruments.size() == 2);
+    CHECK (other.instruments[0].preset == "lead");
+    CHECK (other.instruments[0].name == "Piano");
+    CHECK (other.instruments[1].kind == model::InstrumentKind::plugin);
+    CHECK (other.instruments[1].pluginPath == "/no/such/Synth.vst3");
+}
+
+TEST_CASE ("A one-part MIDI file dropped on a MIDI track goes on that track", "[midi][import][adr61]")
+{
+    const auto bytes = makeLongPart();
+    model::Project song;
+    const auto target = song.addTrack ("MIDI 2", model::TrackKind::midi);
+    const auto audio = song.addTrack ("Vocals");
+    song.addAudioClip (audio, "/tmp/vocal.wav", 0.0, 8.0);
+
+    app::MidiImportOptions options;
+    options.targetTrack = target;
+    app::MidiImportResult info;
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "File", song, 4.0, info, options).ok());
+    CHECK (song.tracks.size() == 2);
+    CHECK (song.findTrack (target)->name == "Synth Choir");   // a default name takes the part's
+    CHECK (song.findTrack (target)->clips.size() == 1);
+
+    // A track with audio does not take MIDI: a new track instead.
+    options.targetTrack = audio;
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "File", song, 4.0, info, options).ok());
+    CHECK (song.tracks.size() == 3);
+    CHECK (song.findTrack (audio)->name == "Vocals");
+}

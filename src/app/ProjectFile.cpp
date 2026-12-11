@@ -542,7 +542,7 @@ namespace ms::app
                 pat.id = track (idFrom (v["id"]));
                 pat.name = str (v["name"]);
                 pat.colour = colourFrom (v["colour"], pat.colour);
-                pat.lengthSteps = juce::jlimit (1, 256, static_cast<int> (num (v["lengthSteps"], 16)));
+                pat.lengthSteps = juce::jlimit (1, model::maxPatternSteps, static_cast<int> (num (v["lengthSteps"], 16)));
 
                 if (auto* steps = v["steps"].getDynamicObject())
                     for (const auto& prop : steps->getProperties())
