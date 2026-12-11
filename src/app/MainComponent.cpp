@@ -111,6 +111,7 @@ namespace ms::app
         splitLayout.setItemLayout (2, 220, -1.0, -0.5);
 
         transport.onNew = [this] { newSong(); };
+        transport.onSongInfo = [this] { perform (cmdSongInfo); };
         transport.onSave = [this] { saveSong (false); };
         transport.onExport = [this] { exportSong(); };
         transport.onToggleBrowser = [this] { toggleBrowser(); };
@@ -818,10 +819,13 @@ namespace ms::app
             "  Drag clip gain up or down, double-click it to reset\n"
             "  Ctrl+T  add audio track      Ctrl+Shift+T  add MIDI track\n"
             "  Ctrl+M  add marker      Ctrl+1..9  go to marker 1..9\n\n"
+            "Piano roll\n"
+            "  Up and Down  move notes (a scale step with scale snap)      Shift+Up and Down  an octave\n"
+            "  Alt with add, drag or arrows  any note, ignoring scale snap\n\n"
             "Views\n"
             "  B  browser      F3  score      F4  looper      F5  audio editor      F6  rack\n"
             "  F7  piano roll      F8  takes      F9  mixer      Ctrl+Shift+Space  co-producer\n\n"
-            "On macOS, Ctrl is the Command key.";
+            "On macOS, Ctrl is the Command key and Alt is the Option key.";
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::NoIcon)
                                           .withTitle ("Keyboard shortcuts")
@@ -1133,6 +1137,45 @@ namespace ms::app
         render (12.0, 0.4);
         shoot ("02-piano-roll");
 
+        // Song key (ADR-0060): the key that fits the bassline best, in the top bar and lit in the
+        // piano roll, plus one note outside it to show its marker. In every look; undone after.
+        if (auto* bassNotes = studio.project().findPattern (studio.selectedPattern()) != nullptr
+                                  ? &studio.project().findPattern (studio.selectedPattern())->notes[studio.selectedInstrument()] : nullptr;
+            bassNotes != nullptr && ! bassNotes->empty())
+        {
+            model::scale::SongKey best;
+            int bestCount = -1;
+            for (int i = 0; i < 24; ++i)
+            {
+                const model::scale::SongKey k { i % 12, i < 12 ? model::scale::Mode::major : model::scale::Mode::minor };
+                int count = 0;
+                for (const auto& note : *bassNotes)
+                    count += model::scale::inKey (note.key, k) ? 1 : 0;
+                if (count > bestCount)
+                {
+                    best = k;
+                    bestCount = count;
+                }
+            }
+            studio.checkpoint();
+            studio.project().info[model::SongField::key] = model::scale::songKeyText (best);
+            auto outside = bassNotes->front();
+            outside.id = studio.project().newId();
+            outside.startBeat += 0.5;
+            outside.key = model::scale::inKey (outside.key + 1, best) ? outside.key - 1 : outside.key + 1;
+            bassNotes->push_back (outside);
+            studio.changed();
+            const auto lookBefore = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                render (0.0, 0.1);
+                shoot ("31-song-key-scale-" + look.id);
+            }
+            setLook (lookBefore, false);
+            studio.undo();
+        }
+
         showDock (Dock::mixer);
         player.resetLoudness();
         render (13.0, 3.5);
@@ -1269,7 +1312,7 @@ namespace ms::app
                 snapshot (form, "29-song-info-" + look.id);
             }
             setLook (savedLook, false);
-            SongInfoDialog form (studio, nullptr, SongInfoDialog::Mode::edit);
+            SongInfoDialog form (studio, nullptr, SongInfoDialog::Mode::newSong);   // edit mode saves partial info
             auto partial = info;
             for (const auto f : { model::SongField::beat, model::SongField::mastered, model::SongField::key, model::SongField::vocal })
                 partial[f].clear();
@@ -1558,6 +1601,41 @@ namespace ms::app
                 }
             setLook (savedSetupLook, false);
             setupWindow->setVisible (false);
+        }
+
+        // New song, Empty (ADR-0062): only the master is left. Then the add-track menu, and an
+        // instrument track made from it. Last, because it replaces the demo song.
+        {
+            studio.newSong (false, {});
+            showDock (Dock::mixer);
+            shoot ("34-new-song-empty-mixer");
+            showDock (Dock::rack);
+            shoot ("35-new-song-empty-rack");
+
+            juce::PopupMenu menu;
+            arrangement.fillAddTrackMenu (menu, 1);
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&arrangement).withTargetScreenArea (
+                                    arrangement.getScreenBounds().removeFromTop (40).removeFromRight (120)),
+                                [] (int) {});
+            for (int i = juce::Desktop::getInstance().getNumComponents(); --i >= 0;)
+                if (auto* c = juce::Desktop::getInstance().getComponent (i); c != nullptr && c != getTopLevelComponent() && c->isShowing()
+                                                                                 && (setupWindow == nullptr || c != setupWindow.get()))
+                {
+                    juce::PNGImageFormat png;
+                    juce::FileOutputStream out (folder.getChildFile ("36-add-track-menu.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        png.writeImageToStream (c->createComponentSnapshot (c->getLocalBounds(), true, 1.0f), out);
+                    }
+                    break;
+                }
+            juce::PopupMenu::dismissAllActiveMenus();
+
+            (void) arrangement.addInstrumentTrack ("gm:0:0");
+            showDock (Dock::rack);
+            shoot ("37-instrument-track");
         }
 
         if (offline)

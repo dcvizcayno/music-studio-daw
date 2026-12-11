@@ -1696,18 +1696,10 @@ namespace ms::app
             return;
         }
 
+        // An empty song is empty (Daniel's Mac test, 11 Dec, ADR-0062): the master channel and
+        // nothing else. No rack instruments, patterns, tracks, extra channels or routing; the
+        // "+ Track" menu adds audio or instrument tracks as the song needs them.
         model::Project p;
-        p.bpm = 120.0;
-        p.loopEndBeat = 16.0;
-        const auto kick = p.addInstrument ("Kick", model::InstrumentKind::kick);
-        p.addInstrument ("Snare", model::InstrumentKind::snare);
-        p.addInstrument ("Hi-hat", model::InstrumentKind::hat);
-        const auto keys = p.addInstrument ("Keys", model::InstrumentKind::synth);
-        (void) kick;
-        (void) keys;
-        (void) p.addPattern ("Pattern 1");
-        for (int i = 1; i <= 4; ++i)   // four empty audio tracks, each with its own channel; a pattern dropped on one makes it a MIDI track
-            (void) model::routing::giveTrackChannel (p, p.addTrack ("Audio " + std::to_string (i), model::TrackKind::audio));
         p.info = model::sanitised (info);
         replaceProject (std::move (p));
     }
@@ -1720,6 +1712,37 @@ namespace ms::app
         checkpoint();
         song.info = clean;
         changed();
+    }
+
+    std::optional<model::scale::SongKey> Studio::songKey() const
+    {
+        return model::scale::songKeyOf (song);
+    }
+
+    void Studio::setSongKey (std::optional<model::scale::SongKey> k)
+    {
+        const auto text = k ? model::scale::songKeyText (*k) : std::string();
+        if (song.info[model::SongField::key] == text)
+            return;
+        checkpoint();
+        song.info[model::SongField::key] = text;
+        changed();
+    }
+
+    int Studio::moveSongToKey (model::scale::SongKey to)
+    {
+        const auto from = songKey();
+        if (! from)
+        {
+            setSongKey (to);
+            return 0;
+        }
+        if (*from == to)
+            return 0;
+        checkpoint();
+        const auto moved = model::scale::moveSongToKey (song, *from, to);
+        changed();
+        return moved;
     }
 
     core::Result Studio::saveTo (const juce::File& f)
