@@ -16,6 +16,8 @@
 
 #include <ms/core/Paths.h>
 
+#include <algorithm>
+
 namespace ms::app
 {
     juce::File Studio::findGeneralMidiSoundFont()
@@ -341,6 +343,64 @@ namespace ms::app
         attachToSong();
         changed();
         return true;
+    }
+
+    Studio::PluginEffectResult Studio::addPluginEffect (int channel, const juce::String& pluginPath)
+    {
+        PluginEffectResult result;
+        if (channel < 0 || channel >= static_cast<int> (song.mixer.size()))
+        {
+            result.message = "That mixer channel no longer exists.";
+            return result;
+        }
+        const auto where = channel == 0 ? juce::String ("The master") : juce::String::fromUTF8 (song.mixer[static_cast<size_t> (channel)].name.c_str());
+        const auto refuse = [&result] (const juce::String& name)
+        {
+            result.rejectedInstrument = true;
+            result.message = name + " is an instrument. Mixer effect slots take effects only: add it in the Rack instead.";
+            return result;
+        };
+
+        // The scanned catalog already knows most plugins: refuse an instrument before loading it.
+        if (const auto* entry = plugins.find (pluginPath); entry != nullptr && entry->usable() && entry->isInstrument)
+            return refuse (entry->name);
+
+        if (static_cast<int> (song.mixer[static_cast<size_t> (channel)].effects.size()) >= model::MixerChannel::maxEffects)
+        {
+            result.message = where + " already holds " + juce::String (model::MixerChannel::maxEffects) + " effects.";
+            return result;
+        }
+
+        // Checkpoint only once it worked, so a refused instrument leaves no undo step.
+        auto before = song;
+        const bool wasDirty = dirty;
+        const auto id = song.addEffect (channel, "plugin", pluginPath.toStdString());   // pushes to the engine
+        if (id == model::invalidId)
+        {
+            result.message = "The effect could not be added.";
+            return result;
+        }
+
+        if (player().isInstrumentInEffectSlot (id))
+        {
+            auto& fx = song.mixer[static_cast<size_t> (channel)].effects;
+            fx.erase (std::remove_if (fx.begin(), fx.end(), [id] (const model::Effect& e) { return e.id == id; }), fx.end());
+            changed();
+            dirty = wasDirty;
+            const auto* entry = plugins.find (pluginPath);
+            return refuse (entry != nullptr ? entry->name : juce::File (pluginPath).getFileNameWithoutExtension());
+        }
+
+        checkpointFrom (std::move (before));
+        result.effect = id;
+        if (player().effectPlugin (id) == nullptr)
+        {
+            const auto problems = player().problems();
+            result.message = "Effect did not load" + (problems.empty() ? juce::String() : ": " + juce::String::fromUTF8 (problems.back().c_str()));
+        }
+        else
+            result.message = "Added the effect to " + (channel == 0 ? juce::String ("the master") : where) + ".";
+        return result;
     }
 
     bool Studio::redo()

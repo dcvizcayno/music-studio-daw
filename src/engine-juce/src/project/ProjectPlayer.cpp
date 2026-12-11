@@ -19,6 +19,12 @@ namespace ms::engine
 {
     namespace
     {
+        std::string instrumentInsertProblem (const std::string& pluginPath)
+        {
+            const auto name = core::pathToUtf8 (core::pathFromUtf8 (pluginPath).stem());
+            return name + " is an instrument. Mixer effect slots take effects only, so it is not playing; add it in the Rack instead.";
+        }
+
         constexpr int midiBytesPerRuntime = 4096;
         constexpr double maxAudioFileSeconds = 30.0 * 60.0;
 
@@ -509,6 +515,12 @@ namespace ms::engine
         return it != effectCache.end() ? it->second->plugin.get() : nullptr;
     }
 
+    bool ProjectPlayer::isInstrumentInEffectSlot (model::Id effect) const
+    {
+        const std::lock_guard lock (runtimeMutex);
+        return instrumentInserts.count (effect) > 0;
+    }
+
     const dsp::Effect* ProjectPlayer::builtInEffect (model::Id effect) const
     {
         const std::lock_guard lock (runtimeMutex);
@@ -647,6 +659,7 @@ namespace ms::engine
             snap->order.push_back (c);
 
         std::map<model::Id, std::shared_ptr<EffectRuntime>> newEffects;
+        std::map<model::Id, std::string> newInstrumentInserts;
         for (int c = 0; c < numMixer; ++c)
         {
             const auto& mc = project.mixer[static_cast<size_t> (c)];
@@ -673,6 +686,14 @@ namespace ms::engine
                 if (fx.bypassed || fx.type.empty())
                     continue;
 
+                if (fx.isPlugin())
+                    if (const auto known = instrumentInserts.find (fx.id); known != instrumentInserts.end() && known->second == fx.pluginPath)
+                    {
+                        loadProblems.push_back (mc.name + ": " + instrumentInsertProblem (fx.pluginPath));
+                        newInstrumentInserts[fx.id] = fx.pluginPath;
+                        continue;
+                    }
+
                 std::shared_ptr<EffectRuntime> runtime;
                 if (const auto it = effectCache.find (fx.id); it != effectCache.end() && it->second->matches (fx)
                     && newEffects.count (fx.id) == 0)
@@ -689,10 +710,17 @@ namespace ms::engine
                         std::string error;
                         runtime->plugin = loadPluginFile (core::pathFromUtf8 (fx.pluginPath),
                                                           sampleRate > 0.0 ? sampleRate : 48000.0,
-                                                          blockSize > 0 ? blockSize : 512, error);
+                                                          blockSize > 0 ? blockSize : 512, error, PluginRole::effect);
                         if (runtime->plugin == nullptr)
                         {
                             loadProblems.push_back (mc.name + ": " + error);
+                            continue;
+                        }
+                        if (runtime->plugin->info().isInstrument)
+                        {
+                            // Mixer slots take effects only; the song keeps the slot so nothing is lost.
+                            loadProblems.push_back (mc.name + ": " + instrumentInsertProblem (fx.pluginPath));
+                            newInstrumentInserts[fx.id] = fx.pluginPath;
                             continue;
                         }
                         if (const auto problem = restoreState (*runtime->plugin, fx.pluginState); ! problem.empty())
@@ -735,6 +763,7 @@ namespace ms::engine
             }
         }
         effectCache = std::move (newEffects);
+        instrumentInserts = std::move (newInstrumentInserts);
 
         // Automation lanes that point at something playable: volume, pan, built-in effect
         // parameters and plugin parameters ("plugin:<id>", values normalized 0..1).

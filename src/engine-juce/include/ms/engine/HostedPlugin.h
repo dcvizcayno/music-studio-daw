@@ -68,10 +68,16 @@ namespace ms::engine
         virtual void setParameter (int /*index*/, float /*normalized*/) noexcept {}
     };
 
-    /** Loads the plugin file and picks its first instrument (or first plugin).
+    /** Which plugin to pick when one file holds several (a VST3 or CLAP bundle can carry
+        an instrument and an effect). */
+    enum class PluginRole { instrument, effect };
+
+    /** Loads the plugin file and picks its first plugin of `prefer` (or its first plugin).
         Chooses the format from the file: .clap -> our CLAP host, anything else -> JUCE
-        (VST3, AU, LV2). Message thread only. Returns nullptr and sets error on failure. */
+        (VST3, AU, LV2). Message thread only. Returns nullptr and sets error on failure.
+        The role is only a preference: check info().isInstrument for what was loaded. */
     [[nodiscard]] std::unique_ptr<HostedPlugin> loadPluginFile (const std::filesystem::path& file,
                                                                 double sampleRate, int blockSize,
-                                                                std::string& error);
+                                                                std::string& error,
+                                                                PluginRole prefer = PluginRole::instrument);
 }

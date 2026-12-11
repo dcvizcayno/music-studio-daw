@@ -1116,3 +1116,51 @@ TEST_CASE ("Direct outputs bypass the master; None is silent; send polarity and 
     const auto muted = play (project);
     CHECK (std::abs (peakOf (muted[0]) - peakOf (doubled[0]) * 0.5f) < peakOf (doubled[0]) * 0.05f);
 }
+
+TEST_CASE ("Mixer effect slots run effects only: a bundle's effect is picked, an instrument is refused", "[player][plugins][effects]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto project = model::Project::createDemo();
+    project.automation.clear();
+
+    // The CLAP fixture holds an instrument and an effect: the slot takes the effect.
+    const auto gain = project.addEffect (1, "plugin", MS_TEST_CLAP_PLUGIN);
+    // The VST3 fixture is only an instrument: the slot keeps it in the song but does not run it.
+    const auto synth = project.addEffect (2, "plugin", MS_TEST_VST3_PLUGIN);
+    REQUIRE (gain != model::invalidId);
+    REQUIRE (synth != model::invalidId);
+    player.setProject (project);
+
+    auto* fx = player.effectPlugin (gain);
+    REQUIRE (fx != nullptr);
+    CHECK_FALSE (fx->info().isInstrument);
+    CHECK (fx->info().name == "MS Test Gain");
+    CHECK_FALSE (player.isInstrumentInEffectSlot (gain));
+
+    CHECK (player.effectPlugin (synth) == nullptr);
+    CHECK (player.isInstrumentInEffectSlot (synth));
+    const auto mentions = [&player]
+    {
+        int n = 0;
+        for (const auto& p : player.problems())
+            if (p.find ("is an instrument") != std::string::npos) ++n;
+        return n;
+    };
+    CHECK (mentions() == 1);
+
+    // Later edits keep refusing it without loading it again, and the song still holds the slot.
+    player.setProject (project);
+    CHECK (player.isInstrumentInEffectSlot (synth));
+    CHECK (mentions() == 1);
+    CHECK (project.findEffect (synth) != nullptr);
+
+    // The same CLAP file in the rack is still the instrument.
+    const auto inst = project.addInstrument ("Sine", model::InstrumentKind::plugin, MS_TEST_CLAP_PLUGIN);
+    player.setProject (project);
+    auto* sine = player.instrumentPlugin (inst);
+    REQUIRE (sine != nullptr);
+    CHECK (sine->info().isInstrument);
+    player.collectGarbage();
+}

@@ -10,7 +10,8 @@ namespace ms::engine
     class JucePluginHost final : public HostedPlugin
     {
     public:
-        static std::unique_ptr<JucePluginHost> load (const juce::File& file, double sampleRate, int blockSize, std::string& error);
+        static std::unique_ptr<JucePluginHost> load (const juce::File& file, double sampleRate, int blockSize, std::string& error,
+                                                     PluginRole prefer = PluginRole::instrument);
 
         ~JucePluginHost() override;
 

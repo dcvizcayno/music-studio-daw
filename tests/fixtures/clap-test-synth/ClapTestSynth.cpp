@@ -3,6 +3,8 @@
 // Accepts CLAP note events and raw MIDI. One stereo output port, one note input port.
 // State (clap.state): 4 magic bytes "MSv1" then the note level as a float (default 0.5).
 // Parameters (clap.params): one automatable "Gain" (id 7, 0 to 2, default 1) on the output.
+// The same file also holds "MS Test Gain" (an audio effect, plugin index 1): stereo in, stereo
+// out, the input times Gain, no note port. It lets tests check that mixer slots pick the effect.
 
 #include <clap/clap.h>
 
@@ -24,6 +26,7 @@ namespace
         float amplitude = 0.0f;
         float level = 0.5f;
         double gain = 1.0;
+        bool effect = false;   ///< the "MS Test Gain" effect rather than the sine
     };
 
     constexpr clap_id gainParamId = 7;
@@ -39,6 +42,19 @@ namespace
         "1.0.0",
         "Test fixture",
         features
+    };
+
+    const char* const effectFeatures[] = { CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, CLAP_PLUGIN_FEATURE_UTILITY, nullptr };
+
+    const clap_plugin_descriptor_t effectDescriptor = {
+        CLAP_VERSION_INIT,
+        "com.musicstudio.test.gain",
+        "MS Test Gain",
+        "Music Studio Tests",
+        "", "", "",
+        "1.0.0",
+        "Test fixture",
+        effectFeatures
     };
 
     Synth& self (const clap_plugin_t* p) { return *static_cast<Synth*> (p->plugin_data); }
@@ -84,13 +100,13 @@ namespace
     }
 
     // Extensions -------------------------------------------------------------------
-    uint32_t audioPortsCount (const clap_plugin_t*, bool isInput) { return isInput ? 0 : 1; }
-    bool audioPortsGet (const clap_plugin_t*, uint32_t index, bool isInput, clap_audio_port_info_t* info)
+    uint32_t audioPortsCount (const clap_plugin_t* p, bool isInput) { return isInput ? (self (p).effect ? 1 : 0) : 1; }
+    bool audioPortsGet (const clap_plugin_t* p, uint32_t index, bool isInput, clap_audio_port_info_t* info)
     {
-        if (isInput || index != 0)
+        if ((isInput && ! self (p).effect) || index != 0)
             return false;
         info->id = 0;
-        std::strncpy (info->name, "Out", CLAP_NAME_SIZE);
+        std::strncpy (info->name, isInput ? "In" : "Out", CLAP_NAME_SIZE);
         info->flags = CLAP_AUDIO_PORT_IS_MAIN;
         info->channel_count = 2;
         info->port_type = CLAP_PORT_STEREO;
@@ -99,7 +115,7 @@ namespace
     }
     const clap_plugin_audio_ports_t audioPorts = { audioPortsCount, audioPortsGet };
 
-    uint32_t notePortsCount (const clap_plugin_t*, bool isInput) { return isInput ? 1 : 0; }
+    uint32_t notePortsCount (const clap_plugin_t* p, bool isInput) { return isInput && ! self (p).effect ? 1 : 0; }
     bool notePortsGet (const clap_plugin_t*, uint32_t index, bool isInput, clap_note_port_info_t* info)
     {
         if (! isInput || index != 0)
@@ -168,6 +184,15 @@ namespace
                 ++nextEvent;
             }
 
+            if (s.effect)
+            {
+                const auto gain = static_cast<float> (s.gain);
+                const bool hasInput = proc->audio_inputs_count > 0 && proc->audio_inputs[0].channel_count >= 2;
+                for (uint32_t c = 0; c < 2; ++c)
+                    proc->audio_outputs[0].data32[c][i] = hasInput ? proc->audio_inputs[0].data32[c][i] * gain : 0.0f;
+                continue;
+            }
+
             float value = 0.0f;
             if (s.amplitude > 0.0f)
             {
@@ -225,19 +250,23 @@ namespace
     void onMainThread (const clap_plugin_t*) {}
 
     // Factory and entry ------------------------------------------------------------
-    uint32_t factoryCount (const clap_plugin_factory_t*) { return 1; }
+    uint32_t factoryCount (const clap_plugin_factory_t*) { return 2; }
     const clap_plugin_descriptor_t* factoryDescriptor (const clap_plugin_factory_t*, uint32_t index)
     {
-        return index == 0 ? &descriptor : nullptr;
+        return index == 0 ? &descriptor : index == 1 ? &effectDescriptor : nullptr;
     }
     const clap_plugin_t* factoryCreate (const clap_plugin_factory_t*, const clap_host_t* host, const char* id)
     {
-        if (! clap_version_is_compatible (host->clap_version) || std::strcmp (id, descriptor.id) != 0)
+        if (! clap_version_is_compatible (host->clap_version))
+            return nullptr;
+        const bool effect = std::strcmp (id, effectDescriptor.id) == 0;
+        if (! effect && std::strcmp (id, descriptor.id) != 0)
             return nullptr;
 
         auto* s = new Synth();
         s->host = host;
-        s->plugin = { &descriptor, s, init, destroy, activate, deactivate, startProcessing, stopProcessing,
+        s->effect = effect;
+        s->plugin = { effect ? &effectDescriptor : &descriptor, s, init, destroy, activate, deactivate, startProcessing, stopProcessing,
                       reset, process, getExtension, onMainThread };
         return &s->plugin;
     }

@@ -6,6 +6,8 @@
 #include <ms/model/Routing.h>
 #include "LoudnessPanel.h"
 
+#include <algorithm>
+
 namespace ms::app
 {
     using namespace ui;
@@ -14,6 +16,10 @@ namespace ms::app
     {
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int slotHeight = 22;
+        constexpr int compactSlotHeight = 18;   // the send row height, used when ten full slots do not fit
+        constexpr int minFxRows = 3;
+        constexpr int minFaderHeight = 96;
+        constexpr int controlsHeight = 28 + 4 + 20 + 8;   // pan/mute/solo row, gap, mono/arm row, gap
         constexpr int sendHeight = 18;
         constexpr double minDb = -60.0, maxDb = 6.0;
 
@@ -209,11 +215,34 @@ namespace ms::app
         }
 
         // ------------------------------------------------------------------ layout
-        int fxRows() const { return channel == 0 ? 4 : 3; }
+        /** Insert slot rows that fit: all ten on a tall mixer, at least three on a short one,
+            keeping room for a usable fader. Effects past the last row sit behind "+N more". */
+        int fxSpace() const
+        {
+            const int sends = sendRows() > 0 ? 6 + sendRows() * (sendHeight + 2) - 2 : 0;
+            const int fixed = nameBounds().getBottom() + 4 + sends + 8 + controlsHeight + bottomReserve() + minFaderHeight;
+            return getHeight() - fixed + 2;
+        }
+        /** Full-height slots when all ten fit, otherwise the compact height so more rows show. */
+        int fxSlotHeight() const
+        {
+            return fxSpace() >= model::MixerChannel::maxEffects * (slotHeight + 2) ? slotHeight : compactSlotHeight;
+        }
+        int fxRows() const
+        {
+            const int fit = fxSpace() / (fxSlotHeight() + 2);
+            return std::clamp (fit, minFxRows, model::MixerChannel::maxEffects);
+        }
+        /** True when the last row stands for the effects that do not fit (and for adding more). */
+        bool fxOverflow (int count) const
+        {
+            const auto rows = fxRows();
+            return count > rows || (count == rows && count < model::MixerChannel::maxEffects);
+        }
         int sendRows() const { return channel == 0 ? 0 : 2; }
         juce::Rectangle<int> nameBounds() const { return { 0, 6, getWidth(), 34 }; }
-        juce::Rectangle<int> fxBounds() const { return { 6, 44, getWidth() - 12, fxRows() * (slotHeight + 2) - 2 }; }
-        juce::Rectangle<int> fxSlot (int i) const { const auto r = fxBounds(); return { r.getX(), r.getY() + i * (slotHeight + 2), r.getWidth(), slotHeight }; }
+        juce::Rectangle<int> fxBounds() const { return { 6, 44, getWidth() - 12, fxRows() * (fxSlotHeight() + 2) - 2 }; }
+        juce::Rectangle<int> fxSlot (int i) const { const auto r = fxBounds(); return { r.getX(), r.getY() + i * (fxSlotHeight() + 2), r.getWidth(), fxSlotHeight() }; }
         juce::Rectangle<int> sendsBounds() const { return { 6, fxBounds().getBottom() + 6, getWidth() - 12, sendRows() * (sendHeight + 2) - 2 }; }
         juce::Rectangle<int> sendSlot (int i) const { const auto r = sendsBounds(); return { r.getX(), r.getY() + i * (sendHeight + 2), r.getWidth(), sendHeight }; }
         int controlsTop() const { return (channel == 0 ? fxBounds() : sendsBounds()).getBottom() + 8; }
@@ -276,10 +305,11 @@ namespace ms::app
         void paintEffects (juce::Graphics& g, const model::MixerChannel& m)
         {
             const auto count = static_cast<int> (m.effects.size());
-            for (int i = 0; i < fxRows(); ++i)
+            const auto rows = fxRows();
+            for (int i = 0; i < rows; ++i)
             {
                 const auto slot = fxSlot (i).toFloat();
-                const bool overflow = i == fxRows() - 1 && count > fxRows();
+                const bool overflow = i == rows - 1 && fxOverflow (count);
                 const bool filled = i < count;
                 paintSlotFrame (g, slot, filled, hover == Hover { Region::fx, i });
                 g.setFont (font (type::caption, filled ? Weight::medium : Weight::regular));
@@ -287,7 +317,7 @@ namespace ms::app
                 if (overflow)
                 {
                     g.setColour (colour::textDim);
-                    g.drawText ("+" + juce::String (count - fxRows() + 1) + " more", slot, juce::Justification::centred);
+                    g.drawText ("+" + juce::String (count - rows + 1) + " more", slot, juce::Justification::centred);
                 }
                 else if (filled)
                 {
@@ -628,11 +658,15 @@ namespace ms::app
         {
             auto* m = mixerChannel();
             const auto count = static_cast<int> (m->effects.size());
-            if (index == fxRows() - 1 && count > fxRows())
+            if (index == fxRows() - 1 && fxOverflow (count))
             {
                 juce::PopupMenu all;
                 for (int i = index; i < count; ++i)
                     all.addSubMenu (effectName (m->effects[static_cast<size_t> (i)]), effectMenu (i));
+                all.addSeparator();
+                all.addItem ("Add effect (" + juce::String (count) + " of " + juce::String (model::MixerChannel::maxEffects) + " used)...",
+                             count < model::MixerChannel::maxEffects, false,
+                             [safe = juce::Component::SafePointer<Strip> (this), index] { if (safe != nullptr) safe->openEffectPicker (index); });
                 showMenu (all);
                 return;
             }
@@ -644,7 +678,15 @@ namespace ms::app
                     EffectEditor::open (owner.studio, m->effects[static_cast<size_t> (index)].id, *this);
                 return;
             }
-            if (count >= model::MixerChannel::maxEffects)
+            openEffectPicker (index);
+        }
+
+        void openEffectPicker (int index)
+        {
+            const auto* m = mixerChannel();
+            if (m == nullptr)
+                return;
+            if (static_cast<int> (m->effects.size()) >= model::MixerChannel::maxEffects)
             {
                 owner.studio.setMessage ("A channel holds up to " + juce::String (model::MixerChannel::maxEffects) + " effects.");
                 return;
@@ -710,16 +752,8 @@ namespace ms::app
 
         void addPluginEffect (const juce::String& path)
         {
-            owner.studio.checkpoint();
-            const auto id = owner.studio.project().addEffect (channel, "plugin", path.toStdString());
-            owner.studio.changed();
-            if (id == model::invalidId)
-                owner.studio.setMessage ("A channel holds up to " + juce::String (model::MixerChannel::maxEffects) + " effects.");
-            else if (owner.studio.player().effectPlugin (id) == nullptr)
-            {
-                const auto problems = owner.studio.player().problems();
-                owner.studio.setMessage ("Effect did not load" + (problems.empty() ? juce::String() : ": " + juce::String::fromUTF8 (problems.back().c_str())));
-            }
+            const auto result = owner.studio.addPluginEffect (channel, path);
+            owner.studio.setMessage (result.message);
         }
 
         // ---- sends and routing

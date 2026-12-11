@@ -1839,6 +1839,8 @@ namespace ms::assistant
             const bool asInstrument = as ? *as == "instrument" : choice->instrument;
             if (asInstrument && ! choice->instrument)
                 return ToolResult::failure (choice->name + " is an effect; add it with as \"effect\" on a channel");
+            if (! asInstrument && choice->instrument)
+                return ToolResult::failure (choice->name + " is an instrument; mixer effect slots take effects only, so add it with as \"instrument\"");
 
             if (asInstrument)
             {
