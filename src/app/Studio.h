@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioEdit.h"
+#include "MidiImport.h"
 #include "SessionRecovery.h"
 #include "SetupSettings.h"
 
@@ -186,8 +187,11 @@ namespace ms::app
         [[nodiscard]] juce::File looperFolder() const { return recordingsFolder().getChildFile ("Looper"); }
 
         // MIDI files
-        /** Imports a MIDI file as new tracks at `atBeat` (one undo step). */
-        core::Result importMidi (const juce::File&, double atBeat);
+        /** Imports a MIDI file as new tracks at `atBeat` (one undo step). `options` choose each
+            part's sound, the target track and splitting; generalMidi is filled in here. */
+        core::Result importMidi (const juce::File&, double atBeat, MidiImportOptions options = {});
+        /** True when the General MIDI sounds can play (a SoundFont is installed). */
+        [[nodiscard]] bool generalMidiAvailable() const;
 
         // Video (ADR-0051)
         /** Attaches a video (replacing any other) starting at the song start. One undo step.

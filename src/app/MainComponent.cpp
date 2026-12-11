@@ -1,6 +1,8 @@
 #include "MainComponent.h"
 #include "views/ExportDialog.h"
 #include "views/SongInfoDialog.h"
+#include "views/MidiImportDialog.h"
+#include <ms/model/Routing.h>
 
 #include <ms/model/Controls.h>
 #include <ms/model/GeneralMidi.h>
@@ -139,6 +141,7 @@ namespace ms::app
             if (asset == nullptr || song.findTrack (studio.selectedTrack()) == nullptr)
                 return;
             studio.checkpoint();
+            (void) model::routing::nameTrackAfterFile (song, studio.selectedTrack(), file.getFileNameWithoutExtension().toStdString());
             studio.selectClip (song.addAudioClip (studio.selectedTrack(), file.getFullPathName().toStdString(),
                                                   std::floor (studio.playhead()), song.beatsForSeconds (std::floor (studio.playhead()), asset->lengthSeconds())));
         };
@@ -146,8 +149,12 @@ namespace ms::app
         browser.onImportMidi = [this] (const juce::File& file)
         {
             const auto bar = studio.project().beatsPerBar();
-            (void) studio.importMidi (file, std::floor (studio.playhead() / bar) * bar);
-            showDock (Dock::rack);
+            MidiImportDialog::show (studio, file, std::floor (studio.playhead() / bar) * bar, model::invalidId,
+                                    [this] { showDock (Dock::rack); });
+        };
+        arrangement.onImportMidi = [this] (const juce::File& file, double beat, model::Id track)
+        {
+            MidiImportDialog::show (studio, file, beat, track);
         };
 
         rack.onOpenPianoRoll = [this] (model::Id instrument)
@@ -969,10 +976,7 @@ namespace ms::app
                                   if (file == juce::File())
                                       return;
                                   const auto bar = studio.project().beatsPerBar();
-                                  const auto result = studio.importMidi (file, std::floor (studio.playhead() / bar) * bar);
-                                  if (result.failed())
-                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import failed",
-                                                                              juce::String::fromUTF8 (result.message().c_str()));
+                                  MidiImportDialog::show (studio, file, std::floor (studio.playhead() / bar) * bar, model::invalidId);
                               });
     }
 
@@ -1319,6 +1323,48 @@ namespace ms::app
             form.setInfo (partial);
             (void) form.confirm();   // incomplete: marks the missing fields and changes nothing
             snapshot (form, "30-song-info-missing-fields");
+        }
+
+        // The MIDI import dialog (ADR-0061): a two-part file, each part's sound to choose, in every look.
+        {
+            juce::MidiMessageSequence choir, drums;
+            choir.addEvent (juce::MidiMessage::textMetaEvent (3, "Synth Choir"), 0);
+            choir.addEvent (juce::MidiMessage::programChange (1, 54), 0);
+            for (int bar = 0; bar < 64; bar += 2)
+            {
+                choir.addEvent (juce::MidiMessage::noteOn (1, 57 + bar % 5, (juce::uint8) 100), bar * 4 * 480);
+                choir.addEvent (juce::MidiMessage::noteOff (1, 57 + bar % 5), bar * 4 * 480 + 960);
+                drums.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 110), bar * 4 * 480);
+                drums.addEvent (juce::MidiMessage::noteOff (10, 36), bar * 4 * 480 + 120);
+            }
+            juce::MidiFile midi;
+            midi.setTicksPerQuarterNote (480);
+            midi.addTrack (choir);
+            midi.addTrack (drums);
+            const auto file = folder.getChildFile ("Synth Choir.mid");
+            if (juce::FileOutputStream out (file); out.openedOk())
+            {
+                out.setPosition (0);
+                out.truncate();
+                (void) midi.writeTo (out, 1);
+            }
+            MidiScan scan;
+            if (scanMidiFile (file, scan).ok())
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    MidiImportDialog dialog (studio, file, scan, 0.0, model::invalidId);
+                    juce::PNGImageFormat png;
+                    juce::FileOutputStream out (folder.getChildFile ("34-midi-import-" + look.id + ".png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        png.writeImageToStream (dialog.createComponentSnapshot (dialog.getLocalBounds(), true, 1.0f), out);
+                    }
+                }
+            setLook (savedLook, false);
+            (void) file.deleteFile();
         }
 
         studio.undo();

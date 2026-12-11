@@ -1508,13 +1508,18 @@ namespace ms::app
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
-    core::Result Studio::importMidi (const juce::File& file, double atBeat)
+    bool Studio::generalMidiAvailable() const
+    {
+        std::string noSounds;
+        return engine::soundFontAvailable ({}, noSounds);
+    }
+
+    core::Result Studio::importMidi (const juce::File& file, double atBeat, MidiImportOptions options)
     {
         auto before = song;
         MidiImportResult info;
-        std::string noSounds;
-        const bool generalMidi = engine::soundFontAvailable ({}, noSounds);
-        auto result = importMidiFile (file, song, atBeat, info, generalMidi);
+        options.generalMidi = generalMidiAvailable();
+        auto result = importMidiFile (file, song, atBeat, info, options);
         if (result.failed())
         {
             song = std::move (before);   // nothing half-imported
@@ -1525,6 +1530,7 @@ namespace ms::app
         }
         checkpointFrom (std::move (before));
         juce::String text = "Imported " + file.getFileName() + ": " + juce::String (info.tracks) + (info.tracks == 1 ? " track, " : " tracks, ")
+                          + juce::String (info.patterns) + (info.patterns == 1 ? " pattern, " : " patterns, ")
                           + juce::String (info.notes) + " notes";
         if (info.controlPoints > 0)
             text << " and " << info.controlPoints << " controller moves";

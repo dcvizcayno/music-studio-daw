@@ -84,6 +84,21 @@ namespace ms::model::routing
         plays through it (an instrument's or a shared channel keeps its own name). */
     bool renameTrack (Project&, Id trackId, const std::string& name);
 
+    /** True when a track still has the name the app gave it: empty, "Track", or "Audio N",
+        "MIDI N" or "Track N" (ADR-0061). */
+    [[nodiscard]] bool hasDefaultName (const Track&);
+
+    /** A track name from an audio file's name (without its extension): underscores become
+        spaces, a leading track number of up to 3 digits ("07 ", "7 - ", "07_") and a trailing copy
+        number ("(2)", " copy") go, and it is capped at 60 bytes without splitting a UTF-8
+        character. The file's own name when nothing is left. */
+    [[nodiscard]] std::string trackNameForFile (const std::string& fileStem);
+
+    /** After an audio clip lands on a track: a track with a default name takes the file's
+        name (trackNameForFile), and so does its channel when only it plays there. A name the
+        user chose is kept. Returns true when the track was renamed. */
+    bool nameTrackAfterFile (Project&, Id trackId, const std::string& fileStem);
+
     /** What removeTrack() took with the track. */
     struct TrackRemoval
     {
