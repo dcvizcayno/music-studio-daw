@@ -1662,6 +1662,37 @@ namespace ms::app
         changed();
     }
 
+    std::optional<model::scale::SongKey> Studio::songKey() const
+    {
+        return model::scale::songKeyOf (song);
+    }
+
+    void Studio::setSongKey (std::optional<model::scale::SongKey> k)
+    {
+        const auto text = k ? model::scale::songKeyText (*k) : std::string();
+        if (song.info[model::SongField::key] == text)
+            return;
+        checkpoint();
+        song.info[model::SongField::key] = text;
+        changed();
+    }
+
+    int Studio::moveSongToKey (model::scale::SongKey to)
+    {
+        const auto from = songKey();
+        if (! from)
+        {
+            setSongKey (to);
+            return 0;
+        }
+        if (*from == to)
+            return 0;
+        checkpoint();
+        const auto moved = model::scale::moveSongToKey (song, *from, to);
+        changed();
+        return moved;
+    }
+
     core::Result Studio::saveTo (const juce::File& f)
     {
         const auto target = f.withFileExtension (songFileExtension);
