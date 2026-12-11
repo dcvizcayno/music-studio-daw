@@ -43,6 +43,7 @@ namespace ms::model
         float velocity = 0.8f;      ///< 0..1
         std::uint8_t articulations = 0;   ///< sheet-music marks, notation::Articulation bits (ADR-0038)
         std::int8_t spelling = 0;         ///< written as a sharp (1) or flat (-1) when off the key; 0 = as the key prefers
+        bool muted = false;               ///< kept but silent (the piano roll's mute tool, ADR-0064)
     };
 
     /** One MIDI controller value in a pattern (a CC or pitch bend), relative to the pattern
@@ -135,6 +136,7 @@ namespace ms::model
         bool loop = false;          ///< audio clips: the file repeats past its end (from 0)
         bool crossfade = true;      ///< audio clips: fade automatically where another audio clip overlaps it
         std::uint32_t colour = 0;   ///< ARGB; 0 = the pattern's or track's colour
+        bool muted = false;         ///< kept but silent (the arrangement's mute tool, ADR-0064)
         Id takeGroup = invalidId;   ///< set on clips built from a take group's comp (rebuilt, not edited)
         Id sourceTake = invalidId;  ///< which take a comp piece comes from (not saved: rebuilt)
         /** Tempo matching (audio clips): the tempo of `tempoSourceFile`, 0 = off. When set, the

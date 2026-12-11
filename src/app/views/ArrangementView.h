@@ -35,8 +35,10 @@ namespace ms::app
         void fileDragExit (const juce::StringArray&) override;
         void filesDropped (const juce::StringArray&, int x, int y) override;
 
-        /** The arrangement's edit tools (keys 1 to 5 while the timeline has focus). */
-        enum class Tool { smart, range, razor, pen, eraser };
+        /** The arrangement's edit tools (keys 1 to 5 while the timeline has focus; with FL keys
+            also P and B pen, C razor, E range, D eraser, T mute, Z zoom, ADR-0064). Mute clicks a
+            clip silent or back; zoom zooms in on a click and out on a right-click. */
+        enum class Tool { smart, range, razor, pen, eraser, mute, zoom };
         void setTool (Tool);
         [[nodiscard]] Tool currentTool() const noexcept { return tool; }
         /** Ripple editing: deleting clips or a range pulls later clips on those tracks earlier. */

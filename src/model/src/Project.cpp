@@ -227,6 +227,7 @@ namespace ms::model
         {
             if (clip.kind != ClipKind::pattern)
                 continue;
+            f.value (clip.muted ? 1 : 0);
             f.num (clip.startBeat);
             f.num (clip.lengthBeats);
             f.num (clip.patternOffsetBeats);
@@ -250,6 +251,7 @@ namespace ms::model
                     f.num (n.lengthBeats);
                     f.value (n.key);
                     f.num (n.velocity);
+                    f.value (n.muted ? 1 : 0);
                 }
                 instrumentIds.push_back (id);
             }

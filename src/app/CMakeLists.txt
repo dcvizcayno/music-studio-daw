@@ -34,6 +34,12 @@ target_include_directories(ms_audioedit PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_audioedit PUBLIC ms_model ms_core ms_juce)
 ms_enable_warnings(ms_audioedit)
 
+# Keyboard layouts: FL Studio keys and the classic set (ADR-0064), separate so tests can use them.
+add_library(ms_keys STATIC KeyMap.cpp)
+target_include_directories(ms_keys PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_keys PUBLIC ms_juce)
+ms_enable_warnings(ms_keys)
+
 juce_add_binary_data(ms_app_fonts
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData
@@ -87,7 +93,7 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_model ms_juce ms_app_fonts)
 
 # Build identity shown in About, the log and --version, so a tester can tell which build a
 # package holds. CI passes the commit; a local build asks git, or says "local".

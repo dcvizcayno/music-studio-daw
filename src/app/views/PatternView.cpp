@@ -681,6 +681,8 @@ namespace ms::app
         const auto* pattern = song.findPattern (studio.selectedPattern());
         if (pattern == nullptr)
             return -1;
+        if (studio.patternMode() && pattern->lengthBeats() > 0.0)   // Pattern mode loops it from beat 0 (ADR-0064)
+            return static_cast<int> (std::fmod (std::max (0.0, beat), pattern->lengthBeats()) / model::beatsPerStep);
         for (const auto& t : song.tracks)
             for (const auto& c : t.clips)
                 if (c.kind == model::ClipKind::pattern && c.patternId == pattern->id

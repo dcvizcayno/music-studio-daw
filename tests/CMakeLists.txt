@@ -22,7 +22,8 @@ add_executable(ms_model_tests
     model/AutomationTests.cpp
     model/RoutingTests.cpp
     model/SongInfoTests.cpp
-    model/ScalesTests.cpp)
+    model/ScalesTests.cpp
+    model/PatternsTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
@@ -87,6 +88,11 @@ catch_discover_tests(ms_video_tests)
 add_executable(ms_setup_tests app/SetupSettingsTests.cpp)
 target_link_libraries(ms_setup_tests PRIVATE ms_setup Catch2::Catch2WithMain)
 catch_discover_tests(ms_setup_tests)
+
+# Keyboard layouts (ADR-0064): no clashes, FL keys where the manual puts them.
+add_executable(ms_keys_tests app/KeyMapTests.cpp)
+target_link_libraries(ms_keys_tests PRIVATE ms_keys Catch2::Catch2WithMain)
+catch_discover_tests(ms_keys_tests)
 
 # Audio clip editor: edits in memory, clip window maths and new files on disk.
 add_executable(ms_audioedit_tests app/AudioEditTests.cpp)

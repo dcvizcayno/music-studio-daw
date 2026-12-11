@@ -752,3 +752,37 @@ TEST_CASE ("Ten effects per channel survive a save and load; songs with fewer lo
     REQUIRE (app::projectFromJson (app::projectToJson (older), olderLoaded).ok());
     CHECK (olderLoaded.mixer[2].effects.size() == 8);
 }
+
+TEST_CASE ("Muted notes and clips are saved", "[songfile]")
+{
+    auto original = model::Project::createDemo();
+    const auto withNotes = std::find_if (original.patterns.begin(), original.patterns.end(),
+                                         [] (const model::Pattern& p) { return ! p.notes.empty() && ! p.notes.begin()->second.empty(); });
+    REQUIRE (withNotes != original.patterns.end());
+    const auto index = static_cast<size_t> (withNotes - original.patterns.begin());
+    auto& notes = withNotes->notes.begin()->second;
+    notes.front().muted = true;
+    original.tracks.front().clips.front().muted = true;
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    const auto& loadedNotes = loaded.patterns[index].notes.begin()->second;
+    CHECK (loadedNotes.front().muted);
+    CHECK (loaded.tracks.front().clips.front().muted);
+    CHECK (std::count_if (loadedNotes.begin(), loadedNotes.end(), [] (const model::Note& n) { return n.muted; }) == 1);
+}
+
+TEST_CASE ("Save new version numbers the file after the last one", "[songfile]")
+{
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                         .getChildFile ("ms-version-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
+    dir.createDirectory();
+    const auto song = dir.getChildFile ("My Song.mssong");
+    song.replaceWithText ("{}");
+    CHECK (app::nextVersionFile (song).getFileName() == "My Song_2.mssong");
+    dir.getChildFile ("My Song_2.mssong").replaceWithText ("{}");
+    CHECK (app::nextVersionFile (song).getFileName() == "My Song_3.mssong");
+    CHECK (app::nextVersionFile (dir.getChildFile ("My Song_2.mssong")).getFileName() == "My Song_3.mssong");
+    CHECK (app::nextVersionFile (dir.getChildFile ("Mix_v2_9.mssong")).getFileName() == "Mix_v2_10.mssong");
+    dir.deleteRecursively();
+}

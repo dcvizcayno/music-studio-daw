@@ -24,4 +24,9 @@ namespace ms::app
 
     [[nodiscard]] core::Result saveProject (const model::Project&, const juce::File&, const juce::var& extras = {});
     [[nodiscard]] core::Result loadProject (const juce::File&, model::Project& out, juce::var* extras = nullptr);
+
+    /** "Save new version" (FL's Ctrl+N, ADR-0064): the song's next numbered file in the same
+        folder that does not exist yet. "Song.mssong" gives "Song_2.mssong", "Song_2" gives
+        "Song_3", skipping numbers already taken. */
+    [[nodiscard]] juce::File nextVersionFile (const juce::File& song);
 }

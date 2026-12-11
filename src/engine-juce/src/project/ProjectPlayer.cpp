@@ -909,6 +909,8 @@ namespace ms::engine
             for (size_t clipIndex = 0; clipIndex < track.clips.size(); ++clipIndex)
             {
                 const auto& clip = track.clips[clipIndex];
+                if (clip.muted)
+                    continue;   // the mute tool keeps a clip but silences it (ADR-0064)
                 if (frozen && clip.kind == model::ClipKind::pattern)
                 {
                     if (const auto* pattern = project.findPattern (clip.patternId))
@@ -987,7 +989,7 @@ namespace ms::engine
                             continue;
                         for (const auto& note : notes)
                         {
-                            if (note.startBeat >= patternLength)
+                            if (note.startBeat >= patternLength || note.muted)
                                 continue;
                             const auto on = repeat + note.startBeat;
                             if (on >= clipEnd || on < clipStart - 1.0e-9)

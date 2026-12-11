@@ -1164,3 +1164,38 @@ TEST_CASE ("Mixer effect slots run effects only: a bundle's effect is picked, an
     CHECK (sine->info().isInstrument);
     player.collectGarbage();
 }
+
+TEST_CASE ("Muted clips and muted notes are silent (ADR-0064)", "[player]")
+{
+    auto song = model::Project::createDemo();
+    song.mixer[0].effects.clear();
+    for (auto& ch : song.mixer)
+        ch.sends.clear();   // no reverb tails from earlier notes
+
+    auto play = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        return render (player, static_cast<int> (sr * 2.0 / block)).peak();
+    };
+    REQUIRE (play (song) > 0.01f);
+
+    auto clipsMuted = song;
+    for (auto& t : clipsMuted.tracks)
+        for (auto& c : t.clips)
+            c.muted = true;
+    CHECK (play (clipsMuted) == 0.0f);
+
+    // A song of notes only (no steps), every note muted.
+    auto notesMuted = song;
+    for (auto& pattern : notesMuted.patterns)
+    {
+        pattern.steps.clear();
+        for (auto& [instrument, notes] : pattern.notes)
+            for (auto& n : notes)
+                n.muted = true;
+    }
+    CHECK (play (notesMuted) == 0.0f);
+}
