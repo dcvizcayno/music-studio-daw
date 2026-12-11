@@ -69,6 +69,7 @@ target_sources(MusicStudio PRIVATE
     views/BrowserPanel.cpp
     views/EffectEditor.cpp
     views/EffectPicker.cpp
+    views/InstrumentPicker.cpp
     views/ExportDialog.cpp
     views/SongInfoDialog.cpp
     views/AutomationUi.cpp
