@@ -26,7 +26,8 @@ namespace ms::engine
         }
     }
 
-    std::unique_ptr<JucePluginHost> JucePluginHost::load (const juce::File& file, double sampleRate, int blockSize, std::string& error)
+    std::unique_ptr<JucePluginHost> JucePluginHost::load (const juce::File& file, double sampleRate, int blockSize, std::string& error,
+                                                          PluginRole prefer)
     {
         auto& formats = formatManager();
         const auto path = file.getFullPathName();
@@ -42,10 +43,12 @@ namespace ms::engine
             if (found.isEmpty())
                 continue;
 
-            // Prefer an instrument; otherwise take the first plugin in the file.
+            // Prefer the role asked for (an instrument for the rack, an effect for a mixer
+            // slot); otherwise take the first plugin in the file.
+            const bool wantInstrument = prefer == PluginRole::instrument;
             auto* chosen = found.getFirst();
             for (auto* d : found)
-                if (isInstrumentDescription (*d)) { chosen = d; break; }
+                if (isInstrumentDescription (*d) == wantInstrument) { chosen = d; break; }
 
             juce::String message;
             auto instance = formats.createPluginInstance (*chosen, sampleRate > 0.0 ? sampleRate : 48000.0,

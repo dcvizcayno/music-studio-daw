@@ -27,7 +27,8 @@ namespace ms::engine
     class ClapPluginHost final : public HostedPlugin
     {
     public:
-        static std::unique_ptr<ClapPluginHost> load (const std::filesystem::path& file, std::string& error);
+        static std::unique_ptr<ClapPluginHost> load (const std::filesystem::path& file, std::string& error,
+                                                     PluginRole prefer = PluginRole::instrument);
 
         ~ClapPluginHost() override;
 

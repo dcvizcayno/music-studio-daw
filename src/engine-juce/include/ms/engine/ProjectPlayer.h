@@ -140,6 +140,9 @@ namespace ms::engine
         /** The hosted plugin behind an instrument or insert, for opening its editor. */
         [[nodiscard]] HostedPlugin* instrumentPlugin (model::Id instrument) const;
         [[nodiscard]] HostedPlugin* effectPlugin (model::Id effect) const;
+        /** True when the insert's plugin turned out to be an instrument at the last
+            setProject(): mixer effect slots run effects only, so it is not played. */
+        [[nodiscard]] bool isInstrumentInEffectSlot (model::Id effect) const;
         /** The index of a plugin parameter named by an automation lane's param ("plugin:<id>"),
             or -1. Message thread. */
         [[nodiscard]] static int pluginParameterIndex (HostedPlugin&, const std::string& laneParam);
@@ -294,6 +297,9 @@ namespace ms::engine
         mutable std::mutex runtimeMutex;
         std::map<model::Id, std::shared_ptr<InstrumentRuntime>> instrumentCache;
         std::map<model::Id, std::shared_ptr<EffectRuntime>> effectCache;
+        /** Inserts whose plugin is an instrument, by effect id, with the path that was
+            checked: not played, and not loaded again while the path stays the same. */
+        std::map<model::Id, std::string> instrumentInserts;
         std::map<std::string, std::shared_ptr<const AudioAsset>> audioCache;
         std::vector<std::string> loadProblems;
         juce::AudioFormatManager formats;

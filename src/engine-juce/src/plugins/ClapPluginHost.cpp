@@ -321,7 +321,7 @@ namespace ms::engine
         return std::this_thread::get_id() == mainThreadId;
     }
 
-    std::unique_ptr<ClapPluginHost> ClapPluginHost::load (const std::filesystem::path& file, std::string& error)
+    std::unique_ptr<ClapPluginHost> ClapPluginHost::load (const std::filesystem::path& file, std::string& error, PluginRole prefer)
     {
         std::unique_ptr<ClapPluginHost> self (new ClapPluginHost());
         self->mainThreadId = std::this_thread::get_id();
@@ -363,8 +363,9 @@ namespace ms::engine
 
         const auto count = factory->get_plugin_count (factory);
         const clap_plugin_descriptor_t* chosen = nullptr;
+        const bool wantInstrument = prefer == PluginRole::instrument;
         for (std::uint32_t i = 0; i < count && chosen == nullptr; ++i)
-            if (auto* d = factory->get_plugin_descriptor (factory, i); hasFeature (d, CLAP_PLUGIN_FEATURE_INSTRUMENT))
+            if (auto* d = factory->get_plugin_descriptor (factory, i); d != nullptr && hasFeature (d, CLAP_PLUGIN_FEATURE_INSTRUMENT) == wantInstrument)
                 chosen = d;
         if (chosen == nullptr)
             chosen = factory->get_plugin_descriptor (factory, 0);

@@ -125,23 +125,11 @@ namespace ms::app
         };
         browser.onAddEffect = [this] (const juce::String& path)
         {
-            auto& song = studio.project();
-            const auto* inst = song.findInstrument (studio.selectedInstrument());
-            const auto channel = inst != nullptr ? inst->mixerChannel : 0;
-            studio.checkpoint();
-            const auto id = song.addEffect (channel, "plugin", path.toStdString());
-            studio.changed();
-            const auto where = channel == 0 ? juce::String ("the master") : juce::String::fromUTF8 (song.mixer[static_cast<size_t> (channel)].name.c_str());
-            if (id == model::invalidId)
-                studio.setMessage (where + " already holds " + juce::String (model::MixerChannel::maxEffects) + " effects.");
-            else if (studio.player().effectPlugin (id) == nullptr)
-            {
-                const auto problems = studio.player().problems();
-                studio.setMessage ("Effect did not load" + (problems.empty() ? juce::String() : ": " + juce::String::fromUTF8 (problems.back().c_str())));
-            }
-            else
-                studio.setMessage ("Added the effect to " + where + ".");
-            showDock (Dock::mixer);
+            const auto* inst = studio.project().findInstrument (studio.selectedInstrument());
+            const auto result = studio.addPluginEffect (inst != nullptr ? inst->mixerChannel : 0, path);
+            studio.setMessage (result.message);
+            if (! result.rejectedInstrument)
+                showDock (Dock::mixer);
         };
         browser.onAddAudio = [this] (const juce::File& file)
         {
@@ -1149,6 +1137,23 @@ namespace ms::app
         player.resetLoudness();
         render (13.0, 3.5);
         shoot ("03-mixer");
+
+        // Ten effects on one channel in the maximised mixer: every slot shows (ADR-0062).
+        {
+            auto& song = studio.project();
+            const auto savedEffects = song.mixer[1].effects;
+            const char* types[] = { "eq", "compressor", "gate", "saturator", "chorus", "phaser", "delay", "reverb", "filter", "limiter" };
+            for (const auto* type : types)
+                (void) song.addEffect (1, type);
+            maximiseDock.setToggleState (true, juce::dontSendNotification);
+            maximiseDock.onClick();
+            render (13.0, 0.5);
+            shoot ("35-mixer-ten-effects");
+            maximiseDock.setToggleState (false, juce::dontSendNotification);
+            maximiseDock.onClick();
+            song.mixer[1].effects = savedEffects;
+            studio.changed();
+        }
 
         showDock (Dock::routing);
         routing.setMatrixMode (false);
