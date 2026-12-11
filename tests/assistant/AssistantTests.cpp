@@ -993,7 +993,7 @@ TEST_CASE ("Plugins are listed and added by name through the app", "[assistant][
     CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "Warm"})"), &host).ok);                       // two fit
     CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "Space Echo"})"), &host).ok);                 // effect without a channel
     CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "Space Echo", "as": "instrument"})"), &host).ok);
-    // Mixer effect slots take effects only (ADR-0062).
+    // Mixer effect slots take effects only (ADR-0063).
     r = SongTools::run (p, "add_plugin", json (("{\"plugin\": \"Warm Pad\", \"as\": \"effect\", \"channel\": " + juce::String (ch) + "}").toRawUTF8()), &host);
     CHECK_FALSE (r.ok);
     CHECK (r.error.contains ("is an instrument"));

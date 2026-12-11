@@ -72,7 +72,7 @@ namespace ms::app
             bool rejectedInstrument = false;   ///< the plugin is an instrument; the song is unchanged
         };
         /** Puts a plugin effect in the next free slot of a mixer channel, as one undo step.
-            Mixer slots take effects only (ADR-0062): an instrument, known from the plugin
+            Mixer slots take effects only (ADR-0063): an instrument, known from the plugin
             catalog or found when the file loads, is refused and the song is left as it was. */
         PluginEffectResult addPluginEffect (int channel, const juce::String& pluginPath);
         /** Scans the plugin folders in the background: new and changed files, or every file. */

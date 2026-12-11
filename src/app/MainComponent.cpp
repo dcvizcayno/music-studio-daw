@@ -1138,7 +1138,7 @@ namespace ms::app
         render (13.0, 3.5);
         shoot ("03-mixer");
 
-        // Ten effects on one channel in the maximised mixer: every slot shows (ADR-0062).
+        // Ten effects on one channel in the maximised mixer: every slot shows (ADR-0063).
         {
             auto& song = studio.project();
             const auto savedEffects = song.mixer[1].effects;
