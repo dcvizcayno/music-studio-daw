@@ -723,3 +723,32 @@ TEST_CASE ("Song info is saved, loaded and checked", "[songfile][songinfo]")
     CHECK (fixed.info[F::released].empty());
     CHECK (fixed.info[F::title] == "Door Half-Open");
 }
+
+TEST_CASE ("Ten effects per channel survive a save and load; songs with fewer load as they were", "[songfile][mixer]")
+{
+    STATIC_REQUIRE (model::MixerChannel::maxEffects == 10);
+    auto original = model::Project::createDemo();
+    original.mixer[1].effects.clear();
+    for (int i = 0; i < model::MixerChannel::maxEffects; ++i)
+        REQUIRE (original.addEffect (1, i % 2 == 0 ? "eq" : "compressor") != model::invalidId);
+    CHECK (original.addEffect (1, "eq") == model::invalidId);   // the eleventh is refused
+
+    // Automation on the tenth slot is stored by position and must find it again.
+    const auto tenth = original.mixer[1].effects.back().id;
+    original.findEffect (tenth)->params["ratio"] = 3.0f;
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    REQUIRE (loaded.mixer[1].effects.size() == 10);
+    CHECK (loaded.mixer[1].effects.back().type == "compressor");
+    CHECK (loaded.mixer[1].effects.back().params.at ("ratio") == 3.0f);
+
+    // A song from before this change (at most 8 inserts) loads unchanged.
+    auto older = model::Project::createDemo();
+    older.mixer[2].effects.clear();
+    for (int i = 0; i < 8; ++i)
+        older.addEffect (2, "delay");
+    model::Project olderLoaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (older), olderLoaded).ok());
+    CHECK (olderLoaded.mixer[2].effects.size() == 8);
+}

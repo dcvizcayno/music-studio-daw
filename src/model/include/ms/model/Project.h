@@ -287,7 +287,7 @@ namespace ms::model
         int directOut = 0;
         float graphX = -1.0f, graphY = -1.0f;   ///< node position in the routing graph (-1 = automatic)
 
-        static constexpr int maxEffects = 8;
+        static constexpr int maxEffects = 10;   ///< insert slots per channel (ADR-0063)
         static constexpr int maxSends = 4;
     };
 
