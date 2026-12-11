@@ -304,11 +304,13 @@ namespace ms::app
     {
         const auto problems = model::songInfoProblems (currentInfo());
         if (problems.empty())
-            status = mode == Mode::newSong ? "Ready. The current project will be cleared." : "Ready.";
+            status = mode == Mode::newSong ? "Ready. The current project will be cleared." : "Complete.";
         else if (problems.size() == 1)
             status = "1 field to fill: " + juce::String (model::songFieldSpec (problems.front()).label);
         else
             status = juce::String (static_cast<int> (problems.size())) + " fields to fill";
+        if (! problems.empty() && mode == Mode::edit)
+            status << ". Save keeps what is filled in.";
         if (dayBox.getSelectedId() > 0 && monthBox.getSelectedId() > 0 && yearBox.getSelectedId() > 0 && dateText().isNotEmpty()
             && ! model::isIsoDate (s8 (dateText())))
             status = monthNames[monthBox.getSelectedId() - 1] + juce::String (" ") + juce::String (yearBox.getSelectedId())
@@ -320,7 +322,9 @@ namespace ms::app
     {
         const auto info = model::sanitised (currentInfo());
         const auto problems = model::songInfoProblems (currentInfo());
-        if (! problems.empty())
+        // A new song needs every field. Editing later saves what is there, so the info can be
+        // finished over time (songs from before song info existed open with it empty).
+        if (! problems.empty() && mode == Mode::newSong)
         {
             showProblems = true;
             refreshStatus();
@@ -345,7 +349,10 @@ namespace ms::app
         else
         {
             studio.setSongInfo (info);
-            studio.setMessage ("Song info saved");
+            const auto left = static_cast<int> (model::songInfoProblems (info).size());
+            studio.setMessage (left == 0 ? juce::String ("Song info saved")
+                                         : "Song info saved, " + juce::String (left) + (left == 1 ? " field" : " fields")
+                                               + " still to fill (File > Song info, or click the song title)");
         }
         close();
         return true;
@@ -432,7 +439,9 @@ namespace ms::app
         g.drawText (mode == Mode::newSong ? "New song" : "Song info", intro.removeFromTop (24), juce::Justification::centredLeft);
         g.setColour (colour::textDim);
         g.setFont (font (type::label));
-        g.drawText ("Every field is required. Names you enter are offered again next time. Type None for a role nobody played.",
+        g.drawText (mode == Mode::newSong
+                        ? "Every field is required. Names you enter are offered again next time. Type None for a role nobody played."
+                        : "Change anything, any time. Empty fields can be filled in later. Type None for a role nobody played.",
                     intro.removeFromTop (18), juce::Justification::centredLeft, true);
 
         for (const auto& [header, title] : { std::pair { songHeader, "Song" }, std::pair { creditsHeader, "Credits" },

@@ -4,9 +4,10 @@
 
 namespace ms::app
 {
-    /** Top bar: song file actions, undo/redo, transport, position, tempo, time
-        signature, CPU and output meter. */
+    /** Top bar: song title (click for the song info), file actions, undo/redo, transport,
+        position, tempo, time signature, song key (ADR-0060), CPU and output meter. */
     class TransportBar final : public juce::Component,
+                               public juce::TooltipClient,
                                private Studio::Listener,
                                private juce::Timer
     {
@@ -20,6 +21,7 @@ namespace ms::app
         /** Runs one UI refresh immediately (headless screenshots). */
         void tick() { timerCallback(); }
 
+        std::function<void()> onSongInfo;   ///< opens the song info form (title click, key menu)
         std::function<void()> onNew, onOpen, onSave, onExport, onToggleBrowser, onToggleAssistant, onSettings, onPickLook;
         std::function<void()> onRecordOptionsChanged;   ///< so the app can remember the choices
         ui::IconButton browserButton { "Show or hide the browser (B)", ui::icons::browser() };
@@ -50,11 +52,16 @@ namespace ms::app
                        settingsButton { "Setup: audio, MIDI, files (Ctrl+,)", ui::icons::gear() };
         ui::DragNumber tempo { 20.0, 999.0, 0.1, 1 };
         ui::LevelMeter outputMeter;
-        juce::Rectangle<int> positionArea, signatureArea, cpuArea, titleArea;
+        juce::Rectangle<int> positionArea, signatureArea, keyArea, cpuArea, titleArea, songNameArea;
         juce::String positionText, timeText;
         double cpu = 0.0;
 
         void mouseDown (const juce::MouseEvent&) override;
+        void mouseMove (const juce::MouseEvent&) override;
+        void mouseExit (const juce::MouseEvent&) override;
+        juce::String getTooltip() override;
+        void showKeyMenu();
+        int hovered = 0;   ///< 1 song name, 2 key, 3 meter (for the hover outline)
         void showRecordOptions();
         void askRecordOffset();
 

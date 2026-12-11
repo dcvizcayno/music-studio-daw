@@ -8,6 +8,7 @@
 #include <ms/engine/PluginCatalog.h>
 #include <ms/model/Project.h>
 #include <ms/model/Recording.h>
+#include <ms/model/Scales.h>
 #include <ms/model/Looper.h>
 #include <ms/model/AutomationWriter.h>
 
@@ -278,6 +279,13 @@ namespace ms::app
         void newSong (bool demo, const model::SongInfo& info = {});
         /** Changes the song info as one undo step. */
         void setSongInfo (const model::SongInfo&);
+        /** The song info's key (ADR-0060), or nothing when the song has none yet. */
+        [[nodiscard]] std::optional<model::scale::SongKey> songKey() const;
+        /** Sets (or clears) the song info's key as one undo step. Notes stay where they are. */
+        void setSongKey (std::optional<model::scale::SongKey>);
+        /** Sets the key and moves the pitched notes from the current key to it, as one undo step.
+            Without a current key it only sets the key. Returns how many notes moved. */
+        int moveSongToKey (model::scale::SongKey);
         core::Result saveTo (const juce::File&);
         core::Result openFrom (const juce::File&);
         [[nodiscard]] const juce::File& file() const noexcept { return currentFile; }

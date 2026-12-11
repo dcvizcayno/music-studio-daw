@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace ms::app
@@ -18,7 +19,13 @@ namespace ms::app
         Ctrl+A, Ctrl+C/X/V, Ctrl+D (duplicate), Up/Down (semitone), Shift+Up/Down (octave).
         Musical typing plays the selected instrument from the letter keys (A is C, W is C#,
         Z and X change octave); step record writes each played note (or chord) at the step
-        cursor and moves it on by the snap (ADR-0035). */
+        cursor and moves it on by the snap (ADR-0035).
+
+        Song key (ADR-0060): with a key in the song info, the rows of the key's scale are
+        lit, its tonic is marked, notes outside the key carry a marker, and scale snap
+        (on by default) keeps new, dragged and arrow-moved notes in the key. Alt held while
+        adding or dragging places a chromatic note; the Scale button turns snap off. The
+        note menu adds the key's chords. Drum kits and drum voices ignore the key. */
     class PianoRollView final : public juce::Component,
                                 private Studio::Listener,
                                 private juce::ScrollBar::Listener,
@@ -67,6 +74,12 @@ namespace ms::app
         [[nodiscard]] double stepBeats() const;
         void extendPatternToFit (double endBeat);
         void refreshLaneBox();
+        void showScaleMenu();
+        /** The song key when it applies to the selected instrument (a pitched one), else nothing. */
+        [[nodiscard]] std::optional<model::scale::SongKey> activeKey() const;
+        /** A key the user points at, kept in the scale when scale snap is on (and not bypassed). */
+        [[nodiscard]] int keyInScale (int key, bool preferUp, bool bypass) const;
+        void addChord (double startBeat, int nearKey, int degree, int notes);
 
         [[nodiscard]] model::Pattern* pattern() const;
         [[nodiscard]] std::vector<model::Note>* notes() const;  ///< of the selected instrument, or nullptr
@@ -94,7 +107,10 @@ namespace ms::app
         int typingBase = 60;                      ///< the key A plays (C4)
         std::map<int, int> typedKeys;             ///< key code held -> MIDI key sounding
         double stepCursor = 0.0;
+        bool scaleSnap = true;                    ///< keep placed notes in the song key (ADR-0060)
+        bool scaleRows = true;                    ///< light the key's rows
         juce::ComboBox snapBox, instrumentBox, laneBox;
+        ui::IconButton scaleButton { "Scale", ui::icons::magnet() };
         ui::IconButton quantizeButton { "Quantize", ui::icons::quantize() };
         ui::IconButton typingButton { "Musical typing", ui::icons::keys() };
         ui::IconButton stepButton { "Step record", ui::icons::record(), ui::colour::record };

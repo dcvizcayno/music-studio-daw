@@ -129,7 +129,12 @@ namespace ms::app
         g.setColour (colour::canvas);
         g.strokePath (wave, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        auto title = juce::Rectangle<int> (static_cast<int> (mark.getRight()) + 10, 0, 170, getHeight());
+        auto title = songNameArea;
+        if (hovered == 1)
+        {
+            g.setColour (colour::controlHover);
+            g.fillRoundedRectangle (title.toFloat().reduced (-4.0f, 6.0f), size::radiusSmall);
+        }
         g.setColour (colour::text);
         g.setFont (font (type::body, Weight::semibold));
         g.drawText (studio.songTitle(), title.withTrimmedBottom (getHeight() / 2 - 2).withTrimmedTop (9), juce::Justification::bottomLeft, true);
@@ -165,6 +170,31 @@ namespace ms::app
         g.drawText (juce::String (studio.project().timeSigNumerator) + "/" + juce::String (studio.project().timeSigDenominator),
                     sigContent, juce::Justification::centredLeft);
 
+        // Song key (ADR-0060)
+        auto keyR = keyArea.toFloat();
+        drawSunkenField (g, keyR);
+        if (hovered == 2)
+        {
+            g.setColour (colour::accent.withAlpha (0.6f));
+            g.drawRoundedRectangle (keyR.reduced (0.5f), size::radiusSmall, 1.0f);
+        }
+        auto keyContent = keyR.reduced (8.0f, 2.0f);
+        g.setColour (colour::textFaint);
+        g.setFont (font (type::caption - 1.0f, Weight::semibold));
+        g.drawText ("KEY", keyContent.removeFromTop (12.0f), juce::Justification::centredLeft);
+        if (const auto k = studio.songKey())
+        {
+            g.setColour (colour::text);
+            g.setFont (monoFont (15.0f));
+            g.drawText (juce::String (model::scale::songKeyText (*k)), keyContent, juce::Justification::centredLeft);
+        }
+        else
+        {
+            g.setColour (colour::textDim);
+            g.setFont (font (type::label));
+            g.drawText ("Set", keyContent, juce::Justification::centredLeft);
+        }
+
         // CPU
         auto cpuR = cpuArea.toFloat();
         g.setColour (colour::textFaint);
@@ -184,6 +214,7 @@ namespace ms::app
     {
         auto r = getLocalBounds().reduced (space::md, 10);
         titleArea = r.removeFromLeft (28);
+        songNameArea = juce::Rectangle<int> (titleArea.getRight() + 10, 0, 170, getHeight());
         r.removeFromLeft (180);
 
         const int b = r.getHeight();
@@ -207,7 +238,7 @@ namespace ms::app
         cpuArea = right.removeFromRight (64);
 
         // Centre cluster
-        const int clusterWidth = 7 * (b + 2) + 12 + 200 + 8 + 84 + 8 + 64;
+        const int clusterWidth = 7 * (b + 2) + 12 + 200 + 8 + 84 + 8 + 64 + 8 + 64;
         auto cluster = r.withSizeKeepingCentre (std::min (clusterWidth, r.getWidth()), r.getHeight());
         startButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         stopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
@@ -221,6 +252,8 @@ namespace ms::app
         tempo.setBounds (cluster.removeFromLeft (84));
         cluster.removeFromLeft (8);
         signatureArea = cluster.removeFromLeft (64);
+        cluster.removeFromLeft (8);
+        keyArea = cluster.removeFromLeft (64);
     }
 
     void TransportBar::showRecordOptions()
@@ -316,9 +349,126 @@ namespace ms::app
                 studio.changed();
             });
         }
+        else if (keyArea.contains (e.getPosition()))
+        {
+            showKeyMenu();
+        }
+        else if (songNameArea.contains (e.getPosition()))
+        {
+            if (onSongInfo)
+                onSongInfo();
+        }
         else if (positionArea.contains (e.getPosition()))
         {
             studio.setPlayhead (0.0);
         }
+    }
+
+    void TransportBar::mouseMove (const juce::MouseEvent& e)
+    {
+        const auto p = e.getPosition();
+        const int now = songNameArea.contains (p) ? 1 : keyArea.contains (p) ? 2 : signatureArea.contains (p) ? 3 : 0;
+        setMouseCursor (now != 0 || positionArea.contains (p) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        if (now != hovered)
+        {
+            hovered = now;
+            repaint();
+        }
+    }
+
+    void TransportBar::mouseExit (const juce::MouseEvent&)
+    {
+        if (hovered != 0)
+        {
+            hovered = 0;
+            repaint();
+        }
+    }
+
+    juce::String TransportBar::getTooltip()
+    {
+        const auto p = getMouseXYRelative();
+        if (songNameArea.contains (p))
+            return "Song info: title, credits, key and recording date. Click to edit";
+        if (keyArea.contains (p))
+        {
+            const auto k = studio.songKey();
+            return (k ? "Key: " + juce::String (model::scale::songKeyName (*k)) + ". " : juce::String ("No key yet. "))
+                 + "Click to change it. The piano roll shows and snaps to its scale";
+        }
+        if (signatureArea.contains (p))
+            return "Time signature: click to change";
+        if (positionArea.contains (p))
+            return "Position in bars, beats and ticks, and in minutes. Click to go to the start";
+        return {};
+    }
+
+    void TransportBar::showKeyMenu()
+    {
+        using model::scale::Mode;
+        using model::scale::SongKey;
+        const auto current = studio.songKey();
+        constexpr int majorBase = 1, minorBase = 13, moveBase = 100, clearId = 200, infoId = 201;
+
+        // Majors and minors side by side, each in circle-of-semitones order.
+        juce::PopupMenu m;
+        m.addSectionHeader ("Major");
+        for (int t = 0; t < 12; ++t)
+        {
+            const SongKey k { t, Mode::major };
+            m.addItem (majorBase + t, juce::String (model::scale::songKeyText (k)), true, current == k);
+        }
+        m.addColumnBreak();
+        m.addSectionHeader ("Minor");
+        for (int t = 0; t < 12; ++t)
+        {
+            const SongKey k { t, Mode::minor };
+            m.addItem (minorBase + t, juce::String (model::scale::songKeyText (k)), true, current == k);
+        }
+        m.addColumnBreak();
+        m.addSectionHeader ("Notes");
+        juce::PopupMenu move;
+        for (int i = 0; i < 24; ++i)
+        {
+            const SongKey k { i % 12, i < 12 ? Mode::major : Mode::minor };
+            if (i == 12)
+                move.addColumnBreak();
+            move.addItem (moveBase + i, juce::String (model::scale::songKeyName (k)), current.has_value() && current != k);
+        }
+        m.addSubMenu ("Change key and move the notes", move, current.has_value());
+        m.addItem (clearId, "No key (turns scale snap off)", current.has_value());
+        m.addSeparator();
+        m.addItem (infoId, "Song info...");
+
+        juce::Component::SafePointer<TransportBar> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (keyArea)), [safe] (int r)
+        {
+            if (safe == nullptr || r <= 0)
+                return;
+            auto& st = safe->studio;
+            if (r >= moveBase && r < moveBase + 24)
+            {
+                const SongKey to { (r - moveBase) % 12, r - moveBase < 12 ? Mode::major : Mode::minor };
+                const auto moved = st.moveSongToKey (to);
+                st.setMessage ("Key " + juce::String (model::scale::songKeyName (to)) + ": moved " + juce::String (moved)
+                                   + (moved == 1 ? " note" : " notes") + " (drums stay). Undo puts them back.");
+            }
+            else if (r >= majorBase && r < minorBase + 12)
+            {
+                const SongKey k { (r - majorBase) % 12, r < minorBase ? Mode::major : Mode::minor };
+                st.setSongKey (k);
+                st.setMessage ("Key " + juce::String (model::scale::songKeyName (k))
+                                   + ". Notes stay where they are; notes outside the key are marked in the piano roll.");
+            }
+            else if (r == clearId)
+            {
+                st.setSongKey (std::nullopt);
+                st.setMessage ("The song has no key now");
+            }
+            else if (r == infoId && safe->onSongInfo)
+            {
+                safe->onSongInfo();
+            }
+        });
     }
 }
