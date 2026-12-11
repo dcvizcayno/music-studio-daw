@@ -2,6 +2,8 @@
 #include "views/ExportDialog.h"
 #include "views/SongInfoDialog.h"
 #include "views/MidiImportDialog.h"
+#include "views/InstrumentPicker.h"
+#include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
 
 #include <ms/model/Controls.h>
@@ -1629,6 +1631,29 @@ namespace ms::app
                 render (0.0, 0.2);
                 shoot ("20-audio-editor");
                 studio.undo();
+
+                // Sampler channel (ADR-0065): the phrase dropped on the rack, soloed, length dragged to 24 steps.
+                const auto before2 = s;
+                const auto samplerId = instrumentpicker::addFromSpec (studio, "sample:" + wav.getFullPathName());
+                if (auto* sampler = s.findInstrument (samplerId))
+                {
+                    sampler->solo = true;
+                    sampler->sampler.cutGroup = 1;
+                    if (auto* pattern = s.findPattern (studio.selectedPattern()))
+                    {
+                        pattern->lengthSteps = 24;
+                        for (auto& [inst, lane] : pattern->steps)
+                            lane.resize (24, 0);
+                        model::rack::fillEach (s, pattern->id, samplerId, 8);
+                    }
+                    s.changed();
+                    studio.checkpointFrom (before2);
+                    studio.selectInstrument (samplerId);
+                    showDock (Dock::rack);
+                    render (0.0, 0.2);
+                    shoot ("38-sampler-rack");
+                    studio.undo();
+                }
                 wav.deleteFile();
             }
         }

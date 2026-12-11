@@ -39,7 +39,7 @@ namespace ms::app::keys
         duplicate, deselect, selectAll, quickQuantize, quantizeMenu, transposeUp, transposeDown, octaveUp, octaveDown,
         toolDraw, toolPaint, toolDelete, toolMute, toolSlice, toolSelect, toolZoom,
         // Rack
-        routeToFreeMixerTracks, cloneChannels, moveChannelUp, moveChannelDown, groupChannels
+        routeToFreeMixerTracks, cloneChannels, moveChannelUp, moveChannelDown, groupChannels, rotateLeft, rotateRight
     };
 
     struct Binding

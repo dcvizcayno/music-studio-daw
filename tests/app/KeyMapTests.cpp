@@ -110,3 +110,13 @@ TEST_CASE ("The shortcut list names the keys of the layout", "[keys]")
     CHECK (describe (Layout::fl).contains ("switch Pattern and Song mode"));
     CHECK_FALSE (describe (Layout::classic).contains ("switch Pattern and Song mode"));
 }
+
+TEST_CASE ("Rack keys follow FL's Channel rack", "[keys]")
+{
+    const auto r = Scope::rack;
+    CHECK (find (Layout::fl, r, key ('l', cmd)) == Action::routeToFreeMixerTracks);
+    CHECK (find (Layout::fl, r, key ('c', alt)) == Action::cloneChannels);
+    CHECK (find (Layout::fl, r, key (juce::KeyPress::upKey, alt)) == Action::moveChannelUp);
+    CHECK (find (Layout::fl, r, key (juce::KeyPress::downKey, alt)) == Action::moveChannelDown);
+    CHECK (find (Layout::fl, r, key (juce::KeyPress::leftKey, cmd | shift)) == Action::rotateLeft);
+}

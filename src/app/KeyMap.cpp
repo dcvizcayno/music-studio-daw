@@ -19,6 +19,8 @@ namespace ms::app::keys
             if (code == K::spaceKey)          return "Space";
             if (code == K::homeKey)           return "Home";
             if (code == K::upKey)             return "Up";
+            if (code == K::leftKey)           return "Left";
+            if (code == K::rightKey)          return "Right";
             if (code == K::downKey)           return "Down";
             if (code == K::tabKey)            return "Tab";
             if (code == K::returnKey)         return "Enter";
@@ -56,7 +58,7 @@ namespace ms::app::keys
         std::vector<Row> table()
         {
             using K = juce::KeyPress;
-            const auto g = Scope::global, pr = Scope::pianoRoll, ar = Scope::arrangement;
+            const auto g = Scope::global, pr = Scope::pianoRoll, ar = Scope::arrangement, rk = Scope::rack;
             std::vector<Row> rows {
                 // Transport
                 { both, g, Action::play, k (K::spaceKey) },
@@ -156,6 +158,15 @@ namespace ms::app::keys
                 { both, ar, Action::duplicate, k ('d', cmd) },
                 { both, ar, Action::selectAll, k ('a', cmd) },
 
+
+                // Rack (FL: Alt+C clones, Alt+Up/Down moves, Ctrl+L routes to free mixer tracks,
+                // Shift+Ctrl+Left/Right rotates)
+                { flOnly, rk, Action::routeToFreeMixerTracks, k ('l', cmd) },
+                { flOnly, rk, Action::cloneChannels, k ('c', alt) },
+                { flOnly, rk, Action::moveChannelUp, k (K::upKey, alt) },
+                { flOnly, rk, Action::moveChannelDown, k (K::downKey, alt) },
+                { flOnly, rk, Action::rotateLeft, k (K::leftKey, cmd | shift) },
+                { flOnly, rk, Action::rotateRight, k (K::rightKey, cmd | shift) },
             };
 
             // Single-key tools, the same in the piano roll and the arrangement (FL: P B D T C E Z).
@@ -287,6 +298,12 @@ namespace ms::app::keys
             { Scope::arrangement, Action::toolSlice, "razor tool" },
             { Scope::arrangement, Action::toolSelect, "range tool" },
             { Scope::arrangement, Action::toolZoom, "zoom tool" },
+            { Scope::rack, Action::routeToFreeMixerTracks, "route selected instruments to free mixer channels" },
+            { Scope::rack, Action::cloneChannels, "clone selected instruments" },
+            { Scope::rack, Action::moveChannelUp, "move selected instruments up" },
+            { Scope::rack, Action::moveChannelDown, "move selected instruments down" },
+            { Scope::rack, Action::rotateLeft, "rotate steps left" },
+            { Scope::rack, Action::rotateRight, "rotate steps right" },
         };
 
         juce::String text;

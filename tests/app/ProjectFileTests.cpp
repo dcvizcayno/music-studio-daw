@@ -786,3 +786,39 @@ TEST_CASE ("Save new version numbers the file after the last one", "[songfile]")
     CHECK (app::nextVersionFile (dir.getChildFile ("Mix_v2_9.mssong")).getFileName() == "Mix_v2_10.mssong");
     dir.deleteRecursively();
 }
+
+TEST_CASE ("A sampler channel's file and settings, and solo, survive a save and load (ADR-0065)", "[songfile][sampler]")
+{
+    model::Project original;
+    const auto id = original.addInstrument ("Vox chop", model::InstrumentKind::sampler);
+    auto& s = original.findInstrument (id)->sampler;
+    s.file = "/samples/vox chop.wav";
+    s.rootKey = 57;
+    s.pitch = -3.5f;
+    s.attack = 0.01f;
+    s.release = 0.4f;
+    s.oneShot = false;
+    s.reverse = true;
+    s.cutGroup = 2;
+    original.findInstrument (id)->solo = true;
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    const auto* inst = loaded.findInstrument (id);
+    REQUIRE (inst != nullptr);
+    CHECK (inst->kind == model::InstrumentKind::sampler);
+    CHECK (inst->solo);
+    CHECK (inst->sampler.file == s.file);
+    CHECK (inst->sampler.rootKey == 57);
+    CHECK (inst->sampler.pitch == -3.5f);
+    CHECK (inst->sampler.attack == 0.01f);
+    CHECK (inst->sampler.release == 0.4f);
+    CHECK_FALSE (inst->sampler.oneShot);
+    CHECK (inst->sampler.reverse);
+    CHECK (inst->sampler.cutGroup == 2);
+
+    // Other instruments carry no sampler block.
+    model::Project plain;
+    plain.addInstrument ("Kick", model::InstrumentKind::kick);
+    CHECK_FALSE (app::projectToJson (plain).contains ("\"sampler\""));
+}

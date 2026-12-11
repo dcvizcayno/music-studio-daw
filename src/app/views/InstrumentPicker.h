@@ -10,8 +10,10 @@ namespace ms::app::instrumentpicker
         "synth:bass|keys|lead|pad"  the built-in synth with a preset
         "gm:<bank>:<program>"       a General MIDI sound or drum kit
         "plugin:<path>"             a plugin instrument file
+        "sample:<path>"             a sampler channel playing an audio file (ADR-0065)
         "rack:<id>"                 an instrument already in the rack (only when `withRack`)
-        "browse"                    ask for a plugin file first (resolve() turns it into "plugin:") */
+        "browse"                    ask for a plugin file first (resolve() turns it into "plugin:")
+        "browseSample"              ask for an audio file first (resolve() turns it into "sample:") */
 
     /** Number of menu ids addItems() may use from `firstId`. */
     inline constexpr int idCount = 2000;
@@ -23,8 +25,8 @@ namespace ms::app::instrumentpicker
     /** The spec for a menu result from addItems(), or empty when it is not one of them. */
     [[nodiscard]] juce::String specFor (int menuResult, Studio&, int firstId, bool withRack);
 
-    /** Calls `done` with the final spec: "browse" opens a plugin file chooser first (nothing is
-        called when it is cancelled); every other spec is passed straight on. */
+    /** Calls `done` with the final spec: "browse" and "browseSample" open a file chooser first
+        (nothing is called when it is cancelled); every other spec is passed straight on. */
     void resolve (const juce::String& spec, std::function<void (juce::String)> done);
 
     /** Shows the choices as a menu at `target` and calls `done` with the resolved spec. */

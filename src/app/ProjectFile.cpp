@@ -85,6 +85,24 @@ namespace ms::app
                 if (! i.soundFont.empty())
                     set (o, "soundFont", utf8 (i.soundFont));
             }
+            if (i.kind == model::InstrumentKind::sampler)
+            {
+                const auto& sm = i.sampler;
+                auto so = obj();
+                set (so, "file", utf8 (sm.file));
+                set (so, "rootKey", sm.rootKey);
+                if (sm.pitch != 0.0f)   set (so, "pitch", sm.pitch);
+                set (so, "attack", sm.attack);
+                set (so, "decay", sm.decay);
+                set (so, "sustain", sm.sustain);
+                set (so, "release", sm.release);
+                set (so, "oneShot", sm.oneShot);
+                if (sm.reverse)         set (so, "reverse", true);
+                if (sm.cutGroup != 0)   set (so, "cutGroup", sm.cutGroup);
+                set (o, "sampler", so);
+            }
+            if (i.solo)
+                set (o, "solo", true);
             set (o, "colour", colourText (i.colour));
             set (o, "volume", i.volume);
             set (o, "pan", i.pan);
@@ -534,6 +552,21 @@ namespace ms::app
                 i.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
                 i.followProgramChanges = flag (v["followPrograms"], true);
                 i.midiChannel = std::clamp (static_cast<int> (num (v["midiChannel"], 1)), 1, 16);
+                i.solo = flag (v["solo"], false);
+                if (const auto& so = v["sampler"]; so.isObject())
+                {
+                    auto& sm = i.sampler;
+                    sm.file = str (so["file"]);
+                    sm.rootKey = std::clamp (static_cast<int> (num (so["rootKey"], 60)), 0, 127);
+                    sm.pitch = static_cast<float> (std::clamp (num (so["pitch"], 0.0), -48.0, 48.0));
+                    sm.attack = static_cast<float> (std::clamp (num (so["attack"], 0.0), 0.0, 10.0));
+                    sm.decay = static_cast<float> (std::clamp (num (so["decay"], 0.0), 0.0, 10.0));
+                    sm.sustain = static_cast<float> (std::clamp (num (so["sustain"], 1.0), 0.0, 1.0));
+                    sm.release = static_cast<float> (std::clamp (num (so["release"], 0.02), 0.0, 10.0));
+                    sm.oneShot = flag (so["oneShot"], true);
+                    sm.reverse = flag (so["reverse"], false);
+                    sm.cutGroup = std::clamp (static_cast<int> (num (so["cutGroup"], 0)), 0, model::SamplerSettings::maxCutGroup);
+                }
                 p.instruments.push_back (i);
             }
 

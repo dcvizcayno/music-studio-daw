@@ -23,7 +23,8 @@ namespace ms::model
         kick, snare, hat, openHat, clap, tom,  // built-in drum voices
         synth,                                 // built-in polyphonic synth
         plugin,                                // a hosted VST3/CLAP/AU/LV2 instrument
-        soundfont                              // a General MIDI sound from a SoundFont (GeneralMidi.h)
+        soundfont,                             // a General MIDI sound from a SoundFont (GeneralMidi.h)
+        sampler                                // plays one audio file, pitched by the key (ADR-0065)
     };
 
     [[nodiscard]] const char* toString (InstrumentKind) noexcept;
@@ -31,7 +32,8 @@ namespace ms::model
     /** The single built-in drum voices (kick, snare and so on), not drum kits. */
     [[nodiscard]] inline bool isDrum (InstrumentKind k) noexcept
     {
-        return k != InstrumentKind::synth && k != InstrumentKind::plugin && k != InstrumentKind::soundfont;
+        return k != InstrumentKind::synth && k != InstrumentKind::plugin && k != InstrumentKind::soundfont
+            && k != InstrumentKind::sampler;
     }
 
     struct Note
@@ -61,6 +63,21 @@ namespace ms::model
     inline constexpr int programLane = 129;
     inline constexpr int lastControlLane = programLane;
 
+    /** A sampler instrument's sound (ADR-0065): one audio file played at its own pitch on
+        `rootKey` and transposed by the key played. Times are in seconds. */
+    struct SamplerSettings
+    {
+        std::string file;           ///< UTF-8 path of the sample
+        int rootKey = 60;           ///< the key that plays the file at its own pitch (C5 in FL's naming, MIDI 60)
+        float pitch = 0.0f;         ///< extra transposition in semitones, -48..48 (fractions are cents)
+        float attack = 0.0f, decay = 0.0f, sustain = 1.0f, release = 0.02f;   ///< volume envelope; sustain 0..1
+        bool oneShot = true;        ///< plays the whole sample whatever the note length (FL's default); off: the note's end releases it
+        bool reverse = false;
+        int cutGroup = 0;           ///< 1..16: a note cuts every sound of the same group (open and closed hats); 0 = none
+
+        static constexpr int maxCutGroup = 16;
+    };
+
     /** A sound source in the instrument rack. Each routes to one mixer channel. */
     struct Instrument
     {
@@ -80,6 +97,8 @@ namespace ms::model
         int mixerChannel = 1;       ///< 0 = master
         bool followProgramChanges = true;   ///< play the program lane of its patterns (ADR-0036)
         int midiChannel = 1;        ///< 1..16: the channel a plugin instrument receives its notes on
+        SamplerSettings sampler;    ///< InstrumentKind::sampler only
+        bool solo = false;          ///< while any instrument is soloed, only soloed ones play (the rack's solo, ADR-0065)
     };
 
     /** The longest pattern: 256 bars of 4/4 (ADR-0061). Older versions load at most 256 steps. */
