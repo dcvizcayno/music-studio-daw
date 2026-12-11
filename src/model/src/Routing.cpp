@@ -1,6 +1,7 @@
 #include <ms/model/Routing.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 namespace ms::model::routing
@@ -357,6 +358,20 @@ namespace ms::model::routing
             return ids;
         }
 
+        /** instrumentsPlayedBy() plus instruments bound to the track's patterns with no notes
+            yet (an instrument track's pattern before anything is written in it). */
+        std::vector<Id> instrumentsBoundTo (const Project& p, const Track& t)
+        {
+            auto ids = instrumentsPlayedBy (p, t);
+            for (const auto& c : t.clips)
+                if (c.kind == ClipKind::pattern)
+                    if (const auto* pattern = p.findPattern (c.patternId))
+                        for (const auto& [id, notes] : pattern->notes)
+                            if (std::find (ids.begin(), ids.end(), id) == ids.end())
+                                ids.push_back (id);
+            return ids;
+        }
+
         void removeChannelsIfUnused (Project& p, std::vector<int> channels, int& removed)
         {
             // Highest first: removing a channel renumbers the ones above it.
@@ -379,14 +394,14 @@ namespace ms::model::routing
         if (t->mixerChannel > 0)
             channels.push_back (t->mixerChannel);
 
-        // Instruments only this track plays. One that no track plays at all (still being
-        // written in the rack) is not this track's to take.
-        auto candidates = instrumentsPlayedBy (p, *t);
+        // Instruments only this track plays (or is bound to, ADR-0062). One that no track plays
+        // at all (still being written in the rack) is not this track's to take.
+        auto candidates = instrumentsBoundTo (p, *t);
         for (const auto& other : p.tracks)
         {
             if (other.id == trackId)
                 continue;
-            const auto played = instrumentsPlayedBy (p, other);
+            const auto played = instrumentsBoundTo (p, other);
             candidates.erase (std::remove_if (candidates.begin(), candidates.end(),
                                               [&played] (Id id) { return std::find (played.begin(), played.end(), id) != played.end(); }),
                               candidates.end());
@@ -423,6 +438,35 @@ namespace ms::model::routing
         removeChannelsIfUnused (p, channels, r.channels);
         p.pruneAutomation();
         return r;
+    }
+
+    Id addInstrumentTrack (Project& p, Id instrumentId, double atBeat)
+    {
+        const auto* inst = p.findInstrument (instrumentId);
+        if (inst == nullptr)
+            return invalidId;
+        const auto name = inst->name;
+        const auto colour = inst->colour;
+
+        const auto patternId = p.addPattern (name);
+        auto* pattern = p.findPattern (patternId);
+        pattern->lengthSteps = std::max (1, static_cast<int> (std::lround (p.beatsPerBar() / beatsPerStep)));
+        pattern->colour = colour;
+        pattern->notes[instrumentId];   // binds the instrument before any note is written
+
+        const auto trackId = p.addTrack (name, TrackKind::midi);
+        p.findTrack (trackId)->colour = colour;
+        (void) p.addPatternClip (trackId, patternId, atBeat);
+        return trackId;
+    }
+
+    Id trackInstrument (const Project& p, Id trackId)
+    {
+        const auto* t = p.findTrack (trackId);
+        if (t == nullptr)
+            return invalidId;
+        const auto bound = instrumentsBoundTo (p, *t);
+        return bound.size() == 1 && p.findInstrument (bound.front()) != nullptr ? bound.front() : invalidId;
     }
 
     bool removeInstrument (Project& p, Id instrumentId)

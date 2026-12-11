@@ -94,13 +94,13 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **P0 | Setup.** Fresh launch, writable run folder.
 
-1. Create a new project. Rename track 1 to Lead and import T at bar 2. Save As A.tracktionedit.
+1. Create a new project (Empty song). Add an audio track with + Track > Audio track, rename it Lead and import T at bar 2. Save As A.tracktionedit.
 
 2. Change Lead to Double and Save As B.tracktionedit. Mute Double and use Save.
 
 3. Close and reopen A and B in turn.
 
-**Pass when** New starts with four empty audio tracks at 120 BPM and 4/4. A contains Lead at bar 2, unmuted. B contains Double at bar 2, muted. Both reference playable audio.
+**Pass when** New (Empty song) starts with no tracks, no rack instruments and only the master channel, at 120 BPM and 4/4. A contains Lead at bar 2, unmuted. B contains Double at bar 2, muted. Both reference playable audio.
 
 ### ENV-05 · Recent list and failure to open
 

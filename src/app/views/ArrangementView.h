@@ -74,9 +74,22 @@ namespace ms::app
         /** Cuts the selected clip at the playhead, or every clip on the selected track there. */
         bool splitAtPlayhead();
         void zoomBy (double factor, double anchorBeat);
+        /** Opens the add-track menu at the Track button. */
         void addTrack();
+        /** The add-track menu (Audio track, Instrument track with the instrument picker, empty
+            MIDI track, bus, folder) at `target`, or at the mouse when null. An instrument track's
+            clip starts at `atBeat`. */
+        void showAddTrackMenu (juce::Component* target, double atBeat);
+        void fillAddTrackMenu (juce::PopupMenu&, int firstId);
+        /** Acts on a result of fillAddTrackMenu(). False when `menuResult` is not one of its ids. */
+        bool handleAddTrackChoice (int menuResult, int firstId, double atBeat);
+        /** Adds the instrument a picker spec names to the rack (or uses a rack instrument, "rack:<id>")
+            and an instrument track for it after the selected track. One undo step. */
+        model::Id addInstrumentTrack (const juce::String& spec, double atBeat = 0.0);
         /** Adds an audio, MIDI, bus (with a new bus channel) or folder track after the selected one. */
         void addTrackOfKind (model::TrackKind);
+        /** Moves a just-added track after the selected one, into its folder. No checkpoint. */
+        void placeAfterSelection (model::Id trackId);
         /** Removes the selected track (a folder's tracks move up a level). One undo step. */
         void removeSelectedTrack();
         /** Moves a track to another row as one undo step. */

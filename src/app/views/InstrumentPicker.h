@@ -1,0 +1,37 @@
+#pragma once
+
+#include "ViewUtils.h"
+
+namespace ms::app::instrumentpicker
+{
+    /** The instrument choices shared by the rack's "Instrument" button and the arrangement's
+        "Instrument track" menu (ADR-0062). A choice is a spec string:
+        "kick" ... "tom"            a built-in drum voice
+        "synth:bass|keys|lead|pad"  the built-in synth with a preset
+        "gm:<bank>:<program>"       a General MIDI sound or drum kit
+        "plugin:<path>"             a plugin instrument file
+        "rack:<id>"                 an instrument already in the rack (only when `withRack`)
+        "browse"                    ask for a plugin file first (resolve() turns it into "plugin:") */
+
+    /** Number of menu ids addItems() may use from `firstId`. */
+    inline constexpr int idCount = 2000;
+
+    /** Adds the choices to `menu`: General MIDI sounds, built-in drums and synths, scanned plugin
+        instruments, a plugin file, and (with `withRack`) the instruments already in the rack. */
+    void addItems (juce::PopupMenu& menu, Studio&, int firstId, bool withRack);
+
+    /** The spec for a menu result from addItems(), or empty when it is not one of them. */
+    [[nodiscard]] juce::String specFor (int menuResult, Studio&, int firstId, bool withRack);
+
+    /** Calls `done` with the final spec: "browse" opens a plugin file chooser first (nothing is
+        called when it is cancelled); every other spec is passed straight on. */
+    void resolve (const juce::String& spec, std::function<void (juce::String)> done);
+
+    /** Shows the choices as a menu at `target` and calls `done` with the resolved spec. */
+    void show (juce::Component* target, Studio&, bool withRack, std::function<void (juce::String)> done);
+
+    /** Adds the instrument a spec names to the rack (or finds it, for "rack:<id>") and returns
+        its id, or invalidId. Sets a status message when a plugin or the General MIDI sounds
+        cannot load. Takes no undo checkpoint: the caller owns the undo step. */
+    model::Id addFromSpec (Studio&, const juce::String& spec);
+}

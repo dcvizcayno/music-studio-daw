@@ -2,6 +2,7 @@
 
 #include <ms/model/Routing.h>
 #include "AutomationUi.h"
+#include "InstrumentPicker.h"
 #include "VideoViews.h"
 #include <map>
 
@@ -1264,7 +1265,11 @@ namespace ms::app
             }
         }
 
-        void mouseDoubleClick (const juce::MouseEvent&) override { owner.addTrack(); }
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (e.y >= owner.contentHeight() - owner.scrollY)   // below the tracks: choose what to add
+                owner.showAddTrackMenu (nullptr, 0.0);
+        }
 
         void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
         {
@@ -2723,7 +2728,13 @@ namespace ms::app
                 }
                 return;
             }
-            if (h.row < 0 || owner.studio.selectedPattern() == model::invalidId)
+            if (h.row < 0)   // below the tracks: choose a track to add, starting at this bar
+            {
+                if (e.y >= owner.contentHeight() - owner.scrollY)
+                    owner.showAddTrackMenu (nullptr, snapDown (owner.xToBeat (e.x), Snap::bar, song.beatsPerBar()));
+                return;
+            }
+            if (owner.studio.selectedPattern() == model::invalidId)
                 return;
             owner.studio.checkpoint();
             const auto beat = snapDown (owner.xToBeat (e.x), owner.snap == Snap::off ? Snap::bar : owner.snap, song.beatsPerBar());
@@ -3070,6 +3081,8 @@ namespace ms::app
             });
         }
 
+        static constexpr int addTrackIds = 5000;   // after the pattern ids (1000 + index)
+
         void showEmptyMenu (const juce::MouseEvent& e)
         {
             auto& song = owner.studio.project();
@@ -3083,10 +3096,7 @@ namespace ms::app
             const auto pasteBeat = std::max (0.0, snapBeat (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
             m.addItem (4, "Paste here", row >= 0 && owner.studio.canPaste());
             juce::PopupMenu add;
-            add.addItem (20, "Audio track");
-            add.addItem (21, "MIDI track");
-            add.addItem (22, "Bus");
-            add.addItem (23, "Folder");
+            owner.fillAddTrackMenu (add, addTrackIds);
             m.addSubMenu ("Add track", add);
             m.addItem (3, "Set loop to this bar");
             m.showMenuAsync (juce::PopupMenu::Options(), [this, row, beat, pasteBeat] (int r)
@@ -3103,8 +3113,8 @@ namespace ms::app
                     owner.studio.selectClip (s.addPatternClip (s.tracks[static_cast<size_t> (row)].id,
                                                                s.patterns[static_cast<size_t> (r - 1000)].id, beat));
                 }
-                else if (r >= 20 && r <= 23)
-                    owner.addTrackOfKind (static_cast<model::TrackKind> (r - 20));
+                else if (owner.handleAddTrackChoice (r, addTrackIds, beat))
+                    return;
                 else if (r == 3)
                 {
                     owner.studio.checkpoint();
@@ -3150,6 +3160,7 @@ namespace ms::app
 
         addTrackButton.setLabel ("Track");
         addTrackButton.onClick = [this] { addTrack(); };
+        addTrackButton.setTooltip ("Add a track: audio, an instrument (General MIDI, built-in, plugin or from the rack), MIDI, bus or folder");
         {
             int i = 0;
             for (auto* b : { &smartButton, &rangeButton, &splitButton, &penButton, &eraserButton })
@@ -3201,7 +3212,96 @@ namespace ms::app
 
     void ArrangementView::addTrack()
     {
-        addTrackOfKind (model::TrackKind::audio);
+        showAddTrackMenu (&addTrackButton, 0.0);
+    }
+
+    void ArrangementView::fillAddTrackMenu (juce::PopupMenu& m, int firstId)
+    {
+        juce::PopupMenu instruments;
+        instrumentpicker::addItems (instruments, studio, firstId + 100, true);
+        m.addItem (firstId + 0, "Audio track");
+        m.addSubMenu ("Instrument track", instruments);
+        m.addSeparator();
+        m.addItem (firstId + 1, "Empty MIDI track");
+        m.addItem (firstId + 2, "Bus");
+        m.addItem (firstId + 3, "Folder");
+    }
+
+    bool ArrangementView::handleAddTrackChoice (int r, int firstId, double atBeat)
+    {
+        if (r >= firstId && r <= firstId + 3)
+        {
+            addTrackOfKind (static_cast<model::TrackKind> (r - firstId));
+            return true;
+        }
+        const auto spec = instrumentpicker::specFor (r, studio, firstId + 100, true);
+        if (spec.isEmpty())
+            return false;
+        juce::Component::SafePointer<ArrangementView> safe (this);
+        instrumentpicker::resolve (spec, [safe, atBeat] (const juce::String& resolved)
+        {
+            if (safe != nullptr)
+                safe->addInstrumentTrack (resolved, atBeat);
+        });
+        return true;
+    }
+
+    void ArrangementView::showAddTrackMenu (juce::Component* target, double atBeat)
+    {
+        constexpr int firstId = 1;
+        juce::PopupMenu m;
+        fillAddTrackMenu (m, firstId);
+        auto options = juce::PopupMenu::Options();
+        if (target != nullptr)
+            options = options.withTargetComponent (target);
+        juce::Component::SafePointer<ArrangementView> safe (this);
+        m.showMenuAsync (options, [safe, atBeat] (int r)
+        {
+            if (safe != nullptr && r != 0)
+                (void) safe->handleAddTrackChoice (r, firstId, atBeat);
+        });
+    }
+
+    model::Id ArrangementView::addInstrumentTrack (const juce::String& spec, double atBeat)
+    {
+        auto& song = studio.project();
+        studio.checkpoint();
+        const auto instrument = instrumentpicker::addFromSpec (studio, spec);
+        if (instrument == model::invalidId)
+        {
+            studio.setMessage ("Could not add that instrument");
+            return model::invalidId;
+        }
+        const auto id = model::routing::addInstrumentTrack (song, instrument, std::max (0.0, atBeat));
+        placeAfterSelection (id);
+        studio.changed();
+        studio.selectTrack (id);
+        studio.selectInstrument (instrument);
+        if (const auto* t = song.findTrack (id); t != nullptr && ! t->clips.empty())
+        {
+            studio.selectPattern (t->clips.front().patternId);
+            studio.selectClip (t->clips.front().id);
+        }
+        if (const auto* inst = song.findInstrument (instrument))
+            studio.setMessage ("Added the " + juce::String::fromUTF8 (inst->name.c_str())
+                               + " track. Double-click its clip to write notes; drag the clip's edge to make it longer.");
+        return id;
+    }
+
+    void ArrangementView::placeAfterSelection (model::Id id)
+    {
+        auto& song = studio.project();
+        const auto* added = song.findTrack (id);
+        if (added == nullptr)
+            return;
+        const auto kind = added->kind;
+        if (const auto sel = song.trackIndex (studio.selectedTrack()); sel >= 0 && song.tracks[static_cast<size_t> (sel)].id != id)
+        {
+            const auto& selected = song.tracks[static_cast<size_t> (sel)];
+            song.findTrack (id)->folder = selected.kind == model::TrackKind::folder && ! selected.collapsed && kind != model::TrackKind::folder
+                                              ? selected.id : selected.folder;
+            song.moveTrackBlock (id, song.blockEnd (sel));
+        }
     }
 
     bool ArrangementView::splitAtPlayhead()
@@ -3308,14 +3408,7 @@ namespace ms::app
         else if (kind == model::TrackKind::audio)
             (void) model::routing::giveTrackChannel (song, id);   // its own mixer strip (ADR-0056)
 
-        // After the selected track, in its folder (folders go at its level).
-        if (const auto sel = song.trackIndex (studio.selectedTrack()); sel >= 0 && song.tracks[static_cast<size_t> (sel)].id != id)
-        {
-            const auto& selected = song.tracks[static_cast<size_t> (sel)];
-            song.findTrack (id)->folder = selected.kind == model::TrackKind::folder && ! selected.collapsed && kind != model::TrackKind::folder
-                                              ? selected.id : selected.folder;
-            song.moveTrackBlock (id, song.blockEnd (sel));
-        }
+        placeAfterSelection (id);   // after the selected track, in its folder (folders go at its level)
         studio.changed();
         studio.selectTrack (id);
     }

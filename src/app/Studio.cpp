@@ -1636,18 +1636,10 @@ namespace ms::app
             return;
         }
 
+        // An empty song is empty (Daniel's Mac test, 11 Dec, ADR-0062): the master channel and
+        // nothing else. No rack instruments, patterns, tracks, extra channels or routing; the
+        // "+ Track" menu adds audio or instrument tracks as the song needs them.
         model::Project p;
-        p.bpm = 120.0;
-        p.loopEndBeat = 16.0;
-        const auto kick = p.addInstrument ("Kick", model::InstrumentKind::kick);
-        p.addInstrument ("Snare", model::InstrumentKind::snare);
-        p.addInstrument ("Hi-hat", model::InstrumentKind::hat);
-        const auto keys = p.addInstrument ("Keys", model::InstrumentKind::synth);
-        (void) kick;
-        (void) keys;
-        (void) p.addPattern ("Pattern 1");
-        for (int i = 1; i <= 4; ++i)   // four empty audio tracks, each with its own channel; a pattern dropped on one makes it a MIDI track
-            (void) model::routing::giveTrackChannel (p, p.addTrack ("Audio " + std::to_string (i), model::TrackKind::audio));
         p.info = model::sanitised (info);
         replaceProject (std::move (p));
     }
