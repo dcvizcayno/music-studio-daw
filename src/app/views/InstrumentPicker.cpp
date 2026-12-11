@@ -1,0 +1,197 @@
+#include "InstrumentPicker.h"
+
+#include <ms/engine/SoundFonts.h>
+#include <ms/model/GeneralMidi.h>
+
+#include <map>
+
+namespace ms::app::instrumentpicker
+{
+    namespace
+    {
+        // Offsets from firstId.
+        constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, pluginsAt = 100, rackAt = 600, gmAt = 1000;
+        constexpr int maxListed = 400;   // scanned plugins and rack instruments each
+
+        const std::map<int, const char*>& builtInSpecs()
+        {
+            static const std::map<int, const char*> specs {
+                { drumsAt + 0, "kick" }, { drumsAt + 1, "snare" }, { drumsAt + 2, "clap" }, { drumsAt + 3, "hat" },
+                { drumsAt + 4, "openHat" }, { drumsAt + 5, "tom" },
+                { synthsAt + 0, "synth:bass" }, { synthsAt + 1, "synth:keys" }, { synthsAt + 2, "synth:lead" }, { synthsAt + 3, "synth:pad" } };
+            return specs;
+        }
+
+        std::vector<const engine::PluginEntry*> scannedInstruments (Studio& studio)
+        {
+            std::vector<const engine::PluginEntry*> out;
+            for (const auto& e : studio.pluginCatalog().entries())
+                if (e.isInstrument && e.usable() && static_cast<int> (out.size()) < maxListed)
+                    out.push_back (&e);
+            std::sort (out.begin(), out.end(), [] (const auto* a, const auto* b) { return a->name.compareNatural (b->name) < 0; });
+            return out;
+        }
+    }
+
+    void addItems (juce::PopupMenu& menu, Studio& studio, int firstId, bool withRack)
+    {
+        if (withRack && ! studio.project().instruments.empty())
+        {
+            juce::PopupMenu rack;
+            int i = 0;
+            for (const auto& inst : studio.project().instruments)
+                if (i < maxListed)
+                    rack.addItem (firstId + rackAt + i++, juce::String::fromUTF8 (inst.name.c_str()));
+            menu.addSubMenu ("From the rack", rack);
+            menu.addSeparator();
+        }
+
+        juce::PopupMenu gmSounds;
+        addGeneralMidiItems (gmSounds, firstId + gmAt);
+        juce::PopupMenu drums;
+        drums.addItem (firstId + drumsAt + 0, "Kick");
+        drums.addItem (firstId + drumsAt + 1, "Snare");
+        drums.addItem (firstId + drumsAt + 2, "Clap");
+        drums.addItem (firstId + drumsAt + 3, "Closed hat");
+        drums.addItem (firstId + drumsAt + 4, "Open hat");
+        drums.addItem (firstId + drumsAt + 5, "Tom");
+        juce::PopupMenu synths;
+        synths.addItem (firstId + synthsAt + 0, "Bass synth");
+        synths.addItem (firstId + synthsAt + 1, "Keys");
+        synths.addItem (firstId + synthsAt + 2, "Lead");
+        synths.addItem (firstId + synthsAt + 3, "Pad");
+
+        menu.addSubMenu ("General MIDI sounds", gmSounds);
+        menu.addSubMenu ("Drums (built-in)", drums);
+        menu.addSubMenu ("Synth (built-in)", synths);
+        menu.addSeparator();
+
+        const auto plugins = scannedInstruments (studio);
+        if (! plugins.empty())
+        {
+            juce::PopupMenu found;
+            for (size_t i = 0; i < plugins.size(); ++i)
+                found.addItem (firstId + pluginsAt + static_cast<int> (i),
+                               plugins[i]->name + (plugins[i]->vendor.isNotEmpty() ? "  (" + plugins[i]->vendor + ")" : juce::String()));
+            menu.addSubMenu ("Plugin instruments", found);
+        }
+        menu.addItem (firstId + browseAt, "Plugin instrument from file...");
+    }
+
+    juce::String specFor (int r, Studio& studio, int firstId, bool withRack)
+    {
+        if (r < firstId || r >= firstId + idCount)
+            return {};
+        const auto offset = r - firstId;
+        if (const auto gm = generalMidiChoice (r, firstId + gmAt))
+            return "gm:" + juce::String (gm->first) + ":" + juce::String (gm->second);
+        if (const auto it = builtInSpecs().find (offset); it != builtInSpecs().end())
+            return it->second;
+        if (offset == browseAt)
+            return "browse";
+        if (offset >= pluginsAt && offset < pluginsAt + maxListed)
+        {
+            const auto plugins = scannedInstruments (studio);
+            const auto i = static_cast<size_t> (offset - pluginsAt);
+            return i < plugins.size() ? "plugin:" + plugins[i]->path : juce::String();
+        }
+        if (withRack && offset >= rackAt && offset < rackAt + maxListed)
+        {
+            const auto& rack = studio.project().instruments;
+            const auto i = static_cast<size_t> (offset - rackAt);
+            return i < rack.size() ? "rack:" + juce::String (static_cast<juce::int64> (rack[i].id)) : juce::String();
+        }
+        return {};
+    }
+
+    void resolve (const juce::String& spec, std::function<void (juce::String)> done)
+    {
+        if (spec.isEmpty() || ! done)
+            return;
+        if (spec != "browse")
+        {
+            done (spec);
+            return;
+        }
+        auto chooser = std::make_shared<juce::FileChooser> ("Choose a plugin instrument", juce::File(), "*.vst3;*.clap;*.component;*.lv2");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::canSelectDirectories,
+                              [chooser, done = std::move (done)] (const juce::FileChooser& fc)
+                              {
+                                  if (fc.getResult() != juce::File())
+                                      done ("plugin:" + fc.getResult().getFullPathName());
+                              });
+    }
+
+    void show (juce::Component* target, Studio& studio, bool withRack, std::function<void (juce::String)> done)
+    {
+        constexpr int firstId = 1;
+        juce::PopupMenu m;
+        addItems (m, studio, firstId, withRack);
+        auto options = juce::PopupMenu::Options();
+        if (target != nullptr)
+            options = options.withTargetComponent (target);
+        m.showMenuAsync (options, [&studio, withRack, done = std::move (done)] (int r)
+        {
+            resolve (specFor (r, studio, firstId, withRack), done);
+        });
+    }
+
+    model::Id addFromSpec (Studio& studio, const juce::String& spec)
+    {
+        auto& song = studio.project();
+        if (spec.startsWith ("rack:"))
+        {
+            const auto id = static_cast<model::Id> (spec.fromFirstOccurrenceOf ("rack:", false, false).getLargeIntValue());
+            return song.findInstrument (id) != nullptr ? id : model::invalidId;
+        }
+
+        if (static_cast<int> (song.mixer.size()) >= model::Project::maxMixerChannels)
+            studio.setMessage ("All " + juce::String (model::Project::maxMixerChannels - 1) + " mixer channels are used; the new instrument goes to the master.");
+
+        model::Id id = model::invalidId;
+        if (spec.startsWith ("plugin:"))
+        {
+            const juce::File file (spec.fromFirstOccurrenceOf ("plugin:", false, false));
+            const auto* entry = studio.pluginCatalog().find (file.getFullPathName());
+            const auto name = entry != nullptr && entry->name.isNotEmpty() ? entry->name : file.getFileNameWithoutExtension();
+            id = song.addInstrument (name.toStdString(), model::InstrumentKind::plugin, file.getFullPathName().toStdString());
+            const auto problems = studio.player().problems();
+            for (const auto& p : problems)
+                if (const auto text = juce::String::fromUTF8 (p.c_str()); text.startsWith (file.getFileNameWithoutExtension()) || text.startsWith (name))
+                    studio.setMessage ("Plugin did not load: " + text);
+        }
+        else if (spec.startsWith ("gm:"))
+        {
+            const auto parts = juce::StringArray::fromTokens (spec.fromFirstOccurrenceOf ("gm:", false, false), ":", {});
+            const auto bank = parts[0].getIntValue() == model::gm::drumBank ? model::gm::drumBank : 0;
+            const auto program = juce::jlimit (0, 127, parts[1].getIntValue());
+            id = song.addInstrument (model::gm::soundName (bank, program), model::InstrumentKind::soundfont);
+            auto* inst = song.findInstrument (id);
+            inst->bank = bank;
+            inst->program = program;
+            song.changed();
+            if (std::string error; ! engine::soundFontAvailable ({}, error))
+                studio.setMessage ("General MIDI sounds are not available (" + juce::String (error)
+                                   + "). Put a .sf2 SoundFont in Music/Music Studio/Sounds.");
+        }
+        else if (spec.startsWith ("synth:"))
+        {
+            const auto preset = spec.fromFirstOccurrenceOf ("synth:", false, false);
+            const auto name = preset == "bass" ? "Bass synth" : preset == "lead" ? "Lead" : preset == "pad" ? "Pad" : "Keys";
+            id = song.addInstrument (name, model::InstrumentKind::synth);
+            song.findInstrument (id)->preset = preset.toStdString();
+            song.changed();
+        }
+        else if (const auto kind = model::instrumentKindFromString (spec.toStdString()))
+        {
+            static const std::map<model::InstrumentKind, const char*> names {
+                { model::InstrumentKind::kick, "Kick" }, { model::InstrumentKind::snare, "Snare" },
+                { model::InstrumentKind::clap, "Clap" }, { model::InstrumentKind::hat, "Closed hat" },
+                { model::InstrumentKind::openHat, "Open hat" }, { model::InstrumentKind::tom, "Tom" } };
+            const auto it = names.find (*kind);
+            id = song.addInstrument (it != names.end() ? it->second : "Drum", *kind);
+        }
+        return id;
+    }
+}
