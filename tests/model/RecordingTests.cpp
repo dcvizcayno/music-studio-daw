@@ -65,6 +65,19 @@ TEST_CASE ("A recorded take becomes whole-bar patterns on the track", "[model][r
     CHECK (p.findPattern (big.patterns[1])->name == "Long 2");
     CHECK (p.findPattern (big.patterns[0])->lengthSteps == 16 * 16);
 
+    // maxBars 0 (MIDI import, ADR-0061): one pattern as long as the take.
+    const auto whole = addRecordedTake (p, track, inst, longTake, 0.0, 141.0, "Whole", 0);
+    REQUIRE (whole.patterns.size() == 1);
+    CHECK (p.findPattern (whole.patterns[0])->name == "Whole");
+    CHECK (p.findPattern (whole.patterns[0])->lengthSteps == 36 * 16);   // bars 1 to 36
+    CHECK (whole.notes == 3);
+
+    // Past the longest pattern, it continues in a second one.
+    const std::vector<RecordedNote> huge { { 0.0, 1.0, 60, 0.8f }, { 4.0 * 300.0, 1.0, 62, 0.8f } };
+    const auto twoParts = addRecordedTake (p, track, inst, huge, 0.0, 0.0, "Huge", 0);
+    REQUIRE (twoParts.patterns.size() == 2);
+    CHECK (p.findPattern (twoParts.patterns[0])->lengthSteps == maxPatternSteps);
+
     // Nothing to add.
     CHECK (addRecordedTake (p, track, inst, {}, 0.0, 4.0, "Empty").clips.empty());
     CHECK (addRecordedTake (p, track, 9999, notes, 0.0, 4.0, "No instrument").clips.empty());

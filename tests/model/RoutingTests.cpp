@@ -331,6 +331,37 @@ TEST_CASE ("Imports fill the template's empty audio tracks first", "[routing][im
     CHECK (routing::renameTrack (p, a1, "0 Lead Vocals"));
     CHECK (p.mixer[static_cast<size_t> (p.findTrack (a1)->mixerChannel)].name == "0 Lead Vocals");
 }
+
+TEST_CASE ("Dropped audio names a track that still has a default name", "[routing][names]")
+{
+    CHECK (routing::trackNameForFile ("7 Synth edit(2)") == "Synth edit");
+    CHECK (routing::trackNameForFile ("02 - Lead_Vocal") == "Lead Vocal");
+    CHECK (routing::trackNameForFile ("Bass (3)") == "Bass");
+    CHECK (routing::trackNameForFile ("Guitar copy") == "Guitar");
+    CHECK (routing::trackNameForFile ("808") == "808");             // a number alone is a name
+    CHECK (routing::trackNameForFile ("2024 Mix") == "2024 Mix");   // a year is part of the name
+    CHECK (routing::trackNameForFile ("Door Half-Open") == "Door Half-Open");
+    CHECK (routing::trackNameForFile (std::string (80, 'a')).size() == 60);
+
+    Project p;
+    const auto audio8 = p.addTrack ("Audio 8");
+    const auto named = p.addTrack ("Vocals");
+    const auto midi = p.addTrack ("MIDI 3", TrackKind::midi);
+    CHECK (routing::hasDefaultName (*p.findTrack (audio8)));
+    CHECK (routing::hasDefaultName (*p.findTrack (midi)));
+    CHECK_FALSE (routing::hasDefaultName (*p.findTrack (named)));
+    Track odd;
+    odd.name = "Audio 8b";
+    CHECK_FALSE (routing::hasDefaultName (odd));
+
+    CHECK (routing::nameTrackAfterFile (p, audio8, "7 Synth edit(2)"));
+    CHECK (p.findTrack (audio8)->name == "Synth edit");
+    CHECK_FALSE (routing::nameTrackAfterFile (p, audio8, "Other take"));   // now a real name: kept
+    CHECK (p.findTrack (audio8)->name == "Synth edit");
+    CHECK_FALSE (routing::nameTrackAfterFile (p, named, "Drums"));
+    CHECK (p.findTrack (named)->name == "Vocals");
+}
+
 TEST_CASE ("A new project is empty: only the master", "[routing][newsong]")
 {
     const Project p;

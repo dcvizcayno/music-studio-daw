@@ -1626,7 +1626,7 @@ namespace ms::app
         if (p == nullptr || endBeat <= p->lengthBeats())
             return;
         const auto steps = static_cast<int> (std::ceil (endBeat / model::beatsPerStep / 16.0)) * 16;
-        p->lengthSteps = juce::jlimit (16, 256, steps);
+        p->lengthSteps = juce::jlimit (16, model::maxPatternSteps, steps);
         for (auto& [inst, lane] : p->steps)
             lane.resize (static_cast<size_t> (p->lengthSteps), 0);
     }

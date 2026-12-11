@@ -26,6 +26,7 @@ namespace ms::app
         void itemDropped (const SourceDetails&) override;
 
         /** Adds a built-in instrument ("kick", "synth:bass", ...) or a plugin file. */
+        void fillLengthBox (int currentSteps);
         void addInstrument (const juce::String& spec);
         void showAddInstrumentMenu (juce::Component* target);
 

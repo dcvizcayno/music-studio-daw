@@ -81,6 +81,9 @@ namespace ms::model
         int midiChannel = 1;        ///< 1..16: the channel a plugin instrument receives its notes on
     };
 
+    /** The longest pattern: 256 bars of 4/4 (ADR-0061). Older versions load at most 256 steps. */
+    inline constexpr int maxPatternSteps = 4096;
+
     /** A reusable block of steps and notes for any number of instruments. */
     struct Pattern
     {

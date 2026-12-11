@@ -562,11 +562,7 @@ namespace ms::app
         };
         addAndMakeVisible (patternBox);
 
-        lengthBox.addItem ("1 bar", 16);
-        lengthBox.addItem ("2 bars", 32);
-        lengthBox.addItem ("4 bars", 64);
-        lengthBox.addItem ("8 bars", 128);
-        lengthBox.addItem ("16 bars", 256);
+        fillLengthBox (16);
         lengthBox.setTooltip ("Pattern length");
         lengthBox.onChange = [this]
         {
@@ -658,7 +654,10 @@ namespace ms::app
         }
         patternBox.setSelectedItemIndex (selectedIndex, juce::dontSendNotification);
         if (const auto* p = song.findPattern (studio.selectedPattern()))
+        {
+            fillLengthBox (p->lengthSteps);
             lengthBox.setSelectedId (p->lengthSteps, juce::dontSendNotification);
+        }
     }
 
     void PatternView::projectChanged()
@@ -706,6 +705,23 @@ namespace ms::app
     void PatternView::showAddInstrumentMenu (juce::Component* target)
     {
         instrumentpicker::show (target, studio, false, [this] (const juce::String& spec) { addInstrument (spec); });
+    }
+
+    void PatternView::fillLengthBox (int currentSteps)
+    {
+        // The usual lengths, plus the current one when it is another (a long imported part, ADR-0061).
+        const int usual[] { 16, 32, 64, 128, 256 };
+        const bool other = std::find (std::begin (usual), std::end (usual), currentSteps) == std::end (usual) && currentSteps > 0;
+        if (lengthBox.getNumItems() == (other ? 6 : 5) && (! other || lengthBox.indexOfItemId (currentSteps) >= 0))
+            return;
+        lengthBox.clear (juce::dontSendNotification);
+        for (const auto steps : usual)
+            lengthBox.addItem (steps == 16 ? juce::String ("1 bar") : juce::String (steps / 16) + " bars", steps);
+        if (other)
+        {
+            const auto bars = currentSteps / 16.0;
+            lengthBox.addItem ((currentSteps % 16 == 0 ? juce::String (currentSteps / 16) : juce::String (bars, 2)) + " bars", currentSteps);
+        }
     }
 
     void PatternView::addInstrument (const juce::String& spec)
