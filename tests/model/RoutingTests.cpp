@@ -331,6 +331,7 @@ TEST_CASE ("Imports fill the template's empty audio tracks first", "[routing][im
     CHECK (routing::renameTrack (p, a1, "0 Lead Vocals"));
     CHECK (p.mixer[static_cast<size_t> (p.findTrack (a1)->mixerChannel)].name == "0 Lead Vocals");
 }
+
 TEST_CASE ("Dropped audio names a track that still has a default name", "[routing][names]")
 {
     CHECK (routing::trackNameForFile ("7 Synth edit(2)") == "Synth edit");
@@ -359,4 +360,72 @@ TEST_CASE ("Dropped audio names a track that still has a default name", "[routin
     CHECK (p.findTrack (audio8)->name == "Synth edit");
     CHECK_FALSE (routing::nameTrackAfterFile (p, named, "Drums"));
     CHECK (p.findTrack (named)->name == "Vocals");
+}
+
+TEST_CASE ("A new project is empty: only the master", "[routing][newsong]")
+{
+    const Project p;
+    CHECK (p.instruments.empty());
+    CHECK (p.patterns.empty());
+    CHECK (p.tracks.empty());
+    REQUIRE (p.mixer.size() == 1);
+    CHECK (p.mixer.front().name == "Master");
+}
+
+TEST_CASE ("An instrument track gets its own pattern, clip and colour", "[routing][tracks][instrument]")
+{
+    Project p;
+    const auto piano = p.addInstrument ("Acoustic Grand Piano", InstrumentKind::soundfont);
+    const auto channel = p.findInstrument (piano)->mixerChannel;
+    REQUIRE (channel == 1);
+
+    const auto trackId = routing::addInstrumentTrack (p, piano, 4.0);
+    REQUIRE (trackId != invalidId);
+    const auto* t = p.findTrack (trackId);
+    CHECK (t->name == "Acoustic Grand Piano");
+    CHECK (t->kind == TrackKind::midi);
+    CHECK (t->colour == p.findInstrument (piano)->colour);
+    REQUIRE (t->clips.size() == 1);
+    const auto& clip = t->clips.front();
+    CHECK (clip.kind == ClipKind::pattern);
+    CHECK (clip.startBeat == 4.0);
+    CHECK (clip.lengthBeats == p.beatsPerBar());
+    const auto* pattern = p.findPattern (clip.patternId);
+    REQUIRE (pattern != nullptr);
+    CHECK (pattern->name == "Acoustic Grand Piano");
+    CHECK (pattern->notes.count (piano) == 1);
+    CHECK (routing::trackInstrument (p, trackId) == piano);
+    CHECK (p.mixer.size() == 2);   // the instrument's channel only; MIDI tracks get none
+
+    CHECK (routing::addInstrumentTrack (p, 9999) == invalidId);
+}
+
+TEST_CASE ("Deleting an untouched instrument track takes its instrument and channel", "[routing][tracks][instrument]")
+{
+    Project p;
+    const auto keys = p.addInstrument ("Keys", InstrumentKind::synth);
+    const auto trackId = routing::addInstrumentTrack (p, keys);
+    const auto r = routing::removeTrack (p, trackId);
+    CHECK (r.removed);
+    REQUIRE (r.instruments.size() == 1);
+    CHECK (r.instruments.front() == "Keys");
+    CHECK (r.channels == 1);
+    CHECK (p.instruments.empty());
+    CHECK (p.mixer.size() == 1);
+}
+
+TEST_CASE ("An instrument shared with another track stays when one instrument track goes", "[routing][tracks][instrument]")
+{
+    Project p;
+    const auto keys = p.addInstrument ("Keys", InstrumentKind::synth);
+    const auto first = routing::addInstrumentTrack (p, keys);
+    const auto patternId = p.findTrack (first)->clips.front().patternId;
+    const auto second = p.addTrack ("MIDI 2", TrackKind::midi);
+    (void) p.addPatternClip (second, patternId, 8.0);   // the same pattern on another track
+
+    const auto r = routing::removeTrack (p, first);
+    CHECK (r.removed);
+    CHECK (r.instruments.empty());
+    CHECK (p.findInstrument (keys) != nullptr);
+    CHECK (p.mixer.size() == 2);
 }

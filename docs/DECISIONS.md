@@ -645,6 +645,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Dropping an audio file names the track after the file when the track still has a default name (empty, "Track", "Audio N", "MIDI N" or "Track N"); a name the user chose is kept. A new track made by dropping below the tracks takes the file's name. The name is tidied: underscores become spaces, a leading track number of up to 3 digits and a trailing copy number ("(2)", " copy") go, so "7 Synth edit(2)" becomes "Synth edit". The track's mixer channel follows when only it plays there.
 - **Consequences:** Older versions of the app load at most 256 steps of a pattern, so a song with a longer imported pattern opened there loses the rest of that pattern. Recording still makes 16-bar patterns. Tests: `tests/app/MidiImportTests.cpp` (one long pattern, split on request, chosen sounds, target track), `tests/model/RecordingTests.cpp` (maxBars 0 and the 4096-step limit), `tests/model/RoutingTests.cpp` (names). Screenshot 34 (dialog, every look in the screenshot run).
 
+## ADR-0062: Instrument tracks from the Track menu, and an empty new song
+
+- **Status:** Accepted (11 Dec 2026, Daniel's Mac test #3: "+ Track" and "Double-click to add a track" always made an audio track, and New song with "Empty song" kept Kick, Snare, Hi-hat, Keys and their mixer channels).
+- **Context:** `ArrangementView::addTrack()` was hard-wired to an audio track, so making an instrument part meant adding a rack instrument, a pattern and a MIDI track by hand. The "empty" new song was a template: four rack instruments with their channels, "Pattern 1" and four "Audio N" tracks (ADR-0056, ADR-0059).
+- **Decision:**
+  - The Track button, a double-click below the tracks (in the track list or the lanes) and the lanes' right-click "Add track" open one menu: **Audio track**, **Instrument track** (General MIDI sounds and kits, built-in drums and synths, scanned plugin instruments, a plugin file, or an instrument already in the rack), Empty MIDI track, Bus and Folder. Ctrl+T and Ctrl+Shift+T still add an audio or MIDI track directly.
+  - An instrument track is one undo step: the rack instrument (with its own mixer channel, as before), a one-bar pattern named after it and bound to it (an empty notes entry), and a MIDI track named after it in its colour with that pattern's clip at bar 1 (or the bar double-clicked in the lanes). The instrument, pattern and clip are selected, so the rack and piano roll open on it. `model::routing::addInstrumentTrack` and `trackInstrument`.
+  - Deleting a track now also counts instruments bound to its patterns with no notes yet, so an untouched instrument track takes its instrument and channel with it. An instrument still bound to or played by another track stays.
+  - The instrument choices live in one place, `src/app/views/InstrumentPicker.*` (spec strings shared with the rack and the MIDI import dialog: `kick`, `synth:keys`, `gm:<bank>:<program>`, `plugin:<path>`, `rack:<id>`). The rack's Instrument button uses it too and gains the scanned plugin instruments.
+  - **New song > Empty song** is empty: the master channel only. No rack instruments, patterns, tracks, extra channels, routing or looper pads. The demo is still one choice away on the same form.
+- **Consequences:** `routing::emptyTemplateTrack` no longer finds anything in new songs (kept for songs made from the old template). The QA script's ENV-04 now expects an empty new song. Screenshots 34 to 37 (empty mixer and rack, the add-track menu, an instrument track).
+
 ---
 
 ## Dependency and licence register

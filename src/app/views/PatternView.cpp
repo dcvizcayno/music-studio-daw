@@ -1,4 +1,5 @@
 #include "PatternView.h"
+#include "InstrumentPicker.h"
 
 #include <ms/model/Routing.h>
 
@@ -703,48 +704,7 @@ namespace ms::app
 
     void PatternView::showAddInstrumentMenu (juce::Component* target)
     {
-        juce::PopupMenu drums;
-        drums.addItem (1, "Kick");
-        drums.addItem (2, "Snare");
-        drums.addItem (3, "Clap");
-        drums.addItem (4, "Closed hat");
-        drums.addItem (5, "Open hat");
-        drums.addItem (6, "Tom");
-        juce::PopupMenu synths;
-        synths.addItem (10, "Bass synth");
-        synths.addItem (11, "Keys");
-        synths.addItem (12, "Lead");
-        synths.addItem (13, "Pad");
-        juce::PopupMenu gmSounds;
-        addGeneralMidiItems (gmSounds, 1000);
-        juce::PopupMenu m;
-        m.addSubMenu ("General MIDI sounds", gmSounds);
-        m.addSubMenu ("Drums (built-in)", drums);
-        m.addSubMenu ("Synth (built-in)", synths);
-        m.addSeparator();
-        m.addItem (20, "Plugin instrument from file...");
-
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target), [this] (int r)
-        {
-            static const std::map<int, const char*> specs {
-                { 1, "kick" }, { 2, "snare" }, { 3, "clap" }, { 4, "hat" }, { 5, "openHat" }, { 6, "tom" },
-                { 10, "synth:bass" }, { 11, "synth:keys" }, { 12, "synth:lead" }, { 13, "synth:pad" } };
-            if (const auto gm = generalMidiChoice (r, 1000))
-                addInstrument ("gm:" + juce::String (gm->first) + ":" + juce::String (gm->second));
-            else if (const auto it = specs.find (r); it != specs.end())
-                addInstrument (it->second);
-            else if (r == 20)
-            {
-                auto chooser = std::make_shared<juce::FileChooser> ("Choose a plugin instrument", juce::File(), "*.vst3;*.clap;*.component;*.lv2");
-                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
-                                          | juce::FileBrowserComponent::canSelectDirectories,
-                                      [this, chooser] (const juce::FileChooser& fc)
-                                      {
-                                          if (fc.getResult() != juce::File())
-                                              addInstrument ("plugin:" + fc.getResult().getFullPathName());
-                                      });
-            }
-        });
+        instrumentpicker::show (target, studio, false, [this] (const juce::String& spec) { addInstrument (spec); });
     }
 
     void PatternView::fillLengthBox (int currentSteps)
@@ -766,55 +726,8 @@ namespace ms::app
 
     void PatternView::addInstrument (const juce::String& spec)
     {
-        auto& song = studio.project();
-        if (static_cast<int> (song.mixer.size()) >= model::Project::maxMixerChannels)
-            studio.setMessage ("All " + juce::String (model::Project::maxMixerChannels - 1) + " mixer channels are used; the new instrument goes to the master.");
-
         studio.checkpoint();
-        model::Id id = model::invalidId;
-        if (spec.startsWith ("plugin:"))
-        {
-            const juce::File file (spec.fromFirstOccurrenceOf ("plugin:", false, false));
-            id = song.addInstrument (file.getFileNameWithoutExtension().toStdString(), model::InstrumentKind::plugin,
-                                     file.getFullPathName().toStdString());
-            const auto problems = studio.player().problems();
-            for (const auto& p : problems)
-                if (juce::String::fromUTF8 (p.c_str()).startsWith (file.getFileNameWithoutExtension()))
-                    studio.setMessage ("Plugin did not load: " + juce::String::fromUTF8 (p.c_str()));
-        }
-        else if (spec.startsWith ("gm:"))
-        {
-            const auto parts = juce::StringArray::fromTokens (spec.fromFirstOccurrenceOf ("gm:", false, false), ":", {});
-            const auto bank = parts[0].getIntValue() == model::gm::drumBank ? model::gm::drumBank : 0;
-            const auto program = juce::jlimit (0, 127, parts[1].getIntValue());
-            id = song.addInstrument (model::gm::soundName (bank, program), model::InstrumentKind::soundfont);
-            auto* inst = song.findInstrument (id);
-            inst->bank = bank;
-            inst->program = program;
-            song.changed();
-            if (std::string error; ! engine::soundFontAvailable ({}, error))
-                studio.setMessage ("General MIDI sounds are not available (" + juce::String (error)
-                                   + "). Put a .sf2 SoundFont in Music/Music Studio/Sounds.");
-        }
-        else if (spec.startsWith ("synth:"))
-        {
-            const auto preset = spec.fromFirstOccurrenceOf ("synth:", false, false);
-            const auto name = preset == "bass" ? "Bass synth" : preset == "lead" ? "Lead" : preset == "pad" ? "Pad" : "Keys";
-            id = song.addInstrument (name, model::InstrumentKind::synth);
-            song.findInstrument (id)->preset = preset.toStdString();
-            song.changed();
-        }
-        else if (const auto kind = model::instrumentKindFromString (spec.toStdString()))
-        {
-            static const std::map<model::InstrumentKind, const char*> names {
-                { model::InstrumentKind::kick, "Kick" }, { model::InstrumentKind::snare, "Snare" },
-                { model::InstrumentKind::clap, "Clap" }, { model::InstrumentKind::hat, "Closed hat" },
-                { model::InstrumentKind::openHat, "Open hat" }, { model::InstrumentKind::tom, "Tom" } };
-            const auto it = names.find (*kind);
-            id = song.addInstrument (it != names.end() ? it->second : "Drum", *kind);
-        }
-
-        if (id != model::invalidId)
+        if (const auto id = instrumentpicker::addFromSpec (studio, spec); id != model::invalidId)
             studio.selectInstrument (id);
     }
 

@@ -1601,6 +1601,41 @@ namespace ms::app
             setupWindow->setVisible (false);
         }
 
+        // New song, Empty (ADR-0062): only the master is left. Then the add-track menu, and an
+        // instrument track made from it. Last, because it replaces the demo song.
+        {
+            studio.newSong (false, {});
+            showDock (Dock::mixer);
+            shoot ("34-new-song-empty-mixer");
+            showDock (Dock::rack);
+            shoot ("35-new-song-empty-rack");
+
+            juce::PopupMenu menu;
+            arrangement.fillAddTrackMenu (menu, 1);
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&arrangement).withTargetScreenArea (
+                                    arrangement.getScreenBounds().removeFromTop (40).removeFromRight (120)),
+                                [] (int) {});
+            for (int i = juce::Desktop::getInstance().getNumComponents(); --i >= 0;)
+                if (auto* c = juce::Desktop::getInstance().getComponent (i); c != nullptr && c != getTopLevelComponent() && c->isShowing()
+                                                                                 && (setupWindow == nullptr || c != setupWindow.get()))
+                {
+                    juce::PNGImageFormat png;
+                    juce::FileOutputStream out (folder.getChildFile ("36-add-track-menu.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        png.writeImageToStream (c->createComponentSnapshot (c->getLocalBounds(), true, 1.0f), out);
+                    }
+                    break;
+                }
+            juce::PopupMenu::dismissAllActiveMenus();
+
+            (void) arrangement.addInstrumentTrack ("gm:0:0");
+            showDock (Dock::rack);
+            shoot ("37-instrument-track");
+        }
+
         if (offline)
             player.stop();
     }

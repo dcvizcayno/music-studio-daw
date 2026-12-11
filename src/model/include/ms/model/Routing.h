@@ -113,6 +113,17 @@ namespace ms::model::routing
         channel once isUnused(). A bus track's bus goes only when nothing routes into it. */
     TrackRemoval removeTrack (Project&, Id trackId);
 
+    /** An instrument track (ADR-0062): a MIDI track named after a rack instrument, holding a
+        one-bar pattern of its own (named after the instrument and bound to it) at `atBeat`.
+        The track takes the instrument's colour. Deleting the track later takes the instrument
+        and its channel with it when nothing else plays them. Returns the track, or invalidId
+        when the instrument does not exist. */
+    Id addInstrumentTrack (Project&, Id instrumentId, double atBeat = 0.0);
+
+    /** The instrument an instrument track was made for: the only instrument bound to the
+        patterns its clips place. invalidId when there is none or more than one. */
+    [[nodiscard]] Id trackInstrument (const Project&, Id trackId);
+
     /** Removes a rack instrument and then its channel when isUnused(). Returns true when the
         channel went too. */
     bool removeInstrument (Project&, Id instrumentId);
