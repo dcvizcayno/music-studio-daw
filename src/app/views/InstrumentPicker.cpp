@@ -10,7 +10,7 @@ namespace ms::app::instrumentpicker
     namespace
     {
         // Offsets from firstId.
-        constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, pluginsAt = 100, rackAt = 600, gmAt = 1000;
+        constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, sampleAt = 21, pluginsAt = 100, rackAt = 600, gmAt = 1000;
         constexpr int maxListed = 400;   // scanned plugins and rack instruments each
 
         const std::map<int, const char*>& builtInSpecs()
@@ -64,6 +64,7 @@ namespace ms::app::instrumentpicker
         menu.addSubMenu ("General MIDI sounds", gmSounds);
         menu.addSubMenu ("Drums (built-in)", drums);
         menu.addSubMenu ("Synth (built-in)", synths);
+        menu.addItem (firstId + sampleAt, "Sampler (choose a sample)...");
         menu.addSeparator();
 
         const auto plugins = scannedInstruments (studio);
@@ -89,6 +90,8 @@ namespace ms::app::instrumentpicker
             return it->second;
         if (offset == browseAt)
             return "browse";
+        if (offset == sampleAt)
+            return "browseSample";
         if (offset >= pluginsAt && offset < pluginsAt + maxListed)
         {
             const auto plugins = scannedInstruments (studio);
@@ -108,6 +111,17 @@ namespace ms::app::instrumentpicker
     {
         if (spec.isEmpty() || ! done)
             return;
+        if (spec == "browseSample")
+        {
+            auto chooser = std::make_shared<juce::FileChooser> ("Choose a sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [chooser, done = std::move (done)] (const juce::FileChooser& fc)
+                                  {
+                                      if (fc.getResult() != juce::File())
+                                          done ("sample:" + fc.getResult().getFullPathName());
+                                  });
+            return;
+        }
         if (spec != "browse")
         {
             done (spec);
@@ -150,7 +164,22 @@ namespace ms::app::instrumentpicker
             studio.setMessage ("All " + juce::String (model::Project::maxMixerChannels - 1) + " mixer channels are used; the new instrument goes to the master.");
 
         model::Id id = model::invalidId;
-        if (spec.startsWith ("plugin:"))
+        if (spec.startsWith ("sample:"))
+        {
+            const juce::File file (spec.fromFirstOccurrenceOf ("sample:", false, false));
+            if (! file.existsAsFile())
+            {
+                studio.setMessage ("Cannot find the sample " + file.getFullPathName());
+                return model::invalidId;
+            }
+            id = song.addInstrument (file.getFileNameWithoutExtension().toStdString(), model::InstrumentKind::sampler);
+            song.findInstrument (id)->sampler.file = file.getFullPathName().toStdString();
+            song.changed();
+            for (const auto& p : studio.player().problems())
+                if (juce::String::fromUTF8 (p.c_str()).contains (file.getFileName()))
+                    studio.setMessage ("Sample did not load: " + juce::String::fromUTF8 (p.c_str()));
+        }
+        else if (spec.startsWith ("plugin:"))
         {
             const juce::File file (spec.fromFirstOccurrenceOf ("plugin:", false, false));
             const auto* entry = studio.pluginCatalog().find (file.getFullPathName());

@@ -85,6 +85,24 @@ namespace ms::app
                 if (! i.soundFont.empty())
                     set (o, "soundFont", utf8 (i.soundFont));
             }
+            if (i.kind == model::InstrumentKind::sampler)
+            {
+                const auto& sm = i.sampler;
+                auto so = obj();
+                set (so, "file", utf8 (sm.file));
+                set (so, "rootKey", sm.rootKey);
+                if (sm.pitch != 0.0f)   set (so, "pitch", sm.pitch);
+                set (so, "attack", sm.attack);
+                set (so, "decay", sm.decay);
+                set (so, "sustain", sm.sustain);
+                set (so, "release", sm.release);
+                set (so, "oneShot", sm.oneShot);
+                if (sm.reverse)         set (so, "reverse", true);
+                if (sm.cutGroup != 0)   set (so, "cutGroup", sm.cutGroup);
+                set (o, "sampler", so);
+            }
+            if (i.solo)
+                set (o, "solo", true);
             set (o, "colour", colourText (i.colour));
             set (o, "volume", i.volume);
             set (o, "pan", i.pan);
@@ -130,6 +148,7 @@ namespace ms::app
                     set (nv, "velocity", n.velocity);
                     if (n.articulations != 0)  set (nv, "artic", static_cast<int> (n.articulations));
                     if (n.spelling != 0)       set (nv, "spell", static_cast<int> (n.spelling));
+                    if (n.muted)               set (nv, "muted", true);
                     values.add (nv);
                 }
                 set (notes, idText (inst).toRawUTF8(), values);
@@ -212,6 +231,7 @@ namespace ms::app
                 set (cv, "kind", c.kind == model::ClipKind::audio ? "audio" : "pattern");
                 set (cv, "start", c.startBeat);
                 set (cv, "length", c.lengthBeats);
+                if (c.muted) set (cv, "muted", true);
                 if (c.kind == model::ClipKind::audio)
                 {
                     set (cv, "file", utf8 (c.audioFile));
@@ -532,6 +552,21 @@ namespace ms::app
                 i.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
                 i.followProgramChanges = flag (v["followPrograms"], true);
                 i.midiChannel = std::clamp (static_cast<int> (num (v["midiChannel"], 1)), 1, 16);
+                i.solo = flag (v["solo"], false);
+                if (const auto& so = v["sampler"]; so.isObject())
+                {
+                    auto& sm = i.sampler;
+                    sm.file = str (so["file"]);
+                    sm.rootKey = std::clamp (static_cast<int> (num (so["rootKey"], 60)), 0, 127);
+                    sm.pitch = static_cast<float> (std::clamp (num (so["pitch"], 0.0), -48.0, 48.0));
+                    sm.attack = static_cast<float> (std::clamp (num (so["attack"], 0.0), 0.0, 10.0));
+                    sm.decay = static_cast<float> (std::clamp (num (so["decay"], 0.0), 0.0, 10.0));
+                    sm.sustain = static_cast<float> (std::clamp (num (so["sustain"], 1.0), 0.0, 1.0));
+                    sm.release = static_cast<float> (std::clamp (num (so["release"], 0.02), 0.0, 10.0));
+                    sm.oneShot = flag (so["oneShot"], true);
+                    sm.reverse = flag (so["reverse"], false);
+                    sm.cutGroup = std::clamp (static_cast<int> (num (so["cutGroup"], 0)), 0, model::SamplerSettings::maxCutGroup);
+                }
                 p.instruments.push_back (i);
             }
 
@@ -567,6 +602,7 @@ namespace ms::app
                                 n.velocity = static_cast<float> (juce::jlimit (0.0, 1.0, num (nv["velocity"], 0.8)));
                                 n.articulations = static_cast<std::uint8_t> (juce::jlimit (0, 63, static_cast<int> (num (nv["artic"], 0))));
                                 n.spelling = static_cast<std::int8_t> (juce::jlimit (-1, 1, static_cast<int> (num (nv["spell"], 0))));
+                                n.muted = flag (nv["muted"], false);
                                 list.push_back (n);
                             }
                     }
@@ -647,6 +683,7 @@ namespace ms::app
                     c.fadeOutShape = model::fadeShapeFromName (str (cv["fadeOutShape"]));
                     c.loop = c.kind == model::ClipKind::audio && flag (cv["loop"], false);
                     c.crossfade = flag (cv["crossfade"], true);
+                    c.muted = flag (cv["muted"], false);
                     if (c.kind == model::ClipKind::audio && cv.hasProperty ("tempoSource"))
                     {
                         c.sourceBpm = juce::jlimit (0.0, 999.0, num (cv["sourceBpm"], 0.0));
@@ -979,5 +1016,28 @@ namespace ms::app
         if (! file.existsAsFile())
             return core::Result::failure ("File not found: " + file.getFullPathName().toStdString());
         return projectFromJson (file.loadFileAsString(), out, extras);
+    }
+
+    juce::File nextVersionFile (const juce::File& song)
+    {
+        auto stem = song.getFileNameWithoutExtension();
+        const auto ext = song.getFileExtension().isNotEmpty() ? song.getFileExtension() : juce::String (songFileExtension);
+        int number = 1;
+        // A trailing "_N" is the version number of a file saved this way before.
+        const auto underscore = stem.lastIndexOfChar ('_');
+        if (underscore > 0 && underscore < stem.length() - 1 && stem.substring (underscore + 1).containsOnly ("0123456789")
+            && stem.length() - underscore - 1 <= 6)
+        {
+            number = stem.substring (underscore + 1).getIntValue();
+            stem = stem.substring (0, underscore);
+        }
+        const auto folder = song.getParentDirectory();
+        for (int n = std::max (2, number + 1); n < number + 10000; ++n)
+        {
+            const auto candidate = folder.getChildFile (stem + "_" + juce::String (n) + ext);
+            if (! candidate.exists())
+                return candidate;
+        }
+        return folder.getNonexistentChildFile (stem + "_v", ext, false);
     }
 }

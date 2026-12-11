@@ -1,6 +1,7 @@
 #include "PatternView.h"
 #include "InstrumentPicker.h"
 
+#include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
 
 #include <ms/core/Paths.h>
@@ -25,10 +26,21 @@ namespace ms::app
         {
             if (k == model::InstrumentKind::plugin) return icons::plug();
             if (k == model::InstrumentKind::synth) return icons::keys();
+            if (k == model::InstrumentKind::sampler) return icons::wave();
             return icons::drum();
         }
 
         int stepX (int step) { return step * (stepWidth + stepGap) + (step / 4) * groupGap; }
+
+        /** Right edge of the last step: where the pattern-length handle sits (ADR-0065). */
+        int stepsEndX (int steps) { return controlsWidth + stepX (std::max (1, steps) - 1) + stepWidth; }
+        constexpr int lengthHandleWidth = 12;
+        constexpr int maxDragSteps = 512;   // FL's pattern length range is 1 to 512 steps
+
+        bool anySolo (const model::Project& song)
+        {
+            return std::any_of (song.instruments.begin(), song.instruments.end(), [] (const model::Instrument& i) { return i.solo; });
+        }
     }
 
     // =================================================================================
@@ -37,8 +49,9 @@ namespace ms::app
     public:
         Row (PatternView& o, model::Id id) : owner (o), instrumentId (id)
         {
-            muteButton.setTooltip ("Mute instrument");
-            muteButton.onClick = [this] { edit ([] (model::Instrument& i) { i.muted = ! i.muted; }); };
+            muteButton.setTooltip ("Mute. Right-click or Ctrl-click: solo");
+            muteButton.onClick = [this] { edit ([] (model::Instrument& i) { i.muted = ! i.muted; }); };   // keyboard
+            muteButton.setInterceptsMouseClicks (false, false);   // the row handles clicks: mute or solo
             addAndMakeVisible (muteButton);
 
             volume.setTooltip ("Volume (double-click resets)");
@@ -72,7 +85,8 @@ namespace ms::app
             if (inst == nullptr)
                 return;
 
-            const bool selected = owner.studio.selectedInstrument() == instrumentId;
+            const bool selected = owner.studio.selectedInstrument() == instrumentId || owner.isChosen (instrumentId);
+            const bool silencedBySolo = ! inst->solo && anySolo (song);
             const auto c = contentColour (inst->colour);
             auto r = getLocalBounds();
 
@@ -93,7 +107,7 @@ namespace ms::app
             auto content = nameArea.reduced (6.0f, 0.0f);
             drawIcon (g, iconFor (inst->kind), content.removeFromLeft (14.0f).withSizeKeepingCentre (14.0f, 14.0f), c);
             content.removeFromLeft (6.0f);
-            g.setColour (inst->muted ? colour::textFaint : colour::text);
+            g.setColour (inst->muted || silencedBySolo ? colour::textFaint : colour::text);
             g.setFont (font (type::label, Weight::medium));
             g.drawText (juce::String::fromUTF8 (inst->name.c_str()), content, juce::Justification::centredLeft, true);
 
@@ -107,6 +121,13 @@ namespace ms::app
 
             if (pattern == nullptr)
                 return;
+
+            // Pattern length handle: drag to change the length (ADR-0065)
+            {
+                const auto x = stepsEndX (pattern->lengthSteps) + (lengthHandleWidth - 2) / 2;
+                g.setColour (lengthDrag ? colour::accent : colour::hairline.brighter (0.25f));
+                g.fillRoundedRectangle (juce::Rectangle<float> (static_cast<float> (x), 8.0f, 2.0f, static_cast<float> (getHeight() - 17)), 1.0f);
+            }
 
             // Steps or note preview
             auto stepsArea = getLocalBounds().withTrimmedLeft (controlsWidth).withTrimmedBottom (1).reduced (0, 6);
@@ -176,6 +197,15 @@ namespace ms::app
             }
         }
 
+        void paintOverChildren (juce::Graphics& g) override
+        {
+            const auto* inst = owner.studio.project().findInstrument (instrumentId);
+            if (inst == nullptr || ! inst->solo)
+                return;
+            g.setColour (colour::solo);
+            g.drawRoundedRectangle (muteButton.getBounds().toFloat().expanded (3.0f), 5.0f, 1.5f);
+        }
+
         void resized() override
         {
             auto r = getLocalBounds().withTrimmedLeft (4).withTrimmedBottom (1);
@@ -208,25 +238,74 @@ namespace ms::app
             return it != pattern->notes.end() && ! it->second.empty();
         }
 
+        bool onLengthHandle (juce::Point<int> p) const
+        {
+            const auto* pattern = owner.studio.project().findPattern (owner.studio.selectedPattern());
+            if (pattern == nullptr)
+                return false;
+            const auto x = stepsEndX (pattern->lengthSteps);
+            return p.x >= x && p.x < x + lengthHandleWidth;
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            setMouseCursor (onLengthHandle (e.getPosition()) ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+        }
+
         void mouseDown (const juce::MouseEvent& e) override
         {
             auto& song = owner.studio.project();
-            owner.studio.selectInstrument (instrumentId);
+
+            // Mute pill: click mutes; right-click or Ctrl-click solos (FL's Channel rack).
+            if (muteButton.getBounds().expanded (4).contains (e.getPosition()))
+            {
+                if (e.mods.isPopupMenu() || e.mods.isCommandDown())
+                    owner.toggleSolo (instrumentId);
+                else
+                    edit ([] (model::Instrument& i) { i.muted = ! i.muted; });
+                return;
+            }
 
             if (nameBounds().contains (e.getPosition()))
             {
                 if (e.mods.isPopupMenu())
                 {
+                    if (! owner.isChosen (instrumentId))
+                        owner.selectOnly (instrumentId);
                     showMenu();
                     return;
                 }
+                if (e.mods.isShiftDown())   // add to or take out of the selection
+                {
+                    owner.toggleChosen (instrumentId);
+                    return;
+                }
+                if (! e.mods.isCommandDown())   // Ctrl-click only listens (FL's preview click)
+                    owner.selectOnly (instrumentId);
                 previewKey = 60;
                 owner.studio.player().previewNote (instrumentId, previewKey, 0.85f, true);
                 return;
             }
 
             if (e.x < controlsWidth)
+            {
+                owner.selectOnly (instrumentId);
                 return;
+            }
+
+            if (onLengthHandle (e.getPosition()))
+            {
+                if (const auto* pattern = song.findPattern (owner.studio.selectedPattern()))
+                {
+                    owner.studio.checkpoint();
+                    lengthDrag = true;
+                    lengthDragMax = std::max (maxDragSteps, pattern->lengthSteps);
+                    repaint();
+                }
+                return;
+            }
+
+            owner.selectOnly (instrumentId);
 
             if (hasNotesInPattern())
             {
@@ -258,6 +337,28 @@ namespace ms::app
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
+            if (lengthDrag)
+            {
+                auto* pattern = owner.studio.project().findPattern (owner.studio.selectedPattern());
+                if (pattern == nullptr)
+                    return;
+                // The step count whose end is nearest the pointer.
+                int steps = 1;
+                for (int n = 1; n <= lengthDragMax; ++n)
+                    if (stepsEndX (n) <= e.x)
+                        steps = n;
+                    else
+                        break;
+                if (steps != pattern->lengthSteps)
+                {
+                    pattern->lengthSteps = steps;
+                    for (auto& [inst, lane] : pattern->steps)
+                        lane.resize (static_cast<size_t> (steps), 0);
+                    owner.studio.changed();
+                    owner.studio.setMessage ("Pattern length: " + juce::String (steps) + (steps == 1 ? " step" : " steps"));
+                }
+                return;
+            }
             if (! painting)
                 return;
             const auto step = stepAt (e.getPosition());
@@ -274,6 +375,11 @@ namespace ms::app
         void mouseUp (const juce::MouseEvent&) override
         {
             painting = false;
+            if (lengthDrag)
+            {
+                lengthDrag = false;
+                repaint();
+            }
             if (previewKey >= 0)
             {
                 owner.studio.player().previewNote (instrumentId, previewKey, 0.0f, false);
@@ -365,6 +471,8 @@ namespace ms::app
                     channels.addItem (60 + ch, "Channel " + juce::String (ch), true, inst->midiChannel == ch);
                 m.addSubMenu ("MIDI channel to the plugin", channels);
             }
+            if (inst->kind == model::InstrumentKind::sampler)
+                m.addSubMenu ("Sample", samplerMenu (*inst));
             m.addItem (3, "Open piano roll");
             if (! model::isDrum (inst->kind) && ! (inst->kind == model::InstrumentKind::soundfont && inst->bank == 128))
                 m.addItem (5, "Split into left and right hands");
@@ -375,6 +483,46 @@ namespace ms::app
                 route.addItem (100 + static_cast<int> (c), "Ch " + juce::String (static_cast<int> (c)) + "  "
                                + juce::String::fromUTF8 (song.mixer[c].name.c_str()), true, inst->mixerChannel == static_cast<int> (c));
             m.addSubMenu ("Mixer channel", route);
+
+            // Rack edits (ADR-0065). They act on every Shift-click-selected instrument.
+            const auto layout = owner.studio.keyLayout();
+            const auto chosen = owner.chosenInstruments();
+            const auto many = chosen.size() > 1 ? juce::String (" (") + juce::String (static_cast<int> (chosen.size())) + ")" : juce::String();
+            auto label = [layout] (const juce::String& text, keys::Action a) { return keys::withKey (text, layout, keys::Scope::rack, a); };
+            m.addSeparator();
+            m.addItem (803, "Solo", true, inst->solo);
+            m.addItem (800, label ("Clone" + many, keys::Action::cloneChannels));
+            m.addItem (801, label ("Move up" + many, keys::Action::moveChannelUp));
+            m.addItem (802, label ("Move down" + many, keys::Action::moveChannelDown));
+            m.addItem (804, label ("Route to free mixer channels" + many, keys::Action::routeToFreeMixerTracks));
+            juce::PopupMenu colours;
+            static const char* colourNames[] { "Violet", "Cyan", "Mint", "Amber", "Coral", "Orchid", "Sky", "Lime", "Tangerine", "Slate" };
+            for (int c = 0; c < 10; ++c)
+                colours.addItem (830 + c, colourNames[c], true, inst->colour == model::paletteColour (c));
+            m.addSubMenu ("Colour" + many, colours);
+            juce::PopupMenu sortBy;
+            sortBy.addItem (810, "By name");
+            sortBy.addItem (811, "By colour");
+            sortBy.addItem (812, "By type");
+            m.addSubMenu ("Sort the rack", sortBy);
+            if (! hasNotesInPattern())
+            {
+                juce::PopupMenu fill;
+                fill.addItem (820, "Fill each 2 steps");
+                fill.addItem (821, "Fill each 4 steps");
+                fill.addItem (822, "Fill each 8 steps");
+                fill.addSeparator();
+                fill.addItem (825, label ("Rotate left", keys::Action::rotateLeft));
+                fill.addItem (826, label ("Rotate right", keys::Action::rotateRight));
+                m.addSubMenu ("Steps", fill);
+            }
+            else
+            {
+                juce::PopupMenu rotate;
+                rotate.addItem (825, label ("Rotate notes left", keys::Action::rotateLeft));
+                rotate.addItem (826, label ("Rotate notes right", keys::Action::rotateRight));
+                m.addSubMenu ("Notes", rotate);
+            }
             m.addSeparator();
             m.addItem (4, "Delete instrument");
 
@@ -389,6 +537,8 @@ namespace ms::app
                     owner.studio.splitIntoHands (instrumentId);
                     return;
                 }
+                if (handleSamplerChoice (r) || handleRackChoice (r))
+                    return;
                 if (r == 1)
                 {
                     auto* w = new juce::AlertWindow ("Rename instrument", {}, juce::MessageBoxIconType::NoIcon);
@@ -461,11 +611,116 @@ namespace ms::app
             });
         }
 
+        juce::PopupMenu samplerMenu (const model::Instrument& inst) const
+        {
+            const auto& sm = inst.sampler;
+            juce::PopupMenu m;
+            m.addItem (300, "Choose sample...");
+            if (! sm.file.empty())
+                m.addItem (305, "Show the file name: " + juce::File (juce::String::fromUTF8 (sm.file.c_str())).getFileName(), false);
+            m.addSeparator();
+            juce::PopupMenu root;
+            for (int key = 36; key <= 84; ++key)
+                root.addItem (400 + key, juce::MidiMessage::getMidiNoteName (key, true, true, 4), true, sm.rootKey == key);
+            m.addSubMenu ("Root key", root);
+            juce::PopupMenu pitch;
+            for (int st = 12; st >= -12; --st)
+                pitch.addItem (600 + st + 24, st == 0 ? juce::String ("No transpose") : (st > 0 ? "+" : "") + juce::String (st) + " semitones",
+                               true, std::abs (sm.pitch - static_cast<float> (st)) < 0.01f);
+            m.addSubMenu ("Transpose", pitch);
+            juce::PopupMenu attack;
+            const float attacks[] { 0.0f, 0.005f, 0.02f, 0.1f, 0.5f };
+            for (int i = 0; i < 5; ++i)
+                attack.addItem (710 + i, attacks[i] == 0.0f ? juce::String ("Instant") : juce::String (juce::roundToInt (attacks[i] * 1000.0f)) + " ms",
+                                true, std::abs (sm.attack - attacks[i]) < 1.0e-4f);
+            m.addSubMenu ("Attack", attack);
+            juce::PopupMenu release;
+            const float releases[] { 0.02f, 0.1f, 0.3f, 1.0f, 3.0f };
+            for (int i = 0; i < 5; ++i)
+                release.addItem (720 + i, releases[i] < 1.0f ? juce::String (juce::roundToInt (releases[i] * 1000.0f)) + " ms" : juce::String (juce::roundToInt (releases[i])) + " s",
+                                 true, std::abs (sm.release - releases[i]) < 1.0e-4f);
+            m.addSubMenu ("Release", release);
+            m.addItem (301, "One-shot (plays to the end)", true, sm.oneShot);
+            m.addItem (302, "Reverse", true, sm.reverse);
+            juce::PopupMenu cut;
+            cut.addItem (700, "None", true, sm.cutGroup == 0);
+            for (int gNum = 1; gNum <= 8; ++gNum)
+                cut.addItem (700 + gNum, "Group " + juce::String (gNum), true, sm.cutGroup == gNum);
+            m.addSubMenu ("Cut group", cut);
+            return m;
+        }
+
+        bool handleSamplerChoice (int r)
+        {
+            const float attacks[] { 0.0f, 0.005f, 0.02f, 0.1f, 0.5f };
+            const float releases[] { 0.02f, 0.1f, 0.3f, 1.0f, 3.0f };
+            if (r == 300)
+                owner.chooseSample (instrumentId);
+            else if (r == 301)
+                edit ([] (model::Instrument& i) { i.sampler.oneShot = ! i.sampler.oneShot; });
+            else if (r == 302)
+                edit ([] (model::Instrument& i) { i.sampler.reverse = ! i.sampler.reverse; });
+            else if (r >= 436 && r <= 484)
+                edit ([key = r - 400] (model::Instrument& i) { i.sampler.rootKey = key; });
+            else if (r >= 612 && r <= 636)
+                edit ([st = r - 624] (model::Instrument& i) { i.sampler.pitch = static_cast<float> (st); });
+            else if (r >= 700 && r <= 708)
+                edit ([g = r - 700] (model::Instrument& i) { i.sampler.cutGroup = g; });
+            else if (r >= 710 && r < 715)
+                edit ([a = attacks[r - 710]] (model::Instrument& i) { i.sampler.attack = a; });
+            else if (r >= 720 && r < 725)
+                edit ([v = releases[r - 720]] (model::Instrument& i) { i.sampler.release = v; });
+            else
+                return false;
+            return true;
+        }
+
+        bool handleRackChoice (int r)
+        {
+            if (r == 803)
+                owner.toggleSolo (instrumentId);
+            else if (r == 800)
+                owner.runRackAction (keys::Action::cloneChannels);
+            else if (r == 801)
+                owner.runRackAction (keys::Action::moveChannelUp);
+            else if (r == 802)
+                owner.runRackAction (keys::Action::moveChannelDown);
+            else if (r == 804)
+                owner.runRackAction (keys::Action::routeToFreeMixerTracks);
+            else if (r >= 810 && r <= 812)
+            {
+                owner.studio.checkpoint();
+                model::rack::sort (owner.studio.project(), r == 810 ? model::rack::SortBy::name
+                                                          : r == 811 ? model::rack::SortBy::colour : model::rack::SortBy::type);
+            }
+            else if (r >= 820 && r <= 822)
+            {
+                owner.studio.checkpoint();
+                model::rack::fillEach (owner.studio.project(), owner.studio.selectedPattern(), instrumentId, r == 820 ? 2 : r == 821 ? 4 : 8);
+            }
+            else if (r == 825)
+                owner.runRackAction (keys::Action::rotateLeft);
+            else if (r == 826)
+                owner.runRackAction (keys::Action::rotateRight);
+            else if (r >= 830 && r < 840)
+            {
+                owner.studio.checkpoint();
+                for (const auto id : owner.chosenInstruments())
+                    if (auto* i = owner.studio.project().findInstrument (id))
+                        i->colour = model::paletteColour (r - 830);
+                owner.studio.changed();
+            }
+            else
+                return false;
+            return true;
+        }
+
         PatternView& owner;
         model::Id instrumentId;
         PillToggle muteButton { "", colour::success };
         Knob volume { 0.0, 1.25, 0.8 }, pan { -1.0, 1.0, 0.0, colour::solo };
-        bool painting = false;
+        bool painting = false, lengthDrag = false;
+        int lengthDragMax = maxDragSteps;
         std::uint8_t paintValue = 0;
         int lastPaintedStep = -1;
         int previewKey = -1;
@@ -518,10 +773,10 @@ namespace ms::app
         {
             g.fillAll (colour::panel);
             const auto bottom = static_cast<int> (rows.size()) * rowHeight;
-            auto hint = getLocalBounds().withTop (bottom).withHeight (40).withTrimmedLeft (28).withWidth (360);
+            auto hint = getLocalBounds().withTop (bottom).withHeight (40).withTrimmedLeft (28).withWidth (400);
             g.setColour (colour::textFaint);
             g.setFont (font (type::label));
-            g.drawText ("+  Add an instrument, or drop one from the browser", hint, juce::Justification::centredLeft);
+            g.drawText ("+  Add an instrument, or drop one or a sample here", hint, juce::Justification::centredLeft);
         }
 
         void mouseDown (const juce::MouseEvent& e) override
@@ -607,6 +862,8 @@ namespace ms::app
             addAndMakeVisible (*b);
         }
 
+        setWantsKeyboardFocus (true);   // rack keys (ADR-0065)
+        setMouseClickGrabsKeyboardFocus (true);
         studio.addListener (this);
         refreshHeader();
         rows->rebuild();
@@ -681,6 +938,8 @@ namespace ms::app
         const auto* pattern = song.findPattern (studio.selectedPattern());
         if (pattern == nullptr)
             return -1;
+        if (studio.patternMode() && pattern->lengthBeats() > 0.0)   // Pattern mode loops it from beat 0 (ADR-0064)
+            return static_cast<int> (std::fmod (std::max (0.0, beat), pattern->lengthBeats()) / model::beatsPerStep);
         for (const auto& t : song.tracks)
             for (const auto& c : t.clips)
                 if (c.kind == model::ClipKind::pattern && c.patternId == pattern->id
@@ -710,18 +969,23 @@ namespace ms::app
     void PatternView::fillLengthBox (int currentSteps)
     {
         // The usual lengths, plus the current one when it is another (a long imported part, ADR-0061).
-        const int usual[] { 16, 32, 64, 128, 256 };
+        // Any length from 1 to 512 steps can also be dragged at the end of the steps (ADR-0065).
+        const int usual[] { 4, 8, 12, 16, 24, 32, 48, 64, 128, 256, 512 };
+        constexpr int usualCount = static_cast<int> (std::size (usual));
         const bool other = std::find (std::begin (usual), std::end (usual), currentSteps) == std::end (usual) && currentSteps > 0;
-        if (lengthBox.getNumItems() == (other ? 6 : 5) && (! other || lengthBox.indexOfItemId (currentSteps) >= 0))
+        if (lengthBox.getNumItems() == usualCount + (other ? 1 : 0) && (! other || lengthBox.indexOfItemId (currentSteps) >= 0))
             return;
+        auto label = [] (int steps)
+        {
+            if (steps % 16 == 0)
+                return steps == 16 ? juce::String ("1 bar") : juce::String (steps / 16) + " bars";
+            return juce::String (steps) + (steps == 1 ? " step" : " steps");
+        };
         lengthBox.clear (juce::dontSendNotification);
         for (const auto steps : usual)
-            lengthBox.addItem (steps == 16 ? juce::String ("1 bar") : juce::String (steps / 16) + " bars", steps);
+            lengthBox.addItem (label (steps), steps);
         if (other)
-        {
-            const auto bars = currentSteps / 16.0;
-            lengthBox.addItem ((currentSteps % 16 == 0 ? juce::String (currentSteps / 16) : juce::String (bars, 2)) + " bars", currentSteps);
-        }
+            lengthBox.addItem (label (currentSteps), currentSteps);
     }
 
     void PatternView::addInstrument (const juce::String& spec)
@@ -734,13 +998,200 @@ namespace ms::app
     bool PatternView::isInterestedInDragSource (const SourceDetails& d)
     {
         const auto kind = drag::kindOf (d.description);
-        return kind == "builtin" || kind == "plugin";
+        return kind == "builtin" || kind == "plugin" || kind == "audio";
     }
 
     void PatternView::itemDropped (const SourceDetails& d)
     {
         const auto kind = drag::kindOf (d.description);
         const auto payload = drag::payloadOf (d.description);
-        addInstrument (kind == "plugin" ? "plugin:" + payload : payload);
+        if (kind == "audio")
+            dropSample (juce::File (payload), d.localPosition);
+        else
+            addInstrument (kind == "plugin" ? "plugin:" + payload : payload);
+    }
+
+    bool PatternView::isInterestedInFileDrag (const juce::StringArray& files)
+    {
+        for (const auto& f : files)
+            if (isAudioFile (juce::File (f)))
+                return true;
+        return false;
+    }
+
+    void PatternView::filesDropped (const juce::StringArray& files, int x, int y)
+    {
+        // One file onto a sampler row replaces its sample; otherwise each file is a new channel.
+        int dropped = 0;
+        for (const auto& f : files)
+            if (const juce::File file (f); isAudioFile (file))
+                dropSample (file, dropped++ == 0 && files.size() == 1 ? juce::Point<int> (x, y) : juce::Point<int> (-1, -1));
+    }
+
+    model::Id PatternView::instrumentAt (juce::Point<int> posInView) const
+    {
+        if (! viewport.getBounds().contains (posInView))
+            return model::invalidId;
+        const auto inRows = rows->getLocalPoint (this, posInView);
+        const auto index = inRows.y / rowHeight;
+        const auto& list = studio.project().instruments;
+        return inRows.y >= 0 && index < static_cast<int> (list.size()) ? list[static_cast<size_t> (index)].id : model::invalidId;
+    }
+
+    void PatternView::dropSample (const juce::File& file, juce::Point<int> posInView)
+    {
+        if (! file.existsAsFile())
+        {
+            studio.setMessage ("Cannot find " + file.getFullPathName());
+            return;
+        }
+        const auto target = instrumentAt (posInView);
+        if (auto* inst = studio.project().findInstrument (target); inst != nullptr && inst->kind == model::InstrumentKind::sampler)
+        {
+            studio.checkpoint();
+            const bool autoName = inst->sampler.file.empty()
+                                  || inst->name == juce::File (juce::String::fromUTF8 (inst->sampler.file.c_str())).getFileNameWithoutExtension().toStdString();
+            inst->sampler.file = file.getFullPathName().toStdString();
+            if (autoName)
+                inst->name = file.getFileNameWithoutExtension().toStdString();
+            studio.changed();
+            studio.selectInstrument (target);
+            studio.setMessage ("Sample replaced: " + file.getFileName());
+            return;
+        }
+        addInstrument ("sample:" + file.getFullPathName());
+    }
+
+    void PatternView::chooseSample (model::Id instrument)
+    {
+        auto chooser = std::make_shared<juce::FileChooser> ("Choose a sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safe = juce::Component::SafePointer<PatternView> (this), chooser, instrument] (const juce::FileChooser& fc)
+                              {
+                                  const auto file = fc.getResult();
+                                  if (safe == nullptr || file == juce::File())
+                                      return;
+                                  auto& view = *safe;
+                                  if (auto* inst = view.studio.project().findInstrument (instrument))
+                                  {
+                                      view.studio.checkpoint();
+                                      const bool autoName = inst->sampler.file.empty()
+                                                            || inst->name == juce::File (juce::String::fromUTF8 (inst->sampler.file.c_str())).getFileNameWithoutExtension().toStdString();
+                                      inst->sampler.file = file.getFullPathName().toStdString();
+                                      if (autoName)
+                                          inst->name = file.getFileNameWithoutExtension().toStdString();
+                                      view.studio.changed();
+                                  }
+                              });
+    }
+
+    bool PatternView::isChosen (model::Id id) const
+    {
+        return multi.count (id) > 0;
+    }
+
+    void PatternView::toggleChosen (model::Id id)
+    {
+        // Shift-click starts from the selected instrument, so the first Shift-click makes two.
+        if (multi.empty() && studio.selectedInstrument() != model::invalidId && studio.selectedInstrument() != id)
+            multi.insert (studio.selectedInstrument());
+        if (! multi.insert (id).second)
+            multi.erase (id);
+        if (! multi.empty())
+            studio.selectInstrument (multi.count (id) > 0 ? id : *multi.begin());
+        rows->repaintRows();
+    }
+
+    void PatternView::selectOnly (model::Id id)
+    {
+        multi.clear();
+        studio.selectInstrument (id);
+        rows->repaintRows();
+    }
+
+    std::vector<model::Id> PatternView::chosenInstruments() const
+    {
+        const auto current = studio.selectedInstrument();
+        std::vector<model::Id> out;
+        if (multi.count (current) > 0)
+        {
+            for (const auto& inst : studio.project().instruments)   // rack order
+                if (multi.count (inst.id) > 0)
+                    out.push_back (inst.id);
+        }
+        else if (studio.project().findInstrument (current) != nullptr)
+            out.push_back (current);
+        return out;
+    }
+
+    void PatternView::toggleSolo (model::Id id)
+    {
+        auto& song = studio.project();
+        auto* inst = song.findInstrument (id);
+        if (inst == nullptr)
+            return;
+        studio.checkpoint();
+        // Like FL: solo one channel at a time; soloing the soloed one turns solo off.
+        const bool on = ! inst->solo;
+        for (auto& i : song.instruments)
+            i.solo = false;
+        inst->solo = on;
+        studio.changed();
+        studio.setMessage (on ? "Solo: " + juce::String::fromUTF8 (inst->name.c_str()) : juce::String ("Solo off"));
+    }
+
+    bool PatternView::keyPressed (const juce::KeyPress& key)
+    {
+        if (const auto action = studio.keyAction (keys::Scope::rack, key))
+        {
+            runRackAction (*action);
+            return true;
+        }
+        return false;
+    }
+
+    void PatternView::runRackAction (keys::Action action)
+    {
+        auto& song = studio.project();
+        const auto chosen = chosenInstruments();
+        if (chosen.empty())
+            return;
+        switch (action)
+        {
+            case keys::Action::cloneChannels:
+            {
+                studio.checkpoint();
+                model::Id last = model::invalidId;
+                for (auto it = chosen.rbegin(); it != chosen.rend(); ++it)   // from the bottom, so each copy sits under its original
+                    if (const auto copy = model::rack::clone (song, *it); copy != model::invalidId && last == model::invalidId)
+                        last = copy;
+                if (chosen.size() == 1 && last != model::invalidId)
+                    selectOnly (last);
+                break;
+            }
+            case keys::Action::moveChannelUp:
+            case keys::Action::moveChannelDown:
+                studio.checkpoint();
+                model::rack::move (song, chosen, action == keys::Action::moveChannelUp ? -1 : 1);
+                break;
+            case keys::Action::routeToFreeMixerTracks:
+            {
+                studio.checkpoint();
+                const auto moved = model::rack::routeToFreeChannels (song, chosen);
+                const auto total = static_cast<int> (chosen.size());
+                studio.setMessage (moved == total || total == 1
+                                       ? (total == 1 ? "Routed to its own mixer channel" : "Each routed to its own mixer channel")
+                                       : juce::String (total - moved) + " kept their channel: the mixer is full");
+                break;
+            }
+            case keys::Action::rotateLeft:
+            case keys::Action::rotateRight:
+                studio.checkpoint();
+                for (const auto id : chosen)
+                    model::rack::rotate (song, studio.selectedPattern(), id, action == keys::Action::rotateLeft ? -1 : 1);
+                break;
+            default:
+                break;
+        }
     }
 }

@@ -2,6 +2,8 @@
 #include "views/ExportDialog.h"
 #include "views/SongInfoDialog.h"
 #include "views/MidiImportDialog.h"
+#include "views/InstrumentPicker.h"
+#include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
 
 #include <ms/model/Controls.h>
@@ -36,11 +38,12 @@ namespace ms::app
             cmdAbout = 80, cmdShortcuts, cmdLogs,
             cmdSetupAudio = 85, cmdSetupMidi, cmdSetupFiles, cmdSetupLocalAi,
             cmdImportVideo = 90, cmdVideoLane, cmdVideoPlayer, cmdRemoveVideo,
+            cmdSaveNewVersion = 400, cmdKeysFl, cmdKeysClassic, cmdSongPatternMode, cmdNextEmptyPattern, cmdShowArrangement,
             cmdRecentBase = 100,   // + index
             cmdLookBase = 200      // + index
         };
 
-        juce::String keys (int key, juce::ModifierKeys mods = {})
+        juce::String keyName (int key, juce::ModifierKeys mods = {})
         {
             return juce::KeyPress (key, mods, 0).getTextDescriptionWithIcons();
         }
@@ -194,8 +197,10 @@ namespace ms::app
             studio.setRecordOffsetMs (appSettings->getDoubleValue ("recordOffsetMs", 0.0));
             studio.setLoudnessTarget (static_cast<float> (appSettings->getDoubleValue ("loudnessTarget", -14.0)));
         }
+        studio.setKeyLayout (keys::layoutFromId (appSettings->getValue ("keyLayout", "fl")));
         studio.onAppSettingChanged = [this]
         {
+            appSettings->setValue ("keyLayout", juce::String (keys::layoutId (studio.keyLayout())));
             appSettings->setValue ("loudnessTarget", static_cast<double> (studio.loudnessTarget()));
             appSettings->saveIfNeeded();
         };
@@ -232,6 +237,11 @@ namespace ms::app
 
     void MainComponent::showDock (Dock d)
     {
+        if (arrangementFull)
+        {
+            arrangementFull = false;   // asking for a dock view brings the dock back
+            resized();
+        }
         currentDock = d;
         dockTabs.setSelected (static_cast<int> (d));
         rack.setVisible (d == Dock::rack);
@@ -348,7 +358,12 @@ namespace ms::app
         g.drawText (deviceText, status.removeFromLeft (deviceWidth), juce::Justification::centredLeft, true);
 
         g.setColour (colour::textFaint);
-        const juce::String hints ("Space play   R record   L loop   M click   F6 rack   F7 piano roll   F8 takes   F9 mixer   F5 audio   F4 looper   F3 score   F2 routing   Ctrl+Shift+Space co-producer   Ctrl+Z undo");
+        juce::String hints;
+        if (studio.keyLayout() == keys::Layout::fl)
+            hints << (studio.patternMode() ? "PATTERN mode" : "SONG mode") << "   L pattern/song   Space play   R record   F4 next empty pattern   F5 arrangement   "
+                  << "F6 rack   F7 piano roll   F8 plugin picker   F9 mixer   Ctrl+T typing keyboard   Ctrl+Z undo";
+        else
+            hints = "Space play   R record   L loop   M click   F6 rack   F7 piano roll   F8 takes   F9 mixer   F5 audio   F4 looper   F3 score   F2 routing   Ctrl+Shift+Space co-producer   Ctrl+Z undo";
         const auto hintWidth = static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), hints)) + 8;
         if (status.getWidth() > hintWidth + 200)
             g.drawText (hints, status.removeFromRight (hintWidth), juce::Justification::centredRight, true);
@@ -369,59 +384,157 @@ namespace ms::app
         if (assistantVisible)
             assistant.setBounds (r.removeFromRight (juce::jmin (assistantWidth, r.getWidth() / 3)));
 
-        juce::Component* parts[] { &arrangement, &splitBar, &dockHolder };
-        splitLayout.layOutComponents (parts, 3, r.getX(), r.getY(), r.getWidth(), r.getHeight(), true, true);
+        // F5 hides the arrangement (the dock fills the room); Enter gives it the full height (ADR-0064).
+        arrangement.setVisible (! arrangementHidden);
+        splitBar.setVisible (! arrangementHidden && ! arrangementFull);
+        dockHolder.setVisible (! arrangementFull);
+        if (arrangementHidden)
+            dockHolder.setBounds (r);
+        else if (arrangementFull)
+            arrangement.setBounds (r);
+        else
+        {
+            juce::Component* parts[] { &arrangement, &splitBar, &dockHolder };
+            splitLayout.layOutComponents (parts, 3, r.getX(), r.getY(), r.getWidth(), r.getHeight(), true, true);
+        }
     }
 
     bool MainComponent::keyPressed (const juce::KeyPress& key)
     {
         const auto cmd = juce::ModifierKeys::commandModifier;
-        const auto shift = juce::ModifierKeys::shiftModifier;
-
-        if (key == juce::KeyPress (juce::KeyPress::spaceKey, cmd | shift, 0)) { quickPrompt(); return true; }
-        if (key == juce::KeyPress::spaceKey)                       { studio.togglePlay(); return true; }
-        if (key == juce::KeyPress::homeKey)                        { studio.setPlayhead (0.0); return true; }
-        if (key == juce::KeyPress ('m', cmd, 0))                   { studio.addMarker (studio.playhead()); return true; }
-        if (key == juce::KeyPress (']'))                           { studio.goToNextMarker(); return true; }
-        if (key == juce::KeyPress ('['))                           { studio.goToPreviousMarker(); return true; }
-        if (key == juce::KeyPress ('.', cmd, 0)
-            || key == juce::KeyPress ('p', cmd | shift, 0))        { studio.panic(); return true; }
-        if (key == juce::KeyPress ('q', cmd, 0))                   { perform (cmdQuit); return true; }
-        if (key == juce::KeyPress (',', cmd, 0))                   { perform (cmdSetupAudio); return true; }
-        if (key == juce::KeyPress ('t', cmd, 0))                   { perform (cmdAddAudioTrack); return true; }
-        if (key == juce::KeyPress ('t', cmd | shift, 0))           { perform (cmdAddMidiTrack); return true; }
         if (key.getModifiers() == juce::ModifierKeys (cmd) && key.getKeyCode() >= '1' && key.getKeyCode() <= '9')
         {
             studio.goToMarker (key.getKeyCode() - '1');
             return true;
         }
-        if (key == juce::KeyPress ('r'))                           { studio.toggleRecord(); return true; }
-        if (key == juce::KeyPress ('l'))                           { studio.toggleLoop(); return true; }
-        if (key == juce::KeyPress ('i'))                           { studio.setLoopInAtPlayhead(); return true; }
-        if (key == juce::KeyPress ('o'))                           { studio.setLoopOutAtPlayhead(); return true; }
-        if (key == juce::KeyPress ('m'))                           { studio.toggleMetronome(); return true; }
-        if (key == juce::KeyPress ('b'))                           { toggleBrowser(); return true; }
-        if (key == juce::KeyPress (juce::KeyPress::F6Key))         { showDock (Dock::rack); return true; }
-        if (key == juce::KeyPress (juce::KeyPress::F7Key))         { showDock (Dock::pianoRoll); return true; }
-        if (key == juce::KeyPress (juce::KeyPress::F8Key))         { showDock (Dock::takes); return true; }
-        if (key == juce::KeyPress (juce::KeyPress::F5Key))         { showDock (Dock::audio); return true; }
-        if (key == juce::KeyPress (juce::KeyPress::F3Key))         { showDock (Dock::score); return true; }
-        if (key == juce::KeyPress (juce::KeyPress::F2Key))         { showDock (Dock::routing); return true; }
-        if (key == juce::KeyPress (juce::KeyPress::F4Key))         { showDock (Dock::looper); looper.grabKeyboardFocus(); return true; }
-        if (key == juce::KeyPress (juce::KeyPress::F9Key))         { showDock (Dock::mixer); return true; }
-        if (key == juce::KeyPress ('z', cmd, 0))                   { studio.undo(); return true; }
-        if (key == juce::KeyPress ('z', cmd | shift, 0)
-            || key == juce::KeyPress ('y', cmd, 0))                { studio.redo(); return true; }
-        if (key == juce::KeyPress ('s', cmd, 0))                   { saveSong (false); return true; }
-        if (key == juce::KeyPress ('s', cmd | shift, 0))           { saveSong (true); return true; }
-        if (key == juce::KeyPress ('o', cmd, 0))                   { openSong(); return true; }
-        if (key == juce::KeyPress ('e', cmd, 0))                   { exportSong(); return true; }
-        if (key == juce::KeyPress ('i', cmd, 0))                   { importMidi(); return true; }
-        if (key == juce::KeyPress ('i', cmd | shift, 0))           { importAudio(); return true; }
-        if (key == juce::KeyPress ('n', cmd, 0))                   { newSong(); return true; }
+        if (const auto action = studio.keyAction (keys::Scope::global, key))
+        {
+            runAction (*action);
+            return true;
+        }
         if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
             return arrangement.deleteSelection();
         return false;
+    }
+
+    void MainComponent::runAction (keys::Action action)
+    {
+        using A = keys::Action;
+        switch (action)
+        {
+            case A::play:                studio.togglePlay(); break;
+            case A::record:              studio.toggleRecord(); break;
+            case A::songPatternMode:     studio.toggleSongPatternMode(); break;
+            case A::loop:                studio.toggleLoop(); break;
+            case A::metronome:           studio.toggleMetronome(); break;
+            case A::goToStart:           studio.setPlayhead (0.0); break;
+            case A::previousMarker:      studio.goToPreviousMarker(); break;
+            case A::nextMarker:          studio.goToNextMarker(); break;
+            case A::loopIn:              studio.setLoopInAtPlayhead(); break;
+            case A::loopOut:             studio.setLoopOutAtPlayhead(); break;
+            case A::panic:               perform (cmdPanic); break;
+            case A::newSong:             newSong(); break;
+            case A::open:                openSong(); break;
+            case A::save:                saveSong (false); break;
+            case A::saveAs:              saveSong (true); break;
+            case A::saveNewVersion:      saveNewVersion(); break;
+            case A::exportDialog:        exportSong(); break;
+            case A::exportWav:           exportSong (1); break;
+            case A::exportMp3:           exportSong (4); break;
+            case A::importMidi:          importMidi(); break;
+            case A::importAudio:         importAudio(); break;
+            case A::undo:
+            case A::undoStep:            studio.undo(); break;
+            case A::redo:                studio.redo(); break;
+            case A::setup:               perform (cmdSetupAudio); break;
+            case A::quit:                perform (cmdQuit); break;
+            case A::nextPattern:         studio.selectNeighbourPattern (1); break;
+            case A::previousPattern:     studio.selectNeighbourPattern (-1); break;
+            case A::nextEmptyPattern:    nextEmptyPattern(); break;
+            case A::toggleArrangement:   setArrangementShown (arrangementHidden || arrangementFull ? 1 : 0); break;
+            case A::maximiseArrangement: setArrangementShown (arrangementFull ? 1 : 2); break;
+            case A::cycleDock:           showDock (static_cast<Dock> ((static_cast<int> (currentDock) + 1) % 8)); break;
+            case A::pluginPicker:
+                showDock (Dock::rack);
+                rack.showAddInstrumentMenu (&rack);
+                break;
+            case A::browser:             toggleBrowser(); break;
+            case A::rack:                showDock (Dock::rack); break;
+            case A::pianoRoll:           showDock (Dock::pianoRoll); break;
+            case A::mixer:               showDock (Dock::mixer); break;
+            case A::takes:               showDock (Dock::takes); break;
+            case A::audioEditor:         showDock (Dock::audio); break;
+            case A::looper:              showDock (Dock::looper); looper.grabKeyboardFocus(); break;
+            case A::score:               showDock (Dock::score); break;
+            case A::routing:             showDock (Dock::routing); break;
+            case A::coProducer:          quickPrompt(); break;
+            case A::addMarker:           studio.addMarker (studio.playhead()); break;
+            case A::addAudioTrack:       perform (cmdAddAudioTrack); break;
+            case A::addMidiTrack:        perform (cmdAddMidiTrack); break;
+            case A::typingKeyboard:
+                showDock (Dock::pianoRoll);
+                pianoRoll.toggleTyping();
+                break;
+            default: break;   // view keys (tools, duplicate, quantize) are answered by the views
+        }
+    }
+
+    juce::String MainComponent::keyText (keys::Action action) const
+    {
+        return keys::keyFor (studio.keyLayout(), keys::Scope::global, action);
+    }
+
+    void MainComponent::setArrangementShown (int how)
+    {
+        arrangementHidden = how == 0;
+        arrangementFull = how == 2;
+        studio.setMessage (arrangementHidden ? "Arrangement hidden (" + keyText (keys::Action::toggleArrangement) + " shows it)"
+                           : arrangementFull ? juce::String ("Arrangement at full height")
+                                             : juce::String());
+        resized();
+    }
+
+    void MainComponent::nextEmptyPattern()
+    {
+        const auto count = studio.project().patterns.size();
+        const auto id = studio.selectNextEmptyPattern();
+        showDock (Dock::rack);
+        const auto* pattern = studio.project().findPattern (id);
+        if (pattern == nullptr)
+            return;
+        const bool added = studio.project().patterns.size() != count;
+
+        // FL asks for the new pattern's name; Escape keeps the name it has.
+        auto* box = new juce::AlertWindow ("Next empty pattern", "Name the pattern", juce::MessageBoxIconType::NoIcon, this);
+        box->addTextEditor ("name", juce::String::fromUTF8 (pattern->name.c_str()));
+        box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        box->addButton ("Keep name", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        box->enterModalState (true, juce::ModalCallbackFunction::create ([this, box, id, added] (int result)
+        {
+            const auto name = box->getTextEditorContents ("name").trim();
+            auto* p = studio.project().findPattern (id);
+            if (result != 1 || p == nullptr || name.isEmpty() || name.toStdString() == p->name)
+                return;
+            if (! added)
+                studio.checkpoint();   // a new pattern's name belongs to the step that added it
+            p->name = name.toStdString();
+            studio.changed();
+        }), true);
+    }
+
+    void MainComponent::saveNewVersion()
+    {
+        if (! studio.file().existsAsFile())
+        {
+            saveSong (true);   // nothing to number yet: the first save picks the name
+            return;
+        }
+        const auto next = nextVersionFile (studio.file());
+        if (const auto result = studio.saveTo (next); result.failed())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not save",
+                                                    juce::String::fromUTF8 (result.message().c_str()));
+        else
+            studio.setMessage ("Saved as a new version: " + next.getFileName());
     }
 
     void MainComponent::projectChanged()
@@ -554,9 +667,9 @@ namespace ms::app
         juce::PopupMenu m;
         if (index == 0)
         {
-            m.addItem (item (cmdNew, "New song...", keys ('n', cmd)));
+            m.addItem (item (cmdNew, "New song...", keyText (keys::Action::newSong)));
             m.addItem (item (cmdSongInfo, "Song info..."));
-            m.addItem (item (cmdOpen, "Open...", keys ('o', cmd)));
+            m.addItem (item (cmdOpen, "Open...", keyText (keys::Action::open)));
             juce::PopupMenu recent;
             for (int i = 0; i < recentSongs.size() && i < 10; ++i)
             {
@@ -570,31 +683,32 @@ namespace ms::app
             recent.addItem (item (cmdClearRecent, "Clear recent songs", {}, ! recentSongs.isEmpty()));
             m.addSubMenu ("Open recent", recent);
             m.addSeparator();
-            m.addItem (item (cmdSave, "Save", keys ('s', cmd)));
-            m.addItem (item (cmdSaveAs, "Save as...", keys ('s', cmd | shift)));
+            m.addItem (item (cmdSave, "Save", keyText (keys::Action::save)));
+            m.addItem (item (cmdSaveAs, "Save as...", keyText (keys::Action::saveAs)));
+            m.addItem (item (cmdSaveNewVersion, "Save new version", keyText (keys::Action::saveNewVersion)));
             m.addSeparator();
-            m.addItem (item (cmdImportAudio, "Import audio...", keys ('i', cmd | shift)));
-            m.addItem (item (cmdImportMidi, "Import MIDI...", keys ('i', cmd)));
+            m.addItem (item (cmdImportAudio, "Import audio...", keyText (keys::Action::importAudio)));
+            m.addItem (item (cmdImportMidi, "Import MIDI...", keyText (keys::Action::importMidi)));
             m.addItem (item (cmdImportVideo, studio.project().video ? "Replace video..." : "Import video..."));
-            m.addItem (item (cmdExport, "Export...", keys ('e', cmd)));
+            m.addItem (item (cmdExport, "Export...", keyText (keys::Action::exportDialog)));
            #if ! JUCE_MAC
             m.addSeparator();
-            m.addItem (item (cmdQuit, "Quit", keys ('q', cmd)));
+            m.addItem (item (cmdQuit, "Quit", keyText (keys::Action::quit)));
            #endif
         }
         else if (index == 1)
         {
-            m.addItem (item (cmdUndo, "Undo", keys ('z', cmd), studio.canUndo()));
-            m.addItem (item (cmdRedo, "Redo", keys ('z', cmd | shift), studio.canRedo()));
+            m.addItem (item (cmdUndo, "Undo", keyText (keys::Action::undo), studio.canUndo()));
+            m.addItem (item (cmdRedo, "Redo", keyText (keys::Action::redo), studio.canRedo()));
             m.addSeparator();
-            m.addItem (item (cmdCut, "Cut", keys ('x', cmd)));
-            m.addItem (item (cmdCopy, "Copy", keys ('c', cmd)));
-            m.addItem (item (cmdPaste, "Paste at the playhead", keys ('v', cmd)));
-            m.addItem (item (cmdDuplicate, "Duplicate", keys ('d', cmd)));
-            m.addItem (item (cmdDelete, "Delete", keys (juce::KeyPress::deleteKey)));
-            m.addItem (item (cmdRippleDelete, "Ripple delete", keys (juce::KeyPress::deleteKey, shift)));
+            m.addItem (item (cmdCut, "Cut", keyName ('x', cmd)));
+            m.addItem (item (cmdCopy, "Copy", keyName ('c', cmd)));
+            m.addItem (item (cmdPaste, "Paste at the playhead", keyName ('v', cmd)));
+            m.addItem (item (cmdDuplicate, "Duplicate", keys::keyFor (studio.keyLayout(), keys::Scope::arrangement, keys::Action::duplicate)));
+            m.addItem (item (cmdDelete, "Delete", keyName (juce::KeyPress::deleteKey)));
+            m.addItem (item (cmdRippleDelete, "Ripple delete", keyName (juce::KeyPress::deleteKey, shift)));
             m.addSeparator();
-            m.addItem (item (cmdSelectAll, "Select all clips", keys ('a', cmd)));
+            m.addItem (item (cmdSelectAll, "Select all clips", keyName ('a', cmd)));
             m.addItem (item (cmdSelectAfter, "Select clips after the playhead"));
             m.addItem (item (cmdSplit, "Split at the playhead (or the range edges)", "S"));
             m.addSeparator();
@@ -607,28 +721,29 @@ namespace ms::app
                 m.addSubMenu ("Tool", tools);
             }
             m.addItem (item (cmdRipple, "Ripple editing", {}, true, arrangement.rippleEnabled()));
-            m.addItem (item (cmdAddMarker, "Add marker at the playhead", keys ('m', cmd)));
+            m.addItem (item (cmdAddMarker, "Add marker at the playhead", keyText (keys::Action::addMarker)));
             m.addItem (item (cmdSplitHands, "Split piano into left and right hands", {}, studio.project().findInstrument (studio.selectedInstrument()) != nullptr));
             m.addSeparator();
-            m.addItem (item (cmdAddAudioTrack, "Add audio track", keys ('t', cmd)));
-            m.addItem (item (cmdAddMidiTrack, "Add MIDI track", keys ('t', cmd | shift)));
+            m.addItem (item (cmdAddAudioTrack, "Add audio track", keyText (keys::Action::addAudioTrack)));
+            m.addItem (item (cmdAddMidiTrack, "Add MIDI track", keyText (keys::Action::addMidiTrack)));
             m.addItem (item (cmdAddBusTrack, "Add bus"));
             m.addItem (item (cmdAddFolder, "Add folder"));
             m.addItem (item (cmdRemoveTrack, "Remove selected track", {}, studio.project().trackIndex (studio.selectedTrack()) >= 0));
         }
         else if (index == 2)
         {
-            m.addItem (item (cmdBrowser, "Browser", "B", true, browserVisible));
-            m.addItem (item (cmdAssistant, "Co-producer", keys (juce::KeyPress::spaceKey, cmd | shift), true, assistantVisible));
+            m.addItem (item (cmdBrowser, "Browser", keyText (keys::Action::browser), true, browserVisible));
+            m.addItem (item (cmdAssistant, "Co-producer", keyText (keys::Action::coProducer), true, assistantVisible));
+            m.addItem (item (cmdShowArrangement, "Arrangement", keyText (keys::Action::toggleArrangement), true, ! arrangementHidden));
             m.addSeparator();
-            m.addItem (item (cmdRack, "Instrument rack", keys (juce::KeyPress::F6Key), true, currentDock == Dock::rack));
-            m.addItem (item (cmdPiano, "Piano roll", keys (juce::KeyPress::F7Key), true, currentDock == Dock::pianoRoll));
-            m.addItem (item (cmdScore, "Sheet music", keys (juce::KeyPress::F3Key), true, currentDock == Dock::score));
-            m.addItem (item (cmdLooper, "Looper", keys (juce::KeyPress::F4Key), true, currentDock == Dock::looper));
-            m.addItem (item (cmdAudio, "Audio editor", keys (juce::KeyPress::F5Key), true, currentDock == Dock::audio));
-            m.addItem (item (cmdTakes, "Takes", keys (juce::KeyPress::F8Key), true, currentDock == Dock::takes));
-            m.addItem (item (cmdMixer, "Mixer", keys (juce::KeyPress::F9Key), true, currentDock == Dock::mixer));
-            m.addItem (item (cmdRouting, "Routing", keys (juce::KeyPress::F2Key), true, currentDock == Dock::routing));
+            m.addItem (item (cmdRack, "Instrument rack", keyText (keys::Action::rack), true, currentDock == Dock::rack));
+            m.addItem (item (cmdPiano, "Piano roll", keyText (keys::Action::pianoRoll), true, currentDock == Dock::pianoRoll));
+            m.addItem (item (cmdScore, "Sheet music", keyText (keys::Action::score), true, currentDock == Dock::score));
+            m.addItem (item (cmdLooper, "Looper", keyText (keys::Action::looper), true, currentDock == Dock::looper));
+            m.addItem (item (cmdAudio, "Audio editor", keyText (keys::Action::audioEditor), true, currentDock == Dock::audio));
+            m.addItem (item (cmdTakes, "Takes", keyText (keys::Action::takes), true, currentDock == Dock::takes));
+            m.addItem (item (cmdMixer, "Mixer", keyText (keys::Action::mixer), true, currentDock == Dock::mixer));
+            m.addItem (item (cmdRouting, "Routing", keyText (keys::Action::routing), true, currentDock == Dock::routing));
             m.addItem (item (cmdBigDock, "Larger dock", {}, true, dockLarge));
             m.addSeparator();
             {
@@ -643,28 +758,34 @@ namespace ms::app
             for (size_t i = 0; i < looks().size(); ++i)
                 lookMenu.addItem (item (cmdLookBase + static_cast<int> (i), looks()[i].name, {}, true, looks()[i].id == current));
             m.addSubMenu ("Look", lookMenu);
+            juce::PopupMenu keyMenu;
+            keyMenu.addItem (item (cmdKeysFl, keys::layoutName (keys::Layout::fl), {}, true, studio.keyLayout() == keys::Layout::fl));
+            keyMenu.addItem (item (cmdKeysClassic, keys::layoutName (keys::Layout::classic), {}, true, studio.keyLayout() == keys::Layout::classic));
+            m.addSubMenu ("Keyboard layout", keyMenu);
         }
         else if (index == 3)
         {
-            m.addItem (item (cmdPlay, studio.isPlaying() ? "Pause" : "Play (resume)", "Space"));
+            m.addItem (item (cmdPlay, studio.isPlaying() ? "Pause" : "Play (resume)", keyText (keys::Action::play)));
+            m.addItem (item (cmdSongPatternMode, "Pattern mode (play the selected pattern)", keyText (keys::Action::songPatternMode), true, studio.patternMode()));
             m.addItem (item (cmdStop, "Stop (again: back to start and silence notes)"));
-            m.addItem (item (cmdRecord, "Record", "R", true, studio.isRecording()));
-            m.addItem (item (cmdStart, "Go to start", keys (juce::KeyPress::homeKey)));
-            m.addItem (item (cmdPrevMarker, "Previous marker", "["));
-            m.addItem (item (cmdNextMarker, "Next marker", "]"));
+            m.addItem (item (cmdRecord, "Record", keyText (keys::Action::record), true, studio.isRecording()));
+            m.addItem (item (cmdStart, "Go to start", keyText (keys::Action::goToStart)));
+            m.addItem (item (cmdPrevMarker, "Previous marker", keyText (keys::Action::previousMarker)));
+            m.addItem (item (cmdNextMarker, "Next marker", keyText (keys::Action::nextMarker)));
             m.addSeparator();
-            m.addItem (item (cmdLoop, "Loop", "L", true, studio.project().loopEnabled));
+            m.addItem (item (cmdLoop, "Loop", keyText (keys::Action::loop), true, studio.project().loopEnabled));
             m.addItem (item (cmdPunch, "Punch", {}, true, studio.punchEnabled()));
-            m.addItem (item (cmdLoopIn, "Set loop in at playhead", "I"));
-            m.addItem (item (cmdLoopOut, "Set loop out at playhead", "O"));
-            m.addItem (item (cmdMetronome, "Metronome", "M", true, studio.player().metronome()));
+            m.addItem (item (cmdLoopIn, "Set loop in at playhead", keyText (keys::Action::loopIn)));
+            m.addItem (item (cmdLoopOut, "Set loop out at playhead", keyText (keys::Action::loopOut)));
+            m.addItem (item (cmdMetronome, "Metronome", keyText (keys::Action::metronome), true, studio.player().metronome()));
+            m.addItem (item (cmdNextEmptyPattern, "Next empty pattern", keyText (keys::Action::nextEmptyPattern)));
             m.addSeparator();
-            m.addItem (item (cmdPanic, "MIDI panic", keys ('p', cmd | shift)));
+            m.addItem (item (cmdPanic, "MIDI panic", keyText (keys::Action::panic)));
             m.addItem (item (cmdEngine, "Audio engine on", {}, true, studio.engineRunning()));
         }
         else if (index == 4)
         {
-            m.addItem (item (cmdSetupAudio, "Audio...", keys (',', cmd)));
+            m.addItem (item (cmdSetupAudio, "Audio...", keyText (keys::Action::setup)));
             m.addItem (item (cmdSetupMidi, "MIDI..."));
             m.addItem (item (cmdSetupFiles, "Files..."));
             m.addItem (item (cmdSetupLocalAi, "Local AI..."));
@@ -705,6 +826,12 @@ namespace ms::app
         switch (c)
         {
             case cmdNew:          newSong(); break;
+            case cmdSaveNewVersion: saveNewVersion(); break;
+            case cmdKeysFl:       studio.setKeyLayout (keys::Layout::fl); break;
+            case cmdKeysClassic:  studio.setKeyLayout (keys::Layout::classic); break;
+            case cmdSongPatternMode: studio.toggleSongPatternMode(); break;
+            case cmdNextEmptyPattern: nextEmptyPattern(); break;
+            case cmdShowArrangement: setArrangementShown (arrangementHidden ? 1 : 0); break;
             case cmdSongInfo:     SongInfoDialog::show (studio, appSettings.get(), SongInfoDialog::Mode::edit); break;
             case cmdOpen:         openSong(); break;
             case cmdSave:         saveSong (false); break;
@@ -810,29 +937,8 @@ namespace ms::app
 
     void MainComponent::showShortcuts()
     {
-        const juce::String text =
-            "Transport\n"
-            "  Space  play or pause      R  record      L  loop      M  metronome\n"
-            "  I and O  set loop in and out at the playhead\n"
-            "  Home  go to start      [ and ]  previous and next marker\n"
-            "  Ctrl+Shift+P or Ctrl+.  MIDI panic\n\n"
-            "Song\n"
-            "  Ctrl+N  new      Ctrl+O  open      Ctrl+S  save      Ctrl+Shift+S  save as\n"
-            "  Ctrl+I  import MIDI      Ctrl+Shift+I  import audio      Ctrl+E  export\n"
-            "  Ctrl+Z  undo      Ctrl+Shift+Z or Ctrl+Y  redo      Ctrl+Q  quit      Ctrl+,  setup\n\n"
-            "Arrangement\n"
-            "  1-5  smart, range, razor, pen, eraser      S  split      Delete  delete selection\n"
-            "  Ctrl-drag  copy clip      Alt-drag  slip contents      Ctrl-drag right edge  loop audio\n"
-            "  Drag clip gain up or down, double-click it to reset\n"
-            "  Ctrl+T  add audio track      Ctrl+Shift+T  add MIDI track\n"
-            "  Ctrl+M  add marker      Ctrl+1..9  go to marker 1..9\n\n"
-            "Piano roll\n"
-            "  Up and Down  move notes (a scale step with scale snap)      Shift+Up and Down  an octave\n"
-            "  Alt with add, drag or arrows  any note, ignoring scale snap\n\n"
-            "Views\n"
-            "  B  browser      F3  score      F4  looper      F5  audio editor      F6  rack\n"
-            "  F7  piano roll      F8  takes      F9  mixer      Ctrl+Shift+Space  co-producer\n\n"
-            "On macOS, Ctrl is the Command key and Alt is the Option key.";
+        const auto text = juce::String (keys::layoutName (studio.keyLayout())) + " (View > Keyboard layout switches)\n\n"
+                          + keys::describe (studio.keyLayout());
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::NoIcon)
                                           .withTitle ("Keyboard shortcuts")
@@ -961,9 +1067,13 @@ namespace ms::app
                               });
     }
 
-    void MainComponent::exportSong()
+    void MainComponent::exportSong (int formatId)
     {
+        if (formatId > 0 && appSettings != nullptr)
+            appSettings->setValue ("exportFormat", formatId);   // Ctrl+R WAV, Ctrl+Shift+R MP3 (FL keys)
         ExportDialog::show (studio, appSettings.get(), arrangement.timeSelection());
+        if (formatId == 4 && ! findLame().existsAsFile())
+            studio.setMessage ("MP3 needs LAME installed, so the export is set to WAV");
     }
 
     void MainComponent::importMidi()
@@ -1521,6 +1631,29 @@ namespace ms::app
                 render (0.0, 0.2);
                 shoot ("20-audio-editor");
                 studio.undo();
+
+                // Sampler channel (ADR-0065): the phrase dropped on the rack, soloed, length dragged to 24 steps.
+                const auto before2 = s;
+                const auto samplerId = instrumentpicker::addFromSpec (studio, "sample:" + wav.getFullPathName());
+                if (auto* sampler = s.findInstrument (samplerId))
+                {
+                    sampler->solo = true;
+                    sampler->sampler.cutGroup = 1;
+                    if (auto* pattern = s.findPattern (studio.selectedPattern()))
+                    {
+                        pattern->lengthSteps = 24;
+                        for (auto& [inst, lane] : pattern->steps)
+                            lane.resize (24, 0);
+                        model::rack::fillEach (s, pattern->id, samplerId, 8);
+                    }
+                    s.changed();
+                    studio.checkpointFrom (before2);
+                    studio.selectInstrument (samplerId);
+                    showDock (Dock::rack);
+                    render (0.0, 0.2);
+                    shoot ("38-sampler-rack");
+                    studio.undo();
+                }
                 wav.deleteFile();
             }
         }

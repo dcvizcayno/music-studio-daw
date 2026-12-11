@@ -24,12 +24,12 @@ namespace ms::model
             0xff94a3b8u   // slate
         };
 
-        constexpr std::array<std::pair<InstrumentKind, const char*>, 9> kindNames { {
+        constexpr std::array<std::pair<InstrumentKind, const char*>, 10> kindNames { {
             { InstrumentKind::kick, "kick" }, { InstrumentKind::snare, "snare" },
             { InstrumentKind::hat, "hat" },   { InstrumentKind::openHat, "openHat" },
             { InstrumentKind::clap, "clap" }, { InstrumentKind::tom, "tom" },
             { InstrumentKind::synth, "synth" }, { InstrumentKind::plugin, "plugin" },
-            { InstrumentKind::soundfont, "soundfont" } } };
+            { InstrumentKind::soundfont, "soundfont" }, { InstrumentKind::sampler, "sampler" } } };
     }
 
     std::uint32_t paletteColour (int index) noexcept
@@ -227,6 +227,8 @@ namespace ms::model
         {
             if (clip.kind != ClipKind::pattern)
                 continue;
+            if (clip.muted)   // only when set, so tracks frozen before ADR-0064 stay frozen
+                f.value (0x6d757465);
             f.num (clip.startBeat);
             f.num (clip.lengthBeats);
             f.num (clip.patternOffsetBeats);
@@ -250,6 +252,8 @@ namespace ms::model
                     f.num (n.lengthBeats);
                     f.value (n.key);
                     f.num (n.velocity);
+                    if (n.muted)
+                        f.value (0x6d757465);
                 }
                 instrumentIds.push_back (id);
             }
@@ -284,6 +288,20 @@ namespace ms::model
                         f.value (inst.bank);
                         f.value (inst.program);
                         f.text (inst.soundFont);
+                    }
+                    if (inst.kind == InstrumentKind::sampler)
+                    {
+                        const auto& sm = inst.sampler;
+                        f.text (sm.file);
+                        f.value (sm.rootKey);
+                        f.num (sm.pitch);
+                        f.num (sm.attack);
+                        f.num (sm.decay);
+                        f.num (sm.sustain);
+                        f.num (sm.release);
+                        f.value (sm.oneShot);
+                        f.value (sm.reverse);
+                        f.value (sm.cutGroup);
                     }
                     f.num (inst.volume);
                     f.num (inst.pan);

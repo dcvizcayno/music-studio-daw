@@ -41,6 +41,16 @@ namespace ms::app
         void showInstrument (model::Id);
         /** Shows velocity (-1) or a controller lane (CC number, or model::pitchBendLane) under the notes. */
         void showLane (int laneNumber);
+        /** Typing keyboard to piano on or off (FL's Ctrl+T); puts the keys on the note grid. */
+        void toggleTyping() { setTyping (! typing); }
+
+        /** Mouse tools (ADR-0064, FL keys P B D T C E Z): draw adds and edits notes, paint adds
+            a note on every snap step you drag over, delete erases, mute silences notes without
+            removing them, slice cuts notes along a line, select drags a selection box, zoom
+            zooms in (right-click zooms out). */
+        enum class Tool { draw, paint, erase, mute, slice, select, zoom };
+        void setTool (Tool);
+        [[nodiscard]] Tool currentTool() const noexcept { return tool; }
 
     private:
         class Keyboard;
@@ -108,6 +118,8 @@ namespace ms::app
         std::map<int, int> typedKeys;             ///< key code held -> MIDI key sounding
         double stepCursor = 0.0;
         bool scaleSnap = true;                    ///< keep placed notes in the song key (ADR-0060)
+        Tool tool = Tool::draw;
+        juce::ComboBox toolBox;
         bool scaleRows = true;                    ///< light the key's rows
         juce::ComboBox snapBox, instrumentBox, laneBox;
         ui::IconButton scaleButton { "Scale", ui::icons::magnet() };

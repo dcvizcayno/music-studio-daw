@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioEdit.h"
+#include "KeyMap.h"
 #include "MidiImport.h"
 #include "SessionRecovery.h"
 #include "SetupSettings.h"
@@ -223,6 +224,27 @@ namespace ms::app
         void unfreezeTrack (model::Id trackId);
         [[nodiscard]] static juce::File freezeFolder();
 
+        // Keys (ADR-0064): FL Studio keys or the classic set, an app setting
+        [[nodiscard]] keys::Layout keyLayout() const noexcept { return layout; }
+        /** Switches the key set; views and menus follow at once (onAppSettingChanged saves it). */
+        void setKeyLayout (keys::Layout);
+        /** What a key does in a view's scope under the current layout. */
+        [[nodiscard]] std::optional<keys::Action> keyAction (keys::Scope scope, const juce::KeyPress& k) const
+        {
+            return keys::find (layout, scope, k);
+        }
+
+        // Pattern and Song mode (ADR-0064). Pattern mode plays the selected pattern alone, looped;
+        // Song mode plays the arrangement. Not saved with the song; a new window starts in Song mode.
+        [[nodiscard]] bool patternMode() const noexcept { return patternPlay; }
+        void setPatternMode (bool);
+        void toggleSongPatternMode() { setPatternMode (! patternPlay); }
+        /** Selects the next (1) or previous (-1) pattern in the list; false at either end. */
+        bool selectNeighbourPattern (int direction);
+        /** FL's F4: selects the next empty pattern, adding one when none is empty (one undo step
+            when it adds). Returns the pattern. */
+        model::Id selectNextEmptyPattern();
+
         // Transport
         void togglePlay();
         void stop();               ///< stops; a second stop returns to the loop/song start
@@ -417,6 +439,9 @@ namespace ms::app
         void stopAtSongEnd();
         juce::String message;
         juce::String deviceError;
+        keys::Layout layout = keys::Layout::fl;
+        bool patternPlay = false;
+        double songPlayheadBeforePattern = 0.0;   // where Song mode picks up again
         setup::Folders userFolders;
 
         juce::ListenerList<Listener> listeners;

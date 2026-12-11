@@ -28,11 +28,13 @@ namespace ms::app
         recordButton.onClick = [this] { studio.toggleRecord(); };
         loopButton.onClick = [this] { studio.toggleLoop(); };
         metronomeButton.onClick = [this] { studio.toggleMetronome(); };
+        modeButton.setClickingTogglesState (false);
+        modeButton.onClick = [this] { studio.toggleSongPatternMode(); };
         recordOptionsButton.setClickingTogglesState (false);
         recordOptionsButton.onClick = [this] { showRecordOptions(); };
 
         for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &startButton, &stopButton, &playButton,
-                         &recordButton, &loopButton, &metronomeButton, &recordOptionsButton, &settingsButton, &browserButton, &assistantButton, &lookButton })
+                         &recordButton, &modeButton, &loopButton, &metronomeButton, &recordOptionsButton, &settingsButton, &browserButton, &assistantButton, &lookButton })
             addAndMakeVisible (*b);
 
         tempo.setCaption ("Tempo");
@@ -63,6 +65,29 @@ namespace ms::app
         recordButton.setToggleState (studio.isRecording(), juce::dontSendNotification);
         loopButton.setToggleState (studio.project().loopEnabled, juce::dontSendNotification);
         metronomeButton.setToggleState (studio.player().metronome(), juce::dontSendNotification);
+
+        // Pattern or Song mode (ADR-0064), and every tooltip with the current layout's keys.
+        const auto layout = studio.keyLayout();
+        const auto g = keys::Scope::global;
+        using A = keys::Action;
+        modeButton.setToggleState (studio.patternMode(), juce::dontSendNotification);
+        modeButton.setLabel (studio.patternMode() ? "Pattern" : "Song");
+        modeButton.setIcon (studio.patternMode() ? ui::icons::steps() : ui::icons::arrange());
+        modeButton.setTooltip (keys::withKey (studio.patternMode() ? "Pattern mode: Play loops the selected pattern. Click for Song mode"
+                                                                   : "Song mode: Play runs the arrangement. Click for Pattern mode",
+                                              layout, g, A::songPatternMode));
+        newButton.setTooltip (keys::withKey ("New song", layout, g, A::newSong));
+        saveButton.setTooltip (keys::withKey ("Save song", layout, g, A::save));
+        exportButton.setTooltip (keys::withKey ("Export audio", layout, g, A::exportDialog));
+        undoButton.setTooltip (keys::withKey ("Undo", layout, g, A::undo));
+        redoButton.setTooltip (keys::withKey ("Redo", layout, g, A::redo));
+        playButton.setTooltip (keys::withKey ("Play / stop", layout, g, A::play));
+        recordButton.setTooltip (keys::withKey ("Record onto the armed track", layout, g, A::record));
+        loopButton.setTooltip (keys::withKey ("Loop", layout, g, A::loop));
+        metronomeButton.setTooltip (keys::withKey ("Metronome", layout, g, A::metronome));
+        browserButton.setTooltip (keys::withKey ("Show or hide the browser", layout, g, A::browser));
+        stopButton.setTooltip ("Stop. Press again to return to the start and silence stuck notes (MIDI panic, "
+                               + keys::keyFor (layout, g, A::panic) + ")");
         recordOptionsButton.setToggleState (studio.punchEnabled() || studio.countIn() != model::CountIn::off, juce::dontSendNotification);
         {
             juce::String tip = "Recording options: count-in, punch, pre-roll and post-roll, offset";
@@ -238,12 +263,13 @@ namespace ms::app
         cpuArea = right.removeFromRight (64);
 
         // Centre cluster
-        const int clusterWidth = 7 * (b + 2) + 12 + 200 + 8 + 84 + 8 + 64 + 8 + 64;
+        const int clusterWidth = 7 * (b + 2) + 76 + 12 + 200 + 8 + 84 + 8 + 64 + 8 + 64;
         auto cluster = r.withSizeKeepingCentre (std::min (clusterWidth, r.getWidth()), r.getHeight());
         startButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         stopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         playButton.setBounds (cluster.removeFromLeft (b + 8)); cluster.removeFromLeft (2);
         recordButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (8);
+        modeButton.setBounds (cluster.removeFromLeft (72)); cluster.removeFromLeft (4);
         loopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         metronomeButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         recordOptionsButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (12);

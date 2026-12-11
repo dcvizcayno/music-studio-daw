@@ -9,6 +9,7 @@ add_library(ms_engine_juce STATIC
     src/plugins/PluginLoader.cpp
     src/project/BuiltInInstruments.cpp
     src/project/ProjectPlayer.cpp
+    src/project/SamplerInstrument.cpp
     src/project/SoundFontInstrument.cpp
     src/project/TrackFreeze.cpp)
 

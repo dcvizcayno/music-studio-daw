@@ -75,7 +75,8 @@ namespace ms::app
         void saveSong (bool saveAs, std::function<void (bool)> then = {});
         void showSettings();
     public:
-        void exportSong();
+        /** Opens the export window; formatId 1 (WAV) or 4 (MP3) preselects the format. */
+        void exportSong (int formatId = 0);
         void importMidi();
         void importVideo();
     private:
@@ -84,6 +85,16 @@ namespace ms::app
         void toggleVideoPlayer();
         std::unique_ptr<VideoPlayerWindow> videoPlayer;
         juce::String videoPlayerFile;
+
+        /** Runs what a key does in the window (ADR-0064). */
+        void runAction (keys::Action);
+        /** The current layout's key for a window action, for menus. */
+        [[nodiscard]] juce::String keyText (keys::Action) const;
+        /** 0 hides the arrangement, 1 shows it over the dock, 2 gives it the full height. */
+        void setArrangementShown (int how);
+        void nextEmptyPattern();
+        void saveNewVersion();
+        bool arrangementHidden = false, arrangementFull = false;
 
         Studio studio;
         TransportBar transport { studio };
