@@ -16,6 +16,7 @@ namespace ms::app
     {
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int slotHeight = 22;
+        constexpr int compactSlotHeight = 18;   // the send row height, used when ten full slots do not fit
         constexpr int minFxRows = 3;
         constexpr int minFaderHeight = 96;
         constexpr int controlsHeight = 28 + 4 + 20 + 8;   // pan/mute/solo row, gap, mono/arm row, gap
@@ -216,11 +217,20 @@ namespace ms::app
         // ------------------------------------------------------------------ layout
         /** Insert slot rows that fit: all ten on a tall mixer, at least three on a short one,
             keeping room for a usable fader. Effects past the last row sit behind "+N more". */
-        int fxRows() const
+        int fxSpace() const
         {
             const int sends = sendRows() > 0 ? 6 + sendRows() * (sendHeight + 2) - 2 : 0;
             const int fixed = nameBounds().getBottom() + 4 + sends + 8 + controlsHeight + bottomReserve() + minFaderHeight;
-            const int fit = (getHeight() - fixed + 2) / (slotHeight + 2);
+            return getHeight() - fixed + 2;
+        }
+        /** Full-height slots when all ten fit, otherwise the compact height so more rows show. */
+        int fxSlotHeight() const
+        {
+            return fxSpace() >= model::MixerChannel::maxEffects * (slotHeight + 2) ? slotHeight : compactSlotHeight;
+        }
+        int fxRows() const
+        {
+            const int fit = fxSpace() / (fxSlotHeight() + 2);
             return std::clamp (fit, minFxRows, model::MixerChannel::maxEffects);
         }
         /** True when the last row stands for the effects that do not fit (and for adding more). */
@@ -231,8 +241,8 @@ namespace ms::app
         }
         int sendRows() const { return channel == 0 ? 0 : 2; }
         juce::Rectangle<int> nameBounds() const { return { 0, 6, getWidth(), 34 }; }
-        juce::Rectangle<int> fxBounds() const { return { 6, 44, getWidth() - 12, fxRows() * (slotHeight + 2) - 2 }; }
-        juce::Rectangle<int> fxSlot (int i) const { const auto r = fxBounds(); return { r.getX(), r.getY() + i * (slotHeight + 2), r.getWidth(), slotHeight }; }
+        juce::Rectangle<int> fxBounds() const { return { 6, 44, getWidth() - 12, fxRows() * (fxSlotHeight() + 2) - 2 }; }
+        juce::Rectangle<int> fxSlot (int i) const { const auto r = fxBounds(); return { r.getX(), r.getY() + i * (fxSlotHeight() + 2), r.getWidth(), fxSlotHeight() }; }
         juce::Rectangle<int> sendsBounds() const { return { 6, fxBounds().getBottom() + 6, getWidth() - 12, sendRows() * (sendHeight + 2) - 2 }; }
         juce::Rectangle<int> sendSlot (int i) const { const auto r = sendsBounds(); return { r.getX(), r.getY() + i * (sendHeight + 2), r.getWidth(), sendHeight }; }
         int controlsTop() const { return (channel == 0 ? fxBounds() : sendsBounds()).getBottom() + 8; }
