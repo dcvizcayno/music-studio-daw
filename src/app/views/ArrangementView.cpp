@@ -2866,7 +2866,7 @@ namespace ms::app
             owner.studio.checkpoint();
             const auto patternId = song.addPattern ("Clip " + std::to_string (song.patterns.size() + 1));
             if (auto* pattern = song.findPattern (patternId))
-                pattern->lengthSteps = std::clamp (static_cast<int> (std::lround (length / model::beatsPerStep)), 1, 256);
+                pattern->lengthSteps = std::clamp (static_cast<int> (std::lround (length / model::beatsPerStep)), 1, model::maxPatternSteps);
             const auto clipId = song.addPatternClip (song.tracks[static_cast<size_t> (toolDrag.anchorRow)].id, patternId, toolDrag.anchorBeat);
             if (auto* c = song.findClip (clipId))
                 c->lengthBeats = length;
@@ -3982,13 +3982,17 @@ namespace ms::app
         const auto p = posInThis - lanes->getPosition();
         const auto beat = std::max (0.0, snapDown (xToBeat (p.x), snap == Snap::off ? Snap::beat : snap, song.beatsPerBar()));
 
-        if (kind == "midi")   // new tracks at the drop position, its own undo step
+        auto row = trackAtY (p.y);
+        if (kind == "midi")   // asks for each part's sound, then imports as its own undo step
         {
-            (void) studio.importMidi (juce::File (payload), snapDown (beat, Snap::bar, song.beatsPerBar()));
+            const auto target = row >= 0 ? song.tracks[static_cast<size_t> (row)].id : model::invalidId;
+            if (onImportMidi)
+                onImportMidi (juce::File (payload), snapDown (beat, Snap::bar, song.beatsPerBar()), target);
+            else
+                (void) studio.importMidi (juce::File (payload), snapDown (beat, Snap::bar, song.beatsPerBar()));
             return;
         }
 
-        auto row = trackAtY (p.y);
         if (row >= 0 && ! song.tracks[static_cast<size_t> (row)].holdsClips())
         {
             studio.setMessage ("Folders and bus tracks hold no clips: drop on an audio or MIDI track, or below the tracks");
@@ -3997,7 +4001,7 @@ namespace ms::app
         studio.checkpoint();
         if (row < 0)
         {
-            const auto added = song.addTrack (kind == "audio" ? "Audio " + std::to_string (song.tracks.size() + 1)
+            const auto added = song.addTrack (kind == "audio" ? model::routing::trackNameForFile (juce::File (payload).getFileNameWithoutExtension().toStdString())
                                                               : "MIDI " + std::to_string (song.tracks.size() + 1),
                                               kind == "audio" ? model::TrackKind::audio : model::TrackKind::midi);
             (void) model::routing::giveTrackChannel (song, added);   // audio tracks get their own strip
@@ -4020,6 +4024,8 @@ namespace ms::app
                 return;
             }
             const auto lengthBeats = song.beatsForSeconds (beat, asset->lengthSeconds());
+            // A track still called "Audio 8" (or similar) takes the file's name; a name the user chose stays (ADR-0061).
+            (void) model::routing::nameTrackAfterFile (song, trackId, juce::File (payload).getFileNameWithoutExtension().toStdString());
             const auto clipId = song.addAudioClip (trackId, path, beat, lengthBeats);
             // Loops from the browser extend by their edge: ACID-tagged files, or "loop" in the name.
             if (auto* clip = song.findClip (clipId); clip != nullptr

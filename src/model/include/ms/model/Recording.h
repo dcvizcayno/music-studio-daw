@@ -58,13 +58,16 @@ namespace ms::model
 
     /** Puts recorded notes for one instrument onto a track: whole bars from the bar that
         holds `fromBeat` to the end of the last note (or `toBeat`), as patterns of at most
-        16 bars each, named `name`, `name 2`, ... Does nothing without notes. Calls changed(). */
+        `maxBars` bars each (16 when recording), named `name`, `name 2`, ... A stretch of
+        `maxBars` with no note gets no pattern. `maxBars` 0 makes one pattern as long as the
+        take, split only where it passes maxPatternSteps (ADR-0061). Does nothing without
+        notes. Calls changed(). */
     TakeResult addRecordedTake (Project&, Id trackId, Id instrumentId, const std::vector<RecordedNote>&,
-                                double fromBeat, double toBeat, const std::string& name);
+                                double fromBeat, double toBeat, const std::string& name, int maxBars = 16);
 
     /** The same for several instruments sharing one set of patterns (a drum part). */
     TakeResult addRecordedTake (Project&, Id trackId, const std::map<Id, std::vector<RecordedNote>>& notesByInstrument,
-                                double fromBeat, double toBeat, const std::string& name);
+                                double fromBeat, double toBeat, const std::string& name, int maxBars = 16);
 
     /** Moves notes toward the nearest multiple of `gridBeats` by `strength` (0..1), keeping
         their length. With `lengths`, note ends snap too (never shorter than one grid step). Only the notes

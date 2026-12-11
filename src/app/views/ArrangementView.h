@@ -91,6 +91,8 @@ namespace ms::app
         std::function<void()> onOpenTakes;
         /** Opens the audio editor on the selected audio clip. */
         std::function<void()> onOpenAudio;
+        /** A MIDI file dropped at `beat` (on `track`, or invalidId below the tracks): MainComponent asks for its sounds. */
+        std::function<void (const juce::File&, double beat, model::Id track)> onImportMidi;
         /** The video lane's "Replace video..." and "Show/Hide video player". */
         std::function<void()> onReplaceVideo, onToggleVideoPlayer;
 

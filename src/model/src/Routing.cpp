@@ -1,6 +1,7 @@
 #include <ms/model/Routing.h>
 
 #include <algorithm>
+#include <cctype>
 #include <functional>
 
 namespace ms::model::routing
@@ -327,6 +328,96 @@ namespace ms::model::routing
         if (ch > 0 && valid (p, ch) && usersOf (p, ch) == 1 && ! name.empty())
             p.mixer[static_cast<size_t> (ch)].name = name;
         return true;
+    }
+
+    bool hasDefaultName (const Track& t)
+    {
+        const auto& n = t.name;
+        if (n.empty() || n == "Track")
+            return true;
+        for (const std::string prefix : { "Audio ", "MIDI ", "Track " })
+            if (n.size() > prefix.size() && n.compare (0, prefix.size(), prefix) == 0
+                && std::all_of (n.begin() + static_cast<std::ptrdiff_t> (prefix.size()), n.end(), [] (char c) { return c >= '0' && c <= '9'; }))
+                return true;
+        return false;
+    }
+
+    std::string trackNameForFile (const std::string& fileStem)
+    {
+        auto isSpace = [] (char c) { return c == ' ' || c == '\t'; };
+        auto isDigit = [] (char c) { return c >= '0' && c <= '9'; };
+        auto trim = [&] (std::string& s)
+        {
+            while (! s.empty() && isSpace (s.front())) s.erase (s.begin());
+            while (! s.empty() && isSpace (s.back())) s.pop_back();
+        };
+
+        std::string s = fileStem;
+        std::replace (s.begin(), s.end(), '_', ' ');
+        trim (s);
+
+        // A leading track number (up to 3 digits) and a separator: "07 Vocals", "7 - Vocals", "07.Vocals".
+        size_t i = 0;
+        while (i < s.size() && isDigit (s[i]))
+            ++i;
+        if (i > 0 && i <= 3 && i < s.size() && (isSpace (s[i]) || s[i] == '-' || s[i] == '.'))
+        {
+            auto rest = s.substr (i);
+            while (! rest.empty() && (isSpace (rest.front()) || rest.front() == '-' || rest.front() == '.'))
+                rest.erase (rest.begin());
+            if (! rest.empty())
+                s = rest;
+        }
+
+        // A trailing copy number or " copy": "Synth edit(2)", "Bass (3)", "Lead copy".
+        for (bool again = true; again;)
+        {
+            again = false;
+            if (s.size() > 2 && s.back() == ')')
+            {
+                const auto open = s.rfind ('(');
+                if (open != std::string::npos && open > 0 && open + 2 < s.size()
+                    && std::all_of (s.begin() + static_cast<std::ptrdiff_t> (open + 1), s.end() - 1, isDigit))
+                {
+                    s.resize (open);
+                    trim (s);
+                    again = true;
+                }
+            }
+            if (s.size() > 5)
+            {
+                auto lower = s.substr (s.size() - 5);
+                std::transform (lower.begin(), lower.end(), lower.begin(), [] (unsigned char c) { return static_cast<char> (std::tolower (c)); });
+                if (lower == " copy")
+                {
+                    s.resize (s.size() - 5);
+                    trim (s);
+                    again = true;
+                }
+            }
+        }
+
+        if (s.empty())
+            s = fileStem;
+        if (s.size() > 60)
+        {
+            size_t cut = 60;
+            while (cut > 0 && (static_cast<unsigned char> (s[cut]) & 0xc0) == 0x80)   // not inside a UTF-8 character
+                --cut;
+            s.resize (cut);
+        }
+        return s;
+    }
+
+    bool nameTrackAfterFile (Project& p, Id trackId, const std::string& fileStem)
+    {
+        const auto* t = p.findTrack (trackId);
+        if (t == nullptr || ! hasDefaultName (*t))
+            return false;
+        const auto name = trackNameForFile (fileStem);
+        if (name.empty() || name == t->name)
+            return false;
+        return renameTrack (p, trackId, name);
     }
 
     namespace

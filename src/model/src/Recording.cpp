@@ -10,7 +10,6 @@ namespace ms::model
     namespace
     {
         constexpr double minNoteBeats = 1.0 / 16.0;   // a 64th note
-        constexpr int maxPatternBars = 16;
     }
 
     double countInBeats (CountIn c, double beatsPerBar) noexcept
@@ -99,14 +98,14 @@ namespace ms::model
     }
 
     TakeResult addRecordedTake (Project& song, Id trackId, Id instrumentId, const std::vector<RecordedNote>& notes,
-                                double fromBeat, double toBeat, const std::string& name)
+                                double fromBeat, double toBeat, const std::string& name, int maxBars)
     {
         return addRecordedTake (song, trackId, std::map<Id, std::vector<RecordedNote>> { { instrumentId, notes } },
-                                fromBeat, toBeat, name);
+                                fromBeat, toBeat, name, maxBars);
     }
 
     TakeResult addRecordedTake (Project& song, Id trackId, const std::map<Id, std::vector<RecordedNote>>& notesByInstrument,
-                                double fromBeat, double toBeat, const std::string& name)
+                                double fromBeat, double toBeat, const std::string& name, int maxBars)
     {
         TakeResult result;
         if (song.findTrack (trackId) == nullptr)
@@ -133,11 +132,13 @@ namespace ms::model
         const auto start = std::floor (std::max (0.0, firstStart) / bar + 1.0e-9) * bar;
         const auto end = std::max (start + bar, std::ceil (lastEnd / bar - 1.0e-9) * bar);
         const auto stepsPerBar = std::max (1, static_cast<int> (std::lround (bar / beatsPerStep)));
+        const auto longest = std::max (1, maxPatternSteps / stepsPerBar);   // bars a pattern can hold
+        const auto chunkBars = maxBars > 0 ? std::min (maxBars, longest) : longest;
 
         int part = 1;
-        for (auto chunk = start; chunk < end - 1.0e-9; chunk += maxPatternBars * bar)
+        for (auto chunk = start; chunk < end - 1.0e-9; chunk += chunkBars * bar)
         {
-            const auto chunkEnd = std::min (end, chunk + maxPatternBars * bar);
+            const auto chunkEnd = std::min (end, chunk + chunkBars * bar);
             auto starts = [&] (const RecordedNote& n) { return n.startBeat >= chunk - 1.0e-9 && n.startBeat < chunkEnd - 1.0e-9; };
             bool hasNotes = false;
             for (const auto& [instrumentId, notes] : notesByInstrument)
