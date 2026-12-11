@@ -261,7 +261,7 @@ namespace ms::app
                     if (r.getRight() < 0.0f || r.getX() > static_cast<float> (getWidth()))
                         continue;
                     const bool sel = owner.selection.count (n.id) > 0;
-                    g.setColour (c.withMultipliedBrightness (0.55f + 0.45f * n.velocity));
+                    g.setColour (n.muted ? c.withAlpha (0.22f) : c.withMultipliedBrightness (0.55f + 0.45f * n.velocity));
                     g.fillRoundedRectangle (r, 2.5f);
                     g.setColour (sel ? colour::text : c.brighter (0.4f).withAlpha (0.8f));
                     g.drawRoundedRectangle (r.reduced (0.5f), 2.5f, sel ? 1.5f : 1.0f);
@@ -288,6 +288,15 @@ namespace ms::app
                 g.fillRect (x, 0.0f, std::max (2.0f, w), static_cast<float> (getHeight()));
                 g.setColour (colour::record);
                 g.fillRect (x - 1.0f, 0.0f, 2.0f, static_cast<float> (getHeight()));
+            }
+
+            // Slice tool line
+            if (mode == Mode::slice)
+            {
+                const auto x = static_cast<float> (sliceStart.x);
+                g.setColour (colour::accent);
+                g.drawLine (x, static_cast<float> (std::min (sliceStart.y, sliceEnd.y) - owner.rowHeight),
+                            x, static_cast<float> (std::max (sliceStart.y, sliceEnd.y) + owner.rowHeight), 2.0f);
             }
 
             // Marquee
@@ -336,6 +345,8 @@ namespace ms::app
 
         void mouseMove (const juce::MouseEvent& e) override
         {
+            if (owner.tool != Tool::draw && owner.tool != Tool::select && owner.tool != Tool::paint)
+                return;   // the tool's own cursor stays
             bool edge = false;
             const auto* n = noteAt (e.getPosition(), &edge);
             setMouseCursor (n == nullptr ? juce::MouseCursor::NormalCursor
@@ -357,13 +368,46 @@ namespace ms::app
             if (owner.stepRecord)
                 owner.stepCursor = owner.pasteBeat;
 
+            const auto tool = owner.tool;
+            if (tool == Tool::zoom)
+            {
+                owner.zoomBy (e.mods.isPopupMenu() ? 1.0 / 1.5 : 1.5, owner.xToBeat (e.x));
+                return;
+            }
+
             if (e.mods.isPopupMenu())
             {
                 mode = Mode::erasePending;   // a click opens the menu, a drag erases
                 return;
             }
 
-            if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+            if (tool == Tool::erase)
+            {
+                mode = Mode::erase;
+                eraseAt (e.getPosition());
+                return;
+            }
+            if (tool == Tool::mute)
+            {
+                if (auto* n = noteAt (e.getPosition()))
+                {
+                    owner.studio.checkpoint();
+                    checkpointTaken = true;
+                    muteValue = ! n->muted;
+                    mode = Mode::mute;
+                    muteAt (e.getPosition());
+                }
+                return;
+            }
+            if (tool == Tool::slice)
+            {
+                mode = Mode::slice;
+                sliceStart = sliceEnd = e.getPosition();
+                repaint();
+                return;
+            }
+
+            if (e.mods.isCommandDown() || e.mods.isCtrlDown() || (tool == Tool::select && noteAt (e.getPosition()) == nullptr))
             {
                 mode = Mode::marquee;
                 marqueeStart = e.getPosition();
@@ -384,8 +428,16 @@ namespace ms::app
                 const auto id = song.addNote (pattern->id, inst, model::Note { model::invalidId, start, owner.lastLength, key, 0.8f });
                 extendPatternToFit (start + owner.lastLength);
                 owner.selection = { id };
-                hit = findNote (id);
                 preview (key);
+                if (tool == Tool::paint)
+                {
+                    // Paint: every snap step the drag passes gets a note at the key under the mouse.
+                    mode = Mode::paint;
+                    lastPaintBeat = start;
+                    owner.repaint();
+                    return;
+                }
+                hit = findNote (id);
             }
             else if (e.mods.isShiftDown())
             {
@@ -425,6 +477,30 @@ namespace ms::app
             if (mode == Mode::erase)
             {
                 eraseAt (e.getPosition());
+                return;
+            }
+            if (mode == Mode::mute)
+            {
+                muteAt (e.getPosition());
+                return;
+            }
+            if (mode == Mode::slice)
+            {
+                sliceEnd = { e.getMouseDownX(), e.y };   // a vertical cut at the click's time
+                repaint();
+                return;
+            }
+            if (mode == Mode::paint)
+            {
+                const auto step = std::max (1.0 / 32.0, snapBeats (owner.snap, song.beatsPerBar()) > 0.0
+                                                            ? snapBeats (owner.snap, song.beatsPerBar()) : owner.lastLength);
+                const auto at = std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
+                if (std::abs (at - lastPaintBeat) >= step - 1.0e-6)
+                {
+                    lastPaintBeat = at;
+                    paintAt (at, owner.keyInScale (owner.yToKey (e.y), false, e.mods.isAltDown()));
+                    owner.studio.changed();
+                }
                 return;
             }
             if (mode == Mode::marquee)
@@ -506,6 +582,15 @@ namespace ms::app
                 const auto* n = noteAt (e.getMouseDownPosition());
                 owner.showNoteMenu (e.getMouseDownPosition(), owner.xToBeat (e.getMouseDownX()), owner.yToKey (e.getMouseDownY()),
                                     n != nullptr ? n->id : model::invalidId);
+                return;
+            }
+            if (mode == Mode::slice)
+            {
+                const auto& song = owner.studio.project();
+                const auto beat = snapBeat (owner.xToBeat (sliceStart.x), e.mods.isShiftDown() ? Snap::off : owner.snap, song.beatsPerBar());
+                sliceAt (beat, owner.yToKey (sliceStart.y), owner.yToKey (sliceEnd.y));
+                mode = Mode::none;
+                repaint();
                 return;
             }
             stopPreview();
@@ -592,41 +677,65 @@ namespace ms::app
                 deleteIds (owner.selection);
                 return true;
             }
-            if (key == juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0))
+            // Arrows: Alt held moves a semitone even with scale snap, so look the key up without it.
+            const auto mods = key.getModifiers();
+            const bool arrow = key.isKeyCode (juce::KeyPress::upKey) || key.isKeyCode (juce::KeyPress::downKey);
+            const auto lookup = arrow && mods.isAltDown() ? juce::KeyPress (key.getKeyCode(), mods.withoutFlags (juce::ModifierKeys::altModifier), 0) : key;
+            const auto action = owner.studio.keyAction (keys::Scope::pianoRoll, lookup);
+            if (! action)
+                return false;
+
+            using A = keys::Action;
+            switch (*action)
             {
-                owner.selection.clear();
-                for (const auto& n : *list)
-                    owner.selection.insert (n.id);
-                repaint();
-                return true;
+                case A::selectAll:
+                    owner.selection.clear();
+                    for (const auto& n : *list)
+                        owner.selection.insert (n.id);
+                    repaint();
+                    return true;
+                case A::deselect:
+                    owner.selection.clear();
+                    repaint();
+                    return true;
+                case A::quickQuantize:
+                    owner.quantize (1.0f, false);
+                    return true;
+                case A::quantizeMenu:
+                    owner.showQuantizeMenu();
+                    return true;
+                case A::duplicate:
+                    if (owner.selection.empty())
+                        return false;
+                    duplicateSelection();
+                    return true;
+                case A::toolDraw:   owner.setTool (Tool::draw); return true;
+                case A::toolPaint:  owner.setTool (Tool::paint); return true;
+                case A::toolDelete: owner.setTool (Tool::erase); return true;
+                case A::toolMute:   owner.setTool (Tool::mute); return true;
+                case A::toolSlice:  owner.setTool (Tool::slice); return true;
+                case A::toolSelect: owner.setTool (Tool::select); return true;
+                case A::toolZoom:   owner.setTool (Tool::zoom); return true;
+                case A::transposeUp: case A::transposeDown: case A::octaveUp: case A::octaveDown:
+                {
+                    if (owner.selection.empty())
+                        return false;
+                    const bool up = *action == A::transposeUp || *action == A::octaveUp;
+                    const bool octave = *action == A::octaveUp || *action == A::octaveDown;
+                    const auto amount = (octave ? 12 : 1) * (up ? 1 : -1);
+                    // With scale snap, a semitone key walks the key's scale; Alt moves a semitone (ADR-0060).
+                    const auto songKey = owner.scaleSnap && ! mods.isAltDown() ? owner.activeKey() : std::nullopt;
+                    owner.studio.checkpoint();
+                    for (auto& n : *list)
+                        if (owner.selection.count (n.id) > 0)
+                            n.key = songKey && ! octave ? model::scale::stepInKey (n.key, *songKey, up ? 1 : -1)
+                                                        : juce::jlimit (0, 127, n.key + amount);
+                    owner.studio.changed();
+                    return true;
+                }
+                default:
+                    return false;
             }
-            if (key == juce::KeyPress ('q'))
-            {
-                owner.quantize (1.0f, false);
-                return true;
-            }
-            if (key == juce::KeyPress ('d', juce::ModifierKeys::commandModifier, 0) && ! owner.selection.empty())
-            {
-                duplicateSelection();
-                return true;
-            }
-            const auto up = key.isKeyCode (juce::KeyPress::upKey);
-            const auto down = key.isKeyCode (juce::KeyPress::downKey);
-            if ((up || down) && ! owner.selection.empty())
-            {
-                const auto octave = key.getModifiers().isShiftDown();
-                const auto amount = (octave ? 12 : 1) * (up ? 1 : -1);
-                // With scale snap, Up and Down walk the key's scale; Alt moves a semitone (ADR-0060).
-                const auto songKey = owner.scaleSnap && ! key.getModifiers().isAltDown() ? owner.activeKey() : std::nullopt;
-                owner.studio.checkpoint();
-                for (auto& n : *list)
-                    if (owner.selection.count (n.id) > 0)
-                        n.key = songKey && ! octave ? model::scale::stepInKey (n.key, *songKey, up ? 1 : -1)
-                                                    : juce::jlimit (0, 127, n.key + amount);
-                owner.studio.changed();
-                return true;
-            }
-            return false;
         }
 
         bool keyStateChanged (bool) override
@@ -646,7 +755,7 @@ namespace ms::app
         double playheadBeat = -1.0;
 
     private:
-        enum class Mode { none, move, resize, erase, erasePending, marquee };
+        enum class Mode { none, move, resize, erase, erasePending, marquee, paint, mute, slice };
 
         model::Note* findNote (model::Id id)
         {
@@ -739,6 +848,64 @@ namespace ms::app
         std::map<model::Id, model::Note> originals;
         juce::Point<int> marqueeStart;
         juce::Rectangle<int> marquee;
+        bool muteValue = false;                 // what the mute tool sets on the notes it crosses
+        double lastPaintBeat = -1.0;            // the paint tool's last snap step
+        juce::Point<int> sliceStart, sliceEnd;  // the slice tool's line
+
+        void muteAt (juce::Point<int> p)
+        {
+            if (auto* n = noteAt (p); n != nullptr && n->muted != muteValue)
+            {
+                n->muted = muteValue;
+                owner.studio.changed();
+            }
+        }
+
+        /** Cuts every note of the shown instrument that the vertical line at `beat` crosses
+            between the two keys into two notes (the slice tool). One undo step. */
+        void sliceAt (double beat, int keyA, int keyB)
+        {
+            auto* list = owner.notes();
+            if (list == nullptr)
+                return;
+            const auto lo = std::min (keyA, keyB), hi = std::max (keyA, keyB);
+            std::vector<model::Note> added;
+            for (auto& n : *list)
+                if (n.key >= lo && n.key <= hi && beat > n.startBeat + 1.0e-6 && beat < n.startBeat + n.lengthBeats - 1.0e-6)
+                {
+                    if (added.empty())
+                        owner.studio.checkpoint();
+                    auto right = n;
+                    right.id = owner.studio.project().newId();
+                    right.startBeat = beat;
+                    right.lengthBeats = n.startBeat + n.lengthBeats - beat;
+                    n.lengthBeats = beat - n.startBeat;
+                    added.push_back (right);
+                }
+            for (const auto& n : added)
+                list->push_back (n);
+            if (! added.empty())
+            {
+                owner.studio.setMessage ("Sliced " + juce::String (static_cast<int> (added.size())) + (added.size() == 1 ? " note" : " notes"));
+                owner.studio.changed();
+            }
+        }
+
+        /** Adds a note at a beat and key unless one of the instrument's notes starts there. */
+        void paintAt (double start, int key)
+        {
+            auto* list = owner.notes();
+            auto* pattern = owner.pattern();
+            if (list == nullptr || pattern == nullptr)
+                return;
+            for (const auto& n : *list)
+                if (n.key == key && std::abs (n.startBeat - start) < 1.0e-6)
+                    return;
+            const auto id = owner.studio.project().addNote (pattern->id, owner.studio.selectedInstrument(),
+                                                            model::Note { model::invalidId, start, owner.lastLength, key, 0.8f });
+            owner.selection.insert (id);
+            extendPatternToFit (start + owner.lastLength);
+        }
     };
 
     // =================================================================================
@@ -1103,6 +1270,15 @@ namespace ms::app
                                "by the snap. Click to place the cursor, Left and Right move it");
         stepButton.onClick = [this] { setStepRecord (! stepRecord); };
         addAndMakeVisible (stepButton);
+
+        {
+            const char* names[] { "Draw", "Paint", "Delete", "Mute", "Slice", "Select", "Zoom" };
+            for (int i = 0; i < 7; ++i)
+                toolBox.addItem (names[i], i + 1);
+            toolBox.setSelectedId (1, juce::dontSendNotification);
+            toolBox.onChange = [this] { setTool (static_cast<Tool> (toolBox.getSelectedId() - 1)); };
+            addAndMakeVisible (toolBox);
+        }
 
         instrumentBox.setTooltip ("Instrument whose notes you are editing");
         instrumentBox.onChange = [this]
@@ -1636,6 +1812,23 @@ namespace ms::app
         return snap == Snap::off ? 0.25 : snapBeats (snap, studio.project().beatsPerBar());
     }
 
+    void PianoRollView::setTool (Tool t)
+    {
+        tool = t;
+        toolBox.setSelectedId (static_cast<int> (t) + 1, juce::dontSendNotification);
+        const char* hints[] { "Draw: click adds a note, drag moves or resizes it",
+                              "Paint: drag to add a note on every snap step",
+                              "Delete: click or drag over notes to remove them",
+                              "Mute: click or drag over notes to silence them (again to unmute)",
+                              "Slice: drag down across notes to cut them at that time",
+                              "Select: drag a box to select notes",
+                              "Zoom: click zooms in, right-click zooms out" };
+        studio.setMessage (hints[static_cast<int> (t)]);
+        grid->setMouseCursor (t == Tool::draw || t == Tool::select ? juce::MouseCursor::NormalCursor
+                              : t == Tool::zoom ? juce::MouseCursor::UpDownLeftRightResizeCursor : juce::MouseCursor::CrosshairCursor);
+        grid->repaint();
+    }
+
     void PianoRollView::setTyping (bool on)
     {
         if (! on)
@@ -1722,6 +1915,8 @@ namespace ms::app
         bar.removeFromLeft (dockTabsWidth + 28);
         instrumentBox.setBounds (bar.removeFromLeft (170));
         bar.removeFromLeft (space::sm);
+        toolBox.setBounds (bar.removeFromLeft (96));
+        bar.removeFromLeft (space::sm);
         snapBox.setBounds (bar.removeFromRight (150));
         bar.removeFromRight (space::sm);
         quantizeButton.setBounds (bar.removeFromRight (104));
@@ -1804,6 +1999,9 @@ namespace ms::app
             if (const auto* p = pattern())
             {
                 const auto playhead = studio.playhead();
+                if (studio.patternMode())   // Pattern mode plays this pattern from beat 0, looped (ADR-0064)
+                    beat = std::fmod (std::max (0.0, playhead), p->lengthBeats());
+                else
                 for (const auto& t : studio.project().tracks)
                     for (const auto& c : t.clips)
                         if (c.kind == model::ClipKind::pattern && c.patternId == p->id && playhead >= c.startBeat

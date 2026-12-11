@@ -10,6 +10,7 @@
 #include "ProjectFile.h"
 
 #include <ms/engine/TrackFreeze.h>
+#include <ms/model/Patterns.h>
 #include <ms/model/Takes.h>
 #include <ms/model/Routing.h>
 #include <ms/model/Analysis.h>
@@ -417,7 +418,10 @@ namespace ms::app
 
     void Studio::pushToEngine()
     {
-        audio.projectPlayer().setProject (song);
+        if (patternPlay)
+            audio.projectPlayer().setProject (model::patterns::playOnly (song, patternSel));
+        else
+            audio.projectPlayer().setProject (song);
         audio.projectPlayer().setLiveInstrument (instrumentSel);
     }
 
@@ -446,7 +450,65 @@ namespace ms::app
         if (id == patternSel || song.findPattern (id) == nullptr)
             return;
         patternSel = id;
+        if (patternPlay)
+            pushToEngine();
         listeners.call ([] (Listener& l) { l.selectionChanged(); });
+    }
+
+    void Studio::setKeyLayout (keys::Layout l)
+    {
+        if (l == layout)
+            return;
+        layout = l;
+        setMessage (juce::String ("Keys: ") + keys::layoutName (l));
+        if (onAppSettingChanged)
+            onAppSettingChanged();
+        listeners.call ([] (Listener& li) { li.projectChanged(); });   // menus and tooltips show the new keys
+    }
+
+    void Studio::setPatternMode (bool on)
+    {
+        if (on == patternPlay)
+            return;
+        if (on && isRecording())
+        {
+            setMessage ("Finish recording before switching to Pattern mode");
+            return;
+        }
+        auto& p = audio.projectPlayer();
+        if (on)
+            songPlayheadBeforePattern = p.playheadBeat();
+        patternPlay = on;
+        pushToEngine();
+        p.setPlayheadBeat (on ? 0.0 : songPlayheadBeforePattern);
+        stoppedAtEnd = false;
+        endWatchBeat = -1.0;
+        const auto* pattern = song.findPattern (patternSel);
+        setMessage (on ? "Pattern mode: Play loops " + (pattern != nullptr ? juce::String::fromUTF8 (pattern->name.c_str()) : juce::String ("the selected pattern"))
+                       : juce::String ("Song mode: Play runs the arrangement"));
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    bool Studio::selectNeighbourPattern (int direction)
+    {
+        const auto id = model::patterns::neighbour (song, patternSel, direction);
+        if (id == model::invalidId)
+            return false;
+        selectPattern (id);
+        if (const auto* pattern = song.findPattern (id))
+            setMessage ("Pattern: " + juce::String::fromUTF8 (pattern->name.c_str()));
+        return true;
+    }
+
+    model::Id Studio::selectNextEmptyPattern()
+    {
+        const auto before = song;
+        const auto count = song.patterns.size();
+        const auto id = model::patterns::nextEmpty (song, patternSel);
+        if (song.patterns.size() != count)
+            checkpointFrom (before);   // only adding a pattern is an edit
+        selectPattern (id);
+        return id;
     }
 
     void Studio::selectInstrument (model::Id id)
@@ -812,7 +874,7 @@ namespace ms::app
     void Studio::stopAtSongEnd()
     {
         auto& player = audio.projectPlayer();
-        if (! player.isPlaying())
+        if (! player.isPlaying() || patternPlay)   // Pattern mode loops the pattern for ever
         {
             endWatchBeat = -1.0;
             return;
@@ -856,7 +918,7 @@ namespace ms::app
             p.stop();
         else
         {
-            p.setPlayheadBeat (song.loopEnabled ? song.loopStartBeat : 0.0);
+            p.setPlayheadBeat (song.loopEnabled && ! patternPlay ? song.loopStartBeat : 0.0);
             p.panic();   // a second Stop also silences anything stuck (a plugin that missed a note off)
         }
         listeners.call ([] (Listener& l) { l.transportChanged(); });
@@ -991,6 +1053,11 @@ namespace ms::app
         {
             finishRecording();
             listeners.call ([] (Listener& l) { l.transportChanged(); });
+            return;
+        }
+        if (patternPlay)
+        {
+            setMessage ("Recording goes into the arrangement: switch to Song mode first");
             return;
         }
 

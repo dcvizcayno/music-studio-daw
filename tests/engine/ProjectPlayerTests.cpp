@@ -1164,3 +1164,152 @@ TEST_CASE ("Mixer effect slots run effects only: a bundle's effect is picked, an
     CHECK (sine->info().isInstrument);
     player.collectGarbage();
 }
+
+TEST_CASE ("Muted clips and muted notes are silent (ADR-0064)", "[player]")
+{
+    auto song = model::Project::createDemo();
+    song.mixer[0].effects.clear();
+    for (auto& ch : song.mixer)
+        ch.sends.clear();   // no reverb tails from earlier notes
+
+    auto play = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        return render (player, static_cast<int> (sr * 2.0 / block)).peak();
+    };
+    REQUIRE (play (song) > 0.01f);
+
+    auto clipsMuted = song;
+    for (auto& t : clipsMuted.tracks)
+        for (auto& c : t.clips)
+            c.muted = true;
+    CHECK (play (clipsMuted) == 0.0f);
+
+    // A song of notes only (no steps), every note muted.
+    auto notesMuted = song;
+    for (auto& pattern : notesMuted.patterns)
+    {
+        pattern.steps.clear();
+        for (auto& [instrument, notes] : pattern.notes)
+            for (auto& n : notes)
+                n.muted = true;
+    }
+    CHECK (play (notesMuted) == 0.0f);
+}
+
+namespace
+{
+    /** A song with no master effects or sends, one 16-step pattern clip at beat 0. */
+    model::Project samplerSong (model::Id& pattern, model::Id& track)
+    {
+        model::Project song;
+        song.instruments.clear();
+        song.patterns.clear();
+        song.tracks.clear();
+        song.mixer.resize (1);
+        song.mixer[0].effects.clear();
+        song.mixer[0].sends.clear();
+        song.bpm = 120.0;
+        song.loopEnabled = false;
+        pattern = song.addPattern ("A");
+        track = song.addTrack ("Pattern", model::TrackKind::midi);
+        song.addPatternClip (track, pattern, 0.0);
+        return song;
+    }
+
+    float peakBetween (const Render& r, double fromBeat, double toBeat)
+    {
+        float p = 0.0f;
+        for (auto i = static_cast<size_t> (fromBeat * 0.5 * sr); i < static_cast<size_t> (toBeat * 0.5 * sr) && i < r.left.size(); ++i)
+            p = std::max (p, std::fabs (r.left[i]));
+        return p;
+    }
+}
+
+TEST_CASE ("A sampler channel plays its file on each step, and says when the file is missing (ADR-0065)", "[player][sampler]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-sampler-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto wav = writeConstantWav (folder, "hit.wav", 0.25, 0.5f).getFullPathName().toStdString();
+
+    model::Id pattern, track;
+    auto song = samplerSong (pattern, track);
+    const auto inst = song.addInstrument ("hit", model::InstrumentKind::sampler);
+    song.findInstrument (inst)->sampler.file = wav;
+    song.toggleStep (pattern, inst, 0);
+
+    auto play = [] (const model::Project& p, std::vector<std::string>* problems = nullptr)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        auto r = render (player, static_cast<int> (sr * 1.0 / block));
+        if (problems != nullptr)
+            *problems = player.problems();
+        return r;
+    };
+
+    const auto r = play (song);
+    CHECK (r.finite());
+    CHECK (peakBetween (r, 0.0, 0.4) > 0.05f);    // the quarter-second hit
+    CHECK (peakBetween (r, 1.0, 2.0) < 1.0e-3f);  // one-shot: it ends with the file
+
+    // Reversed, it still sounds; a missing file is silent and reported.
+    song.findInstrument (inst)->sampler.reverse = true;
+    CHECK (peakBetween (play (song), 0.0, 0.4) > 0.05f);
+    song.findInstrument (inst)->sampler.file = folder.getChildFile ("missing.wav").getFullPathName().toStdString();
+    std::vector<std::string> problems;
+    CHECK (play (song, &problems).peak() == 0.0f);
+    bool reported = false;
+    for (const auto& p : problems)
+        reported = reported || p.find ("missing.wav") != std::string::npos;
+    CHECK (reported);
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Samplers in one cut group stop each other; solo silences the rest (ADR-0065)", "[player][sampler]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-cut-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto wav = writeConstantWav (folder, "long.wav", 4.0, 0.5f).getFullPathName().toStdString();
+
+    model::Id pattern, track;
+    auto song = samplerSong (pattern, track);
+    const auto open = song.addInstrument ("open", model::InstrumentKind::sampler);
+    const auto closed = song.addInstrument ("closed", model::InstrumentKind::sampler);
+    for (const auto id : { open, closed })
+        song.findInstrument (id)->sampler.file = wav;
+    song.toggleStep (pattern, open, 0);
+    song.toggleStep (pattern, closed, 8);   // beat 2
+
+    auto play = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        return render (player, static_cast<int> (sr * 2.0 / block));
+    };
+
+    const auto together = peakBetween (play (song), 2.5, 3.5);
+    for (const auto id : { open, closed })
+        song.findInstrument (id)->sampler.cutGroup = 1;
+    const auto cut = peakBetween (play (song), 2.5, 3.5);
+    CHECK (together > 0.05f);
+    CHECK (cut < together * 0.75f);   // only the second sample is left
+
+    // Solo on "open": "closed" never sounds, so after beat 2 only "open" plays on.
+    for (const auto id : { open, closed })
+        song.findInstrument (id)->sampler.cutGroup = 0;
+    song.findInstrument (open)->solo = true;
+    const auto solo = play (song);
+    CHECK (peakBetween (solo, 2.5, 3.5) < together * 0.75f);
+    CHECK (peakBetween (solo, 0.5, 1.5) > 0.05f);
+    folder.deleteRecursively();
+}

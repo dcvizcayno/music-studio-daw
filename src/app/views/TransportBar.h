@@ -48,6 +48,7 @@ namespace ms::app
                        recordButton { "Record onto the armed track (R)", ui::icons::record(), ui::colour::record },
                        loopButton { "Loop (L)", ui::icons::loop() },
                        metronomeButton { "Metronome (M)", ui::icons::metronome() },
+                       modeButton { "Pattern or Song mode", ui::icons::arrange() },
                        recordOptionsButton { "Recording options: count-in, punch, pre-roll and post-roll, offset", ui::icons::punch(), ui::colour::record },
                        settingsButton { "Setup: audio, MIDI, files (Ctrl+,)", ui::icons::gear() };
         ui::DragNumber tempo { 20.0, 999.0, 0.1, 1 };

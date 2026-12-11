@@ -2237,7 +2237,7 @@ namespace ms::app
                         for (size_t i = 0; i < grp.takes.size(); ++i)
                             if (grp.takes[i].id == clip.sourceTake)
                                 c = takeColour (i);
-            if (! song.isTrackAudible (track))
+            if (! song.isTrackAudible (track) || clip.muted)
                 c = c.withSaturation (0.1f).darker (0.3f);
             else if (pattern != nullptr && track.frozen && song.playsFrozen (track))
                 c = c.withMultipliedSaturation (0.4f);   // frozen: plays from rendered audio
@@ -2378,7 +2378,12 @@ namespace ms::app
                 setMouseCursor (owner.tool == Tool::razor ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::CrosshairCursor);
                 return;
             }
-            if (owner.tool == Tool::eraser)
+            if (owner.tool == Tool::zoom)
+            {
+                setMouseCursor (juce::MouseCursor::UpDownLeftRightResizeCursor);
+                return;
+            }
+            if (owner.tool == Tool::eraser || owner.tool == Tool::mute)
             {
                 setMouseCursor (h.clipId != model::invalidId ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
                 return;
@@ -2409,6 +2414,23 @@ namespace ms::app
 
             const auto bpb = song.beatsPerBar();
             const auto gridMode = owner.snap == Snap::off ? Snap::off : owner.snap;
+
+            if (owner.tool == Tool::zoom)
+            {
+                owner.zoomBy (e.mods.isPopupMenu() ? 1.0 / 1.5 : 1.5, owner.xToBeat (e.x));
+                return;
+            }
+            if (owner.tool == Tool::mute && ! e.mods.isPopupMenu())
+            {
+                model::Track* owning = nullptr;
+                if (auto* clip = song.findClip (h.clipId, &owning))
+                {
+                    owner.studio.checkpoint();
+                    clip->muted = ! clip->muted;
+                    owner.studio.changed();
+                }
+                return;
+            }
 
             // Range tool, or a right-click inside an existing range.
             if (owner.tool == Tool::range || (e.mods.isPopupMenu() && inRange (e)))
@@ -2780,8 +2802,23 @@ namespace ms::app
                 owner.setSelection ({});
                 return true;
             }
-            if (key == juce::KeyPress ('a', cmd, 0))      { owner.selectAllClips(); return true; }
-            if (key == juce::KeyPress ('d', cmd, 0))      return owner.duplicateSelection();
+            if (const auto action = owner.studio.keyAction (keys::Scope::arrangement, key))
+            {
+                using A = keys::Action;
+                switch (*action)
+                {
+                    case A::selectAll:  owner.selectAllClips(); return true;
+                    case A::duplicate:  return owner.duplicateSelection();
+                    case A::toolDraw:
+                    case A::toolPaint:  owner.setTool (Tool::pen); return true;
+                    case A::toolDelete: owner.setTool (Tool::eraser); return true;
+                    case A::toolMute:   owner.setTool (Tool::mute); return true;
+                    case A::toolSlice:  owner.setTool (Tool::razor); return true;
+                    case A::toolSelect: owner.setTool (Tool::range); return true;
+                    case A::toolZoom:   owner.setTool (Tool::zoom); return true;
+                    default: break;
+                }
+            }
             if (key == juce::KeyPress ('s'))
                 return owner.range.valid() ? owner.splitRangeEdges() : owner.splitAtPlayhead();
             if (key == juce::KeyPress ('c', cmd, 0))      return owner.copySelection();
@@ -3615,10 +3652,12 @@ namespace ms::app
     {
         tool = t;
         ui::IconButton* buttons[] { &smartButton, &rangeButton, &splitButton, &penButton, &eraserButton };
-        buttons[static_cast<int> (t)]->setToggleState (true, juce::dontSendNotification);
+        for (int i = 0; i < 5; ++i)
+            buttons[i]->setToggleState (i == static_cast<int> (t), juce::dontSendNotification);
         if (t != Tool::range)
             clearRange();
-        static const char* names[] { "Smart tool", "Range tool", "Razor tool", "Pen tool", "Eraser tool" };
+        static const char* names[] { "Smart tool", "Range tool", "Razor tool", "Pen tool", "Eraser tool",
+                                     "Mute tool: click a clip to silence it, again to hear it", "Zoom tool: click zooms in, right-click zooms out" };
         studio.setMessage (names[static_cast<int> (t)]);
         lanes->repaint();
     }

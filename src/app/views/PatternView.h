@@ -2,6 +2,8 @@
 
 #include "ViewUtils.h"
 
+#include <set>
+
 namespace ms::app
 {
     /** Instrument rack with a step sequencer for the selected pattern.
@@ -9,6 +11,7 @@ namespace ms::app
         notes and open the piano roll on double-click. */
     class PatternView final : public juce::Component,
                               public juce::DragAndDropTarget,
+                              public juce::FileDragAndDropTarget,
                               private Studio::Listener,
                               private juce::Timer
     {
@@ -24,6 +27,9 @@ namespace ms::app
 
         bool isInterestedInDragSource (const SourceDetails&) override;
         void itemDropped (const SourceDetails&) override;
+        bool isInterestedInFileDrag (const juce::StringArray&) override;
+        void filesDropped (const juce::StringArray&, int x, int y) override;
+        bool keyPressed (const juce::KeyPress&) override;
 
         /** Adds a built-in instrument ("kick", "synth:bass", ...) or a plugin file. */
         void fillLengthBox (int currentSteps);
@@ -34,6 +40,10 @@ namespace ms::app
 
         [[nodiscard]] int playingStep() const noexcept { return currentStep; }
 
+        /** The instruments rack edits act on (ADR-0065): the Shift-click selection when the
+            selected instrument is part of it, otherwise the selected instrument alone. */
+        [[nodiscard]] std::vector<model::Id> chosenInstruments() const;
+
     private:
         class Row;
         class Rows;
@@ -43,6 +53,16 @@ namespace ms::app
         void timerCallback() override;
         void refreshHeader();
         int computePlayingStep() const;
+        bool isChosen (model::Id) const;
+        void toggleChosen (model::Id);
+        void selectOnly (model::Id);
+        /** A sample dropped at `posInView`: it replaces the sample of the sampler row under it,
+            or becomes a new sampler channel. */
+        void dropSample (const juce::File&, juce::Point<int> posInView);
+        model::Id instrumentAt (juce::Point<int> posInView) const;
+        void runRackAction (keys::Action);
+        void toggleSolo (model::Id);
+        void chooseSample (model::Id);
 
         Studio& studio;
         juce::ComboBox patternBox, lengthBox;
@@ -53,6 +73,7 @@ namespace ms::app
         juce::Viewport viewport;
         int currentStep = -1;
         bool updatingHeader = false;
+        std::set<model::Id> multi;   // Shift-click selection
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PatternView)
     };

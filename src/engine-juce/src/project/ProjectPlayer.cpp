@@ -1,6 +1,7 @@
 #include "ms/engine/ProjectPlayer.h"
 
 #include "BuiltInInstruments.h"
+#include "SamplerInstrument.h"
 #include "SoundFontInstrument.h"
 
 #include <ms/core/Paths.h>
@@ -93,6 +94,8 @@ namespace ms::engine
         std::string preset, pluginPath;
         int bank = 0, program = 0;
         std::string soundFont;
+        std::string samplerKey;   // every sampler setting, so a change makes a new runtime
+        int cutGroup = 0;
 
         std::unique_ptr<BuiltInInstrument> builtIn;
         std::unique_ptr<HostedPlugin> plugin;
@@ -601,6 +604,10 @@ namespace ms::engine
             if (! pad.audioFile.empty() && assets.count (pad.audioFile) == 0)
                 assets[pad.audioFile] = loadAudio (pad.audioFile);
 
+        for (const auto& inst : project.instruments)   // sampler instruments (ADR-0065)
+            if (inst.kind == model::InstrumentKind::sampler && ! inst.sampler.file.empty() && assets.count (inst.sampler.file) == 0)
+                assets[inst.sampler.file] = loadAudio (inst.sampler.file);
+
         const std::lock_guard lock (runtimeMutex);
         loadProblems.clear();
 
@@ -790,6 +797,17 @@ namespace ms::engine
 
         // Instruments
         std::map<model::Id, std::shared_ptr<InstrumentRuntime>> newInstruments;
+        const bool anyInstrumentSolo = std::any_of (project.instruments.begin(), project.instruments.end(),
+                                                    [] (const model::Instrument& i) { return i.solo; });
+        auto samplerKeyOf = [] (const model::Instrument& inst)
+        {
+            if (inst.kind != model::InstrumentKind::sampler)
+                return std::string();
+            const auto& sm = inst.sampler;
+            return sm.file + "|" + std::to_string (sm.rootKey) + "|" + std::to_string (sm.pitch) + "|" + std::to_string (sm.attack)
+                   + "|" + std::to_string (sm.decay) + "|" + std::to_string (sm.sustain) + "|" + std::to_string (sm.release)
+                   + "|" + (sm.oneShot ? "1" : "0") + (sm.reverse ? "1" : "0") + "|" + std::to_string (sm.cutGroup);
+        };
         for (const auto& inst : project.instruments)
         {
             std::shared_ptr<InstrumentRuntime> runtime;
@@ -799,7 +817,8 @@ namespace ms::engine
                                    || (it != instrumentCache.end() && it->second->bank == inst.bank
                                        && it->second->program == inst.program && it->second->soundFont == inst.soundFont);
             if (it != instrumentCache.end() && it->second->kind == inst.kind && sameSound
-                && it->second->preset == inst.preset && it->second->pluginPath == inst.pluginPath)
+                && it->second->preset == inst.preset && it->second->pluginPath == inst.pluginPath
+                && it->second->samplerKey == samplerKeyOf (inst))
             {
                 runtime = it->second;
             }
@@ -813,8 +832,20 @@ namespace ms::engine
                 runtime->bank = inst.bank;
                 runtime->program = inst.program;
                 runtime->soundFont = inst.soundFont;
+                runtime->samplerKey = samplerKeyOf (inst);
+                runtime->cutGroup = inst.kind == model::InstrumentKind::sampler ? inst.sampler.cutGroup : 0;
 
-                if (inst.kind == model::InstrumentKind::soundfont)
+                if (inst.kind == model::InstrumentKind::sampler)
+                {
+                    const auto found = assets.find (inst.sampler.file);
+                    auto sample = found != assets.end() ? found->second : nullptr;
+                    if (sample == nullptr && ! inst.sampler.file.empty())
+                        loadProblems.push_back (inst.name + ": cannot read the sample " + inst.sampler.file);
+                    if (sample != nullptr)
+                        snap->keepAudio.push_back (sample);
+                    runtime->builtIn = std::make_unique<SamplerInstrument> (std::move (sample), inst.sampler);
+                }
+                else if (inst.kind == model::InstrumentKind::soundfont)
                 {
                     std::string error;
                     if (auto bank = openSoundFont (inst.soundFont, error))
@@ -845,7 +876,8 @@ namespace ms::engine
             newInstruments[inst.id] = runtime;
             snap->keepInstruments.push_back (runtime);
             snap->instruments.push_back ({ inst.id, runtime.get(), validChannel (inst.mixerChannel),
-                                           panGains (std::clamp (inst.volume, 0.0f, 2.0f), inst.pan), inst.muted, false,
+                                           panGains (std::clamp (inst.volume, 0.0f, 2.0f), inst.pan),
+                                           inst.muted || (anyInstrumentSolo && ! inst.solo), false,
                                            std::clamp (inst.midiChannel, 1, 16), {} });
         }
         instrumentCache = std::move (newInstruments);
@@ -909,6 +941,8 @@ namespace ms::engine
             for (size_t clipIndex = 0; clipIndex < track.clips.size(); ++clipIndex)
             {
                 const auto& clip = track.clips[clipIndex];
+                if (clip.muted)
+                    continue;   // the mute tool keeps a clip but silences it (ADR-0064)
                 if (frozen && clip.kind == model::ClipKind::pattern)
                 {
                     if (const auto* pattern = project.findPattern (clip.patternId))
@@ -987,7 +1021,7 @@ namespace ms::engine
                             continue;
                         for (const auto& note : notes)
                         {
-                            if (note.startBeat >= patternLength)
+                            if (note.startBeat >= patternLength || note.muted)
                                 continue;
                             const auto on = repeat + note.startBeat;
                             if (on >= clipEnd || on < clipStart - 1.0e-9)
@@ -1038,6 +1072,25 @@ namespace ms::engine
                 scheduled.insert (e.instrument);
             for (auto& slot : snap->instruments)
                 slot.idle = frozenOnly.count (slot.id) != 0 && scheduled.count (slot.runtime) == 0;
+        }
+
+        // Cut groups (ADR-0065): a sampler note silences the other samplers of its group, by an
+        // all-sound-off at the same moment (controllers sort before note-ons, so the new note stays).
+        {
+            std::map<int, std::vector<InstrumentRuntime*>> groups;
+            for (const auto& [id, rt] : instrumentCache)
+                if (rt->cutGroup > 0 && rt->builtIn != nullptr)
+                    groups[rt->cutGroup].push_back (rt.get());
+            if (! groups.empty())
+            {
+                std::vector<Snapshot::Event> cuts;
+                for (const auto& e : snap->events)
+                    if (e.status == 0x90 && e.instrument != nullptr && e.instrument->cutGroup > 0)
+                        for (auto* other : groups[e.instrument->cutGroup])
+                            if (other != e.instrument)
+                                cuts.push_back ({ e.beat, other, 0xb0, 120, 0 });
+                snap->events.insert (snap->events.end(), cuts.begin(), cuts.end());
+            }
         }
 
         std::stable_sort (snap->events.begin(), snap->events.end(), [] (const auto& a, const auto& b)
