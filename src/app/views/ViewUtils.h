@@ -21,8 +21,14 @@ namespace ms::app
         return kinds;
     }
 
-    /** Width of the dock's view switcher, drawn over the left of each docked view's header. */
-    inline constexpr int dockTabsWidth = 730;
+    /** Width of the dock's view switcher, drawn over the left of each docked view's header:
+        names and icons when the dock is wide, icons only (names in tooltips) when it is not,
+        so each view keeps room for its own header controls (ADR-0079). */
+    inline constexpr int dockTabsWidthFull = 730, dockTabsWidthCompact = 430, dockTabsCompactBelow = 1200;
+    [[nodiscard]] inline int dockTabsWidthFor (int dockWidth) noexcept
+    {
+        return dockWidth >= dockTabsCompactBelow ? dockTabsWidthFull : dockTabsWidthCompact;
+    }
 
     /** Grid snap shared by the arrangement and the piano roll. New values go at the end
         (the numbers are kept in settings); menus list them in musical order. */

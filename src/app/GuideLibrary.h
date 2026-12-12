@@ -16,6 +16,10 @@ namespace ms::app::guides
     [[nodiscard]] const std::vector<model::guides::Guide>& builtIn();
     /** The built-in guide with that id, or nullptr. */
     [[nodiscard]] const model::guides::Guide* find (const std::string& id);
+    /** Views a step's "Show me" can open, and actions its buttons can run. The window handles
+        exactly these; tests check every built-in guide against them. */
+    [[nodiscard]] bool isKnownView (const std::string& view);
+    [[nodiscard]] bool isKnownAction (const std::string& action);
     /** For tests: every built-in guide file as (name, text). */
     [[nodiscard]] std::vector<std::pair<juce::String, juce::String>> builtInFiles();
 }

@@ -363,7 +363,7 @@ namespace ms::app
     void AudioEditorView::resized()
     {
         auto bar = getLocalBounds().removeFromTop (headerBarHeight).reduced (space::sm, 4);
-        bar.removeFromLeft (dockTabsWidth + 28);
+        bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         fitButton.setBounds (bar.removeFromRight (56));
         bar.removeFromRight (space::xs);
         splitButton.setBounds (bar.removeFromRight (48));

@@ -45,6 +45,9 @@ namespace ms::app
         void openMasterLoudness();
         /** Shows or hides the channel panel. */
         void setPanelVisible (bool);
+        /** Stage (ADR-0079): the channels as dots on a stage instead of strips. */
+        void setStageMode (bool);
+        [[nodiscard]] bool isStageMode() const noexcept { return stageMode; }
 
     private:
         class Strip;
@@ -68,11 +71,14 @@ namespace ms::app
         std::unique_ptr<StripRow> row, leftRow, rightRow;   // middle (scrolls), docked left, docked right
         std::unique_ptr<Strip> master;
         std::unique_ptr<class ChannelPanel> panel;
+        std::unique_ptr<class StageView> stage;
+        bool stageMode = false;
         juce::Viewport viewport;
         std::set<int> selection;
         int current = 1;
         bool panelShown = true;
         ui::IconButton panelButton { "Channel panel: EQ, stereo, delay, dock and states of the selected channel", ui::icons::gear() };
+        ui::IconButton stageButton { "Stage: place each channel left to right and front to back", ui::icons::stage() };
         ui::IconButton addChannelButton { "Channels: add one, give each audio track its own, or remove unused ones", ui::icons::plus() };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerView)
