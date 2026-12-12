@@ -4238,6 +4238,24 @@ namespace ms::app
         repaint();
     }
 
+    void ArrangementView::showRegion (model::Id trackId, double fromBeat, double toBeat)
+    {
+        const auto& tracks = studio.project().tracks;
+        const auto it = std::find_if (tracks.begin(), tracks.end(), [trackId] (const model::Track& t) { return t.id == trackId; });
+        if (it != tracks.end())
+            scrollY = std::max (0, trackRowY (static_cast<int> (std::distance (tracks.begin(), it))) + scrollY);
+        const auto width = static_cast<double> (std::max (1, lanes->getWidth()));
+        if (toBeat > fromBeat)
+            pxPerBeat = juce::jlimit (3.0, 240.0, width / (toBeat - fromBeat));
+        viewStart = std::max (0.0, fromBeat);
+        updateScrollBars();
+        headers->layout();
+        headers->repaint();
+        lanes->repaint();
+        ruler->repaint();
+        repaint();
+    }
+
     // Edit tools and selection (ADR-0030) ---------------------------------------------------------
     void ArrangementView::setTool (Tool t)
     {

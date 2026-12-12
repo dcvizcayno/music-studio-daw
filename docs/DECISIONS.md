@@ -953,6 +953,21 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Seven unison copies on 16 voices cost about seven times the CPU of one copy; basses stay at one voice in the presets.
   - Tests: `tests/model/SynthTests.cpp` (parameter table, presets, the guide checks), `tests/engine/StudioSynthTests.cpp` (the four original sounds match the old synth, unison width, LFO tremolo, waves, live patch changes), a save and load round trip in `tests/app/GuideLibraryTests.cpp`. Screenshot 72 (all looks).
 
+## ADR-0082: Beatmaking guide: from an empty rack to a song (guided workflows G5)
+
+- **Status:** Accepted (12 Dec 2026). Last part of the guided workflows plan Daniel approved.
+- **Context:** Making a first beat means many small decisions in the right order: tempo, drums, hats, feel, bass, a melody, then turning a loop into a song. Each is easy to explain and quick to try, but the rack shows none of the order.
+- **Decision:**
+  - `model::beats` (pure model code) with one-press helpers, each an ordinary, undoable edit: `addStarterKit` (kick, snare, clap, closed and open hat, an "808 bass" synth on the bass preset, only what is missing), `placeBackbeat` (kick on 1, 3 and the "and" of 3, snare on 2 and 4; rows with steps are left alone), `fillEighths` (empty eighths of the hat row, beats louder than offbeats), `applyFeel` (three feels, Straight, Laid back and Bouncy: the song's swing plus repeatable velocity variation on drum steps, so pressing twice does not drift), `bassFromKick` (a root of the song key, or C minor, on every kick step, until the next kick or one beat, between E1 and E2) and `buildSong` (splits the loop into Drums, Hats, Bass and Melody patterns by row, one track each, one clip per section of Intro 8, A 16, B 16, Break 8, A 16, Outro 8 bars, with markers; parts drop in and out).
+  - Rows are found by instrument kind, then by role (the mixer channel's role, else the one guessed from the instrument), so the helpers work with the person's own sounds too.
+  - A **beat guide** (`resources/guides/beat.json`, seven steps) with buttons for each helper, and the checks `beatKickSnare`, `beatHats`, `beatFeel`, `beatBass`, `beatMelody` and `beatSong`. The buttons run on the selected pattern (or the first, or a new "Beat" pattern) as one undo step and say what they did in the status bar.
+  - Built songs start after the last clip of the arrangement, so nothing already there is moved, and the arrangement scrolls to the new tracks (`ArrangementView::showRegion`).
+- **Consequences:**
+  - The mock-up's Feel panel with timing drift and a late snare is not built: rack steps have no per-step timing, so feel is swing plus velocity. Moving hits off the grid stays a piano roll job.
+  - The song shape is one fixed starting point; the person moves, copies or deletes clips from there.
+  - Feels rewrite drum step velocities (undoable); hand-set accents on those rows are replaced.
+  - Tests: `tests/model/BeatsTests.cpp` (starter kit, backbeat, eighths, feels and their repeatability, bass on the kick in A minor, the built song's sections and parts, the guide checks), the beat guide in `tests/app/GuideLibraryTests.cpp`. Screenshots 73 (all looks) and 74.
+
 ## ADR-0083: Merging arrangements (FL follow-up 1)
 
 - **Status:** Accepted (12 Dec 2026). First part of the FL follow-up Daniel said yes to (automation clips, clip launching, merging arrangements, audio logger).

@@ -78,6 +78,9 @@ namespace ms::app
         /** Cuts the selected clip at the playhead, or every clip on the selected track there. */
         bool splitAtPlayhead();
         void zoomBy (double factor, double anchorBeat);
+        /** Scrolls so the track is the top row and fits the beats from `fromBeat` to `toBeat` in view
+            (the beat guide shows the song it just built this way). */
+        void showRegion (model::Id trackId, double fromBeat, double toBeat);
         /** Opens the add-track menu at the Track button. */
         void addTrack();
         /** The add-track menu (Audio track, Instrument track with the instrument picker, empty
