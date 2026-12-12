@@ -630,6 +630,8 @@ namespace ms::app
 
         bool keyPressed (const juce::KeyPress& key) override
         {
+            if (studio.typingKey (key))   // the typing keyboard plays in every view (ADR-0072)
+                return true;
             if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
             {
                 if (selectedCable >= 0 && selectedCable < static_cast<int> (cables.size()))

@@ -1,5 +1,9 @@
 #include "TransportBar.h"
 
+#include <array>
+#include <cmath>
+#include <utility>
+
 namespace ms::app
 {
     using namespace ui;
@@ -90,7 +94,7 @@ namespace ms::app
                                + keys::keyFor (layout, g, A::panic) + ")");
         recordOptionsButton.setToggleState (studio.punchEnabled() || studio.countIn() != model::CountIn::off, juce::dontSendNotification);
         {
-            juce::String tip = "Recording options: count-in, punch, pre-roll and post-roll, offset";
+            juce::String tip = "Recording options: count-in, punch, pre-roll and post-roll, offset, record filter, input quantize, score log, cancel";
             if (studio.countIn() != model::CountIn::off)
                 tip << ". Count-in: " << model::countInName (studio.countIn());
             if (studio.punchEnabled())
@@ -305,8 +309,50 @@ namespace ms::app
         m.addSubMenu ("Post-roll after the punch-out (then stop)", post);
         m.addSeparator();
         m.addItem (2, "Recording offset: " + juce::String (studio.recordOffsetMs(), 1) + " ms...");
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recordOptionsButton), [this] (int r)
+
+        // FL recording workflows (ADR-0072)
+        m.addSeparator();
+        const auto filter = studio.recordFilter();
+        m.addSectionHeader ("Record filter (what pressing Record records)");
+        m.addItem (3, "Audio", true, filter.audio);
+        m.addItem (4, "Notes", true, filter.notes);
+        juce::PopupMenu quantize;
+        const std::array<std::pair<double, const char*>, 7> grids { { { 0.0, "Off" }, { 1.0, "1/4" }, { 0.5, "1/8" }, { 0.25, "1/16" },
+                                                         { 0.125, "1/32" }, { 1.0 / 3.0, "1/8 triplet" }, { 1.0 / 6.0, "1/16 triplet" } } };
+        for (int i = 0; i < static_cast<int> (grids.size()); ++i)
+            quantize.addItem (400 + i, grids[static_cast<size_t> (i)].second, true, std::abs (studio.inputQuantize() - grids[static_cast<size_t> (i)].first) < 1.0e-9);
+        m.addSubMenu ("Input quantize (recorded notes snap to)", quantize);
+        juce::PopupMenu log;
+        const int minutes[] = { 2, 5, 10, 20, 30 };
+        const auto logged = studio.scoreLogLength();
+        for (const auto mins : minutes)
+            log.addItem (500 + mins, "Dump the last " + juce::String (mins) + " minutes into the selected pattern", logged > 0.0);
+        log.addSeparator();
+        log.addItem (6, "Clear the score log", logged > 0.0);
+        m.addSubMenu ("Score log (every note you played, kept 30 minutes)", log);
+        m.addItem (5, "Cancel recording (keeps nothing)", studio.isRecording());
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recordOptionsButton), [this, grids] (int r)
         {
+            if (r >= 500)
+            {
+                studio.dumpScoreLog (static_cast<double> (r - 500));
+                return;
+            }
+            if (r >= 400)
+            {
+                studio.setInputQuantize (grids[static_cast<size_t> (r - 400)].first);
+                return;
+            }
+            if (r >= 3 && r <= 6)
+            {
+                auto f = studio.recordFilter();
+                if (r == 3) { f.audio = ! f.audio; studio.setRecordFilter (f); }
+                else if (r == 4) { f.notes = ! f.notes; studio.setRecordFilter (f); }
+                else if (r == 5) studio.cancelRecording();
+                else studio.clearScoreLog();
+                return;
+            }
             if (r >= 300)
                 studio.setPunchRolls (studio.preRollBars(), r - 300);
             else if (r >= 200)

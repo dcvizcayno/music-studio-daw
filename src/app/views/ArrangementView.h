@@ -73,6 +73,8 @@ namespace ms::app
         bool rangeToLoop (bool punch);
         [[nodiscard]] bool isClipSelected (model::Id) const noexcept;
         [[nodiscard]] const std::vector<model::Id>& selectedClips() const noexcept { return clipSelection; }
+        /** Selects these clips (and the rest of their groups). */
+        void setSelection (std::vector<model::Id>);
         /** Cuts the selected clip at the playhead, or every clip on the selected track there. */
         bool splitAtPlayhead();
         void zoomBy (double factor, double anchorBeat);
@@ -100,6 +102,21 @@ namespace ms::app
         void addAutomationLane (model::AutomationTarget, int channel, model::Id effectId, std::string param, std::string label = {});
         void showAutomationMenu();
 
+        // FL playlist workflows (ADR-0072)
+        /** Groups the selected clips (Shift+G): selecting, moving or deleting one takes them all. */
+        bool groupSelection();
+        /** Takes the selected clips' groups apart (Alt+G). */
+        bool ungroupSelection();
+        /** Renders the selected clips to one audio clip and mutes them (Ctrl+Alt+C, with Shift
+            from the song start). */
+        void consolidateSelection (bool fromSongStart);
+        /** Shows or hides the picker panel (Alt+P): every pattern and audio file, to click and
+            place, drag in, rename, colour or clean up. */
+        void togglePicker();
+        [[nodiscard]] bool pickerVisible() const noexcept { return pickerShown; }
+        /** The arrangement menu: switch, new, clone, rename, delete. */
+        void showArrangementMenu();
+
         /** Double-clicking a pattern clip asks to show that pattern. */
         std::function<void (model::Id)> onOpenPattern;
         /** Double-clicking a comp piece (a clip built from takes) asks to show the take editor. */
@@ -119,6 +136,7 @@ namespace ms::app
         class Headers;
         class TrackHeader;
         class LaneHeader;
+        class Picker;
 
         void projectChanged() override;
         void selectionChanged() override;
@@ -156,7 +174,6 @@ namespace ms::app
             shown rows; it joins the folder it lands in. */
         void dropTrackAtRow (model::Id trackId, int gap);
 
-        void setSelection (std::vector<model::Id>);
         void toggleInSelection (model::Id);
         [[nodiscard]] double gridStep() const noexcept;
 
@@ -177,6 +194,9 @@ namespace ms::app
         double dropHighlightBeat = -1.0;
 
         ui::IconButton addTrackButton { "Add track", ui::icons::plus() };
+        ui::IconButton arrangementButton { "Arrangements: switch, add, clone, rename or delete (each with its own clips and markers)", ui::icons::arrange() };
+        juce::String arrangementLabel;
+        ui::IconButton pickerButton { "Picker panel (Alt+P): every pattern and audio clip in the song", ui::icons::browser() };
         ui::IconButton smartButton { "Smart tool (1): move, trim, fade; Ctrl-click to select several", ui::icons::pointer() };
         ui::IconButton rangeButton { "Range tool (2): drag across tracks to select time; S splits, Delete removes", ui::icons::range() };
         ui::IconButton splitButton { "Razor tool (3): click a clip to cut it, Shift-click cuts every track", ui::icons::split() };
@@ -192,6 +212,9 @@ namespace ms::app
         std::unique_ptr<Ruler> ruler;
         std::unique_ptr<Headers> headers;
         std::unique_ptr<Lanes> lanes;
+        std::unique_ptr<Picker> picker;
+        bool pickerShown = false;
+        static constexpr int pickerWidth = 176;
         std::unique_ptr<juce::Component> videoLane;   // VideoLane (ADR-0051), shown when the song has a video
         bool videoLaneShown = false;
         std::unique_ptr<juce::Component> chordLane;   // ChordLane (ADR-0070), shown with the song's chordLaneShown
