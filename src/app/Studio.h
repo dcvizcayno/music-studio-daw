@@ -103,6 +103,9 @@ namespace ms::app
             Returns why it could not, or an empty string. */
         juce::String previewAudioFile (const juce::File&, bool wholeFile);
         void stopPreview();
+        /** Plays audio already in memory (the Master tab's reference, ADR-0078) from
+            `startSeconds`, at `gainDb` and without the preview's usual -3 dB, up to 10 minutes. */
+        void previewBuffer (const juce::AudioBuffer<float>&, double sampleRate, double startSeconds, float gainDb);
         [[nodiscard]] bool isPreviewing() const noexcept { return audio.projectPlayer().isPreviewingAudio(); }
         static constexpr double previewSeconds = 10.0;
         /** FL's Shift+Up/Down in the browser: puts the sample on the selected instrument when it is

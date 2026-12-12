@@ -1242,6 +1242,24 @@ namespace ms::app
         return {};
     }
 
+    void Studio::previewBuffer (const juce::AudioBuffer<float>& source, double sampleRate, double startSeconds, float gainDb)
+    {
+        const auto start = juce::jlimit (0, source.getNumSamples(), static_cast<int> (std::max (0.0, startSeconds) * sampleRate));
+        const auto frames = source.getNumSamples() - start;
+        if (sampleRate <= 0.0 || frames <= 0 || source.getNumChannels() == 0)
+        {
+            stopPreview();
+            return;
+        }
+        auto asset = std::make_shared<engine::AudioAsset>();
+        asset->sampleRate = sampleRate;
+        asset->buffer.setSize (std::min (2, source.getNumChannels()), frames);
+        for (int ch = 0; ch < asset->buffer.getNumChannels(); ++ch)
+            asset->buffer.copyFrom (ch, 0, source, ch, start, frames);
+        asset->buffer.applyGain (juce::Decibels::decibelsToGain (gainDb));   // the player's own gain stops at unity
+        audio.projectPlayer().previewAudio (std::move (asset), 600.0, 1.0f);
+    }
+
     void Studio::stopPreview()
     {
         audio.projectPlayer().stopPreviewAudio();
