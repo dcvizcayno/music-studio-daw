@@ -1,6 +1,7 @@
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/Routing.h>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -9,6 +10,7 @@
 #include <vector>
 
 using namespace ms;
+using Catch::Approx;
 
 namespace
 {
@@ -1468,5 +1470,119 @@ TEST_CASE ("Per-note pan and slides play on the sampler; songs without them are 
     fine.findPattern (pattern)->notes[inst][0].finePitch = 1.0f;
     CHECK (peakOf (play (fine).left, 0.96, 0.99) < 1.0e-3f);
     CHECK (peakOf (plain.left, 0.96, 0.99) > 0.05f);
+    folder.deleteRecursively();
+}
+
+// FL-style mixer (ADR-0069) ---------------------------------------------------------------
+namespace
+{
+    /** Two audio tracks playing the same constant-level file from beat 1, on channels 1 and 2. */
+    model::Project twoClipSong (const std::string& wav)
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.loopEnabled = false;
+        song.mixer.resize (1);
+        for (int c = 1; c <= 2; ++c)
+        {
+            model::MixerChannel m;
+            m.name = "Ch " + std::to_string (c);
+            m.volume = 1.0f;
+            song.mixer.push_back (m);
+            const auto track = song.addTrack ("T" + std::to_string (c));
+            song.findTrack (track)->mixerChannel = c;
+            song.addAudioClip (track, wav, 1.0, 2.0);
+        }
+        song.mixer[0].volume = 1.0f;
+        return song;
+    }
+
+    Render playSong (const model::Project& song, double seconds, engine::ProjectPlayer* keep = nullptr)
+    {
+        engine::ProjectPlayer local;
+        auto& player = keep != nullptr ? *keep : local;
+        player.prepare (sr, block);
+        player.setProject (song);
+        render (player, 4);   // faders settled
+        player.setPlayheadBeat (0.0);
+        player.play();
+        return render (player, static_cast<int> (seconds * sr / block));
+    }
+
+    /** First sample at or above `level` (absolute), or -1. */
+    int onset (const Render& r, float level)
+    {
+        for (size_t i = 0; i < r.left.size(); ++i)
+            if (std::abs (r.left[i]) >= level)
+                return static_cast<int> (i);
+        return -1;
+    }
+}
+
+TEST_CASE ("Plugin delay compensation lines a look-ahead channel up with a dry one", "[player][mixer][pdc]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-pdc-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto wav = writeConstantWav (folder, "dc.wav", 2.0, 0.25f).getFullPathName().toStdString();
+
+    auto song = twoClipSong (wav);
+    song.mixer[2].invertPolarity = true;               // the two cancel exactly when they line up
+    song.addEffect (1, "limiter");                     // look-ahead: latency, but no gain change at 0.25
+
+    engine::ProjectPlayer player;
+    const auto r = playSong (song, 1.0, &player);
+    const auto latency = player.channelLatencySamples (1);
+    CHECK (latency > 0);
+    CHECK (player.channelLatencySamples (2) == 0);
+    CHECK (player.outputLatencySamples() == latency);
+    CHECK (r.finite());
+    CHECK (r.peak() < 1.0e-3f);                        // compensated: nothing leaks through
+
+    // Without the inverted twin the mix starts `latency` samples after the song's beat 1.
+    song.mixer[2].muted = true;
+    const auto alone = playSong (song, 1.0);
+    CHECK (onset (alone, 0.1f) == Approx (static_cast<int> (0.5 * sr) + latency).margin (2));
+
+    // Effects switched off: no latency, nothing to compensate, and the limiter does not run.
+    song.mixer[2].muted = false;
+    song.mixer[1].effectsOn = false;
+    engine::ProjectPlayer off;
+    CHECK (playSong (song, 1.0, &off).peak() < 1.0e-3f);
+    CHECK (off.outputLatencySamples() == 0);
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Track delay shifts a channel, and the channel EQ and stereo tools run", "[player][mixer]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-delay-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto wav = writeConstantWav (folder, "dc.wav", 2.0, 0.25f).getFullPathName().toStdString();
+
+    auto song = twoClipSong (wav);
+    song.mixer[2].muted = true;
+    const auto plain = onset (playSong (song, 1.0), 0.1f);
+    CHECK (plain == Approx (static_cast<int> (0.5 * sr)).margin (2));
+
+    song.mixer[1].delayMs = 10.0f;
+    engine::ProjectPlayer player;
+    const auto delayed = playSong (song, 1.0, &player);
+    CHECK (onset (delayed, 0.1f) == Approx (plain + 480).margin (2));
+    CHECK (player.outputLatencySamples() == 0);       // track delay is not compensated away
+
+    // A low shelf boost lifts a constant (0 Hz) signal by its gain once it settles.
+    song.mixer[1].delayMs = 0.0f;
+    song.mixer[1].eq.lowGain = 6.0f;
+    const auto boosted = playSong (song, 1.5);
+    CHECK (std::abs (boosted.left[static_cast<size_t> (1.4 * sr)]) == Approx (0.25 * 1.995).margin (0.01));
+
+    // Polarity flips the signal; full separation toward mono leaves a mono source alone.
+    song.mixer[1].eq = {};
+    song.mixer[1].invertPolarity = true;
+    song.mixer[1].separation = 1.0f;
+    const auto flipped = playSong (song, 1.0);
+    CHECK (flipped.left[static_cast<size_t> (0.8 * sr)] < -0.1f);
+    CHECK (flipped.left[static_cast<size_t> (0.8 * sr)] == Approx (flipped.right[static_cast<size_t> (0.8 * sr)]));
     folder.deleteRecursively();
 }

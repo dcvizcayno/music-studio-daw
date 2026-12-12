@@ -25,6 +25,16 @@ namespace ms::app
     [[nodiscard]] core::Result saveProject (const model::Project&, const juce::File&, const juce::var& extras = {});
     [[nodiscard]] core::Result loadProject (const juce::File&, model::Project& out, juce::var* extras = nullptr);
 
+    /** Channel states (FL's saved mixer track states, ADR-0069): one mixer channel's sound in a
+        file of its own: name, fader, pan, effects with their settings and plugin states, EQ and
+        the other channel controls. Never its routing (output, sends, sidechain keys), mute, solo
+        or dock, which belong to the song it came from. */
+    inline constexpr const char* channelStateExtension = ".mschannel";
+    inline constexpr int channelStateVersion = 1;
+    [[nodiscard]] core::Result saveChannelState (const model::MixerChannel&, const juce::File&);
+    /** Fills `out` (effect ids are invalidId: give them fresh ones before adding to a song). */
+    [[nodiscard]] core::Result loadChannelState (const juce::File&, model::MixerChannel& out);
+
     /** "Save new version" (FL's Ctrl+N, ADR-0064): the song's next numbered file in the same
         folder that does not exist yet. "Song.mssong" gives "Song_2.mssong", "Song_2" gives
         "Song_3", skipping numbers already taken. */

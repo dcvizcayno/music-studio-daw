@@ -10,6 +10,7 @@
 #include <ms/dsp/Interpolation.h>
 #include <ms/model/Controls.h>
 #include <ms/model/Editing.h>
+#include <ms/model/Routing.h>
 
 #include <algorithm>
 #include <bitset>
@@ -231,6 +232,8 @@ namespace ms::engine
             int target = 0;
             float level = 0.0f;
             bool preFader = false;
+            int delay = 0;                         // delay compensation, samples
+            dsp::StereoDelay* line = nullptr;      // set when delay > 0
         };
 
         struct AutomationPlay
@@ -253,6 +256,15 @@ namespace ms::engine
             float volume = 0.8f, pan = 0.0f;   // fader values, before automation
             std::vector<EffectSlot> effects;
             std::vector<SendPlay> sends;
+            // FL-style controls after the effects (ADR-0069)
+            bool eqOn = false;
+            dsp::ChannelEqSettings eq;
+            bool invert = false, swap = false;
+            float separation = 0.0f;
+            float delayMs = 0.0f;                     // track delay
+            dsp::StereoDelay* trackDelay = nullptr;
+            int outputDelay = 0;                      // delay compensation on the way to the output
+            dsp::StereoDelay* outputLine = nullptr;
         };
 
         std::uint64_t eventsHash = 0;
@@ -298,6 +310,7 @@ namespace ms::engine
         std::vector<std::shared_ptr<InstrumentRuntime>> keepInstruments;
         std::vector<std::shared_ptr<EffectRuntime>> keepEffects;
         std::vector<std::shared_ptr<const AudioAsset>> keepAudio;
+        std::vector<std::shared_ptr<dsp::StereoDelay>> keepDelays;
 
         InstrumentSlot* findInstrument (model::Id id) noexcept
         {
@@ -376,6 +389,11 @@ namespace ms::engine
             tap.setSize (2, blockSize);
             tap.clear();
         }
+        sendScratch.setSize (2, blockSize);
+        for (auto& eq : channelEqs)
+            eq.prepare (sampleRate);
+        for (auto& [key, line] : delayCache)
+            line->clear();
         loudness.prepare (sampleRate);
         smoothedL.fill (0.0f);
         smoothedR.fill (0.0f);
@@ -445,6 +463,11 @@ namespace ms::engine
         e.data[0] = isNoteOn ? 0x90 : 0x80;
         e.data[1] = static_cast<std::uint8_t> (std::clamp (key, 0, 127));
         e.data[2] = isNoteOn ? toMidiVelocity (velocity) : 0;
+    }
+
+    int ProjectPlayer::channelLatencySamples (int channel) const noexcept
+    {
+        return channel >= 0 && channel < numChannels ? latencyReport[static_cast<size_t> (channel)] : 0;
     }
 
     LevelReading ProjectPlayer::takeChannelPeak (int channel) noexcept
@@ -686,6 +709,16 @@ namespace ms::engine
             state.mono = mc.mono;
             state.directOut = c > 0 ? std::clamp (mc.directOut, -1, 32) : 0;
             state.output = c > 0 && graph.hasEdge (c, mc.output) ? mc.output : 0;
+            {
+                auto eq = mc.eq;
+                eq.clamp();
+                state.eq = { eq.lowFreq, eq.lowGain, eq.midFreq, eq.midGain, eq.midWidth, eq.highFreq, eq.highGain };
+                state.eqOn = eq.active();
+            }
+            state.invert = mc.invertPolarity;
+            state.swap = mc.swapSides;
+            state.separation = std::isfinite (mc.separation) ? std::clamp (mc.separation, -1.0f, 1.0f) : 0.0f;
+            state.delayMs = std::isfinite (mc.delayMs) ? std::clamp (mc.delayMs, 0.0f, model::MixerChannel::maxDelayMs) : 0.0f;
 
             for (const auto& sd : mc.sends)
                 if (c > 0 && graph.hasEdge (c, sd.target) && sd.level > 0.0f && ! sd.muted)
@@ -697,7 +730,7 @@ namespace ms::engine
 
             for (const auto& fx : mc.effects)
             {
-                if (fx.bypassed || fx.type.empty())
+                if (fx.bypassed || fx.type.empty() || ! mc.effectsOn)
                     continue;
 
                 if (fx.isPlugin())
@@ -778,6 +811,70 @@ namespace ms::engine
         }
         effectCache = std::move (newEffects);
         instrumentInserts = std::move (newInstrumentInserts);
+
+        // Delay compensation (ADR-0069): each channel's latency is what its running effects add;
+        // every feed into a channel waits for the slowest one. Track delay comes on top.
+        {
+            std::vector<int> latency (static_cast<size_t> (numMixer), 0);
+            for (int c = 0; c < numMixer; ++c)
+                for (const auto& slot : snap->channels[static_cast<size_t> (c)].effects)
+                {
+                    const auto& fx = *slot.runtime;
+                    const auto l = fx.builtIn != nullptr ? fx.builtIn->latencySamples()
+                                 : fx.plugin != nullptr && fx.prepared ? fx.plugin->info().latencySamples : 0;
+                    latency[static_cast<size_t> (c)] += std::clamp (l, 0, maxCompensation);
+                }
+            const auto dc = model::routing::delayCompensation (routed, graph, latency);
+            latencyReport.fill (0);
+            for (int c = 0; c < numMixer; ++c)
+                latencyReport[static_cast<size_t> (c)] = latency[static_cast<size_t> (c)];
+            masterLatency = std::min (dc.masterLatency, maxCompensation);
+
+            std::map<std::array<int, 3>, std::shared_ptr<dsp::StereoDelay>> newDelays;
+            auto lineFor = [&] (int c, int kind, int target, int needed) -> dsp::StereoDelay*
+            {
+                const std::array<int, 3> key { c, kind, target };
+                auto found = delayCache.find (key);
+                std::shared_ptr<dsp::StereoDelay> line;
+                if (found != delayCache.end() && found->second->capacity() >= needed)
+                    line = found->second;
+                else
+                {
+                    line = std::make_shared<dsp::StereoDelay>();
+                    int capacity = 64;
+                    while (capacity < needed) capacity *= 2;
+                    line->allocate (capacity);
+                }
+                newDelays[key] = line;
+                snap->keepDelays.push_back (line);
+                return line.get();
+            };
+
+            for (int c = 1; c < numMixer; ++c)
+            {
+                auto& state = snap->channels[static_cast<size_t> (c)];
+                if (state.delayMs > 0.0f)
+                    state.trackDelay = lineFor (c, 0, 0, static_cast<int> (std::ceil (model::MixerChannel::maxDelayMs * 0.001 * maxDelayRate)));
+                const auto out = std::min (dc.outputDelay[static_cast<size_t> (c)], maxCompensation);
+                if (out > 0 && state.directOut == 0)
+                {
+                    state.outputDelay = out;
+                    state.outputLine = lineFor (c, 1, state.output, out);
+                }
+                // Sends: the snapshot kept only playing sends, so match them to the song's by target.
+                const auto& songSends = project.mixer[static_cast<size_t> (c)].sends;
+                const auto& delays = dc.sendDelay[static_cast<size_t> (c)];
+                for (auto& sd : state.sends)
+                    for (size_t i = 0; i < songSends.size() && i < delays.size(); ++i)
+                        if (songSends[i].target == sd.target && delays[i] > 0)
+                        {
+                            sd.delay = std::min (delays[i], maxCompensation);
+                            sd.line = lineFor (c, 2, sd.target, sd.delay);
+                            break;
+                        }
+            }
+            delayCache = std::move (newDelays);
+        }
 
         // Automation lanes that point at something playable: volume, pan, built-in effect
         // parameters and plugin parameters ("plugin:<id>", values normalized 0..1).
@@ -2044,9 +2141,36 @@ namespace ms::engine
                 }
             }
 
+            // The channel's own controls (ADR-0069): EQ, then mono, polarity, separation, swap, track delay.
+            auto& eq = channelEqs[static_cast<size_t> (c)];
+            eq.set (state.eq);
+            if (state.eqOn)
+                eq.process (l, r, n);
+
             if (state.mono)
                 for (int i = 0; i < n; ++i)
                     l[i] = r[i] = 0.5f * (l[i] + r[i]);
+
+            dsp::applyStereoTools (l, r, n, state.invert, state.separation, state.swap);
+            if (state.trackDelay != nullptr)
+                state.trackDelay->process (l, r, n, static_cast<int> (std::lround (state.delayMs * 0.001 * sampleRate)));
+
+            // A send's copy, delayed for compensation when it needs it, into its target.
+            auto sendInto = [&] (const Snapshot::SendPlay& sd)
+            {
+                auto& target = buses[static_cast<size_t> (sd.target)];
+                if (sd.line == nullptr || sd.delay <= 0 || sendScratch.getNumSamples() < n)
+                {
+                    target.addFrom (0, 0, l, n, sd.level);
+                    target.addFrom (1, 0, r, n, sd.level);
+                    return;
+                }
+                sendScratch.copyFrom (0, 0, l, n);
+                sendScratch.copyFrom (1, 0, r, n);
+                sd.line->process (sendScratch.getWritePointer (0), sendScratch.getWritePointer (1), n, sd.delay);
+                target.addFrom (0, 0, sendScratch, 0, 0, n, sd.level);
+                target.addFrom (1, 0, sendScratch, 1, 0, n, sd.level);
+            };
 
             if (state.needsTap)
             {
@@ -2059,11 +2183,7 @@ namespace ms::engine
             if (state.audible)
                 for (const auto& sd : state.sends)
                     if (sd.preFader)
-                    {
-                        auto& target = buses[static_cast<size_t> (sd.target)];
-                        target.addFrom (0, 0, l, n, sd.level);
-                        target.addFrom (1, 0, r, n, sd.level);
-                    }
+                        sendInto (sd);
 
             const auto targetL = state.audible ? state.gain.left : 0.0f;
             const auto targetR = state.audible ? state.gain.right : 0.0f;
@@ -2096,11 +2216,10 @@ namespace ms::engine
 
             for (const auto& sd : state.sends)
                 if (! sd.preFader)
-                {
-                    auto& target = buses[static_cast<size_t> (sd.target)];
-                    target.addFrom (0, 0, l, n, sd.level);
-                    target.addFrom (1, 0, r, n, sd.level);
-                }
+                    sendInto (sd);
+
+            if (state.outputLine != nullptr)
+                state.outputLine->process (l, r, n, state.outputDelay);
 
             if (destL != nullptr) juce::FloatVectorOperations::add (destL, l, n);
             if (destR != nullptr) juce::FloatVectorOperations::add (destR, r, n);

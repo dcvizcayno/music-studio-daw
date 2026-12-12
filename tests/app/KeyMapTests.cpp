@@ -154,3 +154,14 @@ TEST_CASE ("Piano roll tool keys follow the FL manual's Tools menu (ADR-0068)", 
         CHECK (find (layout, pr, key ('f', shift)) == Action::cycleLane);
     }
 }
+
+TEST_CASE ("Mixer keys follow the FL manual's Mixer page", "[keys][mixer]")
+{
+    const auto m = Scope::mixer;
+    CHECK (find (Layout::fl, m, key (juce::KeyPress::F2Key)) == Action::renameMixerChannel);
+    CHECK (find (Layout::fl, m, key (juce::KeyPress::leftKey, alt)) == Action::moveMixerChannelLeft);
+    CHECK (find (Layout::fl, m, key (juce::KeyPress::rightKey, alt)) == Action::moveMixerChannelRight);
+    CHECK (find (Layout::fl, m, key ('a', cmd)) == Action::selectAll);
+    CHECK_FALSE (find (Layout::classic, m, key (juce::KeyPress::F2Key)).has_value());   // classic: F2 stays the routing view
+    CHECK (describe (Layout::fl).contains ("Mixer"));
+}

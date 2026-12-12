@@ -59,6 +59,34 @@ namespace ms::model::routing
         to the master or is removed; higher channel numbers move down by one. */
     bool removeChannel (Project&, int channel);
 
+    /** Moves a channel strip to `newIndex` (1..last; FL's Alt+Left/Right and drag), shifting the
+        channels between. Everything that names a channel follows: outputs, sends, sidechain
+        keys, tracks, instruments, looper pads, frozen stems and automation lanes. The master
+        never moves. False when nothing moves. */
+    bool moveChannel (Project&, int channel, int newIndex);
+
+    /** Puts a saved channel state (ADR-0069) into `channel`: its name (when it has one), fader, pan,
+        mono, effects (with fresh ids and no sidechain keys), EQ and the other channel controls.
+        The channel keeps its routing, mute, solo and dock. Lanes that drove the old effects go. */
+    bool applyChannelState (Project&, int channel, MixerChannel state);
+
+    /** Plugin delay compensation (ADR-0069). Given each channel's own latency in samples (its
+        running effects), every feed into a channel is delayed so all of them arrive together:
+        the feeds that went through less latency wait for the slowest. Feeds are the outputs and
+        sends the mix graph accepts; device outputs and "nowhere" are not compensated. */
+    struct DelayCompensation
+    {
+        std::vector<int> arrival;                  ///< per channel: latency already on its input
+        std::vector<int> outputDelay;              ///< per channel: samples added on the way to its output
+        std::vector<std::vector<int>> sendDelay;   ///< per channel, per send (as in MixerChannel::sends)
+        int masterLatency = 0;                     ///< sources to the master's output, in samples
+
+        [[nodiscard]] int totalDelay() const noexcept;   ///< sum of every delay line (0 = nothing to do)
+    };
+
+    /** `latency` is indexed by channel (missing entries count as 0). */
+    [[nodiscard]] DelayCompensation delayCompensation (const Project&, const MixGraph&, const std::vector<int>& latency);
+
     // Tracks and their channels (ADR-0056) ---------------------------------------------
 
     /** True when nothing plays through `channel` (tracks, instruments, looper pads) and no

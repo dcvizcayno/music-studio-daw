@@ -429,3 +429,156 @@ TEST_CASE ("An instrument shared with another track stays when one instrument tr
     CHECK (p.findInstrument (keys) != nullptr);
     CHECK (p.mixer.size() == 2);
 }
+
+// FL-style mixer (ADR-0069) ---------------------------------------------------------------
+
+TEST_CASE ("The mixer holds the master and 125 channels, and any channel can send to any other", "[routing][mixer]")
+{
+    CHECK (Project::maxMixerChannels == 126);
+    CHECK (MixerChannel::maxSends == 124);
+    auto p = song();
+    while (routing::addBus (p) > 0) {}
+    CHECK (static_cast<int> (p.mixer.size()) == Project::maxMixerChannels);
+    int sent = 0;
+    for (int target = 2; target < Project::maxMixerChannels; ++target)
+        sent += routing::addSend (p, 1, target, 0.5f) ? 1 : 0;
+    CHECK (sent == Project::maxMixerChannels - 2);
+    CHECK_FALSE (routing::addSend (p, 2, 1, 0.5f));   // 1 already feeds 2: a loop
+}
+
+TEST_CASE ("Moving a channel takes everything that names it along", "[routing][mixer]")
+{
+    auto p = song();   // master + 1, 2, 3
+    const auto bus = routing::addBus (p, "Bus");   // 4
+    p.mixer[1].output = bus;
+    p.mixer[2].sends.push_back ({ 1, 0.5f });
+    p.mixer[3].sends.push_back ({ bus, 0.5f });
+    const auto comp = p.addEffect (bus, "compressor");
+    p.findEffect (comp)->sidechain = 1;
+    Track t;
+    t.id = p.newId();
+    t.mixerChannel = 1;
+    p.tracks.push_back (t);
+    Instrument inst;
+    inst.id = p.newId();
+    inst.mixerChannel = 3;
+    p.instruments.push_back (inst);
+    p.looper.pads[0].mixerChannel = 2;
+    const auto lane = p.addAutomationLane (AutomationTarget::volume, 1);
+    REQUIRE (lane != invalidId);
+
+    REQUIRE (routing::moveChannel (p, 1, 3));   // "Track 1" goes to the end: 2 and 3 move down
+    CHECK (p.mixer[3].name == "Track 1");
+    CHECK (p.mixer[1].name == "Track 2");
+    CHECK (p.mixer[2].name == "Track 3");
+    CHECK (p.mixer[3].output == bus);
+    CHECK (p.mixer[1].sends.front().target == 3);    // Track 2 still sends to Track 1
+    CHECK (p.mixer[2].sends.front().target == bus);
+    CHECK (p.findEffect (comp)->sidechain == 3);
+    CHECK (p.tracks.back().mixerChannel == 3);
+    CHECK (p.instruments.back().mixerChannel == 2);
+    CHECK (p.looper.pads[0].mixerChannel == 1);
+    CHECK (p.findLane (lane)->channel == 3);
+
+    CHECK_FALSE (routing::moveChannel (p, 0, 1));    // the master stays
+    CHECK_FALSE (routing::moveChannel (p, 2, 2));
+    CHECK_FALSE (routing::moveChannel (p, 1, 9));
+    REQUIRE (routing::moveChannel (p, 3, 1));        // and back
+    CHECK (p.mixer[1].name == "Track 1");
+    CHECK (p.mixer[1].output == bus);
+    CHECK (p.findEffect (comp)->sidechain == 1);
+}
+
+TEST_CASE ("Delay compensation lines every feed up with the slowest path", "[routing][mixer]")
+{
+    auto p = song();   // 1, 2, 3 to the master
+    const auto bus = routing::addBus (p, "Bus");   // 4
+    p.mixer[1].output = bus;
+    p.mixer[2].output = bus;
+    p.mixer[3].sends.push_back ({ bus, 0.5f });
+
+    std::vector<int> latency (p.mixer.size(), 0);
+    latency[1] = 100;   // a look-ahead effect on channel 1
+    latency[static_cast<size_t> (bus)] = 30;
+    const auto dc = routing::delayCompensation (p, p.mixGraph(), latency);
+
+    CHECK (dc.arrival[static_cast<size_t> (bus)] == 100);
+    CHECK (dc.outputDelay[1] == 0);      // the slow one waits for nobody
+    CHECK (dc.outputDelay[2] == 100);    // the dry one waits for it
+    REQUIRE (dc.sendDelay[3].size() == 1);
+    CHECK (dc.sendDelay[3][0] == 100);   // so does a send into the bus
+    CHECK (dc.arrival[0] == 130);        // the bus adds its own on the way to the master
+    CHECK (dc.outputDelay[3] == 130);    // channel 3 straight to the master
+    CHECK (dc.outputDelay[static_cast<size_t> (bus)] == 0);
+    CHECK (dc.masterLatency == 130);
+
+    p.mixer[3].directOut = 2;            // a device output is not compensated
+    const auto direct = routing::delayCompensation (p, p.mixGraph(), latency);
+    CHECK (direct.outputDelay[3] == 0);
+
+    const auto none = routing::delayCompensation (p, p.mixGraph(), std::vector<int> (p.mixer.size(), 0));
+    CHECK (none.totalDelay() == 0);
+    CHECK (none.masterLatency == 0);
+}
+
+TEST_CASE ("A channel state brings its sound and leaves the routing", "[routing][mixer]")
+{
+    auto p = song();
+    p.mixer[1].output = 3;
+    p.mixer[1].sends.push_back ({ 2, 0.5f });
+    p.mixer[1].muted = true;
+    p.mixer[1].dock = MixerDock::left;
+    const auto old = p.addEffect (1, "delay");
+    const auto lane = p.addAutomationLane (AutomationTarget::effectParam, 1, old, "mix");
+    REQUIRE (lane != invalidId);
+
+    MixerChannel state;
+    state.name = "Vocal chain";
+    state.volume = 0.5f;
+    state.eq.midGain = -3.0f;
+    state.separation = 0.4f;
+    state.effectsOn = false;
+    state.delayMs = 12.0f;
+    Effect e;
+    e.type = "compressor";
+    e.sidechain = 3;
+    state.effects = { e, e };
+
+    REQUIRE (routing::applyChannelState (p, 1, state));
+    const auto& m = p.mixer[1];
+    CHECK (m.name == "Vocal chain");
+    CHECK (m.volume == 0.5f);
+    CHECK (m.eq.midGain == -3.0f);
+    CHECK (m.separation == 0.4f);
+    CHECK_FALSE (m.effectsOn);
+    CHECK (m.delayMs == 12.0f);
+    REQUIRE (m.effects.size() == 2);
+    CHECK (m.effects[0].id != m.effects[1].id);
+    CHECK (m.effects[0].sidechain == -1);
+    CHECK (p.findEffect (old) == nullptr);
+    CHECK (p.findLane (lane) == nullptr);   // the lane drove an effect that went
+    CHECK (m.output == 3);                  // routing, mute and dock stay
+    CHECK (m.sends.size() == 1);
+    CHECK (m.muted);
+    CHECK (m.dock == MixerDock::left);
+    CHECK_FALSE (routing::applyChannelState (p, 9, state));
+}
+
+TEST_CASE ("Channel EQ values are kept in range", "[routing][mixer]")
+{
+    ChannelEq eq;
+    CHECK (eq.isDefault());
+    CHECK_FALSE (eq.active());
+    eq.lowFreq = 1.0f;
+    eq.midGain = 40.0f;
+    eq.midWidth = 0.0f;
+    eq.highFreq = 1.0e9f;
+    eq.clamp();
+    CHECK (eq.lowFreq == ChannelEq::minFreq);
+    CHECK (eq.midGain == ChannelEq::maxGainDb);
+    CHECK (eq.midWidth == ChannelEq::minWidth);
+    CHECK (eq.highFreq == ChannelEq::maxFreq);
+    CHECK (eq.active());
+    CHECK (mixerDockFromName (mixerDockName (MixerDock::right)) == MixerDock::right);
+    CHECK (mixerDockFromName ("sideways") == MixerDock::middle);
+}

@@ -2,11 +2,13 @@
 
 #include "EffectEditor.h"
 #include "EffectPicker.h"
+#include "ChannelPanel.h"
 
 #include <ms/model/Routing.h>
 #include "LoudnessPanel.h"
 
 #include <algorithm>
+#include <map>
 
 namespace ms::app
 {
@@ -47,13 +49,40 @@ namespace ms::app
             {
                 owner.studio.checkpoint();
                 owner.studio.automationGesture (model::AutomationTarget::volume, channel, model::invalidId, {}, true);
+                // FL: with several channels selected, moving one selected fader moves them all.
+                groupStart.clear();
+                if (owner.isSelected (channel) && owner.selectedChannels().size() > 1)
+                {
+                    const auto& mixer = owner.studio.project().mixer;
+                    for (const auto ch : owner.selectedChannels())
+                        if (ch < static_cast<int> (mixer.size()))
+                            groupStart[ch] = gainToDb (mixer[static_cast<size_t> (ch)].volume);
+                }
             };
-            fader.onDragEnd = [this] { owner.studio.automationGesture (model::AutomationTarget::volume, channel, model::invalidId, {}, false); };
+            fader.onDragEnd = [this]
+            {
+                owner.studio.automationGesture (model::AutomationTarget::volume, channel, model::invalidId, {}, false);
+                groupStart.clear();
+            };
             fader.onValueChange = [this]
             {
                 if (auto* m = mixerChannel())
                 {
                     m->volume = dbToGain (fader.getValue());
+                    if (const auto own = groupStart.find (channel); own != groupStart.end())
+                    {
+                        // Each selected fader keeps its distance in dB; one at -inf stays there.
+                        const auto delta = fader.getValue() - own->second;
+                        auto& mixer = owner.studio.project().mixer;
+                        for (const auto& [ch, startDb] : groupStart)
+                            if (ch != channel && ch < static_cast<int> (mixer.size()) && startDb > minDb + 0.01)
+                                mixer[static_cast<size_t> (ch)].volume = dbToGain (juce::jlimit (minDb, maxDb, startDb + delta));
+                        owner.studio.changed();
+                        for (const auto& [ch, startDb] : groupStart)
+                            if (auto* other = owner.stripFor (ch); other != nullptr && other != this)
+                                other->refresh();
+                        return;
+                    }
                     owner.studio.changed();
                 }
             };
@@ -76,9 +105,10 @@ namespace ms::app
             };
             addAndMakeVisible (pan);
 
-            muteButton.setTooltip ("Mute");
+            muteButton.setTooltip ("Mute. Right-click or Ctrl-click: solo this channel (again: unsolo). Ctrl+right-click: unmute all.");
             soloButton.setTooltip ("Solo (Ctrl-click: exclusive). Buses and sends on the soloed path keep playing.");
-            muteButton.onClick = [this] { editFlag ([] (model::MixerChannel& m) { m.muted = ! m.muted; }); };
+            muteButton.addMouseListener (&muteClicks, false);
+            muteButton.onClick = [this] { muteClicked (muteClicks.mods); };
             soloButton.onClick = [this]
             {
                 const bool exclusive = juce::ModifierKeys::currentModifiers.isCommandDown();
@@ -119,6 +149,37 @@ namespace ms::app
             meter.setInterceptsMouseClicks (true, false);
             addAndMakeVisible (meter);
             refresh();
+        }
+
+        /** FL's mute switch (Mixer page of the public manual): click mutes; right-click, Ctrl-click or
+            Alt-click solos the channel alone (again: unsolo); Ctrl+right-click unmutes every channel. */
+        void muteClicked (juce::ModifierKeys mods)
+        {
+            auto& mixer = owner.studio.project().mixer;
+            if (channel >= static_cast<int> (mixer.size()))
+                return;
+            owner.studio.checkpoint();
+            if (mods.isPopupMenu() && mods.isCommandDown())
+            {
+                for (auto& m : mixer)
+                    m.muted = false;
+                owner.studio.setMessage ("Every channel unmuted");
+            }
+            else if (channel > 0 && (mods.isPopupMenu() || mods.isCommandDown() || mods.isAltDown()))
+            {
+                auto& self = mixer[static_cast<size_t> (channel)];
+                const bool alone = self.solo && std::none_of (mixer.begin() + 1, mixer.end(),
+                                                              [&self] (const model::MixerChannel& m) { return &m != &self && m.solo; });
+                for (auto& m : mixer)
+                    m.solo = false;
+                self.solo = ! alone;
+                self.muted = false;
+                owner.studio.setMessage (self.solo ? "Solo: " + juce::String::fromUTF8 (self.name.c_str()) + " (and what it feeds and is fed by)"
+                                                   : juce::String ("Solo off"));
+            }
+            else
+                mixer[static_cast<size_t> (channel)].muted = ! mixer[static_cast<size_t> (channel)].muted;
+            owner.studio.changed();
         }
 
         /** The first clip-holding track that plays through this channel (armed by the strip's R). */
@@ -210,8 +271,27 @@ namespace ms::app
 
         bool isHighlighted() const
         {
+            if (owner.isSelected (channel))
+                return true;
             const auto* inst = owner.studio.project().findInstrument (owner.studio.selectedInstrument());
             return inst != nullptr && inst->mixerChannel == channel && channel > 0;
+        }
+
+        /** What the current channel does into this one: -2 nothing to show, -1 no link yet,
+            0.. its send index; `isOutput` when the current channel's output is this channel. */
+        int routeState (bool& isOutput) const
+        {
+            isOutput = false;
+            const auto& mixer = owner.studio.project().mixer;
+            const auto from = owner.currentChannel();
+            if (channel <= 0 || from <= 0 || from == channel || from >= static_cast<int> (mixer.size()))
+                return -2;
+            const auto& src = mixer[static_cast<size_t> (from)];
+            isOutput = src.output == channel && src.directOut == 0;
+            for (size_t i = 0; i < src.sends.size(); ++i)
+                if (src.sends[i].target == channel)
+                    return static_cast<int> (i);
+            return -1;
         }
 
         // ------------------------------------------------------------------ layout
@@ -248,8 +328,12 @@ namespace ms::app
         int controlsTop() const { return (channel == 0 ? fxBounds() : sendsBounds()).getBottom() + 8; }
         juce::Rectangle<int> readoutBounds() const { return { 4, getHeight() - 26, getWidth() - 8, 20 }; }
         juce::Rectangle<int> outputBounds() const { return { 6, readoutBounds().getY() - 24, getWidth() - 12, 20 }; }
+        /** "From" cell (ADR-0069): routes the current channel into this one, as FL's send switch. */
+        juce::Rectangle<int> routeBounds() const { return { 6, outputBounds().getY() - 20, getWidth() - 12, 18 }; }
+        /** The effects switch, right of the channel number. */
+        juce::Rectangle<int> fxSwitchBounds() const { return { getWidth() - 20, 7, 12, 12 }; }
         juce::Rectangle<int> loudnessBounds() const { return { 4, readoutBounds().getY() - 52, getWidth() - 8, 48 }; }
-        int bottomReserve() const { return channel == 0 ? 82 : 56; }
+        int bottomReserve() const { return channel == 0 ? 82 : 78; }
 
         // ------------------------------------------------------------------ painting
         void paint (juce::Graphics& g) override
@@ -276,10 +360,12 @@ namespace ms::app
             g.setFont (font (type::label, Weight::medium));
             g.drawText (channel == 0 ? juce::String ("Out 1/2") : juce::String::fromUTF8 (m->name.c_str()), name, juce::Justification::centred, true);
 
+            paintFxSwitch (g, *m);
             paintEffects (g, *m);
             if (channel > 0)
             {
                 paintSends (g, *m);
+                paintRoute (g);
                 paintOutput (g, *m);
             }
             else
@@ -322,9 +408,10 @@ namespace ms::app
                 else if (filled)
                 {
                     const auto& e = m.effects[static_cast<size_t> (i)];
-                    g.setColour (e.bypassed ? colour::textFaint : colour::success);
+                    const bool running = ! e.bypassed && m.effectsOn;
+                    g.setColour (running ? colour::success : colour::textFaint);
                     g.fillEllipse (slot.getX() + 5.0f, slot.getCentreY() - 2.5f, 5.0f, 5.0f);
-                    g.setColour (e.bypassed ? colour::textFaint : colour::text);
+                    g.setColour (running ? colour::text : colour::textFaint);
                     auto label = effectName (e);
                     if (e.sidechain > 0) label << " \xe2\x86\x90" << e.sidechain;   // "<-N": keyed by channel N
                     g.drawText (label, slot.withTrimmedLeft (14.0f).withTrimmedRight (4.0f), juce::Justification::centredLeft, true);
@@ -342,6 +429,63 @@ namespace ms::app
                     g.drawText ("+ Effect", slot, juce::Justification::centred);
                 }
             }
+            if (dragFx >= 0 && dropFx >= 0 && dropFx != dragFx)
+            {
+                // Where the dragged effect lands: above the slot it is over, below it when moving down.
+                const auto slot = fxSlot (dropFx).toFloat();
+                const auto y = dropFx > dragFx ? slot.getBottom() + 1.0f : slot.getY() - 1.0f;
+                g.setColour (colour::accent);
+                g.fillRect (slot.getX(), y - 1.0f, slot.getWidth(), 2.0f);
+            }
+        }
+
+        void paintFxSwitch (juce::Graphics& g, const model::MixerChannel& m)
+        {
+            const auto r = fxSwitchBounds().toFloat().reduced (1.5f);
+            g.setColour (m.effectsOn ? colour::success : colour::textFaint);
+            if (m.effectsOn)
+                g.fillEllipse (r.reduced (2.0f));
+            g.drawEllipse (r, 1.2f);
+        }
+
+        void paintRoute (juce::Graphics& g)
+        {
+            bool isOutput = false;
+            const auto index = routeState (isOutput);
+            if (index == -2)
+                return;
+            const auto from = owner.currentChannel();
+            const auto r = routeBounds().toFloat();
+            const auto& src = owner.studio.project().mixer[static_cast<size_t> (from)];
+            const bool hovered = hover == Hover { Region::route, 0 };
+            const auto arrow = juce::String::fromUTF8 ("\xe2\x86\x90 ");   // "<- N": fed by channel N
+            if (index >= 0 || isOutput)
+            {
+                paintSlotFrame (g, r, true, hovered);
+                g.setFont (font (type::caption, Weight::medium));
+                g.setColour (colour::text);
+                auto text = r.reduced (5.0f, 0.0f);
+                if (index >= 0)
+                {
+                    const auto& sd = src.sends[static_cast<size_t> (index)];
+                    const auto db = gainToDb (sd.level);
+                    const auto fill = static_cast<float> ((db - minDb) / (maxDb - minDb));
+                    g.setColour (colour::accentSoft);
+                    g.fillRoundedRectangle (r.withWidth (r.getWidth() * juce::jlimit (0.0f, 1.0f, fill)), size::radiusSmall);
+                    g.setColour (colour::text);
+                    g.setFont (monoFont (type::caption));
+                    g.drawText (db <= minDb + 0.01 ? juce::String ("-inf") : juce::String (juce::roundToInt (db)), text.removeFromRight (22.0f),
+                                juce::Justification::centredRight);
+                    g.setFont (font (type::caption, Weight::medium));
+                }
+                g.drawText (arrow + juce::String (from) + (isOutput ? " out" : ""), text, juce::Justification::centredLeft, true);
+                return;
+            }
+            const bool possible = owner.studio.project().canRoute (from, channel);
+            paintSlotFrame (g, r, false, hovered && possible);
+            g.setFont (font (type::caption));
+            g.setColour (possible ? colour::textDim : colour::textFaint);
+            g.drawText (possible ? "+ from " + juce::String (from) : juce::String ("loop"), r, juce::Justification::centred, true);
         }
 
         void paintSends (juce::Graphics& g, const model::MixerChannel& m)
@@ -474,7 +618,7 @@ namespace ms::app
         }
 
         // ------------------------------------------------------------------ interaction
-        enum class Region { none, fx, send, output, loudness };
+        enum class Region { none, fx, send, output, loudness, route, fxSwitch, name };
         struct Hover
         {
             Region region = Region::none;
@@ -490,6 +634,10 @@ namespace ms::app
                 if (sendSlot (i).contains (p)) return { Region::send, i };
             if (channel > 0 && outputBounds().contains (p)) return { Region::output, 0 };
             if (channel == 0 && loudnessBounds().contains (p)) return { Region::loudness, 0 };
+            bool isOutput = false;
+            if (channel > 0 && routeBounds().contains (p) && routeState (isOutput) != -2) return { Region::route, 0 };
+            if (fxSwitchBounds().expanded (3).contains (p)) return { Region::fxSwitch, 0 };
+            if (nameBounds().contains (p)) return { Region::name, 0 };
             return {};
         }
 
@@ -499,7 +647,9 @@ namespace ms::app
             if (! (h == hover))
             {
                 hover = h;
-                setMouseCursor (h.region == Region::send && h.index < sendCount() ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+                bool isOutput = false;
+                const bool levelDrag = (h.region == Region::send && h.index < sendCount()) || (h.region == Region::route && routeState (isOutput) >= 0);
+                setMouseCursor (levelDrag ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
                 setTooltip (tooltipFor (h));
                 repaint();
             }
@@ -519,6 +669,10 @@ namespace ms::app
                 case Region::send:     return "Drag left or right to set the send level. Click for options.";
                 case Region::output:   return "Where this channel goes: the master or a bus";
                 case Region::loudness: return "Master loudness (EBU R 128). Click for momentary, range, target and Reset.";
+                case Region::route:    return "Click to send the selected channel here (again to remove). Drag for the level. "
+                                              "Right-click to route it here only.";
+                case Region::fxSwitch: return "Effects switch: all of this channel's effects off or on";
+                case Region::name:     return "Click to select (Ctrl or Shift adds). F2 renames, Alt+Left/Right moves, right-click for more.";
                 case Region::none:     break;
             }
             return {};
@@ -531,6 +685,7 @@ namespace ms::app
             auto* m = mixerChannel();
             if (m == nullptr)
                 return;
+            owner.grabKeyboardFocus();   // F2 and Alt+Left/Right work on the selection
 
             for (const auto& i : owner.studio.project().instruments)
                 if (i.mixerChannel == channel && channel > 0)
@@ -541,9 +696,39 @@ namespace ms::app
 
             const auto h = hitTest (e.getPosition());
             dragSend = -1;
+            dragFx = dropFx = -1;
+            draggingRoute = false;
+            dragged = false;
+            const bool adding = e.mods.isCommandDown() || e.mods.isShiftDown();
+            if (h.region != Region::route && h.region != Region::fxSwitch && ! (h.region == Region::name && e.mods.isPopupMenu() && owner.isSelected (channel)))
+                owner.selectChannel (channel, adding && (h.region == Region::name || h.region == Region::none));
+
             switch (h.region)
             {
-                case Region::fx:       clickEffect (h.index, e.mods.isPopupMenu()); return;
+                case Region::fx:
+                {
+                    const auto count = static_cast<int> (m->effects.size());
+                    const bool overflowRow = h.index == fxRows() - 1 && fxOverflow (count);
+                    if (! e.mods.isPopupMenu() && h.index < count && ! overflowRow)
+                    {
+                        dragFx = dropFx = h.index;   // a click edits it on release; a drag moves it
+                        return;
+                    }
+                    clickEffect (h.index, e.mods.isPopupMenu());
+                    return;
+                }
+                case Region::fxSwitch: toggleEffects(); return;
+                case Region::route:
+                    if (e.mods.isPopupMenu())
+                        showRouteMenu();
+                    else
+                    {
+                        draggingRoute = true;
+                        bool isOutput = false;
+                        if (const auto index = routeState (isOutput); index >= 0)
+                            routeStartLevel = owner.studio.project().mixer[static_cast<size_t> (owner.currentChannel())].sends[static_cast<size_t> (index)].level;
+                    }
+                    return;
                 case Region::output:   showOutputMenu(); return;
                 case Region::loudness: LoudnessPanel::open (owner.studio, *this, loudnessBounds()); return;
                 case Region::send:
@@ -551,24 +736,55 @@ namespace ms::app
                     {
                         dragSend = h.index;
                         dragStartDb = gainToDb (m->sends[static_cast<size_t> (h.index)].level);
-                        dragged = false;
                     }
                     else
                         clickSend (h.index);
                     return;
-                case Region::none: break;
+                case Region::name:
+                case Region::none:
+                    if (e.mods.isPopupMenu())
+                        showChannelMenu();
+                    return;
             }
-
-            if (nameBounds().contains (e.getPosition()) && e.mods.isPopupMenu() && channel > 0)
-                showChannelMenu();
         }
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
-            if (dragSend < 0 || e.getDistanceFromDragStart() < 3)
+            if (e.getDistanceFromDragStart() < 3)
                 return;
             auto* m = mixerChannel();
-            if (m == nullptr || dragSend >= static_cast<int> (m->sends.size()))
+            if (m == nullptr)
+                return;
+
+            if (dragFx >= 0)
+            {
+                dragged = true;
+                const auto count = std::min (static_cast<int> (m->effects.size()), fxRows() - (fxOverflow (static_cast<int> (m->effects.size())) ? 1 : 0));
+                const auto row = (e.y - fxBounds().getY()) / (fxSlotHeight() + 2);
+                dropFx = std::clamp (row, 0, std::max (0, count - 1));
+                repaint (fxBounds().expanded (2));
+                return;
+            }
+
+            if (draggingRoute)
+            {
+                bool isOutput = false;
+                const auto index = routeState (isOutput);
+                if (index < 0)
+                    return;
+                if (! dragged)
+                {
+                    owner.studio.checkpoint();
+                    dragged = true;
+                }
+                const auto delta = (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) * (e.mods.isShiftDown() ? 0.05 : 0.3);
+                auto& sd = owner.studio.project().mixer[static_cast<size_t> (owner.currentChannel())].sends[static_cast<size_t> (index)];
+                sd.level = dbToGain (juce::jlimit (minDb, static_cast<double> (model::Send::maxLevelDb), gainToDb (routeStartLevel) + delta));
+                owner.studio.changed();
+                return;
+            }
+
+            if (dragSend < 0 || dragSend >= static_cast<int> (m->sends.size()))
                 return;
             if (! dragged)
             {
@@ -583,9 +799,38 @@ namespace ms::app
 
         void mouseUp (const juce::MouseEvent&) override
         {
-            if (dragSend >= 0 && ! dragged)
+            if (dragFx >= 0)
+            {
+                const auto from = dragFx, to = dropFx;
+                dragFx = dropFx = -1;
+                if (dragged && to >= 0 && to != from)
+                    moveEffect (from, to);
+                else if (! dragged)
+                    clickEffect (from, false);
+                repaint();
+            }
+            else if (draggingRoute && ! dragged)
+                routeClick();
+            else if (dragSend >= 0 && ! dragged)
                 clickSend (dragSend);
             dragSend = -1;
+            draggingRoute = false;
+            dragged = false;
+        }
+
+        /** FL: Shift+wheel over an effect moves it up or down the chain. */
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+        {
+            const auto h = hitTest (e.getPosition());
+            if (e.mods.isShiftDown() && h.region == Region::fx && mixerChannel() != nullptr
+                && h.index < static_cast<int> (mixerChannel()->effects.size()) && wheel.deltaY != 0.0f)
+            {
+                const auto to = h.index + (wheel.deltaY > 0.0f ? -1 : 1);
+                if (to >= 0 && to < static_cast<int> (mixerChannel()->effects.size()))
+                    moveEffect (h.index, to);
+                return;
+            }
+            juce::Component::mouseWheelMove (e, wheel);
         }
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
@@ -654,6 +899,130 @@ namespace ms::app
         }
 
         // ---- effects
+        void moveEffect (int from, int to)
+        {
+            editFlag ([from, to] (model::MixerChannel& mc)
+            {
+                if (from < 0 || to < 0 || from >= static_cast<int> (mc.effects.size()) || to >= static_cast<int> (mc.effects.size()))
+                    return;
+                auto fx = std::move (mc.effects[static_cast<size_t> (from)]);
+                mc.effects.erase (mc.effects.begin() + from);
+                mc.effects.insert (mc.effects.begin() + to, std::move (fx));
+            });
+        }
+
+        /** The effects switch; with this channel among several selected, it sets them all alike. */
+        void toggleEffects()
+        {
+            auto* m = mixerChannel();
+            if (m == nullptr)
+                return;
+            const bool on = ! m->effectsOn;
+            owner.studio.checkpoint();
+            auto& mixer = owner.studio.project().mixer;
+            if (owner.isSelected (channel) && owner.selectedChannels().size() > 1)
+            {
+                for (const auto c : owner.selectedChannels())
+                    if (c < static_cast<int> (mixer.size()))
+                        mixer[static_cast<size_t> (c)].effectsOn = on;
+            }
+            else
+                mixer[static_cast<size_t> (channel)].effectsOn = on;
+            owner.studio.changed();
+            owner.studio.setMessage (on ? "Effects on" : "Effects off (each effect keeps its own bypass)");
+        }
+
+        // ---- the "from" cell: the current channel (or every selected one) into this channel
+        std::vector<int> routeSources() const
+        {
+            const auto from = owner.currentChannel();
+            std::vector<int> sources;
+            if (owner.isSelected (from) && owner.selectedChannels().size() > 1)
+            {
+                for (const auto c : owner.selectedChannels())
+                    if (c > 0 && c != channel)
+                        sources.push_back (c);
+            }
+            else if (from > 0 && from != channel)
+                sources.push_back (from);
+            return sources;
+        }
+
+        static void removeSendTo (model::MixerChannel& m, int target)
+        {
+            m.sends.erase (std::remove_if (m.sends.begin(), m.sends.end(), [target] (const model::Send& sd) { return sd.target == target; }), m.sends.end());
+        }
+
+        void routeClick()
+        {
+            bool isOutput = false;
+            const auto index = routeState (isOutput);
+            if (index == -2)
+                return;
+            auto& song = owner.studio.project();
+            const auto sources = routeSources();
+            if (index < 0 && isOutput && sources.size() == 1)
+            {
+                owner.studio.setMessage ("Channel " + juce::String (sources.front()) + " already plays into this channel as its output");
+                return;
+            }
+            owner.studio.checkpoint();
+            int done = 0;
+            for (const auto src : sources)
+            {
+                if (index >= 0)
+                    removeSendTo (song.mixer[static_cast<size_t> (src)], channel);
+                else if (model::routing::addSend (song, src, channel, 1.0f))
+                    ++done;
+            }
+            owner.studio.changed();
+            if (index < 0 && done < static_cast<int> (sources.size()))
+                owner.studio.setMessage (done == 0 ? juce::String ("That send would make a loop")
+                                                   : juce::String (done) + " of " + juce::String (static_cast<int> (sources.size())) + " channels sent here; the rest would make a loop");
+        }
+
+        void showRouteMenu()
+        {
+            bool isOutput = false;
+            const auto index = routeState (isOutput);
+            if (index == -2)
+                return;
+            const auto sources = routeSources();
+            const auto what = sources.size() == 1 ? "channel " + juce::String (sources.front()) : juce::String (static_cast<int> (sources.size())) + " selected channels";
+            juce::PopupMenu menu;
+            menu.addSectionHeader ("From " + what);
+            menu.addItem ("Route here only (as its output)", [this, sources]
+            {
+                owner.studio.checkpoint();
+                auto& song = owner.studio.project();
+                int refused = 0;
+                for (const auto src : sources)
+                {
+                    removeSendTo (song.mixer[static_cast<size_t> (src)], channel);
+                    if (! model::routing::setOutput (song, src, channel))
+                        ++refused;
+                }
+                owner.studio.changed();
+                if (refused > 0)
+                    owner.studio.setMessage (juce::String (refused) + (refused == 1 ? " route" : " routes") + " would make a loop and stayed as they were");
+            });
+            menu.addItem ("Send here (keeps its output)", index < 0, false, [this] { routeClick(); });
+            if (index >= 0)
+            {
+                const auto from = owner.currentChannel();
+                const auto& sd = owner.studio.project().mixer[static_cast<size_t> (from)].sends[static_cast<size_t> (index)];
+                menu.addItem ("Pre-fader", true, sd.preFader, [this, from, index]
+                {
+                    owner.studio.checkpoint();
+                    auto& send = owner.studio.project().mixer[static_cast<size_t> (from)].sends[static_cast<size_t> (index)];
+                    send.preFader = ! send.preFader;
+                    owner.studio.changed();
+                });
+                menu.addItem ("Remove send", [this] { routeClick(); });
+            }
+            showMenu (menu);
+        }
+
         void clickEffect (int index, bool popup)
         {
             auto* m = mixerChannel();
@@ -872,11 +1241,38 @@ namespace ms::app
 
         void showChannelMenu()
         {
+            auto* m = mixerChannel();
+            if (m == nullptr)
+                return;
+            const auto layout = owner.studio.keyLayout();
+            auto label = [layout] (const juce::String& text, keys::Action a)
+            {
+                const auto key = keys::keyFor (layout, keys::Scope::mixer, a);
+                return key.isEmpty() ? text : text + "  (" + key + ")";
+            };
+            const auto last = static_cast<int> (owner.studio.project().mixer.size()) - 1;
             juce::PopupMenu menu;
-            menu.addItem ("Rename...", [this] { rename(); });
-            menu.addItem ("Reset fader and pan", [this] { editFlag ([] (model::MixerChannel& m) { m.volume = 0.8f; m.pan = 0.0f; }); });
+            if (channel > 0)
+            {
+                menu.addItem (label ("Rename...", keys::Action::renameMixerChannel), [this] { rename(); });
+                menu.addItem (label ("Move left", keys::Action::moveMixerChannelLeft), channel > 1, false, [this] { owner.selectChannel (channel); owner.moveCurrent (-1); });
+                menu.addItem (label ("Move right", keys::Action::moveMixerChannelRight), channel < last, false, [this] { owner.selectChannel (channel); owner.moveCurrent (1); });
+                juce::PopupMenu dock;
+                for (const auto& [d, text] : { std::pair { model::MixerDock::left, "Left" }, std::pair { model::MixerDock::middle, "Middle" },
+                                               std::pair { model::MixerDock::right, "Right" } })
+                    dock.addItem (text, true, m->dock == d, [this, d = d] { editFlag ([d] (model::MixerChannel& mc) { mc.dock = d; }); });
+                menu.addSubMenu ("Dock to", dock);
+            }
+            menu.addItem (m->effectsOn ? "Turn all effects off" : "Turn all effects on", [this] { toggleEffects(); });
+            menu.addSeparator();
+            menu.addItem ("Save channel state...", [this] { ChannelPanel::saveState (owner.studio, channel, *this); });
+            menu.addItem ("Load channel state...", [this] { ChannelPanel::loadState (owner.studio, channel, *this); });
+            menu.addSeparator();
+            menu.addItem ("Reset fader and pan", [this] { editFlag ([] (model::MixerChannel& mc) { mc.volume = 0.8f; mc.pan = 0.0f; }); });
             showMenu (menu);
         }
+
+    public:
 
         void rename()
         {
@@ -894,6 +1290,7 @@ namespace ms::app
             }), true);
         }
 
+    private:
         MixerView& owner;
         int channel;
         juce::Slider fader;
@@ -909,30 +1306,60 @@ namespace ms::app
         bool dragged = false;
         float heldPeak = 0.0f;
         std::array<float, model::MixerChannel::maxEffects> reduction {};
+        struct ModsGrabber final : juce::MouseListener
+        {
+            juce::ModifierKeys mods;
+            void mouseDown (const juce::MouseEvent& e) override { mods = e.mods; }
+        } muteClicks;
+        std::map<int, double> groupStart;   // fader dB of each selected channel when a group move began
+        int dragFx = -1, dropFx = -1;       // effect being dragged to a new slot, and where it would land
+        bool draggingRoute = false;
+        float routeStartLevel = 0.0f;
     };
 
     // =================================================================================
     class MixerView::StripRow final : public juce::Component
     {
     public:
-        explicit StripRow (MixerView& o) : owner (o) {}
+        StripRow (MixerView& o, model::MixerDock d) : owner (o), dock (d) {}
 
-        void rebuild()
+        /** Channels docked here, in channel order. */
+        std::vector<int> channels() const
         {
-            const auto count = static_cast<int> (owner.studio.project().mixer.size()) - 1;
-            if (count != static_cast<int> (strips.size()))
+            std::vector<int> list;
+            const auto& mixer = owner.studio.project().mixer;
+            for (int c = 1; c < static_cast<int> (mixer.size()); ++c)
+                if (mixer[static_cast<size_t> (c)].dock == dock)
+                    list.push_back (c);
+            return list;
+        }
+
+        /** Width the row needs for its strips. */
+        int naturalWidth() const
+        {
+            const auto n = static_cast<int> (strips.size());
+            return n == 0 ? 0 : n * (size::stripWidth + 2) + space::sm;
+        }
+
+        void rebuild (int height)
+        {
+            const auto list = channels();
+            if (list != shown)
             {
                 strips.clear();
-                for (int c = 1; c <= count; ++c)
+                for (const auto c : list)
                 {
                     strips.push_back (std::make_unique<Strip> (owner, c));
                     addAndMakeVisible (*strips.back());
                 }
+                shown = list;
             }
             for (auto& s : strips)
                 s->refresh();
-            setSize (std::max (owner.viewport.getMaximumVisibleWidth(), count * (size::stripWidth + 2) + space::sm),
-                     std::max (360, owner.viewport.getMaximumVisibleHeight()));
+            if (dock == model::MixerDock::middle)
+                setSize (std::max (owner.viewport.getMaximumVisibleWidth(), naturalWidth()), std::max (360, owner.viewport.getMaximumVisibleHeight()));
+            else
+                setSize (naturalWidth(), height);
             layout();
         }
 
@@ -957,26 +1384,61 @@ namespace ms::app
                 s->repaint();
         }
 
+        Strip* find (int channel) const
+        {
+            for (size_t i = 0; i < shown.size(); ++i)
+                if (shown[i] == channel)
+                    return strips[i].get();
+            return nullptr;
+        }
+
+        /** Scrolls the middle row so a channel's strip is in view. */
+        int stripX (int channel) const
+        {
+            for (size_t i = 0; i < shown.size(); ++i)
+                if (shown[i] == channel)
+                    return space::sm + static_cast<int> (i) * (size::stripWidth + 2);
+            return -1;
+        }
+
     private:
         MixerView& owner;
+        model::MixerDock dock;
+        std::vector<int> shown;
         std::vector<std::unique_ptr<Strip>> strips;
     };
 
     // =================================================================================
     MixerView::MixerView (Studio& s) : studio (s)
     {
-        row = std::make_unique<StripRow> (*this);
+        row = std::make_unique<StripRow> (*this, model::MixerDock::middle);
+        leftRow = std::make_unique<StripRow> (*this, model::MixerDock::left);
+        rightRow = std::make_unique<StripRow> (*this, model::MixerDock::right);
         master = std::make_unique<Strip> (*this, 0);
+        panel = std::make_unique<ChannelPanel> (studio);
         viewport.setViewedComponent (row.get(), false);
         viewport.setScrollBarsShown (false, true);
         viewport.setScrollBarThickness (10);
         addAndMakeVisible (viewport);
+        addAndMakeVisible (*leftRow);
+        addAndMakeVisible (*rightRow);
         addAndMakeVisible (*master);
+        addAndMakeVisible (*panel);
+        setWantsKeyboardFocus (true);
 
         addChannelButton.setLabel ("Channel");
         addChannelButton.setFlat (true);
         addChannelButton.onClick = [this] { showChannelMenu(); };
         addAndMakeVisible (addChannelButton);
+
+        panelButton.setLabel ("Panel");
+        panelButton.setFlat (true);
+        panelButton.setClickingTogglesState (false);
+        panelButton.onClick = [this] { setPanelVisible (! panelShown); };
+        addAndMakeVisible (panelButton);
+
+        current = studio.project().mixer.size() > 1 ? 1 : 0;
+        selection = { current };
 
         studio.addListener (this);
         rebuild();
@@ -1069,10 +1531,130 @@ namespace ms::app
         return bus;
     }
 
+    MixerView::Strip* MixerView::stripFor (int channel) const
+    {
+        if (channel == 0)
+            return master.get();
+        for (const auto* r : { row.get(), leftRow.get(), rightRow.get() })
+            if (auto* strip = r->find (channel))
+                return strip;
+        return nullptr;
+    }
+
+    void MixerView::selectChannel (int channel, bool adding)
+    {
+        const auto n = static_cast<int> (studio.project().mixer.size());
+        if (channel < 0 || channel >= n)
+            return;
+        if (adding)
+        {
+            if (selection.count (channel) != 0 && selection.size() > 1)
+            {
+                selection.erase (channel);
+                if (current == channel)
+                    current = *selection.begin();
+            }
+            else
+            {
+                selection.insert (channel);
+                current = channel;
+            }
+        }
+        else
+        {
+            selection = { channel };
+            current = channel;
+        }
+        panel->setChannel (current);
+        for (const auto* r : { row.get(), leftRow.get(), rightRow.get() })
+            const_cast<StripRow*> (r)->repaintStrips();
+        master->repaint();
+    }
+
+    void MixerView::moveCurrent (int direction)
+    {
+        auto& song = studio.project();
+        const auto to = current + direction;
+        if (current <= 0 || to <= 0 || to >= static_cast<int> (song.mixer.size()))
+            return;
+        studio.checkpoint();
+        if (! model::routing::moveChannel (song, current, to))
+            return;
+        // The selection follows the channels it named.
+        std::set<int> moved;
+        for (auto c : selection)
+            moved.insert (c == current ? to : c == to ? current : c);
+        selection = std::move (moved);
+        current = to;
+        studio.changed();
+        panel->setChannel (current);
+        const auto x = row->stripX (current);
+        if (x >= 0)
+            viewport.setViewPosition (std::clamp (x - viewport.getWidth() / 2, 0, std::max (0, row->getWidth() - viewport.getWidth())), 0);
+    }
+
+    void MixerView::renameCurrent()
+    {
+        if (auto* strip = stripFor (current); strip != nullptr && current > 0)
+            strip->rename();
+    }
+
+    void MixerView::setPanelVisible (bool shown)
+    {
+        panelShown = shown;
+        panelButton.setToggleState (shown, juce::dontSendNotification);
+        resized();
+    }
+
+    bool MixerView::keyPressed (const juce::KeyPress& key)
+    {
+        const auto action = studio.keyAction (keys::Scope::mixer, key);
+        if (! action)
+            return false;
+        switch (*action)
+        {
+            case keys::Action::renameMixerChannel:    renameCurrent(); return true;
+            case keys::Action::moveMixerChannelLeft:  moveCurrent (-1); return true;
+            case keys::Action::moveMixerChannelRight: moveCurrent (1); return true;
+            case keys::Action::selectAll:
+            {
+                const auto n = static_cast<int> (studio.project().mixer.size());
+                selection.clear();
+                for (int c = 0; c < n; ++c)
+                    selection.insert (c);
+                selectionChanged();
+                master->repaint();
+                studio.setMessage ("Every channel selected: faders and effects switches now move together");
+                return true;
+            }
+            default: break;
+        }
+        return false;
+    }
+
     void MixerView::rebuild()
     {
-        row->rebuild();
+        // The selection may point past the end after channels were removed.
+        const auto n = static_cast<int> (studio.project().mixer.size());
+        for (auto it = selection.begin(); it != selection.end();)
+            it = *it >= n ? selection.erase (it) : std::next (it);
+        if (current >= n)
+            current = n > 1 ? 1 : 0;
+        if (selection.empty())
+            selection = { current };
+
+        const auto height = viewport.getHeight();
+        leftRow->rebuild (height);
+        rightRow->rebuild (height);
+        row->rebuild (height);
         master->refresh();
+        panel->setChannel (current);
+        panel->refresh();
+        layoutRows();
+        // The middle row fills the viewport once the docked rows have taken their room.
+        row->setSize (std::max (viewport.getMaximumVisibleWidth(), row->naturalWidth()), std::max (360, viewport.getMaximumVisibleHeight()));
+        leftRow->layout();
+        rightRow->layout();
     }
 
     void MixerView::paint (juce::Graphics& g)
@@ -1081,16 +1663,44 @@ namespace ms::app
         drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
         g.setColour (colour::hairline);
         g.fillRect (master->getX() - space::sm, headerBarHeight, 1, getHeight() - headerBarHeight);
+        if (leftRow->getWidth() > 0)
+            g.fillRect (leftRow->getRight(), headerBarHeight, 1, getHeight() - headerBarHeight);
+        if (rightRow->getWidth() > 0)
+            g.fillRect (rightRow->getX() - 1, headerBarHeight, 1, getHeight() - headerBarHeight);
+    }
+
+    void MixerView::layoutRows()
+    {
+        auto r = getLocalBounds();
+        r.removeFromTop (headerBarHeight);
+        if (panelShown)
+            panel->setBounds (r.removeFromRight (ChannelPanel::preferredWidth));
+        master->setBounds (r.removeFromRight (size::stripWidth + 34).reduced (space::sm, space::sm));
+        r.removeFromRight (space::sm);
+        // Docked rows keep their strips in view; when they would leave the middle under two
+        // strips wide, they give way (and scroll inside themselves is not offered: undock instead).
+        const auto minMiddle = 2 * (size::stripWidth + 2);
+        auto leftWidth = leftRow->naturalWidth(), rightWidth = rightRow->naturalWidth();
+        const auto room = std::max (0, r.getWidth() - minMiddle);
+        if (leftWidth + rightWidth > room)
+        {
+            const auto scale = static_cast<double> (room) / std::max (1, leftWidth + rightWidth);
+            leftWidth = static_cast<int> (leftWidth * scale);
+            rightWidth = static_cast<int> (rightWidth * scale);
+        }
+        leftRow->setBounds (r.removeFromLeft (leftWidth).withHeight (r.getHeight()));
+        rightRow->setBounds (r.removeFromRight (rightWidth));
+        viewport.setBounds (r);
     }
 
     void MixerView::resized()
     {
-        auto r = getLocalBounds();
-        auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
+        auto bar = getLocalBounds().removeFromTop (headerBarHeight).reduced (space::sm, 4);
         addChannelButton.setBounds (bar.removeFromRight (90));
-        master->setBounds (r.removeFromRight (size::stripWidth + 34).reduced (space::sm, space::sm));
-        r.removeFromRight (space::sm);
-        viewport.setBounds (r);
+        bar.removeFromRight (space::xs);
+        panelButton.setBounds (bar.removeFromRight (78));
+        panelButton.setToggleState (panelShown, juce::dontSendNotification);
+        layoutRows();
         rebuild();
     }
 
@@ -1104,6 +1714,8 @@ namespace ms::app
     void MixerView::selectionChanged()
     {
         row->repaintStrips();
+        leftRow->repaintStrips();
+        rightRow->repaintStrips();
     }
 
     void MixerView::timerCallback()
@@ -1111,6 +1723,8 @@ namespace ms::app
         if (! isShowing())
             return;
         row->updateMeters();
+        leftRow->updateMeters();
+        rightRow->updateMeters();
         master->updateMeter();
     }
 }

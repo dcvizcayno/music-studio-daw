@@ -35,6 +35,10 @@ namespace ms::engine
                 ch.effects.clear();
                 ch.sends.clear();
                 ch.output = 0;
+                ch.eq = {};                 // the channel's own controls are playback's job too (ADR-0069)
+                ch.invertPolarity = ch.swapSides = false;
+                ch.separation = 0.0f;
+                ch.delayMs = 0.0f;
             }
             return r;
         }

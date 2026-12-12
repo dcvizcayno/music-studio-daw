@@ -482,6 +482,37 @@ namespace ms::model
         return true;
     }
 
+    void ChannelEq::clamp() noexcept
+    {
+        auto freq = [] (float& f, float fallback) { f = std::isfinite (f) ? std::clamp (f, minFreq, maxFreq) : fallback; };
+        auto gain = [] (float& g) { g = std::isfinite (g) ? std::clamp (g, -maxGainDb, maxGainDb) : 0.0f; };
+        freq (lowFreq, 100.0f);
+        freq (midFreq, 1000.0f);
+        freq (highFreq, 8000.0f);
+        gain (lowGain);
+        gain (midGain);
+        gain (highGain);
+        midWidth = std::isfinite (midWidth) ? std::clamp (midWidth, minWidth, maxWidth) : 1.0f;
+    }
+
+    const char* mixerDockName (MixerDock d) noexcept
+    {
+        switch (d)
+        {
+            case MixerDock::left:   return "left";
+            case MixerDock::right:  return "right";
+            case MixerDock::middle: break;
+        }
+        return "middle";
+    }
+
+    MixerDock mixerDockFromName (const std::string& name) noexcept
+    {
+        if (name == "left") return MixerDock::left;
+        if (name == "right") return MixerDock::right;
+        return MixerDock::middle;
+    }
+
     const char* trackKindName (TrackKind k) noexcept
     {
         switch (k)

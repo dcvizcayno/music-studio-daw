@@ -50,6 +50,16 @@ namespace ms::app
 
             juce::AudioBuffer<float> buffer (2, block);
             const juce::MidiBuffer none;
+
+            // Delay compensation (ADR-0069): what effects with look-ahead delay the whole mix by
+            // is played first and dropped, so the file starts with the song's first sample.
+            for (auto skip = static_cast<juce::int64> (player.outputLatencySamples()); skip > 0; skip -= block)
+            {
+                const auto n = static_cast<int> (std::min<juce::int64> (block, skip));
+                buffer.clear();
+                player.process (buffer.getArrayOfWritePointers(), 2, n, none);
+            }
+
             for (juce::int64 done = 0; done < range.samples; done += block)
             {
                 const auto n = static_cast<int> (std::min<juce::int64> (block, range.samples - done));
