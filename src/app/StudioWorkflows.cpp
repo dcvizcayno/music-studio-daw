@@ -1,0 +1,452 @@
+// FL Studio playlist and recording workflows on the Studio (ADR-0072): Pattern-mode recording,
+// the record filter, input quantize, cancel recording, the always-on score log, the typing
+// keyboard in every view, several arrangements, consolidate and split by channel.
+#include "Studio.h"
+#include "Export.h"
+
+#include <ms/model/Arrangements.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace ms::app
+{
+    namespace
+    {
+        juce::String text (const std::string& s) { return juce::String::fromUTF8 (s.c_str()); }
+
+        /** Musical typing: the home row plays white keys from C, the row above the black keys
+            (the same layout as the piano roll had, now in every view). */
+        int typedSemitone (juce::juce_wchar c) noexcept
+        {
+            switch (juce::CharacterFunctions::toLowerCase (c))
+            {
+                case 'a': return 0;  case 'w': return 1;  case 's': return 2;  case 'e': return 3;
+                case 'd': return 4;  case 'f': return 5;  case 't': return 6;  case 'g': return 7;
+                case 'y': return 8;  case 'h': return 9;  case 'u': return 10; case 'j': return 11;
+                case 'k': return 12; case 'o': return 13; case 'l': return 14; case 'p': return 15;
+                case ';': return 16; case '\'': return 17;
+                default: return -1;
+            }
+        }
+
+        juce::String noteName (int key)
+        {
+            static const char* names[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            return juce::String (names[key % 12]) + juce::String (key / 12 - 1);
+        }
+    }
+
+    // ---- Recording options ---------------------------------------------------------------
+
+    void Studio::setRecordFilter (RecordFilter f)
+    {
+        filter = f;
+        setMessage ("Record filter: " + juce::String (f.audio && f.notes ? "audio and notes"
+                                                      : f.audio ? "audio only" : f.notes ? "notes only" : "nothing (turn audio or notes on)"));
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::setInputQuantize (double gridBeats)
+    {
+        inputGrid = std::isfinite (gridBeats) ? std::clamp (gridBeats, 0.0, 4.0) : 0.0;
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::cancelRecording()
+    {
+        if (! isRecording())
+        {
+            setMessage ("Nothing is being recorded");
+            return;
+        }
+        if (recordingAudio)
+            audio.stopRecording();
+        audio.projectPlayer().setMidiCapture (false);
+        std::vector<engine::ProjectPlayer::CapturedMidi> discard;
+        audio.projectPlayer().takeCapturedMidi (discard);
+        if (recordingAudio)
+            recordingFile.deleteFile();
+        recordedMidi.clear();
+        recordingTrack = model::invalidId;
+        patternRecording = false;
+        recordingPattern = model::invalidId;
+        recordingAudio = false;
+        live = {};
+        audio.projectPlayer().stop();
+        setMessage ("Recording cancelled: nothing was kept");
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    // ---- Recording into the pattern (Pattern mode) ---------------------------------------
+
+    void Studio::startPatternRecording()
+    {
+        const auto* pattern = song.findPattern (patternSel);
+        const auto* inst = song.findInstrument (instrumentSel);
+        if (! filter.notes)
+        {
+            setMessage ("Pattern mode records notes, and notes are off in the record filter");
+            return;
+        }
+        if (pattern == nullptr || inst == nullptr)
+        {
+            setMessage ("Select a pattern and an instrument to record into");
+            return;
+        }
+        patternRecording = true;
+        recordingPattern = pattern->id;
+        recordingInstrument = inst->id;
+        recordingAudio = false;
+        recordedMidi.clear();
+        live = {};
+        audio.projectPlayer().resetLoopCount();
+        audio.projectPlayer().setMidiCapture (true);
+        recordMidiFrom = playhead();
+        const auto countBeats = model::countInBeats (countInSetting, song.beatsPerBar());
+        if (! isPlaying() && countBeats > 0.0)
+            audio.projectPlayer().playWithCountIn (countBeats);
+        else if (! isPlaying())
+            audio.projectPlayer().play();
+        setMessage ("Recording " + text (inst->name) + " into " + text (pattern->name) + " (it loops; every pass adds notes)...");
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::finishPatternRecording()
+    {
+        drainRecordedMidi();
+        audio.projectPlayer().setMidiCapture (false);
+        patternRecording = false;
+        const auto patternId = recordingPattern;
+        recordingPattern = model::invalidId;
+        live = {};
+
+        const auto* pattern = song.findPattern (patternId);
+        if (pattern == nullptr || song.findInstrument (recordingInstrument) == nullptr || recordedMidi.empty())
+        {
+            recordedMidi.clear();
+            setMessage ("Nothing was played, so the pattern is unchanged");
+            return;
+        }
+
+        // You play to what you hear, which is the output latency late; positions wrap at the pattern end.
+        const auto length = pattern->lengthBeats();
+        const auto status = audio.deviceStatus();
+        const auto outBeats = status.sampleRate > 0.0 ? status.reportedOutputLatencySamples / status.sampleRate * song.bpm / 60.0 : 0.0;
+        for (auto& e : recordedMidi)
+        {
+            e.beat = std::fmod (e.beat - outBeats, length);
+            if (e.beat < 0.0)
+                e.beat += length;
+        }
+        auto notes = model::pairNotes (recordedMidi, length, length);
+        recordedMidi.clear();
+        model::quantizeRecorded (notes, inputGrid);
+        if (notes.empty())
+        {
+            setMessage ("Nothing was played, so the pattern is unchanged");
+            return;
+        }
+        checkpoint();
+        const auto added = model::recordIntoPattern (song, patternId, recordingInstrument, notes);
+        changed();
+        setMessage ("Recorded " + juce::String (added) + (added == 1 ? " note into " : " notes into ")
+                    + text (song.findPattern (patternId)->name));
+    }
+
+    // ---- The score log -------------------------------------------------------------------
+
+    void Studio::drainScoreLog()
+    {
+        std::vector<engine::ProjectPlayer::LoggedMidi> fresh;
+        audio.projectPlayer().takeLoggedMidi (fresh);
+        const auto rate = audio.projectPlayer().sampleRateInUse();
+        if (rate <= 0.0)
+            return;
+        for (const auto& e : fresh)
+            scoreLog.push_back ({ static_cast<double> (e.sample) / rate, e.instrument, e.data[0], e.data[1], e.data[2] });
+        if (! scoreLog.empty())
+        {
+            const auto oldest = scoreLog.back().seconds - model::scoreLogSeconds;
+            while (! scoreLog.empty() && scoreLog.front().seconds < oldest)
+                scoreLog.pop_front();
+        }
+    }
+
+    double Studio::scoreLogLength() const noexcept
+    {
+        return scoreLog.size() < 2 ? 0.0 : scoreLog.back().seconds - scoreLog.front().seconds;
+    }
+
+    void Studio::clearScoreLog()
+    {
+        scoreLog.clear();
+        setMessage ("Score log cleared");
+    }
+
+    int Studio::dumpScoreLog (double minutes)
+    {
+        drainScoreLog();
+        const auto* pattern = song.findPattern (patternSel);
+        if (pattern == nullptr)
+        {
+            setMessage ("Select a pattern to dump the score log into");
+            return 0;
+        }
+        const auto rate = audio.projectPlayer().sampleRateInUse();
+        const auto now = rate > 0.0 ? static_cast<double> (audio.projectPlayer().samplesProcessed()) / rate
+                                    : (scoreLog.empty() ? 0.0 : scoreLog.back().seconds);
+        const std::vector<model::ScoreEvent> events (scoreLog.begin(), scoreLog.end());
+        const auto notes = model::scoreLogNotes (events, now - std::clamp (minutes, 1.0, 30.0) * 60.0, now, song.tempoAt (0.0));
+        if (notes.empty())
+        {
+            setMessage ("The score log has no notes from the last " + juce::String (minutes, 0) + " minutes");
+            return 0;
+        }
+        checkpoint();
+        const auto added = model::dumpScoreLog (song, pattern->id, notes);
+        changed();
+        setMessage ("Score log: " + juce::String (added) + " notes from the last " + juce::String (minutes, 0)
+                    + " minutes are in " + text (song.findPattern (patternSel)->name));
+        return added;
+    }
+
+    // ---- The typing keyboard -------------------------------------------------------------
+
+    void Studio::setTypingKeyboard (bool on)
+    {
+        if (! on)
+            releaseTypedKeys();
+        typing = on;
+        setMessage (on ? "Typing keyboard on: A plays " + noteName (typingBase) + ", Z and X change octave, in every view. "
+                         "Letter shortcuts wait until it is off (Ctrl+T)"
+                       : juce::String ("Typing keyboard off"));
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    bool Studio::typingKey (const juce::KeyPress& key)
+    {
+        if (! typing || key.getModifiers().isAnyModifierKeyDown())
+            return false;
+        const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+        if (c == 'z' || c == 'x')
+        {
+            releaseTypedKeys();
+            typingBase = juce::jlimit (0, 108, typingBase + (c == 'x' ? 12 : -12));
+            setMessage ("Typing keyboard: A plays " + noteName (typingBase));
+            return true;
+        }
+        const auto semi = typedSemitone (c);
+        if (semi < 0)
+            return false;
+        const auto code = key.getKeyCode();
+        if (typedKeys.count (code) > 0)
+            return true;   // key repeat
+        const auto midiKey = typingBase + semi;
+        if (midiKey > 127)
+            return true;
+        typedKeys[code] = midiKey;
+        audio.queueMidi (juce::MidiMessage::noteOn (1, midiKey, static_cast<juce::uint8> (100)));
+        return true;
+    }
+
+    bool Studio::liftTypedKeys()
+    {
+        // Also polled by the timer, so a key let go in any view (or after focus moved) stops its note.
+        bool any = false;
+        for (auto it = typedKeys.begin(); it != typedKeys.end();)
+        {
+            if (! juce::KeyPress::isKeyCurrentlyDown (it->first))
+            {
+                audio.queueMidi (juce::MidiMessage::noteOff (1, it->second));
+                it = typedKeys.erase (it);
+                any = true;
+            }
+            else
+            {
+                ++it;
+            }
+        }
+        return any;
+    }
+
+    void Studio::releaseTypedKeys()
+    {
+        for (const auto& [code, midiKey] : typedKeys)
+            audio.queueMidi (juce::MidiMessage::noteOff (1, midiKey));
+        typedKeys.clear();
+    }
+
+    // ---- Arrangements --------------------------------------------------------------------
+
+    bool Studio::switchArrangement (int index)
+    {
+        if (index < 0 || index >= model::arrangements::count (song) || index == song.arrangementIndex)
+            return false;
+        if (isRecording())
+        {
+            setMessage ("Finish recording before switching arrangements");
+            return false;
+        }
+        checkpoint();
+        model::arrangements::switchTo (song, index);
+        changed();
+        validateSelection();
+        clipSel = model::invalidId;
+        listeners.call ([] (Listener& l) { l.selectionChanged(); });
+        setMessage ("Arrangement: " + text (song.arrangementName));
+        return true;
+    }
+
+    int Studio::addArrangement (const std::string& name, bool clone)
+    {
+        if (isRecording())
+        {
+            setMessage ("Finish recording before adding an arrangement");
+            return -1;
+        }
+        auto before = song;
+        const auto index = model::arrangements::add (song, name, clone);
+        if (index < 0)
+        {
+            setMessage ("A song holds at most " + juce::String (static_cast<int> (model::Project::maxArrangements)) + " arrangements");
+            return -1;
+        }
+        checkpointFrom (std::move (before));
+        changed();
+        validateSelection();
+        clipSel = model::invalidId;
+        listeners.call ([] (Listener& l) { l.selectionChanged(); });
+        setMessage ((clone ? "Cloned as " : "New arrangement: ") + text (song.arrangementName));
+        return index;
+    }
+
+    bool Studio::renameArrangement (int index, const std::string& name)
+    {
+        auto before = song;
+        if (! model::arrangements::rename (song, index, name))
+            return false;
+        checkpointFrom (std::move (before));
+        changed();
+        return true;
+    }
+
+    bool Studio::removeArrangement (int index)
+    {
+        if (isRecording())
+            return false;
+        const auto names = model::arrangements::names (song);
+        auto before = song;
+        if (! model::arrangements::remove (song, index))
+        {
+            setMessage ("A song keeps at least one arrangement");
+            return false;
+        }
+        checkpointFrom (std::move (before));
+        changed();
+        validateSelection();
+        clipSel = model::invalidId;
+        listeners.call ([] (Listener& l) { l.selectionChanged(); });
+        setMessage ("Removed " + text (names[static_cast<size_t> (index)]) + " (Undo brings it back)");
+        return true;
+    }
+
+    // ---- Consolidate and split by channel ------------------------------------------------
+
+    core::Result Studio::consolidate (const std::vector<model::Id>& clipIds, bool fromSongStart)
+    {
+        std::vector<model::Id> clips;
+        model::Id topTrack = model::invalidId;
+        int topIndex = static_cast<int> (song.tracks.size());
+        for (const auto id : model::arrangements::withGroups (song, clipIds))
+        {
+            model::Track* owner = nullptr;
+            if (const auto* c = song.findClip (id, &owner); c != nullptr && c->takeGroup == model::invalidId)
+            {
+                clips.push_back (id);
+                if (const auto index = song.trackIndex (owner->id); index < topIndex)
+                {
+                    topIndex = index;
+                    topTrack = owner->id;
+                }
+            }
+        }
+        if (clips.empty())
+        {
+            setMessage ("Select clips to consolidate");
+            return core::Result::failure ("No clips are selected.");
+        }
+
+        const auto span = model::arrangements::span (song, clips);
+        const auto from = fromSongStart ? 0.0 : span.fromBeat;
+        syncPluginStates();
+        const auto status = audio.deviceStatus();
+        const auto folder = recordingsFolder().getChildFile ("Consolidated");
+        if (! folder.createDirectory())
+            return core::Result::failure ("Cannot create " + folder.getFullPathName().toStdString());
+        const auto file = folder.getNonexistentChildFile (songTitle() + " consolidated "
+                                                          + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
+
+        ExportOptions o;
+        o.sampleRate = status.isOpen && status.sampleRate > 0.0 ? status.sampleRate : 48000.0;
+        o.fromBeat = from;
+        o.toBeat = span.toBeat;
+        o.tailSeconds = 2.0;
+        o.dither = false;
+        o.bitDepth = 32;
+        o.masterEffects = false;   // the clip plays into the master, so its effects are not printed twice
+
+        juce::MouseCursor::showWaitCursor();
+        const auto rendered = exportSong (model::arrangements::onlyClips (song, clips), file, o);
+        juce::MouseCursor::hideWaitCursor();
+        if (rendered.result.failed())
+        {
+            setMessage ("Consolidate failed: " + text (rendered.result.message()));
+            return rendered.result;
+        }
+
+        checkpoint();
+        const auto path = file.getFullPathName().toStdString();
+        const auto asset = audio.projectPlayer().loadAudio (path);
+        const auto seconds = asset != nullptr ? asset->lengthSeconds() : song.secondsBetween (from, span.toBeat);
+        const auto trackId = song.addTrack (file.getFileNameWithoutExtension().toStdString(), model::TrackKind::audio);
+        auto* t = song.findTrack (trackId);
+        t->mixerChannel = 0;   // FL routes a consolidated clip to the master
+        if (const auto* top = song.findTrack (topTrack))
+        {
+            t->colour = top->colour;
+            t->folder = top->folder;
+            t->name = top->name + " (consolidated)";
+        }
+        song.moveTrackBlock (trackId, std::max (0, topIndex));
+        const auto clipId = song.addAudioClip (trackId, path, from, std::max (0.25, song.beatsForSeconds (from, seconds)));
+        for (const auto id : clips)
+            if (auto* c = song.findClip (id))
+                c->muted = true;
+        changed();
+        selectClip (clipId);
+        setMessage ("Consolidated " + juce::String (static_cast<int> (clips.size())) + (clips.size() == 1 ? " clip" : " clips")
+                    + " to audio (" + juce::String (seconds, 1) + " s); the originals are muted");
+        return core::Result::success();
+    }
+
+    int Studio::splitPatternByChannel (model::Id patternId)
+    {
+        const auto* pattern = song.findPattern (patternId);
+        if (pattern == nullptr)
+            return 0;
+        const auto name = text (pattern->name);
+        auto before = song;
+        const auto split = model::arrangements::splitByChannel (song, patternId);
+        if (split.patterns.empty())
+        {
+            setMessage (name + " plays only one instrument: nothing to split");
+            return 0;
+        }
+        checkpointFrom (std::move (before));
+        changed();
+        selectPattern (split.patterns.front());
+        setMessage ("Split " + name + " into " + juce::String (static_cast<int> (split.patterns.size())) + " patterns, one per instrument");
+        return static_cast<int> (split.patterns.size());
+    }
+}

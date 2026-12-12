@@ -416,6 +416,8 @@ namespace ms::app
 
     bool MainComponent::keyPressed (const juce::KeyPress& key)
     {
+        if (studio.typingKey (key))   // the typing keyboard plays in every view (ADR-0072)
+            return true;
         const auto cmd = juce::ModifierKeys::commandModifier;
         if (key.getModifiers() == juce::ModifierKeys (cmd) && key.getKeyCode() >= '1' && key.getKeyCode() <= '9')
         {
@@ -484,10 +486,12 @@ namespace ms::app
             case A::addMarker:           studio.addMarker (studio.playhead()); break;
             case A::addAudioTrack:       perform (cmdAddAudioTrack); break;
             case A::addMidiTrack:        perform (cmdAddMidiTrack); break;
-            case A::typingKeyboard:
+            case A::typingKeyboard:      studio.setTypingKeyboard (! studio.typingKeyboard()); break;   // every view (ADR-0072)
+            case A::stepEdit:
                 showDock (Dock::pianoRoll);
-                pianoRoll.toggleTyping();
+                pianoRoll.toggleStepRecord();
                 break;
+            case A::pickerPanel:         arrangement.togglePicker(); break;
             default: break;   // view keys (tools, duplicate, quantize) are answered by the views
         }
     }

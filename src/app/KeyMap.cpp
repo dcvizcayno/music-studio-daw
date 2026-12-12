@@ -86,7 +86,8 @@ namespace ms::app::keys
                 { both, g, Action::saveAs, k ('s', cmd | shift) },
                 { flOnly, g, Action::exportWav, k ('r', cmd) },
                 { flOnly, g, Action::exportMp3, k ('r', cmd | shift) },
-                { both, g, Action::exportDialog, k ('e', cmd) },
+                { classicOnly, g, Action::exportDialog, k ('e', cmd) },   // FL keys: Ctrl+E is step edit (ADR-0072)
+                { flOnly, g, Action::stepEdit, k ('e', cmd) },
                 { both, g, Action::importMidi, k ('i', cmd) },
                 { both, g, Action::importAudio, k ('i', cmd | shift) },
                 { both, g, Action::undo, k ('z', cmd) },
@@ -123,6 +124,7 @@ namespace ms::app::keys
                 { both, g, Action::routing, k (K::F2Key) },
                 { both, g, Action::coProducer, k (K::spaceKey, cmd | shift) },
                 { both, g, Action::browserSearch, k ('f', cmd) },
+                { both, g, Action::pickerPanel, k ('p', alt) },
 
                 // Editing
                 { flOnly, g, Action::addMarker, k ('t', alt) },
@@ -179,6 +181,11 @@ namespace ms::app::keys
                 { flOnly, ar, Action::duplicate, k ('b', cmd) },
                 { both, ar, Action::duplicate, k ('d', cmd) },
                 { both, ar, Action::selectAll, k ('a', cmd) },
+                // FL playlist (ADR-0072): Shift+G groups clips, Alt+G ungroups, Ctrl+Alt+C consolidates
+                { both, ar, Action::groupClips, k ('g', shift) },
+                { both, ar, Action::ungroupClips, k ('g', alt) },
+                { both, ar, Action::consolidate, k ('c', cmd | alt) },
+                { both, ar, Action::consolidateFromStart, k ('c', cmd | alt | shift) },
 
 
                 // Rack (FL: Alt+C clones, Alt+Up/Down moves, Ctrl+L routes to free mixer tracks,
@@ -309,7 +316,13 @@ namespace ms::app::keys
             { Scope::global, Action::addMarker, "add marker" },
             { Scope::global, Action::addAudioTrack, "add audio track" },
             { Scope::global, Action::addMidiTrack, "add MIDI track" },
-            { Scope::global, Action::typingKeyboard, "typing keyboard plays notes" },
+            { Scope::global, Action::typingKeyboard, "typing keyboard plays notes (in every view)" },
+            { Scope::global, Action::stepEdit, "step edit: notes you play go in at the cursor" },
+            { Scope::global, Action::pickerPanel, "picker panel (patterns and audio)" },
+            { Scope::arrangement, Action::groupClips, "group clips" },
+            { Scope::arrangement, Action::ungroupClips, "ungroup clips" },
+            { Scope::arrangement, Action::consolidate, "consolidate to audio from the selection start" },
+            { Scope::arrangement, Action::consolidateFromStart, "consolidate to audio from the song start" },
             { Scope::pianoRoll, Action::duplicate, "duplicate the selection" },
             { Scope::pianoRoll, Action::deselect, "deselect" },
             { Scope::pianoRoll, Action::quickQuantize, "quick quantize" },

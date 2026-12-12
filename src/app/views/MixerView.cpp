@@ -1608,6 +1608,8 @@ namespace ms::app
 
     bool MixerView::keyPressed (const juce::KeyPress& key)
     {
+        if (studio.typingKey (key))   // the typing keyboard plays in every view (ADR-0072)
+            return true;
         const auto action = studio.keyAction (keys::Scope::mixer, key);
         if (! action)
             return false;

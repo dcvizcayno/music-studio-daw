@@ -46,7 +46,9 @@ namespace ms::app::keys
         // Browser (ADR-0066)
         browserSearch, nextSampleToChannel, previousSampleToChannel,
         // Mixer (ADR-0069)
-        renameMixerChannel, moveMixerChannelLeft, moveMixerChannelRight
+        renameMixerChannel, moveMixerChannelLeft, moveMixerChannelRight,
+        // Arrangement and recording (ADR-0072)
+        stepEdit, pickerPanel, groupClips, ungroupClips, consolidate, consolidateFromStart
     };
 
     struct Binding

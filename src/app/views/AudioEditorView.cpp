@@ -516,6 +516,8 @@ namespace ms::app
 
     bool AudioEditorView::keyPressed (const juce::KeyPress& key)
     {
+        if (studio.typingKey (key))   // the typing keyboard plays in every view (ADR-0072)
+            return true;
         if (clip() == nullptr)
             return false;
         const auto cmd = juce::ModifierKeys::commandModifier;

@@ -333,7 +333,55 @@ namespace ms::app
         /** The device's active inputs, in order (empty without an input device). */
         [[nodiscard]] std::vector<std::string> inputNames() const;
         [[nodiscard]] bool isPlaying() const noexcept { return audio.projectPlayer().isPlaying(); }
-        [[nodiscard]] bool isRecording() const noexcept { return recordingTrack != model::invalidId; }
+        [[nodiscard]] bool isRecording() const noexcept { return recordingTrack != model::invalidId || patternRecording; }
+
+        // FL-style recording (ADR-0072)
+        /** FL's record filter: what Record takes. Off for audio leaves the input alone; off for
+            notes ignores MIDI played while recording. A session setting, like the count-in. */
+        struct RecordFilter
+        {
+            bool audio = true, notes = true;
+        };
+        void setRecordFilter (RecordFilter);
+        [[nodiscard]] RecordFilter recordFilter() const noexcept { return filter; }
+        /** Input quantize: recorded note starts snap to this grid in beats (0 = off). */
+        void setInputQuantize (double gridBeats);
+        [[nodiscard]] double inputQuantize() const noexcept { return inputGrid; }
+        /** FL's Cancel recording: stops, deletes the recorded file and keeps nothing played. */
+        void cancelRecording();
+        /** FL's "Dump score log to selected pattern": what was played on the computer keyboard or
+            a MIDI device in the last `minutes` (2 to 30), each instrument its own notes, into the
+            selected pattern (one undo step). The log is always on and kept in memory only, for
+            30 minutes, until the app closes. Returns how many notes were added. */
+        int dumpScoreLog (double minutes);
+        void clearScoreLog();
+        /** Seconds of playing the score log holds. */
+        [[nodiscard]] double scoreLogLength() const noexcept;
+
+        /** The typing keyboard (Ctrl+T): letter keys play the selected instrument in every view
+            (A is C, W is C#..., Z and X change the octave). Text fields still take their keys. */
+        [[nodiscard]] bool typingKeyboard() const noexcept { return typing; }
+        void setTypingKeyboard (bool);
+        /** Views call this first in keyPressed: true when the typing keyboard played the key. */
+        bool typingKey (const juce::KeyPress&);
+        [[nodiscard]] int typingBaseKey() const noexcept { return typingBase; }
+        /** Notes held on the typing keyboard stop (focus lost, typing turned off). */
+        void releaseTypedKeys();
+        /** Stops the notes of letters no longer held (views call it from keyStateChanged; the
+            timer also polls). True when one stopped. */
+        bool liftTypedKeys();
+
+        // Arrangements (ADR-0072), each one undo step
+        bool switchArrangement (int index);
+        int addArrangement (const std::string& name, bool clone);
+        bool renameArrangement (int index, const std::string& name);
+        bool removeArrangement (int index);
+        /** FL's Consolidate (Ctrl+Alt+C): renders the clips (pattern and audio) to one audio clip on
+            a new track under the topmost one, playing to the master from the selection start (or
+            the song start), and mutes the clips. Blocks while it renders. One undo step. */
+        core::Result consolidate (const std::vector<model::Id>& clips, bool fromSongStart);
+        /** Splits a pattern by channel (see arrangements::splitByChannel), one undo step. */
+        int splitPatternByChannel (model::Id patternId);
         [[nodiscard]] double playhead() const noexcept { return audio.projectPlayer().playheadBeat(); }
 
         // Files
@@ -408,6 +456,9 @@ namespace ms::app
         [[nodiscard]] juce::var songExtras() const;
         void validateSelection();
         void finishRecording();
+        void startPatternRecording();
+        void finishPatternRecording();
+        void drainScoreLog();
         void pollLooper();
         void pollAutomation();
         std::map<model::Id, model::AutomationWriter> automationWriters;
@@ -451,6 +502,14 @@ namespace ms::app
         /** Driver round trip plus the user's offset, in seconds (may be negative). */
         [[nodiscard]] double recordLatencySeconds() const;
         bool recordPunch = false;                            // punch was on when this take started
+        bool patternRecording = false;                       // recording into the selected pattern (Pattern mode)
+        model::Id recordingPattern = model::invalidId;
+        RecordFilter filter;
+        double inputGrid = 0.0;
+        std::deque<model::ScoreEvent> scoreLog;              // the always-on score log (ADR-0072)
+        bool typing = false;
+        int typingBase = 60;                                 // the key A plays (C4)
+        std::map<int, int> typedKeys;                        // key code -> MIDI key held
         std::vector<model::MidiEventAt> recordedMidi;        // drained from the engine while recording
         void drainRecordedMidi();
         void updateLivePreview();   ///< input peaks for the preview, and the punch post-roll stop

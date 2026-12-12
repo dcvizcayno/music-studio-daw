@@ -1586,3 +1586,35 @@ TEST_CASE ("Track delay shifts a channel, and the channel EQ and stereo tools ru
     CHECK (flipped.left[static_cast<size_t> (0.8 * sr)] == Approx (flipped.right[static_cast<size_t> (0.8 * sr)]));
     folder.deleteRecursively();
 }
+
+TEST_CASE ("The score log keeps every live note with its instrument and sample time, stopped or playing", "[player][midi]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project song;
+    const auto synth = song.addInstrument ("Keys", model::InstrumentKind::synth);
+    player.setProject (song);
+    player.setLiveInstrument (synth);
+
+    auto feed = [&player] (std::initializer_list<juce::MidiMessage> messages, int at)
+    {
+        juce::MidiBuffer live;
+        for (const auto& m : messages)
+            live.addEvent (m, at);
+        std::vector<float> l (block), r (block);
+        float* outs[2] { l.data(), r.data() };
+        player.process (outs, 2, block, live);
+    };
+
+    feed ({ juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), juce::MidiMessage::controllerEvent (1, 1, 20) }, 10);
+    feed ({}, 0);
+    feed ({ juce::MidiMessage::noteOff (1, 60) }, 5);
+    std::vector<engine::ProjectPlayer::LoggedMidi> got;
+    player.takeLoggedMidi (got);
+    REQUIRE (got.size() == 2);   // controllers are not part of the score
+    CHECK (got[0].instrument == synth);
+    CHECK (got[0].data[1] == 60);
+    CHECK (got[0].sample == 10);
+    CHECK ((got[1].data[0] & 0xf0) == 0x80);
+    CHECK (got[1].sample == static_cast<std::uint64_t> (2 * block + 5));
+}
