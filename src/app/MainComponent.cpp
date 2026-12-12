@@ -3,12 +3,14 @@
 #include "views/SongInfoDialog.h"
 #include "views/MidiImportDialog.h"
 #include "views/InstrumentPicker.h"
+#include "views/ChordEditing.h"
 #include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
 
 #include <ms/model/Controls.h>
 #include <ms/model/GeneralMidi.h>
 #include <ms/model/Takes.h>
+#include <ms/model/Harmony.h>
 
 #include "ProjectFile.h"
 #include "AppLog.h"
@@ -32,7 +34,7 @@ namespace ms::app
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
-            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting,
+            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
@@ -86,6 +88,7 @@ namespace ms::app
         dockHolder.addChildComponent (takes);
         dockHolder.addChildComponent (audioEditor);
         dockHolder.addChildComponent (looper);
+        dockHolder.addChildComponent (chordsView);
         dockHolder.addChildComponent (score);
         dockHolder.addChildComponent (routing);
         routing.onShowInMixer = [this] (int) { showDock (Dock::mixer); };
@@ -95,7 +98,7 @@ namespace ms::app
         {
             // The switcher sits over the left part of the docked view's header row.
             auto r = dockHolder.getLocalBounds();
-            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &mixer, &takes, &audioEditor, &looper, &score, &routing })
+            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &chordsView, &mixer, &takes, &audioEditor, &looper, &score, &routing })
                 view->setBounds (r);
             auto tabs = r.removeFromTop (size::panelHeaderHeight + 4).reduced (space::sm, 4);
             dockTabs.setBounds (tabs.removeFromLeft (dockTabsWidth - space::sm * 2));
@@ -172,6 +175,7 @@ namespace ms::app
             showDock (Dock::pianoRoll);
         };
         arrangement.onOpenTakes = [this] { showDock (Dock::takes); };
+        arrangement.onOpenChords = [this] { showDock (Dock::chords); };
         arrangement.onOpenAudio = [this] { showDock (Dock::audio); audioEditor.grabKeyboardFocus(); };
         arrangement.onReplaceVideo = [this] { importVideo(); };
         arrangement.onToggleVideoPlayer = [this] { toggleVideoPlayer(); };
@@ -252,6 +256,7 @@ namespace ms::app
         dockTabs.setSelected (static_cast<int> (d));
         rack.setVisible (d == Dock::rack);
         pianoRoll.setVisible (d == Dock::pianoRoll);
+        chordsView.setVisible (d == Dock::chords);
         mixer.setVisible (d == Dock::mixer);
         takes.setVisible (d == Dock::takes);
         audioEditor.setVisible (d == Dock::audio);
@@ -470,7 +475,7 @@ namespace ms::app
             case A::nextEmptyPattern:    nextEmptyPattern(); break;
             case A::toggleArrangement:   setArrangementShown (arrangementHidden || arrangementFull ? 1 : 0); break;
             case A::maximiseArrangement: setArrangementShown (arrangementFull ? 1 : 2); break;
-            case A::cycleDock:           showDock (static_cast<Dock> ((static_cast<int> (currentDock) + 1) % 8)); break;
+            case A::cycleDock:           showDock (static_cast<Dock> ((static_cast<int> (currentDock) + 1) % dockCount)); break;
             case A::pluginPicker:        pluginPicker.open(); break;
             case A::browserSearch:       searchBrowser(); break;
             case A::browser:             toggleBrowser(); break;
@@ -757,6 +762,8 @@ namespace ms::app
             m.addSeparator();
             m.addItem (item (cmdRack, "Instrument rack", keyText (keys::Action::rack), true, currentDock == Dock::rack));
             m.addItem (item (cmdPiano, "Piano roll", keyText (keys::Action::pianoRoll), true, currentDock == Dock::pianoRoll));
+            m.addItem (item (cmdChords, "Chords", {}, true, currentDock == Dock::chords));
+            m.addItem (item (cmdChordLane, "Chord lane", {}, true, studio.project().chordLaneShown));
             m.addItem (item (cmdScore, "Sheet music", keyText (keys::Action::score), true, currentDock == Dock::score));
             m.addItem (item (cmdLooper, "Looper", keyText (keys::Action::looper), true, currentDock == Dock::looper));
             m.addItem (item (cmdAudio, "Audio editor", keyText (keys::Action::audioEditor), true, currentDock == Dock::audio));
@@ -913,6 +920,8 @@ namespace ms::app
             case cmdLooper:       showDock (Dock::looper); break;
             case cmdScore:        showDock (Dock::score); break;
             case cmdRouting:      showDock (Dock::routing); break;
+            case cmdChords:       showDock (Dock::chords); chordsView.grabKeyboardFocus(); break;
+            case cmdChordLane:    chords::setLaneShown (studio, ! studio.project().chordLaneShown); break;
             case cmdBigDock:      if (maximiseDock.onClick) maximiseDock.onClick(); break;
             case cmdPlay:         studio.togglePlay(); break;
             case cmdStop:         studio.stop(); break;
@@ -1930,6 +1939,51 @@ namespace ms::app
             showDock (Dock::score);
             shoot ("24-score");
             studio.undo();
+        }
+
+        // Chords (ADR-0070): a chord lane in C major with a borrowed and a secondary chord, a
+        // part written from it, and the Chords tab with a chord selected, in every look.
+        {
+            namespace h = model::harmony;
+            const auto before = studio.project();
+            auto& cs = studio.project();
+            cs.info[model::SongField::key] = "C";
+            cs.chords.clear();
+            cs.chordParts.clear();
+            auto g = h::diatonic (4);
+            g.bass = 11;
+            auto f = h::diatonic (3, 4);
+            model::ChordSymbol e;
+            e.secondaryOf = 5;
+            e.notes = 4;
+            const model::ChordSymbol lane[] { h::diatonic (0), g, h::diatonic (5), f, h::diatonic (1, 4), e,
+                                              h::borrowed (5, h::Borrow::parallel), h::borrowed (6, h::Borrow::parallel) };
+            double at = 0.0;
+            for (const auto& c : lane)
+            {
+                h::placeChord (cs, c, at, cs.beatsPerBar());
+                at += cs.beatsPerBar();
+            }
+            model::Id keys = model::invalidId;
+            for (const auto& inst : cs.instruments)
+                if (inst.kind == model::InstrumentKind::synth && inst.name == "Keys")
+                    keys = inst.id;
+            if (keys != model::invalidId)
+                h::writePart (cs, keys, h::PartStyle::block);
+            cs.chordLaneShown = true;
+            studio.checkpointFrom (before);
+            studio.changed();
+            studio.selectChord (cs.chords[3].id);
+            showDock (Dock::chords);
+            const auto chordsLook = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("48-chords-" + look.id);
+            }
+            setLook (chordsLook, false);
+            studio.undo();
+            studio.selectChord (model::invalidId);
         }
 
         // Setup: every page in the first look, and the Audio page in every look.

@@ -541,8 +541,9 @@ namespace ms::model::arrangements
         const auto first = p.patterns.empty() ? invalidId : p.patterns.front().id;
         std::vector<Id> drop;
         for (const auto& pattern : p.patterns)
-            if (pattern.id != keep && pattern.id != first && patternUses (p, pattern.id) == 0)
-                drop.push_back (pattern.id);
+            if (pattern.id != keep && pattern.id != first && patternUses (p, pattern.id) == 0
+                && std::none_of (p.chordParts.begin(), p.chordParts.end(), [&pattern] (const ChordPart& part) { return part.pattern == pattern.id; }))
+                drop.push_back (pattern.id);   // parts written from the chord lane stay (ADR-0070)
         for (const auto id : drop)
         {
             const auto it = std::find_if (p.patterns.begin(), p.patterns.end(), [id] (const Pattern& x) { return x.id == id; });

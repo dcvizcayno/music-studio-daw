@@ -525,6 +525,14 @@ namespace ms::app
         listeners.call ([] (Listener& l) { l.selectionChanged(); });
     }
 
+    void Studio::selectChord (model::Id id)
+    {
+        if (id == chordSel)
+            return;
+        chordSel = id;
+        listeners.call ([] (Listener& l) { l.selectionChanged(); });
+    }
+
     void Studio::selectTrack (model::Id id)
     {
         if (id == trackSel)

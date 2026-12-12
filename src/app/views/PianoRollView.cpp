@@ -60,7 +60,7 @@ namespace ms::app
             const auto songKey = owner.scaleRows ? owner.activeKey() : std::nullopt;
             // The keys are drawn as ivory and ebony in every look, so their names use a fixed dark
             // ink (the canvas token is light in the light looks and vanished on the white keys).
-            const auto keyLabelInk = juce::Colour (0xff15181d).withAlpha (0.8f);
+            const auto keyLabelInk = colour::pianoBlack.withAlpha (0.8f);
             for (int key = 0; key < 128; ++key)
             {
                 const auto y = owner.keyToY (key);
@@ -73,14 +73,14 @@ namespace ms::app
                 if (black)
                 {
                     // The white key continues underneath the black one.
-                    g.setColour (juce::Colour (0xffd9dce3));
+                    g.setColour (colour::pianoWhite);
                     g.fillRect (row);
-                    g.setColour (pressed ? colour::accent : juce::Colour (0xff15181d));
+                    g.setColour (pressed ? colour::accent : colour::pianoBlack);
                     g.fillRoundedRectangle (row.withWidth (getWidth() * 60 / 100).toFloat(), 2.0f);
                 }
                 else
                 {
-                    g.setColour (pressed ? colour::accent.withAlpha (0.7f) : juce::Colour (0xffd9dce3));
+                    g.setColour (pressed ? colour::accent.withAlpha (0.7f) : colour::pianoWhite);
                     g.fillRect (row);
                     // Separator only where two white keys meet (E-F and B-C).
                     if (key % 12 == 4 || key % 12 == 11)

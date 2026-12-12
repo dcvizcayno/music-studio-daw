@@ -124,6 +124,9 @@ namespace ms::app
         void selectInstrument (model::Id);
         void selectTrack (model::Id);
         void selectClip (model::Id);
+        /** The chord selected on the chord lane (ADR-0070), or invalidId. */
+        [[nodiscard]] model::Id selectedChord() const noexcept { return chordSel; }
+        void selectChord (model::Id);
 
         // Clip clipboard (one clip, in this window)
         bool copyClip (model::Id clipId);
@@ -487,7 +490,7 @@ namespace ms::app
         static constexpr size_t maxUndo = 200;
 
         model::Id patternSel = model::invalidId, instrumentSel = model::invalidId,
-                  trackSel = model::invalidId, clipSel = model::invalidId;
+                  trackSel = model::invalidId, clipSel = model::invalidId, chordSel = model::invalidId;
 
         model::Id recordingTrack = model::invalidId;
         model::Id recordingInstrument = model::invalidId;   // MIDI goes to this instrument's take

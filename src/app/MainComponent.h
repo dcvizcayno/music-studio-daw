@@ -10,6 +10,7 @@
 #include "views/PatternView.h"
 #include "views/PianoRollView.h"
 #include "views/LooperView.h"
+#include "views/ChordsView.h"
 #include "views/RoutingView.h"
 #include "views/SetupWindow.h"
 #include "views/ScoreView.h"
@@ -28,7 +29,8 @@ namespace ms::app
                                 private juce::Timer
     {
     public:
-        enum class Dock { rack = 0, pianoRoll = 1, mixer = 2, takes = 3, audio = 4, looper = 5, score = 6, routing = 7 };
+        enum class Dock { rack = 0, pianoRoll = 1, chords = 2, mixer = 3, takes = 4, audio = 5, looper = 6, score = 7, routing = 8 };
+        static constexpr int dockCount = 9;
 
         MainComponent();
         ~MainComponent() override;
@@ -109,12 +111,14 @@ namespace ms::app
         TakesView takes { studio };
         AudioEditorView audioEditor { studio };
         LooperView looper { studio };
+        ChordsView chordsView { studio };
         ScoreView score { studio };
         RoutingView routing { studio };
         AssistantPanel assistant { studio };
 
         ui::Segmented dockTabs { { { "Rack", ui::icons::steps(), "Instrument rack: step sequencer and instruments (F6)" },
                                    { "Piano", ui::icons::piano(), "Notes of the selected instrument (F7)" },
+                                   { "Chords", ui::icons::chords(), "Chord pads and the selected chord on the chord lane" },
                                    { "Mixer", ui::icons::mixer(), "Channel strips and effects (F9)" },
                                    { "Takes", ui::icons::takes(), "Comp the selected track's takes (F8)" },
                                    { "Audio", ui::icons::wave(), "Edit the selected audio clip's sound (F5)" },
