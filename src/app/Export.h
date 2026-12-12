@@ -19,6 +19,11 @@ namespace ms::app
         Buses: each channel that feeds the master directly (a bus or a track's own channel)
         with everything that flows into it, so the set adds up to the mix. */
     enum class StemMode { none, tracks, buses };
+    /** What happens to the sound after the range (FL's "tail", ADR-0075). Leave: it rings out
+        for tailSeconds after the range. Cut: the file stops at the range's end. Wrap: the
+        ring-out is mixed back onto the start, so the file is exactly the range long and loops
+        without a gap or a click (drum loops, game music). */
+    enum class TailMode { leave, wrap, cut };
 
     struct ExportOptions
     {
@@ -29,6 +34,7 @@ namespace ms::app
         int mp3Kbps = 320;             ///< constant bit rate, 128 .. 320
         double fromBeat = 0.0, toBeat = -1.0;   ///< range; toBeat < 0 = the end of the song's content
         double tailSeconds = 2.0;      ///< after the range, so reverbs and releases ring out
+        TailMode tail = TailMode::leave;
         bool dither = true;            ///< TPDF dither when writing 16 or 24-bit integers
         Normalize normalize = Normalize::off;
         float targetLufs = -14.0f;     ///< Normalize::loudness

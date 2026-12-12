@@ -12,6 +12,7 @@
 #include <ms/model/Editing.h>
 #include <ms/model/Scales.h>
 #include <ms/model/Routing.h>
+#include <ms/model/Groove.h>
 
 #include <algorithm>
 #include <bitset>
@@ -1121,16 +1122,22 @@ namespace ms::engine
                             continue;
                         const int stepKey = project.transpose != 0 && model::scale::isPitched (project, instrumentId)
                                                 ? 60 + std::clamp (project.transpose, -model::Project::maxTranspose, model::Project::maxTranspose) : 60;
+                        // Main swing (ADR-0075): every second step plays late, scaled by the channel's mix.
+                        const auto* owner = project.findInstrument (instrumentId);
+                        const auto swingMix = owner != nullptr ? static_cast<double> (owner->swingMix) : 1.0;
                         for (size_t s = 0; s < lane.size() && static_cast<int> (s) < pattern->lengthSteps; ++s)
                         {
                             if (lane[s] == 0)
                                 continue;
-                            const auto on = repeat + static_cast<double> (s) * model::beatsPerStep;
-                            if (on >= clipEnd)
+                            const auto grid = repeat + static_cast<double> (s) * model::beatsPerStep;
+                            if (grid >= clipEnd)
                                 break;
-                            if (on < clipStart - 1.0e-9)
+                            if (grid < clipStart - 1.0e-9)
                                 continue;
-                            addNote (rt, on, std::min (on + model::beatsPerStep, clipEnd), stepKey, lane[s] / 127.0f);
+                            const auto on = grid + model::groove::stepDelayBeats (static_cast<int> (s), project.swing, swingMix);
+                            if (on >= clipEnd)
+                                continue;
+                            addNote (rt, on, std::min (grid + model::beatsPerStep, clipEnd), stepKey, lane[s] / 127.0f);
                         }
                     }
 

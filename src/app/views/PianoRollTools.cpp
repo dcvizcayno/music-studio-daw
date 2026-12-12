@@ -534,12 +534,12 @@ namespace ms::app
 
     double PianoRollView::toolGrid() const
     {
-        return snap == Snap::off ? 0.25 : snapBeats (snap, studio.project().beatsPerBar());
+        return snap == Snap::off ? 0.25 : snapBeats (snap, barBeats());
     }
 
     std::pair<double, double> PianoRollView::toolRange() const
     {
-        const auto bpb = studio.project().beatsPerBar();
+        const auto bpb = barBeats();
         const auto* p = pattern();
         const auto length = p != nullptr ? p->lengthBeats() : bpb;
         if (selection.empty())
@@ -844,7 +844,7 @@ namespace ms::app
     {
         using A = keys::Action;
         const auto grid = toolGrid();
-        const auto bpb = studio.project().beatsPerBar();
+        const auto bpb = barBeats();
         switch (action)
         {
             case A::quickLegato:
@@ -895,7 +895,7 @@ namespace ms::app
             return;
         }
         const auto grid = toolGrid();
-        const auto bpb = studio.project().beatsPerBar();
+        const auto bpb = barBeats();
         const auto bpm = std::max (1.0, studio.project().bpm);
         const auto range = toolRange();
         const auto songKey = activeKey();

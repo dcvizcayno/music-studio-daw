@@ -1663,3 +1663,34 @@ TEST_CASE ("Song transpose moves pitched instruments only (ADR-0074)", "[player]
     REQUIRE (d.peak() > 0.01f);
     CHECK (same (d, play (drumsUp)));
 }
+
+TEST_CASE ("Main swing plays every second rack step late, by the channel's swing mix (ADR-0075)", "[player][swing]")
+{
+    model::Project song;
+    song.bpm = 120.0;   // a step is 0.125 s
+    song.loopEnabled = false;
+    const auto kick = song.addInstrument ("Kick", model::InstrumentKind::kick);
+    const auto pat = song.addPattern ("Beat");
+    song.toggleStep (pat, kick, 1);   // the second step: the one swing moves
+    const auto track = song.addTrack ("Drums", model::TrackKind::midi);
+    song.addPatternClip (track, pat, 0.0);
+
+    const auto straight = onset (playSong (song, 0.5), 0.01f);
+    CHECK (straight == Approx (0.125 * sr).margin (0.003 * sr));
+
+    song.swing = 1.0;   // half a step late: 0.0625 s
+    const auto swung = onset (playSong (song, 0.5), 0.01f);
+    CHECK (swung - straight == Approx (0.0625 * sr).margin (2));
+
+    song.findInstrument (kick)->swingMix = 0.5f;
+    CHECK (onset (playSong (song, 0.5), 0.01f) - straight == Approx (0.03125 * sr).margin (2));
+
+    song.findInstrument (kick)->swingMix = 0.0f;
+    CHECK (onset (playSong (song, 0.5), 0.01f) == Approx (straight).margin (2));
+
+    // The first step never moves.
+    song.findInstrument (kick)->swingMix = 1.0f;
+    song.toggleStep (pat, kick, 1);
+    song.toggleStep (pat, kick, 0);
+    CHECK (onset (playSong (song, 0.5), 0.01f) < static_cast<int> (0.003 * sr));
+}

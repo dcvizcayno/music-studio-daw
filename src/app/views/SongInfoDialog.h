@@ -68,6 +68,8 @@ namespace ms::app
 
         std::array<juce::TextEditor, model::songFieldCount> editors;   ///< text and person fields use theirs
         juce::ComboBox releaseBox, keyBox, monthBox, dayBox, yearBox, startBox;
+        juce::Array<juce::File> templates;   ///< the user's templates offered under Start from (ADR-0075)
+        static constexpr int firstTemplateId = 100;
         juce::Component dateRow;
         ui::IconButton fillButton { "Fill empty credits", ui::icons::pen() };
         ui::IconButton todayButton { "Today", ui::icons::history() };

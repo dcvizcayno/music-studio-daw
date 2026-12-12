@@ -2,6 +2,7 @@
 #include <ms/model/Scales.h>
 
 #include <ms/model/Controls.h>
+#include <ms/model/Groove.h>
 
 #include <ms/model/Harmony.h>
 #include <ms/model/Takes.h>
@@ -270,6 +271,8 @@ namespace ms::app
         set (root, "nextId", idText (p.peekNextId()));
         set (root, "bpm", p.bpm);
         set (root, "timeSignature", juce::String (p.timeSigNumerator) + "/" + juce::String (p.timeSigDenominator));
+        if (p.swing > 0.0)
+            set (root, "swing", p.swing);   // ADR-0075
         set (root, "loopEnabled", p.loopEnabled);
         set (root, "loopStart", p.loopStartBeat);
         set (root, "loopEnd", p.loopEndBeat);
@@ -319,6 +322,8 @@ namespace ms::app
             }
             if (i.solo)
                 set (o, "solo", true);
+            if (i.swingMix != 1.0f)   // NOLINT: exact default
+                set (o, "swingMix", static_cast<double> (i.swingMix));
             set (o, "colour", colourText (i.colour));
             set (o, "volume", i.volume);
             set (o, "pan", i.pan);
@@ -340,6 +345,8 @@ namespace ms::app
             set (o, "name", utf8 (pat.name));
             set (o, "colour", colourText (pat.colour));
             set (o, "lengthSteps", pat.lengthSteps);
+            if (model::groove::hasOwnMeter (pat))
+                set (o, "timeSignature", juce::String (pat.timeSigNumerator) + "/" + juce::String (pat.timeSigDenominator));
 
             auto steps = obj();
             for (const auto& [inst, lane] : pat.steps)
@@ -769,6 +776,7 @@ namespace ms::app
             p.timeSigNumerator = juce::jlimit (1, 32, sig.upToFirstOccurrenceOf ("/", false, false).getIntValue());
             p.timeSigDenominator = juce::jlimit (1, 32, sig.fromFirstOccurrenceOf ("/", false, false).getIntValue());
         }
+        p.swing = juce::jlimit (0.0, 1.0, num (root["swing"], 0.0));
         p.loopEnabled = flag (root["loopEnabled"], true);
         p.loopStartBeat = num (root["loopStart"], 0.0);
         p.loopEndBeat = num (root["loopEnd"], 16.0);
@@ -806,6 +814,7 @@ namespace ms::app
                 i.followProgramChanges = flag (v["followPrograms"], true);
                 i.midiChannel = std::clamp (static_cast<int> (num (v["midiChannel"], 1)), 1, 16);
                 i.solo = flag (v["solo"], false);
+                i.swingMix = static_cast<float> (juce::jlimit (0.0, 1.0, num (v["swingMix"], 1.0)));
                 if (const auto& so = v["sampler"]; so.isObject())
                 {
                     auto& sm = i.sampler;
@@ -831,6 +840,16 @@ namespace ms::app
                 pat.name = str (v["name"]);
                 pat.colour = colourFrom (v["colour"], pat.colour);
                 pat.lengthSteps = juce::jlimit (1, model::maxPatternSteps, static_cast<int> (num (v["lengthSteps"], 16)));
+                if (const auto own = v["timeSignature"].toString(); own.contains ("/"))
+                {
+                    const model::groove::Meter m { own.upToFirstOccurrenceOf ("/", false, false).getIntValue(),
+                                                   own.fromFirstOccurrenceOf ("/", false, false).getIntValue() };
+                    if (model::groove::isValid (m))
+                    {
+                        pat.timeSigNumerator = m.numerator;
+                        pat.timeSigDenominator = m.denominator;
+                    }
+                }
 
                 if (auto* steps = v["steps"].getDynamicObject())
                     for (const auto& prop : steps->getProperties())
