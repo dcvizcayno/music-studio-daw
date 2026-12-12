@@ -4,6 +4,9 @@
 
 #include <ms/model/Takes.h>
 
+#include <functional>
+#include <map>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -355,8 +358,7 @@ namespace ms::app
         }
         set (root, "patterns", patterns);
 
-        juce::Array<var> tracks;
-        for (const auto& t : p.tracks)
+        auto trackVar = [] (const model::Track& t)
         {
             auto o = obj();
             set (o, "id", idText (t.id));
@@ -378,6 +380,13 @@ namespace ms::app
                 set (o, "input", io);
             }
             set (o, "mixerChannel", t.mixerChannel);
+            if (t.contentLock)
+            {
+                auto lo = obj();   // lock to content (ADR-0072)
+                if (t.lockedPattern != model::invalidId) set (lo, "pattern", idText (t.lockedPattern));
+                if (! t.lockedAudio.empty()) set (lo, "file", utf8 (t.lockedAudio));
+                set (o, "lock", lo);
+            }
             if (t.frozen || ! t.frozenStems.empty())
             {
                 auto fo = obj();
@@ -427,6 +436,7 @@ namespace ms::app
                     if (c.patternOffsetBeats > 0.0) set (cv, "patternOffset", c.patternOffsetBeats);
                 }
                 if (c.colour != 0) set (cv, "colour", colourText (c.colour));
+                if (c.group != model::invalidId) set (cv, "clipGroup", idText (c.group));
                 return cv;
             };
 
@@ -470,9 +480,16 @@ namespace ms::app
                 set (o, "takeGroups", groups);
             }
             set (o, "clips", clips);
-            tracks.add (o);
-        }
-        set (root, "tracks", tracks);
+            return o;
+        };
+        auto tracksVar = [&trackVar] (const std::vector<model::Track>& list)
+        {
+            juce::Array<var> out;
+            for (const auto& t : list)
+                out.add (trackVar (t));
+            return out;
+        };
+        set (root, "tracks", tracksVar (p.tracks));
 
         juce::Array<var> mixer;
         for (const auto& m : p.mixer)
@@ -566,17 +583,41 @@ namespace ms::app
         }
 
         // Markers (optional key)
-        if (! p.markers.empty())
+        auto markersVar = [] (const std::vector<model::Marker>& list)
         {
             juce::Array<var> markers;
-            for (const auto& m : p.markers)
+            for (const auto& m : list)
             {
                 auto mo = obj();
                 set (mo, "beat", m.beat);
                 set (mo, "name", utf8 (m.name));
                 markers.add (mo);
             }
-            set (root, "markers", markers);
+            return markers;
+        };
+        if (! p.markers.empty())
+            set (root, "markers", markersVar (p.markers));
+
+        // Other arrangements (optional keys, ADR-0072): the shown one is the song's own tracks,
+        // markers and loop above; the rest are stored here in list order around it.
+        if (! p.otherArrangements.empty() || p.arrangementName != "Arrangement")
+        {
+            set (root, "arrangementName", utf8 (p.arrangementName));
+            set (root, "arrangementIndex", p.arrangementIndex);
+            juce::Array<var> others;
+            for (const auto& a : p.otherArrangements)
+            {
+                auto ao = obj();
+                set (ao, "name", utf8 (a.name));
+                set (ao, "loopEnabled", a.loopEnabled);
+                set (ao, "loopStart", a.loopStartBeat);
+                set (ao, "loopEnd", a.loopEndBeat);
+                set (ao, "tracks", tracksVar (a.tracks));
+                if (! a.markers.empty())
+                    set (ao, "markers", markersVar (a.markers));
+                others.add (ao);
+            }
+            set (root, "otherArrangements", others);
         }
 
         // Video (optional key, ADR-0051)
@@ -756,8 +797,7 @@ namespace ms::app
                 p.patterns.push_back (std::move (pat));
             }
 
-        if (const auto* arr = root["tracks"].getArray())
-            for (const auto& v : *arr)
+        auto trackFrom = [&] (const var& v)
             {
                 model::Track t;
                 t.id = track (idFrom (v["id"]));
@@ -781,6 +821,12 @@ namespace ms::app
                     if (t.input.none()) t.input.first = 0;
                 }
                 t.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
+                if (const auto& lo = v["lock"]; lo.isObject())
+                {
+                    t.contentLock = true;
+                    t.lockedPattern = lo.hasProperty ("pattern") ? idFrom (lo["pattern"]) : model::invalidId;
+                    t.lockedAudio = str (lo["file"]);
+                }
                 if (const auto& fv = v["freeze"]; fv.isObject())
                 {
                     t.frozenSignature = static_cast<std::uint64_t> (fv["signature"].toString().getHexValue64());
@@ -827,6 +873,8 @@ namespace ms::app
                     }
                     if (cv.hasProperty ("colour"))
                         c.colour = colourFrom (cv["colour"], 0);
+                    if (cv.hasProperty ("clipGroup"))
+                        c.group = idFrom (cv["clipGroup"]);   // only links clips; a fresh id is given below
                     c.clampFades();
                     return c;
                 };
@@ -874,19 +922,72 @@ namespace ms::app
                     p.updateTrackKind (t);   // older songs: the clips say what the track is
                 if (! t.holdsClips())
                     t.clips.clear();
-                p.tracks.push_back (std::move (t));
+                return t;
+            };
+        auto tracksFrom = [&] (const var& list)
+        {
+            std::vector<model::Track> read;
+            if (const auto* arr = list.getArray())
+                for (const auto& v : *arr)
+                    read.push_back (trackFrom (v));
+            return read;
+        };
+        p.tracks = tracksFrom (root["tracks"]);
+
+        // Other arrangements (ADR-0072), read with the same rules as the shown one's tracks.
+        if (const auto* arr = root["otherArrangements"].getArray())
+            for (const auto& v : *arr)
+            {
+                if (p.otherArrangements.size() + 1 >= model::Project::maxArrangements)
+                    break;
+                model::Arrangement a;
+                a.name = str (v["name"]);
+                if (a.name.empty())
+                    a.name = "Arrangement " + std::to_string (p.otherArrangements.size() + 2);
+                a.loopEnabled = flag (v["loopEnabled"], true);
+                a.loopStartBeat = num (v["loopStart"], 0.0);
+                a.loopEndBeat = num (v["loopEnd"], 16.0);
+                a.tracks = tracksFrom (v["tracks"]);
+                if (const auto* markers = v["markers"].getArray())
+                    for (const auto& mv : *markers)
+                    {
+                        const auto beat = num (mv["beat"], 0.0);
+                        if (std::isfinite (beat) && a.markers.size() < model::Project::maxMarkers)
+                            a.markers.push_back ({ model::invalidId, std::clamp (beat, 0.0, 1.0e6), str (mv["name"]) });
+                    }
+                p.otherArrangements.push_back (std::move (a));
             }
+        if (root.hasProperty ("arrangementName") && ! str (root["arrangementName"]).empty())
+            p.arrangementName = str (root["arrangementName"]);
+        p.arrangementIndex = std::clamp (static_cast<int> (num (root["arrangementIndex"], 0.0)), 0,
+                                         static_cast<int> (p.otherArrangements.size()));
+
+        // Runs `fix` on the shown tracks and on each stored arrangement's (swapped in, so the
+        // track lookups see the right list).
+        auto everyArrangement = [&p] (const std::function<void()>& fix)
+        {
+            fix();
+            for (auto& a : p.otherArrangements)
+            {
+                std::swap (p.tracks, a.tracks);
+                fix();
+                std::swap (p.tracks, a.tracks);
+            }
+        };
 
         // Folder links must point at a folder track, and never round in a circle.
-        for (auto& t : p.tracks)
+        everyArrangement ([&p]
         {
-            const auto* f = t.folder != model::invalidId ? p.findTrack (t.folder) : nullptr;
-            if (f == nullptr || f->kind != model::TrackKind::folder || f->id == t.id)
-                t.folder = model::invalidId;
-        }
-        for (auto& t : p.tracks)
-            if (t.folder != model::invalidId && p.isInside (*p.findTrack (t.folder), t.id))
-                t.folder = model::invalidId;
+            for (auto& t : p.tracks)
+            {
+                const auto* f = t.folder != model::invalidId ? p.findTrack (t.folder) : nullptr;
+                if (f == nullptr || f->kind != model::TrackKind::folder || f->id == t.id)
+                    t.folder = model::invalidId;
+            }
+            for (auto& t : p.tracks)
+                if (t.folder != model::invalidId && p.isInside (*p.findTrack (t.folder), t.id))
+                    t.folder = model::invalidId;
+        });
 
         if (const auto* arr = root["mixer"].getArray())
             for (const auto& v : *arr)
@@ -899,10 +1000,22 @@ namespace ms::app
 
         // Clip ids are not stored; give every clip and note a fresh id.
         p.setNextId (std::max (maxId + 1, idFrom (root["nextId"])));
+        everyArrangement ([&p]
+        {
+        std::map<model::Id, model::Id> clipGroups;   // stored group -> fresh id
         for (auto& t : p.tracks)
         {
             for (auto& c : t.clips)
+            {
                 c.id = p.newId();
+                if (c.group != model::invalidId)
+                {
+                    auto [it, added] = clipGroups.try_emplace (c.group, model::invalidId);
+                    if (added)
+                        it->second = p.newId();
+                    c.group = it->second;
+                }
+            }
             for (auto& g : t.takeGroups)
             {
                 g.id = p.newId();
@@ -918,6 +1031,10 @@ namespace ms::app
                     g.comp = { { g.fromBeat, g.toBeat, g.takes.back().id } };
             }
         }
+        });
+        for (auto& a : p.otherArrangements)
+            for (auto& m : a.markers)
+                m.id = p.newId();
         for (auto& m : p.mixer)
             for (auto& e : m.effects)
                 e.id = p.newId();
@@ -1063,9 +1180,15 @@ namespace ms::app
         }
 
         // Comp pieces are not stored: build them from the takes.
-        for (const auto& t : p.tracks)
-            for (const auto& g : t.takeGroups)
-                model::rebuildComp (p, t.id, g.id);
+        everyArrangement ([&p]
+        {
+            std::vector<std::pair<model::Id, model::Id>> groups;
+            for (const auto& t : p.tracks)
+                for (const auto& g : t.takeGroups)
+                    groups.emplace_back (t.id, g.id);
+            for (const auto& [trackId, groupId] : groups)
+                model::rebuildComp (p, trackId, groupId);
+        });
 
         if (extras != nullptr)
         {

@@ -25,7 +25,8 @@ add_executable(ms_model_tests
     model/ScalesTests.cpp
     model/PatternsTests.cpp
     model/RackTests.cpp
-    model/PianoRollToolsTests.cpp)
+    model/PianoRollToolsTests.cpp
+    model/ArrangementsTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
