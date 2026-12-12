@@ -88,6 +88,7 @@ namespace ms::app
             if (m.swapSides) set (o, "swapSides", true);
             if (m.delayMs != 0.0f) set (o, "delayMs", m.delayMs);
             if (! m.role.empty()) set (o, "role", utf8 (m.role));
+            if (m.stageDepth >= 0.0f) set (o, "stageDepth", static_cast<double> (m.stageDepth));
             if (routing)
             {
                 if (m.dock != model::MixerDock::middle) set (o, "dock", model::mixerDockName (m.dock));
@@ -167,6 +168,8 @@ namespace ms::app
             m.swapSides = flag (v["swapSides"], false);
             if (const auto role = str (v["role"]); model::roles::fromId (role))
                 m.role = role;   // unknown roles (from a newer version) fall back to a guess
+            if (v.hasProperty ("stageDepth"))
+                m.stageDepth = static_cast<float> (finite (juce::jlimit (0.0, 1.0, num (v["stageDepth"], 0.0)), 0.0));
             m.delayMs = finite (juce::jlimit (0.0, static_cast<double> (model::MixerChannel::maxDelayMs), num (v["delayMs"], 0.0)), 0.0);
             if (routing)
             {

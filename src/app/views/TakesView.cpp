@@ -322,7 +322,7 @@ namespace ms::app
     void TakesView::resized()
     {
         auto bar = getLocalBounds().removeFromTop (headerBarHeight).reduced (space::sm, 4);
-        bar.removeFromLeft (dockTabsWidth + 28);
+        bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         trackLabel.setBounds (bar.removeFromLeft (160));
         bar.removeFromLeft (space::sm);
         groupBox.setBounds (bar.removeFromLeft (220));

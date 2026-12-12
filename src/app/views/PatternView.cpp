@@ -902,7 +902,7 @@ namespace ms::app
     {
         auto r = getLocalBounds();
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
-        bar.removeFromLeft (dockTabsWidth + 28);
+        bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         patternBox.setBounds (bar.removeFromLeft (136));
         bar.removeFromLeft (space::xs);
         lengthBox.setBounds (bar.removeFromLeft (90));

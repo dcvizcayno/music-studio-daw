@@ -47,6 +47,8 @@ namespace ms::model::guides
         - hasRole:<roleId>         a mixer channel has (or is guessed to have) that role
         - rolesSet                 every channel that plays has a role (set or guessed)
         - songKeySet               the song info has a key
+        - stagePlaced              every channel that plays has been placed on the Stage (ADR-0079)
+        - roomBus                  the song has the Stage's Room bus
         - tempoNot:<bpm>           the song tempo differs from that value
         - instrumentKind:<kind>    an instrument of that kind is in the rack (kick, synth ...) */
     [[nodiscard]] std::optional<bool> evaluate (const Project&, std::string_view check);

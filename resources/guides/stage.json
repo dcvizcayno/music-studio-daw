@@ -1,0 +1,54 @@
+{
+  "id": "stage",
+  "title": "Place every part on the stage",
+  "summary": "Give each part its own spot, left to right and front to back, so nothing hides behind anything else. Six steps in the mixer's Stage view.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "roles",
+      "title": "Say what each channel plays",
+      "body": "The Stage suggests places from each channel's role. Most roles are guessed from channel names and the instruments that play through them; fix a wrong one with the mixer strip menu > Role. Parts that share one channel move together, so give important parts their own channel first.",
+      "showMe": "mixer",
+      "check": "rolesSet",
+      "hint": "Ticks itself when every channel that plays has a role."
+    },
+    {
+      "id": "anchor",
+      "title": "Anchor the centre",
+      "body": "Kick, snare, bass and the lead vocal sit in the middle and at the front: they carry the song and they are what a phone speaker or a club plays in mono. Place all by role does this for you, and you can move anything afterwards.",
+      "showMe": "stage",
+      "check": "manual",
+      "actions": [ { "id": "stagePlaceAll", "label": "Place all by role" } ]
+    },
+    {
+      "id": "spread",
+      "title": "Spread the rest left and right",
+      "body": "Give parts that play at the same time and in the same range opposite sides: two guitars, piano and keys, backing vocals. A dashed line between two dots means they sit on the same spot and will blur.",
+      "showMe": "stage",
+      "check": "manual"
+    },
+    {
+      "id": "depth",
+      "title": "Push supporting parts back",
+      "body": "Drag pads, strings and effects up the stage. Further back is a little quieter, sends more to the shared Room bus and loses some top end, the way distance sounds in a real room. Keep the lead parts near the front so they stay clear.",
+      "showMe": "stage",
+      "check": "roomBus",
+      "hint": "Ticks itself once the song has the Room bus."
+    },
+    {
+      "id": "placed",
+      "title": "Place every part",
+      "body": "Hollow dots have not been placed yet. Drag each one, or double-click it to send it where its role usually sits.",
+      "showMe": "stage",
+      "check": "stagePlaced",
+      "hint": "Ticks itself when every channel that plays has been placed."
+    },
+    {
+      "id": "mono",
+      "title": "Listen in mono",
+      "body": "Turn on the master's mono switch for a moment. The centre parts should stay strong and nothing should vanish. If something does, bring it nearer the centre or check it for wide stereo effects.",
+      "showMe": "mixer",
+      "check": "manual"
+    }
+  ]
+}

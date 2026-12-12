@@ -2085,7 +2085,7 @@ namespace ms::app
     {
         auto r = getLocalBounds();
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
-        bar.removeFromLeft (dockTabsWidth + 28);
+        bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         instrumentBox.setBounds (bar.removeFromLeft (170));
         bar.removeFromLeft (space::sm);
         toolBox.setBounds (bar.removeFromLeft (96));

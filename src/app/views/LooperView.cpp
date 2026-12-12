@@ -283,7 +283,7 @@ namespace ms::app
     void LooperView::resized()
     {
         auto bar = getLocalBounds().removeFromTop (headerBarHeight).reduced (space::sm, 4);
-        bar.removeFromLeft (dockTabsWidth + 28);
+        bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         optionsButton.setBounds (bar.removeFromRight (bar.getHeight()));
         bar.removeFromRight (space::xs);
         stopAllButton.setBounds (bar.removeFromRight (84));

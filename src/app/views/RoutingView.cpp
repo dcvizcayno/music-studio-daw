@@ -1956,7 +1956,7 @@ namespace ms::app
     {
         auto r = getLocalBounds();
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
-        bar.removeFromLeft (dockTabsWidth + 28);
+        bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         busButton.setBounds (bar.removeFromRight (64));
         bar.removeFromRight (space::xs);
         fitButton.setBounds (bar.removeFromRight (56));
