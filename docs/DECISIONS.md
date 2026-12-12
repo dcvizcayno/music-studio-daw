@@ -968,6 +968,21 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Feels rewrite drum step velocities (undoable); hand-set accents on those rows are replaced.
   - Tests: `tests/model/BeatsTests.cpp` (starter kit, backbeat, eighths, feels and their repeatability, bass on the kick in A minor, the built song's sections and parts, the guide checks), the beat guide in `tests/app/GuideLibraryTests.cpp`. Screenshots 73 (all looks) and 74.
 
+## ADR-0083: Merging arrangements (FL follow-up 1)
+
+- **Status:** Accepted (12 Dec 2026). First part of the FL follow-up Daniel said yes to (automation clips, clip launching, merging arrangements, audio logger).
+- **Context:** ADR-0072 gave a song several arrangements, but moving material from one into another meant copying clips by hand. FL Studio's public manual describes "Merge with" in the arrangements menu: a source arrangement (left intact), a position (start, current, end) and a mode (insert, merge, replace). We match that behaviour with our own model code and wording.
+- **Decision:**
+  - `arrangements::merge` (pure model code, Arrangements.h) copies another arrangement's clips and markers into the shown one. The copy gets fresh ids; clip groups stay together as new groups; comp pieces arrive as plain clips and the takes stay behind; pattern clips whose pattern is gone are dropped.
+  - The merged length is the source's last clip end rounded up to a whole bar (`mergeLength`). Position: the song start, the playhead, or the bar after the shown arrangement's last clip.
+  - Modes: **Insert** splits every clip across the position and moves everything from there (clips, take groups, markers) right by the merged length; **Blend** lays the clips on top; **Replace** clears that span on every track first (the editing `erase` without ripple).
+  - Tracks are matched by name: each source track takes the first shown track of the same name and kind of content (audio and MIDI tracks count as one kind; buses and folders only match their own kind) that no other source track took. Unmatched tracks are added at the end with their name, colour, mixer channel and folder (when that folder came across too or matched).
+  - The arrangements menu gains **Merge with** (other arrangements; empty ones are greyed out), which opens a dialog with Position and Mode. One undo step; the status line says how many clips, which bars and how many new tracks.
+- **Consequences:**
+  - Automation lanes, the tempo map, the chord and lyrics lanes are song-wide (ADR-0072), so there is nothing per arrangement to merge there; automation clips (the next part of this follow-up) will travel with the clips.
+  - Markers beyond the source's last clip are not copied, so Insert never lands a marker inside the gap's neighbour.
+  - Tests: `tests/model/ArrangementsTests.cpp` ("merge blends, inserts or replaces").
+
 ---
 
 ## Dependency and licence register

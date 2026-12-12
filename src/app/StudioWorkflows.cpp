@@ -351,6 +351,41 @@ namespace ms::app
         return true;
     }
 
+    bool Studio::mergeArrangement (int source, bool atPlayhead, bool atEnd, int mode)
+    {
+        if (isRecording())
+        {
+            setMessage ("Finish recording before merging arrangements");
+            return false;
+        }
+        const auto names = model::arrangements::names (song);
+        if (source < 0 || source >= static_cast<int> (names.size()))
+            return false;
+        model::arrangements::MergeOptions o;
+        o.source = source;
+        o.at = atEnd ? model::arrangements::MergeAt::end
+                     : (atPlayhead ? model::arrangements::MergeAt::playhead : model::arrangements::MergeAt::start);
+        o.mode = static_cast<model::arrangements::MergeMode> (std::clamp (mode, 0, 2));
+        o.playheadBeat = playhead();
+        auto before = song;
+        const auto r = model::arrangements::merge (song, o);
+        if (! r.merged)
+        {
+            setMessage (text (names[static_cast<size_t> (source)]) + " has no clips to merge");
+            return false;
+        }
+        checkpointFrom (std::move (before));
+        changed();
+        validateSelection();
+        auto bar = [this] (double beat) { return juce::String (static_cast<int> (std::floor (beat / song.beatsPerBar() + 1.0e-9)) + 1); };
+        auto msg = "Merged " + text (names[static_cast<size_t> (source)]) + ": " + juce::String (r.clips) + " clips, bars "
+                   + bar (r.fromBeat) + " to " + juce::String (static_cast<int> (std::round (r.toBeat / song.beatsPerBar())));
+        if (r.newTracks > 0)
+            msg << ", " << r.newTracks << (r.newTracks == 1 ? " new track" : " new tracks");
+        setMessage (msg);
+        return true;
+    }
+
     // ---- Consolidate and split by channel ------------------------------------------------
 
     core::Result Studio::consolidate (const std::vector<model::Id>& clipIds, bool fromSongStart)
