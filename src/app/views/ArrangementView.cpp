@@ -4155,6 +4155,14 @@ namespace ms::app
         m.addItem (2, "Clone this arrangement", room);
         m.addItem (3, "Rename...");
         m.addItem (4, "Delete this arrangement", names.size() > 1);
+        {
+            juce::PopupMenu mergeWith;
+            for (size_t i = 0; i < names.size(); ++i)
+                if (static_cast<int> (i) != song.arrangementIndex)
+                    mergeWith.addItem (2000 + static_cast<int> (i), juce::String::fromUTF8 (names[i].c_str()) + "...",
+                                       model::arrangements::mergeLength (song, static_cast<int> (i)) > 0.0);
+            m.addSubMenu ("Merge with", mergeWith, names.size() > 1);
+        }
         juce::Component::SafePointer<ArrangementView> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&arrangementButton), [safe] (int r)
         {
@@ -4162,7 +4170,9 @@ namespace ms::app
                 return;
             auto& st = safe->studio;
             const int current = st.project().arrangementIndex;
-            if (r >= 1000)
+            if (r >= 2000)
+                safe->showMergeDialog (r - 2000);
+            else if (r >= 1000)
                 st.switchArrangement (r - 1000);
             else if (r == 1)
                 st.addArrangement (model::arrangements::uniqueName (st.project(), "Arrangement"), false);
@@ -4187,6 +4197,36 @@ namespace ms::app
                 }), true);
             }
         });
+    }
+
+    void ArrangementView::showMergeDialog (int source)
+    {
+        const auto& song = studio.project();
+        const auto names = model::arrangements::names (song);
+        if (source < 0 || source >= static_cast<int> (names.size()))
+            return;
+        const auto sourceName = juce::String::fromUTF8 (names[static_cast<size_t> (source)].c_str());
+        const auto bars = model::arrangements::mergeLength (song, source) / std::max (1.0e-6, song.beatsPerBar());
+        auto* box = new juce::AlertWindow ("Merge " + sourceName,
+                                           sourceName + " (" + juce::String (juce::roundToInt (bars)) + (juce::roundToInt (bars) == 1 ? " bar" : " bars")
+                                               + ") is copied into " + juce::String::fromUTF8 (song.arrangementName.c_str())
+                                               + ". It stays as it is. Tracks with the same name receive its clips; the rest arrive as new tracks.",
+                                           juce::MessageBoxIconType::NoIcon, this);
+        box->addComboBox ("at", { "At the end", "At the playhead", "At the song start" }, "Position");
+        box->addComboBox ("mode", { "Insert: later clips move right", "Blend: on top of what is there", "Replace: clear that span first" }, "Mode");
+        box->getComboBoxComponent ("at")->setSelectedItemIndex (0, juce::dontSendNotification);
+        box->getComboBoxComponent ("mode")->setSelectedItemIndex (0, juce::dontSendNotification);
+        box->addButton ("Merge", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<ArrangementView> safe (this);
+        box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box, source] (int answer)
+        {
+            if (answer != 1 || safe == nullptr)
+                return;
+            const auto at = box->getComboBoxComponent ("at")->getSelectedItemIndex();
+            const auto mode = box->getComboBoxComponent ("mode")->getSelectedItemIndex();
+            safe->studio.mergeArrangement (source, at == 1, at == 0, mode);
+        }), true);
     }
 
     void ArrangementView::zoomBy (double factor, double anchorBeat)

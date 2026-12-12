@@ -308,3 +308,112 @@ TEST_CASE ("The score log turns the last minutes of playing into notes per instr
     CHECK (p.findPattern (pat)->lengthSteps == 32);   // two bars hold a note that ends at beat 7.5
     CHECK (dumpScoreLog (p, pat, { { 12345, { { 0.0, 1.0, 60, 0.8f } } } }) == 0);   // no such instrument
 }
+
+TEST_CASE ("Arrangements: merge blends, inserts or replaces another arrangement's clips", "[arrangements][merge]")
+{
+    auto make = [] (Project& p, Id& drums, Id& pat)
+    {
+        pat = p.addPattern ("Beat");
+        drums = p.addTrack ("Drums", TrackKind::midi);
+        p.findTrack (drums)->mixerChannel = 0;
+        p.addPatternClip (drums, pat, 0.0);   // 4 beats: bar 1
+        p.addPatternClip (drums, pat, 8.0);   // bar 3
+    };
+
+    SECTION ("blend at the end lands on the bar after the last clip and keeps the source")
+    {
+        Project p;
+        Id drums = invalidId, pat = invalidId;
+        make (p, drums, pat);
+        REQUIRE (arrangements::add (p, "Intro", true) == 1);   // a clone: Drums with the same two clips
+        p.addMarker (2.0, "Hit");
+        const auto introTracks = p.tracks;
+        REQUIRE (arrangements::switchTo (p, 0));
+
+        CHECK (arrangements::mergeLength (p, 1) == Approx (12.0));
+        CHECK (arrangements::mergeLength (p, 0) == 0.0);   // the shown one cannot be a source
+
+        const auto r = arrangements::merge (p, { 1, arrangements::MergeAt::end, arrangements::MergeMode::blend, 0.0 });
+        REQUIRE (r.merged);
+        CHECK (r.fromBeat == Approx (12.0));
+        CHECK (r.toBeat == Approx (24.0));
+        CHECK (r.clips == 2);
+        CHECK (r.newTracks == 0);
+        CHECK (r.markers == 1);
+        REQUIRE (p.tracks.size() == 1);
+        REQUIRE (p.tracks[0].clips.size() == 4);
+        CHECK (p.tracks[0].clips[2].startBeat == Approx (12.0));
+        CHECK (p.tracks[0].clips[3].startBeat == Approx (20.0));
+        CHECK (p.tracks[0].clips[2].id != p.tracks[0].clips[0].id);
+        REQUIRE (p.markers.size() == 1);
+        CHECK (p.markers[0].beat == Approx (14.0));
+        // The source arrangement is untouched.
+        CHECK (p.otherArrangements[0].tracks == introTracks);
+    }
+
+    SECTION ("insert opens a gap at the playhead, splitting a clip across it")
+    {
+        Project p;
+        Id drums = invalidId, pat = invalidId;
+        make (p, drums, pat);
+        p.addMarker (8.0, "Chorus");
+        REQUIRE (arrangements::add (p, "Fill", false) == 1);
+        const auto fillDrums = p.tracks[0].id;
+        p.addPatternClip (fillDrums, pat, 0.0);
+        const auto extra = p.addTrack ("Shaker", TrackKind::midi);
+        p.addPatternClip (extra, pat, 0.0);
+        REQUIRE (arrangements::switchTo (p, 0));
+
+        const auto r = arrangements::merge (p, { 1, arrangements::MergeAt::playhead, arrangements::MergeMode::insert, 2.0 });
+        REQUIRE (r.merged);
+        CHECK (r.fromBeat == Approx (2.0));
+        CHECK (r.toBeat == Approx (6.0));   // one bar
+        CHECK (r.newTracks == 1);
+        REQUIRE (p.tracks.size() == 2);
+        CHECK (p.tracks[1].name == "Shaker");
+        const auto& clips = p.tracks[0].clips;
+        REQUIRE (clips.size() == 4);   // left half, merged, right half, bar 3
+        CHECK (clips[0].startBeat == Approx (0.0));
+        CHECK (clips[0].lengthBeats == Approx (2.0));
+        CHECK (clips[1].startBeat == Approx (2.0));
+        CHECK (clips[2].startBeat == Approx (6.0));
+        CHECK (clips[2].patternOffsetBeats == Approx (2.0));
+        CHECK (clips[3].startBeat == Approx (12.0));
+        REQUIRE (p.markers.size() == 1);
+        CHECK (p.markers[0].beat == Approx (12.0));
+        REQUIRE (p.tracks[1].clips.size() == 1);
+        CHECK (p.tracks[1].clips[0].startBeat == Approx (2.0));
+    }
+
+    SECTION ("replace clears the span first")
+    {
+        Project p;
+        Id drums = invalidId, pat = invalidId;
+        make (p, drums, pat);
+        REQUIRE (arrangements::add (p, "Alt", false) == 1);
+        const auto altDrums = p.tracks[0].id;
+        p.addPatternClip (altDrums, pat, 4.0);   // bar 2 only: the merge covers two bars
+        REQUIRE (arrangements::switchTo (p, 0));
+
+        const auto r = arrangements::merge (p, { 1, arrangements::MergeAt::start, arrangements::MergeMode::replace, 0.0 });
+        REQUIRE (r.merged);
+        CHECK (r.toBeat == Approx (8.0));
+        const auto& clips = p.tracks[0].clips;
+        REQUIRE (clips.size() == 2);   // bar 1 cleared, the merged bar 2, bar 3 kept
+        CHECK (clips[0].startBeat == Approx (4.0));
+        CHECK (clips[1].startBeat == Approx (8.0));
+    }
+
+    SECTION ("an empty source merges nothing")
+    {
+        Project p;
+        Id drums = invalidId, pat = invalidId;
+        make (p, drums, pat);
+        REQUIRE (arrangements::add (p, "Empty", false) == 1);
+        REQUIRE (arrangements::switchTo (p, 0));
+        const auto before = p.tracks;
+        CHECK_FALSE (arrangements::merge (p, { 1, arrangements::MergeAt::end, arrangements::MergeMode::insert, 0.0 }).merged);
+        CHECK (p.tracks == before);
+        CHECK_FALSE (arrangements::merge (p, { 7, arrangements::MergeAt::end, arrangements::MergeMode::blend, 0.0 }).merged);
+    }
+}
