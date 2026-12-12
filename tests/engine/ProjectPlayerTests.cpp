@@ -77,6 +77,43 @@ TEST_CASE ("ProjectPlayer is silent when stopped and plays the demo song", "[pla
     CHECK (player.takeChannelPeak (0).left > 0.0f);
 }
 
+TEST_CASE ("The audio logger keeps what the master played, before or after its fader", "[player][audiolog]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto project = model::Project::createDemo();
+    project.mixer[0].volume = 0.5f;   // the master fader changes what reaches the output
+    player.setProject (project);
+
+    // Off until it has memory.
+    player.play();
+    (void) render (player, 8);
+    CHECK (player.audioLog().held() == 0);
+
+    player.audioLog().setCapacity (static_cast<std::int64_t> (block) * 16);
+    const auto out = render (player, 8);
+    REQUIRE (player.audioLog().held() == block * 8);
+    std::vector<float> l, r;
+    player.audioLog().copyLast (block * 8, l, r);
+    // After the effects and fader (the default): exactly what went out.
+    CHECK (l == out.left);
+    CHECK (r == out.right);
+
+    player.audioLog().clear();
+    player.setAudioLogBeforeEffects (true);
+    const auto out2 = render (player, 8);
+    player.audioLog().copyLast (block * 8, l, r);
+    REQUIRE (l.size() == out2.left.size());
+    float logged = 0.0f, played = 0.0f;
+    for (size_t i = 0; i < l.size(); ++i)
+    {
+        logged = std::max (logged, std::fabs (l[i]));
+        played = std::max (played, std::fabs (out2.left[i]));
+    }
+    REQUIRE (played > 0.0f);
+    CHECK (logged > played * 1.05f);   // before the fader turned it down
+}
+
 TEST_CASE ("ProjectPlayer wraps at the loop end", "[player]")
 {
     engine::ProjectPlayer player;

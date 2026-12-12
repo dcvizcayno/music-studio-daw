@@ -3,6 +3,7 @@
 // keyboard in every view, several arrangements, consolidate and split by channel.
 #include "Studio.h"
 #include "Export.h"
+#include "SetupSettings.h"
 
 #include <ms/model/Arrangements.h>
 
@@ -182,6 +183,97 @@ namespace ms::app
     {
         scoreLog.clear();
         setMessage ("Score log cleared");
+    }
+
+    // ---- Audio logger (ADR-0084) -------------------------------------------------------------
+
+    void Studio::applyAudioLogger()
+    {
+        auto& player = audio.projectPlayer();
+        const auto rate = player.sampleRateInUse();
+        if (loggerRate > 0.0 && rate != loggerRate)
+            player.audioLog().clear();   // audio logged at the old rate would play at the wrong speed
+        loggerRate = rate;
+        player.setAudioLogBeforeEffects (loggerSettings.beforeEffects);
+        player.audioLog().setCapacity (loggerSettings.on && rate > 0.0
+                                           ? static_cast<std::int64_t> (std::llround (loggerSettings.minutes * 60.0 * rate))
+                                           : std::int64_t { 0 });
+    }
+
+    void Studio::setAudioLogger (AudioLoggerSettings s)
+    {
+        s.minutes = setup::validLogMinutes (s.minutes);
+        if (s == loggerSettings)
+            return;
+        if (s.beforeEffects != loggerSettings.beforeEffects)
+            audio.projectPlayer().audioLog().clear();   // one take never mixes two capture points
+        loggerSettings = s;
+        applyAudioLogger();
+        if (onAppSettingChanged)
+            onAppSettingChanged();
+        setMessage (s.on ? "Audio logger keeps the last " + juce::String (s.minutes) + (s.minutes == 1 ? " minute" : " minutes")
+                               + (s.beforeEffects ? " (before the master effects)" : " (after the master effects)")
+                         : juce::String ("Audio logger off"));
+    }
+
+    double Studio::audioLogSeconds() const noexcept
+    {
+        const auto rate = audio.projectPlayer().sampleRateInUse();
+        return rate > 0.0 ? static_cast<double> (audio.projectPlayer().audioLog().held()) / rate : 0.0;
+    }
+
+    void Studio::clearAudioLog()
+    {
+        audio.projectPlayer().audioLog().clear();
+        setMessage ("Audio log cleared");
+    }
+
+    core::Result Studio::saveAudioLog (double minutes, bool addTrack, const juce::File& target)
+    {
+        const auto rate = audio.projectPlayer().sampleRateInUse();
+        if (rate <= 0.0)
+            return core::Result::failure ("No audio device is running.");
+        std::vector<float> left, right;
+        const auto want = static_cast<std::int64_t> (std::llround (std::max (0.0, minutes) * 60.0 * rate));
+        audio.projectPlayer().audioLog().copyLast (want, left, right);
+        // About -80 dBFS: quieter edges are dropped; a quarter second of them is kept.
+        const auto span = dsp::audibleSpan (left, right, 1.0e-4f, static_cast<std::int64_t> (rate * 0.25));
+        if (span.last <= span.first)
+        {
+            setMessage ("Nothing audible in the audio log");
+            return core::Result::failure ("Nothing audible was logged in that time.");
+        }
+        const auto frames = static_cast<int> (span.last - span.first);
+        juce::AudioBuffer<float> buffer (2, frames);
+        std::copy (left.begin() + span.first, left.begin() + span.last, buffer.getWritePointer (0));
+        std::copy (right.begin() + span.first, right.begin() + span.last, buffer.getWritePointer (1));
+
+        auto file = target;
+        if (file == juce::File())
+            file = recordingsFolder().getChildFile ("Audio log").getNonexistentChildFile (
+                songTitle() + " audio log " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
+        if (const auto written = writeFloatWav (file, buffer, rate); written.failed())
+        {
+            setMessage ("Saving the audio log failed: " + text (written.message()));
+            return written;
+        }
+        const auto seconds = frames / rate;
+        if (! addTrack)
+        {
+            setMessage ("Saved " + juce::String (seconds, 1) + " s of the audio log to " + file.getFileName());
+            return core::Result::success();
+        }
+
+        checkpoint();
+        const auto at = std::max (0.0, playhead());
+        const auto trackId = song.addTrack (("Audio log " + juce::Time::getCurrentTime().formatted ("%H:%M")).toStdString(), model::TrackKind::audio);
+        song.findTrack (trackId)->mixerChannel = 0;   // plays to the master, like the audio it came from
+        const auto path = file.getFullPathName().toStdString();
+        const auto clipId = song.addAudioClip (trackId, path, at, std::max (0.25, song.beatsForSeconds (at, seconds)));
+        changed();
+        selectClip (clipId);
+        setMessage ("Audio log: " + juce::String (seconds, 1) + " s on a new track at the playhead");
+        return core::Result::success();
     }
 
     int Studio::dumpScoreLog (double minutes)

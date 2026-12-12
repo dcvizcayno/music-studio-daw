@@ -983,6 +983,20 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Markers beyond the source's last clip are not copied, so Insert never lands a marker inside the gap's neighbour.
   - Tests: `tests/model/ArrangementsTests.cpp` ("merge blends, inserts or replaces").
 
+## ADR-0084: The audio logger (FL follow-up 2)
+
+- **Status:** Accepted (12 Dec 2026). Second part of the FL follow-up.
+- **Context:** The best take is often the one nobody recorded. FL Studio's public manual describes an audio logger in its Tools menu: a rolling memory of what the master played (1, 2, 5 or 10 minutes, before or after the master's effects), on by default, never written to disk or to the project, gone when the app closes. We add the same behaviour with our own design. The score log (ADR-0072) already does this for notes.
+- **Decision:**
+  - `dsp::AudioLog` (pure C++, no JUCE): a stereo ring buffer. The audio thread's `write()` only try-locks an atomic flag and skips the block if the message thread holds the buffer (counted, for tests); it never allocates. `setCapacity()` allocates first, then keeps the newest audio across a resize; `copyLast()` copies the newest frames in time order. `audibleSpan()` finds where sound starts and ends (about -80 dBFS) with a quarter second of padding.
+  - `ProjectPlayer` owns one log and writes the master to it every block, whether or not the transport runs, before the master's effects and fader or after them (after includes the fader, the exact output). It stays off until the app gives it a capacity, so offline renders never log.
+  - Settings (app.settings, not the song): on, length 1, 2, 5 or 10 minutes (default 2), capture point (default **before** the master's effects, so a saved take that plays back through the master is not processed twice; FL's default is not stated in the part of the manual we read). A device rate change or a change of capture point clears the log so one take never mixes two of them.
+  - Recording options menu (beside the score log): **Audio logger** with the switch, the length (each with its memory cost at 48 kHz: 1 min is about 23 MB, 10 min about 230 MB), the capture point, "Put the last N minutes on a new track" (a WAV in the song's audio folder under "Audio log", on a new audio track at the playhead routed to the master, one undo step), "Save everything it holds as a WAV file..." and "Clear the audio log". Quiet edges are dropped before saving.
+- **Consequences:**
+  - Memory: the log takes its full size as soon as it is on (two 32-bit floats per frame). At 96 kHz the sizes double.
+  - Browser previews play past the mixer and are not logged.
+  - Tests: `tests/dsp/AudioLogTests.cpp` (order across the wrap, long blocks, resizing, clearing, audible span), `tests/engine/ProjectPlayerTests.cpp` (off until sized, after the fader equals the output, before the fader is louder at a lowered master), `tests/app/SetupSettingsTests.cpp` (lengths).
+
 ---
 
 ## Dependency and licence register

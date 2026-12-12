@@ -388,6 +388,26 @@ namespace ms::app
         /** Seconds of playing the score log holds. */
         [[nodiscard]] double scoreLogLength() const noexcept;
 
+        /** The audio logger (ADR-0084, FL's audio logger): the last minutes of what the master
+            played, kept in memory only (never saved, gone when the app closes), so a take nobody
+            recorded can still be kept. Settings live in app.settings. */
+        struct AudioLoggerSettings
+        {
+            bool on = true;
+            int minutes = 2;            ///< 1, 2, 5 or 10
+            bool beforeEffects = true;  ///< before the master's effects and fader (so a saved take plays back through them once)
+            bool operator== (const AudioLoggerSettings&) const = default;
+        };
+        [[nodiscard]] AudioLoggerSettings audioLogger() const noexcept { return loggerSettings; }
+        void setAudioLogger (AudioLoggerSettings);
+        /** Seconds the logger holds now. */
+        [[nodiscard]] double audioLogSeconds() const noexcept;
+        /** Saves the last `minutes` (quiet edges dropped) as a WAV in the song's audio folder,
+            or to `target` when given. With `addTrack`, the file also lands on a new audio track
+            at the playhead (one undo step). Fails when nothing audible was logged. */
+        core::Result saveAudioLog (double minutes, bool addTrack, const juce::File& target = {});
+        void clearAudioLog();
+
         /** The typing keyboard (Ctrl+T): letter keys play the selected instrument in every view
             (A is C, W is C#..., Z and X change the octave). Text fields still take their keys. */
         [[nodiscard]] bool typingKeyboard() const noexcept { return typing; }
@@ -501,6 +521,10 @@ namespace ms::app
 
     private:
         void timerCallback() override;
+        /** Sizes the logger for the device's rate (on start, on a rate change, on a settings change). */
+        void applyAudioLogger();
+        AudioLoggerSettings loggerSettings;
+        double loggerRate = 0.0;
         [[nodiscard]] static juce::File browserLibraryFile();
         void pushToEngine();
         void attachToSong();

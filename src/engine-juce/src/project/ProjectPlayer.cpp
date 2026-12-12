@@ -2328,6 +2328,9 @@ namespace ms::engine
         }
 
         auto& master = buses[0];
+        const bool logBefore = audioLogBefore.load (std::memory_order_relaxed);
+        if (logBefore)
+            audioLogBuffer.write (master.getReadPointer (0), master.getReadPointer (1), n);
         float* outL = outputs[0] != nullptr ? outputs[0] + offset : nullptr;
         float* outR = numOutputs > 1 && outputs[1] != nullptr ? outputs[1] + offset : nullptr;
 
@@ -2344,6 +2347,8 @@ namespace ms::engine
         }
 
         loudness.process (master.getReadPointer (0), master.getReadPointer (1), n);
+        if (! logBefore)
+            audioLogBuffer.write (master.getReadPointer (0), master.getReadPointer (1), n);
     }
 
     void ProjectPlayer::scheduleSegment (Snapshot& snap, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept

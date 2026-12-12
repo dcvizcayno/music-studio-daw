@@ -243,6 +243,10 @@ namespace ms::app
         {
             appSettings->setValue ("keyLayout", juce::String (keys::layoutId (studio.keyLayout())));
             appSettings->setValue ("loudnessTarget", static_cast<double> (studio.loudnessTarget()));
+            const auto logger = studio.audioLogger();
+            appSettings->setValue (setup::key::audioLogOn, logger.on);
+            appSettings->setValue (setup::key::audioLogMinutes, logger.minutes);
+            appSettings->setValue (setup::key::audioLogBeforeEffects, logger.beforeEffects);
             appSettings->saveIfNeeded();
         };
         transport.onRecordOptionsChanged = [this]
