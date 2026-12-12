@@ -1,6 +1,7 @@
 #include "ProjectFile.h"
 
 #include <ms/model/Arrangements.h>
+#include <ms/model/Launch.h>
 #include <ms/model/Roles.h>
 #include <ms/model/Scales.h>
 
@@ -561,6 +562,17 @@ namespace ms::app
                 set (o, "takeGroups", groups);
             }
             set (o, "clips", clips);
+            if (! t.launchSlots.empty())
+            {
+                juce::Array<var> slots;   // clip launcher (ADR-0086)
+                for (const auto& [index, c] : t.launchSlots)
+                {
+                    auto sv = clipVar (c);
+                    set (sv, "slot", index);
+                    slots.add (sv);
+                }
+                set (o, "launchSlots", slots);
+            }
             return o;
         };
         auto tracksVar = [&trackVar] (const std::vector<model::Track>& list)
@@ -807,6 +819,10 @@ namespace ms::app
             }
             set (root, "guideTicks", guides);
         }
+        if (p.launchSync != model::LaunchQuantize::bar)
+            set (root, "launchSync", p.launchSync == model::LaunchQuantize::beat ? "beat" : "off");
+        if (! p.keepPerformance)
+            set (root, "keepPerformance", false);
 
         // Video (optional key, ADR-0051)
         if (p.video)
@@ -1092,6 +1108,16 @@ namespace ms::app
                 if (const auto* clips = v["clips"].getArray())
                     for (const auto& cv : *clips)
                         t.clips.push_back (clipFrom (cv));
+                if (const auto* slots = v["launchSlots"].getArray())
+                    for (const auto& sv : *slots)
+                    {
+                        const auto index = static_cast<int> (num (sv["slot"], -1.0));
+                        auto c = clipFrom (sv);
+                        c.startBeat = 0.0;
+                        c.group = model::invalidId;
+                        if (index >= 0 && index < model::launch::slotCount && c.kind != model::ClipKind::automation)
+                            t.launchSlots[index] = c;   // checked against the patterns once they are read
+                    }
 
                 // Take groups (ids are given out below, once the id counter is known).
                 if (const auto* groups = v["takeGroups"].getArray())
@@ -1216,6 +1242,16 @@ namespace ms::app
         std::map<model::Id, model::Id> clipGroups;   // stored group -> fresh id
         for (auto& t : p.tracks)
         {
+            for (auto it = t.launchSlots.begin(); it != t.launchSlots.end();)
+            {
+                if (! t.holdsClips() || ! model::launch::canHold (p, it->second))
+                {
+                    it = t.launchSlots.erase (it);
+                    continue;
+                }
+                it->second.id = p.newId();
+                ++it;
+            }
             for (auto& c : t.clips)
             {
                 c.id = p.newId();
@@ -1489,6 +1525,11 @@ namespace ms::app
                 (void) model::lyrics::placeLine (p, beat, length, str (v["text"]));
             }
         p.lyricsLaneShown = flag (root["lyricsLaneShown"], false);
+        {
+            const auto sync = root["launchSync"].toString();
+            p.launchSync = sync == "beat" ? model::LaunchQuantize::beat : sync == "off" ? model::LaunchQuantize::off : model::LaunchQuantize::bar;
+            p.keepPerformance = flag (root["keepPerformance"], true);
+        }
         if (const auto* guides = root["guideTicks"].getDynamicObject())
             for (const auto& prop : guides->getProperties())
                 if (const auto* ids = prop.value.getArray(); ids != nullptr && p.guideTicks.size() < 256)

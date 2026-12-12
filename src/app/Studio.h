@@ -15,6 +15,7 @@
 #include <ms/model/Recording.h>
 #include <ms/model/Scales.h>
 #include <ms/model/Looper.h>
+#include <ms/model/Launch.h>
 #include <ms/model/AutomationWriter.h>
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -200,6 +201,28 @@ namespace ms::app
 
         /** Moves an instrument's left-hand notes to a new copy of it (one undo step). */
         model::Id splitIntoHands (model::Id instrumentId);
+
+        // Clip launcher (ADR-0086, StudioLaunch.cpp)
+        /** Launches a track's slot at the next launch point (starting the transport when it is
+            stopped). Its clip repeats into the arrangement until the slot is stopped, another
+            slot on the track is launched or the transport stops. Pressing the playing slot again
+            stops it. */
+        void launchSlot (model::Id track, int slot);
+        /** Launches slot `slot` on every track that has it and stops the other tracks. */
+        void launchScene (int slot);
+        void stopLaunchTrack (model::Id track);
+        void stopAllLaunches();
+        /** Fills each track's empty slots with its distinct clips (one undo step). */
+        int fillLaunchSlots();
+        /** Copies an arrangement clip into a slot of its track (-1 = the first empty one). */
+        bool putClipInSlot (model::Id clipId, int slot = -1);
+        void clearLaunchSlot (model::Id track, int slot);
+        void setLaunchSync (model::LaunchQuantize);
+        void setKeepPerformance (bool);
+        [[nodiscard]] bool performing() const noexcept { return launchActive; }
+        /** Ends the performance now, as stopping the transport does (kept or discarded). */
+        void finishPerformance() { endPerformance(); }
+        [[nodiscard]] const model::launch::Session& launchSession() const noexcept { return launchState; }
 
         // Looper (ADR-0023)
         /** The pad's button: an empty pad records a loop (starting the transport), a playing
@@ -605,6 +628,16 @@ namespace ms::app
         juce::File recordingFile;
         double recordStartFallback = 0.0;
         bool lastPlaying = false;
+        // Clip launcher (ADR-0086)
+        model::launch::Session launchState;
+        model::Project launchBefore;   ///< the song before the first launch (the undo step)
+        bool launchActive = false;
+        bool launchLoopWas = false;
+        void beginPerformance();
+        void endPerformance();
+        void abandonPerformance() noexcept;   ///< the song was replaced: forget what was playing
+        void pollLaunch();
+        [[nodiscard]] double launchPoint() const;
         double endWatchBeat = -1.0;     // playhead at the last timer tick while playing (-1 = stopped)
         bool stoppedAtEnd = false;      // the transport stopped itself at the song's end
         /** Stops the transport when the playhead passes the end of the last clip (ADR-0056). */

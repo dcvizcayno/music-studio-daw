@@ -4,6 +4,7 @@
 #include <ms/model/Takes.h>
 #include <ms/model/Arrangements.h>
 #include <ms/model/AutomationClips.h>
+#include <ms/model/Launch.h>
 #include <algorithm>
 
 #include <cmath>
@@ -1203,4 +1204,46 @@ TEST_CASE ("Automation clips whose curve is missing are dropped on load", "[song
     model::Project loaded;
     REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
     CHECK (loaded.findTrack (track)->clips.size() == clipsBefore - 1);
+}
+
+TEST_CASE ("Clip launcher slots and settings survive a save and load", "[songfile][launch]")
+{
+    auto original = model::Project::createDemo();
+    REQUIRE (model::launch::fillSlots (original) > 0);
+    original.launchSync = model::LaunchQuantize::beat;
+    original.keepPerformance = false;
+    const auto& first = std::find_if (original.tracks.begin(), original.tracks.end(),
+                                      [] (const model::Track& t) { return ! t.launchSlots.empty(); });
+    REQUIRE (first != original.tracks.end());
+    const auto trackId = first->id;
+    const auto slots = first->launchSlots;
+    // A slot whose pattern is gone is dropped when the song opens.
+    auto broken = slots.begin()->second;
+    broken.patternId = 999999;
+    broken.kind = model::ClipKind::pattern;
+    first->launchSlots[7] = broken;
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    CHECK (loaded.launchSync == model::LaunchQuantize::beat);
+    CHECK_FALSE (loaded.keepPerformance);
+    const auto* t = loaded.findTrack (trackId);
+    REQUIRE (t != nullptr);
+    REQUIRE (t->launchSlots.size() == slots.size());
+    for (const auto& [index, c] : slots)
+    {
+        REQUIRE (t->launchSlots.count (index) == 1);
+        const auto& l = t->launchSlots.at (index);
+        CHECK (l.kind == c.kind);
+        CHECK (l.patternId == c.patternId);
+        CHECK (l.audioFile == c.audioFile);
+        CHECK (std::abs (l.lengthBeats - c.lengthBeats) < 1.0e-9);
+        CHECK (l.id != model::invalidId);
+    }
+    CHECK (t->launchSlots.count (7) == 0);
+
+    model::Project plain;
+    REQUIRE (app::projectFromJson (app::projectToJson (model::Project::createDemo()), plain).ok());
+    CHECK (plain.launchSync == model::LaunchQuantize::bar);
+    CHECK (plain.keepPerformance);
 }

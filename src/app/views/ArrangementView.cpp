@@ -3188,6 +3188,17 @@ namespace ms::app
             m.addItem (12, "Group clips" + groupKey (keys::Action::groupClips),
                        owner.clipSelection.size() >= 2 && clip->takeGroup == model::invalidId);
             m.addItem (13, "Ungroup" + groupKey (keys::Action::ungroupClips), clip->group != model::invalidId);
+            {
+                // Clip launcher (ADR-0086): the clip into a slot of its own track.
+                const auto* track = owner.studio.project().findTrack (ownerTrackOf (clipId));
+                juce::PopupMenu slots;
+                for (int i = 0; i < model::launch::slotCount; ++i)
+                {
+                    const bool taken = track != nullptr && track->launchSlots.count (i) > 0;
+                    slots.addItem (40 + i, "Slot " + juce::String (i + 1) + (taken ? " (replace)" : ""));
+                }
+                m.addSubMenu ("Put in launcher slot", slots, model::launch::canHold (song, *clip));
+            }
             const bool canConsolidate = clip->takeGroup == model::invalidId && clip->kind != model::ClipKind::automation;
             m.addItem (14, "Consolidate to audio" + groupKey (keys::Action::consolidate), canConsolidate);
             m.addItem (15, "Consolidate to audio from the song start", canConsolidate);
@@ -3211,6 +3222,8 @@ namespace ms::app
                 }
                 else if (r == 31)
                     owner.studio.makeAutomationClipUnique (clipId);
+                else if (r >= 40 && r < 40 + model::launch::slotCount)
+                    owner.studio.putClipInSlot (clipId, r - 40);
                 else if (r == 11)
                     owner.studio.splitPatternByChannel (c->patternId);
                 else if (r == 12)

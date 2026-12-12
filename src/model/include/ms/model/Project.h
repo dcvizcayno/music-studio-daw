@@ -311,6 +311,9 @@ namespace ms::model
         bool contentLock = false;
         Id lockedPattern = invalidId;
         std::string lockedAudio;    ///< UTF-8 path, when the track is locked to an audio file
+        /** Clip launcher slots (ADR-0086): slot index (0..launch::slotCount-1) -> a pattern or
+            audio clip (start 0) that a launch repeats into the arrangement. See Launch.h. */
+        std::map<int, Clip> launchSlots;
 
         [[nodiscard]] bool hasPatternClips() const noexcept;
         [[nodiscard]] bool holdsClips() const noexcept { return kind == TrackKind::audio || kind == TrackKind::midi; }
@@ -757,6 +760,10 @@ namespace ms::model
         /** Guide steps ticked by hand (ADR-0077): guide id -> step ids. Steps with a check
             tick themselves from the song and are not stored. */
         std::map<std::string, std::vector<std::string>> guideTicks;
+        /** Clip launcher settings (ADR-0086): when a launch or stop takes effect, and whether
+            what was played stays in the arrangement once the transport stops. */
+        LaunchQuantize launchSync = LaunchQuantize::bar;
+        bool keepPerformance = true;
 
         static constexpr size_t maxAutomationLanes = 64;
         static constexpr size_t maxAutomationClips = 512;
