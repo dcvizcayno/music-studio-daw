@@ -1,6 +1,8 @@
 #include <ms/model/Arrangements.h>
+#include <ms/model/Editing.h>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -260,6 +262,194 @@ namespace ms::model::arrangements
         }
         p.changed();
         return true;
+    }
+
+    // ---- Merging ------------------------------------------------------------------------------
+
+    namespace
+    {
+        const Arrangement* storedAt (const Project& p, int index)
+        {
+            const auto shown = std::clamp (p.arrangementIndex, 0, static_cast<int> (p.otherArrangements.size()));
+            if (index < 0 || index >= count (p) || index == shown)
+                return nullptr;
+            return &p.otherArrangements[static_cast<size_t> (index > shown ? index - 1 : index)];
+        }
+
+        double lastClipEnd (const std::vector<Track>& tracks)
+        {
+            double end = 0.0;
+            for (const auto& t : tracks)
+                for (const auto& c : t.clips)
+                    end = std::max (end, c.endBeat());
+            return end;
+        }
+
+        double roundUpToBar (const Project& p, double beat)
+        {
+            const auto bar = std::max (1.0e-6, p.beatsPerBar());
+            return std::ceil (beat / bar - 1.0e-9) * bar;
+        }
+
+        bool sameContentKind (const Track& a, const Track& b)
+        {
+            if (a.holdsClips() || b.holdsClips())
+                return a.holdsClips() && b.holdsClips();
+            return a.kind == b.kind;
+        }
+
+        /** Moves everything on a track that starts at or after `at` right by `by` beats. */
+        void shiftFrom (Track& t, double at, double by)
+        {
+            constexpr double eps = 1.0e-9;
+            for (auto& c : t.clips)
+                if (c.startBeat >= at - eps)
+                    c.startBeat += by;
+            for (auto& g : t.takeGroups)
+            {
+                if (g.fromBeat < at - eps)
+                    continue;
+                g.fromBeat += by;
+                g.toBeat += by;
+                for (auto& seg : g.comp)
+                {
+                    seg.fromBeat += by;
+                    seg.toBeat += by;
+                }
+                for (auto& take : g.takes)
+                    for (auto& c : take.clips)
+                        c.startBeat += by;
+            }
+        }
+    }
+
+    double mergeLength (const Project& p, int source)
+    {
+        const auto* a = storedAt (p, source);
+        return a == nullptr ? 0.0 : roundUpToBar (p, lastClipEnd (a->tracks));
+    }
+
+    MergeResult merge (Project& p, const MergeOptions& o)
+    {
+        MergeResult result;
+        const auto* stored = storedAt (p, o.source);
+        if (stored == nullptr)
+            return result;
+        const auto length = mergeLength (p, o.source);
+        if (length <= 0.0)
+            return result;
+
+        // A copy with ids of its own, so the source stays exactly as it was.
+        auto incoming = stored->tracks;
+        auto markers = stored->markers;
+        freshIds (p, incoming, markers);
+        for (auto& t : incoming)
+        {
+            t.takeGroups.clear();
+            t.clips.erase (std::remove_if (t.clips.begin(), t.clips.end(), [&p] (const Clip& c)
+                                           { return c.kind == ClipKind::pattern && p.findPattern (c.patternId) == nullptr; }),
+                           t.clips.end());
+            for (auto& c : t.clips)
+            {
+                c.takeGroup = invalidId;
+                c.sourceTake = invalidId;
+            }
+        }
+
+        double at = 0.0;
+        if (o.at == MergeAt::playhead)
+            at = std::max (0.0, o.playheadBeat);
+        else if (o.at == MergeAt::end)
+            at = roundUpToBar (p, lastClipEnd (p.tracks));
+
+        std::vector<Id> existing;
+        for (const auto& t : p.tracks)
+            existing.push_back (t.id);
+
+        if (o.mode == MergeMode::insert)
+        {
+            editing::Range r { at, at + 1.0e-6, existing };
+            for (const auto id : existing)
+                if (auto* t = p.findTrack (id))
+                    for (const auto& c : t->clips)
+                        r.toBeat = std::max (r.toBeat, c.endBeat() + 1.0);
+            editing::splitAtEdges (p, r);
+            for (auto& t : p.tracks)
+                shiftFrom (t, at, length);
+            for (auto& m : p.markers)
+                if (m.beat >= at - 1.0e-9)
+                    m.beat += length;
+        }
+        else if (o.mode == MergeMode::replace)
+        {
+            editing::erase (p, editing::Range { at, at + length, existing }, false);
+        }
+
+        // Each incoming track finds its partner by name, or comes in as a new track.
+        std::map<Id, Id> partner;   // incoming track -> shown track
+        std::set<Id> taken;
+        const auto channels = static_cast<int> (p.mixer.size());
+        for (auto& in : incoming)
+        {
+            Id match = invalidId;
+            for (const auto id : existing)
+                if (const auto* t = p.findTrack (id); t != nullptr && taken.count (id) == 0 && t->name == in.name
+                    && sameContentKind (*t, in))
+                {
+                    match = id;
+                    break;
+                }
+            if (match == invalidId)
+            {
+                Track made = in;
+                made.clips.clear();
+                made.frozen = false;
+                made.frozenSignature = 0;
+                made.frozenStems.clear();
+                made.armed = false;
+                made.solo = false;
+                made.contentLock = false;
+                made.lockedPattern = invalidId;
+                made.lockedAudio.clear();
+                if (made.mixerChannel < 0 || made.mixerChannel >= channels)
+                    made.mixerChannel = 0;
+                const auto folder = partner.find (in.folder);
+                made.folder = invalidId;
+                p.tracks.push_back (std::move (made));
+                match = in.id;
+                ++result.newTracks;
+                if (folder != partner.end())
+                    p.setTrackFolder (match, folder->second);
+            }
+            taken.insert (match);
+            partner[in.id] = match;
+        }
+
+        for (auto& in : incoming)
+        {
+            auto* dest = p.findTrack (partner[in.id]);
+            if (dest == nullptr || ! dest->holdsClips())
+                continue;
+            for (auto c : in.clips)
+            {
+                c.startBeat += at;
+                dest->clips.push_back (std::move (c));
+                ++result.clips;
+            }
+            std::stable_sort (dest->clips.begin(), dest->clips.end(),
+                              [] (const Clip& a, const Clip& b) { return a.startBeat < b.startBeat; });
+            p.updateTrackKind (*dest);
+        }
+
+        for (const auto& m : markers)
+            if (m.beat < length + 1.0e-9 && p.addMarker (at + m.beat, m.name) != invalidId)
+                ++result.markers;
+
+        result.merged = true;
+        result.fromBeat = at;
+        result.toBeat = at + length;
+        p.changed();
+        return result;
     }
 
     void forEachTrack (Project& p, const std::function<void (Track&)>& fn)

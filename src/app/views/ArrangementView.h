@@ -116,6 +116,8 @@ namespace ms::app
         [[nodiscard]] bool pickerVisible() const noexcept { return pickerShown; }
         /** The arrangement menu: switch, new, clone, rename, delete. */
         void showArrangementMenu();
+        /** FL's "Merge with": asks where and how, then merges `source` (an index in the list). */
+        void showMergeDialog (int source);
 
         /** Double-clicking a pattern clip asks to show that pattern. */
         std::function<void (model::Id)> onOpenPattern;

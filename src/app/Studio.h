@@ -406,6 +406,9 @@ namespace ms::app
         int addArrangement (const std::string& name, bool clone);
         bool renameArrangement (int index, const std::string& name);
         bool removeArrangement (int index);
+        /** Merges another arrangement into the shown one (arrangements::merge, ADR-0083), one undo
+            step. Says what happened in the status line. */
+        bool mergeArrangement (int source, bool atPlayhead, bool atEnd, int mode);
         /** FL's Consolidate (Ctrl+Alt+C): renders the clips (pattern and audio) to one audio clip on
             a new track under the topmost one, playing to the master from the selection start (or
             the song start), and mutes the clips. Blocks while it renders. One undo step. */

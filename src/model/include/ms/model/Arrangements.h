@@ -43,6 +43,48 @@ namespace ms::model::arrangements
         neighbour (the next, or the previous at the end). Calls changed(). */
     bool remove (Project&, int index);
 
+    // ---- Merging (ADR-0083) ------------------------------------------------------------------
+
+    /** Where the other arrangement's clips land in the shown one. */
+    enum class MergeAt { start, playhead, end };
+
+    /** What happens to the shown arrangement's own clips. `insert` opens a gap the length of the
+        merged material (later clips move right), `blend` lays the clips on top of what is there,
+        `replace` clears that span first. */
+    enum class MergeMode { insert, blend, replace };
+
+    struct MergeOptions
+    {
+        int source = -1;               ///< index in names(); never the shown arrangement
+        MergeAt at = MergeAt::end;
+        MergeMode mode = MergeMode::blend;
+        double playheadBeat = 0.0;     ///< used with MergeAt::playhead
+    };
+
+    /** What merge() did. */
+    struct MergeResult
+    {
+        bool merged = false;
+        double fromBeat = 0.0, toBeat = 0.0;   ///< the span the merged clips cover in the shown arrangement
+        int clips = 0;                         ///< clips added
+        int newTracks = 0;                     ///< tracks added because no track of the same name was free
+        int markers = 0;                       ///< markers copied
+    };
+
+    /** The length a merge copies: the source's last clip end, rounded up to a whole bar (0 when
+        it holds no clips). */
+    [[nodiscard]] double mergeLength (const Project&, int source);
+
+    /** Copies another arrangement's clips and markers into the shown one; the source stays as it
+        was. Each source track lands on the first shown track with the same name and kind of
+        content (audio or MIDI, folders and buses only on their own kind) that no other source
+        track took; tracks with no match are added at the end with the source track's name,
+        colour, mixer channel and folder. Comp pieces arrive as plain clips (the takes stay
+        behind); clip groups stay together as new groups; markers keep their names. Merging at
+        the end starts on the bar after the shown arrangement's last clip. Calls changed() when
+        anything merged. */
+    MergeResult merge (Project&, const MergeOptions&);
+
     /** Calls `fn` for every track of every arrangement, shown or not. Mixer edits that renumber
         channels use it so stored arrangements keep pointing at the right channel. */
     void forEachTrack (Project&, const std::function<void (Track&)>& fn);
