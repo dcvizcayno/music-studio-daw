@@ -62,5 +62,28 @@ for (const look of looks) {
     console.log(`  ${ok ? "pass" : advisory ? "note" : "FAIL"} ${fg} on ${bg}: ${r.toFixed(2)}:1 (min ${min}, ${why})`);
   }
 }
+// Chord degree colours (ADR-0070) are content colours shared by every look: text drawn on
+// them uses each look's onContent token and must keep 4.5:1.
+const harmonyPath = path.resolve(here, "../../src/model/src/Harmony.cpp");
+let harmonySrc = "";
+try { harmonySrc = readFileSync(harmonyPath, "utf8"); } catch { /* model file not present */ }
+const block = harmonySrc.match(/degreeColour\s*\(int degree\)[\s\S]*?\{([\s\S]*?)\};/);
+if (harmonySrc && !block) { console.error(`No degree colours found in ${harmonyPath}`); failures++; }
+if (block) {
+  const degreeColours = [...block[1].matchAll(/0x([0-9a-fA-F]{8})u/g)].map((m) => parseInt(m[1], 16) >>> 0);
+  const names = ["I", "ii", "iii", "IV", "V", "vi", "vii"];
+  console.log(`\nChord degree colours (${degreeColours.length})`);
+  if (degreeColours.length !== 7) { console.log("  FAIL expected 7 degree colours"); failures++; }
+  for (const look of looks) {
+    if (!("onContent" in look.colours)) { console.log(`  ?    ${look.name}: missing token onContent`); failures++; continue; }
+    degreeColours.forEach((c, i) => {
+      const r = ratio(rgb(look.colours.onContent), rgb(c));
+      const ok = r >= 4.5;
+      if (!ok) failures++;
+      if (!ok || look === looks[0]) console.log(`  ${ok ? "pass" : "FAIL"} onContent on ${names[i]} (${look.name}): ${r.toFixed(2)}:1 (min 4.5)`);
+    });
+  }
+}
+
 console.log(failures ? `\n${failures} required pair(s) below minimum.` : "\nAll required pairs meet WCAG 2.2 AA.");
 process.exit(failures ? 1 : 0);

@@ -4,6 +4,8 @@
 #include "AutomationUi.h"
 #include "InstrumentPicker.h"
 #include "VideoViews.h"
+#include "ChordEditing.h"
+#include "ChordLane.h"
 #include <map>
 
 namespace ms::app
@@ -2875,6 +2877,7 @@ namespace ms::app
                 owner.range.tracks = model::editing::tracksBetween (song, toolDrag.anchorRow, row);
                 owner.ruler->repaint();
                 owner.videoLane->repaint();
+                if (owner.chordLane != nullptr) owner.chordLane->repaint();
                 repaint();
             }
             else if (toolDrag.kind == ToolDrag::pen)
@@ -3194,6 +3197,18 @@ namespace ms::app
             videoLane = std::move (lane);
             addChildComponent (*videoLane);
         }
+        {
+            auto lane = std::make_unique<ChordLane> (studio, [this] (double beat) { return beatToX (beat); },
+                                                     [this] (double x) { return xToBeat (x); },
+                                                     [this] { return gridStep(); });
+            lane->onOpenChords = [this] { if (onOpenChords) onOpenChords(); };
+            chordLane = std::move (lane);
+            addChildComponent (*chordLane);
+        }
+        chordsButton.setLabel ("Chords");
+        chordsButton.setClickingTogglesState (true);
+        chordsButton.onClick = [this] { chords::setLaneShown (studio, chordsButton.getToggleState()); };
+        addAndMakeVisible (chordsButton);
 
         addTrackButton.setLabel ("Track");
         addTrackButton.onClick = [this] { addTrack(); };
@@ -3718,6 +3733,7 @@ namespace ms::app
             if (lanes != nullptr) lanes->repaint();
             if (ruler != nullptr) ruler->repaint();
             if (videoLane != nullptr) videoLane->repaint();
+            if (chordLane != nullptr) chordLane->repaint();
         }
     }
 
@@ -3874,7 +3890,9 @@ namespace ms::app
             lanes->repaint();
             ruler->repaint();
         videoLane->repaint();
+        if (chordLane != nullptr) chordLane->repaint();
             videoLane->repaint();
+            if (chordLane != nullptr) chordLane->repaint();
             return true;
         }
         return false;
@@ -3913,6 +3931,7 @@ namespace ms::app
         bar.removeFromRight (space::sm);
         addTrackButton.setBounds (bar.removeFromRight (78));
         automationButton.setBounds (bar.removeFromRight (112));
+        chordsButton.setBounds (bar.removeFromRight (88));
         bar.removeFromRight (space::sm);
         rippleButton.setBounds (bar.removeFromRight (28));
         bar.removeFromRight (space::sm);
@@ -3923,6 +3942,12 @@ namespace ms::app
         rulerRow.removeFromLeft (size::trackHeaderWidth);
         rulerRow.removeFromRight (10);
         ruler->setBounds (rulerRow);
+
+        chordLaneShown = studio.project().chordLaneShown;
+        chordsButton.setToggleState (chordLaneShown, juce::dontSendNotification);
+        chordLane->setVisible (chordLaneShown);
+        if (chordLaneShown)
+            chordLane->setBounds (r.removeFromTop (ChordLane::laneHeight).withTrimmedRight (10));
 
         const auto& video = studio.project().video;
         videoLaneShown = video && video->laneShown;
@@ -3960,6 +3985,7 @@ namespace ms::app
         lanes->repaint();
         ruler->repaint();
         videoLane->repaint();
+        if (chordLane != nullptr) chordLane->repaint();
     }
 
     void ArrangementView::projectChanged()
@@ -3974,13 +4000,15 @@ namespace ms::app
                                 range.tracks.end());
         }
         headers->rebuild();
-        if (const auto& video = studio.project().video; (video && video->laneShown) != videoLaneShown)
-            resized();   // the video lane came or went
+        if (const auto& video = studio.project().video; (video && video->laneShown) != videoLaneShown
+                                                         || studio.project().chordLaneShown != chordLaneShown)
+            resized();   // the video or chord lane came or went
         updateScrollBars();
         repaint();
         lanes->repaint();
         ruler->repaint();
         videoLane->repaint();
+        if (chordLane != nullptr) chordLane->repaint();
     }
 
     void ArrangementView::selectionChanged()
@@ -3999,6 +4027,7 @@ namespace ms::app
     {
         ruler->repaint();
         videoLane->repaint();
+        if (chordLane != nullptr) chordLane->repaint();
         lanes->repaint();
     }
 
@@ -4016,8 +4045,11 @@ namespace ms::app
                 lanes->repaint();
                 ruler->repaint();
                 videoLane->repaint();
+                if (chordLane != nullptr) chordLane->repaint();
         videoLane->repaint();
+        if (chordLane != nullptr) chordLane->repaint();
             videoLane->repaint();
+            if (chordLane != nullptr) chordLane->repaint();
                 lastPlayheadX = beatToX (beat);
                 return;
             }

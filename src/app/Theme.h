@@ -65,6 +65,14 @@ namespace ms::ui
         inline juce::Colour meterMid { 0xffe4d54a };
         inline juce::Colour meterHigh { 0xffff5a5f };
         inline juce::Colour meterTrack { 0xff0a0c0f };
+
+        // Content
+        /** Text and marks drawn on content colours (chord degree colours, ADR-0070). Every
+            degree colour keeps 4.5:1 against it (tools/design/contrast.mjs checks). */
+        inline juce::Colour onContent { 0xff101216 };
+        /** Piano key faces: a real keyboard reads the same in every look, so no look overrides these. */
+        inline const juce::Colour pianoWhite { 0xffd9dce3 };
+        inline const juce::Colour pianoBlack { 0xff15181d };
     }
 
     namespace space
