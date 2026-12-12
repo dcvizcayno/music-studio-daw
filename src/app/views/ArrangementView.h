@@ -73,6 +73,8 @@ namespace ms::app
         bool rangeToLoop (bool punch);
         [[nodiscard]] bool isClipSelected (model::Id) const noexcept;
         [[nodiscard]] const std::vector<model::Id>& selectedClips() const noexcept { return clipSelection; }
+        /** Selects these clips (and the rest of their groups). */
+        void setSelection (std::vector<model::Id>);
         /** Cuts the selected clip at the playhead, or every clip on the selected track there. */
         bool splitAtPlayhead();
         void zoomBy (double factor, double anchorBeat);
@@ -172,7 +174,6 @@ namespace ms::app
             shown rows; it joins the folder it lands in. */
         void dropTrackAtRow (model::Id trackId, int gap);
 
-        void setSelection (std::vector<model::Id>);
         void toggleInSelection (model::Id);
         [[nodiscard]] double gridStep() const noexcept;
 

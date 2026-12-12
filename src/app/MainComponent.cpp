@@ -11,6 +11,7 @@
 #include <ms/model/GeneralMidi.h>
 #include <ms/model/Takes.h>
 #include <ms/model/Harmony.h>
+#include <ms/model/Arrangements.h>
 
 #include "ProjectFile.h"
 #include "AppLog.h"
@@ -1984,6 +1985,40 @@ namespace ms::app
             setLook (chordsLook, false);
             studio.undo();
             studio.selectChord (model::invalidId);
+        }
+
+        // Arrangements, clip groups and the picker panel (ADR-0072), in every look.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            model::arrangements::rename (song, 0, "Album version");
+            model::arrangements::add (song, "Radio edit", true);
+            std::vector<model::Id> pair;
+            for (const auto& track : song.tracks)
+            {
+                for (const auto& clip : track.clips)
+                    if (pair.size() < 2)
+                        pair.push_back (clip.id);
+                if (pair.size() == 2)
+                    break;
+            }
+            model::arrangements::group (song, pair);
+            studio.checkpointFrom (before);
+            studio.changed();
+            showDock (Dock::rack);
+            if (! arrangement.pickerVisible())
+                arrangement.togglePicker();
+            arrangement.setSelection (pair);
+            const auto pickerLook = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("49-picker-groups-" + look.id);
+            }
+            setLook (pickerLook, false);
+            arrangement.setSelection ({});
+            arrangement.togglePicker();
+            studio.undo();
         }
 
         // Setup: every page in the first look, and the Audio page in every look.
