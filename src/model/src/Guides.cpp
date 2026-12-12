@@ -1,0 +1,149 @@
+#include <ms/model/Guides.h>
+
+#include <ms/model/Roles.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+
+namespace ms::model::guides
+{
+    namespace
+    {
+        struct Parsed
+        {
+            std::string_view name, arg;
+        };
+
+        Parsed parse (std::string_view check) noexcept
+        {
+            const auto colon = check.find (':');
+            if (colon == std::string_view::npos)
+                return { check, {} };
+            return { check.substr (0, colon), check.substr (colon + 1) };
+        }
+
+        bool channelPlays (const Project& p, int channel)
+        {
+            for (const auto& t : p.tracks)
+                if (t.mixerChannel == channel && ! t.clips.empty())
+                    return true;
+            for (const auto& i : p.instruments)
+                if (i.mixerChannel == channel)
+                    return true;
+            return false;
+        }
+    }
+
+    bool isKnownCheck (std::string_view check) noexcept
+    {
+        const auto [name, arg] = parse (check);
+        if (check.empty() || check == "manual" || name == "rolesSet" || name == "songKeySet")
+            return arg.empty();
+        if (name == "masterHasEffect" || name == "masterLastEffect")
+            return ! arg.empty();
+        if (name == "hasRole")
+            return roles::fromId (arg).has_value();
+        if (name == "instrumentKind")
+            return instrumentKindFromString (std::string (arg)).has_value();
+        if (name == "tempoNot")
+        {
+            double v = 0.0;
+            return std::from_chars (arg.data(), arg.data() + arg.size(), v).ec == std::errc {};
+        }
+        return false;
+    }
+
+    std::optional<bool> evaluate (const Project& p, std::string_view check)
+    {
+        if (check.empty() || check == "manual" || ! isKnownCheck (check))
+            return std::nullopt;
+        const auto [name, arg] = parse (check);
+
+        if (name == "masterHasEffect" || name == "masterLastEffect")
+        {
+            if (p.mixer.empty())
+                return false;
+            const auto& fx = p.mixer.front().effects;
+            if (name == "masterLastEffect")
+                return ! fx.empty() && fx.back().type == arg && ! fx.back().bypassed;
+            return std::any_of (fx.begin(), fx.end(), [&] (const Effect& e) { return e.type == arg && ! e.bypassed; });
+        }
+        if (name == "hasRole")
+        {
+            const auto want = roles::fromId (arg);
+            for (int c = 1; c < static_cast<int> (p.mixer.size()); ++c)
+                if (roles::channelRole (p, c).role == *want)
+                    return true;
+            return false;
+        }
+        if (name == "rolesSet")
+        {
+            bool any = false;
+            for (int c = 1; c < static_cast<int> (p.mixer.size()); ++c)
+                if (channelPlays (p, c))
+                {
+                    any = true;
+                    if (roles::channelRole (p, c).role == roles::Role::none)
+                        return false;
+                }
+            return any;
+        }
+        if (name == "songKeySet")
+        {
+            return ! p.info[SongField::key].empty();
+        }
+        if (name == "tempoNot")
+        {
+            double v = 0.0;
+            std::from_chars (arg.data(), arg.data() + arg.size(), v);
+            return std::abs (p.bpm - v) > 0.001;
+        }
+        if (name == "instrumentKind")
+        {
+            const auto kind = instrumentKindFromString (std::string (arg));
+            return std::any_of (p.instruments.begin(), p.instruments.end(), [&] (const Instrument& i) { return i.kind == *kind; });
+        }
+        return std::nullopt;
+    }
+
+    bool isTicked (const Project& p, const std::string& guide, const std::string& step)
+    {
+        const auto it = p.guideTicks.find (guide);
+        return it != p.guideTicks.end() && std::find (it->second.begin(), it->second.end(), step) != it->second.end();
+    }
+
+    bool setTicked (Project& p, const std::string& guide, const std::string& step, bool ticked)
+    {
+        if (isTicked (p, guide, step) == ticked || guide.empty() || step.empty())
+            return false;
+        auto& steps = p.guideTicks[guide];
+        if (ticked)
+            steps.push_back (step);
+        else
+            steps.erase (std::remove (steps.begin(), steps.end(), step), steps.end());
+        if (steps.empty())
+            p.guideTicks.erase (guide);
+        return true;
+    }
+
+    bool isDone (const Project& p, const Guide& g, const Step& s)
+    {
+        if (const auto result = evaluate (p, s.check); result.has_value() && *result)
+            return true;
+        return isTicked (p, g.id, s.id);
+    }
+
+    int doneCount (const Project& p, const Guide& g)
+    {
+        return static_cast<int> (std::count_if (g.steps.begin(), g.steps.end(), [&] (const Step& s) { return isDone (p, g, s); }));
+    }
+
+    int currentStep (const Project& p, const Guide& g)
+    {
+        for (size_t i = 0; i < g.steps.size(); ++i)
+            if (! isDone (p, g, g.steps[i]))
+                return static_cast<int> (i);
+        return static_cast<int> (g.steps.size());
+    }
+}

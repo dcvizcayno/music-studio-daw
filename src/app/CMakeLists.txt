@@ -46,6 +46,17 @@ target_include_directories(ms_browser PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_browser PUBLIC ms_juce)
 ms_enable_warnings(ms_browser)
 
+# Built-in guides (ADR-0077): JSON files read by the guide panel; separate so tests can read them.
+juce_add_binary_data(ms_guide_data
+    HEADER_NAME GuideData.h
+    NAMESPACE GuideData
+    SOURCES
+        ${PROJECT_SOURCE_DIR}/resources/guides/mastering.json)
+add_library(ms_guides STATIC GuideLibrary.cpp)
+target_include_directories(ms_guides PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_guides PUBLIC ms_model ms_juce PRIVATE ms_guide_data)
+ms_enable_warnings(ms_guides)
+
 juce_add_binary_data(ms_app_fonts
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData
@@ -100,6 +111,7 @@ target_sources(MusicStudio PRIVATE
     views/ChordLane.cpp
     views/KeyPanel.cpp
     views/LyricsLane.cpp
+    views/GuidePanel.cpp
     views/ChordsView.cpp
     views/RoutingView.cpp
     views/VideoViews.cpp
@@ -109,7 +121,7 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_model ms_juce ms_app_fonts)
 
 # Build identity shown in About, the log and --version, so a tester can tell which build a
 # package holds. CI passes the commit; a local build asks git, or says "local".

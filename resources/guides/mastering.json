@@ -1,0 +1,63 @@
+{
+  "id": "mastering",
+  "title": "Finish a song: mastering",
+  "summary": "Mastering finishes and checks a mix; it does not redo it. Seven short steps from listening to export.",
+  "topic": "mastering",
+  "steps": [
+    {
+      "id": "listen",
+      "title": "Listen first, with fresh ears",
+      "body": "Take a short break, then play the whole song at a moderate level. Note only the big things: too much low end, a harsh top, a part that jumps out. If something is wrong inside the mix, fix it in the mix: mastering cannot pull one instrument back.",
+      "check": "manual"
+    },
+    {
+      "id": "correct",
+      "title": "Broad tone, not surgery",
+      "body": "Put an EQ on the master and make only small, wide moves, one or two decibels. Cut what bothers you before you boost what you miss.",
+      "showMe": "mixer",
+      "check": "masterHasEffect:eq",
+      "hint": "Ticks itself when the master has an EQ that is not bypassed.",
+      "actions": [ { "id": "addMasterEffect:eq", "label": "Add an EQ to the master" } ]
+    },
+    {
+      "id": "control",
+      "title": "Gentle glue (optional)",
+      "body": "A compressor on the master can hold the song together. Keep it gentle: a slow attack, a low ratio and one or two decibels of gain reduction. Skip this step if the mix already feels tight.",
+      "showMe": "mixer",
+      "check": "masterHasEffect:compressor",
+      "hint": "Ticks itself when the master has a compressor, or tick it by hand to skip.",
+      "actions": [ { "id": "addMasterEffect:compressor", "label": "Add a compressor to the master" } ]
+    },
+    {
+      "id": "limit",
+      "title": "The limiter goes last",
+      "body": "The true-peak limiter sets the final level and stops peaks, including the ones between samples. It belongs in the master's last slot, with its ceiling at -1.0 dB for streaming.",
+      "showMe": "mixer",
+      "check": "masterLastEffect:limiter",
+      "hint": "Ticks itself when a limiter is the master's last effect.",
+      "actions": [ { "id": "addMasterEffect:limiter", "label": "Add the limiter last" } ]
+    },
+    {
+      "id": "measure",
+      "title": "Measure loudness and peaks",
+      "body": "Play the loudest part and the whole song, and read the loudness on the master strip. Pick the target for where the song is going. Louder is not better: streaming services turn loud songs down to their own level.",
+      "showMe": "mixer",
+      "check": "manual",
+      "actions": [ { "id": "openLoudness", "label": "Open the loudness meter" } ]
+    },
+    {
+      "id": "verify",
+      "title": "Check it everywhere",
+      "body": "Turn on the master's mono switch for a moment: the vocal and bass should stay clear. Then listen on headphones, on speakers and on a phone. Check the very start and the end for clicks and cut-off tails.",
+      "showMe": "mixer",
+      "check": "manual"
+    },
+    {
+      "id": "export",
+      "title": "Export and run the Release Check",
+      "body": "Keep an uncompressed master (WAV, 24-bit) and make the versions you need from it. Use dither only when you lower the bit depth, for example to 16-bit for CD. The Release Check compares each file with its target.",
+      "check": "manual",
+      "actions": [ { "id": "openExport", "label": "Open Export" } ]
+    }
+  ]
+}
