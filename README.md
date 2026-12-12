@@ -1,8 +1,14 @@
 # Music Studio (working title)
 
-An original, local-first DAW for artists who write, produce and record their own songs. Targets Windows, macOS and Linux.
+An original, local-first DAW for artists who write, produce and record their own songs, designed and written for Danyel OZ. Targets Windows, macOS and Linux. Made for personal use.
 
-**Status: increment 1 of the studio app.** A working song editor with its own design: arrangement, instrument rack with step sequencer, piano roll, mixer, browser, recording and export. Many professional features are still missing (see "Not yet" below and [the roadmap](docs/planning/04-mvp-roadmap.md)).
+**Status: in active development.** The arrangement, instrument rack, piano roll, mixer, browser, recording, comping, looper, sheet music, routing, video, export and the co-producer all work today (see "What works today"). Work in progress and what is still missing are listed below.
+
+## What Music Studio is (and is not)
+
+- **Original work.** The design, workflows, song model, playback engine, mixer, built-in instruments and effects and the looks are written for this project. The song engine (scheduling, mixing, metering) and the built-in effects in `src/dsp` are our own code.
+- **Built with the JUCE framework.** JUCE 8 provides the audio and MIDI device layer, VST3 / AU / LV2 plugin hosting, audio file formats, windows and drawing, the same way an app built with Qt is a Qt app. CLAP hosting is our own adapter on the official CLAP headers. JUCE and every other component keep their licences and notices (see "Licence" below).
+- **Not based on OpenDAW or any other DAW.** No code from OpenDAW (GPL) or any other DAW was copied into Music Studio or used to write it. OpenDAW's published features served only as a checklist of what to cover (the QA checklist in `Test Scripts Music Studio DAW.md`), and its README gave the idea of an in-app assistant that acts through tools (ADR-0008). FL Studio and REAPER workflows were studied from their public manuals only; no proprietary software was inspected or reverse engineered.
 
 ![Arrangement and instrument rack](docs/screenshots/01-arrangement-and-rack.png)
 
@@ -31,7 +37,8 @@ An original, local-first DAW for artists who write, produce and record their own
 | **Sheet music** | The Score tab (F3): the selected instrument as piano sheet music on a grand staff, from one pattern or the whole song, with the key detected (or chosen), ties, beams, rests and accidentals, a playhead, note selection with sharp, flat and natural, articulations (staccato, accent, tenuto, marcato, fermata), zoom, and Export PDF or Print |
 | **Hand split and chords** | Automatic left and right hand split in the Score tab and as a rack command, chord symbols per bar or beat, and co-producer note analysis (key, range, density, chords) |
 | **Markers and recent songs** | Named song markers in the ruler (Ctrl+M, Ctrl+1..9, [ and ]), the last ten songs under Open, and MIDI panic (Ctrl+. or Stop twice) |
-| **Menus and logs** | File, Edit, View, Transport and Help menus (the system menu bar on macOS), About, keyboard shortcut list, session logs with the previous session kept, crash notes, and an audio engine switch that frees the device |
+| **Menus and logs** | File, Edit, View, Transport, Setup and Help menus (the system menu bar on macOS), About, keyboard shortcut list, session logs with the previous session kept, crash notes, and an audio engine switch that frees the device |
+| **Setup** | The Setup menu (also Ctrl+,) opens one window with four pages. Audio: driver (ASIO on Windows), output and input, sample rate, buffer length and resampling quality, reopened at the next start; MIDI: which inputs play the selected instrument (new inputs are switched on once) and an activity view; Files: the songs folder plus your own sample and plugin folders for the browser and plugin scan; Local AI: which model the co-producer uses and how much of it runs on the GPU. Settings the page does not offer yet say so in the window |
 | **Edit tools** | Smart, Range, Razor, Pen and Eraser tools (keys 1 to 5), range split, copy, paste and delete across tracks, ripple editing, multi-clip selection, nudge and duplicate |
 | **MIDI files** | Import `.mid` files from the browser (double-click, or drag to the arrangement), from the desktop, or with Ctrl+I. Each part becomes a track playing the General MIDI sound its program asks for, and channel 10 plays a drum kit (without the General MIDI set, the built-in synth and drum voices play instead) |
 | **Song info** | File > New song asks for the song's title, author, release type (Single, Album or EP), key, date recorded and every credit (songwriter's legal name, beat, lyrics, produced, mixed, mastered, recording engineer, vocal, background vocals, acoustic and electric guitar, keyboard), all required, then clears the project and starts an empty or demo song. Names are offered again next time, "Fill empty credits" puts the songwriter's name in every empty credit, and "None" marks a role nobody played. File > Song info, or a click on the song title, edits it any time and saves what is filled in (one undo step). The key is also in the top bar (KEY, after Tempo and Meter): change it there or in the form and both follow. Saved in the song and written into exported WAV, FLAC, Ogg and MP3 files as tags, with the full credits in the comment |
@@ -40,9 +47,17 @@ An original, local-first DAW for artists who write, produce and record their own
 | **Video** | File > Import video (MP4, MOV, MKV, AVI, WebM, WMV and anything else your FFmpeg reads): a video lane with thumbnails under the ruler and a player window with timecode and frame number that follows the playhead. Move the video's start to the playhead from the lane menu, replace or remove it, hide the lane or player. Needs `ffmpeg` and `ffprobe` installed on your computer (nothing is bundled) |
 | **Browser** | FL-style browser (ADR-0066): tabs for everything, this song (patterns, rack, audio it plays), plugins and starred items; Ctrl+F search with wildcards and AND, OR, NOT (`kick* -loop OR snare`); click an audio file to hear it (the first 10 s, Alt-click for all of it), Up/Down to move and preview, Shift+Up/Down to send the next or previous sample to the selected instrument (a sampler channel); star and tag anything, starred items and tags kept between songs. F8 opens a plugin picker grid, starred first. Plugin windows get a preset bar: save and load presets (listed in the browser), store a spare state and swap with it to compare. Scanned plugins are each probed once in a separate process and cached; failed ones are listed with the reason. Drag into the rack, the arrangement or a mixer slot, or double-click |
 
+### In progress
+
+These are being built in open pull requests and are not in the downloads yet:
+
+- **FL-style mixer** (ADR-0069): 125 insert channels, any-to-any sends, a channel EQ, stereo tools, track delay and plugin delay compensation.
+- **Chord pad** (ADR-0070): a chord lane in the arrangement, a Chords tab and a harmony model, followed by a key wheel, tap tempo and a lyrics lane.
+- **Guided workflows** (planned after the chord pad): the Afterglow look, step-by-step guides, Stage view, a frequency guide with a studio EQ, a Master tab, a studio synth and a beatmaking guide.
+
 ### Not yet (planned)
 
-Automation of sends, plugin delay compensation, MIDI export, plugins running in their own process while playing (they are scanned in one, ADR-0050), a keyboard-shortcut editor, a command palette, the Song Map from the concept, and signed and notarised downloads.
+Automation of sends, plugins running in their own process while playing (they are scanned in one, ADR-0050), a keyboard-shortcut editor, a command palette, the Song Map from the concept, and signed and notarised downloads.
 
 ## Install
 
@@ -103,7 +118,7 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 | --- | --- |
 | `src/core` | Pure C++ utilities (time, paths, latency detector). No JUCE. |
 | `src/engine-api` | The engine interface the rest of the product depends on |
-| `src/engine-juce` | Phase 0 engine on JUCE audio devices |
+| `src/engine-juce` | The audio engine on JUCE audio devices, plugin hosting (our CLAP host and JUCE's VST3 / AU / LV2 hosting) |
 | `src/dsp` | Built-in effects (EQ, filter, compressor, gate, limiter, reverb, delay, chorus, phaser, saturator, pitch shifter) and the EBU R 128 loudness meter. Pure C++ |
 | `src/model` | The song document: tracks, clips, patterns, notes, mixer. Pure C++ |
 | `src/engine-juce/src/project` | Song player (scheduling, mixer, meters, metronome) and built-in instruments |
@@ -127,7 +142,7 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 
 ## Principles
 
-Local-first and private (no telemetry; the only network use is the opt-in co-producer, which can also run on a local model), real-time safe audio thread, never lose a take, original design. Research uses public sources only; no proprietary software is reverse engineered.
+Original work, built with JUCE. Local-first and private (no telemetry; the only network use is the opt-in co-producer, which can also run on a local model), real-time safe audio thread, never lose a take, original design. Research uses public sources only; no proprietary software is reverse engineered.
 
 ## Licence
 

@@ -1,5 +1,7 @@
 # 04. Phased MVP Roadmap
 
+> **Historical roadmap (6 Dec 2026), kept as written.** Development moved to increments that each ship a working build; the Tracktion adapter spike was dropped and the engine is our own code on JUCE. See the README for what works today and `docs/DECISIONS.md` for every decision since.
+
 Version 0.1, 6 Dec 2026. Durations are **[Assumptions]** for one developer working with AI assistance part time; they will be recalibrated after Phase 0. Each phase ends only when its exit criteria pass. Nothing ships to other users before Phase 3.
 
 ## Overview
