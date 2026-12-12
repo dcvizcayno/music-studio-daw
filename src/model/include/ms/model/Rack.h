@@ -35,4 +35,13 @@ namespace ms::model::rack
     /** Rotates the instrument's steps in the pattern by one step left (-1) or right (+1), the
         last step wrapping to the first. Its notes move the same way, by one step, wrapping. */
     void rotate (Project&, Id patternId, Id instrumentId, int direction);
+
+    /** Puts a sample (UTF-8 path) on a sampler instrument, keeping its other settings. The name
+        follows the file ("Kick 01" for ".../Kick 01.wav") while the instrument has no sample yet
+        or is still named after its old one; a name the user typed stays. Returns false (and
+        changes nothing) when the instrument is missing, is not a sampler, or already plays it. */
+    bool setSample (Project&, Id instrumentId, const std::string& utf8Path);
+
+    /** The file name of a path without folders and extension ("Kick 01" for "/a/Kick 01.wav"). */
+    [[nodiscard]] std::string fileStem (const std::string& utf8Path);
 }

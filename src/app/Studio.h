@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioEdit.h"
+#include "BrowserLibrary.h"
 #include "KeyMap.h"
 #include "MidiImport.h"
 #include "SessionRecovery.h"
@@ -39,6 +40,7 @@ namespace ms::app
             virtual void selectionChanged() {}
             virtual void transportChanged() {}
             virtual void pluginsChanged() {}   ///< the plugin catalog or scan progress changed
+            virtual void libraryChanged() {}   ///< starred items, tags or saved presets changed (ADR-0066)
         };
 
         Studio();
@@ -84,6 +86,27 @@ namespace ms::app
         [[nodiscard]] bool isScanningPlugins() const noexcept { return scanner != nullptr; }
         /** "Scanning 3 of 12: Name.vst3", or empty when no scan runs. */
         [[nodiscard]] juce::String pluginScanStatus() const { return scanStatus; }
+
+        // Browser (ADR-0066)
+        /** Starred items and tags, kept in "browser.json" beside the app settings. */
+        [[nodiscard]] browser::Library& browserLibrary() noexcept { return library; }
+        /** Writes the starred items and tags when they changed, and tells the listeners (also
+            call it after saving a preset, so the browser lists it). */
+        void saveBrowserLibrary();
+        /** Where plugin presets are saved and found: <library>/Presets. */
+        [[nodiscard]] juce::File presetsFolder() const { return browser::presetsFolder (userLibraryFolder()); }
+        /** Plays an audio file straight to the speakers (not through the mixer), replacing any
+            preview: its first `previewSeconds`, or all of it (up to 10 minutes) with `wholeFile`.
+            Returns why it could not, or an empty string. */
+        juce::String previewAudioFile (const juce::File&, bool wholeFile);
+        void stopPreview();
+        [[nodiscard]] bool isPreviewing() const noexcept { return audio.projectPlayer().isPreviewingAudio(); }
+        static constexpr double previewSeconds = 10.0;
+        /** FL's Shift+Up/Down in the browser: puts the sample on the selected instrument when it is
+            a sampler, otherwise adds a sampler channel for it and selects it. `newStep` false joins
+            the previous call's undo step (stepping through a folder is one undo step).
+            Returns the instrument, or invalidId. */
+        model::Id sendSampleToSelected (const juce::File&, bool newStep);
 
         // Folders (Setup > Files)
         [[nodiscard]] const setup::Folders& folders() const noexcept { return userFolders; }
@@ -374,6 +397,7 @@ namespace ms::app
 
     private:
         void timerCallback() override;
+        [[nodiscard]] static juce::File browserLibraryFile();
         void pushToEngine();
         void attachToSong();
         void songChanged();
@@ -445,6 +469,9 @@ namespace ms::app
         setup::Folders userFolders;
 
         juce::ListenerList<Listener> listeners;
+
+        browser::Library library;
+        juce::AudioFormatManager previewFormats;
 
         engine::PluginCatalog plugins;
         std::unique_ptr<engine::PluginScanner> scanner;

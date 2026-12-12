@@ -120,3 +120,14 @@ TEST_CASE ("Rack keys follow FL's Channel rack", "[keys]")
     CHECK (find (Layout::fl, r, key (juce::KeyPress::downKey, alt)) == Action::moveChannelDown);
     CHECK (find (Layout::fl, r, key (juce::KeyPress::leftKey, cmd | shift)) == Action::rotateLeft);
 }
+
+TEST_CASE ("Browser keys follow FL's browser", "[keys][browser]")
+{
+    for (const auto layout : { Layout::fl, Layout::classic })
+    {
+        CHECK (find (layout, Scope::global, key ('f', cmd)) == Action::browserSearch);
+        CHECK (find (layout, Scope::browser, key (juce::KeyPress::downKey, shift)) == Action::nextSampleToChannel);
+        CHECK (find (layout, Scope::browser, key (juce::KeyPress::upKey, shift)) == Action::previousSampleToChannel);
+        CHECK (describe (layout).contains ("next sample to the selected instrument"));
+    }
+}

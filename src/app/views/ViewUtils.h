@@ -122,15 +122,17 @@ namespace ms::app
         return f.hasFileExtension ("vst3;clap;component;lv2");
     }
 
-    /** Floating window that owns a plugin editor. Closing it destroys the editor. */
+    /** Floating window that owns a plugin editor. Closing it destroys the editor. Above the
+        editor sits the preset bar (ADR-0066): load and save presets, store a spare state and
+        swap with it, to compare two settings. */
     class PluginWindow final : public juce::DocumentWindow
     {
     public:
-        PluginWindow (const juce::String& title, std::unique_ptr<juce::Component> editor)
+        PluginWindow (const juce::String& title, std::unique_ptr<juce::Component> content)
             : DocumentWindow (title, ui::colour::panel, DocumentWindow::closeButton)
         {
             setUsingNativeTitleBar (true);
-            setContentOwned (editor.release(), true);
+            setContentOwned (content.release(), true);
             setResizable (false, false);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
@@ -147,7 +149,6 @@ namespace ms::app
     /** {bank, program} for an id from addGeneralMidiItems, or nothing if it is not one. */
     [[nodiscard]] std::optional<std::pair<int, int>> generalMidiChoice (int menuResult, int firstId) noexcept;
 
-    /** Opens (or focuses) the editor window of a hosted plugin. One window per plugin. */
     /** The colour of the n-th take of a group (0-based), the same in the arrangement and
         the take editor. */
     [[nodiscard]] inline juce::Colour takeColour (size_t index)
@@ -159,7 +160,10 @@ namespace ms::app
     void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,
                        juce::Rectangle<float> area, juce::Colour c);
 
-    void showPluginEditor (engine::HostedPlugin* plugin, const juce::String& title);
+    /** Opens (or focuses) the editor window of a hosted plugin, with the preset bar when `studio`
+        is given (`pluginPath` names the plugin file presets belong to). One window per plugin. */
+    void showPluginEditor (engine::HostedPlugin* plugin, const juce::String& title, Studio* studio = nullptr,
+                           const juce::String& pluginPath = {});
     /** Closes every plugin window (before the plugins are destroyed). */
     void closeAllPluginEditors();
     /** Closes windows whose plugin is no longer part of the song. */

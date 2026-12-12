@@ -135,7 +135,8 @@ namespace ms::app
             return;
         if (e->isPlugin())
         {
-            showPluginEditor (studio.player().effectPlugin (effectId), juce::File (juce::String::fromUTF8 (e->pluginPath.c_str())).getFileNameWithoutExtension());
+            const juce::File pluginFile (juce::String::fromUTF8 (e->pluginPath.c_str()));
+            showPluginEditor (studio.player().effectPlugin (effectId), pluginFile.getFileNameWithoutExtension(), &studio, pluginFile.getFullPathName());
             return;
         }
         if (! dsp::effectTypeFromString (e->type))

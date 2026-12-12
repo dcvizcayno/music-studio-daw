@@ -39,6 +39,7 @@ namespace ms::app
             cmdSetupAudio = 85, cmdSetupMidi, cmdSetupFiles, cmdSetupLocalAi,
             cmdImportVideo = 90, cmdVideoLane, cmdVideoPlayer, cmdRemoveVideo,
             cmdSaveNewVersion = 400, cmdKeysFl, cmdKeysClassic, cmdSongPatternMode, cmdNextEmptyPattern, cmdShowArrangement,
+            cmdPluginPicker, cmdBrowserSearch,
             cmdRecentBase = 100,   // + index
             cmdLookBase = 200      // + index
         };
@@ -77,6 +78,7 @@ namespace ms::app
         addAndMakeVisible (splitBar);
         addAndMakeVisible (dockHolder);
         addChildComponent (assistant);
+        addChildComponent (pluginPicker);   // over everything while open (F8)
 
         dockHolder.addChildComponent (rack);
         dockHolder.addChildComponent (pianoRoll);
@@ -148,6 +150,10 @@ namespace ms::app
             studio.selectClip (song.addAudioClip (studio.selectedTrack(), file.getFullPathName().toStdString(),
                                                   std::floor (studio.playhead()), song.beatsForSeconds (std::floor (studio.playhead()), asset->lengthSeconds())));
         };
+
+        browser.onShowInstrument = [this] (model::Id) { showDock (Dock::rack); };
+        pluginPicker.onAddInstrument = [this] (const juce::String& spec) { browser.onAddInstrument (spec); };
+        pluginPicker.onAddEffect = [this] (const juce::String& path) { browser.onAddEffect (path); };
 
         browser.onImportMidi = [this] (const juce::File& file)
         {
@@ -254,6 +260,13 @@ namespace ms::app
         routing.setVisible (d == Dock::routing);
         dockTabs.toFront (false);
         maximiseDock.toFront (false);
+    }
+
+    void MainComponent::searchBrowser()
+    {
+        if (! browserVisible)
+            toggleBrowser();
+        browser.focusSearch();
     }
 
     void MainComponent::toggleBrowser()
@@ -379,6 +392,8 @@ namespace ms::app
             menuBar->setBounds (r.removeFromTop (menuBarHeight));
         transport.setBounds (r.removeFromTop (size::transportHeight));
         r.removeFromBottom (size::statusBarHeight);
+        if (pluginPicker.isVisible())
+            pluginPicker.setBounds (getLocalBounds());
         if (browserVisible)
             browser.setBounds (r.removeFromLeft (size::browserWidth));
         if (assistantVisible)
@@ -454,10 +469,8 @@ namespace ms::app
             case A::toggleArrangement:   setArrangementShown (arrangementHidden || arrangementFull ? 1 : 0); break;
             case A::maximiseArrangement: setArrangementShown (arrangementFull ? 1 : 2); break;
             case A::cycleDock:           showDock (static_cast<Dock> ((static_cast<int> (currentDock) + 1) % 8)); break;
-            case A::pluginPicker:
-                showDock (Dock::rack);
-                rack.showAddInstrumentMenu (&rack);
-                break;
+            case A::pluginPicker:        pluginPicker.open(); break;
+            case A::browserSearch:       searchBrowser(); break;
             case A::browser:             toggleBrowser(); break;
             case A::rack:                showDock (Dock::rack); break;
             case A::pianoRoll:           showDock (Dock::pianoRoll); break;
@@ -733,6 +746,8 @@ namespace ms::app
         else if (index == 2)
         {
             m.addItem (item (cmdBrowser, "Browser", keyText (keys::Action::browser), true, browserVisible));
+            m.addItem (item (cmdBrowserSearch, "Search the browser", keyText (keys::Action::browserSearch)));
+            m.addItem (item (cmdPluginPicker, "Plugin picker", keyText (keys::Action::pluginPicker)));
             m.addItem (item (cmdAssistant, "Co-producer", keyText (keys::Action::coProducer), true, assistantVisible));
             m.addItem (item (cmdShowArrangement, "Arrangement", keyText (keys::Action::toggleArrangement), true, ! arrangementHidden));
             m.addSeparator();
@@ -883,6 +898,8 @@ namespace ms::app
             case cmdSetupFiles:   showSetup (SetupWindow::Page::files); break;
             case cmdSetupLocalAi: showSetup (SetupWindow::Page::localAi); break;
             case cmdBrowser:      toggleBrowser(); break;
+            case cmdBrowserSearch: searchBrowser(); break;
+            case cmdPluginPicker: pluginPicker.open(); break;
             case cmdAssistant:    toggleAssistant(); break;
             case cmdRack:         showDock (Dock::rack); break;
             case cmdPiano:        showDock (Dock::pianoRoll); break;
@@ -1656,6 +1673,63 @@ namespace ms::app
                 }
                 wav.deleteFile();
             }
+        }
+
+        // Browser (ADR-0066): a sample folder searched with the query language, a starred file,
+        // tags, the Starred and Song tabs, and the F8 plugin picker, in every look. The starred
+        // items are set in memory only, so the user's own browser.json is never touched.
+        {
+            const auto sampleDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio screenshot samples");
+            sampleDir.getChildFile ("Drums").createDirectory();
+            constexpr double rate = 48000.0;
+            const char* names[] { "Kick 808 long", "Kick punchy", "Kick loop 120", "Snare tight", "Clap wide", "Hat closed 01", "Hat closed 02" };
+            for (const auto* name : names)
+            {
+                juce::AudioBuffer<float> hit (1, static_cast<int> (rate * 0.3));
+                for (int i = 0; i < hit.getNumSamples(); ++i)
+                    hit.setSample (0, i, static_cast<float> (0.6 * std::exp (-i / (rate * 0.05)) * std::sin (i * 0.02)));
+                (void) writeFloatWav (sampleDir.getChildFile ("Drums").getChildFile (juce::String (name) + ".wav"), hit, rate);
+            }
+            const auto foldersBefore = studio.folders();
+            auto withSamples = foldersBefore;
+            withSamples.samples.add (sampleDir.getFullPathName());
+            studio.setFolders (withSamples);
+            browser.rescan();
+
+            const auto libraryBefore = studio.browserLibrary();
+            auto& lib = studio.browserLibrary();
+            const auto kick = "audio:" + sampleDir.getChildFile ("Drums/Kick punchy.wav").getFullPathName();
+            lib.setStarred (kick, true);
+            lib.setTags (kick, { "punchy", "trap" });
+            lib.setStarred ("builtin:synth:pad", true);
+            lib.setStarred ("builtin:gm:0:0", true);
+
+            const auto lookBefore = currentLook().id;
+            showDock (Dock::rack);
+            browser.setSearchText ("kick -loop OR snare");
+            render (0.0, 0.1);
+            shoot ("39-browser-search");
+            browser.setSearchText ({});
+            browser.setTab (BrowserPanel::Tab::starred);
+            shoot ("40-browser-starred");
+            browser.setTab (BrowserPanel::Tab::song);
+            shoot ("41-browser-song");
+            browser.setTab (BrowserPanel::Tab::all);
+
+            pluginPicker.open();
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                pluginPicker.repaint();
+                shoot ("42-plugin-picker-" + look.id);
+            }
+            setLook (lookBefore, false);
+            pluginPicker.close();
+
+            lib = libraryBefore;
+            studio.setFolders (foldersBefore);
+            browser.rescan();
+            sampleDir.deleteRecursively();
         }
 
         // Looper: three loaded pads (two playing), one armed for recording.

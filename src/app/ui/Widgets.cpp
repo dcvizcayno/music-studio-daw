@@ -510,6 +510,13 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path star()
+        {
+            juce::Path p;
+            p.addStar ({ 12.0f, 12.5f }, 5, 4.0f, 9.0f, 0.0f);
+            return p;
+        }
+
         juce::Path search()
         {
             juce::Path p;
@@ -968,14 +975,17 @@ namespace ms::ui
 
             const auto f = font (type::label, Weight::medium);
             const auto textWidth = juce::GlyphArrangement::getStringWidth (f, item.label);
-            const auto iconSize = 16.0f;
-            const auto total = iconSize + (item.label.isNotEmpty() ? 6.0f + textWidth : 0.0f);
+            const bool hasIcon = ! item.icon.isEmpty();   // text-only segments use the whole cell
+            const auto iconSize = hasIcon ? 16.0f : 0.0f;
+            const auto total = iconSize + (item.label.isNotEmpty() ? (hasIcon ? 6.0f : 0.0f) + textWidth : 0.0f);
             auto row = cell.withSizeKeepingCentre (std::min (total, cell.getWidth()), cell.getHeight());
             const auto fg = on ? colour::text : colour::textDim;
-            drawIcon (g, item.icon, row.removeFromLeft (iconSize).withSizeKeepingCentre (iconSize, iconSize), on ? colour::accent : fg);
+            if (hasIcon)
+                drawIcon (g, item.icon, row.removeFromLeft (iconSize).withSizeKeepingCentre (iconSize, iconSize), on ? colour::accent : fg);
             if (item.label.isNotEmpty())
             {
-                row.removeFromLeft (6.0f);
+                if (hasIcon)
+                    row.removeFromLeft (6.0f);
                 g.setColour (fg);
                 g.setFont (f);
                 g.drawText (item.label, row, juce::Justification::centredLeft, false);

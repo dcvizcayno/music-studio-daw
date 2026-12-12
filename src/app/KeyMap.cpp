@@ -122,6 +122,7 @@ namespace ms::app::keys
                 { both, g, Action::score, k (K::F3Key) },
                 { both, g, Action::routing, k (K::F2Key) },
                 { both, g, Action::coProducer, k (K::spaceKey, cmd | shift) },
+                { both, g, Action::browserSearch, k ('f', cmd) },
 
                 // Editing
                 { flOnly, g, Action::addMarker, k ('t', alt) },
@@ -167,6 +168,10 @@ namespace ms::app::keys
                 { flOnly, rk, Action::moveChannelDown, k (K::downKey, alt) },
                 { flOnly, rk, Action::rotateLeft, k (K::leftKey, cmd | shift) },
                 { flOnly, rk, Action::rotateRight, k (K::rightKey, cmd | shift) },
+
+                // Browser (FL: Shift+Up/Down sends the previous or next sample to the selected channel)
+                { both, Scope::browser, Action::previousSampleToChannel, k (K::upKey, shift) },
+                { both, Scope::browser, Action::nextSampleToChannel, k (K::downKey, shift) },
             };
 
             // Single-key tools, the same in the piano roll and the arrangement (FL: P B D T C E Z).
@@ -273,6 +278,7 @@ namespace ms::app::keys
             { Scope::global, Action::score, "sheet music" },
             { Scope::global, Action::routing, "routing" },
             { Scope::global, Action::coProducer, "co-producer" },
+            { Scope::global, Action::browserSearch, "search the browser" },
             { Scope::global, Action::addMarker, "add marker" },
             { Scope::global, Action::addAudioTrack, "add audio track" },
             { Scope::global, Action::addMidiTrack, "add MIDI track" },
@@ -304,11 +310,13 @@ namespace ms::app::keys
             { Scope::rack, Action::moveChannelDown, "move selected instruments down" },
             { Scope::rack, Action::rotateLeft, "rotate steps left" },
             { Scope::rack, Action::rotateRight, "rotate steps right" },
+            { Scope::browser, Action::previousSampleToChannel, "previous sample to the selected instrument" },
+            { Scope::browser, Action::nextSampleToChannel, "next sample to the selected instrument" },
         };
 
         juce::String text;
-        const char* headings[] { "Everywhere", "Piano roll", "Arrangement", "Instrument rack" };
-        for (const auto scope : { Scope::global, Scope::pianoRoll, Scope::arrangement, Scope::rack })
+        const char* headings[] { "Everywhere", "Piano roll", "Arrangement", "Instrument rack", "Browser" };
+        for (const auto scope : { Scope::global, Scope::pianoRoll, Scope::arrangement, Scope::rack, Scope::browser })
         {
             juce::StringArray items;
             for (const auto& line : lines)
@@ -319,6 +327,7 @@ namespace ms::app::keys
                 continue;
             text << headings[static_cast<int> (scope)] << "\n" << items.joinIntoString ("\n") << "\n\n";
         }
+        text << "In the browser: Up and Down move and preview, Enter uses the item, Alt-click plays a whole file.\n";
         text << "Always: 1 to 5 pick the arrangement's smart, range, razor, pen and eraser tools, S splits, "
                 "Ctrl+C, X and V copy, cut and paste, Delete deletes, Ctrl+1 to 9 go to a marker.\n";
        #if JUCE_MAC

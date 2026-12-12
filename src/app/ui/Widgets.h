@@ -36,6 +36,7 @@ namespace ms::ui
         juce::Path drum();
         juce::Path keys();
         juce::Path search();
+        juce::Path star();      ///< a starred (favourite) item: fill it when starred, stroke it when not
         juce::Path magnet();
         juce::Path sparkle();   ///< the co-producer
         juce::Path send();

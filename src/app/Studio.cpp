@@ -11,6 +11,7 @@
 
 #include <ms/engine/TrackFreeze.h>
 #include <ms/model/Patterns.h>
+#include <ms/model/Rack.h>
 #include <ms/model/Takes.h>
 #include <ms/model/Routing.h>
 #include <ms/model/Analysis.h>
@@ -71,6 +72,8 @@ namespace ms::app
 
         if (const auto r = plugins.load (engine::PluginCatalog::defaultCacheFile()); r.failed())
             applog::write ("Plugin cache: " + r.getErrorMessage());
+        library = browser::Library::load (browserLibraryFile());
+        previewFormats.registerBasicFormats();
 
         song = model::Project::createDemo();
         attachToSong();
@@ -1040,6 +1043,74 @@ namespace ms::app
         for (const auto& extra : userFolders.plugins)
             dirs.addIfNotAlreadyThere (juce::File (extra));
         return dirs;
+    }
+
+    // Browser (ADR-0066) ------------------------------------------------------------------
+    juce::File Studio::browserLibraryFile()
+    {
+        return setup::appSettingsOptions().getDefaultFile().getSiblingFile ("browser.json");
+    }
+
+    void Studio::saveBrowserLibrary()
+    {
+        if (library.isDirty() && ! library.save (browserLibraryFile()))
+            setMessage ("Could not save the browser's starred items and tags to " + browserLibraryFile().getFullPathName());
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    juce::String Studio::previewAudioFile (const juce::File& file, bool wholeFile)
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader (previewFormats.createReaderFor (file));
+        if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+        {
+            stopPreview();
+            return "Cannot play " + file.getFileName();
+        }
+        const auto limitSeconds = wholeFile ? 600.0 : previewSeconds;
+        const auto frames = static_cast<int> (std::min<juce::int64> (reader->lengthInSamples,
+                                                                     static_cast<juce::int64> (limitSeconds * reader->sampleRate)));
+        auto asset = std::make_shared<engine::AudioAsset>();
+        asset->sampleRate = reader->sampleRate;
+        asset->buffer.setSize (static_cast<int> (std::min (2u, std::max (1u, reader->numChannels))), frames);
+        if (! reader->read (&asset->buffer, 0, frames, 0, true, asset->buffer.getNumChannels() > 1))
+        {
+            stopPreview();
+            return "Cannot read " + file.getFileName();
+        }
+        audio.projectPlayer().previewAudio (std::move (asset), 0.0);
+        return {};
+    }
+
+    void Studio::stopPreview()
+    {
+        audio.projectPlayer().stopPreviewAudio();
+    }
+
+    model::Id Studio::sendSampleToSelected (const juce::File& file, bool newStep)
+    {
+        if (! file.existsAsFile())
+        {
+            setMessage ("Cannot find " + file.getFullPathName());
+            return model::invalidId;
+        }
+        const auto path = file.getFullPathName().toStdString();
+        const auto target = instrumentSel;
+        if (const auto* inst = song.findInstrument (target); inst != nullptr && inst->kind == model::InstrumentKind::sampler)
+        {
+            const auto before = song;
+            if (model::rack::setSample (song, target, path) && newStep)
+                checkpointFrom (before);
+            setMessage ("Sample: " + file.getFileName());
+            return target;
+        }
+        // No sampler selected: a new sampler channel, as dropping the file on the rack does.
+        const auto before = song;
+        const auto id = song.addInstrument (file.getFileNameWithoutExtension().toStdString(), model::InstrumentKind::sampler);
+        model::rack::setSample (song, id, path);
+        checkpointFrom (before);
+        selectInstrument (id);
+        setMessage ("New sampler channel: " + file.getFileName());
+        return id;
     }
 
     juce::File Studio::userLibraryFolder() const

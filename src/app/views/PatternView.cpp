@@ -597,7 +597,8 @@ namespace ms::app
                 else if (r > 60 && r <= 76)
                     edit ([ch = r - 60] (model::Instrument& target) { target.midiChannel = ch; });
                 else if (r == 2)
-                    showPluginEditor (owner.studio.player().instrumentPlugin (instrumentId), juce::String::fromUTF8 (i->name.c_str()));
+                    showPluginEditor (owner.studio.player().instrumentPlugin (instrumentId), juce::String::fromUTF8 (i->name.c_str()), &owner.studio,
+                                      juce::String::fromUTF8 (i->pluginPath.c_str()));
                 else if (r == 3 && owner.onOpenPianoRoll)
                     owner.onOpenPianoRoll (instrumentId);
                 else if (r == 4)
@@ -1048,13 +1049,11 @@ namespace ms::app
         const auto target = instrumentAt (posInView);
         if (auto* inst = studio.project().findInstrument (target); inst != nullptr && inst->kind == model::InstrumentKind::sampler)
         {
-            studio.checkpoint();
-            const bool autoName = inst->sampler.file.empty()
-                                  || inst->name == juce::File (juce::String::fromUTF8 (inst->sampler.file.c_str())).getFileNameWithoutExtension().toStdString();
-            inst->sampler.file = file.getFullPathName().toStdString();
-            if (autoName)
-                inst->name = file.getFileNameWithoutExtension().toStdString();
-            studio.changed();
+            const auto before = studio.project();
+            if (model::rack::setSample (studio.project(), target, file.getFullPathName().toStdString()))
+            {
+                studio.checkpointFrom (before);   // setSample already published the change
+            }
             studio.selectInstrument (target);
             studio.setMessage ("Sample replaced: " + file.getFileName());
             return;
@@ -1072,15 +1071,10 @@ namespace ms::app
                                   if (safe == nullptr || file == juce::File())
                                       return;
                                   auto& view = *safe;
-                                  if (auto* inst = view.studio.project().findInstrument (instrument))
+                                  const auto before = view.studio.project();
+                                  if (model::rack::setSample (view.studio.project(), instrument, file.getFullPathName().toStdString()))
                                   {
-                                      view.studio.checkpoint();
-                                      const bool autoName = inst->sampler.file.empty()
-                                                            || inst->name == juce::File (juce::String::fromUTF8 (inst->sampler.file.c_str())).getFileNameWithoutExtension().toStdString();
-                                      inst->sampler.file = file.getFullPathName().toStdString();
-                                      if (autoName)
-                                          inst->name = file.getFileNameWithoutExtension().toStdString();
-                                      view.studio.changed();
+                                      view.studio.checkpointFrom (before);
                                   }
                               });
     }

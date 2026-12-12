@@ -1,5 +1,7 @@
 #include "BrowserPanel.h"
 
+#include "InstrumentPicker.h"
+
 #include <ms/model/GeneralMidi.h>
 
 namespace ms::app
@@ -9,111 +11,220 @@ namespace ms::app
     namespace
     {
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
+        constexpr int tabsHeight = 36;
+        constexpr int searchHeight = 40;
         constexpr int rowHeight = 26;
         constexpr int sectionHeight = 30;
+        constexpr int starZone = 22;   // the star at the right end of a row
         constexpr int maxAudioEntries = 1000;
 
-        const char* sectionNames[] { "Instruments", "Patterns", "Plugins", "Audio" };
+        const char* searchHelp = "Search the browser (Ctrl+F).\n"
+                                 "kick 808  both words\n"
+                                 "snare OR clap  either\n"
+                                 "kick -loop  or  kick NOT loop  leaves loops out\n"
+                                 "kick*  starts with kick;  *.wav  ends in .wav;  hat_0?  one character\n"
+                                 "\"open hat\"  the words together\n"
+                                 "Names, types, tags and folder names are searched.";
+
+        juce::Colour drumColour() { return juce::Colour (model::paletteColour (3)); }
+    }
+
+    const std::vector<BuiltinSound>& builtinSounds()
+    {
+        static const std::vector<BuiltinSound> sounds = []
+        {
+            std::vector<BuiltinSound> s {
+                { "Kick", "kick", "drum", true }, { "Snare", "snare", "drum", true }, { "Clap", "clap", "drum", true },
+                { "Closed hat", "hat", "drum", true }, { "Open hat", "openHat", "drum", true }, { "Tom", "tom", "drum", true },
+                { "Bass synth", "synth:bass", "synth", false }, { "Keys", "synth:keys", "synth", false },
+                { "Lead", "synth:lead", "synth", false }, { "Pad", "synth:pad", "synth", false } };
+            for (const auto p : { 0, 4, 24, 33, 48, 52, 65, 73, 89 })
+                s.push_back ({ juce::String (model::gm::soundName (0, p)), "gm:0:" + juce::String (p), "GM", false });
+            s.push_back ({ juce::String (model::gm::soundName (model::gm::drumBank, 0)), "gm:" + juce::String (model::gm::drumBank) + ":0", "kit", true });
+            return s;
+        }();
+        return sounds;
+    }
+
+    juce::String builtinLabel (const juce::String& spec)
+    {
+        for (const auto& b : builtinSounds())
+            if (b.spec == spec)
+                return b.label;
+        if (spec.startsWith ("gm:"))
+        {
+            const auto parts = juce::StringArray::fromTokens (spec.substring (3), ":", {});
+            if (parts.size() == 2)
+                return juce::String (model::gm::soundName (parts[0].getIntValue(), juce::jlimit (0, 127, parts[1].getIntValue())));
+        }
+        return {};
+    }
+
+    juce::String loadPresetIntoSong (Studio& studio, const juce::File& file)
+    {
+        std::vector<std::uint8_t> state;
+        juce::String error;
+        const auto preset = browser::readPreset (file, state, error);
+        if (! preset)
+            return error;
+        const juce::File pluginFile (preset->pluginPath);
+        if (! pluginFile.exists())
+            return "The preset's plugin is not installed here: " + preset->pluginPath;
+
+        auto& song = studio.project();
+        engine::HostedPlugin* plugin = nullptr;
+        juce::String where;
+        const auto* selected = song.findInstrument (studio.selectedInstrument());
+        if (preset->instrument)
+        {
+            auto id = model::invalidId;
+            if (selected != nullptr && selected->kind == model::InstrumentKind::plugin
+                && juce::File (juce::String::fromUTF8 (selected->pluginPath.c_str())) == pluginFile)
+                id = selected->id;
+            else
+            {
+                studio.checkpoint();
+                id = instrumentpicker::addFromSpec (studio, "plugin:" + pluginFile.getFullPathName());
+                if (id != model::invalidId)
+                    studio.selectInstrument (id);
+            }
+            plugin = studio.player().instrumentPlugin (id);
+            if (const auto* inst = song.findInstrument (id))
+                where = juce::String::fromUTF8 (inst->name.c_str());
+        }
+        else
+        {
+            const auto channel = selected != nullptr ? selected->mixerChannel : 0;
+            auto effectId = model::invalidId;
+            if (channel >= 0 && channel < static_cast<int> (song.mixer.size()))
+                for (const auto& e : song.mixer[static_cast<size_t> (channel)].effects)
+                    if (e.type == "plugin" && juce::File (juce::String::fromUTF8 (e.pluginPath.c_str())) == pluginFile)
+                    {
+                        effectId = e.id;
+                        break;
+                    }
+            if (effectId == model::invalidId)
+            {
+                const auto result = studio.addPluginEffect (channel, pluginFile.getFullPathName());
+                if (result.effect == model::invalidId)
+                    return result.message;
+                effectId = result.effect;
+            }
+            plugin = studio.player().effectPlugin (effectId);
+            where = channel == 0 ? juce::String ("the master") : juce::String::fromUTF8 (song.mixer[static_cast<size_t> (channel)].name.c_str());
+        }
+
+        if (plugin == nullptr)
+            return preset->pluginName + " did not load, so the preset could not be applied.";
+        if (! plugin->loadState (state))
+            return preset->pluginName + " refused the preset " + preset->name + ".";
+        studio.syncPluginStates();
+        return "Preset " + preset->name + " loaded into " + where + ".";
     }
 
     // =================================================================================
     class BrowserPanel::List final : public juce::Component
     {
     public:
-        explicit List (BrowserPanel& o) : owner (o) {}
+        explicit List (BrowserPanel& o) : owner (o)
+        {
+            setWantsKeyboardFocus (true);
+            setTitle ("Browser items");
+        }
 
         void setItems (std::vector<Item> newItems)
         {
+            // Keep the selection on the same item when it is still listed.
+            const auto selectedKey = selectedIdentity();
             items = std::move (newItems);
+            selected = -1;
+            for (size_t i = 0; i < items.size(); ++i)
+                if (selectedKey.isNotEmpty() && identity (items[i]) == selectedKey)
+                    selected = static_cast<int> (i);
+            hover = -1;
             setSize (getWidth(), totalHeight());
             repaint();
+        }
+
+        [[nodiscard]] const Item* selectedItem() const
+        {
+            return selected >= 0 && selected < static_cast<int> (items.size()) ? &items[static_cast<size_t> (selected)] : nullptr;
         }
 
         int totalHeight() const
         {
             int h = space::xs;
             for (const auto& i : items)
-                h += i.type == Item::Type::header ? sectionHeight : rowHeight;
+                h += heightOf (i);
             return h + space::lg;
-        }
-
-        int indexAt (int y) const
-        {
-            int top = space::xs;
-            for (size_t i = 0; i < items.size(); ++i)
-            {
-                const auto h = items[i].type == Item::Type::header ? sectionHeight : rowHeight;
-                if (y >= top && y < top + h)
-                    return static_cast<int> (i);
-                top += h;
-            }
-            return -1;
         }
 
         void paint (juce::Graphics& g) override
         {
             g.fillAll (colour::panel);
+            const auto& lib = owner.studio.browserLibrary();
             int y = space::xs;
             for (size_t i = 0; i < items.size(); ++i)
             {
                 const auto& item = items[i];
-                const bool isHeader = item.type == Item::Type::header;
-                const auto h = isHeader ? sectionHeight : rowHeight;
+                const auto h = heightOf (item);
                 auto r = juce::Rectangle<int> (0, y, getWidth(), h);
                 y += h;
 
-                if (isHeader)
+                if (item.type == Item::Type::header)
                 {
-                    auto text = r.reduced (space::md, 0).withTrimmedTop (6);
-                    juce::Path chevron;
-                    const auto cx = static_cast<float> (text.getX()) + 4.0f;
-                    const auto cy = static_cast<float> (text.getCentreY());
-                    if (owner.collapsed[static_cast<size_t> (item.section)])
-                    {
-                        chevron.startNewSubPath (cx - 2.0f, cy - 4.0f);
-                        chevron.lineTo (cx + 2.0f, cy);
-                        chevron.lineTo (cx - 2.0f, cy + 4.0f);
-                    }
-                    else
-                    {
-                        chevron.startNewSubPath (cx - 4.0f, cy - 2.0f);
-                        chevron.lineTo (cx, cy + 2.0f);
-                        chevron.lineTo (cx + 4.0f, cy - 2.0f);
-                    }
+                    paintHeader (g, item, r);
+                    continue;
+                }
+                if (item.type == Item::Type::hint)
+                {
                     g.setColour (colour::textFaint);
-                    g.strokePath (chevron, juce::PathStrokeType (1.5f));
-                    text.removeFromLeft (16);
-                    g.setColour (colour::textDim);
-                    g.setFont (font (type::caption, Weight::semibold));
-                    g.drawText (item.label.toUpperCase(), text, juce::Justification::centredLeft);
-                    g.setColour (colour::textFaint);
-                    g.setFont (monoFont (type::caption - 1.0f));
-                    g.drawText (item.detail, text, juce::Justification::centredRight);
+                    g.setFont (font (type::caption));
+                    g.drawFittedText (item.label, r.reduced (space::md, 2), juce::Justification::centredLeft, 3);
                     continue;
                 }
 
+                const bool isSelected = static_cast<int> (i) == selected;
                 const bool hovered = static_cast<int> (i) == hover;
-                if (hovered)
+                if (isSelected || hovered)
                 {
-                    g.setColour (colour::control);
+                    g.setColour (isSelected ? colour::accentSoft : colour::control);
                     g.fillRoundedRectangle (r.reduced (space::xs, 1).toFloat(), size::radiusSmall);
+                }
+                if (isSelected && hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (r.reduced (space::xs, 1).toFloat().reduced (0.5f), size::radiusSmall, 1.0f);
                 }
 
                 auto content = r.reduced (space::md, 0);
                 content.removeFromLeft (8);
+
+                // Star: filled when starred; an outline on hover shows it can be starred.
+                if (item.key.isNotEmpty())
+                {
+                    const auto starBox = content.removeFromRight (starZone).withSizeKeepingCentre (14, 14).toFloat();
+                    if (lib.isStarred (item.key))
+                        drawIcon (g, icons::star(), starBox, colour::accent);
+                    else if (hovered || isSelected)
+                        drawIcon (g, icons::star(), starBox, colour::textFaint, false);
+                }
+
                 drawIcon (g, item.icon, content.removeFromLeft (16).withSizeKeepingCentre (16, 16).toFloat(), item.colour);
                 content.removeFromLeft (8);
-                g.setColour (item.type == Item::Type::folderAction ? colour::textDim : colour::text);
-                g.setFont (font (type::label));
+
+                const bool playing = item.type == Item::Type::audio && item.payload == owner.previewingPath && owner.studio.isPreviewing();
                 if (item.detail.isNotEmpty())
                 {
-                    g.setColour (colour::textFaint);
+                    g.setColour (playing ? colour::accent : colour::textFaint);
                     g.setFont (font (type::caption));
-                    g.drawText (item.detail, content, juce::Justification::centredRight, true);
-                    content.removeFromRight (static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), item.detail)) + 6);
-                    g.setColour (colour::text);
-                    g.setFont (font (type::label));
+                    const auto detail = playing ? juce::String ("Playing") : item.detail;
+                    const auto w = std::min (content.getWidth() / 2,
+                                             static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), detail)) + 6);
+                    g.drawText (detail, content.removeFromRight (w), juce::Justification::centredRight, true);
                 }
+                g.setColour (item.type == Item::Type::folderAction ? colour::textDim : colour::text);
+                g.setFont (font (type::label));
                 g.drawText (item.label, content, juce::Justification::centredLeft, true);
             }
         }
@@ -126,8 +237,9 @@ namespace ms::app
                 hover = i;
                 repaint();
             }
-            setMouseCursor (i >= 0 && items[static_cast<size_t> (i)].type != Item::Type::header
-                                ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::PointingHandCursor);
+            const auto* item = itemAt (i);
+            setMouseCursor (item != nullptr && isUsable (*item) ? juce::MouseCursor::DraggingHandCursor
+                                                                : juce::MouseCursor::PointingHandCursor);
         }
 
         void mouseExit (const juce::MouseEvent&) override
@@ -138,58 +250,61 @@ namespace ms::app
 
         void mouseDown (const juce::MouseEvent& e) override
         {
+            grabKeyboardFocus();
+            stepping = false;
             pressed = indexAt (e.y);
-            if (pressed < 0)
+            const auto* item = itemAt (pressed);
+            if (item == nullptr)
                 return;
-            const auto& item = items[static_cast<size_t> (pressed)];
-            if (item.type == Item::Type::header)
+
+            if (item->type == Item::Type::header)
             {
-                auto& flag = owner.collapsed[static_cast<size_t> (item.section)];
-                flag = ! flag;
+                const auto name = item->label;
+                if (! owner.collapsed.erase (name))
+                    owner.collapsed.insert (name);
+                pressed = -1;
                 owner.rebuildItems();
-                pressed = -1;
+                return;
             }
-            else if (item.type == Item::Type::folderAction)
+            if (item->type == Item::Type::hint)
             {
                 pressed = -1;
-                if (item.payload == "scanning")
-                {
-                    if (e.mods.isPopupMenu())
-                    {
-                        juce::PopupMenu menu;
-                        menu.addItem ("Stop scanning", [this] { owner.studio.stopPluginScan(); });
-                        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
-                    }
-                    return;
-                }
-                if (item.payload == "audio")
-                {
-                    owner.rescan();
-                    return;
-                }
-                if (e.mods.isPopupMenu())
-                {
-                    juce::PopupMenu menu;
-                    menu.addItem ("Rescan new and changed plugins", [this] { owner.rescan(); owner.studio.scanPlugins (false); });
-                    menu.addItem ("Rescan all plugins (ignore the cache)", [this] { owner.rescan(); owner.studio.scanPlugins (true); });
-                    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
-                    return;
-                }
-                owner.rescan();
-                owner.studio.scanPlugins (false);
+                return;
             }
-            else if (item.type == Item::Type::builtin)
+            if (item->type == Item::Type::folderAction)
             {
-                // Audition the sound.
-                previewing = true;
+                pressed = -1;
+                folderAction (*item, e);
+                return;
             }
+
+            select (pressed);
+            if (item->key.isNotEmpty() && e.x >= getWidth() - space::md - starZone && ! e.mods.isPopupMenu())
+            {
+                const auto copy = *item;
+                pressed = -1;
+                owner.toggleStar (copy);
+                return;
+            }
+            if (e.mods.isPopupMenu())
+            {
+                const auto copy = *item;
+                pressed = -1;
+                owner.showItemMenu (copy);
+                return;
+            }
+            if (item->type == Item::Type::audio)
+                preview (*item, e.mods.isAltDown());
         }
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
             if (pressed < 0 || e.getDistanceFromDragStart() < 4)
                 return;
-            const auto& item = items[static_cast<size_t> (pressed)];
+            const auto* found = itemAt (pressed);
+            if (found == nullptr)
+                return;
+            const auto item = *found;
             juce::String description;
             switch (item.type)
             {
@@ -201,8 +316,11 @@ namespace ms::app
                     break;
                 case Item::Type::audio:   description = "audio:" + item.payload; break;
                 case Item::Type::midi:    description = "midi:" + item.payload; break;
+                case Item::Type::preset:
+                case Item::Type::rackInstrument:
                 case Item::Type::header:
-                case Item::Type::folderAction: return;
+                case Item::Type::folderAction:
+                case Item::Type::hint: return;
             }
 
             if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
@@ -228,37 +346,238 @@ namespace ms::app
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
-            const auto i = indexAt (e.y);
-            if (i < 0)
-                return;
-            const auto& item = items[static_cast<size_t> (i)];
-            if (item.type == Item::Type::builtin && owner.onAddInstrument)
-                owner.onAddInstrument (item.payload);
-            else if (item.type == Item::Type::plugin && item.failed)
-                owner.studio.setMessage (item.label + " could not be loaded: " + item.problem);
-            else if (item.type == Item::Type::plugin && ! item.instrument && owner.onAddEffect)
-                owner.onAddEffect (item.payload);
-            else if (item.type == Item::Type::plugin && owner.onAddInstrument)
-                owner.onAddInstrument ("plugin:" + item.payload);
-            else if (item.type == Item::Type::pattern)
-                owner.studio.selectPattern (static_cast<model::Id> (item.payload.getLargeIntValue()));
-            else if (item.type == Item::Type::audio && owner.onAddAudio)
-                owner.onAddAudio (juce::File (item.payload));
-            else if (item.type == Item::Type::midi && owner.onImportMidi)
-                owner.onImportMidi (juce::File (item.payload));
+            if (const auto* item = itemAt (indexAt (e.y)); item != nullptr && isUsable (*item)
+                && ! (item->key.isNotEmpty() && e.x >= getWidth() - space::md - starZone))
+            {
+                const auto copy = *item;
+                owner.activate (copy);
+            }
         }
 
-        void mouseUp (const juce::MouseEvent&) override { pressed = -1; previewing = false; }
+        void mouseUp (const juce::MouseEvent&) override { pressed = -1; }
+
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            if (const auto action = owner.studio.keyAction (keys::Scope::browser, key))
+            {
+                if (*action == keys::Action::nextSampleToChannel || *action == keys::Action::previousSampleToChannel)
+                {
+                    stepSample (*action == keys::Action::nextSampleToChannel ? 1 : -1);
+                    return true;
+                }
+            }
+            if (key == juce::KeyPress::upKey || key == juce::KeyPress::downKey)
+            {
+                moveSelection (key == juce::KeyPress::upKey ? -1 : 1);
+                return true;
+            }
+            if (key == juce::KeyPress::returnKey)
+            {
+                if (const auto* item = selectedItem(); item != nullptr && isUsable (*item))
+                {
+                    const auto copy = *item;
+                    owner.activate (copy);
+                }
+                return true;
+            }
+            if (key == juce::KeyPress::escapeKey && owner.studio.isPreviewing())
+            {
+                owner.studio.stopPreview();
+                repaint();
+                return true;
+            }
+            return false;
+        }
+
+        void focusGained (FocusChangeType) override { repaint(); }
+        void focusLost (FocusChangeType) override { repaint(); }
 
     private:
+        static int heightOf (const Item& i)
+        {
+            return i.type == Item::Type::header ? sectionHeight : i.type == Item::Type::hint ? rowHeight * 2 : rowHeight;
+        }
+
+        static bool isUsable (const Item& i)
+        {
+            return i.type != Item::Type::header && i.type != Item::Type::folderAction && i.type != Item::Type::hint;
+        }
+
+        static juce::String identity (const Item& i)
+        {
+            return juce::String (static_cast<int> (i.type)) + ":" + i.payload;
+        }
+
+        juce::String selectedIdentity() const
+        {
+            const auto* item = selectedItem();
+            return item != nullptr ? identity (*item) : juce::String();
+        }
+
+        int indexAt (int y) const
+        {
+            int top = space::xs;
+            for (size_t i = 0; i < items.size(); ++i)
+            {
+                const auto h = heightOf (items[i]);
+                if (y >= top && y < top + h)
+                    return static_cast<int> (i);
+                top += h;
+            }
+            return -1;
+        }
+
+        const Item* itemAt (int index) const
+        {
+            return index >= 0 && index < static_cast<int> (items.size()) ? &items[static_cast<size_t> (index)] : nullptr;
+        }
+
+        juce::Rectangle<int> rowBounds (int index) const
+        {
+            int top = space::xs;
+            for (int i = 0; i < index; ++i)
+                top += heightOf (items[static_cast<size_t> (i)]);
+            return { 0, top, getWidth(), heightOf (items[static_cast<size_t> (index)]) };
+        }
+
+        void select (int index)
+        {
+            selected = index;
+            if (index >= 0)
+                if (auto* vp = findParentComponentOfClass<juce::Viewport>())
+                {
+                    const auto row = rowBounds (index);
+                    auto view = vp->getViewPosition();
+                    if (row.getY() < view.y)
+                        view.y = row.getY();
+                    else if (row.getBottom() > view.y + vp->getMaximumVisibleHeight())
+                        view.y = row.getBottom() - vp->getMaximumVisibleHeight();
+                    vp->setViewPosition (view);
+                }
+            repaint();
+        }
+
+        void moveSelection (int direction)
+        {
+            stepping = false;
+            for (int i = selected + direction; i >= 0 && i < static_cast<int> (items.size()); i += direction)
+                if (isUsable (items[static_cast<size_t> (i)]))
+                {
+                    select (i);
+                    if (items[static_cast<size_t> (i)].type == Item::Type::audio)
+                        preview (items[static_cast<size_t> (i)], false);
+                    return;
+                }
+        }
+
+        /** FL's Shift+Up/Down: the next or previous audio file goes to the selected instrument. */
+        void stepSample (int direction)
+        {
+            std::vector<int> audioRows;
+            int current = -1;
+            for (size_t i = 0; i < items.size(); ++i)
+                if (items[i].type == Item::Type::audio)
+                {
+                    if (static_cast<int> (i) == selected)
+                        current = static_cast<int> (audioRows.size());
+                    audioRows.push_back (static_cast<int> (i));
+                }
+            const auto next = browser::stepIndex (current, direction, static_cast<int> (audioRows.size()));
+            if (next < 0)
+            {
+                owner.studio.setMessage ("No audio files in this list to send to the instrument.");
+                return;
+            }
+            const auto row = audioRows[static_cast<size_t> (next)];
+            select (row);
+            const auto item = items[static_cast<size_t> (row)];
+            const bool newStep = ! stepping || owner.studio.selectedInstrument() != steppedInstrument;
+            steppedInstrument = owner.studio.sendSampleToSelected (juce::File (item.payload), newStep);
+            stepping = steppedInstrument != model::invalidId;
+            preview (item, false);
+        }
+
+        void preview (const Item& item, bool wholeFile)
+        {
+            const auto problem = owner.studio.previewAudioFile (juce::File (item.payload), wholeFile);
+            owner.previewingPath = problem.isEmpty() ? item.payload : juce::String();
+            if (problem.isNotEmpty())
+                owner.studio.setMessage (problem);
+            repaint();
+        }
+
+        void folderAction (const Item& item, const juce::MouseEvent& e)
+        {
+            if (item.payload == "scanning")
+            {
+                if (e.mods.isPopupMenu())
+                {
+                    juce::PopupMenu menu;
+                    menu.addItem ("Stop scanning", [this] { owner.studio.stopPluginScan(); });
+                    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+                }
+                return;
+            }
+            if (item.payload == "audio")
+            {
+                owner.rescan();
+                return;
+            }
+            if (e.mods.isPopupMenu())
+            {
+                juce::PopupMenu menu;
+                menu.addItem ("Rescan new and changed plugins", [this] { owner.rescan(); owner.studio.scanPlugins (false); });
+                menu.addItem ("Rescan all plugins (ignore the cache)", [this] { owner.rescan(); owner.studio.scanPlugins (true); });
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+                return;
+            }
+            owner.rescan();
+            owner.studio.scanPlugins (false);
+        }
+
+        void paintHeader (juce::Graphics& g, const Item& item, juce::Rectangle<int> r) const
+        {
+            auto text = r.reduced (space::md, 0).withTrimmedTop (6);
+            juce::Path chevron;
+            const auto cx = static_cast<float> (text.getX()) + 4.0f;
+            const auto cy = static_cast<float> (text.getCentreY());
+            if (owner.collapsed.count (item.label) > 0)
+            {
+                chevron.startNewSubPath (cx - 2.0f, cy - 4.0f);
+                chevron.lineTo (cx + 2.0f, cy);
+                chevron.lineTo (cx - 2.0f, cy + 4.0f);
+            }
+            else
+            {
+                chevron.startNewSubPath (cx - 4.0f, cy - 2.0f);
+                chevron.lineTo (cx, cy + 2.0f);
+                chevron.lineTo (cx + 4.0f, cy - 2.0f);
+            }
+            g.setColour (colour::textFaint);
+            g.strokePath (chevron, juce::PathStrokeType (1.5f));
+            text.removeFromLeft (16);
+            g.setColour (colour::textDim);
+            g.setFont (font (type::caption, Weight::semibold));
+            g.drawText (item.label.toUpperCase(), text, juce::Justification::centredLeft);
+            g.setColour (colour::textFaint);
+            g.setFont (monoFont (type::caption - 1.0f));
+            g.drawText (item.detail, text, juce::Justification::centredRight);
+        }
+
         BrowserPanel& owner;
         std::vector<Item> items;
-        int hover = -1, pressed = -1;
-        bool previewing = false;
+        int hover = -1, pressed = -1, selected = -1;
+        bool stepping = false;                       // Shift+Up/Down run in progress (one undo step)
+        model::Id steppedInstrument = model::invalidId;
     };
 
     // =================================================================================
-    BrowserPanel::BrowserPanel (Studio& s) : studio (s)
+    BrowserPanel::BrowserPanel (Studio& s)
+        : studio (s),
+          tabs ({ { "All", {}, "Everything: sounds, patterns, plugins, presets and your files" },
+                  { "Song", {}, "This song: its patterns, instruments and audio files" },
+                  { "Plugins", {}, "Plugin instruments, effects and saved presets" },
+                  { "Starred", {}, "What you starred" } })
     {
         list = std::make_unique<List> (*this);
         viewport.setViewedComponent (list.get(), false);
@@ -266,20 +585,57 @@ namespace ms::app
         viewport.setScrollBarThickness (8);
         addAndMakeVisible (viewport);
 
-        search.setTextToShowWhenEmpty ("Search library", colour::textFaint);
+        tabs.onChange = [this] (int index) { setTab (static_cast<Tab> (index)); };
+        addAndMakeVisible (tabs);
+
+        search.setTextToShowWhenEmpty ("Search (Ctrl+F)", colour::textFaint);
+        search.setTooltip (searchHelp);
         search.setFont (font (type::body));
         search.setIndents (28, 7);
         search.onTextChange = [this] { rebuildItems(); };
-        search.onEscapeKey = [this] { search.clear(); rebuildItems(); };
+        search.onEscapeKey = [this] { search.clear(); rebuildItems(); list->grabKeyboardFocus(); };
+        search.onReturnKey = [this] { list->grabKeyboardFocus(); };
         addAndMakeVisible (search);
 
         studio.addListener (this);
         rescan();
+        startTimer (250);
     }
 
     BrowserPanel::~BrowserPanel()
     {
         studio.removeListener (this);
+    }
+
+    void BrowserPanel::timerCallback()
+    {
+        // "Playing" on the previewed row goes away when the preview ends.
+        const bool now = studio.isPreviewing();
+        if (now != wasPreviewing)
+            list->repaint();
+        wasPreviewing = now;
+    }
+
+    void BrowserPanel::setTab (Tab t)
+    {
+        tabs.setSelected (static_cast<int> (t));
+        if (t == currentTab)
+            return;
+        currentTab = t;
+        viewport.setViewPosition (0, 0);
+        rebuildItems();
+    }
+
+    void BrowserPanel::focusSearch()
+    {
+        search.grabKeyboardFocus();
+        search.selectAll();
+    }
+
+    void BrowserPanel::setSearchText (const juce::String& text)
+    {
+        search.setText (text, false);
+        rebuildItems();
     }
 
     void BrowserPanel::rescan()
@@ -300,7 +656,13 @@ namespace ms::app
                     break;
             }
         }
+        scanPresets();
         rebuildItems();
+    }
+
+    void BrowserPanel::scanPresets()
+    {
+        presets = browser::findPresets (studio.presetsFolder());
     }
 
     void BrowserPanel::projectChanged()
@@ -313,116 +675,284 @@ namespace ms::app
         rebuildItems();
     }
 
+    void BrowserPanel::libraryChanged()
+    {
+        scanPresets();
+        rebuildItems();
+    }
+
+    juce::StringArray BrowserPanel::fieldsOf (const Item& item) const
+    {
+        juce::StringArray fields { item.label, item.detail };
+        if (item.key.isNotEmpty())
+            fields.addArray (studio.browserLibrary().tags (item.key));
+        if (item.type == Item::Type::audio || item.type == Item::Type::midi || item.type == Item::Type::preset)
+        {
+            const juce::File f (item.payload);
+            fields.add (f.getFileName());
+            fields.add (f.getParentDirectory().getFileName());
+        }
+        return fields;
+    }
+
+    void BrowserPanel::toggleStar (const Item& item)
+    {
+        studio.browserLibrary().toggleStarred (item.key);
+        studio.setMessage ((studio.browserLibrary().isStarred (item.key) ? "Starred " : "Removed the star from ") + item.label);
+        studio.saveBrowserLibrary();   // tells every listener, this panel included
+    }
+
+    void BrowserPanel::editTags (const Item& item)
+    {
+        auto* box = new juce::AlertWindow ("Tags for " + item.label,
+                                           "Separate tags with commas. Search finds items by their tags.", juce::MessageBoxIconType::NoIcon, this);
+        box->addTextEditor ("tags", studio.browserLibrary().tags (item.key).joinIntoString (", "), "Tags");
+        if (const auto all = studio.browserLibrary().allTags(); ! all.isEmpty())
+            box->addTextBlock ("In use: " + all.joinIntoString (", "));
+        box->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        box->enterModalState (true, juce::ModalCallbackFunction::create (
+                                        [safe = juce::Component::SafePointer<BrowserPanel> (this), box, key = item.key] (int result)
+                                        {
+                                            if (result == 1 && safe != nullptr)
+                                            {
+                                                safe->studio.browserLibrary().setTags (key, browser::parseTags (box->getTextEditorContents ("tags")));
+                                                safe->studio.saveBrowserLibrary();
+                                            }
+                                        }),
+                              true);
+    }
+
+    void BrowserPanel::activate (const Item& item)
+    {
+        switch (item.type)
+        {
+            case Item::Type::builtin:
+                if (onAddInstrument) onAddInstrument (item.payload);
+                break;
+            case Item::Type::plugin:
+                if (item.failed)
+                    studio.setMessage (item.label + " could not be loaded: " + item.problem);
+                else if (! item.instrument && onAddEffect)
+                    onAddEffect (item.payload);
+                else if (onAddInstrument)
+                    onAddInstrument ("plugin:" + item.payload);
+                break;
+            case Item::Type::preset:
+                studio.setMessage (loadPresetIntoSong (studio, juce::File (item.payload)));
+                break;
+            case Item::Type::pattern:
+                studio.selectPattern (static_cast<model::Id> (item.payload.getLargeIntValue()));
+                break;
+            case Item::Type::rackInstrument:
+            {
+                const auto id = static_cast<model::Id> (item.payload.getLargeIntValue());
+                studio.selectInstrument (id);
+                if (onShowInstrument) onShowInstrument (id);
+                break;
+            }
+            case Item::Type::audio:
+                if (onAddAudio) onAddAudio (juce::File (item.payload));
+                break;
+            case Item::Type::midi:
+                if (onImportMidi) onImportMidi (juce::File (item.payload));
+                break;
+            case Item::Type::header:
+            case Item::Type::folderAction:
+            case Item::Type::hint:
+                break;
+        }
+    }
+
+    void BrowserPanel::showItemMenu (const Item& item)
+    {
+        juce::PopupMenu menu;
+        const auto safe = juce::Component::SafePointer<BrowserPanel> (this);
+        const juce::File file (item.payload);
+        switch (item.type)
+        {
+            case Item::Type::audio:
+                menu.addItem ("Play the whole file", [safe, item]
+                              {
+                                  if (safe == nullptr) return;
+                                  if (const auto p = safe->studio.previewAudioFile (juce::File (item.payload), true); p.isNotEmpty())
+                                      safe->studio.setMessage (p);
+                                  else
+                                      safe->previewingPath = item.payload;
+                              });
+                menu.addItem (keys::withKey ("Send to the selected instrument", studio.keyLayout(), keys::Scope::browser, keys::Action::nextSampleToChannel),
+                              [safe, item] { if (safe != nullptr) safe->studio.sendSampleToSelected (juce::File (item.payload), true); });
+                menu.addItem ("Add to the arrangement", [safe, item] { if (safe != nullptr && safe->onAddAudio) safe->onAddAudio (juce::File (item.payload)); });
+                break;
+            case Item::Type::midi:
+                menu.addItem ("Import", [safe, item] { if (safe != nullptr && safe->onImportMidi) safe->onImportMidi (juce::File (item.payload)); });
+                break;
+            case Item::Type::preset:
+                menu.addItem ("Load preset", [safe, item] { if (safe != nullptr) safe->activate (item); });
+                break;
+            case Item::Type::plugin:
+                if (! item.failed)
+                    menu.addItem (item.instrument ? "Add to the rack" : "Add to the selected instrument's mixer channel",
+                                  [safe, item] { if (safe != nullptr) safe->activate (item); });
+                break;
+            case Item::Type::builtin:
+                menu.addItem ("Add to the rack", [safe, item] { if (safe != nullptr) safe->activate (item); });
+                break;
+            case Item::Type::pattern:
+            case Item::Type::rackInstrument:
+                menu.addItem ("Select", [safe, item] { if (safe != nullptr) safe->activate (item); });
+                break;
+            case Item::Type::header:
+            case Item::Type::folderAction:
+            case Item::Type::hint:
+                return;
+        }
+        if (item.key.isNotEmpty())
+        {
+            menu.addSeparator();
+            const bool starred = studio.browserLibrary().isStarred (item.key);
+            menu.addItem (starred ? "Remove star" : "Star", [safe, item] { if (safe != nullptr) safe->toggleStar (item); });
+            menu.addItem ("Tags...", [safe, item] { if (safe != nullptr) safe->editTags (item); });
+        }
+        if ((item.type == Item::Type::audio || item.type == Item::Type::midi || item.type == Item::Type::preset) && file.exists())
+            menu.addItem ("Show in folder", [file] { file.revealToUser(); });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (list.get()).withMousePosition());
+    }
+
     void BrowserPanel::rebuildItems()
     {
-        const auto filter = search.getText().trim();
-        auto matches = [&filter] (const juce::String& s) { return filter.isEmpty() || s.containsIgnoreCase (filter); };
+        const auto query = browser::Query::parse (search.getText().trim());
+        const bool searching = ! query.isEmpty();
+        const auto& lib = studio.browserLibrary();
+        const bool starredOnly = currentTab == Tab::starred;
 
         std::vector<Item> items;
-        auto addSection = [&] (int section, int count)
+        auto keep = [&] (const Item& i) { return query.matches (fieldsOf (i)) && (! starredOnly || lib.isStarred (i.key)); };
+        auto addSection = [&] (const juce::String& name, const std::vector<Item>& section)
         {
+            if (section.empty() && (searching || starredOnly))
+                return false;
             Item h;
             h.type = Item::Type::header;
-            h.section = section;
-            h.label = sectionNames[section];
-            h.detail = juce::String (count);
+            h.label = name;
+            h.detail = juce::String (static_cast<int> (section.size()));
             items.push_back (h);
-            return ! collapsed[static_cast<size_t> (section)];
+            if (collapsed.count (name) > 0)
+                return false;
+            items.insert (items.end(), section.begin(), section.end());
+            return true;
         };
 
-        // Instruments
-        struct Builtin { const char* label; const char* spec; bool drum; };
-        static const Builtin builtins[] {
-            { "Kick", "kick", true }, { "Snare", "snare", true }, { "Clap", "clap", true },
-            { "Closed hat", "hat", true }, { "Open hat", "openHat", true }, { "Tom", "tom", true },
-            { "Bass synth", "synth:bass", false }, { "Keys", "synth:keys", false },
-            { "Lead", "synth:lead", false }, { "Pad", "synth:pad", false } };
-        std::vector<Item> section;
-        for (const auto& b : builtins)
-            if (matches (b.label))
-            {
-                Item i;
-                i.type = Item::Type::builtin;
-                i.label = b.label;
-                i.payload = b.spec;
-                i.detail = b.drum ? "drum" : "synth";
-                i.icon = b.drum ? icons::drum() : icons::keys();
-                i.colour = b.drum ? juce::Colour (model::paletteColour (3)) : juce::Colour (model::paletteColour (0));
-                section.push_back (i);
-            }
-        // General MIDI sounds: a few favourites, and every sound and kit when searching.
+        // ---- Item makers
+        auto builtinItem = [] (const juce::String& label, const juce::String& spec, const juce::String& detail, bool drum)
         {
-            static const int favourites[] { 0, 4, 24, 33, 48, 52, 65, 73, 89 };
-            auto addGm = [&] (int bank, int program)
-            {
-                const auto label = juce::String (model::gm::soundName (bank, program));
-                if (! matches (label) && ! (filter.isNotEmpty() && bank == 0 && juce::String (std::string (model::gm::familyName (model::gm::familyOf (program)))).containsIgnoreCase (filter)))
-                    return;
-                Item i;
-                i.type = Item::Type::builtin;
-                i.label = label;
-                i.payload = "gm:" + juce::String (bank) + ":" + juce::String (program);
-                i.detail = bank == model::gm::drumBank ? "kit" : "GM";
-                i.icon = bank == model::gm::drumBank ? icons::drum() : icons::keys();
-                i.colour = juce::Colour (model::paletteColour (bank == model::gm::drumBank ? 3 : 5));
-                section.push_back (i);
-            };
-            if (filter.isEmpty())
-            {
-                for (const auto p : favourites)
-                    addGm (0, p);
-                addGm (model::gm::drumBank, 0);
-            }
-            else
-            {
-                for (int p = 0; p < 128; ++p)
-                    addGm (0, p);
-                for (const auto& kit : model::gm::kits())
-                    addGm (model::gm::drumBank, kit.program);
-            }
-        }
-        if (addSection (0, static_cast<int> (section.size())))
-            items.insert (items.end(), section.begin(), section.end());
-
-        // Patterns
-        section.clear();
-        for (const auto& p : studio.project().patterns)
-        {
-            const auto name = juce::String::fromUTF8 (p.name.c_str());
-            if (! matches (name))
-                continue;
             Item i;
-            i.type = Item::Type::pattern;
-            i.label = name;
-            i.payload = juce::String (static_cast<juce::int64> (p.id));
-            i.detail = juce::String (p.lengthSteps / 16) + (p.lengthSteps == 16 ? " bar" : " bars");
-            i.icon = icons::steps();
-            i.colour = contentColour (p.colour);
-            section.push_back (i);
-        }
-        if (addSection (1, static_cast<int> (section.size())))
-            items.insert (items.end(), section.begin(), section.end());
-
-        // Plugins: the scanned catalog (ADR-0050). Each plugin is loaded once, in a separate
-        // process, when it is new or changed; failed ones stay listed with the reason.
-        section.clear();
-        for (const auto* e : studio.pluginCatalog().search (filter, std::nullopt, true))
+            i.type = Item::Type::builtin;
+            i.label = label;
+            i.payload = spec;
+            i.key = "builtin:" + spec;
+            i.detail = detail;
+            i.icon = drum ? icons::drum() : icons::keys();
+            i.colour = drum ? drumColour() : juce::Colour (model::paletteColour (spec.startsWith ("gm:") ? 5 : 0));
+            return i;
+        };
+        auto fileItem = [] (const juce::File& f)
+        {
+            Item i;
+            const bool isMidi = f.hasFileExtension ("mid;midi");
+            i.type = isMidi ? Item::Type::midi : Item::Type::audio;
+            i.label = f.getFileNameWithoutExtension();
+            i.detail = isMidi ? juce::String ("MIDI") : f.getFileExtension().substring (1).toUpperCase();
+            i.payload = f.getFullPathName();
+            i.key = (isMidi ? "midi:" : "audio:") + i.payload;
+            i.icon = isMidi ? icons::piano() : icons::wave();
+            i.colour = juce::Colour (model::paletteColour (isMidi ? 4 : 1));
+            return i;
+        };
+        auto pluginItem = [] (const engine::PluginEntry& e)
         {
             Item i;
             i.type = Item::Type::plugin;
-            i.label = e->name;
-            i.payload = e->path;
-            i.instrument = e->isInstrument;
-            i.failed = ! e->usable();
-            i.problem = e->error;
-            i.detail = i.failed ? juce::String ("Failed") : (e->isInstrument ? "Instrument" : "Effect") + juce::String (" ") + e->format;
+            i.label = e.name;
+            i.payload = e.path;
+            i.key = "plugin:" + e.path;
+            i.instrument = e.isInstrument;
+            i.failed = ! e.usable();
+            i.problem = e.error;
+            i.detail = i.failed ? juce::String ("Failed") : e.format;
             i.icon = icons::plug();
-            i.colour = i.failed ? colour::textFaint : colour::textDim;
-            section.push_back (i);
-        }
-        if (addSection (2, static_cast<int> (section.size())))
+            i.colour = i.failed ? colour::textFaint : (e.isInstrument ? juce::Colour (model::paletteColour (0)) : colour::textDim);
+            return i;
+        };
+        auto presetItem = [] (const browser::Preset& p)
         {
-            items.insert (items.end(), section.begin(), section.end());
+            Item i;
+            i.type = Item::Type::preset;
+            i.label = p.name;
+            i.detail = p.pluginName;
+            i.payload = p.file.getFullPathName();
+            i.key = "preset:" + i.payload;
+            i.instrument = p.instrument;
+            i.icon = icons::details();
+            i.colour = juce::Colour (model::paletteColour (6));
+            return i;
+        };
+        auto withTags = [&lib] (Item i)
+        {
+            if (const auto t = lib.tags (i.key); ! t.isEmpty())
+                i.detail = "#" + t.joinIntoString (" #");
+            return i;
+        };
+        auto collect = [&] (std::vector<Item>& section, Item i)
+        {
+            if (keep (i))
+                section.push_back (withTags (std::move (i)));
+        };
+
+        // ---- Sections
+        auto soundsSection = [&]
+        {
+            std::vector<Item> section;
+            if (! searching && ! starredOnly)
+                for (const auto& b : builtinSounds())
+                    collect (section, builtinItem (b.label, b.spec, b.detail, b.drum));
+            else
+            {
+                // Searching (or starred): every built-in sound, every General MIDI sound and kit.
+                for (const auto& b : builtinSounds())
+                    if (! b.spec.startsWith ("gm:"))
+                        collect (section, builtinItem (b.label, b.spec, b.detail, b.drum));
+                for (int p = 0; p < 128; ++p)
+                {
+                    auto i = builtinItem (juce::String (model::gm::soundName (0, p)), "gm:0:" + juce::String (p), "GM", false);
+                    i.detail = "GM " + juce::String (std::string (model::gm::familyName (model::gm::familyOf (p))));
+                    collect (section, i);
+                }
+                for (const auto& kit : model::gm::kits())
+                    collect (section, builtinItem (juce::String (model::gm::soundName (model::gm::drumBank, kit.program)),
+                                                   "gm:" + juce::String (model::gm::drumBank) + ":" + juce::String (kit.program), "kit", true));
+            }
+            addSection ("Instruments", section);
+        };
+        auto patternsSection = [&]
+        {
+            std::vector<Item> section;
+            for (const auto& p : studio.project().patterns)
+            {
+                Item i;
+                i.type = Item::Type::pattern;
+                i.label = juce::String::fromUTF8 (p.name.c_str());
+                i.payload = juce::String (static_cast<juce::int64> (p.id));
+                i.detail = juce::String (p.lengthSteps / 16) + (p.lengthSteps == 16 ? " bar" : " bars");
+                i.icon = icons::steps();
+                i.colour = contentColour (p.colour);
+                if (query.matches (fieldsOf (i)))
+                    section.push_back (i);
+            }
+            addSection ("Patterns", section);
+        };
+        auto pluginAction = [&] (bool any)
+        {
             Item i;
             i.type = Item::Type::folderAction;
             i.icon = icons::search();
@@ -433,36 +963,145 @@ namespace ms::app
                 i.payload = "scanning";
             }
             else
-                i.label = section.empty() ? (filter.isEmpty() ? "No plugins found. Rescan" : "No match. Rescan") : "Rescan plugins";
+                i.label = ! any ? (searching ? "No match. Rescan" : "No plugins found. Rescan") : "Rescan plugins";
             items.push_back (i);
-        }
+        };
+        auto pluginsSection = [&] (bool split)
+        {
+            std::vector<Item> instruments, effects;
+            for (const auto* e : studio.pluginCatalog().search ({}, std::nullopt, true))
+                collect (e->usable() && e->isInstrument ? instruments : effects, pluginItem (*e));
+            if (! split)
+            {
+                instruments.insert (instruments.end(), effects.begin(), effects.end());
+                std::sort (instruments.begin(), instruments.end(), [] (const Item& a, const Item& b) { return a.label.compareNatural (b.label) < 0; });
+                if (addSection ("Plugins", instruments) && ! starredOnly)
+                    pluginAction (! instruments.empty());
+                return;
+            }
+            const bool open = addSection ("Plugin instruments", instruments);
+            if (addSection ("Plugin effects", effects) && open)
+                pluginAction (! instruments.empty() || ! effects.empty());
+        };
+        auto presetsSection = [&] (bool always)
+        {
+            std::vector<Item> section;
+            for (const auto& p : presets)
+                collect (section, presetItem (p));
+            if (section.empty() && ! always)
+                return;
+            if (addSection ("Presets", section) && section.empty() && ! searching)
+            {
+                Item hint;
+                hint.type = Item::Type::hint;
+                hint.label = "No presets yet. Open a plugin's window and press Save preset.";
+                items.push_back (hint);
+            }
+        };
+        auto filesSection = [&]
+        {
+            std::vector<Item> section;
+            for (const auto& f : audioFiles)
+                collect (section, fileItem (f));
+            if (addSection ("Audio", section) && ! starredOnly)
+            {
+                Item i;
+                i.type = Item::Type::folderAction;
+                i.label = section.empty() && ! searching ? "Put audio or MIDI files in Music/Music Studio, or add folders in Setup > Files. Rescan"
+                                                         : "Rescan library";
+                i.payload = "audio";
+                i.icon = icons::folder();
+                i.colour = colour::textFaint;
+                items.push_back (i);
+            }
+        };
 
-        // Audio
-        section.clear();
-        for (const auto& f : audioFiles)
+        switch (currentTab)
         {
-            if (! matches (f.getFileName()))
-                continue;
-            Item i;
-            const bool isMidi = f.hasFileExtension ("mid;midi");
-            i.type = isMidi ? Item::Type::midi : Item::Type::audio;
-            i.label = f.getFileNameWithoutExtension();
-            i.detail = isMidi ? juce::String ("MIDI") : f.getFileExtension().substring (1).toUpperCase();
-            i.payload = f.getFullPathName();
-            i.icon = isMidi ? icons::piano() : icons::wave();
-            i.colour = juce::Colour (model::paletteColour (isMidi ? 4 : 1));
-            section.push_back (i);
-        }
-        if (addSection (3, static_cast<int> (section.size())))
-        {
-            items.insert (items.end(), section.begin(), section.end());
-            Item i;
-            i.type = Item::Type::folderAction;
-            i.label = section.empty() ? "Put audio or MIDI files in Music/Music Studio, or add folders in Setup > Files. Rescan" : "Rescan library";
-            i.payload = "audio";
-            i.icon = icons::folder();
-            i.colour = colour::textFaint;
-            items.push_back (i);
+            case Tab::all:
+                soundsSection();
+                patternsSection();
+                pluginsSection (false);
+                presetsSection (false);
+                filesSection();
+                break;
+
+            case Tab::song:
+            {
+                patternsSection();
+                std::vector<Item> rack;
+                for (const auto& inst : studio.project().instruments)
+                {
+                    Item i;
+                    i.type = Item::Type::rackInstrument;
+                    i.label = juce::String::fromUTF8 (inst.name.c_str());
+                    i.payload = juce::String (static_cast<juce::int64> (inst.id));
+                    using K = model::InstrumentKind;
+                    i.detail = inst.kind == K::sampler ? "sampler" : inst.kind == K::plugin ? "plugin" : inst.kind == K::soundfont ? "GM"
+                               : inst.kind == K::synth ? "synth" : "drum";
+                    i.icon = inst.kind == K::sampler  ? icons::wave()
+                             : model::isDrum (inst.kind) ? icons::drum()
+                             : inst.kind == K::plugin ? icons::plug()
+                                                      : icons::keys();
+                    i.colour = contentColour (inst.colour);
+                    if (query.matches (fieldsOf (i)))
+                        rack.push_back (i);
+                }
+                addSection ("Rack", rack);
+
+                // Every audio file the song plays: clips and sampler channels, once each.
+                std::vector<juce::File> used;
+                auto use = [&used] (const std::string& path)
+                {
+                    if (path.empty())
+                        return;
+                    const juce::File f (juce::String::fromUTF8 (path.c_str()));
+                    if (std::find (used.begin(), used.end(), f) == used.end())
+                        used.push_back (f);
+                };
+                for (const auto& track : studio.project().tracks)
+                    for (const auto& clip : track.clips)
+                        if (clip.kind == model::ClipKind::audio)
+                            use (clip.audioFile);
+                for (const auto& inst : studio.project().instruments)
+                    if (inst.kind == model::InstrumentKind::sampler)
+                        use (inst.sampler.file);
+                std::vector<Item> files;
+                for (const auto& f : used)
+                    collect (files, fileItem (f));
+                addSection ("Audio in this song", files);
+                break;
+            }
+
+            case Tab::plugins:
+                pluginsSection (true);
+                presetsSection (true);
+                break;
+
+            case Tab::starred:
+            {
+                soundsSection();
+                pluginsSection (false);
+                presetsSection (false);
+                // Starred files may live outside the scanned folders: list them from their keys.
+                std::vector<Item> files;
+                for (const auto& key : lib.starredKeys())
+                {
+                    const auto path = key.fromFirstOccurrenceOf (":", false, false);
+                    if ((key.startsWith ("audio:") || key.startsWith ("midi:")) && juce::File (path).existsAsFile())
+                        collect (files, fileItem (juce::File (path)));
+                }
+                addSection ("Audio", files);
+                if (items.empty())
+                {
+                    Item hint;
+                    hint.type = Item::Type::hint;
+                    hint.label = searching ? "Nothing starred matches the search."
+                                           : "Nothing starred yet. Click the star at the end of a row, or right-click > Star.";
+                    items.push_back (hint);
+                }
+                break;
+            }
         }
 
         list->setSize (viewport.getMaximumVisibleWidth(), list->getHeight());
@@ -486,7 +1125,8 @@ namespace ms::app
     {
         auto r = getLocalBounds().withTrimmedRight (1);
         r.removeFromTop (headerBarHeight);
-        search.setBounds (r.removeFromTop (44).reduced (space::sm, space::sm));
+        tabs.setBounds (r.removeFromTop (tabsHeight).reduced (space::sm, space::xs).withTrimmedTop (space::xs));
+        search.setBounds (r.removeFromTop (searchHeight).reduced (space::sm, space::xs));
         viewport.setBounds (r);
         list->setSize (viewport.getMaximumVisibleWidth(), list->totalHeight());
     }
