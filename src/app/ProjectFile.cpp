@@ -1,5 +1,6 @@
 #include "ProjectFile.h"
 
+#include <ms/model/Arrangements.h>
 #include <ms/model/Roles.h>
 #include <ms/model/Scales.h>
 
@@ -483,7 +484,7 @@ namespace ms::app
             auto clipVar = [] (const model::Clip& c)
             {
                 auto cv = obj();
-                set (cv, "kind", c.kind == model::ClipKind::audio ? "audio" : "pattern");
+                set (cv, "kind", c.kind == model::ClipKind::audio ? "audio" : c.kind == model::ClipKind::automation ? "automation" : "pattern");
                 set (cv, "start", c.startBeat);
                 set (cv, "length", c.lengthBeats);
                 if (c.muted) set (cv, "muted", true);
@@ -504,6 +505,11 @@ namespace ms::app
                         set (cv, "fittedBpm", c.fittedBpm);
                         set (cv, "tempoSource", utf8 (c.tempoSourceFile));
                     }
+                }
+                else if (c.kind == model::ClipKind::automation)
+                {
+                    set (cv, "automation", idText (c.automationId));
+                    if (c.patternOffsetBeats > 0.0) set (cv, "patternOffset", c.patternOffsetBeats);
                 }
                 else
                 {
@@ -614,6 +620,44 @@ namespace ms::app
         }
         if (! lanes.isEmpty())
             set (root, "automation", lanes);
+
+        // Automation clips' curves (ADR-0085), effects named by position as for lanes.
+        juce::Array<var> curves;
+        for (const auto& a : p.automationClips)
+        {
+            auto o = obj();
+            set (o, "id", idText (a.id));
+            set (o, "name", utf8 (a.name));
+            if (a.colour != 0) set (o, "colour", colourText (a.colour));
+            set (o, "target", a.target == model::AutomationTarget::volume ? "volume"
+                            : a.target == model::AutomationTarget::pan ? "pan" : "effect");
+            int effectIndex = -1;
+            if (a.target == model::AutomationTarget::effectParam && a.channel >= 0 && a.channel < static_cast<int> (p.mixer.size()))
+            {
+                const auto& chain = p.mixer[static_cast<size_t> (a.channel)].effects;
+                for (size_t i = 0; i < chain.size(); ++i)
+                    if (chain[i].id == a.effectId)
+                        effectIndex = static_cast<int> (i);
+            }
+            const bool playable = a.channel >= 0 && a.channel < static_cast<int> (p.mixer.size())
+                               && (a.target != model::AutomationTarget::effectParam || effectIndex >= 0);
+            set (o, "channel", playable ? a.channel : -1);
+            if (effectIndex >= 0)
+                set (o, "effect", effectIndex);
+            if (a.target == model::AutomationTarget::effectParam)
+                set (o, "param", utf8 (a.param));
+            if (! a.label.empty())
+                set (o, "label", utf8 (a.label));
+            set (o, "length", a.lengthBeats);
+            juce::Array<var> points;
+            for (const auto& pt : a.points)
+                points.add (std::abs (pt.curve) > 1.0e-4f ? juce::Array<var> { var (pt.beat), var (pt.value), var (pt.curve) }
+                                                          : juce::Array<var> { var (pt.beat), var (pt.value) });
+            set (o, "points", points);
+            curves.add (o);
+        }
+        if (! curves.isEmpty())
+            set (root, "automationClips", curves);
 
         // Looper (optional key): only pads that hold something are written, by index.
         if (! p.looper.isDefault())
@@ -1009,7 +1053,10 @@ namespace ms::app
                 auto clipFrom = [] (const var& cv)
                 {
                     model::Clip c;
-                    c.kind = cv["kind"].toString() == "audio" ? model::ClipKind::audio : model::ClipKind::pattern;
+                    const auto kind = cv["kind"].toString();
+                    c.kind = kind == "audio" ? model::ClipKind::audio : kind == "automation" ? model::ClipKind::automation : model::ClipKind::pattern;
+                    if (c.kind == model::ClipKind::automation)
+                        c.automationId = idFrom (cv["automation"]);
                     c.startBeat = std::max (0.0, num (cv["start"], 0.0));
                     c.lengthBeats = std::max (0.0625, num (cv["length"], 4.0));
                     c.audioFile = str (cv["file"]);
@@ -1268,6 +1315,75 @@ namespace ms::app
                 l.id = p.newId();
                 p.automation.push_back (std::move (l));
             }
+
+        // Automation clips' curves (ADR-0085). A curve whose effect is gone keeps its clips but
+        // drives nothing (channel -1); clips whose curve is missing are dropped.
+        if (const auto* arr = root["automationClips"].getArray())
+        {
+            model::Id highest = 0;
+            for (const auto& v : *arr)
+            {
+                if (p.automationClips.size() >= model::Project::maxAutomationClips)
+                    break;
+                model::AutomationClip a;
+                a.id = idFrom (v["id"]);
+                if (a.id == model::invalidId || p.findAutomationClip (a.id) != nullptr)
+                    continue;
+                const auto target = v["target"].toString();
+                if (target != "volume" && target != "pan" && target != "effect")
+                    continue;
+                a.target = target == "pan" ? model::AutomationTarget::pan
+                         : target == "effect" ? model::AutomationTarget::effectParam
+                                              : model::AutomationTarget::volume;
+                a.name = str (v["name"]).substr (0, 128);
+                if (v.hasProperty ("colour"))
+                    a.colour = colourFrom (v["colour"], 0);
+                a.channel = static_cast<int> (num (v["channel"], -1.0));
+                if (a.channel < 0 || a.channel >= channels)
+                    a.channel = -1;
+                if (a.target == model::AutomationTarget::effectParam)
+                {
+                    a.param = str (v["param"]);
+                    const auto index = static_cast<int> (num (v["effect"], -1.0));
+                    if (a.channel >= 0)
+                    {
+                        const auto& chain = p.mixer[static_cast<size_t> (a.channel)].effects;
+                        if (index >= 0 && index < static_cast<int> (chain.size()))
+                            a.effectId = chain[static_cast<size_t> (index)].id;
+                        else
+                            a.channel = -1;
+                    }
+                }
+                a.label = str (v["label"]).substr (0, 128);
+                a.lengthBeats = juce::jlimit (0.25, 65536.0, num (v["length"], 16.0));
+                if (const auto* pts = v["points"].getArray())
+                    for (const auto& pv : *pts)
+                        if (const auto* pair = pv.getArray(); pair != nullptr && (pair->size() == 2 || pair->size() == 3)
+                            && isNumber ((*pair)[0]) && isNumber ((*pair)[1]) && a.points.size() < model::AutomationClip::maxPoints)
+                        {
+                            const auto beat = static_cast<double> ((*pair)[0]);
+                            const auto value = static_cast<double> ((*pair)[1]);
+                            const auto curve = pair->size() == 3 && isNumber ((*pair)[2]) ? static_cast<double> ((*pair)[2]) : 0.0;
+                            if (std::isfinite (beat) && std::isfinite (value) && std::isfinite (curve))
+                                a.points.push_back ({ juce::jlimit (0.0, a.lengthBeats, beat), static_cast<float> (value),
+                                                      static_cast<float> (juce::jlimit (-1.0, 1.0, curve)) });
+                        }
+                std::stable_sort (a.points.begin(), a.points.end(),
+                                  [] (const model::AutomationPoint& x, const model::AutomationPoint& y) { return x.beat < y.beat; });
+                if (a.points.empty())
+                    continue;
+                highest = std::max (highest, a.id);
+                p.automationClips.push_back (std::move (a));
+            }
+            if (highest >= p.peekNextId())
+                p.setNextId (highest + 1);
+        }
+        model::arrangements::forEachTrack (p, [&p] (model::Track& t)
+        {
+            t.clips.erase (std::remove_if (t.clips.begin(), t.clips.end(), [&p] (const model::Clip& c)
+                                           { return c.kind == model::ClipKind::automation && p.findAutomationClip (c.automationId) == nullptr; }),
+                           t.clips.end());
+        });
 
         // Looper
         if (const auto& lo = root["looper"]; lo.isObject())

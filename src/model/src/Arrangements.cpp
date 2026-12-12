@@ -41,7 +41,8 @@ namespace ms::model::arrangements
                 if (t.mixerChannel < 0 || t.mixerChannel >= channels)
                     t.mixerChannel = 0;
                 t.clips.erase (std::remove_if (t.clips.begin(), t.clips.end(), [&p] (const Clip& c)
-                                               { return c.kind == ClipKind::pattern && p.findPattern (c.patternId) == nullptr; }),
+                                               { return (c.kind == ClipKind::pattern && p.findPattern (c.patternId) == nullptr)
+                                                      || (c.kind == ClipKind::automation && p.findAutomationClip (c.automationId) == nullptr); }),
                                t.clips.end());
                 if (t.lockedPattern != invalidId && p.findPattern (t.lockedPattern) == nullptr)
                     t.lockedPattern = invalidId;
@@ -116,7 +117,7 @@ namespace ms::model::arrangements
             int bestCount = 0;
             for (const auto& c : t.clips)
             {
-                if (c.takeGroup != invalidId)
+                if (c.takeGroup != invalidId || c.kind == ClipKind::automation)
                     continue;
                 int n = 0;
                 for (const auto& o : t.clips)
@@ -347,7 +348,8 @@ namespace ms::model::arrangements
         {
             t.takeGroups.clear();
             t.clips.erase (std::remove_if (t.clips.begin(), t.clips.end(), [&p] (const Clip& c)
-                                           { return c.kind == ClipKind::pattern && p.findPattern (c.patternId) == nullptr; }),
+                                           { return (c.kind == ClipKind::pattern && p.findPattern (c.patternId) == nullptr)
+                                                      || (c.kind == ClipKind::automation && p.findAutomationClip (c.automationId) == nullptr); }),
                            t.clips.end());
             for (auto& c : t.clips)
             {
