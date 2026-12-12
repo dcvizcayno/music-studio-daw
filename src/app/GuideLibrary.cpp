@@ -126,6 +126,7 @@ namespace ms::app::guides
             return arg == "eq" || arg == "compressor" || arg == "limiter";
         if (name == "showDock")
             return ! arg.empty() && isKnownView (arg);
-        return arg.empty() && (name == "openLoudness" || name == "openExport" || name == "stagePlaceAll" || name == "findClashes");
+        return arg.empty() && (name == "openLoudness" || name == "openExport" || name == "stagePlaceAll" || name == "findClashes"
+                                || name == "openSynth");
     }
 }

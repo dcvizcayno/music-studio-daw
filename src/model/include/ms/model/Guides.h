@@ -50,6 +50,9 @@ namespace ms::model::guides
         - stagePlaced              every channel that plays has been placed on the Stage (ADR-0079)
         - roomBus                  the song has the Stage's Room bus
         - lowCutsSet               every part whose role wants a low cut has one (ADR-0080)
+        - synthEdited              a built-in synth's sound was changed in the Studio Synth editor (ADR-0081)
+        - synthUnison              ...with more than one unison voice, detuned
+        - synthLfo                 ...with the LFO sent to a target and turned up
         - tempoNot:<bpm>           the song tempo differs from that value
         - instrumentKind:<kind>    an instrument of that kind is in the rack (kick, synth ...) */
     [[nodiscard]] std::optional<bool> evaluate (const Project&, std::string_view check);

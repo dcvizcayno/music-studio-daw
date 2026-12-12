@@ -100,6 +100,7 @@ namespace ms::engine
         std::string soundFont;
         std::string samplerKey;   // every sampler setting, so a change makes a new runtime
         int cutGroup = 0;
+        model::synth::Patch synthPatch;   // the Studio Synth sound last sent to builtIn
 
         std::unique_ptr<BuiltInInstrument> builtIn;
         std::unique_ptr<HostedPlugin> plugin;
@@ -939,6 +940,13 @@ namespace ms::engine
                 && it->second->samplerKey == samplerKeyOf (inst))
             {
                 runtime = it->second;
+                // An edited Studio Synth sound goes to the running synth, so playing notes carry on.
+                if (inst.kind == model::InstrumentKind::synth && runtime->builtIn != nullptr)
+                    if (const auto patch = model::synthPatchOf (inst); ! (patch == runtime->synthPatch))
+                    {
+                        runtime->synthPatch = patch;
+                        runtime->builtIn->setSynthPatch (patch);
+                    }
             }
             else
             {
@@ -981,6 +989,11 @@ namespace ms::engine
                         loadProblems.push_back (inst.name + ": " + error);
                     else if (const auto problem = restoreState (*runtime->plugin, inst.pluginState); ! problem.empty())
                         loadProblems.push_back (inst.name + ": plugin loaded, but " + problem);
+                }
+                else if (inst.kind == model::InstrumentKind::synth)
+                {
+                    runtime->synthPatch = model::synthPatchOf (inst);
+                    runtime->builtIn = createStudioSynth (runtime->synthPatch);
                 }
                 else
                 {

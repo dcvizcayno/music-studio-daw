@@ -1,0 +1,56 @@
+{
+  "id": "synth",
+  "title": "Shape a sound with the Studio Synth",
+  "summary": "Follow the sound from the oscillators to the speakers: pick a tone, mix it, shape it with the filter, give it a start and an end, then make it move. Seven steps in the Studio Synth editor.",
+  "topic": "synth",
+  "steps": [
+    {
+      "id": "open",
+      "title": "Open the editor",
+      "body": "Every built-in synth in the rack has its own sound. Open it with the instrument's menu > Edit sound, or press the button below. The editor reads left to right in the order the sound travels: oscillators, mix, filter, envelopes, LFO, output.",
+      "showMe": "rack",
+      "check": "instrumentKind:synth",
+      "hint": "Ticks itself when the rack has a built-in synth.",
+      "actions": [ { "id": "openSynth", "label": "Open the Studio Synth" } ]
+    },
+    {
+      "id": "start",
+      "title": "Start from a preset",
+      "body": "Pick the preset closest to what you hear in your head from the menu at the top: Bass, Pluck, Pad, Supersaw and so on. Changing a few settings from a good start is faster than building from silence. Reset always takes you back.",
+      "check": "manual"
+    },
+    {
+      "id": "tone",
+      "title": "Choose the raw tone",
+      "body": "The wave sets the character before anything else. Saw is bright and buzzy, square is hollow, triangle is soft, sine is pure. Put the second oscillator 12 semitones up or down for weight, or a few cents off for width. Sub adds a sine an octave below; noise adds breath.",
+      "check": "synthEdited",
+      "hint": "Ticks itself once you change any setting of a synth."
+    },
+    {
+      "id": "filter",
+      "title": "Shape it with the filter",
+      "body": "Cutoff removes the top (Low-pass) or the bottom (High-pass). Lower it until the sound sits behind the vocal, then raise resonance a little for a peak at the cutoff. Env amount lets the filter envelope open the filter on each note, which makes plucks and basses speak.",
+      "check": "manual"
+    },
+    {
+      "id": "envelope",
+      "title": "Give every note a start and an end",
+      "body": "The volume envelope draws each note: attack is how fast it starts, decay and sustain how it settles while held, release how long it rings after you let go. Short attack and release for basses and plucks, long ones for pads.",
+      "check": "manual"
+    },
+    {
+      "id": "unison",
+      "title": "Widen it with unison",
+      "body": "Unison plays several copies of each note, slightly detuned and spread across the stereo field. Three to five voices with a little detune make a lead or pad wide. Keep basses at one voice so the low end stays solid and centred.",
+      "check": "synthUnison",
+      "hint": "Ticks itself when a synth uses two or more detuned unison voices."
+    },
+    {
+      "id": "move",
+      "title": "Make it move with the LFO",
+      "body": "The LFO is a slow wave that moves another setting: Pitch for vibrato, Cutoff for a wobble, Volume for tremolo, Pan to move it left and right. Pick a target, set the rate in cycles per second and raise depth until you hear it, then back off.",
+      "check": "synthLfo",
+      "hint": "Ticks itself when a synth's LFO has a target and a depth above zero."
+    }
+  ]
+}
