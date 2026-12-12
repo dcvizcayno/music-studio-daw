@@ -598,6 +598,23 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path lyrics()
+        {
+            // Three lines of text of falling length inside a speech bubble's outline.
+            juce::Path out;
+            out.addRoundedRectangle (5.0f, 5.5f, 12.0f, 1.8f, 0.9f);
+            out.addRoundedRectangle (5.0f, 9.5f, 10.0f, 1.8f, 0.9f);
+            out.addRoundedRectangle (5.0f, 13.5f, 7.0f, 1.8f, 0.9f);
+            juce::Path bubble;
+            bubble.addRoundedRectangle (2.0f, 2.0f, 18.0f, 15.0f, 3.0f);
+            bubble.startNewSubPath (6.0f, 17.0f);
+            bubble.lineTo (5.0f, 21.0f);
+            bubble.lineTo (10.0f, 17.0f);
+            juce::PathStrokeType (1.4f).createStrokedPath (bubble, bubble);
+            out.addPath (bubble);
+            return out;
+        }
+
         juce::Path noteColour()
         {
             // A note bar with a round colour chip on it.

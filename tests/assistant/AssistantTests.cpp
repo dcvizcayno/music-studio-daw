@@ -1,3 +1,4 @@
+#include <ms/model/Harmony.h>
 #include <ms/assistant/AnthropicClient.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -1001,4 +1002,56 @@ TEST_CASE ("Plugins are listed and added by name through the app", "[assistant][
     CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "/elsewhere/Evil.vst3"})"), &host).ok);       // only scanned plugins
     CHECK_FALSE (SongTools::run (p, "add_plugin", json (R"({"plugin": "Warm Pad"})")).ok);                          // needs the app
     CHECK (SongTools::find ("add_plugin")->editsSong);
+}
+
+TEST_CASE ("The co-producer reads and writes chords and the key (ADR-0076)", "[assistant][chords]")
+{
+    model::Project p;
+    p.info[model::SongField::key] = "C";
+    REQUIRE (SongTools::run (p, "set_chords", json (R"({"at_bar": 1, "chords": "I V vi IV"})")).ok);
+    REQUIRE (p.chords.size() == 4);
+    CHECK (p.chords[1].beat == 4.0);
+    CHECK (p.chordLaneShown);
+    REQUIRE (SongTools::run (p, "set_chords", json (R"({"at_bar": 5, "chords": "Am7 G/B", "beats_each": 2})")).ok);
+    REQUIRE (p.chords.size() == 6);
+    CHECK (p.chords[5].lengthBeats == 2.0);
+    CHECK_FALSE (SongTools::run (p, "set_chords", json (R"({"at_bar": 1, "chords": "C Xyz"})")).ok);
+    CHECK (p.chords.size() == 6);   // a bad chord changes nothing
+
+    auto r = SongTools::run (p, "get_chords", json (R"({})"));
+    REQUIRE (r.ok);
+    REQUIRE (r.data["chords"].size() == 6);
+    CHECK (r.data["chords"][2]["name"].toString() == "Am");
+    CHECK (r.data["chords"][2]["numeral"].toString() == "vi");
+    const auto id = juce::String (static_cast<juce::int64> (r.data["chords"][0]["chord_id"]));
+    REQUIRE (SongTools::run (p, "edit_chord", juce::JSON::parse ("{\"chord_id\": " + id + ", \"chord\": \"Fmaj7\"}")).ok);
+    CHECK (model::harmony::chordName (p.chords[0], model::harmony::laneKey (p)) == "Fmaj7");
+    REQUIRE (SongTools::run (p, "edit_chord", juce::JSON::parse ("{\"chord_id\": " + id + ", \"remove\": true}")).ok);
+    CHECK (p.chords.size() == 5);
+
+    REQUIRE (SongTools::run (p, "set_key", json (R"({"key": "D", "from_bar": 5, "keep": "sound"})")).ok);
+    REQUIRE (p.keyChanges.size() == 1);
+    CHECK (p.keyChanges[0].beat == 16.0);
+    CHECK_FALSE (SongTools::run (p, "set_key", json (R"({"key": "H major"})")).ok);
+    REQUIRE (SongTools::run (p, "set_key", json (R"({"key": "E Dorian"})")).ok);
+    CHECK (p.info[model::SongField::key] == "E Dorian");
+}
+
+TEST_CASE ("The co-producer reads and writes lyrics (ADR-0076)", "[assistant][lyrics]")
+{
+    model::Project p;
+    REQUIRE (SongTools::run (p, "set_lyrics", json (R"({"at_bar": 1, "text": "I left the door half open\nso the light could find its way"})")).ok);
+    REQUIRE (p.lyrics.size() == 2);
+    CHECK (p.lyricsLaneShown);
+    auto r = SongTools::run (p, "get_lyrics", json (R"({})"));
+    REQUIRE (r.ok);
+    REQUIRE (r.data["lines"].size() == 2);
+    CHECK (static_cast<int> (r.data["lines"][0]["syllables"]) == 7);
+    CHECK (r.data["text"].toString().contains ("half open"));
+    const auto id = juce::String (static_cast<juce::int64> (r.data["lines"][1]["line_id"]));
+    REQUIRE (SongTools::run (p, "set_lyrics", juce::JSON::parse ("{\"line_id\": " + id + ", \"text\": \"so the morning finds its way\"}")).ok);
+    CHECK (p.lyrics[1].text == "so the morning finds its way");
+    REQUIRE (SongTools::run (p, "set_lyrics", juce::JSON::parse ("{\"line_id\": " + id + ", \"remove\": true}")).ok);
+    CHECK (p.lyrics.size() == 1);
+    CHECK_FALSE (SongTools::run (p, "set_lyrics", json (R"({"text": "no place"})")).ok);
 }

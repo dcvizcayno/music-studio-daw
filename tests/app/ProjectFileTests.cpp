@@ -1,5 +1,6 @@
 #include <ProjectFile.h>
 #include <ms/model/Harmony.h>
+#include <ms/model/Lyrics.h>
 #include <ms/model/Takes.h>
 #include <ms/model/Arrangements.h>
 #include <algorithm>
@@ -1108,4 +1109,28 @@ TEST_CASE ("Bad key changes and transpose values in a song file are dropped", "[
     REQUIRE (back.keyChanges.size() == 1);
     CHECK (back.keyChanges[0].key == "F#m");
     CHECK (back.transpose == model::Project::maxTranspose);
+}
+
+TEST_CASE ("The lyrics lane survives a save and load (ADR-0076)", "[songfile][lyrics]")
+{
+    model::Project p;
+    (void) model::lyrics::placeLine (p, 0.0, 4.0, "I left the door half open");
+    (void) model::lyrics::placeLine (p, 4.0, 8.0, "Caf\xc3\xa9 lights \"and\" rain");
+    p.lyricsLaneShown = true;
+    model::Project back;
+    REQUIRE (app::projectFromJson (app::projectToJson (p), back).ok());
+    REQUIRE (back.lyrics.size() == 2);
+    CHECK (back.lyrics[1].text == "Caf\xc3\xa9 lights \"and\" rain");
+    CHECK (back.lyrics[1].lengthBeats == 8.0);
+    CHECK (back.lyricsLaneShown);
+    const auto plain = app::projectToJson (model::Project {});
+    CHECK_FALSE (plain.contains ("\"lyrics\""));
+    CHECK_FALSE (plain.contains ("lyricsLaneShown"));
+
+    auto json = app::projectToJson (model::Project {});
+    json = json.replaceFirstOccurrenceOf ("{", "{\"lyrics\": [{\"beat\": \"x\", \"text\": \"a\"}, {\"beat\": 0, \"length\": -2, \"text\": \"b\"}, {\"beat\": 0, \"length\": 4, \"text\": 5}],");
+    model::Project bad;
+    REQUIRE (app::projectFromJson (json, bad).ok());
+    REQUIRE (bad.lyrics.size() == 1);
+    CHECK (bad.lyrics[0].text == "5");
 }
