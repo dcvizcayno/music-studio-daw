@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numeric>
 #include <set>
 
@@ -373,14 +374,14 @@ namespace ms::model::harmony
     {
         switch (b)
         {
-            case Borrow::parallel:   return key.mode == scale::Mode::major ? minorSteps : majorSteps;
+            case Borrow::parallel:   return scale::hasMinorThird (key.mode) ? majorSteps : minorSteps;
             case Borrow::dorian:     return dorianSteps;
             case Borrow::phrygian:   return phrygianSteps;
             case Borrow::lydian:     return lydianSteps;
             case Borrow::mixolydian: return mixolydianSteps;
             case Borrow::none:       break;
         }
-        return key.mode == scale::Mode::major ? majorSteps : minorSteps;
+        return scale::intervals (key.mode);
     }
 
     std::string borrowName (scale::SongKey key, Borrow b)
@@ -388,7 +389,7 @@ namespace ms::model::harmony
         const auto tonic = spellOn (key.tonic, tonicLetter (key));
         switch (b)
         {
-            case Borrow::parallel:   return tonic + (key.mode == scale::Mode::major ? " minor" : " major");
+            case Borrow::parallel:   return tonic + (scale::hasMinorThird (key.mode) ? " major" : " minor");
             case Borrow::dorian:     return "Dorian";
             case Borrow::phrygian:   return "Phrygian";
             case Borrow::lydian:     return "Lydian";
@@ -846,6 +847,176 @@ namespace ms::model::harmony
         return scale::songKeyOf (p).value_or (scale::SongKey {});
     }
 
+    // ----- Key changes (ADR-0074) ----------------------------------------------------------
+
+    namespace
+    {
+        constexpr double keyBeatTolerance = 1.0e-3;
+
+        std::optional<scale::SongKey> changeKey (const KeyChange& k)
+        {
+            return scale::parseSongKey (k.key);
+        }
+
+        void sortKeyChanges (Project& p)
+        {
+            std::stable_sort (p.keyChanges.begin(), p.keyChanges.end(),
+                              [] (const KeyChange& a, const KeyChange& b) { return a.beat < b.beat; });
+        }
+
+        /** Rewrites the chords in [from, to) so they sound the same after the key there moves
+            from `oldKey` to `newKey`. */
+        void respellRange (Project& p, double from, double to, scale::SongKey oldKey, scale::SongKey newKey)
+        {
+            if (oldKey == newKey)
+                return;
+            for (auto& c : p.chords)
+                if (c.beat >= from - keyBeatTolerance && c.beat < to - keyBeatTolerance)
+                    c = respell (c, oldKey, newKey);
+        }
+    }
+
+    scale::SongKey keyAt (const Project& p, double beat)
+    {
+        auto key = laneKey (p);
+        for (const auto& k : p.keyChanges)
+        {
+            if (k.beat > beat + keyBeatTolerance)
+                break;
+            if (const auto parsed = changeKey (k))
+                key = *parsed;
+        }
+        return key;
+    }
+
+    const KeyChange* keyChangeAt (const Project& p, double beat)
+    {
+        for (const auto& k : p.keyChanges)
+            if (std::abs (k.beat - beat) <= keyBeatTolerance)
+                return &k;
+        return nullptr;
+    }
+
+    double keyRangeEnd (const Project& p, double beat)
+    {
+        for (const auto& k : p.keyChanges)
+            if (k.beat > beat + keyBeatTolerance)
+                return k.beat;
+        return std::numeric_limits<double>::infinity();
+    }
+
+    ChordSymbol respell (const ChordSymbol& c, scale::SongKey from, scale::SongKey to)
+    {
+        if (from == to)
+            return c;
+        const auto wanted = pitchClasses (c, from);
+        if (auto parsed = parseChord (chordName (c, from), to))
+        {
+            parsed->id = c.id;
+            parsed->beat = c.beat;
+            parsed->lengthBeats = c.lengthBeats;
+            parsed->inversion = c.inversion;
+            parsed->voicing = c.voicing;
+            parsed->bass = c.bass;
+            if (pitchClasses (*parsed, to) == wanted && rootOf (*parsed, to) == rootOf (c, from))
+                return *parsed;
+        }
+        // Fallback (never expected): the same chord structure on a shifted root in the new key.
+        auto out = c;
+        out.secondaryOf = -1;
+        const auto root = rootOf (c, from);
+        const auto s = scaleOf (to, static_cast<Borrow> (c.borrow));
+        int best = 0, bestShift = 99;
+        for (int d = 0; d < 7; ++d)
+        {
+            auto diff = pc (root - (to.tonic + s[static_cast<size_t> (d)]));
+            if (diff > 6) diff -= 12;
+            if (std::abs (diff) < std::abs (bestShift)) { best = d; bestShift = diff; }
+        }
+        out.degree = best;
+        out.shift = bestShift;
+        return out;
+    }
+
+    bool setKeyFrom (Project& p, double beat, scale::SongKey key, KeepMode keep)
+    {
+        if (! std::isfinite (beat))
+            return false;
+        key.tonic = pc (key.tonic);
+        if (beat <= keyBeatTolerance)
+        {
+            const auto old = laneKey (p);
+            const auto hadKey = scale::songKeyOf (p).has_value();
+            if (old == key && hadKey)
+                return false;
+            if (keep == KeepMode::sound)
+                respellRange (p, 0.0, keyRangeEnd (p, 0.0), old, key);
+            p.info[SongField::key] = scale::songKeyText (key);
+            // A first change that now repeats the song key does nothing: drop it.
+            if (! p.keyChanges.empty())
+                if (const auto first = changeKey (p.keyChanges.front()); first && *first == key)
+                    p.keyChanges.erase (p.keyChanges.begin());
+            return true;
+        }
+
+        const auto old = keyAt (p, beat);
+        const auto end = keyRangeEnd (p, beat);
+        const auto* existing = keyChangeAt (p, beat);
+        const auto before = keyAt (p, beat - 2.0 * keyBeatTolerance);
+        if (old == key)
+            return false;
+        if (existing == nullptr && p.keyChanges.size() >= Project::maxKeyChanges)
+            return false;
+        if (keep == KeepMode::sound)
+            respellRange (p, beat, end, old, key);
+        if (existing != nullptr)
+        {
+            const auto id = existing->id;
+            if (before == key)
+            {
+                p.keyChanges.erase (std::remove_if (p.keyChanges.begin(), p.keyChanges.end(),
+                                                    [id] (const KeyChange& k) { return k.id == id; }),
+                                    p.keyChanges.end());
+            }
+            else
+            {
+                for (auto& k : p.keyChanges)
+                    if (k.id == id) k.key = scale::songKeyText (key);
+            }
+        }
+        else if (before != key)
+        {
+            p.keyChanges.push_back ({ p.newId(), beat, scale::songKeyText (key) });
+            sortKeyChanges (p);
+        }
+        // The change after this one may now repeat this key: it is no longer a change.
+        for (size_t i = 0; i + 1 < p.keyChanges.size(); ++i)
+        {
+            const auto a = changeKey (p.keyChanges[i]);
+            const auto b = changeKey (p.keyChanges[i + 1]);
+            if (a && b && *a == *b)
+            {
+                p.keyChanges.erase (p.keyChanges.begin() + static_cast<std::ptrdiff_t> (i + 1));
+                break;
+            }
+        }
+        return true;
+    }
+
+    bool removeKeyChange (Project& p, Id id, KeepMode keep)
+    {
+        const auto it = std::find_if (p.keyChanges.begin(), p.keyChanges.end(), [id] (const KeyChange& k) { return k.id == id; });
+        if (it == p.keyChanges.end())
+            return false;
+        const auto beat = it->beat;
+        const auto old = keyAt (p, beat);
+        const auto end = keyRangeEnd (p, beat);
+        p.keyChanges.erase (it);
+        if (keep == KeepMode::sound)
+            respellRange (p, beat, end, old, keyAt (p, beat));
+        return true;
+    }
+
     Id placeChord (Project& p, ChordSymbol c, double beat, double lengthBeats)
     {
         if (! std::isfinite (beat) || ! std::isfinite (lengthBeats))
@@ -950,11 +1121,11 @@ namespace ms::model::harmony
     std::vector<Note> partNotes (const Project& p, PartStyle style, const std::function<Id()>& newId)
     {
         std::vector<Note> out;
-        const auto key = laneKey (p);
         std::vector<int> previous;
         double lastEnd = -1.0;
         for (const auto& c : p.chords)
         {
+            const auto key = keyAt (p, c.beat);
             if (style == PartStyle::bassRoots)
             {
                 const auto bassPc = c.bass >= 0 ? c.bass : rootOf (c, key);

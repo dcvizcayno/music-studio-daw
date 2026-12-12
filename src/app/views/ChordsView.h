@@ -95,6 +95,7 @@ namespace ms::app
         ui::IconButton makePartButton { "Write a part from the chords on an instrument: block chords or a bass line", ui::icons::plus() };
         ui::IconButton updateButton { "Rewrite every part from the chords, also parts whose notes were edited by hand", ui::icons::redo() };
         ui::IconButton playButton { "Play the selected chord (Enter)", ui::icons::play() };
+        juce::TextButton keyButton;   ///< the key at the working place; opens the Key panel (ADR-0074)
         juce::ComboBox lengthBox;
         juce::Label lengthLabel;
 

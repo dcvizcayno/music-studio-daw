@@ -3,6 +3,7 @@
 #include "ViewUtils.h"
 
 #include <ms/model/NoteTools.h>
+#include <ms/model/Scales.h>
 
 #include <functional>
 #include <map>
@@ -106,7 +107,18 @@ namespace ms::app
         /** The song key when it applies to the selected instrument (a pitched one), else nothing. */
         [[nodiscard]] std::optional<model::scale::SongKey> activeKey() const;
         /** A key the user points at, kept in the scale when scale snap is on (and not bypassed). */
-        [[nodiscard]] int keyInScale (int key, bool preferUp, bool bypass) const;
+        /** The key a placed note snaps to (ADR-0060). With chord snap on and a beat given (pattern
+            time), the nearest tone of the chord sounding there instead (ADR-0074). */
+        [[nodiscard]] int keyInScale (int key, bool preferUp, bool bypass, double atBeat = -1.0) const;
+        /** Song beat where pattern beat 0 lies: from the pattern's earliest clip, or nothing
+            when the pattern is not in the arrangement (ADR-0074). */
+        [[nodiscard]] std::optional<double> patternSongStart() const;
+        /** The chord on the chord lane sounding at a pattern beat, with its key, or nullptr. */
+        struct VisibleChord { model::ChordSymbol chord; model::scale::SongKey key; float x0, x1; };
+        /** Chords of the lane that fall in the grid's view, in grid x (ADR-0074). */
+        [[nodiscard]] std::vector<VisibleChord> visibleChords (int width) const;
+        static constexpr int chordStripHeight = 18;
+        [[nodiscard]] const model::ChordSymbol* chordAtPatternBeat (double beat, model::scale::SongKey* keyOut = nullptr) const;
         void addChord (double startBeat, int nearKey, int degree, int notes);
 
         // Piano roll tools (ADR-0068, PianoRollTools.cpp)
@@ -159,6 +171,8 @@ namespace ms::app
         bool stepRecord = false;
         double stepCursor = 0.0;
         bool scaleSnap = true;                    ///< keep placed notes in the song key (ADR-0060)
+        bool chordSnap = false;                   ///< with scaleSnap: the tones of the chord sounding there (ADR-0074)
+        bool chordStrip = true;                   ///< show the chord lane's chords over the grid (ADR-0074)
         Tool tool = Tool::draw;
         juce::ComboBox toolBox;
         bool scaleRows = true;                    ///< light the key's rows

@@ -20,7 +20,30 @@
     (0 2 3 5 7 8 10). */
 namespace ms::model::scale
 {
-    enum class Mode { major, minor };   ///< minor is the natural minor (Aeolian) scale
+    /** The scale of a key. Major and minor (natural minor, Aeolian) come first and keep
+        their values; the other eight were added with the key wheel (ADR-0074). */
+    enum class Mode
+    {
+        major = 0,
+        minor = 1,
+        harmonicMinor = 2,
+        melodicMinor = 3,      ///< the ascending (jazz) melodic minor
+        dorian = 4,
+        phrygian = 5,
+        lydian = 6,
+        mixolydian = 7,
+        locrian = 8,
+        phrygianDominant = 9   ///< the fifth mode of harmonic minor
+    };
+    inline constexpr int modeCount = 10;
+
+    /** "Major", "Minor", "Harmonic minor", "Dorian"... */
+    [[nodiscard]] std::string modeName (Mode);
+    /** One line on how the mode sounds, for menus and tooltips. */
+    [[nodiscard]] std::string modeMood (Mode);
+    /** True when the mode's third is minor (minor, harmonic and melodic minor, Dorian,
+        Phrygian, Locrian). */
+    [[nodiscard]] bool hasMinorThird (Mode) noexcept;
 
     struct SongKey
     {
@@ -39,13 +62,16 @@ namespace ms::model::scale
         Nothing for an empty or unknown text. */
     [[nodiscard]] std::optional<SongKey> parseSongKey (std::string_view);
 
-    /** The key written as songKeys() lists it, e.g. "Eb" or "C#m". */
+    /** The key written as songKeys() lists it, e.g. "Eb", "C#m" or "D Dorian". */
     [[nodiscard]] std::string songKeyText (SongKey);
 
-    /** "C major", "F# minor". */
+    /** "C major", "F# minor", "D Dorian", "A harmonic minor". */
     [[nodiscard]] std::string songKeyName (SongKey);
 
-    /** The key signature as a position on the circle of fifths (-6 flats .. 6 sharps). */
+    /** The key signature as a position on the circle of fifths (-6 flats .. 6 sharps). A
+        mode of the major scale takes its parent major key's signature (D Dorian has none);
+        harmonic and melodic minor take the natural minor's (their raised notes are written as
+        accidentals); Phrygian dominant takes the signature of the minor key it comes from. */
     [[nodiscard]] int keySignatureFifths (SongKey) noexcept;
 
     /** A pitch class (0..11) spelled for the key: flats in flat keys, sharps otherwise. */

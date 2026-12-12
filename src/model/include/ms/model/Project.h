@@ -562,6 +562,16 @@ namespace ms::model
         }
     };
 
+    /** A key change on the chord lane (ADR-0074): from `beat` on, chords are read in `key`
+        (written the way scale::songKeyText() writes it, e.g. "A", "F#m", "D Dorian") until the
+        next change. Before the first change the song info key applies. */
+    struct KeyChange
+    {
+        Id id = invalidId;
+        double beat = 0.0;     ///< always after 0; kept sorted
+        std::string key;
+    };
+
     /** A part written from the chord lane (ADR-0070): an instrument's notes in one pattern,
         rewritten when the chords change as long as nobody edited them by hand (`signature`
         is the fingerprint of the notes as last written). */
@@ -677,11 +687,15 @@ namespace ms::model
         std::vector<Arrangement> otherArrangements;
         int arrangementIndex = 0;
         static constexpr size_t maxArrangements = 32;
+        std::vector<KeyChange> keyChanges;     ///< sorted by beat, all after beat 0 (ADR-0074)
+        int transpose = 0;                     ///< playback transpose of pitched instruments, -12..12 semitones (ADR-0074)
 
         static constexpr size_t maxAutomationLanes = 64;
         static constexpr size_t maxMarkers = 256;
         static constexpr size_t maxTempoPoints = 256;
         static constexpr size_t maxChords = 4096;
+        static constexpr size_t maxKeyChanges = 64;
+        static constexpr int maxTranspose = 12;
 
         // Tempo map (ADR-0033): the song's bpm until the first point, then each point's.
         /** Tempo in effect at a beat. */

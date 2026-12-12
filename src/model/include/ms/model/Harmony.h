@@ -145,6 +145,35 @@ namespace ms::model::harmony
     /** The song key the chord lane uses: the song info key, or C major when it has none. */
     [[nodiscard]] scale::SongKey laneKey (const Project&);
 
+    // ----- Key changes (ADR-0074) ---------------------------------------------------------
+
+    /** The key in effect at a beat: the last key change at or before it, else laneKey(). */
+    [[nodiscard]] scale::SongKey keyAt (const Project&, double beat);
+    /** The key change exactly at a beat (within 1/1000 beat), or nullptr. */
+    [[nodiscard]] const KeyChange* keyChangeAt (const Project&, double beat);
+    /** Where the stretch of song that is in the key at `beat` ends: the next key change after
+        it, or +infinity. */
+    [[nodiscard]] double keyRangeEnd (const Project&, double beat);
+
+    /** What happens to the chords after a key change. */
+    enum class KeepMode
+    {
+        shape,   ///< the chords keep their numbers, so their notes move with the key
+        sound    ///< the chords keep their notes; their numbers are written again in the new key
+    };
+
+    /** Sets the key from a beat on, until the next key change. At beat 0 (or before) it changes
+        the song info key; elsewhere it adds a key change or changes the one already there. A
+        change to the key that is already in effect there removes the change instead. With
+        KeepMode::sound the chords in that stretch are rewritten so they still sound the same.
+        False when nothing changed (or the song has maxKeyChanges). Does not call changed(). */
+    bool setKeyFrom (Project&, double beat, scale::SongKey, KeepMode);
+    /** Removes a key change: its stretch then follows the key before it (KeepMode as above). */
+    bool removeKeyChange (Project&, Id, KeepMode);
+    /** A chord written in one key, written again so it sounds the same in another (same
+        notes, same bass, voicing and inversion kept). */
+    [[nodiscard]] ChordSymbol respell (const ChordSymbol&, scale::SongKey from, scale::SongKey to);
+
     /** Puts a chord on the lane at [beat, beat + length): chords it overlaps are trimmed or
         removed (a chord it lands inside is split around it). The length is at least 1/16 of a
         beat. Returns the new chord's id, or invalidId when the lane is full or the values are

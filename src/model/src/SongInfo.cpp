@@ -1,4 +1,5 @@
 #include "ms/model/SongInfo.h"
+#include "ms/model/Scales.h"
 
 #include <algorithm>
 
@@ -59,9 +60,17 @@ namespace ms::model
 
     const std::vector<std::string>& songKeys()
     {
-        static const std::vector<std::string> keys {
-            "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
-            "Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm" };
+        // 12 major keys, 12 minor keys, then 12 keys of each other mode (ADR-0074).
+        static const std::vector<std::string> keys = []
+        {
+            std::vector<std::string> out {
+                "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+                "Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm" };
+            for (int m = 2; m < scale::modeCount; ++m)
+                for (int t = 0; t < 12; ++t)
+                    out.push_back (scale::songKeyText ({ t, static_cast<scale::Mode> (m) }));
+            return out;
+        }();
         return keys;
     }
 

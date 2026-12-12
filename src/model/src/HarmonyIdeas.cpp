@@ -70,7 +70,7 @@ namespace ms::model::harmony
             const auto f = functionOf (cand, key);
             const auto step = rootStep (cand, key);
             const bool colour = ! inKey (cand, key) || isSecondary (cand) || cand.borrow != 0;
-            const bool minorKey = key.mode == scale::Mode::minor;
+            const bool minorKey = scale::hasMinorThird (key.mode);
 
             if (ctx.before == nullptr)
             {
@@ -226,7 +226,7 @@ namespace ms::model::harmony
         switch (rootStep (c, key))
         {
             case 0: case 3: case 4: return Function::home;
-            case 9: return key.mode == scale::Mode::minor ? Function::away : Function::home;
+            case 9: return scale::hasMinorThird (key.mode) ? Function::away : Function::home;
             case 1: case 2: case 5: case 8: return Function::away;
             default: return Function::tension;   // 6, 7, 10, 11
         }
@@ -251,13 +251,16 @@ namespace ms::model::harmony
 
     void countPairs (const Project& p, PairCounts& counts)
     {
-        const auto key = laneKey (p);
         const auto bar = p.beatsPerBar();
         for (size_t i = 1; i < p.chords.size(); ++i)
         {
             const auto& a = p.chords[i - 1];
             const auto& b = p.chords[i];
             if (b.beat - (a.beat + a.lengthBeats) >= bar - 1.0e-9)
+                continue;
+            // A move across a key change (a pivot) has no single key to name it in: skip it.
+            const auto key = keyAt (p, b.beat);
+            if (! (keyAt (p, a.beat) == key))
                 continue;
             const auto from = chordKey (a, key);
             const auto to = chordKey (b, key);
@@ -484,7 +487,7 @@ namespace ms::model::harmony
             }
             out.push_back (std::move (p));
         };
-        if (key.mode == scale::Mode::minor)
+        if (scale::hasMinorThird (key.mode))
             for (const auto& e : minor) build (e);
         else
             for (const auto& e : major) build (e);

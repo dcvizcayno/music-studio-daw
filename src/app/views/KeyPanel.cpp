@@ -73,7 +73,7 @@ namespace ms::app
         cancelButton.onClick = [this] { close(); };
         applyButton.onClick = [this] { apply(); close(); };
         refreshButtons();
-        setSize (600, 420);
+        setSize (620, 500);
     }
 
     void KeyPanel::open (Studio& studio, juce::Component& anchor, juce::Rectangle<int> areaInAnchor, double beat)

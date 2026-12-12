@@ -2,6 +2,8 @@
 #include "../ProjectFile.h"
 #include "../ProjectPackages.h"
 
+#include <ms/model/Scales.h>
+
 #include <algorithm>
 
 namespace ms::app
@@ -128,6 +130,8 @@ namespace ms::app
                     {
                         if (id == 12)
                             keyBox.addSectionHeading ("Minor");
+                        if (id >= 24 && (id - 24) % 12 == 0)
+                            keyBox.addSectionHeading (juce::String (model::scale::modeName (static_cast<model::scale::Mode> (2 + (id - 24) / 12))));
                         keyBox.addItem (u (k), ++id);
                     }
                     keyBox.setTextWhenNothingSelected ("Choose...");

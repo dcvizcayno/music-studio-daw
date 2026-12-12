@@ -818,7 +818,26 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Suggestions are theory, so they can feel generic until Daniel has several songs with chord lanes.
   - The library assumes the common pop reading of each chord's function, and only the parallel scale's chords are offered as colour (not every mode).
   - Saved progressions keep chords without timing. A new song added to the folder is counted the next time the Next page opens, or when counting is switched on again.
-  - Tests: `tests/model/HarmonyIdeasTests.cpp`, `tests/app/ChordLibraryTests.cpp`, the voicing field in `tests/app/ProjectFileTests.cpp`. Screenshots 49 (Next, all four looks) and 50 to 52 (Progressions, Voicings, Bass notes in Studio Night and Paper Atelier).
+  - Tests: `tests/model/HarmonyIdeasTests.cpp`, `tests/app/ChordLibraryTests.cpp`, the voicing field in `tests/app/ProjectFileTests.cpp`. Screenshots 53 (Next, all four looks) and 54 to 56 (Progressions, Voicings, Bass notes in Studio Night and Paper Atelier).
+
+
+## ADR-0074: Keys and scales: ten scales, key changes, the Key panel, transpose and chord-tone snap (chord pad increment 3)
+
+- **Status:** Accepted (12 Dec 2026). Increment 3 of the chord pad plan Daniel approved.
+- **Context:** The chord lane read every chord in one major or minor key. Songwriters modulate, write in modes, and want to try a song higher or lower without rewriting it. The piano roll and the score did not know about the chords at all.
+- **Decision:**
+  - Scales: `scale::Mode` gains harmonic minor, melodic minor, Dorian, Phrygian, Lydian, Mixolydian, Locrian and Phrygian dominant (10 in all), each with a name and a one-line mood. Modes of the major scale take their parent's key signature; harmonic and melodic minor and Phrygian dominant take the minor signature of their tonic. A modal key is written "D Dorian" in the song info (120 keys in all). In MP3 tags TKEY gets the tonic (with m for a minor third) and TXXX:KEY the full name.
+  - Key changes: `Project::keyChanges` (beat and key text, after beat 0, at most 64, saved as `keyChanges`). `harmony::keyAt()` gives the key at any beat; chords, parts, suggestions and counts use the key where each chord sounds. Counting skips a move across a key change. `harmony::setKeyFrom()` takes a KeepMode: **Keep the shape** leaves the chords' numbers alone, so their notes move with the key; **Keep the sound** rewrites the chords in that stretch with `harmony::respell()` (chord name in the old key, read back in the new key, checked to have the same notes and root) so they sound the same with new numbers. A change to the key already in effect removes the change. At beat 0 it sets the song info key.
+  - The Key panel (`KeyPanel`, a call-out): a circle of fifths with majors outside and their relative minors inside, the ten scales with their moods, the key's seven chords, Whole song or From bar N, Keep the shape or Keep the sound, Remove change. It opens from the Chords tab's Key button, the chord lane header, the lane menu (Change the key from here, Remove the key change), the top bar's Key menu and the piano roll's scale menu. The lane draws each change as a line with the new key in a tag.
+  - Transpose: `Project::transpose` (-12..12, saved when not 0) shifts every pitched instrument's notes and steps at playback and export; drums, the GM drum bank and audio stay. The notes themselves never change. The top bar has a Transpose field (hidden in a narrow window) and the Key menu a Transpose submenu; the Key field caption shows the amount.
+  - Piano roll: with the pattern in the arrangement, its earliest clip places it in song time. The chords of the lane show as a strip over the grid, rows of the sounding chord's tones are tinted in its colour, and the scale menu adds "Snap notes to the chord's tones": new, painted and moved notes land on the nearest tone of the chord above them (Alt for any note). Nothing moves notes without a request. The scale rows follow the key where the pattern starts.
+  - Score: Key "the song's (with key changes)" is the default. Notes are spelled in the key of their bar, a key change starts a new system that opens with the new signature, and its name is printed above the staff.
+- **Consequences:**
+  - A pattern used in several places follows the key and chords of its first clip only.
+  - Respelling picks the simplest reading in the new key; a secondary dominant can come back as a borrowed or altered chord.
+  - The score names modes by their signature's major or minor key in its own key box; the printed change label uses the song key's name.
+  - Live playing on a MIDI keyboard is not transposed (only the song's notes).
+  - Tests: `tests/model/KeyChangeTests.cpp`, the ten-scale test in `ScalesTests.cpp`, `SongInfoTests.cpp`, key changes in `NotationTests.cpp`, file round-trip in `ProjectFileTests.cpp`, transpose in `ProjectPlayerTests.cpp`. Screenshots 57 (key change, all looks), 58 (Key panel, all looks), 59 (piano roll chord strip).
 
 ---
 

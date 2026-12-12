@@ -1,4 +1,5 @@
 #include "ChordsView.h"
+#include "KeyPanel.h"
 #include "ChordEditing.h"
 
 namespace ms::app
@@ -131,7 +132,7 @@ namespace ms::app
 
         void paint (juce::Graphics& g) override
         {
-            const auto key = h::laneKey (owner.studio.project());
+            const auto key = chords::workingKey (owner.studio);
             if (rows.empty())
             {
                 g.setColour (colour::textDim);
@@ -227,7 +228,7 @@ namespace ms::app
             if (! row.progression.chords.empty())
                 chords::audition (studio, row.progression.chords.front());
             studio.setMessage ("Added " + juce::String::fromUTF8 (row.progression.name.c_str()) + ": "
-                               + juce::String::fromUTF8 (h::progressionText (row.progression, h::laneKey (studio.project())).c_str()));
+                               + juce::String::fromUTF8 (h::progressionText (row.progression, chords::workingKey (studio)).c_str()));
         }
 
         ChordsView& owner;
@@ -271,6 +272,13 @@ namespace ms::app
         deleteButton.onClick = [this] { chords::removeSelected (studio); };
         for (auto* b : { &makePartButton, &updateButton, &playButton, &deleteButton })
             addAndMakeVisible (*b);
+        keyButton.setTooltip ("The key here: change the song key or the key from the selected chord on");
+        keyButton.onClick = [this]
+        {
+            const auto* c = selected();
+            KeyPanel::open (studio, keyButton, keyButton.getLocalBounds(), c != nullptr ? c->beat : 0.0);
+        };
+        addAndMakeVisible (keyButton);
 
         lengthLabel.setText ("New chord", juce::dontSendNotification);
         lengthLabel.setFont (font (type::caption));
@@ -373,7 +381,7 @@ namespace ms::app
 
     bool ChordsView::addTyped (const juce::String& text)
     {
-        const auto chord = h::parseChord (text.trim().toStdString(), h::laneKey (studio.project()));
+        const auto chord = h::parseChord (text.trim().toStdString(), chords::workingKey (studio));
         if (! chord)
         {
             studio.setMessage ("\"" + text.trim() + "\" is not a chord name I can read. Try C, Dm7, Bb/D, F#m7b5, G7sus4 or Eadd9");
@@ -387,7 +395,7 @@ namespace ms::app
     void ChordsView::refresh()
     {
         const auto& song = studio.project();
-        const auto key = h::laneKey (song);
+        const auto key = chords::workingKey (studio);
 
         // The borrow switch names the parallel scale ("C minor" in C major).
         const auto switchKey = juce::String::fromUTF8 (model::scale::songKeyText (key).c_str());
@@ -438,6 +446,7 @@ namespace ms::app
                 box->setSelectedId (0, juce::dontSendNotification);
         }
         updateButton.setEnabled (! song.chordParts.empty());
+        keyButton.setButtonText ("Key  " + juce::String::fromUTF8 (model::scale::songKeyText (chords::workingKey (studio)).c_str()));
 
         // Ideas (ADR-0073): what could follow at the place a new chord would go.
         const auto ctx = chords::nextContext (studio);
@@ -511,7 +520,7 @@ namespace ms::app
     void ChordsView::saveProgressionFromLane()
     {
         const auto& song = studio.project();
-        const auto key = h::laneKey (song);
+        const auto key = chords::workingKey (studio);
         const auto* first = selected();
         if (first == nullptr)
         {
@@ -549,8 +558,7 @@ namespace ms::app
     {
         cards.clear();
         hoverCard = -1;
-        const auto& song = studio.project();
-        const auto key = h::laneKey (song);
+        const auto key = chords::workingKey (studio);
         auto area = pageArea;
         if (area.isEmpty())
             return;
@@ -640,7 +648,7 @@ namespace ms::app
 
     void ChordsView::paintNext (juce::Graphics& g)
     {
-        const auto key = h::laneKey (studio.project());
+        const auto key = chords::workingKey (studio);
         g.setColour (colour::textDim);
         g.setFont (font (type::label));
         g.drawText (contextText, infoLine.toNearestInt(), juce::Justification::centredLeft, true);
@@ -698,7 +706,7 @@ namespace ms::app
     void ChordsView::paintVoicings (juce::Graphics& g)
     {
         const auto& song = studio.project();
-        const auto key = h::laneKey (song);
+        const auto key = chords::workingKey (studio);
         const auto* c = selected();
         g.setColour (colour::textDim);
         g.setFont (font (type::label));
@@ -736,8 +744,7 @@ namespace ms::app
 
     void ChordsView::paintBass (juce::Graphics& g)
     {
-        const auto& song = studio.project();
-        const auto key = h::laneKey (song);
+        const auto key = chords::workingKey (studio);
         const auto* c = selected();
         g.setColour (colour::textDim);
         g.setFont (font (type::label));
@@ -820,6 +827,8 @@ namespace ms::app
         lengthBox.setBounds (bar.removeFromRight (104));
         bar.removeFromRight (space::xs);
         lengthLabel.setBounds (bar.removeFromRight (72));
+        bar.removeFromRight (space::md);
+        keyButton.setBounds (bar.removeFromRight (130));
 
         inspectorArea = r.removeFromRight (std::min (inspectorWidth, r.getWidth() / 2));
         paletteArea = r;
@@ -955,7 +964,7 @@ namespace ms::app
     void ChordsView::paint (juce::Graphics& g)
     {
         const auto& song = studio.project();
-        const auto key = h::laneKey (song);
+        const auto key = chords::workingKey (studio);
         g.fillAll (colour::panel);
         drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
 
@@ -1004,7 +1013,7 @@ namespace ms::app
     void ChordsView::paintInspector (juce::Graphics& g, juce::Rectangle<int>)
     {
         const auto& song = studio.project();
-        const auto key = h::laneKey (song);
+        const auto key = chords::workingKey (studio);
         const auto* c = selected();
         auto title = titleArea.withTrimmedRight (64);
         if (c == nullptr)

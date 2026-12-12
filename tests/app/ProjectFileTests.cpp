@@ -1072,3 +1072,40 @@ TEST_CASE ("Arrangements, clip groups and track locks survive a save and load (A
     model::Project plain;
     CHECK_FALSE (app::projectToJson (plain).contains ("otherArrangements"));
 }
+
+TEST_CASE ("Key changes and transpose survive a save and load", "[songfile][chords][keys]")
+{
+    namespace h = model::harmony;
+    model::Project p;
+    p.info[model::SongField::key] = "C";
+    REQUIRE (h::setKeyFrom (p, 32.0, *model::scale::parseSongKey ("D Dorian"), h::KeepMode::shape));
+    REQUIRE (h::setKeyFrom (p, 64.0, *model::scale::parseSongKey ("Eb"), h::KeepMode::shape));
+    p.transpose = -3;
+    const auto json = app::projectToJson (p);
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    REQUIRE (back.keyChanges.size() == 2);
+    CHECK (back.keyChanges[0].beat == 32.0);
+    CHECK (back.keyChanges[0].key == "D Dorian");
+    CHECK (back.keyChanges[1].key == "Eb");
+    CHECK (h::keyAt (back, 40.0) == *model::scale::parseSongKey ("D Dorian"));
+    CHECK (back.transpose == -3);
+
+    const auto plain = app::projectToJson (model::Project {});
+    CHECK_FALSE (plain.contains ("keyChanges"));
+    CHECK_FALSE (plain.contains ("transpose"));
+}
+
+TEST_CASE ("Bad key changes and transpose values in a song file are dropped", "[songfile][keys]")
+{
+    model::Project p;
+    auto json = app::projectToJson (p);
+    json = json.replaceFirstOccurrenceOf ("{", "{\"keyChanges\": [{\"beat\": 0, \"key\": \"D\"}, {\"beat\": 8, \"key\": \"H minor\"},"
+                                             " {\"beat\": 16, \"key\": \"F#m\"}, {\"beat\": 16, \"key\": \"G\"}, {\"beat\": \"x\", \"key\": \"A\"}],"
+                                             " \"transpose\": 40,");
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    REQUIRE (back.keyChanges.size() == 1);
+    CHECK (back.keyChanges[0].key == "F#m");
+    CHECK (back.transpose == model::Project::maxTranspose);
+}

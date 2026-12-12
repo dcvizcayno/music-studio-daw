@@ -20,6 +20,18 @@ namespace ms::app::chords
         return beat;
     }
 
+    double workingBeat (Studio& studio)
+    {
+        if (const auto* c = h::findChord (studio.project(), studio.selectedChord()))
+            return c->beat;
+        return insertBeat (studio);
+    }
+
+    model::scale::SongKey workingKey (Studio& studio)
+    {
+        return h::keyAt (studio.project(), workingBeat (studio));
+    }
+
     void finishEdit (Studio& studio)
     {
         auto& song = studio.project();
@@ -244,7 +256,8 @@ namespace ms::app::chords
             studio.setMessage ("Add a pitched instrument (or write a part with Make part) to hear chords");
             return;
         }
-        const auto keys = h::voice (chord, h::laneKey (studio.project()), 60);
+        const auto key = h::findChord (studio.project(), chord.id) != nullptr ? h::keyAt (studio.project(), chord.beat) : workingKey (studio);
+        const auto keys = h::voice (chord, key, 60);
         for (const auto k : keys)
             studio.player().previewNote (instrument, k, 0.7f, true);
         auto* s = &studio;

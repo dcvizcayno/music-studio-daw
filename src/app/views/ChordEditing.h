@@ -13,6 +13,12 @@ namespace ms::app::chords
         down to the beat (after the last chord when the playhead is inside one). */
     [[nodiscard]] double insertBeat (Studio&);
 
+    /** The place the Chords tab works at (ADR-0074): the selected chord's start, else
+        insertBeat(). */
+    [[nodiscard]] double workingBeat (Studio&);
+    /** The key in effect at workingBeat(): chords chosen in the tab are written in it. */
+    [[nodiscard]] model::scale::SongKey workingKey (Studio&);
+
     /** What a chord added now would follow (ADR-0073): the chord before insertBeat() (none when
         the lane is empty there or a gap of a bar or more comes first), the one before that, and
         whether a marker closes a section where the new chord would end. */
