@@ -8,7 +8,7 @@
 #include <vector>
 
 /** Guided workflows (ADR-0077): step-by-step guides shown beside any view. A guide is data
-    (resources/guides/*.json, read by the app); this file holds its shape and the checks that
+    (JSON files in resources/guides, read by the app); this file holds its shape and the checks that
     let a step tick itself from the song. Guides never change the song on their own: a step's
     actions run only when the person presses them. */
 namespace ms::model::guides
@@ -49,6 +49,7 @@ namespace ms::model::guides
         - songKeySet               the song info has a key
         - stagePlaced              every channel that plays has been placed on the Stage (ADR-0079)
         - roomBus                  the song has the Stage's Room bus
+        - lowCutsSet               every part whose role wants a low cut has one (ADR-0080)
         - tempoNot:<bpm>           the song tempo differs from that value
         - instrumentKind:<kind>    an instrument of that kind is in the rack (kick, synth ...) */
     [[nodiscard]] std::optional<bool> evaluate (const Project&, std::string_view check);

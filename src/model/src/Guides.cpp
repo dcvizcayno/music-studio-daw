@@ -1,6 +1,7 @@
 #include <ms/model/Guides.h>
 
 #include <ms/model/Roles.h>
+#include <ms/model/Frequency.h>
 #include <ms/model/Stage.h>
 
 #include <algorithm>
@@ -52,7 +53,7 @@ namespace ms::model::guides
     {
         const auto [name, arg] = parse (check);
         if (check.empty() || check == "manual" || name == "rolesSet" || name == "songKeySet"
-            || name == "stagePlaced" || name == "roomBus")
+            || name == "stagePlaced" || name == "roomBus" || name == "lowCutsSet")
             return arg.empty();
         if (name == "masterHasEffect" || name == "masterLastEffect")
             return ! arg.empty();
@@ -98,6 +99,8 @@ namespace ms::model::guides
         }
         if (name == "roomBus")
             return stage::roomBus (p) > 0;
+        if (name == "lowCutsSet")
+            return frequency::lowCutsSet (p);
         if (name == "rolesSet")
         {
             bool any = false;

@@ -45,9 +45,13 @@ namespace ms::app
         void openMasterLoudness();
         /** Shows or hides the channel panel. */
         void setPanelVisible (bool);
-        /** Stage (ADR-0079): the channels as dots on a stage instead of strips. */
-        void setStageMode (bool);
-        [[nodiscard]] bool isStageMode() const noexcept { return stageMode; }
+        /** What the mixer shows: the strips, the Stage (ADR-0079) or the Frequency view (ADR-0080). */
+        enum class Mode { strips, stage, frequency };
+        void setMode (Mode);
+        [[nodiscard]] Mode mode() const noexcept { return viewMode; }
+        void setStageMode (bool on) { setMode (on ? Mode::stage : Mode::strips); }
+        [[nodiscard]] bool isStageMode() const noexcept { return viewMode == Mode::stage; }
+        [[nodiscard]] class FrequencyView& frequencyView() noexcept { return *frequency; }
 
     private:
         class Strip;
@@ -72,13 +76,15 @@ namespace ms::app
         std::unique_ptr<Strip> master;
         std::unique_ptr<class ChannelPanel> panel;
         std::unique_ptr<class StageView> stage;
-        bool stageMode = false;
+        std::unique_ptr<class FrequencyView> frequency;
+        Mode viewMode = Mode::strips;
         juce::Viewport viewport;
         std::set<int> selection;
         int current = 1;
         bool panelShown = true;
         ui::IconButton panelButton { "Channel panel: EQ, stereo, delay, dock and states of the selected channel", ui::icons::gear() };
         ui::IconButton stageButton { "Stage: place each channel left to right and front to back", ui::icons::stage() };
+        ui::IconButton frequencyButton { "Frequency: the selected channel's live spectrum, its Studio EQ and the parts it clashes with", ui::icons::eqCurve() };
         ui::IconButton addChannelButton { "Channels: add one, give each audio track its own, or remove unused ones", ui::icons::plus() };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerView)

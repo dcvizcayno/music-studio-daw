@@ -1,0 +1,60 @@
+{
+  "id": "frequency",
+  "title": "Give every part its own frequencies",
+  "summary": "Clear room so each part is heard: cut what a part does not need, find the parts that fight for the same range and let the less important one give way. Seven steps in the mixer's Frequency view.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "roles",
+      "title": "Say what each channel plays",
+      "body": "The Frequency view shows where each role usually lives and which part should give way in a clash, so every channel that plays needs a role. Fix a wrong guess with the mixer strip menu > Role.",
+      "showMe": "mixer",
+      "check": "rolesSet",
+      "hint": "Ticks itself when every channel that plays has a role."
+    },
+    {
+      "id": "look",
+      "title": "Look while you listen",
+      "body": "Select a channel and play the song. The green area is that channel's live level from 20 Hz on the left to 20 kHz on the right, over the seven coloured bands. HOME shades where the role usually has its energy, CHARACTER the range that makes it recognisable.",
+      "showMe": "frequency",
+      "check": "manual"
+    },
+    {
+      "id": "lowcut",
+      "title": "Cut the lows a part does not need",
+      "body": "Most parts carry rumble under their useful range that only muddies the kick and bass. Use low cut sets a starting point for the role; then drag the square handle up until the part starts to thin, and back off a little. Kick, bass and sub keep their lows.",
+      "showMe": "frequency",
+      "check": "lowCutsSet",
+      "hint": "Ticks itself when every part whose role wants a low cut has one at half its starting point or higher."
+    },
+    {
+      "id": "clashes",
+      "title": "Find the parts that fight",
+      "body": "Move the playhead to a busy part of the song, select an important channel such as the lead vocal, and press Find clashes. It listens to the next 30 seconds and lists the parts that are loud in the same octave at the same time, worst first.",
+      "showMe": "frequency",
+      "check": "manual",
+      "actions": [ { "id": "findClashes", "label": "Find clashes" } ]
+    },
+    {
+      "id": "carve",
+      "title": "Let the less important part give way",
+      "body": "Dip the supporting part by 2 to 3 dB where it clashes, about an octave wide, rather than boosting the lead. Apply dip does exactly that in the right channel's Studio EQ. Kick and bass are the exception: let one own the lowest octave, or duck the bass from the kick with a sidechain compressor.",
+      "showMe": "frequency",
+      "check": "manual"
+    },
+    {
+      "id": "boost",
+      "title": "Boost last, and gently",
+      "body": "Only when a part still lacks something, lift its CHARACTER range by 1 to 3 dB with a wide band. A boost makes everything louder too, so match the level before you judge it.",
+      "showMe": "frequency",
+      "check": "manual"
+    },
+    {
+      "id": "compare",
+      "title": "Compare with the EQ off",
+      "body": "Switch EQ on and off at the same level and listen in the whole mix, not with the part soloed. If you cannot hear the difference, the change may not be needed.",
+      "showMe": "frequency",
+      "check": "manual"
+    }
+  ]
+}

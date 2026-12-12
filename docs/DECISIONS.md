@@ -918,6 +918,23 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Width is not part of placement yet (the mixer has no per-channel width control).
   - Tests: `tests/model/StageTests.cpp` (placement settings, fader trims, room sends, suggestions, a full band of 18 parts with nothing crowded, guide checks), role and guide library tests, the stage depth round trip. Screenshot 70 (all looks).
 
+## ADR-0080: Frequency: a Studio EQ, a live spectrum, role ranges and clashes (guided workflows G3)
+
+- **Status:** Accepted (12 Dec 2026). Fourth part of the guided workflows plan Daniel approved.
+- **Context:** Giving each part its own frequencies is the other half of a clear mix (Stage handles left, right and depth). The built-in EQ has fixed shelves and one bell, nothing showed what a channel actually plays across the spectrum, and the co-producer's masking analysis was only reachable through chat.
+- **Decision:**
+  - A **Studio EQ** built-in effect (`studioEq`, `dsp::studioEq`): low and high cut (12 or 24 dB per octave, Butterworth), a low shelf, five bells and a high shelf, and an output gain; 23 parameters, so `dsp::maxParams` grows from 8 to 32. Default band frequencies (60, 150, 350, 1000, 3000, 5000, 10000 Hz) sit in the seven colour bands. Coefficients change without clearing filter state, so moving a handle does not click. `responseDb()` computes the curve from the same coefficients the audio uses.
+  - A **live spectrum**: `ProjectPlayer` keeps the latest 8192 mono samples of one chosen mixer channel (after the fader) in a lock-free ring of atomics; the UI reads it 30 times a second, runs a 4096-point Hann FFT (`dsp::spectrum`, our own radix-2 code) and shows the strongest bin within a sixth of an octave of each of 240 log-spaced points, falling about 36 dB a second. Nothing runs while no channel is watched.
+  - `model::frequency`: per role a starting low cut, a HOME range (most of its energy) and a CHARACTER range (what makes it recognisable) with one plain tip; a priority per role (lead vocal 10 down to effects 1) that decides who gives way in a clash; `ensureStudioEq` (first slot, so compression hears the cleaned signal), `setLowCut`, `lowCutsSet` (the new guide check), `adviceFor` (kick against bass in the lowest octave gets sidechain or ownership advice; equal roles get "dip one, or move them apart on the Stage") and `applyDip` (the free bell nearest the frequency, -3 dB, Q 1.4).
+  - `app::frequency::findClashes`: renders the selected channel and each other stage channel alone (other channels muted, the channel's own buses and sends kept) for 30 seconds from the playhead, runs the existing masking analysis, and reports the worst shared octave per pair when both parts are within 20 dB of their own loudest band and loud together at least a quarter of the time. Runs in the background; Stop cancels.
+  - The **Frequency view** is a third mixer mode beside the strips and Stage (a "Frequency" button in the mixer header): the plot with HOME and CHARACTER shading, the suggested low cut as a dashed line, the spectrum, the EQ curve with handles (drag; Shift keeps 0 dB; wheel sets the width; double-click resets), warning bars under clashing octaves and the seven bands below; a side column with the selected handle's values, EQ on/off, Use low cut, the role's tip, Find clashes, the clash list and Apply dip.
+  - A **Frequency guide** (`resources/guides/frequency.json`, seven steps) with a Find clashes action; "frequency" is a known guide view.
+- **Consequences:**
+  - The generic effect window shows the Studio EQ's 23 knobs; the Frequency view is the comfortable way to edit it.
+  - Clash finding renders each channel separately, so it takes a few seconds per part on a long mix; it checks only the selected channel against the others, not every pair.
+  - The advice ranges are common starting points, not measurements of this song; the guide says to listen and compare with the EQ off.
+  - Tests: `tests/dsp/StudioEqTests.cpp` (parameter layout, response, processing, the spectrum of a sine), `tests/model/FrequencyTests.cpp` (advice, slots, low cuts, the guide check, clash advice, dips), `tests/app/FrequencyAnalysisTests.cpp` (single-channel renders, a found clash, a low cut in a rendered song, defaults shared by model and DSP). Screenshot 71 (all looks).
+
 ---
 
 ## Dependency and licence register

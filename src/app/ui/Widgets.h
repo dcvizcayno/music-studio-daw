@@ -72,6 +72,7 @@ namespace ms::ui
         juce::Path mono();      ///< left and right folding into one line
         juce::Path reference(); ///< two short waves, A and B
         juce::Path stage();     ///< a half circle stage with a listener dot
+        juce::Path eqCurve();   ///< a level line with a bump and a dip (Frequency view)
         juce::Path clash();     ///< two overlapping bumps
         juce::Path check();     ///< a tick
         juce::Path alert();     ///< an exclamation mark

@@ -13,6 +13,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -168,6 +169,14 @@ namespace ms::engine
 
         /** Returns and resets the held peak of one mixer channel (0 = master). */
         [[nodiscard]] LevelReading takeChannelPeak (int channel) noexcept;
+
+        /** Live spectrum (ADR-0080): the audio thread keeps the latest mono samples (left plus right,
+            halved, after the fader) of one mixer channel, -1 for none. readSpectrum copies the latest
+            `count` of them, oldest first, and returns how many it copied. Any thread, lock-free. */
+        void setSpectrumChannel (int channel) noexcept { spectrumChannel.store (channel, std::memory_order_relaxed); }
+        [[nodiscard]] int spectrumChannelInUse() const noexcept { return spectrumChannel.load (std::memory_order_relaxed); }
+        int readSpectrum (float* dest, int count) const noexcept;
+        static constexpr int spectrumCapacity = 8192;
 
         /** Loads (or returns the cached) audio file. nullptr if unreadable. */
         [[nodiscard]] std::shared_ptr<const AudioAsset> loadAudio (const std::string& utf8Path);
@@ -402,6 +411,9 @@ namespace ms::engine
         std::atomic<int> deviceOutputs { 2 };
         std::array<std::atomic<model::Id>, maxOverrides> automationOverrides {};
         std::array<PeakHold, numChannels> peaks;
+        std::atomic<int> spectrumChannel { -1 };
+        std::array<std::atomic<float>, spectrumCapacity> spectrumRing {};
+        std::atomic<std::uint64_t> spectrumWritten { 0 };
         std::array<float, numChannels> smoothedL {}, smoothedR {};
         /** False until a channel's fader gain has been applied once after prepare(): the first
             block starts at the fader's value instead of fading in from silence, so an offline
