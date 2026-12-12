@@ -1,4 +1,4 @@
-// Piano roll tools (ADR-0067): the Tools menu, the tool panels with a live preview, note
+// Piano roll tools (ADR-0068): the Tools menu, the tool panels with a live preview, note
 // properties, note colours, the chord stamp and MIDI export. The note maths lives in
 // model::notes (NoteTools.h); this file only gathers settings and applies them.
 

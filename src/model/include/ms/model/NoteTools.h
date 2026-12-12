@@ -38,7 +38,7 @@ namespace ms::model
             velocity by up to +-velocityAmount (kept in 0.01..1). Same seed, same result. */
         int humanize (std::vector<Note>& list, const std::set<Id>& ids, double timingBeats, float velocityAmount, std::uint32_t seed);
 
-        // FL-style piano roll tools (ADR-0067). Behaviour follows the public FL Studio manual's
+        // FL-style piano roll tools (ADR-0068). Behaviour follows the public FL Studio manual's
         // descriptions; the parameters and their names are Music Studio's own. Tools that add
         // notes take `newId` for the new notes' ids (Project::newId).
         using IdSource = std::function<Id()>;

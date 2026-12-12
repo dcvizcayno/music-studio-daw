@@ -57,7 +57,7 @@ namespace ms::app
         void setTool (Tool);
         [[nodiscard]] Tool currentTool() const noexcept { return tool; }
 
-        /** Runs a piano roll tool by its key action (ADR-0067): the quick ones at once, the
+        /** Runs a piano roll tool by its key action (ADR-0068): the quick ones at once, the
             others open their panel with a live preview. False when the action is not a tool. */
         bool runTool (keys::Action);
 
@@ -109,7 +109,7 @@ namespace ms::app
         [[nodiscard]] int keyInScale (int key, bool preferUp, bool bypass) const;
         void addChord (double startBeat, int nearKey, int degree, int notes);
 
-        // Piano roll tools (ADR-0067, PianoRollTools.cpp)
+        // Piano roll tools (ADR-0068, PianoRollTools.cpp)
         void showToolsMenu();
         void showColourMenu();
         void openToolPanel (keys::Action);

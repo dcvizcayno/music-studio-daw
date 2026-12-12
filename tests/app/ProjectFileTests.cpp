@@ -823,7 +823,7 @@ TEST_CASE ("A sampler channel's file and settings, and solo, survive a save and 
     CHECK_FALSE (app::projectToJson (plain).contains ("\"sampler\""));
 }
 
-TEST_CASE ("Per-note properties, colours, slides and portamento are saved only when set (ADR-0067)", "[songfile]")
+TEST_CASE ("Per-note properties, colours, slides and portamento are saved only when set (ADR-0068)", "[songfile]")
 {
     auto original = model::Project::createDemo();
     const auto withNotes = std::find_if (original.patterns.begin(), original.patterns.end(),

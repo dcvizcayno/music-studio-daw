@@ -126,7 +126,7 @@ namespace ms::model::notes
         return count;
     }
 
-    // FL-style tools (ADR-0067) -------------------------------------------------------------
+    // FL-style tools (ADR-0068) -------------------------------------------------------------
     namespace
     {
         constexpr double minPiece = 1.0 / 128.0;

@@ -132,7 +132,7 @@ TEST_CASE ("Browser keys follow FL's browser", "[keys][browser]")
     }
 }
 
-TEST_CASE ("Piano roll tool keys follow the FL manual's Tools menu (ADR-0067)", "[keys]")
+TEST_CASE ("Piano roll tool keys follow the FL manual's Tools menu (ADR-0068)", "[keys]")
 {
     for (const auto layout : { Layout::fl, Layout::classic })
     {

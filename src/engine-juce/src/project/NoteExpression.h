@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstdint>
 
-/** Per-note properties for the built-in synth and sampler (ADR-0067): pan, fine pitch, mod X
+/** Per-note properties for the built-in synth and sampler (ADR-0068): pan, fine pitch, mod X
     and Y for the next note on a key, and slides and portamento as pitch glides of sounding
     voices. The player sends them to those instruments only, as short system exclusive
     messages in the instrument's own MIDI buffer, just before the note-on they belong to:

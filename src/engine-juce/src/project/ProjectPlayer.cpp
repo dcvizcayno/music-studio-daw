@@ -190,7 +190,7 @@ namespace ms::engine
             double beat = 0.0;
             InstrumentRuntime* instrument = nullptr;
             std::uint8_t status = 0, key = 0, velocity = 0;
-            std::uint8_t channel = 0;   // note group (ADR-0067): plugins hear it as a MIDI channel offset
+            std::uint8_t channel = 0;   // note group (ADR-0068): plugins hear it as a MIDI channel offset
             std::uint8_t aux = 0;       // status 0xf0 (note expression): velocity = type, aux and value its data
             std::uint16_t value = 0;
         };
@@ -904,7 +904,7 @@ namespace ms::engine
             snap->events.push_back ({ off, rt, 0x80, k, releaseVelocity, channel });
         };
 
-        // Per-note properties for the built-in synth and sampler (ADR-0067, NoteExpression.h).
+        // Per-note properties for the built-in synth and sampler (ADR-0068, NoteExpression.h).
         auto addExpression = [&snap] (InstrumentRuntime* rt, double at, expression::Type type, int key, int aux, int value)
         {
             snap->events.push_back ({ at, rt, 0xf0, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), static_cast<std::uint8_t> (type), 0,
@@ -1988,7 +1988,7 @@ namespace ms::engine
                 if (slot.midiChannel > 1 && ! rt.midi.isEmpty())
                 {
                     // The plugin listens on another channel: move every channel message there. Note groups
-                    // (ADR-0067) count up from the instrument's channel, wrapping after 16.
+                    // (ADR-0068) count up from the instrument's channel, wrapping after 16.
                     rt.channelScratch.clear();
                     for (const auto meta : rt.midi)
                     {
@@ -2166,7 +2166,7 @@ namespace ms::engine
                 rt.midi.addEvent (message, expression::messageBytes, pos);
                 continue;
             }
-            // Note groups (ADR-0067) go out on their MIDI channel (plugins only; the player sets channel 0 for others).
+            // Note groups (ADR-0068) go out on their MIDI channel (plugins only; the player sets channel 0 for others).
             const std::uint8_t data[3] { static_cast<std::uint8_t> (it->status | ((it->status == 0x80 || it->status == 0x90) ? (it->channel & 0x0f) : 0)),
                                          it->key, it->velocity };
 

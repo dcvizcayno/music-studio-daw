@@ -38,7 +38,7 @@ namespace ms::app::keys
         // Piano roll and arrangement
         duplicate, deselect, selectAll, quickQuantize, quantizeMenu, transposeUp, transposeDown, octaveUp, octaveDown,
         toolDraw, toolPaint, toolDelete, toolMute, toolSlice, toolSelect, toolZoom,
-        // Piano roll tools (ADR-0067)
+        // Piano roll tools (ADR-0068)
         quickLegato, quickChop, chopTool, glueNotes, arpeggiateTool, strumTool, flamTool, limitTool, flipTool,
         randomizeTool, scaleLevelsTool, lfoTool, progressionTool, exportMidi, colourToSelection, selectByColour, cycleLane,
         // Rack

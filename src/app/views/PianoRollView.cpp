@@ -262,7 +262,7 @@ namespace ms::app
                     if (r.getRight() < 0.0f || r.getX() > static_cast<float> (getWidth()))
                         continue;
                     const bool sel = owner.selection.count (n.id) > 0;
-                    // Note colours (ADR-0067): group 0 keeps the instrument's colour.
+                    // Note colours (ADR-0068): group 0 keeps the instrument's colour.
                     const auto nc = n.group == 0 ? c : contentColour (model::noteGroupColour (n.group));
                     if (n.slide)
                     {
@@ -972,7 +972,7 @@ namespace ms::app
         bool muteValue = false;                 // what the mute tool sets on the notes it crosses
         double lastPaintBeat = -1.0;            // the paint tool's last snap step
         juce::Point<int> sliceStart, sliceEnd;  // the slice tool's line
-        juce::uint32 lastRightClick = 0;        // double-right-click on a ghost note (ADR-0067)
+        juce::uint32 lastRightClick = 0;        // double-right-click on a ghost note (ADR-0068)
         juce::Point<int> lastRightPosition;
         model::Id lastRightGhost = model::invalidId;
         int menuToken = 0;
@@ -1036,7 +1036,7 @@ namespace ms::app
 
     // =================================================================================
     /** The lane under the notes: a note property (velocity, pan, release, fine pitch, mod X
-        or Y, ADR-0067) drawn as a stalk per note, or one MIDI controller (CC or pitch bend)
+        or Y, ADR-0068) drawn as a stalk per note, or one MIDI controller (CC or pitch bend)
         drawn as held steps. Note properties: drag over the stalks to set them (Shift-drag
         sets a run to one value, Alt-click resets). Controllers: drag to draw (on the snap
         grid), Shift-drag for a straight line, right-drag to erase. */
@@ -1598,7 +1598,7 @@ namespace ms::app
 
         const juce::ScopedValueSetter<bool> guard (updatingHeader, true);
         laneBox.clear (juce::dontSendNotification);
-        // Per-note properties first (ADR-0067), then the instrument's controllers.
+        // Per-note properties first (ADR-0068), then the instrument's controllers.
         for (int p = 0; p < model::notes::propertyCount; ++p)
             laneBox.addItem (model::notes::propertyName (static_cast<model::notes::Property> (p)), velocityLaneId + p);
         laneBox.addSeparator();

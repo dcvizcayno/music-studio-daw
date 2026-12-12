@@ -6,7 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
-// FL-style piano roll tools (ADR-0067).
+// FL-style piano roll tools (ADR-0068).
 
 using namespace ms::model;
 using Catch::Matchers::WithinAbs;

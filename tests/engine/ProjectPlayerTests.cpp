@@ -1405,7 +1405,7 @@ TEST_CASE ("Note expression messages round-trip and glide", "[player][expression
     CHECK ((l == 1.0f && r == 0.0f));
 }
 
-TEST_CASE ("Per-note pan and slides play on the sampler; songs without them are unchanged (ADR-0067)", "[player][sampler][expression]")
+TEST_CASE ("Per-note pan and slides play on the sampler; songs without them are unchanged (ADR-0068)", "[player][sampler][expression]")
 {
     const juce::ScopedJuceInitialiser_GUI juce;
     const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-expr-" + juce::Uuid().toString());

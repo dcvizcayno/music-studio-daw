@@ -264,7 +264,7 @@ namespace ms::model
                     f.num (n.velocity);
                     if (n.muted)
                         f.value (0x6d757465);
-                    if (hasNoteExpression (n))   // only when set, so tracks frozen before ADR-0067 stay frozen
+                    if (hasNoteExpression (n))   // only when set, so tracks frozen before ADR-0068 stay frozen
                     {
                         f.num (n.pan); f.num (n.release); f.num (n.finePitch); f.num (n.modX); f.num (n.modY);
                         f.value (static_cast<int> (n.group) | (n.slide ? 0x100 : 0) | (n.porta ? 0x200 : 0));

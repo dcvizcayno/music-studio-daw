@@ -240,7 +240,7 @@ namespace ms::engine
                         const auto* d = (*it).data;
                         if (expression::Message m; expression::decode (d, (*it).numBytes, m))
                         {
-                            // Per-note properties and glides from the player (ADR-0067).
+                            // Per-note properties and glides from the player (ADR-0068).
                             if (! pending.store (m))
                                 for (auto& v : voices)
                                     if (v.key == m.key && v.stage != Stage::off)
@@ -300,7 +300,7 @@ namespace ms::engine
                 bool sustained = false;   // released while the sustain pedal was down
                 float panL = 0.707f, panR = 0.707f;
                 Svf filter;
-                // Per-note properties (ADR-0067)
+                // Per-note properties (ADR-0068)
                 expression::Glide glide;  // fine pitch, slides and portamento, in semitones
                 float fine = 0.0f, pitchRatio = 1.0f;
                 float cutoffMul = 1.0f, resonanceMul = 1.0f;

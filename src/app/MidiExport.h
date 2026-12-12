@@ -7,7 +7,7 @@
 
 namespace ms::app
 {
-    /** The piano roll's notes as a Standard MIDI File (ADR-0067, FL's "Export as MIDI file"):
+    /** The piano roll's notes as a Standard MIDI File (ADR-0068, FL's "Export as MIDI file"):
         one instrument in one pattern, type 1, 480 ticks per quarter note. Track 1 holds the
         song's base tempo (tempo changes belong to the arrangement, not to a pattern) and time signature, track 2 (named after the instrument) its notes and
         controller lanes. Notes play on the instrument's MIDI channel, each note colour one

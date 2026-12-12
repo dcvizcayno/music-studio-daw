@@ -149,7 +149,7 @@ namespace ms::app
                     if (n.articulations != 0)  set (nv, "artic", static_cast<int> (n.articulations));
                     if (n.spelling != 0)       set (nv, "spell", static_cast<int> (n.spelling));
                     if (n.muted)               set (nv, "muted", true);
-                    // Per-note properties (ADR-0067), only when changed, so older builds still load the song.
+                    // Per-note properties (ADR-0068), only when changed, so older builds still load the song.
                     if (n.pan != 0.5f)         set (nv, "pan", n.pan);
                     if (n.release != 0.5f)     set (nv, "release", n.release);
                     if (n.finePitch != 0.5f)   set (nv, "fine", n.finePitch);

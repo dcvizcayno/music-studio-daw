@@ -1307,7 +1307,7 @@ namespace ms::app
             studio.undo();
         }
 
-        // Piano roll tools (ADR-0067): tool panels open over the roll with their live preview, and the
+        // Piano roll tools (ADR-0068): tool panels open over the roll with their live preview, and the
         // note properties panel on a coloured slide note. Screenshots only; every change is undone.
         if (studio.project().findPattern (studio.selectedPattern()) != nullptr)
         {

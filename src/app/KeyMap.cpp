@@ -154,7 +154,7 @@ namespace ms::app::keys
                 { classicOnly, pr, Action::octaveUp, k (K::upKey, shift) },
                 { classicOnly, pr, Action::octaveDown, k (K::downKey, shift) },
 
-                // Piano roll tools (ADR-0067; the FL manual's Tools and Edit menu keys, the same in both layouts)
+                // Piano roll tools (ADR-0068; the FL manual's Tools and Edit menu keys, the same in both layouts)
                 { both, pr, Action::quickLegato, k ('l', cmd) },
                 { both, pr, Action::quickChop, k ('u', cmd) },
                 { both, pr, Action::chopTool, k ('u', alt) },
