@@ -46,13 +46,21 @@ Automation of sends, plugin delay compensation, MIDI export, plugins running in 
 
 ## Install
 
-Each build on GitHub Actions (Actions > CI > a run > Artifacts) carries the app for each system. About shows the version, the build (commit) and how it was installed.
+Every push to main publishes the apps to the [Latest build](https://github.com/dcvizcayno/music-studio-daw/releases/tag/latest-build) pre-release (no sign-in needed). Each GitHub Actions run (Actions > CI > a run > Artifacts) carries them too. About shows the version, the build (commit) and how it was installed.
+
+**macOS, no Open Anyway:** paste this into Terminal to install or update to the newest build:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dcvizcayno/music-studio-daw/main/packaging/macos/install.sh | bash
+```
+
+It downloads the disk image with curl, checks its checksum and signature, replaces `/Applications/Music Studio.app` and opens it. A disk image you already downloaded works too: `bash install.sh ~/Downloads/MusicStudio-macOS.dmg`. Why: the app is ad-hoc signed but not notarised (that needs a paid Apple account), and macOS only asks for Open Anyway when the file carries the quarantine flag that browsers add. curl does not add it and the script clears it (ADR-0067).
 
 | System | Package | Notes |
 | --- | --- | --- |
 | Windows 10 and 11 (64-bit) | `MusicStudio-Windows-Setup.exe` | Installs for all users with a Start menu entry and opens `.mssong` songs. Uninstall removes the app only, never your songs, settings or logs. Not code-signed yet, so SmartScreen asks once (More info > Run anyway) |
 | Windows, no install | `MusicStudio-Windows-Portable.zip` | Unzip anywhere and run `Music Studio.exe`. Logs stay in a `Logs` folder next to it |
-| macOS 11 and later | `MusicStudio-macOS.dmg` | Drag the app to Applications. Not notarised yet: the first time, right-click > Open |
+| macOS 11 and later | `MusicStudio-macOS.dmg` | Best installed with the Terminal command above. Dragged from a browser download, macOS asks for Open Anyway (System Settings > Privacy & Security) once per new build |
 | Linux x86_64 | `MusicStudio-Linux-x86_64.AppImage` | `chmod +x` it and run it. Needs ALSA (and an X11 session or XWayland) and glibc 2.39 or later (Ubuntu 24.04, Fedora 40, Debian 13 or newer). Without FUSE, run it with `--appimage-extract-and-run` |
 
 Video import needs `ffmpeg` and `ffprobe` installed separately (ADR-0051).
