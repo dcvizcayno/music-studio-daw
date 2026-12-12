@@ -154,7 +154,8 @@ namespace ms::model
         [[nodiscard]] double lengthBeats() const noexcept { return lengthSteps * beatsPerStep; }
     };
 
-    enum class ClipKind { pattern, audio };
+    /** What a clip plays: a pattern, an audio file, or an automation clip's curve (ADR-0085). */
+    enum class ClipKind { pattern, audio, automation };
 
     /** How an audio clip's fade ramps (ADR-0031). */
     enum class FadeShape { linear, fast, slow, sCurve };
@@ -195,6 +196,9 @@ namespace ms::model
         Id takeGroup = invalidId;   ///< set on clips built from a take group's comp (rebuilt, not edited)
         Id sourceTake = invalidId;  ///< which take a comp piece comes from (not saved: rebuilt)
         Id group = invalidId;       ///< clip group (ADR-0072): selecting, moving or deleting one takes the whole group
+        /** Automation clips (ADR-0085): the AutomationClip whose curve this clip plays. The curve
+            starts patternOffsetBeats into the clip's source, as a pattern clip's notes do. */
+        Id automationId = invalidId;
         /** Tempo matching (audio clips): the tempo of `tempoSourceFile`, 0 = off. When set, the
             clip plays that file stretched to the song tempo (`audioFile` is the stretched copy,
             made for `fittedBpm`). */
@@ -442,6 +446,10 @@ namespace ms::model
         to within `tolerance` (value units). Keeps the first and the last. */
     [[nodiscard]] std::vector<AutomationPoint> thinAutomation (const std::vector<AutomationPoint>&, float tolerance);
 
+    /** A curve's value at `beat`: linear (or bent) between points, the first value before them,
+        the last after them, 0 without points. Points must be sorted by beat. */
+    [[nodiscard]] float automationValueAt (const std::vector<AutomationPoint>&, double beat) noexcept;
+
     /** Shape of a bent segment: progress 0..1 with a bend of -1..1. */
     [[nodiscard]] float bendCurve (float t, float curve) noexcept;
 
@@ -472,6 +480,36 @@ namespace ms::model
         void replaceRange (double fromBeat, double toBeat, const std::vector<AutomationPoint>& pass, bool holdAfter = true);
 
         static constexpr size_t maxPoints = 4096;
+    };
+
+    /** An automation clip's curve (ADR-0085, FL's automation clip): a curve for one mixer
+        control, placed on tracks as clips (ClipKind::automation), like a pattern. Every clip of
+        it plays the same curve; Make unique gives a clip its own copy. Beats are the curve's own,
+        from 0 to lengthBeats. Before its first point the curve holds the first value, after its
+        last point the last value. */
+    struct AutomationClip
+    {
+        [[nodiscard]] bool operator== (const AutomationClip&) const = default;
+        Id id = invalidId;
+        std::string name;
+        std::uint32_t colour = 0;          ///< ARGB; 0 = the track's colour
+        AutomationTarget target = AutomationTarget::volume;
+        int channel = 1;                   ///< mixer channel (0 = master, -1 = its channel was removed)
+        Id effectId = invalidId;           ///< effectParam only
+        std::string param;                 ///< effectParam only (as AutomationLane::param)
+        std::string label;                 ///< plugin parameters: the parameter's name
+        double lengthBeats = 16.0;         ///< the length a new clip of it gets
+        std::vector<AutomationPoint> points;   ///< sorted by beat, inside [0, lengthBeats]
+
+        /** The curve's value at one of its own beats (the first or last value outside the points).
+            0 without points. */
+        [[nodiscard]] float valueAt (double beat) const noexcept;
+        /** A lane for the same control holding these points (for drawing and value ranges). */
+        [[nodiscard]] AutomationLane asLane() const;
+        /** True when `lane` drives the same control. */
+        [[nodiscard]] bool drives (const AutomationLane& lane) const noexcept;
+
+        static constexpr size_t maxPoints = AutomationLane::maxPoints;
     };
 
     /** When a looper pad starts or stops after you press it. `loop` waits for the start of
@@ -696,6 +734,7 @@ namespace ms::model
         std::vector<Track> tracks;
         std::vector<MixerChannel> mixer;   ///< [0] is master
         std::vector<AutomationLane> automation;
+        std::vector<AutomationClip> automationClips;   ///< curves placed by automation clips (ADR-0085)
         Looper looper;
         std::vector<Marker> markers;   ///< sorted by beat
         std::vector<TempoPoint> tempoPoints;   ///< sorted by beat, all after beat 0
@@ -720,6 +759,7 @@ namespace ms::model
         std::map<std::string, std::vector<std::string>> guideTicks;
 
         static constexpr size_t maxAutomationLanes = 64;
+        static constexpr size_t maxAutomationClips = 512;
         static constexpr size_t maxMarkers = 256;
         static constexpr size_t maxTempoPoints = 256;
         static constexpr size_t maxChords = 4096;
@@ -780,6 +820,8 @@ namespace ms::model
         [[nodiscard]] Clip* findClip (Id clipId, Track** owner = nullptr);
         [[nodiscard]] Effect* findEffect (Id effectId, int* channel = nullptr);
         [[nodiscard]] int trackIndex (Id trackId) const noexcept;   ///< -1 when missing
+        [[nodiscard]] AutomationClip* findAutomationClip (Id id);
+        [[nodiscard]] const AutomationClip* findAutomationClip (Id id) const;
         [[nodiscard]] AutomationLane* findLane (Id laneId);
         [[nodiscard]] const AutomationLane* findLane (Id laneId) const;
         /** The lane that drives this control, if any. */

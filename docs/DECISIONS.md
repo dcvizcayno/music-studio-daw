@@ -997,6 +997,23 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Browser previews play past the mixer and are not logged.
   - Tests: `tests/dsp/AudioLogTests.cpp` (order across the wrap, long blocks, resizing, clearing, audible span), `tests/engine/ProjectPlayerTests.cpp` (off until sized, after the fader equals the output, before the fader is louder at a lowered master), `tests/app/SetupSettingsTests.cpp` (lengths).
 
+## ADR-0085: Automation clips (FL follow-up 3)
+
+- **Status:** Accepted (12 Dec 2026). Third part of the FL follow-up.
+- **Context:** Automation lanes (ADR-0040) belong to the song and are shared by every arrangement (ADR-0072), so two arrangements could not automate differently, and a curve could not move, repeat or copy with the music. FL Studio's public manual describes automation clips: playlist clips that hold an automation curve. We add the same idea with our own model, drawing and editor.
+- **Decision:**
+  - `AutomationClip` (Project.h) is a curve for one mixer control (volume, pan or an effect parameter, named the way a lane names it), with a length and points in its own beats. It lives in `Project::automationClips` (at most 512) and is placed by clips of the new `ClipKind::automation`, whose `automationId` names the curve. Clips of one curve share it, as pattern clips share a pattern; `patternOffsetBeats` is where in the curve a clip starts, so trimming and splitting work as they do for patterns.
+  - Playing (`autoclips::effectiveLanes`, pure model code): while an automation clip of a control is under the playhead its curve sets the control; between clips the control follows its lane when it has one, otherwise it holds the last clip's end value (before the first clip, the first clip's start value). Muted clips and clips on muted or soloed-out tracks do not play; where two clips overlap the later one takes over. The result is written into ordinary lanes (jumps are 1/10000 beat ramps), so the engine, offline export and freeze need no new audio code: `ProjectPlayer::setProject` compiles the effective lanes instead of the raw ones. A control with clips but no lane gets a lane whose id is its first curve's id. The mixer's moving faders read the same (`Studio::automatedValue`).
+  - Only the shown arrangement's clips play, so each arrangement can automate differently; merging arrangements (ADR-0083) carries them along.
+  - Arrangement: automation clips draw their curve on the control's scale (dB for volume, as lanes do); "Control gone" when the effect or channel was removed. Double-click (or the clip menu's Edit curve...) opens the **curve editor** call-out: click to add a point (1/16 snap, Shift for free), drag to move, double-click to remove, right-click for the segment's shape (straight, slow start, fast start); the length in bars; the name (double-click). The clip menu adds **Make unique (copy curve)**. Consolidate is greyed out for automation clips.
+  - Making them: the Automation button's **New automation clip for** (any automatable control; a flat four-bar curve at the control's value at the playhead's bar, on a track named "Automation"), and **Move into an automation clip** on a lane's menus (the lane's points from the bar of its first point to the bar after its last; the lane is removed). One undo step each.
+  - Songs: the curves are saved under `automationClips` (effects by position in the chain, as lanes are) with their ids; clips save `kind: "automation"` and the curve id. A curve whose effect or channel is gone loads with channel -1 and plays nothing; clips whose curve is missing are dropped. Removing a mixer channel sets its curves to -1; moving one renumbers them.
+- **Consequences:**
+  - Writing automation (Touch, Latch, Write) still writes the lane; where clips cover the control, the clips win on playback. Writing straight into a clip is not offered.
+  - Older versions read an automation clip as a pattern clip with no pattern and drop it.
+  - Not done (not asked for): FL's merging of several automation clips into one, the picker panel listing curves, the co-producer creating automation clips (it sees them by name in the song summary).
+  - Tests: `tests/model/AutomationClipsTests.cpp` (placing, holding, offsets, muted clips and tracks, lanes in the gaps, overlaps, disabled lanes, converting a lane, make unique, cleanup, channel moves, per-arrangement playing), `tests/app/ProjectFileTests.cpp` (round trip including an effect parameter and an orphan curve, dropping clips without a curve), `tests/engine/ProjectPlayerTests.cpp` (a clip holds the master at 0, muting it brings the sound back). Screenshot 75 (all looks).
+
 ---
 
 ## Dependency and licence register

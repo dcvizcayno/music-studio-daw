@@ -1,4 +1,7 @@
 #include "MainComponent.h"
+#include "views/AutomationClipEditor.h"
+#include <ms/model/AutomationClips.h>
+#include <ms/model/Editing.h>
 #include "views/SynthEditor.h"
 #include "GuideLibrary.h"
 
@@ -2863,6 +2866,44 @@ namespace ms::app
             studio.project() = before;
             loopFile.deleteFile();
             studio.changed();
+        }
+
+        // Automation clips (ADR-0085): a volume swell placed twice on the Automation track, the
+        // second clip shortened from the left, and the curve editor open on the first, in every look.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            const auto keys = std::find_if (song.tracks.begin(), song.tracks.end(), [] (const model::Track& t) { return t.name == "Keys"; });
+            const auto channel = keys != song.tracks.end() ? std::max (1, keys->mixerChannel) : 1;
+            model::AutomationLane control;
+            control.target = model::AutomationTarget::volume;
+            control.channel = channel;
+            const auto bar = song.beatsPerBar();
+            const auto curve = model::autoclips::create (song, control, "Keys swell", 4.0 * bar,
+                                                         { { 0.0, 0.2f, 0.0f }, { 2.0 * bar, 0.95f, 0.6f }, { 3.0 * bar, 0.8f, 0.0f }, { 4.0 * bar, 0.3f, -0.5f } });
+            const auto track = model::autoclips::trackNamed (song, "Automation");
+            const auto first = model::autoclips::place (song, track, curve, 0.0);
+            const auto second = model::autoclips::place (song, track, curve, 4.0 * bar);
+            if (auto* c = song.findClip (second))
+                (void) model::editing::trimTo (song, *c, 5.0 * bar, 8.0 * bar);
+            studio.checkpointFrom (before);
+            studio.changed();
+            showDock (Dock::rack);
+            arrangement.setSelection ({ first });
+            const auto clipsLook = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                AutomationClipEditor editor (studio, curve, first);
+                const auto area = arrangement.getBoundsInParent();
+                {
+                    juce::CallOutBox box (editor, area.withSizeKeepingCentre (40, 40).translated (-area.getWidth() / 5, -area.getHeight() / 2 + 140), this);
+                    shoot ("75-automation-clips-" + look.id);
+                }
+            }
+            setLook (clipsLook, false);
+            arrangement.setSelection ({});
+            studio.undo();
         }
 
         if (offline)

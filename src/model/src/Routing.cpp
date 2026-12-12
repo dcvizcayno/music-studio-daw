@@ -249,6 +249,7 @@ namespace ms::model::routing
         p.automation.erase (std::remove_if (p.automation.begin(), p.automation.end(), [channel] (const AutomationLane& l) { return l.channel == channel; }),
                             p.automation.end());
         for (auto& l : p.automation) shift (l.channel, 0);
+        for (auto& a : p.automationClips) shift (a.channel, -1);   // its clips stay but drive nothing
         return true;
     }
 
@@ -284,6 +285,7 @@ namespace ms::model::routing
         for (auto& i : p.instruments) fix (i.mixerChannel);
         for (auto& pad : p.looper.pads) fix (pad.mixerChannel);
         for (auto& l : p.automation) fix (l.channel);
+        for (auto& a : p.automationClips) fix (a.channel);
         return true;
     }
 

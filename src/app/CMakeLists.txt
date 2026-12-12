@@ -114,6 +114,7 @@ target_sources(MusicStudio PRIVATE
     views/ChordEditing.cpp
     views/ChordLane.cpp
     views/KeyPanel.cpp
+    views/AutomationClipEditor.cpp
     views/LyricsLane.cpp
     views/GuidePanel.cpp
     views/MasterView.cpp

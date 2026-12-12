@@ -4,6 +4,8 @@
 
 #include <ms/model/Routing.h>
 #include "AutomationUi.h"
+#include "AutomationClipEditor.h"
+#include <ms/model/AutomationClips.h>
 #include "InstrumentPicker.h"
 #include "VideoViews.h"
 #include "ChordEditing.h"
@@ -1218,6 +1220,7 @@ namespace ms::app
             juce::PopupMenu m;
             m.addItem (1, l->enabled ? "Turn off" : "Turn on");
             m.addItem (2, "Clear points", ! l->points.empty());
+            m.addItem (4, "Move into an automation clip", ! l->points.empty());
             m.addSeparator();
             m.addItem (3, "Delete lane");
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [&o = owner, id = laneId] (int r)
@@ -1225,6 +1228,7 @@ namespace ms::app
                 auto* lane = o.studio.project().findLane (id);
                 if (lane == nullptr || r == 0)
                     return;
+                if (r == 4) { o.studio.convertLaneToClip (id); return; }   // removes the lane and this header
                 o.studio.checkpoint();
                 if (r == 1) lane->enabled = ! lane->enabled;
                 if (r == 2) lane->points.clear();
@@ -1829,12 +1833,18 @@ namespace ms::app
             m.addSubMenu ("Mode", modes);
             m.addSubMenu ("Height", heights);
             m.addSeparator();
+            m.addItem (7, "Move into an automation clip", ! l.points.empty());
             m.addItem (4, "Delete lane");
             m.showMenuAsync (juce::PopupMenu::Options(), [this, id = l.id, hit, segment] (int r)
             {
                 auto* lane = owner.studio.project().findLane (id);
                 if (lane == nullptr || r == 0)
                     return;
+                if (r == 7)
+                {
+                    owner.studio.convertLaneToClip (id);
+                    return;
+                }
                 if (r >= 50 && r < 54)
                 {
                     owner.studio.setLaneMode (id, static_cast<model::AutomationMode> (r - 50));
@@ -2243,6 +2253,12 @@ namespace ms::app
         {
             if (clip.kind == model::ClipKind::audio)
                 return juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())).getFileNameWithoutExtension();
+            if (clip.kind == model::ClipKind::automation)
+            {
+                if (const auto* curve = song.findAutomationClip (clip.automationId))
+                    return juce::String::fromUTF8 (curve->name.c_str());
+                return "Missing curve";
+            }
             if (const auto* pattern = song.findPattern (clip.patternId))
                 return juce::String::fromUTF8 (pattern->name.c_str());
             return "Missing pattern";
@@ -2257,12 +2273,56 @@ namespace ms::app
             return asset != nullptr ? asset->lengthSeconds() : 0.0;
         }
 
+        /** The track holding a clip in the shown arrangement, or invalidId. */
+        model::Id ownerTrackOf (model::Id clipId) const
+        {
+            for (const auto& t : owner.studio.project().tracks)
+                for (const auto& c : t.clips)
+                    if (c.id == clipId)
+                        return t.id;
+            return model::invalidId;
+        }
+
         juce::Rectangle<float> clipBounds (const model::Clip& clip, int row) const
         {
             const auto x0 = owner.beatToX (clip.startBeat);
             const auto x1 = owner.beatToX (clip.startBeat + clip.lengthBeats);
             return { static_cast<float> (x0) + 0.5f, static_cast<float> (owner.trackRowY (row)) + 2.0f,
                      static_cast<float> (x1 - x0) - 1.0f, static_cast<float> (size::trackHeight) - 5.0f };
+        }
+
+        /** An automation clip's curve across its body (ADR-0085), on the control's own scale. */
+        void drawCurvePreview (juce::Graphics& g, const model::Project& song, const model::AutomationClip& curve,
+                               const model::Clip& clip, juce::Rectangle<float> body, juce::Colour c) const
+        {
+            if (body.getWidth() < 2.0f || body.getHeight() < 2.0f || curve.points.empty())
+                return;
+            const auto lane = curve.asLane();
+            const auto playable = automation::isPlayable (song, lane);
+            juce::Path path;
+            const auto x0 = std::max (body.getX(), 0.0f);
+            const auto x1 = std::min (body.getRight(), static_cast<float> (getWidth()));
+            for (auto x = x0; x <= x1 + 0.5f; x += 2.0f)
+            {
+                const auto beat = owner.xToBeat (static_cast<int> (std::min (x, x1)));
+                const auto v = model::autoclips::clipValueAt (curve, clip, juce::jlimit (clip.startBeat, clip.endBeat(), beat));
+                const auto y = body.getBottom() - automation::toNorm (song, lane, v) * body.getHeight();
+                if (x == x0) path.startNewSubPath (x, y);
+                else path.lineTo (std::min (x, x1), y);
+            }
+            auto fill = path;
+            fill.lineTo (x1, body.getBottom());
+            fill.lineTo (x0, body.getBottom());
+            fill.closeSubPath();
+            g.setColour (c.withAlpha (playable ? 0.18f : 0.08f));
+            g.fillPath (fill);
+            g.setColour (playable ? c : colour::textFaint);
+            g.strokePath (path, juce::PathStrokeType (1.4f));
+            if (! playable && body.getWidth() > 80.0f)
+            {
+                g.setFont (font (type::caption));
+                g.drawText ("Control gone", body.reduced (4.0f), juce::Justification::bottomLeft, false);
+            }
         }
 
         void drawClip (juce::Graphics& g, const model::Project& song, const model::Track& track, const model::Clip& clip,
@@ -2272,7 +2332,10 @@ namespace ms::app
                 return;
 
             const auto* pattern = clip.kind == model::ClipKind::pattern ? song.findPattern (clip.patternId) : nullptr;
-            auto c = contentColour (clip.colour != 0 ? clip.colour : pattern != nullptr ? pattern->colour : track.colour);
+            const auto* curve = clip.kind == model::ClipKind::automation ? song.findAutomationClip (clip.automationId) : nullptr;
+            auto c = contentColour (clip.colour != 0 ? clip.colour
+                                    : pattern != nullptr ? pattern->colour
+                                    : curve != nullptr && curve->colour != 0 ? curve->colour : track.colour);
             if (clip.takeGroup != model::invalidId)   // comp pieces wear their take's colour, as in the take editor
                 for (const auto& grp : track.takeGroups)
                     if (grp.id == clip.takeGroup)
@@ -2299,13 +2362,7 @@ namespace ms::app
             g.setColour (selected ? colour::text : c.withAlpha (0.9f));
             g.drawRoundedRectangle (r.reduced (0.5f), size::radiusSmall, selected ? 1.6f : 1.0f);
 
-            juce::String label;
-            if (pattern != nullptr)
-                label = juce::String::fromUTF8 (pattern->name.c_str());
-            else if (clip.kind == model::ClipKind::audio)
-                label = juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())).getFileNameWithoutExtension();
-            else
-                label = "Missing pattern";
+            const auto label = clipLabel (song, clip);
 
             // Clip gain sits at the right of the title bar: drag it up or down, double-click to reset.
             // It gives way to the name on narrow clips.
@@ -2354,6 +2411,8 @@ namespace ms::app
                 g.reduceClipRegion (body.toNearestInt());
                 if (pattern != nullptr)
                     drawPatternPreview (g, song, *pattern, body, clip.lengthBeats, clip.patternOffsetBeats, c);
+                else if (curve != nullptr)
+                    drawCurvePreview (g, song, *curve, clip, body, c);
                 else if (clip.kind == model::ClipKind::audio)
                 {
                     if (const auto asset = owner.studio.player().loadAudio (clip.audioFile))
@@ -2800,6 +2859,10 @@ namespace ms::app
                 {
                     if (owner.onOpenPattern) owner.onOpenPattern (clip->patternId);
                 }
+                else if (clip != nullptr && clip->kind == model::ClipKind::automation)
+                {
+                    AutomationClipEditor::open (owner.studio, *this, clipBounds (*clip, h.row).toNearestInt(), clip->id);
+                }
                 else if (clip != nullptr && clip->kind == model::ClipKind::audio)
                 {
                     owner.studio.selectClip (clip->id);
@@ -3075,6 +3138,11 @@ namespace ms::app
             }
             if (clip->kind == model::ClipKind::pattern && clip->takeGroup == model::invalidId)
                 m.addItem (11, "Split pattern by channel");
+            if (clip->kind == model::ClipKind::automation)
+            {
+                m.addItem (30, "Edit curve...");
+                m.addItem (31, "Make unique (copy curve)", model::autoclips::uses (song, clip->automationId) > 1);
+            }
             const auto playhead = owner.studio.playhead();
             m.addItem (5, "Split at playhead", playhead > clip->startBeat && playhead < clip->endBeat(), false);
             m.addItem (2, "Duplicate", true, false);
@@ -3120,8 +3188,9 @@ namespace ms::app
             m.addItem (12, "Group clips" + groupKey (keys::Action::groupClips),
                        owner.clipSelection.size() >= 2 && clip->takeGroup == model::invalidId);
             m.addItem (13, "Ungroup" + groupKey (keys::Action::ungroupClips), clip->group != model::invalidId);
-            m.addItem (14, "Consolidate to audio" + groupKey (keys::Action::consolidate), clip->takeGroup == model::invalidId);
-            m.addItem (15, "Consolidate to audio from the song start", clip->takeGroup == model::invalidId);
+            const bool canConsolidate = clip->takeGroup == model::invalidId && clip->kind != model::ClipKind::automation;
+            m.addItem (14, "Consolidate to audio" + groupKey (keys::Action::consolidate), canConsolidate);
+            m.addItem (15, "Consolidate to audio from the song start", canConsolidate);
             m.addSeparator();
             m.addItem (3, "Delete");
             m.showMenuAsync (juce::PopupMenu::Options(), [this, clipId] (int r)
@@ -3134,6 +3203,14 @@ namespace ms::app
                 {
                     if (owner.onOpenTakes) owner.onOpenTakes();
                 }
+                else if (r == 30)
+                {
+                    const auto row = owner.studio.project().trackIndex (ownerTrackOf (clipId));
+                    if (row >= 0)
+                        AutomationClipEditor::open (owner.studio, *this, clipBounds (*c, row).toNearestInt(), clipId);
+                }
+                else if (r == 31)
+                    owner.studio.makeAutomationClipUnique (clipId);
                 else if (r == 11)
                     owner.studio.splitPatternByChannel (c->patternId);
                 else if (r == 12)
@@ -4031,6 +4108,26 @@ namespace ms::app
                     list.emplace_back (p.id, p.name);
             return list;
         });
+        auto clips = automation::targetsMenu (studio.project(), [this] (model::AutomationTarget t, int ch, model::Id fx, std::string param, std::string label)
+        {
+            if (const auto clip = studio.addAutomationClip (t, ch, fx, param, label); clip != model::invalidId)
+                if (const auto* c = studio.project().findClip (clip))
+                {
+                    const auto row = studio.project().trackIndex (lanes->ownerTrackOf (clip));
+                    if (row >= 0)
+                        AutomationClipEditor::open (studio, *lanes, lanes->clipBounds (*c, row).toNearestInt(), clip);
+                }
+        },
+        [this] (model::Id effectId)
+        {
+            std::vector<std::pair<std::string, std::string>> list;
+            if (auto* plugin = studio.player().effectPlugin (effectId))
+                for (const auto& p : plugin->parameters())
+                    list.emplace_back (p.id, p.name);
+            return list;
+        });
+        menu.addSeparator();
+        menu.addSubMenu ("New automation clip for", clips);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&automationButton));
     }
 
