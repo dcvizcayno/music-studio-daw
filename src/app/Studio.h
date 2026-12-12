@@ -2,6 +2,7 @@
 
 #include "AudioEdit.h"
 #include "BrowserLibrary.h"
+#include "ChordLibrary.h"
 #include "KeyMap.h"
 #include "MidiImport.h"
 #include "SessionRecovery.h"
@@ -41,6 +42,7 @@ namespace ms::app
             virtual void transportChanged() {}
             virtual void pluginsChanged() {}   ///< the plugin catalog or scan progress changed
             virtual void libraryChanged() {}   ///< starred items, tags or saved presets changed (ADR-0066)
+            virtual void chordIdeasChanged() {} ///< saved progressions or the count of your songs changed (ADR-0071)
         };
 
         Studio();
@@ -107,6 +109,27 @@ namespace ms::app
             the previous call's undo step (stepping through a folder is one undo step).
             Returns the instrument, or invalidId. */
         model::Id sendSampleToSelected (const juce::File&, bool newStep);
+
+        // Chord ideas (ADR-0071)
+        /** Chord moves counted in the songs folder, or nullptr while counting is off or has not
+            finished. Counting runs on a worker thread; listeners hear chordIdeasChanged(). */
+        [[nodiscard]] const model::harmony::PairCounts* yourChordMoves() const noexcept;
+        /** "Counting your songs...", "From 12 of your songs", "Counting is off" and so on. */
+        [[nodiscard]] juce::String chordIndexStatus() const;
+        [[nodiscard]] bool countYourSongs() const;
+        /** Turns counting on (and starts it) or off (the counts are dropped). Saved in app.settings. */
+        void setCountYourSongs (bool);
+        /** Counts again when counting is on and no count is running (new or changed songs). */
+        void refreshChordIndex();
+        /** Puts counts in place without reading any files (screenshots and tests). */
+        void setYourChordMoves (model::harmony::PairCounts, int songs);
+        /** Progressions the user saved, kept in "progressions.json" beside app.settings. */
+        [[nodiscard]] const std::vector<model::harmony::Progression>& savedProgressions();
+        /** Adds a progression (newest first) and writes the file; false when it could not be written. */
+        bool saveProgression (model::harmony::Progression);
+        bool deleteSavedProgression (std::size_t index);
+        /** Keeps saved progressions in memory only (screenshot runs never touch the user's file). */
+        void keepProgressionsInMemory() noexcept { progressionsInMemory = true; }
 
         // Folders (Setup > Files)
         [[nodiscard]] const setup::Folders& folders() const noexcept { return userFolders; }
@@ -475,6 +498,15 @@ namespace ms::app
 
         browser::Library library;
         juce::AudioFormatManager previewFormats;
+
+        class ChordIndexJob;
+        friend class ChordIndexJob;
+        std::unique_ptr<ChordIndexJob> chordJob;
+        std::optional<chordlib::Index> chordIndex;
+        bool chordIndexRunning = false;
+        std::optional<std::vector<model::harmony::Progression>> progressions;
+        bool progressionsInMemory = false;
+        void chordIndexFinished (chordlib::Index);
 
         engine::PluginCatalog plugins;
         std::unique_ptr<engine::PluginScanner> scanner;

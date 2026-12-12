@@ -82,8 +82,159 @@ namespace ms::app
         startTimerHz (30);
     }
 
+    /** Counts chord moves in the songs folder on a worker thread (ADR-0071). */
+    class Studio::ChordIndexJob final : public juce::Thread, private juce::AsyncUpdater
+    {
+    public:
+        ChordIndexJob (Studio& s, juce::File folder, juce::File cache)
+            : juce::Thread ("Chord index"), studio (s), songs (std::move (folder)), cacheFile (std::move (cache))
+        {
+            startThread (juce::Thread::Priority::low);
+        }
+
+        ~ChordIndexJob() override
+        {
+            cancelPendingUpdate();
+            stopThread (4000);
+        }
+
+        void run() override
+        {
+            auto index = chordlib::buildIndex (songs, cacheFile, [this] { return threadShouldExit(); });
+            if (threadShouldExit())
+                return;
+            {
+                const juce::ScopedLock lock (resultLock);
+                result = std::move (index);
+            }
+            triggerAsyncUpdate();
+        }
+
+    private:
+        void handleAsyncUpdate() override
+        {
+            chordlib::Index index;
+            {
+                const juce::ScopedLock lock (resultLock);
+                index = std::move (result);
+            }
+            studio.chordIndexFinished (std::move (index));   // may delete this job: nothing after it
+        }
+
+        Studio& studio;
+        const juce::File songs, cacheFile;
+        juce::CriticalSection resultLock;
+        chordlib::Index result;
+    };
+
+    namespace
+    {
+        constexpr const char* countYourSongsKey = "countYourSongs";
+        juce::File progressionsFile() { return setup::appSettingsOptions().getDefaultFile().getSiblingFile ("progressions.json"); }
+        juce::File chordIndexFile() { return setup::appSettingsOptions().getDefaultFile().getSiblingFile ("chord-index.json"); }
+    }
+
+    const model::harmony::PairCounts* Studio::yourChordMoves() const noexcept
+    {
+        return chordIndex ? &chordIndex->counts : nullptr;
+    }
+
+    juce::String Studio::chordIndexStatus() const
+    {
+        if (chordIndexRunning)
+            return "Counting your songs...";
+        if (! chordIndex)
+            return countYourSongs() ? "Your songs are not counted yet" : "Counting your songs is off";
+        if (chordIndex->songs == 0)
+            return "None of your songs has a chord lane yet";
+        return "From " + juce::String (chordIndex->songs) + " of your songs";
+    }
+
+    bool Studio::countYourSongs() const
+    {
+        juce::PropertiesFile settings (setup::appSettingsOptions());
+        return settings.getBoolValue (countYourSongsKey, true);
+    }
+
+    void Studio::setCountYourSongs (bool on)
+    {
+        {
+            juce::PropertiesFile settings (setup::appSettingsOptions());
+            settings.setValue (countYourSongsKey, on);
+            (void) settings.saveIfNeeded();
+        }
+        if (on)
+            refreshChordIndex();
+        else
+        {
+            chordJob.reset();
+            chordIndexRunning = false;
+            chordIndex.reset();
+            listeners.call ([] (Listener& l) { l.chordIdeasChanged(); });
+        }
+    }
+
+    void Studio::refreshChordIndex()
+    {
+        if (chordIndexRunning || ! countYourSongs())
+            return;
+        chordIndexRunning = true;
+        chordJob = std::make_unique<ChordIndexJob> (*this, userFolders.songs, chordIndexFile());
+        listeners.call ([] (Listener& l) { l.chordIdeasChanged(); });
+    }
+
+    void Studio::chordIndexFinished (chordlib::Index index)
+    {
+        chordIndexRunning = false;
+        chordIndex = std::move (index);
+        listeners.call ([] (Listener& l) { l.chordIdeasChanged(); });
+        // The job's thread has finished; it is released on the next count or at exit.
+    }
+
+    void Studio::setYourChordMoves (model::harmony::PairCounts counts, int songs)
+    {
+        chordJob.reset();
+        chordIndexRunning = false;
+        chordlib::Index index;
+        index.counts = std::move (counts);
+        index.songs = songs;
+        chordIndex = std::move (index);
+        listeners.call ([] (Listener& l) { l.chordIdeasChanged(); });
+    }
+
+    const std::vector<model::harmony::Progression>& Studio::savedProgressions()
+    {
+        if (! progressions)
+            progressions = progressionsInMemory ? std::vector<model::harmony::Progression> {} : chordlib::loadProgressions (progressionsFile());
+        return *progressions;
+    }
+
+    bool Studio::saveProgression (model::harmony::Progression p)
+    {
+        (void) savedProgressions();
+        p.mine = true;
+        progressions->insert (progressions->begin(), std::move (p));
+        if (progressions->size() > chordlib::maxProgressions)
+            progressions->resize (chordlib::maxProgressions);
+        const bool ok = progressionsInMemory || chordlib::saveProgressions (progressionsFile(), *progressions);
+        listeners.call ([] (Listener& l) { l.chordIdeasChanged(); });
+        return ok;
+    }
+
+    bool Studio::deleteSavedProgression (std::size_t index)
+    {
+        (void) savedProgressions();
+        if (index >= progressions->size())
+            return false;
+        progressions->erase (progressions->begin() + static_cast<std::ptrdiff_t> (index));
+        const bool ok = progressionsInMemory || chordlib::saveProgressions (progressionsFile(), *progressions);
+        listeners.call ([] (Listener& l) { l.chordIdeasChanged(); });
+        return ok;
+    }
+
     Studio::~Studio()
     {
+        chordJob.reset();
         stopTimer();
         scanner.reset();
         if (isRecording())

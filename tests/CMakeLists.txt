@@ -26,7 +26,8 @@ add_executable(ms_model_tests
     model/PatternsTests.cpp
     model/RackTests.cpp
     model/PianoRollToolsTests.cpp
-    model/HarmonyTests.cpp)
+    model/HarmonyTests.cpp
+    model/HarmonyIdeasTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
@@ -34,7 +35,8 @@ add_executable(ms_songfile_tests
     app/ProjectFileTests.cpp
     app/SessionRecoveryTests.cpp
     app/MidiImportTests.cpp
-    app/MidiExportTests.cpp)
+    app/MidiExportTests.cpp
+    app/ChordLibraryTests.cpp)
 target_link_libraries(ms_songfile_tests PRIVATE ms_songfile Catch2::Catch2WithMain)
 catch_discover_tests(ms_songfile_tests)
 

@@ -1977,6 +1977,36 @@ namespace ms::app
                 setLook (look.id, false);
                 shoot ("48-chords-" + look.id);
             }
+
+            // Chord ideas (ADR-0071): Next in every look, the other pages in two. Counts and a saved
+            // progression are put in memory only; the user's own files are never read or written.
+            studio.keepProgressionsInMemory();
+            studio.setYourChordMoves ({ { "IV>I", 9 }, { "IV>V", 14 }, { "IV>vi", 4 } }, 6);
+            {
+                model::harmony::Progression mine;
+                mine.name = "vi IV I V";
+                mine.feel = "From Door Half-Open";
+                mine.tags = model::harmony::tagChorus;
+                mine.chords = { model::harmony::diatonic (5), model::harmony::diatonic (3), model::harmony::diatonic (0), model::harmony::diatonic (4) };
+                (void) studio.saveProgression (mine);
+            }
+            chordsView.showPage (ChordsView::Page::next);
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("49-chords-next-" + look.id);
+            }
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                chordsView.showPage (ChordsView::Page::progressions);
+                shoot (juce::String ("50-chords-progressions-") + id);
+                chordsView.showPage (ChordsView::Page::voicings);
+                shoot (juce::String ("51-chords-voicings-") + id);
+                chordsView.showPage (ChordsView::Page::bass);
+                shoot (juce::String ("52-chords-bass-") + id);
+            }
+            chordsView.showPage (ChordsView::Page::pads);
             setLook (chordsLook, false);
             studio.undo();
             studio.selectChord (model::invalidId);

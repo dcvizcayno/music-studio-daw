@@ -767,6 +767,30 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Decision:** `packaging/macos/install.sh` installs the app: it downloads the disk image with curl (no quarantine flag), checks a SHA-256 file published next to it, verifies the signature, copies to a temporary name, clears the quarantine flag, swaps it into `/Applications` (or `~/Applications`) and opens it. It also takes a local `.dmg`. CI publishes every main build as its own release (`build-<run>-<commit>`, filled as a draft, then published and marked Latest; the newest five are kept), because Actions artifacts need a signed-in browser and the repository's releases are immutable, so one rolling release cannot take new assets. The installer downloads from `releases/latest`. CI installs a deliberately quarantined copy of the disk image on the macOS runner, and after publishing installs from the release with curl.
 - **Consequences:** One Terminal command per update, no Open Anyway. The checksum guards against a damaged download, not a hostile one (it comes from the same place); trust rests on HTTPS from GitHub and the owner's repository. The drag-from-browser route still asks once per build. Builds are publicly downloadable from Releases, as they already were from Actions (AGPLv3, ADR-0054). Signed and notarised downloads remain open if a paid account is ever taken.
 
+## ADR-0071: Chord ideas: next-chord suggestions, progressions, voicings and bass notes (chord pad increment 2)
+
+- **Status:** Accepted (12 Dec 2026). This is increment 2 of the chord pad plan that Daniel approved.
+- **Context:** Increment 1 (ADR-0070) let you write chords. A songwriter also wants help choosing them: what could come next and why, whole progressions to start from, and ways to voice a chord or put it over another bass note. The plan rules still apply. Suggestions come from music theory rules and from Daniel's own songs, never from an outside chord or song database. Nothing goes over the network.
+- **Decision:**
+  - `harmony::suggestNext` (`HarmonyIdeas.cpp`) is a deterministic rule engine. It sees the chord before, the one before that, and whether a marker closes a section where the new chord would end. It scores the key's chords, the parallel scale's chords and the secondary dominants. The rules are:
+    - the flow of functions (home, away, tension, home);
+    - root motion (a fifth down strongest, then steps and thirds);
+    - shared notes;
+    - resolving a secondary dominant to its target;
+    - authentic, deceptive and plagal moves;
+    - cadences at the end of a section;
+    - named colour moves (IV to iv, bVI to bVII, bVII to I).
+    It returns four of the key's own chords and two colour chords. Each comes with a strength label (Strong, Common, Colour) and the reason from its biggest rule, in one plain sentence.
+  - Your own songs: `chordlib::buildIndex` reads every song in the songs folder from Setup > Files (up to 2000) on a worker thread and counts moves between chords. Moves are keyed by Roman numeral, so songs in different keys count together. A cache (`chord-index.json` beside app.settings) keeps each file's counts with its modification time, so only new or changed songs are read again. Counts add to a suggestion's score and are shown as "Your songs: 14×". The reason text always stays the theory reason. The Next page's "Count my songs" switch turns counting off and drops the counts. The setting is `countYourSongs` in app.settings, on by default.
+  - Progressions: 30 for major keys and 12 for minor keys. We wrote them as Roman numeral text ("I V vi IV", "V7/vi", "iiø7") and named them by feel. They are read by `harmony::parseNumeral`, which builds a chord name and passes it to the typed-chord parser, so numerals and typed chords agree. After a chord, the list is sorted by how well each progression's first chord follows it, and the top three are marked "Fits here". Save progression stores the selected chord and the chords after it (up to 8, stopping at a gap or a section marker) in `progressions.json` beside app.settings. The Mine filter lists them, and right-click deletes one.
+  - Voicings: `ChordSymbol::voicing` (Spread: close, open, drop 2) is saved in the song only when it is not close. It applies to every inversion and to the automatic smooth choice. The Voicings page shows the selected chord in a grid of 3 spreads by Smooth plus each inversion, each with its notes on a small keyboard. The Bass notes page puts the chord over each note of the key and says whether that note is a chord tone (an inversion) or a pedal or passing bass.
+  - The Chords tab gets a page switch (Pads, Next, Progressions, Voicings, Bass notes) where the heading used to be. The key name moved into the hint line. New keys on the lane and the tab: [ and ] shorten and lengthen the selected chord (by beats, by halves below a beat, never past the next chord), and I cycles its inversion.
+- **Consequences:**
+  - Suggestions are theory, so they can feel generic until Daniel has several songs with chord lanes.
+  - The library assumes the common pop reading of each chord's function, and only the parallel scale's chords are offered as colour (not every mode).
+  - Saved progressions keep chords without timing. A new song added to the folder is counted the next time the Next page opens, or when counting is switched on again.
+  - Tests: `tests/model/HarmonyIdeasTests.cpp`, `tests/app/ChordLibraryTests.cpp`, the voicing field in `tests/app/ProjectFileTests.cpp`. Screenshots 49 (Next, all four looks) and 50 to 52 (Progressions, Voicings, Bass notes in Studio Night and Paper Atelier).
+
 ---
 
 ## Dependency and licence register

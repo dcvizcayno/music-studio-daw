@@ -35,6 +35,12 @@ namespace ms::app
     /** Fills `out` (effect ids are invalidId: give them fresh ones before adding to a song). */
     [[nodiscard]] core::Result loadChannelState (const juce::File&, model::MixerChannel& out);
 
+    /** One chord of the chord lane as JSON and back (ADR-0070, ADR-0071), as the song file
+        writes it: defaults are left out, out-of-range values read back as their defaults.
+        Saved progressions use the same form. */
+    [[nodiscard]] juce::var chordToVar (const model::ChordSymbol&);
+    [[nodiscard]] model::ChordSymbol chordFromVar (const juce::var&);
+
     /** "Save new version" (FL's Ctrl+N, ADR-0064): the song's next numbered file in the same
         folder that does not exist yet. "Song.mssong" gives "Song_2.mssong", "Song_2" gives
         "Song_3", skipping numbers already taken. */
