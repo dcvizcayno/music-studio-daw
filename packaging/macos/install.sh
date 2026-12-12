@@ -10,7 +10,7 @@
 #
 # Use:
 #   curl -fsSL https://raw.githubusercontent.com/dcvizcayno/music-studio-daw/main/packaging/macos/install.sh | bash
-#     downloads the newest main build from the "latest-build" release and installs it.
+#     downloads the newest main build (the release marked Latest) and installs it.
 #   bash install.sh ~/Downloads/MusicStudio-macOS.dmg
 #     installs a disk image you already downloaded (for example from an Actions run).
 #
@@ -20,7 +20,6 @@
 set -euo pipefail
 
 REPO="dcvizcayno/music-studio-daw"
-TAG="latest-build"
 DMG_NAME="MusicStudio-macOS.dmg"
 APP_NAME="Music Studio.app"
 
@@ -54,7 +53,7 @@ if [[ $# -ge 1 ]]; then
   say "Installing from $dmg"
 else
   command -v curl >/dev/null 2>&1 || fail "curl is missing."
-  base="https://github.com/$REPO/releases/download/$TAG"
+  base="https://github.com/$REPO/releases/latest/download"
   dmg="$work/$DMG_NAME"
   say "Downloading the newest build"
   curl -fL --retry 3 --progress-bar -o "$dmg" "$base/$DMG_NAME" \

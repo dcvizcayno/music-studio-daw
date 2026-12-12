@@ -249,9 +249,11 @@ jobs:
           path: package/
           retention-days: 14
 
-  # Every push to main refreshes the "latest-build" pre-release with the apps, so they can be
-  # fetched without signing in. packaging/macos/install.sh downloads the Mac app from there with
-  # curl, which adds no quarantine flag, so it opens without Open Anyway (ADR-0067).
+  # Every push to main publishes a release with the apps, marked Latest, so they can be fetched
+  # without signing in. Releases here are immutable (assets and tag fixed once published), so each
+  # build gets its own tag and is filled as a draft before it is published. The installer downloads
+  # from releases/latest with curl, which adds no quarantine flag (ADR-0067). Older build releases
+  # are pruned so the list stays short.
   publish-latest:
     name: Publish latest build
     needs: build-and-test
@@ -262,6 +264,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      KEEP_BUILDS: 5
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -269,23 +272,35 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Update the latest-build pre-release
+      - name: Publish the build as the latest release
         run: |
           ls -la dist
           test -s dist/MusicStudio-macOS.dmg
           test -s dist/MusicStudio-macOS.dmg.sha256
           sha="${GITHUB_SHA:0:7}"
-          notes="Newest build of main, commit $sha. Replaced on every push to main.
+          tag="build-${GITHUB_RUN_NUMBER}-${sha}"
+          notes="Build of main at commit $sha.
 
-          Mac: install with one Terminal command, no Open Anyway needed:
+          Mac: install or update with one Terminal command, no Open Anyway needed:
           \`curl -fsSL https://raw.githubusercontent.com/${GH_REPO}/main/packaging/macos/install.sh | bash\`"
-          if ! gh release view latest-build >/dev/null 2>&1; then
-            gh release create latest-build --prerelease --target "$GITHUB_SHA" \
-              --title "Latest build (main)" --notes "$notes"
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Music Studio build $sha" --notes "$notes"
+          gh release upload "$tag" dist/*
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json assets --jq '.assets[].name'
+
+      - name: Prune older build releases
+        run: |
+          # Keep the newest KEEP_BUILDS build-* releases. Tags stay (immutable releases protect them).
+          gh api "repos/${GH_REPO}/releases?per_page=100" \
+            --jq '[.[] | select(.tag_name | startswith("build-")) | select(.draft | not)] | sort_by(.created_at) | reverse | .['"$KEEP_BUILDS"':][] | .tag_name' \
+          | while read -r old; do
+              echo "Removing release $old"
+              gh release delete "$old" --yes || echo "::warning::could not remove release $old"
+            done
+          # The first attempt (a rolling latest-build pre-release) cannot hold assets once published.
+          if gh release view latest-build >/dev/null 2>&1; then
+            gh release delete latest-build --yes || echo "::warning::could not remove the empty latest-build release"
           fi
-          gh api -X PATCH "repos/${GH_REPO}/git/refs/tags/latest-build" -f sha="$GITHUB_SHA" -F force=true
-          gh release upload latest-build dist/* --clobber
-          gh release edit latest-build --prerelease --title "Latest build (main, $sha)" --notes "$notes"
 
   # The published Mac app, installed exactly as the user will: one curl command.
   verify-latest-mac:

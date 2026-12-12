@@ -46,7 +46,7 @@ Automation of sends, plugin delay compensation, MIDI export, plugins running in 
 
 ## Install
 
-Every push to main publishes the apps to the [Latest build](https://github.com/dcvizcayno/music-studio-daw/releases/tag/latest-build) pre-release (no sign-in needed). Each GitHub Actions run (Actions > CI > a run > Artifacts) carries them too. About shows the version, the build (commit) and how it was installed.
+Every push to main publishes the apps as the [latest release](https://github.com/dcvizcayno/music-studio-daw/releases/latest) (no sign-in needed; the last five builds are kept). Each GitHub Actions run (Actions > CI > a run > Artifacts) carries them too. About shows the version, the build (commit) and how it was installed.
 
 **macOS, no Open Anyway:** paste this into Terminal to install or update to the newest build:
 
