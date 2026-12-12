@@ -28,6 +28,7 @@ namespace ms::engine
     {
         for (auto& v : voices)
             v = {};
+        pending.clear();
     }
 
     void SamplerInstrument::startRelease (Voice& v, float seconds) noexcept
@@ -68,6 +69,14 @@ namespace ms::engine
         const auto semitones = static_cast<double> (key - settings.rootKey) + static_cast<double> (settings.pitch);
         v.rate = asset->sampleRate / static_cast<double> (sampleRate) * std::pow (2.0, semitones / 12.0);
         v.position = settings.reverse ? static_cast<double> (asset->buffer.getNumSamples() - 2) : 0.0;
+        const auto next = pending.take (key);
+        v.fine = next.fineSemitones;
+        expression::panGains (next.pan, v.panL, v.panR);
+        if (next.portaSeconds > 0.0f)
+            v.glide.start (next.portaFrom + next.fineSemitones, next.fineSemitones, next.portaSeconds, sampleRate);
+        else
+            v.glide.semitones = v.glide.target = next.fineSemitones;
+        v.pitchRatio = std::exp2 (static_cast<double> (v.glide.semitones) / 12.0);
         if (settings.attack > 0.0f)
         {
             v.stage = Stage::attack;
@@ -98,6 +107,14 @@ namespace ms::engine
     {
         if (size < 1)
             return;
+        if (expression::Message m; expression::decode (data, size, m))
+        {
+            if (! pending.store (m))   // a glide: the voices sounding that key move
+                for (auto& v : voices)
+                    if (v.key == m.key && v.stage != Stage::off)
+                        v.glide.setTarget (static_cast<float> (m.semitones()) + v.fine, m.seconds(), sampleRate);
+            return;
+        }
         const auto status = data[0] & 0xf0;
         if (status == 0x90 && size >= 3 && data[2] > 0)
             noteOn (data[1], static_cast<float> (data[2]) / 127.0f);
@@ -143,9 +160,15 @@ namespace ms::engine
         {
             if (v.stage == Stage::off)
                 continue;
-            const auto step = v.rate * static_cast<double> (bend) * (settings.reverse ? -1.0 : 1.0);
+            const auto direction = v.rate * static_cast<double> (bend) * (settings.reverse ? -1.0 : 1.0);
+            auto step = direction * v.pitchRatio;
             for (int i = 0; i < numSamples; ++i)
             {
+                if (v.glide.advance())
+                {
+                    v.pitchRatio = std::exp2 (static_cast<double> (v.glide.semitones) / 12.0);
+                    step = direction * v.pitchRatio;
+                }
                 const auto index = static_cast<int> (std::floor (v.position));
                 if (index < 0 || index >= frames - 1)
                 {
@@ -180,8 +203,8 @@ namespace ms::engine
                     break;
 
                 const auto g = v.level * v.gain * level;
-                left[i] += l * g;
-                right[i] += r * g;
+                left[i] += l * g * v.panL;
+                right[i] += r * g * v.panR;
                 v.position += step;
             }
         }

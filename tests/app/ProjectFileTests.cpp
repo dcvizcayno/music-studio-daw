@@ -822,3 +822,40 @@ TEST_CASE ("A sampler channel's file and settings, and solo, survive a save and 
     plain.addInstrument ("Kick", model::InstrumentKind::kick);
     CHECK_FALSE (app::projectToJson (plain).contains ("\"sampler\""));
 }
+
+TEST_CASE ("Per-note properties, colours, slides and portamento are saved only when set (ADR-0068)", "[songfile]")
+{
+    auto original = model::Project::createDemo();
+    const auto withNotes = std::find_if (original.patterns.begin(), original.patterns.end(),
+                                         [] (const model::Pattern& p) { return ! p.notes.empty() && p.notes.begin()->second.size() >= 2; });
+    REQUIRE (withNotes != original.patterns.end());
+    const auto index = static_cast<size_t> (withNotes - original.patterns.begin());
+    auto& notes = withNotes->notes.begin()->second;
+    auto& n = notes.front();
+    n.pan = 0.25f;
+    n.release = 0.9f;
+    n.finePitch = 0.75f;
+    n.modX = 0.1f;
+    n.modY = 0.95f;
+    n.group = 15;
+    n.slide = true;
+    n.porta = true;
+
+    const auto json = app::projectToJson (original);
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    const auto& back = loaded.patterns[index].notes.begin()->second;
+    CHECK (back.front().pan == 0.25f);
+    CHECK (back.front().release == 0.9f);
+    CHECK (back.front().finePitch == 0.75f);
+    CHECK (back.front().modX == 0.1f);
+    CHECK (back.front().modY == 0.95f);
+    CHECK (back.front().group == 15);
+    CHECK (back.front().slide);
+    CHECK (back.front().porta);
+    CHECK_FALSE (model::hasNoteExpression (back[1]));   // untouched notes stay at the defaults
+
+    // Untouched notes write none of the new keys, so the file reads the same in older builds.
+    CHECK (json.contains ("\"group\": 15"));
+    CHECK (json.indexOf ("\"modY\"") == json.lastIndexOf ("\"modY\""));
+}

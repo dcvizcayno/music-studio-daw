@@ -568,6 +568,34 @@ namespace ms::ui
             return stroked (p, 2.0f);
         }
 
+        juce::Path noteTools()
+        {
+            // One long note at the left fanning out into three short ones: the tools reshape notes.
+            juce::Path out;
+            out.addRoundedRectangle (2.5f, 10.0f, 7.0f, 4.0f, 1.2f);
+            out.addRoundedRectangle (14.0f, 4.0f, 7.5f, 3.5f, 1.2f);
+            out.addRoundedRectangle (14.0f, 10.25f, 7.5f, 3.5f, 1.2f);
+            out.addRoundedRectangle (14.0f, 16.5f, 7.5f, 3.5f, 1.2f);
+            juce::Path fan;
+            fan.startNewSubPath (9.5f, 12.0f);
+            fan.lineTo (13.0f, 5.75f);
+            fan.startNewSubPath (9.5f, 12.0f);
+            fan.lineTo (13.0f, 12.0f);
+            fan.startNewSubPath (9.5f, 12.0f);
+            fan.lineTo (13.0f, 18.25f);
+            out.addPath (stroked (fan, 1.2f));
+            return out;
+        }
+
+        juce::Path noteColour()
+        {
+            // A note bar with a round colour chip on it.
+            juce::Path out;
+            out.addRoundedRectangle (2.5f, 13.0f, 15.0f, 5.0f, 1.5f);
+            out.addEllipse (13.0f, 3.5f, 8.5f, 8.5f);
+            return out;
+        }
+
         juce::Path magnet()
         {
             juce::Path p;

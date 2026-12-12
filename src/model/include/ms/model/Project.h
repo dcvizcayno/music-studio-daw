@@ -46,7 +46,27 @@ namespace ms::model
         std::uint8_t articulations = 0;   ///< sheet-music marks, notation::Articulation bits (ADR-0038)
         std::int8_t spelling = 0;         ///< written as a sharp (1) or flat (-1) when off the key; 0 = as the key prefers
         bool muted = false;               ///< kept but silent (the piano roll's mute tool, ADR-0064)
+        // Per-note properties (ADR-0068). Defaults are what every note had before, and the
+        // song file only stores a property that differs from its default.
+        float pan = 0.5f;                 ///< 0 left .. 0.5 centre .. 1 right (built-in synth and sampler)
+        float release = 0.5f;             ///< note-off (release) velocity 0..1; sent as 0 while left at 0.5
+        float finePitch = 0.5f;           ///< 0 .. 0.5 (none) .. 1: one semitone down to one up (synth and sampler)
+        float modX = 0.5f;                ///< 0..1, 0.5 neutral: the built-in synth's filter cutoff
+        float modY = 0.5f;                ///< 0..1, 0.5 neutral: the built-in synth's filter resonance
+        std::uint8_t group = 0;           ///< note colour 0..15; plugins hear group n on MIDI channel n+1 (offset by the instrument's channel)
+        bool slide = false;               ///< glides the overlapping note of its group to this pitch and makes no sound itself
+        bool porta = false;               ///< starts at the previous note's pitch and glides into its own
     };
+
+    /** The number of note colours (groups); each is a MIDI channel for plugins (ADR-0068). */
+    inline constexpr int noteGroups = 16;
+
+    /** True when any per-note property (ADR-0068) differs from its default. */
+    [[nodiscard]] inline bool hasNoteExpression (const Note& n) noexcept
+    {
+        return n.pan != 0.5f || n.release != 0.5f || n.finePitch != 0.5f || n.modX != 0.5f || n.modY != 0.5f  // NOLINT: exact defaults
+               || n.group != 0 || n.slide || n.porta;
+    }
 
     /** One MIDI controller value in a pattern (a CC or pitch bend), relative to the pattern
         start. A value holds until the next point, as MIDI controllers do. */
@@ -670,4 +690,7 @@ namespace ms::model
 
     /** A fixed palette for tracks, patterns and instruments (dark-theme friendly). */
     [[nodiscard]] std::uint32_t paletteColour (int index) noexcept;
+    /** The colours of note groups 1..15 (group 0 draws in its instrument's colour), shared by
+        every look like the track palette (ADR-0068). */
+    [[nodiscard]] std::uint32_t noteGroupColour (int group) noexcept;
 }
