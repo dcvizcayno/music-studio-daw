@@ -743,7 +743,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - The chord lane sits under the ruler in the arrangement. It is toggled by the Chords button or View > Chord lane. You can click, drag to move, drag an edge to resize, double-click to add, and use a right-click menu (play, split, duplicate, delete, add, hide). Every edit is one undo step.
   - The Chords dock tab sits after Piano roll. It has key pads (number keys 1 to 7, Shift for sevenths, Alt for the borrowed chord), a borrowed row (pick the scale) and secondary dominant pads. A field takes a typed chord. An inspector shows quality, size, shape, inversion, bass, "V of" and borrowed scale, with a small keyboard showing the voiced notes. A click adds a chord and plays it; a right-click replaces the selected chord.
   - Make part writes block chords or a bass line (roots and slash basses) on a chosen instrument as an ordinary pattern on a new track. After lane edits the part is rewritten. A part the user edited by hand is left alone (detected by a note signature) until Update parts is pressed.
-- **Consequences:** The song key comes from the song info field. Key changes and the key wheel, voicing presets, progression suggestions, the lyrics lane and piano roll chord-tone snap come in later increments. Tests: `tests/model/HarmonyTests.cpp`, chord fields in `tests/app/ProjectFileTests.cpp`. Screenshots 47 in all four looks.
+- **Consequences:** The song key comes from the song info field. Key changes and the key wheel, voicing presets, progression suggestions, the lyrics lane and piano roll chord-tone snap come in later increments. Tests: `tests/model/HarmonyTests.cpp`, chord fields in `tests/app/ProjectFileTests.cpp`. Screenshots 48 in all four looks.
 
 ---
 

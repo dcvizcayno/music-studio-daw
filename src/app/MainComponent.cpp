@@ -1930,7 +1930,7 @@ namespace ms::app
             for (const auto& look : looks())
             {
                 setLook (look.id, false);
-                shoot ("47-chords-" + look.id);
+                shoot ("48-chords-" + look.id);
             }
             setLook (chordsLook, false);
             studio.undo();
