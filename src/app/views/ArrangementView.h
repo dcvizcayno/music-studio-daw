@@ -110,6 +110,8 @@ namespace ms::app
         std::function<void (const juce::File&, double beat, model::Id track)> onImportMidi;
         /** The video lane's "Replace video..." and "Show/Hide video player". */
         std::function<void()> onReplaceVideo, onToggleVideoPlayer;
+        /** The chord lane asks to show the Chords tab (ADR-0070). */
+        std::function<void()> onOpenChords;
 
     private:
         class Ruler;
@@ -192,6 +194,9 @@ namespace ms::app
         std::unique_ptr<Lanes> lanes;
         std::unique_ptr<juce::Component> videoLane;   // VideoLane (ADR-0051), shown when the song has a video
         bool videoLaneShown = false;
+        std::unique_ptr<juce::Component> chordLane;   // ChordLane (ADR-0070), shown with the song's chordLaneShown
+        bool chordLaneShown = false;
+        ui::IconButton chordsButton { "Show or hide the chord lane (the song's chords above the tracks)", ui::icons::chords() };
         juce::ScrollBar hScroll { false }, vScroll { true };
 
         double lastPlayheadX = -1.0;

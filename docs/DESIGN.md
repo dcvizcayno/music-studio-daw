@@ -39,8 +39,9 @@ Every look defines all of these (src/app/Theme.cpp, `looks()`).
 | Status | `record`, `success`, `warning`, `danger`, `mute`, `solo` | transport and channel states |
 | Grids | `gridBar`, `gridBeat`, `gridStep`, `blackKeyRow`, `whiteKeyRow` | arrangement, step and piano roll grids |
 | Meters | `meterLow`, `meterMid`, `meterHigh`, `meterTrack` | level meters |
+| Content | `onContent` | text and marks on content colours (chord degree colours) |
 
-Track and instrument colours (`ui::trackColour`) are shared by all looks so a song keeps its identity.
+Track and instrument colours (`ui::trackColour`) are shared by all looks so a song keeps its identity. So are the seven chord degree colours (`harmony::degreeColour`, ADR-0070) and the piano key faces (`pianoWhite`, `pianoBlack`), which no look overrides.
 
 ## 4. Contrast requirements
 
@@ -53,6 +54,7 @@ Checked by `tools/design/contrast.mjs` against every look; it exits non-zero on 
 | `textFaint` on `panel` | 3:1 (hints and meta only, never essential text) |
 | `onAccent` on `accent` | 4.5:1 |
 | `accent` on `panel` | 3:1 (WCAG 1.4.11, non-text contrast) |
+| `onContent` on each chord degree colour | 4.5:1 |
 
 Result on 6 Dec 2026: all looks pass. Studio Night's `onAccent` was changed from white (3.27:1, a fail) to graphite (`#0c0e12`) to pass.
 
@@ -80,6 +82,7 @@ Widgets live in src/app/ui/Widgets.h and are reused, never re-drawn per view.
 - **Browser:** panel header, four text-only segments (All, Song, Plugins, Starred), the search field with a search icon, then folding sections (caps labels with a count in mono figures). Rows: icon in the item's content colour, name in `text`, type or `#tags` in `textFaint` at the right, and a star: filled `accent` when starred, a `textFaint` outline on hover or selection. The selected row has an `accentSoft` fill and, with keyboard focus, an `accent` ring; a previewing file says "Playing" in `accent`. Empty tabs show a hint in `textFaint`. Screenshots 39 to 41.
 - **Plugin picker (F8):** a card on `raised` over the window dimmed with `canvas`, heading by look (serif or caps), search at the top right, sections Starred, Instruments, Effects. Tiles on `control` with a `line` outline; hover `controlHover`, the highlighted tile `accentSoft` with an `accent` outline; a starred tile shows an `accent` star. Screenshots 42 in all four looks.
 - **Plugin window preset bar:** a 40 px bar on `raised` above the plugin's own editor: Presets and Save preset on the left, Store spare and Swap with spare on the right (standard buttons).
+- **Chord lane and Chords tab:** a chord is a block in its degree colour with a serif roman numeral (figure raised and smaller) and its name in `onContent`. Chords outside the key get diagonal stripes, so colour is never the only cue. The selected chord has an `accent` ring. In the tab, pads sit in rows (key, borrowed, secondary) with the number key in the corner. The inspector is on `raised`: 96 px label column, controls on the right, shape chips that wrap, and a small keyboard with the voiced notes in `accent`. Screenshots 47 in all four looks.
 - **Co-producer panel:** chat bubbles use `accentSoft`; changes use `success`; problems use `warning` and `danger`.
 
 ## 7. Rules for contributors (and agents)

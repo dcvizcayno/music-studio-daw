@@ -455,6 +455,43 @@ namespace ms::model
         std::string name;
     };
 
+    /** A chord on the song's chord lane (ADR-0070), written relative to the song key so it
+        keeps its meaning (its Roman numeral) when the key changes. harmony::intervals() turns
+        it into notes; harmony::chordName() and harmony::numeral() spell it. Plain data: the
+        enums for `borrow`, `quality` and `shape` are in Harmony.h. */
+    struct ChordSymbol
+    {
+        Id id = invalidId;
+        double beat = 0.0;          ///< song time, kept sorted and never overlapping
+        double lengthBeats = 4.0;
+        int degree = 0;             ///< scale degree 0..6 of the key (or of the borrowed scale)
+        int shift = 0;              ///< -1 lowers the root a semitone, +1 raises it (chords outside every scale)
+        int borrow = 0;             ///< harmony::Borrow: 0 = the key's own scale
+        int quality = 0;            ///< harmony::Quality: 0 = stacked thirds of the scale
+        int notes = 3;              ///< 3 triad, 4 seventh, 5 ninth, 6 eleventh, 7 thirteenth
+        std::uint16_t shape = 0;    ///< harmony::Shape bits: sus, add and altered notes
+        int inversion = -1;         ///< -1 automatic (smooth voice leading), 0 root, 1..3
+        int bass = -1;              ///< pitch class of another bass note (slash chord), -1 = none
+        int secondaryOf = -1;       ///< 1..6: the chord is the dominant of that degree (V/x), -1 = none
+
+        [[nodiscard]] bool sameChord (const ChordSymbol& o) const noexcept
+        {
+            return degree == o.degree && shift == o.shift && borrow == o.borrow && quality == o.quality && notes == o.notes
+                && shape == o.shape && inversion == o.inversion && bass == o.bass && secondaryOf == o.secondaryOf;
+        }
+    };
+
+    /** A part written from the chord lane (ADR-0070): an instrument's notes in one pattern,
+        rewritten when the chords change as long as nobody edited them by hand (`signature`
+        is the fingerprint of the notes as last written). */
+    struct ChordPart
+    {
+        Id pattern = invalidId;
+        Id instrument = invalidId;
+        int style = 0;                  ///< harmony::PartStyle
+        std::uint64_t signature = 0;
+    };
+
     /** A video that plays with the song (ADR-0051). Its first frame shows `startSeconds` into
         the song. The probe values are kept so a song opens without reading the file again. */
     struct VideoAttachment
@@ -529,10 +566,14 @@ namespace ms::model
         std::vector<Marker> markers;   ///< sorted by beat
         std::vector<TempoPoint> tempoPoints;   ///< sorted by beat, all after beat 0
         std::optional<VideoAttachment> video;  ///< at most one video per song (ADR-0051)
+        std::vector<ChordSymbol> chords;       ///< the chord lane, sorted by beat (ADR-0070)
+        std::vector<ChordPart> chordParts;     ///< parts written from the chord lane
+        bool chordLaneShown = false;           ///< the chord lane above the tracks (saved with the song)
 
         static constexpr size_t maxAutomationLanes = 64;
         static constexpr size_t maxMarkers = 256;
         static constexpr size_t maxTempoPoints = 256;
+        static constexpr size_t maxChords = 4096;
 
         // Tempo map (ADR-0033): the song's bpm until the first point, then each point's.
         /** Tempo in effect at a beat. */

@@ -93,6 +93,9 @@ target_sources(MusicStudio PRIVATE
     views/PianoRollTools.cpp
     views/LoudnessPanel.cpp
     views/LooperView.cpp
+    views/ChordEditing.cpp
+    views/ChordLane.cpp
+    views/ChordsView.cpp
     views/RoutingView.cpp
     views/VideoViews.cpp
     views/ScoreView.cpp

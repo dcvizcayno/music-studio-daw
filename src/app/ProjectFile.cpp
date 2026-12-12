@@ -2,6 +2,7 @@
 
 #include <ms/model/Controls.h>
 
+#include <ms/model/Harmony.h>
 #include <ms/model/Takes.h>
 
 #include <algorithm>
@@ -466,6 +467,45 @@ namespace ms::app
             }
             set (root, "markers", markers);
         }
+
+        // Chord lane (optional keys, ADR-0070)
+        if (! p.chords.empty())
+        {
+            juce::Array<var> chords;
+            for (const auto& c : p.chords)
+            {
+                auto co = obj();
+                set (co, "beat", c.beat);
+                set (co, "length", c.lengthBeats);
+                set (co, "degree", c.degree);
+                if (c.shift != 0)          set (co, "shift", c.shift);
+                if (c.borrow != 0)         set (co, "borrow", c.borrow);
+                if (c.quality != 0)        set (co, "quality", c.quality);
+                if (c.notes != 3)          set (co, "notes", c.notes);
+                if (c.shape != 0)          set (co, "shape", static_cast<int> (c.shape));
+                if (c.inversion != -1)     set (co, "inversion", c.inversion);
+                if (c.bass >= 0)           set (co, "bass", c.bass);
+                if (c.secondaryOf >= 0)    set (co, "secondaryOf", c.secondaryOf);
+                chords.add (co);
+            }
+            set (root, "chords", chords);
+        }
+        if (! p.chordParts.empty())
+        {
+            juce::Array<var> parts;
+            for (const auto& part : p.chordParts)
+            {
+                auto po = obj();
+                set (po, "pattern", idText (part.pattern));
+                set (po, "instrument", idText (part.instrument));
+                set (po, "style", part.style);
+                set (po, "signature", juce::String::toHexString (static_cast<juce::int64> (part.signature)));
+                parts.add (po);
+            }
+            set (root, "chordParts", parts);
+        }
+        if (p.chordLaneShown)
+            set (root, "chordLaneShown", true);
 
         // Video (optional key, ADR-0051)
         if (p.video)
@@ -975,6 +1015,48 @@ namespace ms::app
                 if (std::isfinite (beat))
                     p.addMarker (std::clamp (beat, 0.0, 1.0e6), str (v["name"]));
             }
+
+        // Chord lane (ADR-0070). Values out of range fall back to their defaults.
+        if (const auto* arr = root["chords"].getArray())
+            for (const auto& v : *arr)
+            {
+                if (p.chords.size() >= model::Project::maxChords)
+                    break;
+                const auto beat = num (v["beat"], 0.0);
+                const auto length = num (v["length"], 4.0);
+                if (! std::isfinite (beat) || ! std::isfinite (length) || length <= 0.0)
+                    continue;
+                model::ChordSymbol c;
+                const auto whole = [&v] (const char* name, int fallback, int lo, int hi)
+                {
+                    const auto x = static_cast<int> (num (v[name], fallback));
+                    return x < lo || x > hi ? fallback : x;
+                };
+                c.degree = whole ("degree", 0, 0, 6);
+                c.shift = whole ("shift", 0, -1, 1);
+                c.borrow = whole ("borrow", 0, 0, model::harmony::borrowCount - 1);
+                c.quality = whole ("quality", 0, 0, model::harmony::qualityCount - 1);
+                c.notes = whole ("notes", 3, 3, 7);
+                c.shape = static_cast<std::uint16_t> (whole ("shape", 0, 0, model::harmony::allShapes));
+                c.inversion = whole ("inversion", -1, -1, 3);
+                c.bass = whole ("bass", -1, -1, 11);
+                c.secondaryOf = whole ("secondaryOf", -1, -1, 6);
+                if (c.secondaryOf == 0)
+                    c.secondaryOf = -1;
+                (void) model::harmony::placeChord (p, c, std::clamp (beat, 0.0, 1.0e6), std::clamp (length, 1.0 / 16.0, 1.0e4));
+            }
+        if (const auto* arr = root["chordParts"].getArray())
+            for (const auto& v : *arr)
+            {
+                model::ChordPart part;
+                part.pattern = idFrom (v["pattern"]);
+                part.instrument = idFrom (v["instrument"]);
+                part.style = static_cast<int> (num (v["style"], 0)) == 1 ? 1 : 0;
+                part.signature = static_cast<std::uint64_t> (v["signature"].toString().getHexValue64());
+                if (p.findPattern (part.pattern) != nullptr && p.findInstrument (part.instrument) != nullptr)
+                    p.chordParts.push_back (part);
+            }
+        p.chordLaneShown = flag (root["chordLaneShown"], false);
 
         if (const auto* arr = root["tempoPoints"].getArray())
             for (const auto& v : *arr)

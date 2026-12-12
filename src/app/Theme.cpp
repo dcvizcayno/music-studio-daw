@@ -101,7 +101,7 @@ namespace ms::ui
                 { "gridBar", &colour::gridBar }, { "gridBeat", &colour::gridBeat }, { "gridStep", &colour::gridStep },
                 { "blackKeyRow", &colour::blackKeyRow }, { "whiteKeyRow", &colour::whiteKeyRow },
                 { "meterLow", &colour::meterLow }, { "meterMid", &colour::meterMid }, { "meterHigh", &colour::meterHigh },
-                { "meterTrack", &colour::meterTrack } };
+                { "meterTrack", &colour::meterTrack }, { "onContent", &colour::onContent } };
             const auto it = tokens.find (name);
             return it == tokens.end() ? nullptr : it->second;
         }
@@ -128,7 +128,7 @@ namespace ms::ui
                 { "solo", juce::Colour (0xff4fc3f7) }, { "gridBar", juce::Colour (0xff2b313b) }, { "gridBeat", juce::Colour (0xff1d2128) },
                 { "gridStep", juce::Colour (0xff161a20) }, { "blackKeyRow", juce::Colour (0xff0d1014) }, { "whiteKeyRow", juce::Colour (0xff171b22) },
                 { "meterLow", juce::Colour (0xff3ddc97) }, { "meterMid", juce::Colour (0xffe4d54a) }, { "meterHigh", juce::Colour (0xffff5a5f) },
-                { "meterTrack", juce::Colour (0xff0a0c0f) } }),
+                { "meterTrack", juce::Colour (0xff0a0c0f) }, { "onContent", juce::Colour (0xff101216) } }),
 
             // Web-style light: warm paper surfaces, ink text, a single ember accent, editorial headings.
             makeLook ("paper-atelier", "Paper Atelier", "Warm paper, ink and a single ember", false, true, 10.0f, 6.0f, {
@@ -142,7 +142,7 @@ namespace ms::ui
                 { "solo", juce::Colour (0xff2d7fb0) }, { "gridBar", juce::Colour (0xffd4cbbb) }, { "gridBeat", juce::Colour (0xffe4ddd0) },
                 { "gridStep", juce::Colour (0xffece6db) }, { "blackKeyRow", juce::Colour (0xffe8e1d5) }, { "whiteKeyRow", juce::Colour (0xfff6f2eb) },
                 { "meterLow", juce::Colour (0xff2e9e6a) }, { "meterMid", juce::Colour (0xffd3a92a) }, { "meterHigh", juce::Colour (0xffd23c3c) },
-                { "meterTrack", juce::Colour (0xffe2dacc) } }),
+                { "meterTrack", juce::Colour (0xffe2dacc) }, { "onContent", juce::Colour (0xff101216) } }),
 
             // Web-style dark: deep moss with a lime signal, editorial headings.
             makeLook ("moss-signal", "Moss & Signal", "Deep moss with a lime signal", true, true, 10.0f, 6.0f, {
@@ -156,7 +156,7 @@ namespace ms::ui
                 { "solo", juce::Colour (0xff6fd3ff) }, { "gridBar", juce::Colour (0xff22362a) }, { "gridBeat", juce::Colour (0xff172820) },
                 { "gridStep", juce::Colour (0xff12211a) }, { "blackKeyRow", juce::Colour (0xff0a140f) }, { "whiteKeyRow", juce::Colour (0xff132219) },
                 { "meterLow", juce::Colour (0xff5fe39a) }, { "meterMid", juce::Colour (0xffe4d54a) }, { "meterHigh", juce::Colour (0xffff6464) },
-                { "meterTrack", juce::Colour (0xff07100b) } }),
+                { "meterTrack", juce::Colour (0xff07100b) }, { "onContent", juce::Colour (0xff101216) } }),
 
             // Web-style light: white gallery walls, black type, one cobalt accent.
             makeLook ("gallery", "Gallery", "White walls, black type, one cobalt accent", false, true, 12.0f, 8.0f, {
@@ -170,7 +170,7 @@ namespace ms::ui
                 { "solo", juce::Colour (0xff1e78c8) }, { "gridBar", juce::Colour (0xffd9d9d4) }, { "gridBeat", juce::Colour (0xffe9e9e5) },
                 { "gridStep", juce::Colour (0xfff1f1ee) }, { "blackKeyRow", juce::Colour (0xffecece8) }, { "whiteKeyRow", juce::Colour (0xfffafaf8) },
                 { "meterLow", juce::Colour (0xff1f9d61) }, { "meterMid", juce::Colour (0xffd3a92a) }, { "meterHigh", juce::Colour (0xffd93636) },
-                { "meterTrack", juce::Colour (0xffe4e4e0) } }),
+                { "meterTrack", juce::Colour (0xffe4e4e0) }, { "onContent", juce::Colour (0xff101216) } }),
         };
         return list;
     }

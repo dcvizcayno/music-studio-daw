@@ -1,4 +1,5 @@
 #include <ProjectFile.h>
+#include <ms/model/Harmony.h>
 #include <ms/model/Takes.h>
 #include <algorithm>
 
@@ -858,4 +859,67 @@ TEST_CASE ("Per-note properties, colours, slides and portamento are saved only w
     // Untouched notes write none of the new keys, so the file reads the same in older builds.
     CHECK (json.contains ("\"group\": 15"));
     CHECK (json.indexOf ("\"modY\"") == json.lastIndexOf ("\"modY\""));
+}
+
+TEST_CASE ("The chord lane and its parts survive a save and load", "[songfile][chords]")
+{
+    namespace h = model::harmony;
+    model::Project p;
+    p.info[model::SongField::key] = "C";
+    auto g = h::diatonic (4, 4);
+    g.inversion = 1;
+    g.shape = h::sus4 | h::flat9;
+    h::placeChord (p, h::diatonic (0), 0.0, 4.0);
+    h::placeChord (p, g, 4.0, 2.0);
+    auto bb = h::borrowed (6, h::Borrow::parallel);
+    bb.bass = 0;
+    h::placeChord (p, bb, 6.0, 2.0);
+    model::ChordSymbol e;
+    e.secondaryOf = 5;
+    e.notes = 4;
+    h::placeChord (p, e, 8.0, 4.0);
+    p.chordLaneShown = true;
+    const auto keys = p.addInstrument ("Keys", model::InstrumentKind::synth);
+    const auto pattern = h::writePart (p, keys, h::PartStyle::block);
+
+    const auto json = app::projectToJson (p);
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    REQUIRE (back.chords.size() == 4);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        CHECK (back.chords[i].sameChord (p.chords[i]));
+        CHECK (back.chords[i].beat == p.chords[i].beat);
+        CHECK (back.chords[i].lengthBeats == p.chords[i].lengthBeats);
+    }
+    CHECK (h::chordName (back.chords[2], h::laneKey (back)) == "Bb/C");
+    CHECK (back.chordLaneShown);
+    REQUIRE (back.chordParts.size() == 1);
+    CHECK (back.chordParts[0].pattern == pattern);
+    CHECK (back.chordParts[0].signature == p.chordParts[0].signature);
+    // The loaded part is still recognised as untouched: a chord edit rewrites it.
+    back.chords[0].degree = 5;
+    CHECK (h::updateParts (back).rewritten == 1);
+
+    const auto plain = app::projectToJson (model::Project {});
+    CHECK_FALSE (plain.contains ("\"chords\""));
+    CHECK_FALSE (plain.contains ("chordLaneShown"));
+}
+
+TEST_CASE ("Bad chord values in a song file fall back to defaults", "[songfile][chords]")
+{
+    model::Project p;
+    auto json = app::projectToJson (p);
+    json = json.replaceFirstOccurrenceOf ("{", "{\"chords\": [{\"beat\": 0, \"length\": 4, \"degree\": 9, \"notes\": 99, \"bass\": 40, \"secondaryOf\": 0},"
+                                             " {\"beat\": \"x\", \"length\": -1}, {\"beat\": 4, \"length\": 2, \"quality\": 3}],"
+                                             " \"chordParts\": [{\"pattern\": \"777\", \"instrument\": \"778\"}],");
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    REQUIRE (back.chords.size() == 2);
+    CHECK (back.chords[0].degree == 0);
+    CHECK (back.chords[0].notes == 3);
+    CHECK (back.chords[0].bass == -1);
+    CHECK (back.chords[0].secondaryOf == -1);
+    CHECK (back.chords[1].quality == 3);
+    CHECK (back.chordParts.empty());
 }
