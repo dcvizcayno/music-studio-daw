@@ -133,6 +133,8 @@ namespace ms::app
         [[nodiscard]] double toolGrid() const;
 
         [[nodiscard]] model::Pattern* pattern() const;
+        /** Beats in a bar of the pattern's meter (its own or the song's, ADR-0075). */
+        [[nodiscard]] double barBeats() const;
         [[nodiscard]] std::vector<model::Note>* notes() const;  ///< of the selected instrument, or nullptr
         [[nodiscard]] double beatToX (double beat) const noexcept { return (beat - viewStart) * pxPerBeat; }
         [[nodiscard]] double xToBeat (double x) const noexcept { return viewStart + x / pxPerBeat; }

@@ -1,6 +1,6 @@
 # ms_model: the project document (tracks, clips, patterns, mixer). Pure C++20, no JUCE.
 add_library(ms_model STATIC src/Project.cpp src/Recording.cpp src/Takes.cpp src/Controls.cpp src/GeneralMidi.cpp src/Notation.cpp src/Analysis.cpp src/Editing.cpp src/NoteTools.cpp src/Looper.cpp src/AutomationWriter.cpp src/Routing.cpp src/SongInfo.cpp src/Scales.cpp src/Harmony.cpp
-    src/HarmonyIdeas.cpp src/Patterns.cpp src/Rack.cpp src/Arrangements.cpp)
+    src/HarmonyIdeas.cpp src/Patterns.cpp src/Rack.cpp src/Arrangements.cpp src/Groove.cpp src/History.cpp src/Files.cpp)
 target_include_directories(ms_model PUBLIC include)
 target_link_libraries(ms_model PUBLIC ms_core)
 set_target_properties(ms_model PROPERTIES POSITION_INDEPENDENT_CODE TRUE)

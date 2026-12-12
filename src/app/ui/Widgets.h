@@ -138,6 +138,7 @@ namespace ms::ui
 
         std::function<void (double)> onChange;
         std::function<void()> onGestureStart;
+        std::function<void()> onRightClick;   ///< right-click (or Ctrl-click on a Mac): a menu of extras
 
         void paint (juce::Graphics&) override;
         void mouseDown (const juce::MouseEvent&) override;

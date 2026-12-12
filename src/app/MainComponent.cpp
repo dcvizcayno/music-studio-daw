@@ -4,6 +4,7 @@
 #include "views/MidiImportDialog.h"
 #include "views/InstrumentPicker.h"
 #include "views/ChordEditing.h"
+#include <ms/model/Groove.h>
 #include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
 
@@ -43,6 +44,8 @@ namespace ms::app
             cmdImportVideo = 90, cmdVideoLane, cmdVideoPlayer, cmdRemoveVideo,
             cmdSaveNewVersion = 400, cmdKeysFl, cmdKeysClassic, cmdSongPatternMode, cmdNextEmptyPattern, cmdShowArrangement,
             cmdPluginPicker, cmdBrowserSearch,
+            cmdSaveZipped = 420, cmdSaveTemplate, cmdTemplatesFolder,
+            cmdHistoryBase = 1000, // + state index (ADR-0075)
             cmdRecentBase = 100,   // + index
             cmdLookBase = 200      // + index
         };
@@ -545,6 +548,81 @@ namespace ms::app
         }), true);
     }
 
+    juce::PopupMenu MainComponent::historyMenu()
+    {
+        // FL's undo history (ADR-0075): newest first; steps after the current one are undone.
+        const auto h = studio.history();
+        juce::PopupMenu list;
+        for (int i = h.names.size() - 1; i >= 0; --i)
+            list.addItem (item (cmdHistoryBase + i, h.names[i] + (i > h.current ? "  (undone)" : ""), {}, true, i == h.current));
+        return list;
+    }
+
+    void MainComponent::saveZipped()
+    {
+        const auto folder = studio.file().existsAsFile() ? studio.file().getParentDirectory() : studio.folders().songs;
+        folder.createDirectory();
+        const auto name = studio.file().existsAsFile() ? studio.file().getFileNameWithoutExtension()
+                                                        : juce::File::createLegalFileName (studio.songTitle());
+        chooser = std::make_unique<juce::FileChooser> ("Save zipped with samples", folder.getChildFile (name + zippedProjectExtension),
+                                                       juce::String ("*") + zippedProjectExtension);
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  const auto file = fc.getResult();
+                                  if (file == juce::File())
+                                      return;
+                                  ZipReport report;
+                                  if (const auto r = studio.saveZipped (file, report); r.failed())
+                                  {
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not save the zip",
+                                                                              juce::String::fromUTF8 (r.message().c_str()));
+                                      return;
+                                  }
+                                  if (! report.missing.empty())
+                                  {
+                                      juce::String list;
+                                      for (size_t i = 0; i < report.missing.size() && i < 8; ++i)
+                                          list << "\n" << juce::String::fromUTF8 (report.missing[i].c_str());
+                                      if (report.missing.size() > 8)
+                                          list << "\n...and " << static_cast<int> (report.missing.size() - 8) << " more";
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Some files were not found",
+                                          "The zip was saved, but these files the song uses could not be read, so they are not in it:" + list);
+                                  }
+                              });
+    }
+
+    void MainComponent::saveTemplate()
+    {
+        auto* box = new juce::AlertWindow ("Save as template",
+                                           "New song will offer it under Start from. The song info is left out, so each new song fills its own.",
+                                           juce::MessageBoxIconType::NoIcon, this);
+        box->addTextEditor ("name", studio.songTitle());
+        box->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        box->enterModalState (true, juce::ModalCallbackFunction::create ([this, box] (int result)
+        {
+            if (result != 1)
+                return;
+            const auto name = box->getTextEditorContents ("name").trim();
+            const auto target = studio.templatesFolder().getChildFile (juce::File::createLegalFileName (name) + songFileExtension);
+            auto save = [this, name]
+            {
+                if (const auto r = studio.saveAsTemplate (name); r.failed())
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not save the template",
+                                                            juce::String::fromUTF8 (r.message().c_str()));
+            };
+            if (name.isNotEmpty() && target.existsAsFile())
+            {
+                auto options = juce::MessageBoxOptions::makeOptionsOkCancel (juce::MessageBoxIconType::QuestionIcon, "Replace the template?",
+                                                                            "A template named \"" + name + "\" already exists.", "Replace", "Cancel", this);
+                juce::AlertWindow::showAsync (options, [save] (int r) { if (r == 1) save(); });
+                return;
+            }
+            save();
+        }), true);
+    }
+
     void MainComponent::saveNewVersion()
     {
         if (! studio.file().existsAsFile())
@@ -662,7 +740,7 @@ namespace ms::app
                 return;
             const auto songs = studio.folders().songs;
             chooser = std::make_unique<juce::FileChooser> ("Open a song", songs.isDirectory() ? songs : studio.userLibraryFolder(),
-                                                           juce::String ("*") + songFileExtension);
+                                                           juce::String ("*") + songFileExtension + ";*" + zippedProjectExtension);
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [this] (const juce::FileChooser& fc)
                                   {
@@ -709,6 +787,9 @@ namespace ms::app
             m.addItem (item (cmdSave, "Save", keyText (keys::Action::save)));
             m.addItem (item (cmdSaveAs, "Save as...", keyText (keys::Action::saveAs)));
             m.addItem (item (cmdSaveNewVersion, "Save new version", keyText (keys::Action::saveNewVersion)));
+            m.addItem (item (cmdSaveZipped, "Save zipped with samples..."));
+            m.addItem (item (cmdSaveTemplate, "Save as template..."));
+            m.addItem (item (cmdTemplatesFolder, "Show templates folder"));
             m.addSeparator();
             m.addItem (item (cmdImportAudio, "Import audio...", keyText (keys::Action::importAudio)));
             m.addItem (item (cmdImportMidi, "Import MIDI...", keyText (keys::Action::importMidi)));
@@ -723,6 +804,7 @@ namespace ms::app
         {
             m.addItem (item (cmdUndo, "Undo", keyText (keys::Action::undo), studio.canUndo()));
             m.addItem (item (cmdRedo, "Redo", keyText (keys::Action::redo), studio.canRedo()));
+            m.addSubMenu ("Undo history", historyMenu(), studio.canUndo() || studio.canRedo());
             m.addSeparator();
             m.addItem (item (cmdCut, "Cut", keyName ('x', cmd)));
             m.addItem (item (cmdCopy, "Copy", keyName ('c', cmd)));
@@ -840,6 +922,12 @@ namespace ms::app
             setLook (looks()[static_cast<size_t> (c - cmdLookBase)].id);
             return;
         }
+        if (c >= cmdHistoryBase)
+        {
+            if (studio.jumpToHistory (c - cmdHistoryBase))
+                studio.setMessage ("Undo history: back at \"" + studio.history().names[c - cmdHistoryBase] + "\"");
+            return;
+        }
         if (c >= cmdRecentBase && c < cmdRecentBase + recentSongs.size())
         {
             const juce::File f (recentSongs[c - cmdRecentBase]);
@@ -854,6 +942,12 @@ namespace ms::app
         {
             case cmdNew:          newSong(); break;
             case cmdSaveNewVersion: saveNewVersion(); break;
+            case cmdSaveZipped:   saveZipped(); break;
+            case cmdSaveTemplate: saveTemplate(); break;
+            case cmdTemplatesFolder:
+                studio.templatesFolder().createDirectory();
+                studio.templatesFolder().revealToUser();
+                break;
             case cmdKeysFl:       studio.setKeyLayout (keys::Layout::fl); break;
             case cmdKeysClassic:  studio.setKeyLayout (keys::Layout::classic); break;
             case cmdSongPatternMode: studio.toggleSongPatternMode(); break;
@@ -2048,6 +2142,56 @@ namespace ms::app
             setLook (pickerLook, false);
             arrangement.setSelection ({});
             arrangement.togglePicker();
+            studio.undo();
+        }
+
+        // FL plan step 7 (ADR-0075): main swing in the transport and a 3/4 pattern in the rack, in
+        // every look; the tap tempo panel, the undo history list and the export tail choice.
+        {
+            auto png = [&folder] (juce::Component& c, const juce::String& name)
+            {
+                juce::PNGImageFormat format;
+                juce::FileOutputStream out (folder.getChildFile (name + ".png"));
+                if (out.openedOk())
+                {
+                    out.setPosition (0);
+                    out.truncate();
+                    format.writeImageToStream (c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f), out);
+                }
+            };
+            auto before = studio.project();
+            studio.project().swing = 0.3;
+            (void) model::groove::setPatternMeter (studio.project(), studio.selectedPattern(), { 3, 4 });
+            studio.checkpointFrom (before);
+            studio.changed();
+            showDock (Dock::rack);
+            const auto stepLook = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("60-swing-and-pattern-meter-" + look.id);
+            }
+            setLook (stepLook, false);
+
+            if (auto tap = transport.tapTempoForSnapshot())
+                png (*tap, "61-tap-tempo");
+
+            historyMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&transport)
+                                             .withTargetScreenArea (transport.getScreenBounds().removeFromLeft (360).removeFromBottom (4)),
+                                         [] (int) {});
+            for (int i = juce::Desktop::getInstance().getNumComponents(); --i >= 0;)
+                if (auto* c = juce::Desktop::getInstance().getComponent (i); c != nullptr && c != getTopLevelComponent() && c->isShowing()
+                                                                                 && (setupWindow == nullptr || c != setupWindow.get()))
+                {
+                    png (*c, "62-undo-history");
+                    break;
+                }
+            juce::PopupMenu::dismissAllActiveMenus();
+
+            {
+                ExportDialog dialog (studio, nullptr);
+                png (dialog, "63-export-tail");
+            }
             studio.undo();
         }
 

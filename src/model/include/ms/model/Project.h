@@ -38,6 +38,7 @@ namespace ms::model
 
     struct Note
     {
+        [[nodiscard]] bool operator== (const Note&) const = default;
         Id id = invalidId;
         double startBeat = 0.0;     ///< relative to the pattern start
         double lengthBeats = 0.25;
@@ -72,6 +73,7 @@ namespace ms::model
         start. A value holds until the next point, as MIDI controllers do. */
     struct ControlPoint
     {
+        [[nodiscard]] bool operator== (const ControlPoint&) const = default;
         double beat = 0.0;
         float value = 0.0f;   ///< 0..1 (pitch bend: 0.5 is the centre)
     };
@@ -87,6 +89,7 @@ namespace ms::model
         `rootKey` and transposed by the key played. Times are in seconds. */
     struct SamplerSettings
     {
+        [[nodiscard]] bool operator== (const SamplerSettings&) const = default;
         std::string file;           ///< UTF-8 path of the sample
         int rootKey = 60;           ///< the key that plays the file at its own pitch (C5 in FL's naming, MIDI 60)
         float pitch = 0.0f;         ///< extra transposition in semitones, -48..48 (fractions are cents)
@@ -101,6 +104,7 @@ namespace ms::model
     /** A sound source in the instrument rack. Each routes to one mixer channel. */
     struct Instrument
     {
+        [[nodiscard]] bool operator== (const Instrument&) const = default;
         Id id = invalidId;
         std::string name;
         InstrumentKind kind = InstrumentKind::synth;
@@ -119,6 +123,7 @@ namespace ms::model
         int midiChannel = 1;        ///< 1..16: the channel a plugin instrument receives its notes on
         SamplerSettings sampler;    ///< InstrumentKind::sampler only
         bool solo = false;          ///< while any instrument is soloed, only soloed ones play (the rack's solo, ADR-0065)
+        float swingMix = 1.0f;      ///< how much of the song's main swing its rack steps get, 0..1 (FL's channel swing, ADR-0075)
     };
 
     /** The longest pattern: 256 bars of 4/4 (ADR-0061). Older versions load at most 256 steps. */
@@ -127,10 +132,14 @@ namespace ms::model
     /** A reusable block of steps and notes for any number of instruments. */
     struct Pattern
     {
+        [[nodiscard]] bool operator== (const Pattern&) const = default;
         Id id = invalidId;
         std::string name;
         std::uint32_t colour = 0xff7c5cffu;
         int lengthSteps = 16;
+        /** The pattern's own time signature (FL's pattern time signature, ADR-0075): it sets the
+            bars and beat groups of the rack and the piano roll. 0 = the song's. Steps stay 1/16. */
+        int timeSigNumerator = 0, timeSigDenominator = 0;
         std::map<Id, std::vector<std::uint8_t>> steps;  ///< instrument -> velocity per step (0 = off)
         std::map<Id, std::vector<Note>> notes;          ///< instrument -> notes
         /** instrument -> controller (CC 0..127, pitchBendLane or programLane) -> points, sorted by beat. See Controls.h. */
@@ -161,6 +170,7 @@ namespace ms::model
 
     struct Clip
     {
+        [[nodiscard]] bool operator== (const Clip&) const = default;
         Id id = invalidId;
         ClipKind kind = ClipKind::pattern;
         double startBeat = 0.0;
@@ -194,6 +204,7 @@ namespace ms::model
         channel (instrument level and pan included, the channel itself still live). */
     struct FrozenStem
     {
+        [[nodiscard]] bool operator== (const FrozenStem&) const = default;
         int channel = 0;
         std::string file;           ///< UTF-8 path of the rendered WAV
         double startBeat = 0.0;     ///< song beat the file's first sample lines up with
@@ -202,6 +213,7 @@ namespace ms::model
     /** One recorded pass: the clips it made, at their song positions. */
     struct Take
     {
+        [[nodiscard]] bool operator== (const Take&) const = default;
         Id id = invalidId;
         std::string name;
         std::vector<Clip> clips;
@@ -210,6 +222,7 @@ namespace ms::model
     /** Which take plays in [fromBeat, toBeat). */
     struct CompSegment
     {
+        [[nodiscard]] bool operator== (const CompSegment&) const = default;
         double fromBeat = 0.0, toBeat = 0.0;
         Id takeId = invalidId;
     };
@@ -219,6 +232,7 @@ namespace ms::model
         swapping. */
     struct TakeGroup
     {
+        [[nodiscard]] bool operator== (const TakeGroup&) const = default;
         Id id = invalidId;
         double fromBeat = 0.0, toBeat = 0.0;
         std::vector<Take> takes;
@@ -260,6 +274,7 @@ namespace ms::model
         play through this track's mixer channel; pattern clips play their instruments. */
     struct Track
     {
+        [[nodiscard]] bool operator== (const Track&) const = default;
         Id id = invalidId;
         std::string name;
         TrackKind kind = TrackKind::audio;
@@ -296,6 +311,7 @@ namespace ms::model
         readable when an effect gains parameters. */
     struct Effect
     {
+        [[nodiscard]] bool operator== (const Effect&) const = default;
         Id id = invalidId;
         std::string type = "eq";
         std::string pluginPath;              ///< UTF-8, only for type "plugin"
@@ -338,6 +354,7 @@ namespace ms::model
     /** A copy of a channel's signal sent to another channel (an aux or bus). */
     struct Send
     {
+        [[nodiscard]] bool operator== (const Send&) const = default;
         int target = 0;                      ///< mixer channel, never 0 (master)
         float level = 0.5f;                  ///< linear 0..maxLevel
         static constexpr float maxLevel = 2.0f;      ///< +6 dB, as on a mixer's aux knob
@@ -349,6 +366,7 @@ namespace ms::model
 
     struct MixerChannel
     {
+        [[nodiscard]] bool operator== (const MixerChannel&) const = default;
         std::string name;
         float volume = 0.8f;        ///< linear fader gain 0..1.25 (unity at 1.0)
         float pan = 0.0f;
@@ -392,6 +410,7 @@ namespace ms::model
         an effect parameter. */
     struct AutomationPoint
     {
+        [[nodiscard]] bool operator== (const AutomationPoint&) const = default;
         double beat = 0.0;
         float value = 0.0f;
         /** Bend of the segment that leaves this point, -1 to 1 (0 = straight). Positive
@@ -420,6 +439,7 @@ namespace ms::model
         held flat before the first point and after the last). */
     struct AutomationLane
     {
+        [[nodiscard]] bool operator== (const AutomationLane&) const = default;
         Id id = invalidId;
         AutomationTarget target = AutomationTarget::volume;
         int channel = 1;                    ///< mixer channel (0 = master)
@@ -452,6 +472,7 @@ namespace ms::model
         the arrangement. An empty pad has no audio file. */
     struct LooperPad
     {
+        [[nodiscard]] bool operator== (const LooperPad&) const = default;
         std::string name;
         std::string audioFile;      ///< empty = nothing recorded or loaded yet
         double lengthBeats = 0.0;   ///< the loop's length; the file is stretched to fit (varispeed)
@@ -472,6 +493,7 @@ namespace ms::model
         stop and layer while the transport runs. See ADR-0023. */
     struct Looper
     {
+        [[nodiscard]] bool operator== (const Looper&) const = default;
         static constexpr int numPads = 16;
         static constexpr int maxRecordBars = 16;
 
@@ -505,6 +527,7 @@ namespace ms::model
         by beat; jump to them with Ctrl+1..9 or [ and ]. See ADR-0028. */
     struct Marker
     {
+        [[nodiscard]] bool operator== (const Marker&) const = default;
         Id id = invalidId;
         double beat = 0.0;
         std::string name;
@@ -516,6 +539,7 @@ namespace ms::model
         enums for `borrow`, `quality` and `shape` are in Harmony.h. */
     struct ChordSymbol
     {
+        [[nodiscard]] bool operator== (const ChordSymbol&) const = default;
         Id id = invalidId;
         double beat = 0.0;          ///< song time, kept sorted and never overlapping
         double lengthBeats = 4.0;
@@ -543,6 +567,7 @@ namespace ms::model
         is the fingerprint of the notes as last written). */
     struct ChordPart
     {
+        [[nodiscard]] bool operator== (const ChordPart&) const = default;
         Id pattern = invalidId;
         Id instrument = invalidId;
         int style = 0;                  ///< harmony::PartStyle
@@ -553,6 +578,7 @@ namespace ms::model
         the song. The probe values are kept so a song opens without reading the file again. */
     struct VideoAttachment
     {
+        [[nodiscard]] bool operator== (const VideoAttachment&) const = default;
         std::string file;              ///< UTF-8 path
         double startSeconds = 0.0;
         bool laneShown = true;         ///< the video lane above the tracks
@@ -574,6 +600,7 @@ namespace ms::model
         Before the first point the song's own `bpm` applies. See ADR-0033. */
     struct TempoPoint
     {
+        [[nodiscard]] bool operator== (const TempoPoint&) const = default;
         double beat = 0.0;
         double bpm = 120.0;
     };
@@ -593,6 +620,7 @@ namespace ms::model
         are the song's and shared by every arrangement, as in FL Studio. */
     struct Arrangement
     {
+        [[nodiscard]] bool operator== (const Arrangement&) const = default;
         std::string name;
         std::vector<Track> tracks;
         std::vector<Marker> markers;
@@ -621,6 +649,9 @@ namespace ms::model
         double bpm = 120.0;
         int timeSigNumerator = 4;
         int timeSigDenominator = 4;
+        /** Main swing, 0..1 (FL's main swing, ADR-0075): every second 1/16 rack step plays late,
+            by up to half a step at 1, scaled by each channel's swingMix. Notes are not moved. */
+        double swing = 0.0;
         bool loopEnabled = true;
         double loopStartBeat = 0.0;
         double loopEndBeat = 16.0;

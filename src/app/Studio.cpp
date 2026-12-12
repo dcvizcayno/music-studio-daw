@@ -2079,6 +2079,8 @@ namespace ms::app
 
     core::Result Studio::openFrom (const juce::File& f)
     {
+        if (f.hasFileExtension (zippedProjectExtension))
+            return openZipped (f);   // FL's zipped projects (ADR-0075): unpack next to the zip, then open
         model::Project p;
         juce::var extras;
         auto result = loadProject (f, p, &extras);
