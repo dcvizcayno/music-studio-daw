@@ -250,6 +250,129 @@ namespace ms::model::routing
         return true;
     }
 
+    bool moveChannel (Project& p, int channel, int newIndex)
+    {
+        const auto n = static_cast<int> (p.mixer.size());
+        if (channel <= 0 || channel >= n || newIndex <= 0 || newIndex >= n || newIndex == channel)
+            return false;
+        // Old channel number -> new one: the moved channel lands at newIndex, those between shift by one.
+        auto remap = [channel, newIndex] (int c) noexcept
+        {
+            if (c == channel) return newIndex;
+            if (channel < newIndex && c > channel && c <= newIndex) return c - 1;
+            if (newIndex < channel && c >= newIndex && c < channel) return c + 1;
+            return c;
+        };
+        auto fix = [&remap] (int& c) { if (c > 0) c = remap (c); };
+
+        auto moved = std::move (p.mixer[static_cast<size_t> (channel)]);
+        p.mixer.erase (p.mixer.begin() + channel);
+        p.mixer.insert (p.mixer.begin() + newIndex, std::move (moved));
+        for (auto& m : p.mixer)
+        {
+            fix (m.output);
+            for (auto& s : m.sends) fix (s.target);
+            for (auto& e : m.effects) fix (e.sidechain);
+        }
+        for (auto& t : p.tracks)
+        {
+            fix (t.mixerChannel);
+            for (auto& stem : t.frozenStems) fix (stem.channel);
+        }
+        for (auto& i : p.instruments) fix (i.mixerChannel);
+        for (auto& pad : p.looper.pads) fix (pad.mixerChannel);
+        for (auto& l : p.automation) fix (l.channel);
+        return true;
+    }
+
+    bool applyChannelState (Project& p, int channel, MixerChannel state)
+    {
+        if (! valid (p, channel))
+            return false;
+        auto& m = p.mixer[static_cast<size_t> (channel)];
+        if (! state.name.empty() && channel > 0)
+            m.name = std::move (state.name);
+        m.volume = state.volume;
+        m.pan = state.pan;
+        m.mono = state.mono;
+        m.effectsOn = state.effectsOn;
+        m.eq = state.eq;
+        m.eq.clamp();
+        m.invertPolarity = state.invertPolarity;
+        m.separation = std::clamp (state.separation, -1.0f, 1.0f);
+        m.swapSides = state.swapSides;
+        m.delayMs = std::clamp (state.delayMs, 0.0f, MixerChannel::maxDelayMs);
+        m.effects.clear();
+        for (auto& e : state.effects)
+        {
+            if (static_cast<int> (m.effects.size()) >= MixerChannel::maxEffects)
+                break;
+            e.id = p.newId();
+            e.sidechain = -1;
+            m.effects.push_back (std::move (e));
+        }
+        p.pruneAutomation();
+        return true;
+    }
+
+    int DelayCompensation::totalDelay() const noexcept
+    {
+        int sum = 0;
+        for (const auto d : outputDelay) sum += d;
+        for (const auto& sends : sendDelay)
+            for (const auto d : sends) sum += d;
+        return sum;
+    }
+
+    DelayCompensation delayCompensation (const Project& p, const MixGraph& graph, const std::vector<int>& latency)
+    {
+        const auto n = static_cast<int> (p.mixer.size());
+        DelayCompensation dc;
+        dc.arrival.assign (static_cast<size_t> (std::max (n, 1)), 0);
+        dc.outputDelay.assign (dc.arrival.size(), 0);
+        dc.sendDelay.resize (dc.arrival.size());
+        if (n == 0)
+            return dc;
+
+        auto own = [&latency] (int c) { return c < static_cast<int> (latency.size()) ? std::max (0, latency[static_cast<size_t> (c)]) : 0; };
+        // Where each channel's output goes, as the player plays it: a bus it may feed, else the master.
+        auto outputOf = [&] (int c) -> int
+        {
+            const auto& m = p.mixer[static_cast<size_t> (c)];
+            if (m.directOut != 0)
+                return -1;
+            return graph.hasEdge (c, m.output) ? m.output : 0;
+        };
+
+        // Sources come before the buses they feed in graph.order, so one pass settles arrivals.
+        auto feed = [&] (int from, int to) { auto& a = dc.arrival[static_cast<size_t> (to)]; a = std::max (a, dc.arrival[static_cast<size_t> (from)] + own (from)); };
+        for (const auto c : graph.order)
+        {
+            if (c <= 0 || c >= n)
+                continue;
+            if (const auto out = outputOf (c); out >= 0)
+                feed (c, out);
+            for (const auto& s : p.mixer[static_cast<size_t> (c)].sends)
+                if (s.target > 0 && s.target < n && graph.hasEdge (c, s.target))
+                    feed (c, s.target);
+        }
+
+        for (int c = 1; c < n; ++c)
+        {
+            const auto ready = dc.arrival[static_cast<size_t> (c)] + own (c);
+            if (const auto out = outputOf (c); out >= 0)
+                dc.outputDelay[static_cast<size_t> (c)] = dc.arrival[static_cast<size_t> (out)] - ready;
+            const auto& sends = p.mixer[static_cast<size_t> (c)].sends;
+            auto& delays = dc.sendDelay[static_cast<size_t> (c)];
+            delays.assign (sends.size(), 0);
+            for (size_t i = 0; i < sends.size(); ++i)
+                if (sends[i].target > 0 && sends[i].target < n && graph.hasEdge (c, sends[i].target))
+                    delays[i] = dc.arrival[static_cast<size_t> (sends[i].target)] - ready;
+        }
+        dc.masterLatency = dc.arrival[0] + own (0);
+        return dc;
+    }
+
     // Tracks and their channels (ADR-0056) ---------------------------------------------
     bool isUnused (const Project& p, int channel)
     {

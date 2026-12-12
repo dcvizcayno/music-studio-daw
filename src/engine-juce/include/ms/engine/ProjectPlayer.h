@@ -2,6 +2,7 @@
 
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/HostedPlugin.h>
+#include <ms/dsp/ChannelStrip.h>
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Interpolation.h>
 #include <ms/dsp/Loudness.h>
@@ -37,7 +38,7 @@ namespace ms::engine
     };
 
     /** Plays a model::Project: pattern clips through instruments, audio clips from
-        memory, a 16-channel mixer with effects, sends, buses and sidechain keys,
+        memory, a 125-channel mixer with effects, sends, buses and sidechain keys,
         metering (peak per channel, EBU R 128 loudness on the master) and a metronome.
 
         Threading:
@@ -53,6 +54,10 @@ namespace ms::engine
     {
     public:
         static constexpr int numChannels = model::Project::maxMixerChannels;
+        /** Delay compensation stops at this many samples per feed (about 2 s at 96 kHz). */
+        static constexpr int maxCompensation = 1 << 18;
+        /** Track delay lines are sized for their longest delay at this sample rate. */
+        static constexpr double maxDelayRate = 192000.0;
 
         ProjectPlayer();
         ~ProjectPlayer();
@@ -139,6 +144,14 @@ namespace ms::engine
         [[nodiscard]] bool noteTap() const noexcept { return tapping.load(); }
         /** Message thread: moves the tapped note-ons into `out` (appends). */
         void takeTappedNotes (std::vector<TappedNote>& out);
+
+        /** Delay compensation (ADR-0069), as of the last setProject(): the latency of a channel's
+            own running effects, and of the whole path from the sources to the master's output.
+            Message thread. Offline renders skip the master latency so their audio lines up. */
+        [[nodiscard]] int channelLatencySamples (int channel) const noexcept;
+        [[nodiscard]] int outputLatencySamples() const noexcept { return masterLatency; }
+        /** The rate prepare() was given (0 before the first prepare). */
+        [[nodiscard]] double sampleRateInUse() const noexcept { return sampleRate; }
 
         /** Returns and resets the held peak of one mixer channel (0 = master). */
         [[nodiscard]] LevelReading takeChannelPeak (int channel) noexcept;
@@ -319,6 +332,11 @@ namespace ms::engine
             checked: not played, and not loaded again while the path stays the same. */
         std::map<model::Id, std::string> instrumentInserts;
         std::map<std::string, std::shared_ptr<const AudioAsset>> audioCache;
+        /** Delay lines that outlive snapshots (track delay, compensation of outputs and sends),
+            keyed by {channel, kind, target}, so an edit never empties a line that is sounding. */
+        std::map<std::array<int, 3>, std::shared_ptr<dsp::StereoDelay>> delayCache;
+        std::array<int, numChannels> latencyReport {};
+        int masterLatency = 0;
         std::vector<std::string> loadProblems;
         juce::AudioFormatManager formats;
 
@@ -361,6 +379,8 @@ namespace ms::engine
         // Audio-thread working memory (allocated in prepare)
         std::array<juce::AudioBuffer<float>, numChannels> buses;
         std::array<juce::AudioBuffer<float>, numChannels> taps;   // post-effects, pre-fader copies
+        std::array<dsp::ChannelEq, numChannels> channelEqs;         // each channel's own EQ (ADR-0069)
+        juce::AudioBuffer<float> sendScratch;                       // a send's copy while it is delayed
         dsp::LoudnessMeter loudness;
         std::atomic<int> deviceOutputs { 2 };
         std::array<std::atomic<model::Id>, maxOverrides> automationOverrides {};

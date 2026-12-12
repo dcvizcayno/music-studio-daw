@@ -2,11 +2,20 @@
 
 #include "ViewUtils.h"
 
+#include <set>
+
 namespace ms::app
 {
     /** Channel strips for every mixer channel and the master: effects (built-in or
         VST3 / CLAP / AU / LV2), sends, output routing to the master or a bus, pan, mute,
-        solo, fader and meter. The master shows EBU R 128 loudness. */
+        solo, fader and meter. The master shows EBU R 128 loudness.
+
+        FL-style mixer work (ADR-0069): click a strip's name to select it (Ctrl or Shift adds
+        more; selected faders move together), route the selected channel into any other from
+        that channel's "from" cell, drag effects to reorder them, switch all of a channel's
+        effects off at once, dock strips left or right, F2 renames and Alt+Left/Right moves the
+        selected channel. The channel panel on the right holds the selected channel's EQ,
+        stereo controls, track delay, dock and saved states. */
     class MixerView final : public juce::Component,
                             private Studio::Listener,
                             private juce::Timer
@@ -21,6 +30,19 @@ namespace ms::app
         /** Runs one UI refresh immediately (headless screenshots). */
         void tick() { timerCallback(); }
         void visibilityChanged() override { if (isShowing()) rebuild(); }
+        bool keyPressed (const juce::KeyPress&) override;
+
+        // Selection (ADR-0069): the current channel feeds the channel panel and the route cells.
+        [[nodiscard]] int currentChannel() const noexcept { return current; }
+        [[nodiscard]] const std::set<int>& selectedChannels() const noexcept { return selection; }
+        [[nodiscard]] bool isSelected (int channel) const noexcept { return selection.count (channel) != 0; }
+        /** Selects one channel (adding = keep the others, toggling it). */
+        void selectChannel (int channel, bool adding = false);
+        /** Moves the current channel one place left (-1) or right (+1). */
+        void moveCurrent (int direction);
+        void renameCurrent();
+        /** Shows or hides the channel panel. */
+        void setPanelVisible (bool);
 
     private:
         class Strip;
@@ -30,6 +52,7 @@ namespace ms::app
         void selectionChanged() override;
         void timerCallback() override;
         void rebuild();
+        void layoutRows();
         /** Adds an empty channel named "Bus N" for sends and routing. Returns it, or -1 if full. */
         /** "+ Channel": a new channel, a channel for each audio track, or remove the unused ones. */
         void showChannelMenu();
@@ -37,10 +60,17 @@ namespace ms::app
         /** A bus with one built-in effect fully wet ("Reverb bus"). Returns it, or -1 if full. */
         int createEffectsBus (const std::string& type, const std::string& label);
 
+        [[nodiscard]] Strip* stripFor (int channel) const;
+
         Studio& studio;
-        std::unique_ptr<StripRow> row;
+        std::unique_ptr<StripRow> row, leftRow, rightRow;   // middle (scrolls), docked left, docked right
         std::unique_ptr<Strip> master;
+        std::unique_ptr<class ChannelPanel> panel;
         juce::Viewport viewport;
+        std::set<int> selection;
+        int current = 1;
+        bool panelShown = true;
+        ui::IconButton panelButton { "Channel panel: EQ, stereo, delay, dock and states of the selected channel", ui::icons::gear() };
         ui::IconButton addChannelButton { "Channels: add one, give each audio track its own, or remove unused ones", ui::icons::plus() };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerView)
