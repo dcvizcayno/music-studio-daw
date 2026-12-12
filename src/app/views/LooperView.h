@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LaunchView.h"
 #include "ViewUtils.h"
 
 namespace ms::app
@@ -45,6 +46,9 @@ namespace ms::app
         [[nodiscard]] int columns() const { return visiblePads() == 8 ? 4 : 8; }
         /** The pad a key presses, or -1 (with the shifted digits for overdub). */
         [[nodiscard]] static int padForKey (const juce::KeyPress&);
+        /** Shows the clip launcher (ADR-0086) over the pads, or the pads again. */
+        void showClips (bool);
+        [[nodiscard]] bool clipsShown() const { return launcher.isVisible(); }
 
     private:
         void projectChanged() override { refresh(); }
@@ -63,6 +67,8 @@ namespace ms::app
         ui::IconButton bankButton { "Show 8 or 16 pads (hidden pads keep their loops)", ui::icons::pads() };
         ui::IconButton hearButton { "Hear Input: the audio input plays to the master, so you hear what you loop", ui::icons::wave() };
         ui::IconButton optionsButton { "Looper options", ui::icons::gear() };
+        ui::IconButton clipsButton { "Clip launcher: launch arrangement clips per track and scene", ui::icons::sections() };
+        LaunchView launcher;
         float meterLevel = 0.0f;
         int lastPad = -1;   // the pad last pressed: Ctrl+Z / Ctrl+Y work on its layers
         int hoverPad = -1, dropPad = -1;

@@ -24,6 +24,8 @@ namespace ms::model::files
             {
                 for (auto& c : t.clips)
                     visitClip (c, visit);
+                for (auto& slot : t.launchSlots)
+                    visitClip (slot.second, visit);
                 for (auto& group : t.takeGroups)
                     for (auto& take : group.takes)
                         for (auto& c : take.clips)

@@ -87,6 +87,7 @@ target_sources(MusicStudio PRIVATE
     MainComponent.cpp
     Studio.cpp
     StudioWorkflows.cpp
+    StudioLaunch.cpp
     StudioProject.cpp
     Theme.cpp
     ui/LookAndFeel.cpp
@@ -111,6 +112,7 @@ target_sources(MusicStudio PRIVATE
     views/PianoRollTools.cpp
     views/LoudnessPanel.cpp
     views/LooperView.cpp
+    views/LaunchView.cpp
     views/ChordEditing.cpp
     views/ChordLane.cpp
     views/KeyPanel.cpp
