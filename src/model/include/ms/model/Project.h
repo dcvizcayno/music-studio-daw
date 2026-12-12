@@ -300,6 +300,34 @@ namespace ms::model
         [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
     };
 
+    /** Channels in a song's mixer: the master and 125 channels (FL Studio's classic count, ADR-0069). */
+    inline constexpr int mixerChannelLimit = 126;
+
+    /** The channel's own 3-band EQ (ADR-0069), after the effect slots: a low shelf, a bell and a
+        high shelf. Off while every gain is 0 dB, so it costs nothing until used. */
+    struct ChannelEq
+    {
+        float lowFreq = 100.0f, lowGain = 0.0f;                    ///< Hz, dB
+        float midFreq = 1000.0f, midGain = 0.0f, midWidth = 1.0f;  ///< Hz, dB, Q (0.3 wide .. 6 narrow)
+        float highFreq = 8000.0f, highGain = 0.0f;                 ///< Hz, dB
+
+        static constexpr float minFreq = 20.0f, maxFreq = 20000.0f;
+        static constexpr float maxGainDb = 18.0f;
+        static constexpr float minWidth = 0.3f, maxWidth = 6.0f;
+
+        [[nodiscard]] bool active() const noexcept { return lowGain != 0.0f || midGain != 0.0f || highGain != 0.0f; }
+        [[nodiscard]] bool isDefault() const noexcept { return *this == ChannelEq {}; }
+        /** Every field inside its range (frequencies, gains, width). */
+        void clamp() noexcept;
+        bool operator== (const ChannelEq&) const = default;
+    };
+
+    /** Where a channel strip sits in the mixer (FL's Dock to). Left and right stay put; the
+        middle scrolls. Nothing else about the channel changes. */
+    enum class MixerDock { middle, left, right };
+    [[nodiscard]] const char* mixerDockName (MixerDock) noexcept;
+    [[nodiscard]] MixerDock mixerDockFromName (const std::string&) noexcept;
+
     /** A copy of a channel's signal sent to another channel (an aux or bus). */
     struct Send
     {
@@ -328,8 +356,28 @@ namespace ms::model
         int directOut = 0;
         float graphX = -1.0f, graphY = -1.0f;   ///< node position in the routing graph (-1 = automatic)
 
+        // FL-style channel controls (ADR-0069), in signal order after the effect slots:
+        bool effectsOn = true;      ///< the effects switch: off skips every slot at once (each keeps its own bypass)
+        ChannelEq eq {};            ///< the channel's own 3-band EQ
+        bool invertPolarity = false;
+        /** Stereo separation: 0 leaves it, toward +1 narrows to mono, toward -1 widens (the side
+            signal doubled at -1). A mono source has no side signal, so it stays as it is. */
+        float separation = 0.0f;
+        bool swapSides = false;     ///< left and right swapped
+        /** Track delay in milliseconds, after the effects, on top of automatic delay compensation
+            (which this delay is not part of, so it really shifts the channel). 0 to maxDelayMs. */
+        float delayMs = 0.0f;
+        MixerDock dock = MixerDock::middle;
+
         static constexpr int maxEffects = 10;   ///< insert slots per channel (ADR-0063)
-        static constexpr int maxSends = 4;
+        static constexpr int maxSends = mixerChannelLimit - 2;   ///< any channel to any other (ADR-0069)
+        static constexpr float maxDelayMs = 1000.0f;
+
+        /** True when the FL-style controls are all at rest (nothing to save, nothing to run). */
+        [[nodiscard]] bool channelControlsAtRest() const noexcept
+        {
+            return effectsOn && eq.isDefault() && ! invertPolarity && separation == 0.0f && ! swapSides && delayMs == 0.0f;
+        }
     };
 
     /** A breakpoint on an automation lane. `value` is in the target's own units:
@@ -571,7 +619,7 @@ namespace ms::model
         [[nodiscard]] const Marker* nextMarker (double beat) const;
         [[nodiscard]] const Marker* previousMarker (double beat) const;
 
-        static constexpr int maxMixerChannels = 33;  ///< master + 32 (raised from 16 after the stems QA, ADR-0059)
+        static constexpr int maxMixerChannels = mixerChannelLimit;  ///< master + 125 (32 in ADR-0059, 125 since ADR-0069)
 
         [[nodiscard]] Id newId() noexcept { return nextId++; }
         void setNextId (Id id) noexcept { nextId = id; }

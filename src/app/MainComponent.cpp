@@ -1388,6 +1388,51 @@ namespace ms::app
             studio.changed();
         }
 
+        // FL-style mixer (ADR-0069): two channels selected, the channel panel with an EQ curve and
+        // stereo settings, a send from the selected channel shown in a bus's "from" cell, one
+        // channel's effects switched off and one strip docked right. Every look; all undone.
+        {
+            const auto before = studio.project();
+            auto& song = studio.project();
+            if (song.mixer.size() >= 4)
+            {
+                const auto bus = model::routing::addEffectsBus (song, "reverb", "Reverb");
+                auto& ch = song.mixer[2];
+                ch.eq.lowGain = 3.0f;
+                ch.eq.midFreq = 420.0f;
+                ch.eq.midGain = -4.5f;
+                ch.eq.midWidth = 1.4f;
+                ch.eq.highGain = 2.5f;
+                ch.separation = -0.3f;
+                ch.delayMs = 4.0f;
+                if (bus > 0)
+                    (void) model::routing::addSend (song, 2, bus, juce::Decibels::decibelsToGain (-8.0f));
+                song.mixer[3].effectsOn = false;
+                song.mixer[1].dock = model::MixerDock::right;
+                if (song.mixer[3].effects.empty())
+                    (void) song.addEffect (3, "chorus");
+                studio.changed();
+                mixer.setPanelVisible (true);
+                mixer.selectChannel (3);
+                mixer.selectChannel (2, true);
+                maximiseDock.setToggleState (true, juce::dontSendNotification);
+                maximiseDock.onClick();
+                const auto lookBefore = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    render (13.0, 0.5);
+                    shoot ("47-mixer-fl-" + look.id);
+                }
+                setLook (lookBefore, false);
+                maximiseDock.setToggleState (false, juce::dontSendNotification);
+                maximiseDock.onClick();
+                studio.checkpointFrom (before);
+                studio.undo();
+                mixer.selectChannel (1);
+            }
+        }
+
         showDock (Dock::routing);
         routing.setMatrixMode (false);
         routing.tick();

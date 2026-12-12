@@ -19,7 +19,7 @@ namespace ms::app::keys
 
     /** Where a key works. Views answer their own scope first; what they leave goes to the
         window (global). */
-    enum class Scope { global, pianoRoll, arrangement, rack, browser };
+    enum class Scope { global, pianoRoll, arrangement, rack, browser, mixer };
 
     enum class Action
     {
@@ -44,7 +44,9 @@ namespace ms::app::keys
         // Rack
         routeToFreeMixerTracks, cloneChannels, moveChannelUp, moveChannelDown, groupChannels, rotateLeft, rotateRight,
         // Browser (ADR-0066)
-        browserSearch, nextSampleToChannel, previousSampleToChannel
+        browserSearch, nextSampleToChannel, previousSampleToChannel,
+        // Mixer (ADR-0069)
+        renameMixerChannel, moveMixerChannelLeft, moveMixerChannelRight
     };
 
     struct Binding
