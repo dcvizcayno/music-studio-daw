@@ -98,6 +98,7 @@ target_sources(MusicStudio PRIVATE
     views/LooperView.cpp
     views/ChordEditing.cpp
     views/ChordLane.cpp
+    views/KeyPanel.cpp
     views/ChordsView.cpp
     views/RoutingView.cpp
     views/VideoViews.cpp

@@ -4,7 +4,9 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 /** Sheet music from piano-roll notes (ADR-0024): key detection, pitch spelling, and a
@@ -105,6 +107,9 @@ namespace ms::model::notation
         bool preferFlats = false;   ///< notes outside the key are written as flats (unless a note says otherwise)
         /** Optional: one entry per note, true = right hand (treble). Overrides splitKey. */
         std::vector<bool> rightHand;
+        /** Key changes as (0-based bar, key), sorted by bar, all after bar 0 (ADR-0074). Notes
+            from that bar on are spelled in the new key. Ignored with autoKey. */
+        std::vector<std::pair<int, Key>> keyChanges;
     };
 
     struct Score
@@ -115,6 +120,27 @@ namespace ms::model::notation
         int bars = 1;
         int sixteenthsPerBar = 16;
         std::array<std::vector<Event>, 2> staves;   ///< [treble, bass], in time order, filling every bar
+        std::vector<std::pair<int, Key>> keyChanges;   ///< (bar, key), sorted, after bar 0 (ADR-0074)
+        std::map<int, std::string> keyLabels;          ///< optional names printed at key changes (e.g. "D Dorian")
+
+        /** The key signature in effect in a bar. */
+        [[nodiscard]] Key keyAtBar (int bar) const noexcept
+        {
+            auto k = key;
+            for (const auto& [b, change] : keyChanges)
+            {
+                if (b > bar) break;
+                k = change;
+            }
+            return k;
+        }
+        /** True when a key change starts at this bar. */
+        [[nodiscard]] bool keyChangesAt (int bar) const noexcept
+        {
+            for (const auto& [b, change] : keyChanges)
+                if (b == bar) return true;
+            return false;
+        }
     };
 
     /** Lays the notes out on a grand staff over `lengthBeats` (at least one bar). Starts and

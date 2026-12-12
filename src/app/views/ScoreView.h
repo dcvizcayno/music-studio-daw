@@ -76,7 +76,7 @@ namespace ms::app
         [[nodiscard]] float staffTop (const System&, model::notation::Staff) const noexcept;
         [[nodiscard]] float yFor (const System&, model::notation::Staff, int position) const noexcept;
         [[nodiscard]] float xFor (const System&, int bar, int position) const noexcept;
-        [[nodiscard]] float headerWidth (bool first) const;
+        [[nodiscard]] float headerWidth (bool first, int fifths) const;
 
         model::notation::Score current;
         double scoreStartBeat = 0.0;
@@ -135,6 +135,7 @@ namespace ms::app
 
         Studio& studio;
         juce::ComboBox sourceBox, keyBox, splitBox, chordBox;
+        static constexpr int songKeyId = 100;   ///< keyBox: follow the song key and its key changes (ADR-0074)
         juce::Label titleLabel;
         ui::IconButton saveButton { "Export the score: PDF, print, or a PNG image (black on white)", ui::icons::exportAudio() };
         juce::TextButton sharpButton { "Sharp" }, flatButton { "Flat" }, naturalButton { "Natural" },

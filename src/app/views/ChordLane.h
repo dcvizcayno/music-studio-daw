@@ -42,6 +42,7 @@ namespace ms::app
         [[nodiscard]] const model::ChordSymbol* chordAtX (int x) const;
         [[nodiscard]] double snapped (double beat) const;
         void showMenu (const model::ChordSymbol*, double beat);
+        void openKeyPanel (double beat);
 
         Studio& studio;
         std::function<double (double)> beatToX, xToBeat;

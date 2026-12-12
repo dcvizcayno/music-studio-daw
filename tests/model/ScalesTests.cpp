@@ -109,7 +109,7 @@ TEST_CASE ("Notes snap to the nearest note in the key", "[scales]")
             const auto k = key (text.c_str());
             const auto s = snapToKey (n, k);
             CHECK (inKey (s, k));
-            CHECK (std::abs (s - n) <= 1);
+            CHECK (std::abs (s - n) <= (n < 3 || n > 124 ? 2 : 1));
         }
 }
 
@@ -231,4 +231,44 @@ TEST_CASE ("Moving the song to a new key moves pitched notes and leaves drums al
 
     p.info[SongField::key] = "";
     CHECK_FALSE (songKeyOf (p).has_value());
+}
+
+TEST_CASE ("Ten scales: names, signatures and parsing", "[scales]")
+{
+    CHECK (intervals (Mode::dorian) == std::array<int, 7> { 0, 2, 3, 5, 7, 9, 10 });
+    CHECK (intervals (Mode::harmonicMinor) == std::array<int, 7> { 0, 2, 3, 5, 7, 8, 11 });
+    CHECK (intervals (Mode::phrygianDominant) == std::array<int, 7> { 0, 1, 4, 5, 7, 8, 10 });
+    CHECK (hasMinorThird (Mode::dorian));
+    CHECK_FALSE (hasMinorThird (Mode::mixolydian));
+    CHECK_FALSE (hasMinorThird (Mode::phrygianDominant));
+
+    CHECK (songKeyText ({ 2, Mode::dorian }) == "D Dorian");
+    CHECK (songKeyText ({ 9, Mode::harmonicMinor }) == "A harmonic minor");
+    CHECK (songKeyText ({ 10, Mode::mixolydian }) == "Bb Mixolydian");
+    CHECK (songKeyName ({ 2, Mode::dorian }) == "D Dorian");
+    CHECK (keySignatureFifths ({ 2, Mode::dorian }) == 0);
+    CHECK (keySignatureFifths ({ 7, Mode::mixolydian }) == 0);
+    CHECK (keySignatureFifths ({ 5, Mode::lydian }) == 0);
+    CHECK (keySignatureFifths ({ 4, Mode::phrygianDominant }) == 0);   // from A minor
+    CHECK (keySignatureFifths ({ 9, Mode::harmonicMinor }) == 0);
+    CHECK (keySignatureFifths ({ 10, Mode::mixolydian }) == -3);      // Eb major's
+
+    // Every listed key reads back as itself.
+    for (const auto& text : songKeys())
+    {
+        const auto k = parseSongKey (text);
+        REQUIRE (k.has_value());
+        CHECK (songKeyText (*k) == text);
+    }
+    CHECK (parseSongKey ("d dorian") == SongKey { 2, Mode::dorian });
+    CHECK (parseSongKey ("A Aeolian") == SongKey { 9, Mode::minor });
+    CHECK (parseSongKey ("C Ionian") == SongKey { 0, Mode::major });
+    CHECK_FALSE (parseSongKey ("C Hungarian").has_value());
+
+    // Chords of the new scales.
+    CHECK (chordNameOnDegree (2, { 9, Mode::harmonicMinor }) == "Caug");
+    CHECK (romanNumeral (2, { 9, Mode::harmonicMinor }) == "III+");
+    CHECK (chordNameOnDegree (0, { 9, Mode::harmonicMinor }, 4) == "AmMaj7");
+    CHECK (romanNumeral (6, { 9, Mode::harmonicMinor }, 4) == "vii\xC2\xB0" "7");
+    CHECK (chordNameOnDegree (3, { 2, Mode::dorian }) == "G");
 }

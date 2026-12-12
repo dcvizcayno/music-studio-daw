@@ -302,3 +302,38 @@ TEST_CASE ("Arranged notes remember the pattern note they came from", "[notation
         CHECK (list[origins[i].index].key == notes[i].key);
     }
 }
+
+TEST_CASE ("Key changes in a score respell notes from their bar on (ADR-0074)", "[notation][keys]")
+{
+    using namespace ms::model::notation;
+    // F# then the same pitch after a change to a flat key: written Gb.
+    std::vector<ms::model::Note> notes;
+    ms::model::Note a; a.startBeat = 0.0; a.lengthBeats = 1.0; a.key = 66; notes.push_back (a);
+    ms::model::Note b = a; b.startBeat = 4.0; notes.push_back (b);
+    Options o;
+    o.autoKey = false;
+    o.key = { 1, false };                    // G major
+    o.keyChanges = { { 1, { -6, false } } }; // Gb major from bar 2
+    const auto score = layout (notes, 4, 4, 8.0, o);
+    REQUIRE (score.keyChanges.size() == 1);
+    CHECK (score.keyAtBar (0).fifths == 1);
+    CHECK (score.keyAtBar (1).fifths == -6);
+    CHECK (score.keyChangesAt (1));
+    const auto& treble = score.staves[0];
+    std::vector<Pitch> written;
+    for (const auto& e : treble)
+        for (const auto& p : e.pitches)
+            written.push_back (p);
+    REQUIRE (written.size() == 2);
+    CHECK (written[0].letter == 3);   // F#
+    CHECK (written[0].accidental == 1);
+    CHECK (written[1].letter == 4);   // Gb
+    CHECK (written[1].accidental == -1);
+
+    // A change to the key already in effect, and changes with autoKey, are ignored.
+    o.keyChanges = { { 1, { 1, false } } };
+    CHECK (layout (notes, 4, 4, 8.0, o).keyChanges.empty());
+    o.autoKey = true;
+    o.keyChanges = { { 1, { -6, false } } };
+    CHECK (layout (notes, 4, 4, 8.0, o).keyChanges.empty());
+}

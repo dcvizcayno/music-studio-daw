@@ -4,6 +4,7 @@
 #include "views/MidiImportDialog.h"
 #include "views/InstrumentPicker.h"
 #include "views/ChordEditing.h"
+#include "views/KeyPanel.h"
 #include <ms/model/Groove.h>
 #include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
@@ -2106,6 +2107,54 @@ namespace ms::app
                 shoot (juce::String ("56-chords-bass-") + id);
             }
             chordsView.showPage (ChordsView::Page::pads);
+
+            // Keys and scales (ADR-0074): a key change at bar 5 that keeps the sound, a transpose,
+            // the Key panel, and the piano roll's chord strip.
+            {
+                namespace h = model::harmony;
+                const auto beforeKeys = studio.project();
+                auto& ks = studio.project();
+                (void) h::setKeyFrom (ks, 4.0 * ks.beatsPerBar(), *model::scale::parseSongKey ("D Dorian"), h::KeepMode::shape);
+                ks.transpose = -2;
+                (void) h::updateParts (ks);
+                studio.checkpointFrom (beforeKeys);
+                studio.changed();
+                studio.selectChord (ks.chords[5].id);
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    shoot ("57-key-change-" + look.id);
+                }
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    KeyPanel panel (studio, ks.chords[5].beat);
+                    panel.choose (*model::scale::parseSongKey ("A Dorian"));
+                    const auto image = panel.createComponentSnapshot (panel.getLocalBounds(), true, 1.0f);
+                    juce::PNGImageFormat png;
+                    juce::FileOutputStream out (folder.getChildFile ("58-key-panel-" + look.id + ".png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        png.writeImageToStream (image, out);
+                    }
+                }
+                if (! ks.chordParts.empty())
+                {
+                    studio.selectInstrument (ks.chordParts.front().instrument);
+                    studio.selectPattern (ks.chordParts.front().pattern);
+                    showDock (Dock::pianoRoll);
+                    for (const auto* id : { "studio-night", "paper-atelier" })
+                    {
+                        setLook (id, false);
+                        shoot (juce::String ("59-pianoroll-chords-") + id);
+                    }
+                    showDock (Dock::chords);
+                }
+                studio.undo();
+            }
+
             setLook (chordsLook, false);
             studio.undo();
             studio.selectChord (model::invalidId);

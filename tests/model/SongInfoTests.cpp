@@ -46,8 +46,8 @@ TEST_CASE ("Release, key and date take only valid values", "[songinfo]")
     CHECK (songFieldProblem (SongField::released, "EP").empty());
     CHECK_FALSE (songFieldProblem (SongField::released, "Mixtape").empty());
 
-    CHECK (songKeys().size() == 24);
-    for (const auto* k : { "C", "D", "Dm", "F#m", "Bb", "Ebm" })
+    CHECK (songKeys().size() == 120);   // 12 tonics in 10 scales (ADR-0074)
+    for (const auto* k : { "C", "D", "Dm", "F#m", "Bb", "Ebm", "D Dorian", "A harmonic minor", "E Phrygian dominant" })
         CHECK (songFieldProblem (SongField::key, k).empty());
     for (const auto* k : { "H", "dm", "C major", "X#" })
         CHECK_FALSE (songFieldProblem (SongField::key, k).empty());
