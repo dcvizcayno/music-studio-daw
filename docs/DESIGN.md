@@ -20,10 +20,13 @@ Music Studio should feel like a well made interactive web product, not a hardwar
 | `paper-atelier` | Paper Atelier | Warm paper, ink and a single ember | light `#f8f5ef` | `#c4471f` | 10 / 6 | serif |
 | `moss-signal` | Moss & Signal | Deep moss with a lime signal | dark `#0f1c15` | `#c5f03a` | 10 / 6 | serif |
 | `gallery` | Gallery | White walls, black type, one cobalt accent | light `#ffffff` | `#2b59ff` | 12 / 8 | serif |
+| `afterglow` | Afterglow | Deep ink, soft glowing outlines, one cyan signal | dark `#060a14` | `#3ee0ff` | 12 / 8 | caps label |
 
 Switch looks with the palette button in the transport bar. The choice is saved per user ("Music Studio/app.settings", key `look`) and applies live, without a restart.
 
-Screenshots: docs/screenshots/01 (Studio Night), 06 (Paper Atelier), 07 (Moss & Signal), 08 (Gallery).
+Screenshots: docs/screenshots/01 (Studio Night), 06 (Paper Atelier), 07 (Moss & Signal), 08 (Gallery), 65 (Afterglow).
+
+Afterglow is the only look with `glow` on: `ui::drawCard` adds a soft shadow in the card's outline colour (35 % alpha, 14 px) behind guide cards and the open guide step. Glow is decoration only; the outline itself carries the state, so nothing depends on seeing the glow.
 
 ## 3. Colour tokens
 
@@ -40,6 +43,7 @@ Every look defines all of these (src/app/Theme.cpp, `looks()`).
 | Grids | `gridBar`, `gridBeat`, `gridStep`, `blackKeyRow`, `whiteKeyRow` | arrangement, step and piano roll grids |
 | Meters | `meterLow`, `meterMid`, `meterHigh`, `meterTrack` | level meters |
 | Content | `onContent` | text and marks on content colours (chord degree colours) |
+| Bands | `band1` to `band7` | frequency bands, low to high (sub to air), in guides, the Studio EQ and the Frequency guide; light looks use deeper shades |
 
 Track and instrument colours (`ui::trackColour`) are shared by all looks so a song keeps its identity. So are the seven chord degree colours (`harmony::degreeColour`, ADR-0070) and the piano key faces (`pianoWhite`, `pianoBlack`), which no look overrides.
 
@@ -55,8 +59,9 @@ Checked by `tools/design/contrast.mjs` against every look; it exits non-zero on 
 | `onAccent` on `accent` | 4.5:1 |
 | `accent` on `panel` | 3:1 (WCAG 1.4.11, non-text contrast) |
 | `onContent` on each chord degree colour | 4.5:1 |
+| `band1` to `band7` on `panel` | 3:1 (graphics; band names are always written next to the colour) |
 
-Result on 6 Dec 2026: all looks pass. Studio Night's `onAccent` was changed from white (3.27:1, a fail) to graphite (`#0c0e12`) to pass.
+Result on 6 Dec 2026: all looks pass. Result on 12 Dec 2026 with Afterglow and the band tokens: all five looks pass. Studio Night's `onAccent` was changed from white (3.27:1, a fail) to graphite (`#0c0e12`) to pass.
 
 ## 5. Typography
 
@@ -86,6 +91,7 @@ Widgets live in src/app/ui/Widgets.h and are reused, never re-drawn per view.
 - **Chord ideas pages (ADR-0073):** a text-only page switch (Pads, Next, Progressions, Voicings, Bass notes) at the top of the Chords tab. Cards are on `control` with a `line` outline, `controlHover` on hover and an `accent` outline when chosen. A Next card shows the chord block, a caps strength label (Strong gets an `accent` dot, while the word stays in `text`, so meaning never rests on accent contrast), the function and name in `textFaint`, the reason in `text`, and "Your songs: n×" in `textFaint`. Progression rows show the name and feel on the left, then the chord blocks, then a "Fits here" or "Mine" badge. Voicing cards show the label, the notes in mono, and a small keyboard. The key faces use `pianoWhite` and `pianoBlack`, with the notes lit in `accent`. Screenshots 53 to 56.
 - **Key panel and key changes (ADR-0074):** the circle of fifths uses `control` (majors) and `panel` (minors) segments with `raised` gaps; the chosen key is filled `accent` with `onAccent` text, the current key gets an `accent` outline, hover is `controlHover`. Scale rows use `accentSoft` plus an `accent` dot when chosen, the mood line in `textDim`. On the chord lane a key change is a 2 px `text` line with the key in a `text` tag (`panel` letters); chords starting there sit under the tag. The piano roll's chord strip reuses the degree colours with `onContent` names; chord-tone rows are tinted with the degree colour at 10 %. Screenshots 57 to 59.
 - **Lyrics lane (ADR-0076):** a `panel` lane with a `hairline` top edge; lines are `raised` blocks with a `line` outline (`accent` when selected), words in `text`, the syllable count in `textFaint`, bar lines in `gridBar`. A line being dragged or written is an `accentSoft` ghost. The header button matches the Chords button. Screenshot 64.
+- **Guides panel (ADR-0077):** a panel up to 360 px wide in the right slot (it and the co-producer take turns). The list shows a card per guide on `raised` (via `ui::drawCard`): caps topic label in `textFaint`, title in `text`, summary in `textDim`, "n of m" in mono and a 3 px progress bar in `accent` on `control`. In a guide, each step is a row with a numbered circle (`line` outline; a done step gets a `success` tick on a 20 % `success` tint); the open step is a card with an `accent` outline, its body in `textDim`, standard buttons for Show me and the step's actions, and the check hint in `textFaint`. Screenshots 66 and 67.
 - **Co-producer panel:** chat bubbles use `accentSoft`; changes use `success`; problems use `warning` and `danger`.
 
 ## 7. Rules for contributors (and agents)

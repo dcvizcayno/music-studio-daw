@@ -74,9 +74,10 @@ namespace ms::ui
     {
         using Map = std::map<juce::String, juce::Colour>;
 
-        Look makeLook (juce::String id, juce::String name, juce::String mood, bool dark, bool editorial, float r, float rs, Map c)
+        Look makeLook (juce::String id, juce::String name, juce::String mood, bool dark, bool editorial, float r, float rs, Map c, bool glow = false)
         {
             Look l;
+            l.glow = glow;
             l.id = std::move (id);
             l.name = std::move (name);
             l.mood = std::move (mood);
@@ -101,7 +102,9 @@ namespace ms::ui
                 { "gridBar", &colour::gridBar }, { "gridBeat", &colour::gridBeat }, { "gridStep", &colour::gridStep },
                 { "blackKeyRow", &colour::blackKeyRow }, { "whiteKeyRow", &colour::whiteKeyRow },
                 { "meterLow", &colour::meterLow }, { "meterMid", &colour::meterMid }, { "meterHigh", &colour::meterHigh },
-                { "meterTrack", &colour::meterTrack }, { "onContent", &colour::onContent } };
+                { "meterTrack", &colour::meterTrack }, { "onContent", &colour::onContent },
+                { "band1", &colour::band1 }, { "band2", &colour::band2 }, { "band3", &colour::band3 }, { "band4", &colour::band4 },
+                { "band5", &colour::band5 }, { "band6", &colour::band6 }, { "band7", &colour::band7 } };
             const auto it = tokens.find (name);
             return it == tokens.end() ? nullptr : it->second;
         }
@@ -128,7 +131,10 @@ namespace ms::ui
                 { "solo", juce::Colour (0xff4fc3f7) }, { "gridBar", juce::Colour (0xff2b313b) }, { "gridBeat", juce::Colour (0xff1d2128) },
                 { "gridStep", juce::Colour (0xff161a20) }, { "blackKeyRow", juce::Colour (0xff0d1014) }, { "whiteKeyRow", juce::Colour (0xff171b22) },
                 { "meterLow", juce::Colour (0xff3ddc97) }, { "meterMid", juce::Colour (0xffe4d54a) }, { "meterHigh", juce::Colour (0xffff5a5f) },
-                { "meterTrack", juce::Colour (0xff0a0c0f) }, { "onContent", juce::Colour (0xff101216) } }),
+                { "meterTrack", juce::Colour (0xff0a0c0f) }, { "onContent", juce::Colour (0xff101216) },
+                { "band1", juce::Colour (0xff7d6bff) }, { "band2", juce::Colour (0xffa98bff) }, { "band3", juce::Colour (0xff4f9dff) },
+                { "band4", juce::Colour (0xff36cbe6) }, { "band5", juce::Colour (0xff4fd9a0) }, { "band6", juce::Colour (0xfff2c14e) },
+                { "band7", juce::Colour (0xffff8a9e) } }),
 
             // Web-style light: warm paper surfaces, ink text, a single ember accent, editorial headings.
             makeLook ("paper-atelier", "Paper Atelier", "Warm paper, ink and a single ember", false, true, 10.0f, 6.0f, {
@@ -142,7 +148,10 @@ namespace ms::ui
                 { "solo", juce::Colour (0xff2d7fb0) }, { "gridBar", juce::Colour (0xffd4cbbb) }, { "gridBeat", juce::Colour (0xffe4ddd0) },
                 { "gridStep", juce::Colour (0xffece6db) }, { "blackKeyRow", juce::Colour (0xffe8e1d5) }, { "whiteKeyRow", juce::Colour (0xfff6f2eb) },
                 { "meterLow", juce::Colour (0xff2e9e6a) }, { "meterMid", juce::Colour (0xffd3a92a) }, { "meterHigh", juce::Colour (0xffd23c3c) },
-                { "meterTrack", juce::Colour (0xffe2dacc) }, { "onContent", juce::Colour (0xff101216) } }),
+                { "meterTrack", juce::Colour (0xffe2dacc) }, { "onContent", juce::Colour (0xff101216) },
+                { "band1", juce::Colour (0xff5a49d6) }, { "band2", juce::Colour (0xff8565d6) }, { "band3", juce::Colour (0xff2f6fd0) },
+                { "band4", juce::Colour (0xff13889e) }, { "band5", juce::Colour (0xff1f8a5f) }, { "band6", juce::Colour (0xffa8720c) },
+                { "band7", juce::Colour (0xffc2405a) } }),
 
             // Web-style dark: deep moss with a lime signal, editorial headings.
             makeLook ("moss-signal", "Moss & Signal", "Deep moss with a lime signal", true, true, 10.0f, 6.0f, {
@@ -156,7 +165,10 @@ namespace ms::ui
                 { "solo", juce::Colour (0xff6fd3ff) }, { "gridBar", juce::Colour (0xff22362a) }, { "gridBeat", juce::Colour (0xff172820) },
                 { "gridStep", juce::Colour (0xff12211a) }, { "blackKeyRow", juce::Colour (0xff0a140f) }, { "whiteKeyRow", juce::Colour (0xff132219) },
                 { "meterLow", juce::Colour (0xff5fe39a) }, { "meterMid", juce::Colour (0xffe4d54a) }, { "meterHigh", juce::Colour (0xffff6464) },
-                { "meterTrack", juce::Colour (0xff07100b) }, { "onContent", juce::Colour (0xff101216) } }),
+                { "meterTrack", juce::Colour (0xff07100b) }, { "onContent", juce::Colour (0xff101216) },
+                { "band1", juce::Colour (0xff7d6bff) }, { "band2", juce::Colour (0xffa98bff) }, { "band3", juce::Colour (0xff4f9dff) },
+                { "band4", juce::Colour (0xff36cbe6) }, { "band5", juce::Colour (0xff4fd9a0) }, { "band6", juce::Colour (0xfff2c14e) },
+                { "band7", juce::Colour (0xffff8a9e) } }),
 
             // Web-style light: white gallery walls, black type, one cobalt accent.
             makeLook ("gallery", "Gallery", "White walls, black type, one cobalt accent", false, true, 12.0f, 8.0f, {
@@ -170,7 +182,28 @@ namespace ms::ui
                 { "solo", juce::Colour (0xff1e78c8) }, { "gridBar", juce::Colour (0xffd9d9d4) }, { "gridBeat", juce::Colour (0xffe9e9e5) },
                 { "gridStep", juce::Colour (0xfff1f1ee) }, { "blackKeyRow", juce::Colour (0xffecece8) }, { "whiteKeyRow", juce::Colour (0xfffafaf8) },
                 { "meterLow", juce::Colour (0xff1f9d61) }, { "meterMid", juce::Colour (0xffd3a92a) }, { "meterHigh", juce::Colour (0xffd93636) },
-                { "meterTrack", juce::Colour (0xffe4e4e0) }, { "onContent", juce::Colour (0xff101216) } }),
+                { "meterTrack", juce::Colour (0xffe4e4e0) }, { "onContent", juce::Colour (0xff101216) },
+                { "band1", juce::Colour (0xff5a49d6) }, { "band2", juce::Colour (0xff8565d6) }, { "band3", juce::Colour (0xff2f6fd0) },
+                { "band4", juce::Colour (0xff13889e) }, { "band5", juce::Colour (0xff1f8a5f) }, { "band6", juce::Colour (0xffa8720c) },
+                { "band7", juce::Colour (0xffc2405a) } }),
+
+            // Neon dark (ADR-0077): deep ink surfaces, outlines that glow softly in their content
+            // colour, and one cyan signal for what is live.
+            makeLook ("afterglow", "Afterglow", "Deep ink, soft glowing outlines, one cyan signal", true, false, 12.0f, 8.0f, {
+                { "canvas", juce::Colour (0xff060a14) }, { "panel", juce::Colour (0xff0a1020) }, { "raised", juce::Colour (0xff0f182c) },
+                { "control", juce::Colour (0xff14203a) }, { "controlHover", juce::Colour (0xff1b2a4a) }, { "controlDown", juce::Colour (0xff22345a) },
+                { "hairline", juce::Colour (0xff16223a) }, { "line", juce::Colour (0xff22324f) }, { "lineStrong", juce::Colour (0xff2f4468) },
+                { "text", juce::Colour (0xffecf3ff) }, { "textDim", juce::Colour (0xffa9b8d4) }, { "textFaint", juce::Colour (0xff6f81a3) },
+                { "accent", juce::Colour (0xff3ee0ff) }, { "accentSoft", juce::Colour (0x2e3ee0ff) }, { "onAccent", juce::Colour (0xff041018) },
+                { "playhead", juce::Colour (0xff8bedff) }, { "record", juce::Colour (0xffff5470) }, { "success", juce::Colour (0xff4fe0a2) },
+                { "warning", juce::Colour (0xffffd166) }, { "danger", juce::Colour (0xffff6f86) }, { "mute", juce::Colour (0xffffd166) },
+                { "solo", juce::Colour (0xffa98bff) }, { "gridBar", juce::Colour (0xff1a2844) }, { "gridBeat", juce::Colour (0xff111b30) },
+                { "gridStep", juce::Colour (0xff0d1526) }, { "blackKeyRow", juce::Colour (0xff070c18) }, { "whiteKeyRow", juce::Colour (0xff0f182c) },
+                { "meterLow", juce::Colour (0xff4fe0a2) }, { "meterMid", juce::Colour (0xffffd166) }, { "meterHigh", juce::Colour (0xffff6f86) },
+                { "meterTrack", juce::Colour (0xff040811) }, { "onContent", juce::Colour (0xff101216) },
+                { "band1", juce::Colour (0xff7d6bff) }, { "band2", juce::Colour (0xffa98bff) }, { "band3", juce::Colour (0xff4f9dff) },
+                { "band4", juce::Colour (0xff36cbe6) }, { "band5", juce::Colour (0xff4fd9a0) }, { "band6", juce::Colour (0xfff2c14e) },
+                { "band7", juce::Colour (0xffff8a9e) } }, true),
         };
         return list;
     }
@@ -200,6 +233,27 @@ namespace ms::ui
         g.fillRoundedRectangle (area, size::radius);
         g.setColour (colour::hairline);
         g.drawRoundedRectangle (area.reduced (0.5f), size::radius, 1.0f);
+    }
+
+    void drawCard (juce::Graphics& g, juce::Rectangle<float> area, juce::Colour outline, float radius)
+    {
+        if (currentLook().glow && ! area.isEmpty())
+        {
+            juce::Path p;
+            p.addRoundedRectangle (area, radius);
+            juce::DropShadow (outline.withMultipliedAlpha (0.35f), 14, {}).drawForPath (g, p);
+        }
+        g.setColour (colour::raised);
+        g.fillRoundedRectangle (area, radius);
+        g.setColour (currentLook().glow ? outline.withMultipliedAlpha (0.75f) : outline);
+        g.drawRoundedRectangle (area.reduced (0.5f), radius, 1.0f);
+    }
+
+    const juce::Colour& bandColour (int band) noexcept
+    {
+        static const juce::Colour* const bands[] { &colour::band1, &colour::band2, &colour::band3, &colour::band4,
+                                                   &colour::band5, &colour::band6, &colour::band7 };
+        return *bands[juce::jlimit (0, 6, band)];
     }
 
     juce::Colour contentColour (std::uint32_t argb)
