@@ -52,6 +52,90 @@ namespace ms::app::chords
         return id;
     }
 
+    NextContext nextContext (Studio& studio)
+    {
+        NextContext ctx;
+        const auto& song = studio.project();
+        ctx.beat = insertBeat (studio);
+        const auto bar = song.beatsPerBar();
+        if (const auto* b = h::chordBefore (song, ctx.beat + 1.0e-9); b != nullptr && ctx.beat - (b->beat + b->lengthBeats) < bar - 1.0e-9)
+        {
+            ctx.before = b;
+            if (const auto* a = h::chordBefore (song, b->beat); a != nullptr && b->beat - (a->beat + a->lengthBeats) < bar - 1.0e-9)
+                ctx.twoBefore = a;
+        }
+        ctx.endsSection = h::endsSection (song, ctx.beat, newChordLength (studio));
+        return ctx;
+    }
+
+    model::Id addChords (Studio& studio, const std::vector<model::ChordSymbol>& list, double lengthBeats)
+    {
+        if (list.empty())
+            return model::invalidId;
+        auto beat = insertBeat (studio);
+        studio.checkpoint();
+        model::Id last = model::invalidId;
+        for (const auto& c : list)
+        {
+            const auto id = h::placeChord (studio.project(), c, beat, lengthBeats);
+            if (id == model::invalidId)
+            {
+                studio.setMessage ("The chord lane is full");
+                break;
+            }
+            last = id;
+            beat += lengthBeats;
+        }
+        finishEdit (studio);
+        if (last != model::invalidId)
+            studio.selectChord (last);
+        return last;
+    }
+
+    bool nudgeLength (Studio& studio, int direction)
+    {
+        const auto* c = h::findChord (studio.project(), studio.selectedChord());
+        if (c == nullptr)
+            return false;
+        const auto& song = studio.project();
+        auto length = c->lengthBeats;
+        if (direction > 0)
+            length = length < 1.0 - 1.0e-9 ? std::min (1.0, length * 2.0) : std::floor (length + 1.0e-9) + 1.0;
+        else
+            length = length <= 1.0 + 1.0e-9 ? std::max (0.25, length * 0.5) : std::ceil (length - 1.0e-9) - 1.0;
+        // Never over the next chord.
+        for (const auto& other : song.chords)
+            if (other.beat > c->beat + 1.0e-9)
+            {
+                length = std::min (length, other.beat - c->beat);
+                break;
+            }
+        if (std::abs (length - c->lengthBeats) < 1.0e-9)
+        {
+            if (direction > 0)
+                studio.setMessage ("The next chord is in the way");
+            return false;
+        }
+        return moveChord (studio, c->id, c->beat, length, true);
+    }
+
+    bool cycleInversion (Studio& studio)
+    {
+        const auto* c = h::findChord (studio.project(), studio.selectedChord());
+        if (c == nullptr)
+            return false;
+        const auto last = std::clamp (c->notes, 3, 7) >= 4 ? 3 : 2;
+        const auto next = c->inversion >= last ? -1 : c->inversion + 1;
+        const bool done = editSelected (studio, [next] (model::ChordSymbol& x) { x.inversion = next; });
+        if (const auto* now = h::findChord (studio.project(), studio.selectedChord()))
+        {
+            static constexpr const char* names[] { "Automatic (smooth)", "Root position", "1st inversion", "2nd inversion", "3rd inversion" };
+            studio.setMessage (names[next + 1]);
+            audition (studio, *now);
+        }
+        return done;
+    }
+
     model::Id addChord (Studio& studio, model::ChordSymbol c, double lengthBeats)
     {
         return addChordAt (studio, c, insertBeat (studio), lengthBeats);
@@ -234,6 +318,16 @@ namespace ms::app::chords
         }
         if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
             return removeSelected (studio);
+        if (! mods.isAltDown())
+        {
+            const auto ch = key.getTextCharacter();
+            if (ch == ']' || code == ']')
+                return nudgeLength (studio, 1) || studio.selectedChord() != model::invalidId;
+            if (ch == '[' || code == '[')
+                return nudgeLength (studio, -1) || studio.selectedChord() != model::invalidId;
+            if ((ch == 'i' || ch == 'I') && ! mods.isShiftDown())
+                return cycleInversion (studio);
+        }
         if (key == juce::KeyPress::returnKey)
         {
             if (const auto* c = h::findChord (studio.project(), studio.selectedChord()))

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -59,6 +60,17 @@ namespace ms::model::harmony
     };
     inline constexpr std::uint16_t allShapes = (1 << 13) - 1;
 
+    /** How the chord's notes are spread (ADR-0073). Open and drop 2 start from the close
+        voicing in the chosen inversion: open raises its second note (and fourth, with five or
+        more notes) an octave, drop 2 lowers the second note from the top an octave. */
+    enum class Spread
+    {
+        close = 0,
+        open = 1,
+        drop2 = 2
+    };
+    inline constexpr int spreadCount = 3;
+
     /** How a part written from the chord lane plays the chords. */
     enum class PartStyle
     {
@@ -86,7 +98,8 @@ namespace ms::model::harmony
         `nearKey` (within an octave). An inversion 1..3 moves that many lowest notes up an
         octave; inversion -1 (automatic) picks, when `previous` holds the notes of the chord
         before, the inversion and octave that move the voices least (and otherwise plays root
-        position). A slash bass is added below the chord. Notes are within 0..127, lowest first. */
+        position). The chord's spread (close, open, drop 2) applies to every inversion and is
+        part of what the automatic choice compares. A slash bass is added below the chord. Notes are within 0..127, lowest first. */
     [[nodiscard]] std::vector<int> voice (const ChordSymbol&, scale::SongKey, int nearKey = 60,
                                           const std::vector<int>* previous = nullptr);
 
@@ -178,4 +191,103 @@ namespace ms::model::harmony
         lane change. Parts whose pattern or instrument is gone are forgotten. With `force`,
         edited parts are rewritten too. Does not call changed(). */
     PartUpdate updateParts (Project&, bool force = false);
+
+    // ----- Ideas: what could come next (ADR-0073) -------------------------------------------
+
+    /** Where a chord wants to go: home (tonic), away (predominant) or tension (dominant). Read
+        from the root's distance to the tonic, so borrowed chords get the common pop reading
+        (bVI away, bVII tension); every secondary dominant is tension. */
+    enum class Function
+    {
+        home = 0,
+        away = 1,
+        tension = 2
+    };
+    [[nodiscard]] Function functionOf (const ChordSymbol&, scale::SongKey);
+    [[nodiscard]] std::string functionName (Function);
+
+    /** The chord as a key for counting moves between chords: its Roman numeral without figures
+        or shape marks ("IV", "bVII", "vii°", "V/vi"). Keys are relative, so songs in different
+        keys count together. */
+    [[nodiscard]] std::string chordKey (const ChordSymbol&, scale::SongKey);
+
+    /** How often one chord followed another, keyed "from>to" (chordKey values). */
+    using PairCounts = std::map<std::string, int>;
+    /** Adds the moves of one song's chord lane: each chord followed by the next one when the
+        gap between them is shorter than a bar and the two are not the same chord. */
+    void countPairs (const Project&, PairCounts&);
+
+    enum class Strength
+    {
+        strong = 0,   ///< a move that pulls clearly (a fifth down, a resolution, a cadence)
+        common = 1,   ///< a natural move inside the key
+        colour = 2    ///< a chord from outside the key: borrowed or a secondary dominant
+    };
+    [[nodiscard]] std::string strengthName (Strength);
+
+    struct Suggestion
+    {
+        ChordSymbol chord;
+        Strength strength = Strength::common;
+        std::string reason;    ///< one plain sentence: why this chord works here
+        double score = 0.0;
+        int yourCount = 0;     ///< how often the move appears in the user's own songs
+    };
+
+    /** What the suggestions are for. */
+    struct SuggestContext
+    {
+        const ChordSymbol* before = nullptr;      ///< the chord the new one follows (none: the song's first chord)
+        const ChordSymbol* twoBefore = nullptr;   ///< the chord before that
+        bool endsSection = false;                 ///< the new chord is the last of a section
+        int notes = 3;                            ///< 3 triads, 4 sevenths
+        const PairCounts* counts = nullptr;       ///< moves in the user's own songs, or none
+    };
+
+    /** Up to `count` chords that could follow, from music theory rules only: the flow of
+        functions (home, away, tension, home), root motion (a fifth down strongest, then steps
+        and thirds), shared notes, resolutions of secondary dominants, cadences at the end of a
+        section, and colour moves (borrowed iv, bVI, bVII, secondary dominants). Moves found in
+        the user's own songs rank higher. The list holds the key's own chords first, best first,
+        then (when `count` allows) two colour chords. Deterministic. */
+    [[nodiscard]] std::vector<Suggestion> suggestNext (scale::SongKey, const SuggestContext&, std::size_t count = 6);
+
+    /** True when a marker sits where a chord at [beat, beat + length) would end, so that chord
+        closes a section. */
+    [[nodiscard]] bool endsSection (const Project&, double beat, double lengthBeats);
+
+    /** Reads a Roman numeral in the key: "IV", "vi", "bVII", "#iv°", "iiø7", "V7", "Imaj7",
+        "V7/vi", "IVsus2", "Iadd9". Upper case is major, lower case minor; a 7 on an upper-case
+        numeral is a dominant seventh (write maj7 for a major seventh). Accidentals are counted
+        from the key's own scale, as numeral() writes them. Nothing for text that is not one. */
+    [[nodiscard]] std::optional<ChordSymbol> parseNumeral (std::string_view, scale::SongKey);
+
+    /** Section tags of a progression. */
+    enum ProgressionTag : unsigned
+    {
+        tagVerse = 1u << 0,
+        tagPreChorus = 1u << 1,
+        tagChorus = 1u << 2,
+        tagBridge = 1u << 3,
+        tagTurnaround = 1u << 4
+    };
+
+    struct Progression
+    {
+        std::string name;               ///< named by feel ("Four-chord anthem")
+        std::string feel;               ///< one line on what it does
+        unsigned tags = 0;              ///< ProgressionTag bits
+        std::vector<ChordSymbol> chords;
+        bool mine = false;              ///< saved by the user
+    };
+
+    /** The built-in progression library for the key's mode (about 30 for major keys, 12 for
+        minor keys), written for Music Studio from common practice; nothing comes from any
+        outside song database. Chords are triads or sevenths as written. */
+    [[nodiscard]] std::vector<Progression> builtinProgressions (scale::SongKey);
+    /** The numerals of a progression, space separated ("I V vi IV"). */
+    [[nodiscard]] std::string progressionText (const Progression&, scale::SongKey);
+    /** How well a progression's first chord follows the context (the suggestion score of that
+        chord, higher is better). */
+    [[nodiscard]] double progressionFit (const Progression&, scale::SongKey, const SuggestContext&);
 }

@@ -26,6 +26,69 @@ namespace ms::app
             g.drawText (text, r.toNearestInt(), juce::Justification::centredLeft, true);
         }
 
+        /** A small keyboard with `keys` lit in the accent colour (and named on the white keys
+            when there is room). The keyboard spans whole octaves around the notes. */
+        void drawKeys (juce::Graphics& g, juce::Rectangle<float> kb, const std::vector<int>& keys, bool names)
+        {
+            if (keys.empty() || kb.getWidth() < 20.0f || kb.getHeight() < 8.0f)
+                return;
+            const auto low = keys.front() - keys.front() % 12;
+            const auto span = std::max (24, ((keys.back() - low) / 12 + 1) * 12);
+            int whites = 0;
+            for (int k = low; k < low + span; ++k)
+                if (! juce::MidiMessage::isMidiNoteBlack (k)) ++whites;
+            const auto ww = kb.getWidth() / static_cast<float> (whites);
+            float x = kb.getX();
+            std::vector<std::pair<int, float>> blacks;
+            for (int k = low; k < low + span; ++k)
+            {
+                if (juce::MidiMessage::isMidiNoteBlack (k))
+                {
+                    blacks.push_back ({ k, x });
+                    continue;
+                }
+                const bool hit = std::find (keys.begin(), keys.end(), k) != keys.end();
+                const juce::Rectangle<float> wr (x, kb.getY(), ww - 1.0f, kb.getHeight());
+                g.setColour (hit ? colour::accent : colour::pianoWhite);
+                g.fillRect (wr);
+                if (hit && names && ww >= 14.0f)
+                {
+                    g.setColour (colour::onAccent);
+                    g.setFont (monoFont (9.0f));
+                    g.drawText (juce::MidiMessage::getMidiNoteName (k, true, true, 4), wr.withTrimmedTop (wr.getHeight() - 12.0f).toNearestInt(), juce::Justification::centred);
+                }
+                x += ww;
+            }
+            for (const auto& [k, bx] : blacks)
+            {
+                const bool hit = std::find (keys.begin(), keys.end(), k) != keys.end();
+                const juce::Rectangle<float> br (bx - ww * 0.3f, kb.getY(), ww * 0.6f, kb.getHeight() * 0.6f);
+                g.setColour (hit ? colour::accent : colour::pianoBlack);
+                g.fillRect (br);
+            }
+        }
+
+        /** The card surface used by the Next, Voicings and Bass notes pages. */
+        void drawCard (juce::Graphics& g, juce::Rectangle<float> r, bool hover, bool chosen)
+        {
+            g.setColour (hover ? colour::controlHover : colour::control);
+            g.fillRoundedRectangle (r, size::radius);
+            g.setColour (chosen ? colour::accent : colour::line);
+            g.drawRoundedRectangle (r.reduced (0.5f), size::radius, chosen ? 2.0f : 1.0f);
+        }
+
+        /** The notes the chord before plays, for smooth voicing (none after a gap of a bar). */
+        std::vector<int> previousKeys (const model::Project& song, const model::ChordSymbol& c, model::scale::SongKey key)
+        {
+            const auto* before = h::chordBefore (song, c.beat);
+            if (before != nullptr && c.beat - (before->beat + before->lengthBeats) < song.beatsPerBar() + 1.0e-9)
+                return h::voice (*before, key, 60);
+            return {};
+        }
+
+        constexpr const char* inversionNames[] { "Smooth", "Root", "1st", "2nd", "3rd" };
+        constexpr const char* spreadNames[] { "Close", "Open", "Drop 2" };
+
         void drawHeading (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text)
         {
             if (currentLook().editorialHeadings)
@@ -40,6 +103,138 @@ namespace ms::app
             g.drawText (text.toUpperCase(), r.toNearestInt(), juce::Justification::centredLeft, true);
         }
     }
+
+    /** The Progressions page's scrolling list (ADR-0073). */
+    class ChordsView::ProgressionList final : public juce::Component
+    {
+    public:
+        explicit ProgressionList (ChordsView& v) : owner (v) {}
+
+        struct Row
+        {
+            h::Progression progression;
+            bool fits = false;          ///< among the best fits after the chord before
+            int savedIndex = -1;        ///< index in the saved list, -1 for the library
+        };
+        static constexpr int rowHeight = 52;
+        static constexpr int maxShown = 8;
+
+        void setRows (std::vector<Row> r, juce::String emptyText)
+        {
+            rows = std::move (r);
+            empty = std::move (emptyText);
+            hover = -1;
+            setSize (getWidth(), std::max (rowHeight, static_cast<int> (rows.size()) * rowHeight));
+            repaint();
+        }
+        [[nodiscard]] const std::vector<Row>& getRows() const noexcept { return rows; }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto key = h::laneKey (owner.studio.project());
+            if (rows.empty())
+            {
+                g.setColour (colour::textDim);
+                g.setFont (font (type::body));
+                g.drawFittedText (empty, getLocalBounds().reduced (space::sm, 0), juce::Justification::topLeft, 3);
+                return;
+            }
+            const auto block = 50.0f, step = 54.0f;
+            const auto textW = std::min (250.0f, static_cast<float> (getWidth()) * 0.3f);
+            for (size_t i = 0; i < rows.size(); ++i)
+            {
+                const auto& row = rows[i];
+                auto r = juce::Rectangle<float> (0.0f, static_cast<float> (i) * rowHeight, static_cast<float> (getWidth()), static_cast<float> (rowHeight)).reduced (0.0f, 2.0f);
+                g.setColour (static_cast<int> (i) == hover ? colour::controlHover : colour::control);
+                g.fillRoundedRectangle (r, size::radius);
+                auto inner = r.reduced (12.0f, 0.0f);
+                auto text = inner.removeFromLeft (textW).reduced (0.0f, 6.0f);
+                auto badge = inner.removeFromRight (84.0f);
+                float x = inner.getX() + 4.0f;
+                for (size_t c = 0; c < row.progression.chords.size() && c < maxShown; ++c)
+                {
+                    chords::paintChord (g, { x, r.getY() + 5.0f, block, r.getHeight() - 10.0f }, row.progression.chords[c], key, false, 15.0f);
+                    x += step;
+                }
+                g.setColour (colour::text);
+                g.setFont (font (type::label, Weight::semibold));
+                g.drawText (juce::String::fromUTF8 (row.progression.name.c_str()), text.removeFromTop (text.getHeight() * 0.5f).toNearestInt(), juce::Justification::bottomLeft, true);
+                g.setColour (colour::textDim);
+                g.setFont (font (type::caption));
+                const auto feel = row.progression.feel.empty() ? juce::String::fromUTF8 (h::progressionText (row.progression, key).c_str())
+                                                               : juce::String::fromUTF8 (row.progression.feel.c_str());
+                g.drawText (feel, text.toNearestInt(), juce::Justification::topLeft, true);
+                g.setFont (font (type::caption, Weight::semibold));
+                if (row.fits)
+                {
+                    g.setColour (colour::text);
+                    const auto w = static_cast<float> (juce::GlyphArrangement::getStringWidthInt (font (type::caption, Weight::semibold), "Fits here"));
+                    g.drawText ("Fits here", badge.toNearestInt(), juce::Justification::centredRight);
+                    g.setColour (colour::accent);
+                    g.fillEllipse (juce::Rectangle<float> (badge.getRight() - w - 12.0f, badge.getCentreY() - 3.0f, 6.0f, 6.0f));
+                }
+                else if (row.savedIndex >= 0)
+                {
+                    g.setColour (colour::textFaint);
+                    g.drawText ("Mine", badge.toNearestInt(), juce::Justification::centredRight);
+                }
+            }
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            const auto i = rowAt (e.y);
+            setMouseCursor (i >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+            if (i != hover) { hover = i; repaint(); }
+        }
+        void mouseExit (const juce::MouseEvent&) override { if (hover >= 0) { hover = -1; repaint(); } }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const auto i = rowAt (e.y);
+            if (i < 0)
+                return;
+            const auto row = rows[static_cast<size_t> (i)];
+            if (e.mods.isPopupMenu())
+            {
+                juce::PopupMenu m;
+                m.addItem (1, "Add after the selected chord");
+                if (row.savedIndex >= 0)
+                    m.addItem (2, "Delete this saved progression");
+                const juce::Component::SafePointer<ProgressionList> safe (this);
+                m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [safe, row] (int r)
+                {
+                    if (safe == nullptr) return;
+                    if (r == 1) safe->add (row);
+                    if (r == 2) (void) safe->owner.studio.deleteSavedProgression (static_cast<std::size_t> (row.savedIndex));
+                });
+                return;
+            }
+            add (row);
+        }
+
+    private:
+        int rowAt (int y) const
+        {
+            const auto i = y / rowHeight;
+            return y >= 0 && i < static_cast<int> (rows.size()) ? i : -1;
+        }
+
+        void add (const Row& row)
+        {
+            auto& studio = owner.studio;
+            chords::addChords (studio, row.progression.chords, chords::newChordLength (studio));
+            if (! row.progression.chords.empty())
+                chords::audition (studio, row.progression.chords.front());
+            studio.setMessage ("Added " + juce::String::fromUTF8 (row.progression.name.c_str()) + ": "
+                               + juce::String::fromUTF8 (h::progressionText (row.progression, h::laneKey (studio.project())).c_str()));
+        }
+
+        ChordsView& owner;
+        std::vector<Row> rows;
+        juce::String empty;
+        int hover = -1;
+    };
 
     ChordsView::ChordsView (Studio& s) : studio (s)
     {
@@ -93,7 +288,7 @@ namespace ms::app
         };
         addAndMakeVisible (lengthBox);
 
-        typeSwitch.onChange = [this] (int i) { sevenths = i == 1; layoutPads(); repaint(); };
+        typeSwitch.onChange = [this] (int i) { sevenths = i == 1; refresh(); };
         addAndMakeVisible (typeSwitch);
 
         typeBox.setTextToShowWhenEmpty ("Type a chord: Cm7/G, Fadd9, E7", colour::textFaint);
@@ -145,6 +340,22 @@ namespace ms::app
                   { h::add6, "6", {} }, { h::no3, "no 3rd", {} }, { h::no5, "no 5th", {} }, { h::flat5, "b5", {} },
                   { h::sharp5, "#5", {} }, { h::flat9, "b9", {} }, { h::sharp9, "#9", {} }, { h::sharp11, "#11", {} },
                   { h::flat13, "b13", {} } };
+
+        pageSwitch.onChange = [this] (int i) { showPage (static_cast<Page> (std::clamp (i, 0, 4))); };
+        addAndMakeVisible (pageSwitch);
+        tagSwitch.onChange = [this] (int i) { progressionTag = i; refresh(); };
+        addChildComponent (tagSwitch);
+        saveProgressionButton.setLabel ("Save progression");
+        saveProgressionButton.onClick = [this] { saveProgressionFromLane(); };
+        addChildComponent (saveProgressionButton);
+        countToggle.setTooltip ("Rank suggestions by the moves in your own songs (the songs folder from Setup > Files). Read on this computer only.");
+        countToggle.onClick = [this] { studio.setCountYourSongs (countToggle.getToggleState()); };
+        addChildComponent (countToggle);
+        progressionList = std::make_unique<ProgressionList> (*this);
+        progressionView.setViewedComponent (progressionList.get(), false);
+        progressionView.setScrollBarsShown (true, false);
+        progressionView.setScrollBarThickness (8);
+        addChildComponent (progressionView);
 
         studio.addListener (this);
         refresh();
@@ -227,8 +438,374 @@ namespace ms::app
                 box->setSelectedId (0, juce::dontSendNotification);
         }
         updateButton.setEnabled (! song.chordParts.empty());
+
+        // Ideas (ADR-0073): what could follow at the place a new chord would go.
+        const auto ctx = chords::nextContext (studio);
+        h::SuggestContext sc;
+        sc.before = ctx.before;
+        sc.twoBefore = ctx.twoBefore;
+        sc.endsSection = ctx.endsSection;
+        sc.notes = sevenths ? 4 : 3;
+        sc.counts = studio.yourChordMoves();
+        suggestions = h::suggestNext (key, sc);
+        if (ctx.before != nullptr)
+        {
+            const auto barNumber = static_cast<int> (std::floor (ctx.beat / song.beatsPerBar() + 1.0e-9)) + 1;
+            contextText = "After " + chords::numeralText (*ctx.before, key) + ", from bar " + juce::String (barNumber);
+        }
+        else
+            contextText = song.chords.empty() ? "The song's first chord" : "A fresh start after a gap";
+        if (ctx.endsSection)
+            contextText << ". A section ends here, so cadences rank higher";
+        countToggle.setToggleState (studio.countYourSongs(), juce::dontSendNotification);
+
+        std::vector<ProgressionList::Row> rows;
+        static constexpr unsigned tagBits[] { 0u, h::tagVerse, h::tagPreChorus, h::tagChorus, h::tagBridge, h::tagTurnaround };
+        const auto& saved = studio.savedProgressions();
+        for (size_t i = 0; i < saved.size(); ++i)
+            if (progressionTag == 0 || progressionTag == 6)
+                rows.push_back ({ saved[i], false, static_cast<int> (i) });
+        if (progressionTag != 6)
+        {
+            std::vector<ProgressionList::Row> library;
+            for (auto& prog : h::builtinProgressions (key))
+                if (progressionTag == 0 || (prog.tags & tagBits[std::clamp (progressionTag, 0, 5)]) != 0)
+                    library.push_back ({ std::move (prog), false, -1 });
+            if (ctx.before != nullptr)
+            {
+                // Best fits first; the top three are marked.
+                std::vector<std::pair<double, size_t>> order;
+                for (size_t i = 0; i < library.size(); ++i)
+                    order.push_back ({ h::progressionFit (library[i].progression, key, sc), i });
+                std::stable_sort (order.begin(), order.end(), [] (const auto& a, const auto& b) { return a.first > b.first; });
+                std::vector<ProgressionList::Row> sorted;
+                for (size_t i = 0; i < order.size(); ++i)
+                {
+                    sorted.push_back (library[order[i].second]);
+                    sorted.back().fits = i < 3;
+                }
+                library = std::move (sorted);
+            }
+            for (auto& row : library)
+                rows.push_back (std::move (row));
+        }
+        progressionList->setRows (std::move (rows), progressionTag == 6
+            ? "No saved progressions yet. Select the first chord of a progression on the chord lane and press Save progression."
+            : "No progressions with this tag.");
+
         layoutPads();
+        layoutPage();
         repaint();
+    }
+
+    void ChordsView::showPage (Page next)
+    {
+        currentPage = next;
+        pageSwitch.setSelected (static_cast<int> (next));
+        if (next == Page::next && studio.yourChordMoves() == nullptr)
+            studio.refreshChordIndex();
+        resized();
+        refresh();
+    }
+
+    void ChordsView::saveProgressionFromLane()
+    {
+        const auto& song = studio.project();
+        const auto key = h::laneKey (song);
+        const auto* first = selected();
+        if (first == nullptr)
+        {
+            studio.setMessage ("Select the first chord of the progression on the chord lane, then Save progression");
+            return;
+        }
+        h::Progression prog;
+        double end = first->beat;
+        for (const auto& c : song.chords)
+        {
+            if (c.beat < first->beat - 1.0e-9)
+                continue;
+            if (prog.chords.size() >= 8 || c.beat - end > 1.0e-6)
+                break;
+            if (! prog.chords.empty() && std::any_of (song.markers.begin(), song.markers.end(), [&c] (const model::Marker& m) { return std::abs (m.beat - c.beat) < 1.0 / 32.0; }))
+                break;   // a new section starts here
+            prog.chords.push_back (c);
+            end = c.beat + c.lengthBeats;
+        }
+        prog.name = h::progressionText (prog, key);
+        const auto title = juce::String::fromUTF8 (song.info[model::SongField::title].c_str()).trim();
+        prog.feel = title.isNotEmpty() ? ("From " + title).toStdString() : std::string ("Saved from the chord lane");
+        prog.tags = h::tagVerse;
+        const auto n = prog.chords.size();
+        if (studio.saveProgression (prog))
+            studio.setMessage ("Saved " + juce::String::fromUTF8 (prog.name.c_str()) + " (" + juce::String (static_cast<int> (n)) + " chords) to your progressions");
+        else
+            studio.setMessage ("Could not write your progressions file");
+        progressionTag = 6;
+        tagSwitch.setSelected (6);
+        refresh();
+    }
+
+    void ChordsView::layoutPage()
+    {
+        cards.clear();
+        hoverCard = -1;
+        const auto& song = studio.project();
+        const auto key = h::laneKey (song);
+        auto area = pageArea;
+        if (area.isEmpty())
+            return;
+
+        if (currentPage == Page::next)
+        {
+            auto top = area.removeFromTop (24);
+            countToggle.setBounds (top.removeFromRight (128).withSizeKeepingCentre (128, 24));
+            top.removeFromRight (space::sm);
+            statusLine = top.removeFromRight (std::min (240, top.getWidth() / 2)).toFloat();
+            infoLine = top.toFloat();
+            area.removeFromTop (space::sm);
+            const auto cols = 3;
+            const auto rowsN = static_cast<int> ((suggestions.size() + cols - 1) / cols);
+            const auto gap = 8.0f;
+            const auto w = (static_cast<float> (area.getWidth()) - gap * (cols - 1)) / cols;
+            const auto hgt = std::min (104.0f, (static_cast<float> (area.getHeight()) - gap * static_cast<float> (std::max (0, rowsN - 1))) / static_cast<float> (std::max (1, rowsN)));
+            for (size_t i = 0; i < suggestions.size(); ++i)
+            {
+                const auto col = static_cast<int> (i) % cols, row = static_cast<int> (i) / cols;
+                cards.push_back ({ { static_cast<float> (area.getX()) + static_cast<float> (col) * (w + gap), static_cast<float> (area.getY()) + static_cast<float> (row) * (hgt + gap), w, hgt },
+                                   suggestions[i].chord, static_cast<int> (i), 0 });
+            }
+            return;
+        }
+        if (currentPage == Page::progressions)
+        {
+            auto top = area.removeFromTop (28);
+            saveProgressionButton.setBounds (top.removeFromRight (156));
+            top.removeFromRight (space::md);
+            tagSwitch.setBounds (top.removeFromLeft (std::min (480, top.getWidth())));
+            area.removeFromTop (space::sm);
+            progressionView.setBounds (area);
+            progressionList->setSize (area.getWidth() - 10, progressionList->getHeight());
+            return;
+        }
+
+        infoLine = area.removeFromTop (24).toFloat();
+        area.removeFromTop (space::sm);
+        const auto* c = selected();
+        if (c == nullptr)
+            return;
+        const auto gap = 8.0f;
+        if (currentPage == Page::voicings)
+        {
+            const auto cols = std::clamp (c->notes, 3, 7) >= 4 ? 5 : 4;
+            const auto labelW = 64.0f;
+            const auto w = (static_cast<float> (area.getWidth()) - labelW - gap * static_cast<float> (cols - 1)) / static_cast<float> (cols);
+            const auto hgt = std::min (84.0f, (static_cast<float> (area.getHeight()) - gap * 2.0f) / 3.0f);
+            for (int row = 0; row < h::spreadCount; ++row)
+                for (int col = 0; col < cols; ++col)
+                {
+                    auto chord = *c;
+                    chord.voicing = row;
+                    chord.inversion = col - 1;
+                    cards.push_back ({ { static_cast<float> (area.getX()) + labelW + static_cast<float> (col) * (w + gap),
+                                         static_cast<float> (area.getY()) + static_cast<float> (row) * (hgt + gap), w, hgt },
+                                       chord, row, col - 1 });
+                }
+            return;
+        }
+        if (currentPage == Page::bass)
+        {
+            std::vector<int> basses { -1 };
+            const auto root = h::rootOf (*c, key);
+            const auto own = h::scaleOf (key, h::Borrow::none);
+            for (const auto step : own)
+            {
+                const auto pc = (key.tonic + step) % 12;
+                if (pc != root)
+                    basses.push_back (pc);
+            }
+            const auto cols = 4;
+            const auto rowsN = static_cast<int> ((basses.size() + cols - 1) / cols);
+            const auto w = (static_cast<float> (area.getWidth()) - gap * (cols - 1)) / cols;
+            const auto hgt = std::min (96.0f, (static_cast<float> (area.getHeight()) - gap * static_cast<float> (rowsN - 1)) / static_cast<float> (rowsN));
+            for (size_t i = 0; i < basses.size(); ++i)
+            {
+                auto chord = *c;
+                chord.bass = basses[i];
+                const auto col = static_cast<int> (i) % cols, row = static_cast<int> (i) / cols;
+                cards.push_back ({ { static_cast<float> (area.getX()) + static_cast<float> (col) * (w + gap), static_cast<float> (area.getY()) + static_cast<float> (row) * (hgt + gap), w, hgt },
+                                   chord, basses[i], 0 });
+            }
+        }
+    }
+
+    void ChordsView::paintNext (juce::Graphics& g)
+    {
+        const auto key = h::laneKey (studio.project());
+        g.setColour (colour::textDim);
+        g.setFont (font (type::label));
+        g.drawText (contextText, infoLine.toNearestInt(), juce::Justification::centredLeft, true);
+        g.setColour (colour::textFaint);
+        g.setFont (font (type::caption));
+        g.drawText (studio.chordIndexStatus(), statusLine.toNearestInt(), juce::Justification::centredRight, true);
+
+        for (size_t i = 0; i < cards.size() && i < suggestions.size(); ++i)
+        {
+            const auto& card = cards[i];
+            const auto& sug = suggestions[i];
+            drawCard (g, card.bounds, static_cast<int> (i) == hoverCard, false);
+            auto r = card.bounds.reduced (8.0f);
+            const auto chordRect = r.removeFromLeft (std::min (88.0f, r.getWidth() * 0.32f));
+            chords::paintChord (g, chordRect, sug.chord, key, false, chordRect.getHeight() >= 60.0f ? 24.0f : 18.0f);
+            r.removeFromLeft (10.0f);
+
+            auto top = r.removeFromTop (18.0f);
+            const auto strength = juce::String (h::strengthName (sug.strength)).toUpperCase();
+            g.setFont (font (type::caption, Weight::semibold));
+            if (sug.strength == h::Strength::strong)
+            {
+                // Strong moves get an accent dot; the word itself stays in text colour for contrast.
+                g.setColour (colour::accent);
+                g.fillEllipse (top.removeFromLeft (12.0f).withSizeKeepingCentre (6.0f, 6.0f));
+            }
+            g.setColour (sug.strength == h::Strength::strong ? colour::text : colour::textDim);
+            const auto sw = juce::GlyphArrangement::getStringWidthInt (font (type::caption, Weight::semibold), strength) + 8;
+            g.drawText (strength, top.removeFromLeft (static_cast<float> (sw)).toNearestInt(), juce::Justification::centredLeft);
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption));
+            g.drawText (juce::String (h::functionName (h::functionOf (sug.chord, key))) + "  " + juce::String::fromUTF8 (h::chordName (sug.chord, key).c_str()),
+                        top.toNearestInt(), juce::Justification::centredLeft, true);
+
+            auto bottom = r.removeFromBottom (sug.yourCount > 0 ? 16.0f : 0.0f);
+            if (sug.yourCount > 0)
+            {
+                g.setColour (colour::textFaint);
+                g.setFont (font (type::caption, Weight::medium));
+                g.drawText ("Your songs: " + juce::String (sug.yourCount) + juce::String::fromUTF8 ("\xc3\x97"), bottom.toNearestInt(), juce::Justification::centredLeft, true);
+            }
+            g.setColour (colour::text);
+            g.setFont (font (type::body));
+            g.drawFittedText (juce::String::fromUTF8 (sug.reason.c_str()), r.reduced (0.0f, 2.0f).toNearestInt(), juce::Justification::topLeft,
+                              std::max (1, static_cast<int> (r.getHeight() / 17.0f)), 1.0f);
+        }
+        if (suggestions.empty())
+        {
+            g.setColour (colour::textDim);
+            g.setFont (font (type::body));
+            g.drawText ("No suggestions here.", pageArea.withTrimmedTop (32), juce::Justification::topLeft);
+        }
+    }
+
+    void ChordsView::paintVoicings (juce::Graphics& g)
+    {
+        const auto& song = studio.project();
+        const auto key = h::laneKey (song);
+        const auto* c = selected();
+        g.setColour (colour::textDim);
+        g.setFont (font (type::label));
+        if (c == nullptr)
+        {
+            g.drawText ("Select a chord on the chord lane to see its voicings.", infoLine.toNearestInt(), juce::Justification::centredLeft, true);
+            return;
+        }
+        g.drawText (juce::String::fromUTF8 (h::chordName (*c, key).c_str()) + " spread three ways in every inversion. Smooth picks the inversion nearest the chord before.",
+                    infoLine.toNearestInt(), juce::Justification::centredLeft, true);
+        const auto prev = previousKeys (song, *c, key);
+        for (size_t i = 0; i < cards.size(); ++i)
+        {
+            const auto& card = cards[i];
+            const bool chosen = c->voicing == card.index && c->inversion == card.extra;
+            drawCard (g, card.bounds, static_cast<int> (i) == hoverCard, chosen);
+            if (card.extra == -1)
+                drawRowLabel (g, { static_cast<float> (pageArea.getX()), card.bounds.getY(), 60.0f, card.bounds.getHeight() }, spreadNames[std::clamp (card.index, 0, 2)]);
+            auto r = card.bounds.reduced (8.0f, 6.0f);
+            auto label = r.removeFromTop (16.0f);
+            g.setColour (chosen ? colour::text : colour::textDim);
+            g.setFont (font (type::caption, chosen ? Weight::semibold : Weight::medium));
+            const auto keys = h::voice (card.chord, key, 60, card.extra < 0 && ! prev.empty() ? &prev : nullptr);
+            juce::String notes;
+            for (const auto k : keys)
+                notes << (notes.isEmpty() ? "" : " ") << juce::MidiMessage::getMidiNoteName (k, true, false, 4);
+            g.drawText (inversionNames[std::clamp (card.extra + 1, 0, 4)], label.toNearestInt(), juce::Justification::centredLeft);
+            g.setColour (colour::textFaint);
+            g.setFont (monoFont (type::caption - 1.0f));
+            g.drawText (notes, label.toNearestInt(), juce::Justification::centredRight, true);
+            r.removeFromTop (4.0f);
+            drawKeys (g, r, keys, false);
+        }
+    }
+
+    void ChordsView::paintBass (juce::Graphics& g)
+    {
+        const auto& song = studio.project();
+        const auto key = h::laneKey (song);
+        const auto* c = selected();
+        g.setColour (colour::textDim);
+        g.setFont (font (type::label));
+        if (c == nullptr)
+        {
+            g.drawText ("Select a chord on the chord lane to put it over another bass note.", infoLine.toNearestInt(), juce::Justification::centredLeft, true);
+            return;
+        }
+        g.drawText (juce::String::fromUTF8 (h::chordName (*c, key).c_str()) + " over each note of " + juce::String::fromUTF8 (model::scale::songKeyName (key).c_str()),
+                    infoLine.toNearestInt(), juce::Justification::centredLeft, true);
+        const auto root = h::rootOf (*c, key);
+        const auto tones = h::intervals (*c, key);
+        const auto toneName = [] (int semis) -> juce::String
+        {
+            switch (semis)
+            {
+                case 0: return "Root";
+                case 2: return "2nd";
+                case 3: case 4: return "3rd";
+                case 5: return "4th";
+                case 6: case 7: case 8: return "5th";
+                case 9: return "6th";
+                case 10: case 11: return "7th";
+                case 13: case 14: case 15: return "9th";
+                case 17: case 18: return "11th";
+                case 20: case 21: return "13th";
+                default: return "Chord tone";
+            }
+        };
+        for (size_t i = 0; i < cards.size(); ++i)
+        {
+            const auto& card = cards[i];
+            const auto bass = card.index;
+            const bool chosen = c->bass == bass;
+            drawCard (g, card.bounds, static_cast<int> (i) == hoverCard, chosen);
+            auto r = card.bounds.reduced (10.0f, 8.0f);
+            g.setColour (colour::text);
+            g.setFont (monoFont (type::title));
+            g.drawText (juce::String::fromUTF8 (h::chordName (card.chord, key).c_str()), r.removeFromTop (24.0f).toNearestInt(), juce::Justification::centredLeft, true);
+            g.setColour (colour::textDim);
+            g.setFont (font (type::label));
+            g.drawText (chords::numeralText (card.chord, key), r.removeFromTop (18.0f).toNearestInt(), juce::Justification::centredLeft, true);
+            juce::String why;
+            if (bass < 0)
+                why = "The chord's own bass";
+            else
+            {
+                const auto rel = ((bass - root) % 12 + 12) % 12;
+                const auto at = std::find_if (tones.begin(), tones.end(), [rel] (int t) { return t % 12 == rel; });
+                if (at != tones.end())
+                    why = toneName (*at) + " in the bass: an inversion, for smooth bass lines";
+                else
+                    why = "Not in the chord: a pedal or passing bass";
+                if (bass == root)
+                    why = "The root";
+            }
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption));
+            g.drawFittedText (why, r.toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
+        }
+    }
+
+    int ChordsView::cardAt (juce::Point<float> p) const
+    {
+        for (size_t i = 0; i < cards.size(); ++i)
+            if (cards[i].bounds.contains (p))
+                return static_cast<int> (i);
+        return -1;
     }
 
     void ChordsView::resized()
@@ -250,11 +827,23 @@ namespace ms::app
         // Palette: heading row with the triads/sevenths switch and the chord box.
         auto p = paletteArea.reduced (space::lg, space::md);
         auto head = p.removeFromTop (28);
-        typeBox.setBounds (head.removeFromRight (std::min (260, head.getWidth() / 2)));
-        head.removeFromRight (space::md);
-        typeSwitch.setBounds (head.removeFromRight (132));
-        keyRowLabel = head.toFloat();
+        pageSwitch.setBounds (head.removeFromLeft (std::min (480, head.getWidth() * 56 / 100)));
+        head.removeFromLeft (space::md);
+        typeSwitch.setBounds (head.removeFromLeft (std::min (120, head.getWidth() / 3)));
+        head.removeFromLeft (space::md);
+        typeBox.setBounds (head);
+        keyRowLabel = {};
         p.removeFromTop (space::sm);
+        pageArea = p;
+
+        const bool pads = currentPage == Page::pads;
+        typeSwitch.setVisible (pads || currentPage == Page::next);
+        if (borrowSwitch != nullptr)
+            borrowSwitch->setVisible (pads);
+        tagSwitch.setVisible (currentPage == Page::progressions);
+        saveProgressionButton.setVisible (currentPage == Page::progressions);
+        progressionView.setVisible (currentPage == Page::progressions);
+        countToggle.setVisible (currentPage == Page::next);
 
         const auto rows = p;
         const auto avail = rows.getHeight() - 28 - 20 - 22 - space::sm * 3;
@@ -328,11 +917,14 @@ namespace ms::app
         playButton.setBounds (buttons.removeFromRight (28).withSizeKeepingCentre (28, 28));
 
         layoutPads();
+        layoutPage();
     }
 
     void ChordsView::layoutPads()
     {
         padList.clear();
+        if (currentPage != Page::pads)
+            return;
         const auto notes = sevenths ? 4 : 3;
         const auto gap = 6.0f;
         const auto rowOf = [&] (juce::Rectangle<int> rr, int slots)
@@ -369,31 +961,37 @@ namespace ms::app
 
         // Palette
         const auto keyName = juce::String::fromUTF8 (model::scale::songKeyName (key).c_str());
-        drawHeading (g, keyRowLabel, "Chords in " + keyName + (model::scale::songKeyOf (song) ? "" : " (no key set)"));
         drawIcon (g, icons::search(), typeBox.getBounds().removeFromLeft (28).toFloat().withSizeKeepingCentre (14.0f, 14.0f), colour::textFaint);
-        drawRowLabel (g, borrowRowLabel, "Borrowed from");
-        drawRowLabel (g, secondaryRowLabel, "Secondary dominants: point at the next chord");
-
-        const auto* sel = selected();
-        for (size_t i = 0; i < padList.size(); ++i)
+        if (currentPage == Page::next) paintNext (g);
+        else if (currentPage == Page::voicings) paintVoicings (g);
+        else if (currentPage == Page::bass) paintBass (g);
+        if (currentPage == Page::pads)
         {
-            const auto& pad = padList[i];
-            const bool matches = sel != nullptr && sel->sameChord ([&] { auto c = pad.chord; c.inversion = sel->inversion; c.bass = sel->bass; c.shape = sel->shape; return c; }());
-            auto r = pad.bounds;
-            if (static_cast<int> (i) == hoverPad)
-                r = r.translated (0.0f, -1.0f);
-            chords::paintChord (g, r, pad.chord, key, matches, r.getHeight() >= 60.0f ? 28.0f : 22.0f);
-            if (pad.keyNumber > 0)
+            drawRowLabel (g, borrowRowLabel, "Borrowed from");
+            drawRowLabel (g, secondaryRowLabel, "Secondary dominants: point at the next chord");
+
+            const auto* sel = selected();
+            for (size_t i = 0; i < padList.size(); ++i)
             {
-                g.setColour (colour::onContent.withAlpha (0.7f));
-                g.setFont (monoFont (type::caption));
-                g.drawText (juce::String (pad.keyNumber), r.reduced (6.0f, 4.0f).removeFromTop (14.0f).toNearestInt(), juce::Justification::topRight);
+                const auto& pad = padList[i];
+                const bool matches = sel != nullptr && sel->sameChord ([&] { auto c = pad.chord; c.inversion = sel->inversion; c.bass = sel->bass; c.shape = sel->shape; return c; }());
+                auto r = pad.bounds;
+                if (static_cast<int> (i) == hoverPad)
+                    r = r.translated (0.0f, -1.0f);
+                chords::paintChord (g, r, pad.chord, key, matches, r.getHeight() >= 60.0f ? 28.0f : 22.0f);
+                if (pad.keyNumber > 0)
+                {
+                    g.setColour (colour::onContent.withAlpha (0.7f));
+                    g.setFont (monoFont (type::caption));
+                    g.drawText (juce::String (pad.keyNumber), r.reduced (6.0f, 4.0f).removeFromTop (14.0f).toNearestInt(), juce::Justification::topRight);
+                }
             }
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption));
+            g.drawText (keyName + (model::scale::songKeyOf (song) ? "" : " (no key set)")
+                            + ". Click adds after the selected chord; right-click replaces it. Keys 1-7, Shift sevenths, Alt borrowed, [ ] length, I inversion.",
+                        hintArea.toNearestInt(), juce::Justification::centredLeft, true);
         }
-        g.setColour (colour::textFaint);
-        g.setFont (font (type::caption));
-        g.drawText ("Click adds after the selected chord and plays it; right-click replaces the selected chord. Keys 1-7, Shift for sevenths, Alt for borrowed.",
-                    hintArea.toNearestInt(), juce::Justification::centredLeft, true);
 
         // Inspector
         g.setColour (colour::raised);
@@ -453,48 +1051,8 @@ namespace ms::app
         // The notes it plays, on two octaves from the C below the lowest note.
         if (keyboardArea.getHeight() >= 30)
         {
-            const auto* before = h::chordBefore (song, c->beat);
-            std::vector<int> prev;
-            if (before != nullptr && c->beat - (before->beat + before->lengthBeats) < bar + 1.0e-9)
-                prev = h::voice (*before, key, 60);
-            const auto keys = h::voice (*c, key, 60, prev.empty() ? nullptr : &prev);
-            if (keys.empty())
-                return;
-            const auto low = keys.front() - keys.front() % 12;
-            const auto span = std::max (24, ((keys.back() - low) / 12 + 1) * 12);
-            auto kb = keyboardArea.toFloat();
-            int whites = 0;
-            for (int k = low; k < low + span; ++k)
-                if (! juce::MidiMessage::isMidiNoteBlack (k)) ++whites;
-            const auto ww = kb.getWidth() / static_cast<float> (whites);
-            float x = kb.getX();
-            std::vector<std::pair<int, float>> blacks;
-            for (int k = low; k < low + span; ++k)
-            {
-                if (juce::MidiMessage::isMidiNoteBlack (k))
-                {
-                    blacks.push_back ({ k, x });
-                    continue;
-                }
-                const bool hit = std::find (keys.begin(), keys.end(), k) != keys.end();
-                const juce::Rectangle<float> wr (x, kb.getY(), ww - 1.0f, kb.getHeight());
-                g.setColour (hit ? colour::accent : colour::pianoWhite);
-                g.fillRect (wr);
-                if (hit)
-                {
-                    g.setColour (colour::onAccent);
-                    g.setFont (monoFont (9.0f));
-                    g.drawText (juce::MidiMessage::getMidiNoteName (k, true, true, 4), wr.withTrimmedTop (wr.getHeight() - 12.0f).toNearestInt(), juce::Justification::centred);
-                }
-                x += ww;
-            }
-            for (const auto& [k, bx] : blacks)
-            {
-                const bool hit = std::find (keys.begin(), keys.end(), k) != keys.end();
-                const juce::Rectangle<float> br (bx - ww * 0.3f, kb.getY(), ww * 0.6f, kb.getHeight() * 0.6f);
-                g.setColour (hit ? colour::accent : colour::pianoBlack);
-                g.fillRect (br);
-            }
+            const auto prev = previousKeys (song, *c, key);
+            drawKeys (g, keyboardArea.toFloat(), h::voice (*c, key, 60, prev.empty() ? nullptr : &prev), true);
         }
     }
 
@@ -518,6 +1076,29 @@ namespace ms::app
     {
         grabKeyboardFocus();
         const auto pos = e.position;
+        if (const auto i = cardAt (pos); i >= 0)
+        {
+            const auto card = cards[static_cast<size_t> (i)];
+            if (currentPage == Page::next)
+            {
+                if (! e.mods.isPopupMenu() || ! chords::replaceSelected (studio, card.chord))
+                    chords::addChord (studio, card.chord, chords::newChordLength (studio));
+                chords::audition (studio, card.chord);
+            }
+            else
+            {
+                const auto chosen = card.chord;
+                chords::editSelected (studio, [&chosen] (model::ChordSymbol& c)
+                {
+                    c.voicing = chosen.voicing;
+                    c.inversion = chosen.inversion;
+                    c.bass = chosen.bass;
+                });
+                if (const auto* c = selected())
+                    chords::audition (studio, *c);
+            }
+            return;
+        }
         if (const auto i = padAt (pos); i >= 0)
         {
             const auto chord = padList[static_cast<size_t> (i)].chord;
@@ -551,20 +1132,23 @@ namespace ms::app
     void ChordsView::mouseMove (const juce::MouseEvent& e)
     {
         const auto i = padAt (e.position);
+        const auto card = cardAt (e.position);
         const bool overChip = chipAt (e.position) >= 0 && selected() != nullptr;
-        setMouseCursor (i >= 0 || overChip ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
-        if (i != hoverPad)
+        setMouseCursor (i >= 0 || card >= 0 || overChip ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        if (i != hoverPad || card != hoverCard)
         {
             hoverPad = i;
+            hoverCard = card;
             repaint();
         }
     }
 
     void ChordsView::mouseExit (const juce::MouseEvent&)
     {
-        if (hoverPad >= 0)
+        if (hoverPad >= 0 || hoverCard >= 0)
         {
             hoverPad = -1;
+            hoverCard = -1;
             repaint();
         }
     }

@@ -234,12 +234,6 @@ namespace ms::model::harmony
             return n;
         }
 
-        std::string lowerCase (std::string s)
-        {
-            for (auto& ch : s) ch = static_cast<char> (std::tolower (static_cast<unsigned char> (ch)));
-            return s;
-        }
-
         /** Replaces the Unicode music signs with their ASCII spellings. */
         std::string asciiChord (std::string_view in)
         {
@@ -472,8 +466,24 @@ namespace ms::model::harmony
             return v;
         };
 
+        const auto spreadKind = c.voicing >= 0 && c.voicing < spreadCount ? static_cast<Spread> (c.voicing) : Spread::close;
+        const auto spread = [spreadKind] (std::vector<int> v)
+        {
+            std::sort (v.begin(), v.end());
+            if (v.size() >= 3 && spreadKind == Spread::open)
+            {
+                v[1] += 12;
+                if (v.size() >= 5)
+                    v[3] += 12;
+            }
+            else if (v.size() >= 3 && spreadKind == Spread::drop2)
+                v[v.size() - 2] -= 12;
+            std::sort (v.begin(), v.end());
+            return v;
+        };
+
         if (c.inversion >= 1)
-            chord = invert (chord, std::min (c.inversion, static_cast<int> (chord.size()) - 1));
+            chord = spread (invert (chord, std::min (c.inversion, static_cast<int> (chord.size()) - 1)));
         else if (c.inversion < 0 && previous != nullptr && ! previous->empty())
         {
             std::vector<int> prev = *previous;
@@ -484,7 +494,7 @@ namespace ms::model::harmony
             for (int inv = 0; inv < static_cast<int> (chord.size()); ++inv)
                 for (int shift = -24; shift <= 24; shift += 12)
                 {
-                    auto candidate = invert (chord, inv);
+                    auto candidate = spread (invert (chord, inv));
                     for (auto& k : candidate) k += shift;
                     if (candidate.front() < 0 || candidate.back() > 127)
                         continue;
@@ -497,6 +507,8 @@ namespace ms::model::harmony
                 }
             chord = best;
         }
+        else
+            chord = spread (chord);
         chord = fit (chord);
 
         if (c.bass >= 0 && c.bass < 12 && ! chord.empty())
