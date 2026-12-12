@@ -3,8 +3,8 @@
 #include <ms/model/Roles.h>
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
+#include <cstdlib>
 
 namespace ms::model::guides
 {
@@ -21,6 +21,18 @@ namespace ms::model::guides
             if (colon == std::string_view::npos)
                 return { check, {} };
             return { check.substr (0, colon), check.substr (colon + 1) };
+        }
+
+        /** A whole decimal number ("90", "92.5"). std::from_chars for double needs macOS 26, so
+            this uses strtod on a copy (locale-independent enough for digits and a point). */
+        bool parseNumber (std::string_view text, double& out)
+        {
+            if (text.empty() || text.size() > 32)
+                return false;
+            const std::string copy (text);
+            char* end = nullptr;
+            out = std::strtod (copy.c_str(), &end);
+            return end == copy.c_str() + copy.size();
         }
 
         bool channelPlays (const Project& p, int channel)
@@ -49,7 +61,7 @@ namespace ms::model::guides
         if (name == "tempoNot")
         {
             double v = 0.0;
-            return std::from_chars (arg.data(), arg.data() + arg.size(), v).ec == std::errc {};
+            return parseNumber (arg, v);
         }
         return false;
     }
@@ -96,7 +108,7 @@ namespace ms::model::guides
         if (name == "tempoNot")
         {
             double v = 0.0;
-            std::from_chars (arg.data(), arg.data() + arg.size(), v);
+            (void) parseNumber (arg, v);
             return std::abs (p.bpm - v) > 0.001;
         }
         if (name == "instrumentKind")
