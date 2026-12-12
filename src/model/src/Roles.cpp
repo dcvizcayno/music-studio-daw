@@ -115,14 +115,15 @@ namespace ms::model::roles
             return Role::percussion;
         if (hasAny (t, { "bass", "bassline" }))
             return Role::bass;
+        // Before the guitars: "Acoustic Grand Piano" and "Electric Piano" are pianos.
+        if (hasAny (t, { "piano", "pno", "grand", "rhodes", "wurli", "ep" }))
+            return Role::piano;
         if (hasAny (t, { "lead guitar", "solo guitar", "gtr solo", "lead gtr" }) || (hasAny (t, { "lead", "solo" }) && hasAny (t, { "gtr", "guitar" })))
             return Role::leadGuitar;
         if (hasAny (t, { "acoustic", "ac", "nylon", "ukulele", "uke" }))
             return Role::acousticGuitar;
         if (hasAny (t, { "gtr", "guitar", "guitars", "elec", "electric", "rhythm" }))
             return Role::electricGuitar;
-        if (hasAny (t, { "piano", "pno", "grand", "rhodes", "wurli", "ep" }))
-            return Role::piano;
         if (hasAny (t, { "organ", "b3", "hammond" }))
             return Role::organ;
         if (hasAny (t, { "pad", "pads", "atmos", "atmosphere", "drone" }))

@@ -396,6 +396,7 @@ namespace ms::model
         /** What the channel plays (ADR-0077), a roles::RoleInfo id such as "leadVocal". Empty =
             guessed from its name and what plays through it (Roles.h). */
         std::string role;
+        float stageDepth = -1.0f;   ///< Stage (ADR-0079): 0 front .. 1 back; -1 = never placed
 
         static constexpr int maxEffects = 10;   ///< insert slots per channel (ADR-0063)
         static constexpr int maxSends = mixerChannelLimit - 2;   ///< any channel to any other (ADR-0069)

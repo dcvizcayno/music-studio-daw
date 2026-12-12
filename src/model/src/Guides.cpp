@@ -1,6 +1,7 @@
 #include <ms/model/Guides.h>
 
 #include <ms/model/Roles.h>
+#include <ms/model/Stage.h>
 
 #include <algorithm>
 #include <cmath>
@@ -50,7 +51,8 @@ namespace ms::model::guides
     bool isKnownCheck (std::string_view check) noexcept
     {
         const auto [name, arg] = parse (check);
-        if (check.empty() || check == "manual" || name == "rolesSet" || name == "songKeySet")
+        if (check.empty() || check == "manual" || name == "rolesSet" || name == "songKeySet"
+            || name == "stagePlaced" || name == "roomBus")
             return arg.empty();
         if (name == "masterHasEffect" || name == "masterLastEffect")
             return ! arg.empty();
@@ -89,6 +91,13 @@ namespace ms::model::guides
                     return true;
             return false;
         }
+        if (name == "stagePlaced")
+        {
+            const auto list = stage::stageChannels (p);
+            return ! list.empty() && std::all_of (list.begin(), list.end(), [&p] (int c) { return stage::isPlaced (p, c); });
+        }
+        if (name == "roomBus")
+            return stage::roomBus (p) > 0;
         if (name == "rolesSet")
         {
             bool any = false;

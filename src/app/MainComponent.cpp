@@ -1,5 +1,7 @@
 #include "MainComponent.h"
 #include "GuideLibrary.h"
+
+#include <ms/model/Stage.h>
 #include "views/ExportDialog.h"
 #include "views/SongInfoDialog.h"
 #include "views/MidiImportDialog.h"
@@ -123,7 +125,9 @@ namespace ms::app
             for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &chordsView, &mixer, &takes, &audioEditor, &looper, &score, &routing, &masterView })
                 view->setBounds (r);
             auto tabs = r.removeFromTop (size::panelHeaderHeight + 4).reduced (space::sm, 4);
-            dockTabs.setBounds (tabs.removeFromLeft (dockTabsWidth - space::sm * 2));
+            const auto tabsWidth = dockTabsWidthFor (r.getWidth());
+            dockTabs.setCompact (tabsWidth < dockTabsWidthFull);
+            dockTabs.setBounds (tabs.removeFromLeft (tabsWidth - space::sm * 2));
             maximiseDock.setBounds (tabs.removeFromLeft (28).translated (space::xs, 0));
         };
 
@@ -340,9 +344,20 @@ namespace ms::app
                     setArrangementShown (1);
                 showDock (dock);
                 if (dock == Dock::mixer)
+                {
+                    mixer.setStageMode (false);
                     mixer.selectChannel (0);
+                }
                 return;
             }
+        if (view == "stage")
+        {
+            if (arrangementHidden)
+                setArrangementShown (1);
+            showDock (Dock::mixer);
+            mixer.setStageMode (true);
+            return;
+        }
         if (view == "arrangement" && arrangementHidden)
             setArrangementShown (1);
     }
@@ -412,6 +427,16 @@ namespace ms::app
         if (name == "openExport")
         {
             exportSong();
+            return;
+        }
+        if (name == "stagePlaceAll")
+        {
+            showGuideView ("stage");
+            studio.checkpoint();
+            const auto n = model::stage::placeAll (studio.project());
+            studio.changed();
+            studio.setMessage (n == 0 ? juce::String ("No channel has a role yet: set one with the mixer strip menu > Role")
+                                      : "Placed " + juce::String (n) + (n == 1 ? " channel" : " channels") + " by role (Ctrl+Z undoes it)");
             return;
         }
         if (name == "showDock")
@@ -2545,6 +2570,44 @@ namespace ms::app
             setLook (guideLook, false);
             toggleGuides();
             shoot ("69-master-wide");   // the whole width, details under each check
+
+            // Stage (ADR-0079): a band placed by role, one part not placed yet, two parts crowding.
+            {
+                auto& s = studio.project();
+                for (const auto* name : { "Kick", "Snare", "Bass", "Lead vocal", "BGV 1", "BGV 2", "Acoustic gtr", "Electric gtr", "Pad", "Keys", "Field rec" })   // "Field rec" has no role: left unplaced (hollow)
+                {
+                    model::MixerChannel m;
+                    m.name = name;
+                    s.mixer.push_back (m);
+                    const auto t = s.addTrack (name, model::TrackKind::audio);
+                    s.findTrack (t)->mixerChannel = static_cast<int> (s.mixer.size()) - 1;
+                }
+                auto channelNamed = [&s] (const char* name)
+                {
+                    for (int c = 1; c < static_cast<int> (s.mixer.size()); ++c)
+                        if (s.mixer[static_cast<size_t> (c)].name == name)
+                            return c;
+                    return -1;
+                };
+                (void) model::stage::placeAll (s);
+                const auto keys = channelNamed ("Keys");
+                const auto piano = channelNamed ("Acoustic Grand Piano");
+                if (keys > 0 && piano > 0)   // Keys pushed onto the piano's spot: a crowded pair
+                    (void) model::stage::place (s, keys, model::stage::placementOf (s, piano));
+                studio.changed();
+                showGuideView ("stage");
+                mixer.selectChannel (channelNamed ("Pad"));
+                showGuide ("stage");
+                guides.expandStep (2);
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    shoot ("70-stage-" + look.id);
+                }
+                setLook (guideLook, false);
+                toggleGuides();
+                mixer.setStageMode (false);
+            }
             studio.project() = before;
             loopFile.deleteFile();
             studio.changed();

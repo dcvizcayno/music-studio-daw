@@ -51,7 +51,8 @@ juce_add_binary_data(ms_guide_data
     HEADER_NAME GuideData.h
     NAMESPACE GuideData
     SOURCES
-        ${PROJECT_SOURCE_DIR}/resources/guides/mastering.json)
+        ${PROJECT_SOURCE_DIR}/resources/guides/mastering.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/stage.json)
 add_library(ms_guides STATIC GuideLibrary.cpp)
 target_include_directories(ms_guides PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_guides PUBLIC ms_model ms_juce PRIVATE ms_guide_data)
@@ -113,6 +114,7 @@ target_sources(MusicStudio PRIVATE
     views/LyricsLane.cpp
     views/GuidePanel.cpp
     views/MasterView.cpp
+    views/StageView.cpp
     views/ChordsView.cpp
     views/RoutingView.cpp
     views/VideoViews.cpp

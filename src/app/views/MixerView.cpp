@@ -1,5 +1,6 @@
 #include <ms/model/Roles.h>
 #include "MixerView.h"
+#include "StageView.h"
 
 #include "EffectEditor.h"
 #include "EffectPicker.h"
@@ -1443,6 +1444,15 @@ namespace ms::app
         addChannelButton.onClick = [this] { showChannelMenu(); };
         addAndMakeVisible (addChannelButton);
 
+        stage = std::make_unique<StageView> (studio);
+        stage->currentChannel = [this] { return current; };
+        stage->onSelect = [this] (int c) { selectChannel (c); };
+        addChildComponent (*stage);
+        stageButton.setLabel ("Stage");
+        stageButton.setFlat (true);
+        stageButton.onClick = [this] { setStageMode (! stageMode); };
+        addAndMakeVisible (stageButton);
+
         panelButton.setLabel ("Panel");
         panelButton.setFlat (true);
         panelButton.setClickingTogglesState (false);
@@ -1581,6 +1591,11 @@ namespace ms::app
         for (const auto* r : { row.get(), leftRow.get(), rightRow.get() })
             const_cast<StripRow*> (r)->repaintStrips();
         master->repaint();
+        if (stage != nullptr)
+        {
+            stage->resized();   // refreshes the buttons for the new channel
+            stage->repaint();
+        }
     }
 
     void MixerView::moveCurrent (int direction)
@@ -1677,6 +1692,8 @@ namespace ms::app
         drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
         g.setColour (colour::hairline);
         g.fillRect (master->getX() - space::sm, headerBarHeight, 1, getHeight() - headerBarHeight);
+        if (stageMode)
+            return;
         if (leftRow->getWidth() > 0)
             g.fillRect (leftRow->getRight(), headerBarHeight, 1, getHeight() - headerBarHeight);
         if (rightRow->getWidth() > 0)
@@ -1687,7 +1704,9 @@ namespace ms::app
     {
         auto r = getLocalBounds();
         r.removeFromTop (headerBarHeight);
-        if (panelShown)
+        // The Stage needs the width; its side column shows the selected channel's placement.
+        panel->setVisible (panelShown && ! stageMode);
+        if (panelShown && ! stageMode)
             panel->setBounds (r.removeFromRight (ChannelPanel::preferredWidth));
         master->setBounds (r.removeFromRight (size::stripWidth + 34).reduced (space::sm, space::sm));
         r.removeFromRight (space::sm);
@@ -1702,9 +1721,23 @@ namespace ms::app
             leftWidth = static_cast<int> (leftWidth * scale);
             rightWidth = static_cast<int> (rightWidth * scale);
         }
+        stage->setBounds (r);
+        stage->setVisible (stageMode);
+        for (juce::Component* c : { static_cast<juce::Component*> (leftRow.get()), static_cast<juce::Component*> (rightRow.get()),
+                                    static_cast<juce::Component*> (&viewport) })
+            c->setVisible (! stageMode);
         leftRow->setBounds (r.removeFromLeft (leftWidth).withHeight (r.getHeight()));
         rightRow->setBounds (r.removeFromRight (rightWidth));
         viewport.setBounds (r);
+    }
+
+    void MixerView::setStageMode (bool on)
+    {
+        stageMode = on;
+        stageButton.setToggleState (on, juce::dontSendNotification);
+        panelButton.setEnabled (! on);   // the Stage's own side column replaces the channel panel
+        layoutRows();
+        repaint();
     }
 
     void MixerView::resized()
@@ -1714,6 +1747,8 @@ namespace ms::app
         bar.removeFromRight (space::xs);
         panelButton.setBounds (bar.removeFromRight (78));
         panelButton.setToggleState (panelShown, juce::dontSendNotification);
+        bar.removeFromRight (space::xs);
+        stageButton.setBounds (bar.removeFromRight (80));
         layoutRows();
         rebuild();
     }

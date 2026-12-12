@@ -199,6 +199,8 @@ namespace ms::ui
 
         void setSelected (int index, bool notify = false);
         [[nodiscard]] int getSelected() const noexcept { return selected; }
+        /** Icons only (each item's label moves into its tooltip); items without an icon keep their label. */
+        void setCompact (bool c) { if (compact != c) { compact = c; repaint(); } }
         std::function<void (int)> onChange;
 
         void paint (juce::Graphics&) override;
@@ -211,6 +213,7 @@ namespace ms::ui
         int indexAt (juce::Point<int>) const;
         std::vector<Item> items;
         int selected = 0, hover = -1;
+        bool compact = false;
     };
 
     /** Fills an icon path into a box, keeping proportions. */

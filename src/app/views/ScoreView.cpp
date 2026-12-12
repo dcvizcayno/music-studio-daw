@@ -924,7 +924,7 @@ namespace ms::app
         zoomInButton.setBounds (edit.removeFromRight (28));
         zoomLabel.setBounds (edit.removeFromRight (52));
         zoomOutButton.setBounds (edit.removeFromRight (28));
-        bar.removeFromLeft (dockTabsWidth + 28);
+        bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         saveButton.setBounds (bar.removeFromRight (76));
         bar.removeFromRight (space::sm);
         chordBox.setBounds (bar.removeFromRight (136));

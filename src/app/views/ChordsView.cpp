@@ -819,7 +819,7 @@ namespace ms::app
     {
         auto r = getLocalBounds();
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
-        bar.removeFromLeft (dockTabsWidth + 28);
+        bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         makePartButton.setBounds (bar.removeFromRight (110));
         bar.removeFromRight (space::xs);
         updateButton.setBounds (bar.removeFromRight (124));

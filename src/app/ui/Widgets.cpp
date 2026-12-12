@@ -1066,7 +1066,10 @@ namespace ms::ui
 
     juce::String Segmented::getTooltip()
     {
-        return hover >= 0 ? items[static_cast<size_t> (hover)].tooltip : juce::String();
+        if (hover < 0)
+            return {};
+        const auto& item = items[static_cast<size_t> (hover)];
+        return compact && ! item.icon.isEmpty() && item.label.isNotEmpty() ? item.label + ": " + item.tooltip : item.tooltip;
     }
 
     void Segmented::paint (juce::Graphics& g)
@@ -1096,21 +1099,22 @@ namespace ms::ui
             }
 
             const auto f = font (type::label, Weight::medium);
-            const auto textWidth = juce::GlyphArrangement::getStringWidth (f, item.label);
             const bool hasIcon = ! item.icon.isEmpty();   // text-only segments use the whole cell
+            const auto label = compact && hasIcon ? juce::String() : item.label;
+            const auto textWidth = juce::GlyphArrangement::getStringWidth (f, label);
             const auto iconSize = hasIcon ? 16.0f : 0.0f;
-            const auto total = iconSize + (item.label.isNotEmpty() ? (hasIcon ? 6.0f : 0.0f) + textWidth : 0.0f);
+            const auto total = iconSize + (label.isNotEmpty() ? (hasIcon ? 6.0f : 0.0f) + textWidth : 0.0f);
             auto row = cell.withSizeKeepingCentre (std::min (total, cell.getWidth()), cell.getHeight());
             const auto fg = on ? colour::text : colour::textDim;
             if (hasIcon)
                 drawIcon (g, item.icon, row.removeFromLeft (iconSize).withSizeKeepingCentre (iconSize, iconSize), on ? colour::accent : fg);
-            if (item.label.isNotEmpty())
+            if (label.isNotEmpty())
             {
                 if (hasIcon)
                     row.removeFromLeft (6.0f);
                 g.setColour (fg);
                 g.setFont (f);
-                g.drawText (item.label, row, juce::Justification::centredLeft, false);
+                g.drawText (label, row, juce::Justification::centredLeft, false);
             }
         }
     }

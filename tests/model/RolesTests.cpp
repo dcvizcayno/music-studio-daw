@@ -31,6 +31,9 @@ TEST_CASE ("Roles are guessed from common channel names", "[roles]")
     CHECK (guessFromName ("Vox double") == Role::backingVocal);
     CHECK (guessFromName ("Guitar double") == Role::electricGuitar);
     CHECK (guessFromName ("Kick 2") == Role::kick);
+    CHECK (guessFromName ("Acoustic Grand Piano") == Role::piano);
+    CHECK (guessFromName ("Electric Piano 1") == Role::piano);
+    CHECK (guessFromName ("Acoustic gtr") == Role::acousticGuitar);
     CHECK (guessFromName ("Bass drum") == Role::kick);
     CHECK (guessFromName ("Snare") == Role::snare);
     CHECK (guessFromName ("Clap") == Role::snare);

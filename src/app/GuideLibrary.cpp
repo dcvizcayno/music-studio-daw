@@ -109,4 +109,23 @@ namespace ms::app::guides
                 return &g;
         return nullptr;
     }
+
+    bool isKnownView (const std::string& view)
+    {
+        static const std::set<std::string> views { "", "rack", "pianoRoll", "chords", "mixer", "takes", "audio", "looper",
+                                                   "score", "routing", "master", "stage", "arrangement" };
+        return views.count (view) != 0;
+    }
+
+    bool isKnownAction (const std::string& action)
+    {
+        const auto colon = action.find (':');
+        const auto name = action.substr (0, colon);
+        const auto arg = colon == std::string::npos ? std::string() : action.substr (colon + 1);
+        if (name == "addMasterEffect")
+            return arg == "eq" || arg == "compressor" || arg == "limiter";
+        if (name == "showDock")
+            return ! arg.empty() && isKnownView (arg);
+        return arg.empty() && (name == "openLoudness" || name == "openExport" || name == "stagePlaceAll");
+    }
 }

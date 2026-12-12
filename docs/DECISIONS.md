@@ -901,6 +901,23 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - The dock's view switcher is 730 px wide (10 tabs). Stage and the Frequency guide (G2, G3) will need a different home than more tabs.
   - Tests: `tests/model/MasteringTests.cpp` (checks, statuses, matching, versions, bands) and `tests/app/MasterAnalysisTests.cpp` (a tone's loudness, bands and short-term curve; out-of-phase bass; a reference file; a song rendered with a limiter on the master; empty songs refused). Screenshots 68 (all looks, with the guide open) and 69 (full width).
 
+## ADR-0079: Stage: place every part left to right and front to back (guided workflows G2)
+
+- **Status:** Accepted (12 Dec 2026). Third part of the guided workflows plan Daniel approved.
+- **Context:** People mix by imagining a stage: who stands in the middle, who stands left or right, who is near and who is at the back. The mixer had pan, volume, an EQ and sends, but nothing that showed the whole band at once or turned "further back" into settings.
+- **Decision:**
+  - `model::stage` (pure, tested): a `Placement` is an angle (-1 left to +1 right) and a depth (0 front to 1 back). Placing a channel sets its pan from the angle and, for depth, trims its fader by up to 6 dB, lowers a high shelf at 6 kHz by up to 6 dB and sends it to a shared "Room bus" (a reverb bus made on first use) from -30 dB at the front to -6 dB at the back. Only the change from the previous depth is applied to the fader, so a person's own balance is kept. The depth is saved on the channel (`stageDepth`, absent until placed).
+  - Suggestions per role: each of the track roles has its own spot (lead vocal, kick, snare and bass in the centre front; guitars, keys and backing vocals to the sides; pads, strings and effects further back). "Place all by role" places every channel with a role and nudges a part that would land on another part's spot to the mirror side, then further out and back. Two parts closer than 0.12 in angle and 0.15 in depth are "crowded", except two parts that are both centred.
+  - The Stage is a mode of the mixer (a "Stage" button in its header), not another dock tab: a half circle with a dot per channel in its colour (hollow until placed), drag to move (one undo step), double-click to go to the suggested spot, dashed warning lines between crowded parts, and a side column with the selected channel's side, depth, fader, room send and high shelf, the crowded pairs, and Suggest, Front centre and Place all by role. Names that would overlap another name or a dot are left out; the tooltip names every dot.
+  - A Stage guide (`resources/guides/stage.json`, six steps): roles, anchor the centre (with a Place all by role action), spread, push back (done when a Room bus exists), place every part (done when every part is placed), listen in mono.
+  - Guide files are checked against the views and actions the app knows (`GuideLibrary::isKnownView`, `isKnownAction`), so a typo in a guide fails a test.
+  - Dock tabs show icons only (labels in tooltips) when the dock is narrower than 1200 px, so the views' own controls never sit under them.
+  - Role guessing checks piano words before guitar words, so "Acoustic Grand Piano" and "Electric Piano 1" are piano.
+- **Consequences:**
+  - Depth uses the channel's EQ high shelf; a person who set that shelf by hand will see it changed when they move the dot. The Room bus is an ordinary effects bus, so it can be edited or deleted like any other.
+  - Width is not part of placement yet (the mixer has no per-channel width control).
+  - Tests: `tests/model/StageTests.cpp` (placement settings, fader trims, room sends, suggestions, a full band of 18 parts with nothing crowded, guide checks), role and guide library tests, the stage depth round trip. Screenshot 70 (all looks).
+
 ---
 
 ## Dependency and licence register
