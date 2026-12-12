@@ -1313,3 +1313,57 @@ TEST_CASE ("Samplers in one cut group stop each other; solo silences the rest (A
     CHECK (peakBetween (solo, 0.5, 1.5) > 0.05f);
     folder.deleteRecursively();
 }
+
+TEST_CASE ("Browser preview plays a file after the master, then stops by itself", "[player][browser]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project empty;
+    player.setProject (empty);
+    CHECK_FALSE (player.isPreviewingAudio());
+
+    // Half a second of a 440 Hz tone at 24 kHz, so the preview resamples to the device rate.
+    auto asset = std::make_shared<engine::AudioAsset>();
+    asset->sampleRate = 24000.0;
+    asset->buffer.setSize (1, 12000);
+    for (int i = 0; i < 12000; ++i)
+        asset->buffer.setSample (0, i, 0.5f * static_cast<float> (std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * i / 24000.0)));
+
+    SECTION ("A cut-short preview fades and stops at the limit")
+    {
+        player.previewAudio (asset, 0.25, 1.0f);
+        CHECK (player.isPreviewingAudio());
+        const auto r = render (player, static_cast<int> (0.4 * sr / block));
+        CHECK (r.finite());
+        const auto at = [&] (double seconds) { return static_cast<size_t> (seconds * sr); };
+        float early = 0.0f, late = 0.0f;
+        for (auto i = at (0.05); i < at (0.2); ++i)
+            early = std::max (early, std::fabs (r.left[i]));
+        for (auto i = at (0.26); i < r.left.size(); ++i)
+            late = std::max (late, std::fabs (r.left[i]));
+        CHECK (early > 0.45f);
+        CHECK (early < 0.55f);          // played at the file's level, not through a fader
+        CHECK (late == 0.0f);           // stopped at 0.25 s
+        CHECK (std::fabs (r.left[at (0.25) - 2]) < 0.05f);   // faded into the cut
+        CHECK (r.right[at (0.1)] == r.left[at (0.1)]);       // mono file on both sides
+        CHECK_FALSE (player.isPreviewingAudio());
+    }
+
+    SECTION ("The whole file plays without a limit, and stop silences it")
+    {
+        player.previewAudio (asset, 0.0, 1.0f);
+        const auto r = render (player, static_cast<int> (0.45 * sr / block));
+        CHECK (std::fabs (r.left[static_cast<size_t> (0.4 * sr)]) + std::fabs (r.left[static_cast<size_t> (0.4 * sr) + 20]) > 0.0f);
+        CHECK (player.isPreviewingAudio());
+        player.stopPreviewAudio();
+        CHECK_FALSE (player.isPreviewingAudio());
+        CHECK (render (player, 8).peak() == 0.0f);
+    }
+
+    SECTION ("The preview does not reach the master meter")
+    {
+        player.previewAudio (asset, 0.0, 1.0f);
+        render (player, 20);
+        CHECK (player.takeChannelPeak (0).left == 0.0f);
+    }
+}

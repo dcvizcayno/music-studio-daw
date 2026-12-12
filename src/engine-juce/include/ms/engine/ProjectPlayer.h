@@ -98,6 +98,15 @@ namespace ms::engine
         /** Plays a note on one instrument immediately (step and piano roll previews). */
         void previewNote (model::Id instrument, int key, float velocity, bool isNoteOn) noexcept;
 
+        /** Browser preview (ADR-0066): plays a decoded file straight to the main output pair,
+            after the master and its meters, so auditioning never changes the mix, the loudness
+            reading or a recording. Replaces a preview that is playing. `maxSeconds` <= 0 plays
+            the whole file; otherwise it stops there with a 10 ms fade. Message thread. */
+        void previewAudio (std::shared_ptr<const AudioAsset> asset, double maxSeconds, float gain = 0.7f);
+        void stopPreviewAudio();
+        /** True while a preview is sounding. */
+        [[nodiscard]] bool isPreviewingAudio() const noexcept { return previewSounding.load (std::memory_order_relaxed); }
+
         /** MIDI from hardware inputs is played on this instrument. */
         void setLiveInstrument (model::Id instrument) noexcept { liveInstrument.store (instrument); }
 
@@ -277,6 +286,15 @@ namespace ms::engine
             std::uint8_t data[3] {};
         };
 
+        struct AudioPreview
+        {
+            std::shared_ptr<const AudioAsset> asset;
+            double endFrame = 0.0;   ///< in the asset's frames
+            float gain = 0.7f;
+        };
+        void renderPreview (float* const* outputs, int numOutputs, int numSamples) noexcept;
+        void retirePreviewLocked();
+
         void renderChunk (Snapshot&, float* const* outputs, int numOutputs, int offset, int numSamples, const juce::MidiBuffer* liveMidi) noexcept;
         void scheduleSegment (Snapshot&, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept;
         void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
@@ -356,6 +374,14 @@ namespace ms::engine
         const float* const* blockInputs = nullptr;   // the current process() call's audio input
         int blockNumInputs = 0;
         double clickPhase = 0.0, clickEnv = 0.0, clickFreq = 1000.0;
+
+        // Browser preview: published like snapshots, retired once the audio thread moved on.
+        std::unique_ptr<AudioPreview> ownedPreview;                    // message thread, under runtimeMutex
+        std::vector<std::pair<std::unique_ptr<AudioPreview>, std::uint64_t>> retiredPreviews;
+        std::atomic<AudioPreview*> preview { nullptr };
+        std::atomic<bool> previewSounding { false };
+        AudioPreview* previewSeen = nullptr;                           // audio thread
+        double previewPos = 0.0;                                       // audio thread, asset frames
 
         // Looper
         struct LoopRecording;

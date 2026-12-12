@@ -5,6 +5,7 @@
 #include "views/AssistantPanel.h"
 #include "views/AudioEditorView.h"
 #include "views/BrowserPanel.h"
+#include "views/PluginPicker.h"
 #include "views/MixerView.h"
 #include "views/PatternView.h"
 #include "views/PianoRollView.h"
@@ -38,6 +39,7 @@ namespace ms::app
 
         void showDock (Dock);
         void toggleBrowser();
+        void searchBrowser();   ///< Ctrl+F: shows the browser and puts the keyboard in its search
         void toggleAssistant();
         /** Opens the co-producer if needed and puts the cursor in its prompt box. */
         void quickPrompt();
@@ -99,6 +101,7 @@ namespace ms::app
         Studio studio;
         TransportBar transport { studio };
         BrowserPanel browser { studio };
+        PluginPicker pluginPicker { studio };
         ArrangementView arrangement { studio };
         PatternView rack { studio };
         PianoRollView pianoRoll { studio };
