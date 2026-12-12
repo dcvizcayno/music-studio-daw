@@ -6,6 +6,7 @@
 #include "views/AudioEditorView.h"
 #include "views/BrowserPanel.h"
 #include "views/PluginPicker.h"
+#include "views/MasterView.h"
 #include "views/MixerView.h"
 #include "views/PatternView.h"
 #include "views/PianoRollView.h"
@@ -30,8 +31,8 @@ namespace ms::app
                                 private juce::Timer
     {
     public:
-        enum class Dock { rack = 0, pianoRoll = 1, chords = 2, mixer = 3, takes = 4, audio = 5, looper = 6, score = 7, routing = 8 };
-        static constexpr int dockCount = 9;
+        enum class Dock { rack = 0, pianoRoll = 1, chords = 2, mixer = 3, takes = 4, audio = 5, looper = 6, score = 7, routing = 8, master = 9 };
+        static constexpr int dockCount = 10;
 
         MainComponent();
         ~MainComponent() override;
@@ -122,6 +123,7 @@ namespace ms::app
         ChordsView chordsView { studio };
         ScoreView score { studio };
         RoutingView routing { studio };
+        MasterView masterView { studio };
         AssistantPanel assistant { studio };
         GuidePanel guides { studio };
         /** Runs a guide step's action ("addMasterEffect:limiter", "openExport" ...). */
@@ -137,7 +139,8 @@ namespace ms::app
                                    { "Audio", ui::icons::wave(), "Edit the selected audio clip's sound (F5)" },
                                    { "Looper", ui::icons::pads(), "Record and launch loops in time with the song (F4)" },
                                    { "Score", ui::icons::score(), "The selected instrument as sheet music (F3)" },
-                                   { "Routing", ui::icons::routing(), "Where every channel goes: graph and matrix (F2)" } } };
+                                   { "Routing", ui::icons::routing(), "Where every channel goes: graph and matrix (F2)" },
+                                   { "Master", ui::icons::limit(), "Finish the song: loudness, reference, checks and versions" } } };
         ui::IconButton maximiseDock { "Give the dock more room", ui::icons::arrange() };
 
         struct DockHolder final : juce::Component

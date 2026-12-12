@@ -1,0 +1,96 @@
+#pragma once
+
+#include "ViewUtils.h"
+
+#include <ms/model/Mastering.h>
+
+#include <atomic>
+#include <memory>
+
+namespace ms::app
+{
+    /** The Master tab (ADR-0078): the seven mastering steps as a rail, the song's loudness and
+        peaks measured through the master chain, its tonal balance beside a reference track
+        played back at the same loudness, plain-language checks for each step, and export of
+        the master, instrumental, a cappella and a mix for mastering in one go. Measuring and
+        exporting render offline in the background; playback is untouched. */
+    class MasterView final : public juce::Component,
+                             public juce::TooltipClient,
+                             private Studio::Listener,
+                             private juce::Timer
+    {
+    public:
+        explicit MasterView (Studio&);
+        ~MasterView() override;
+
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseMove (const juce::MouseEvent&) override;
+        void mouseExit (const juce::MouseEvent&) override;
+        juce::String getTooltip() override;
+
+        /** Starts measuring the song (ignored while a measure runs). */
+        void measure();
+        /** Loads a reference track and measures it. Returns an error, or an empty string. */
+        juce::String setReference (const juce::File&);
+        void clearReference();
+        /** Screenshots and tests: show these numbers as if measured. */
+        void setMeasures (const model::mastering::Measure& master, const model::mastering::Measure& reference,
+                          const juce::String& referenceName);
+        /** Waits for a running measure (screenshots and tests). */
+        void waitForMeasure();
+
+        [[nodiscard]] const model::mastering::Measure& masterMeasure() const noexcept { return master; }
+        [[nodiscard]] int targetIndex() const noexcept { return targetChoice.getSelected(); }
+
+        /** A step on the rail was clicked: open it in the Mastering guide. */
+        std::function<void (const std::string& stepId)> onOpenStep;
+        /** "Export..." for a single file: the normal export dialog. */
+        std::function<void()> onExport;
+
+    private:
+        class VersionsPanel;
+        struct Job;
+
+        void projectChanged() override;
+        void timerCallback() override;
+        void chooseReference();
+        void playReference (bool on);
+        void showVersions();
+        void exportVersions (std::vector<model::mastering::Version>, const juce::File& folder);
+        void finishMeasure (model::mastering::Measure, juce::String error, int generation);
+
+        [[nodiscard]] float targetLufs() const;
+        [[nodiscard]] float ceilingDbtp() const;
+        [[nodiscard]] juce::Rectangle<int> railArea() const;
+        [[nodiscard]] int stepAt (juce::Point<int>) const;
+
+        void paintRail (juce::Graphics&, juce::Rectangle<int>);
+        void paintLoudness (juce::Graphics&, juce::Rectangle<int>);
+        void paintBalance (juce::Graphics&, juce::Rectangle<int>);
+        void paintChecks (juce::Graphics&, juce::Rectangle<int>);
+
+        Studio& studio;
+        ui::Segmented targetChoice;
+        juce::TextButton referenceButton { "Reference..." }, measureButton { "Measure" }, versionsButton { "Versions..." };
+        ui::IconButton refToggle { "Play the reference", ui::icons::listen() };
+
+        model::mastering::Measure master, reference;
+        juce::String referenceName;
+        juce::AudioBuffer<float> referenceAudio;
+        double referenceRate = 0.0;
+        bool playingReference = false;
+
+        std::shared_ptr<Job> job;          ///< the running measure or export, if any
+        juce::String status;               ///< a line under the header: progress, errors, results
+        bool stale = false;                ///< the song changed since the last measure
+        int generation = 0;
+        int hoverStep = -1;
+        /** Check rows as last painted (for tooltips when the details do not fit). */
+        std::vector<std::pair<juce::Rectangle<int>, juce::String>> checkRows;
+        std::unique_ptr<juce::FileChooser> chooser;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MasterView)
+    };
+}

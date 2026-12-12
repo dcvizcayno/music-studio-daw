@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "GuideLibrary.h"
 #include "views/ExportDialog.h"
 #include "views/SongInfoDialog.h"
 #include "views/MidiImportDialog.h"
@@ -39,7 +40,7 @@ namespace ms::app
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
-            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane, cmdGuides,
+            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane, cmdGuides, cmdMaster,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
@@ -103,13 +104,23 @@ namespace ms::app
         dockHolder.addChildComponent (score);
         dockHolder.addChildComponent (routing);
         routing.onShowInMixer = [this] (int) { showDock (Dock::mixer); };
+        dockHolder.addChildComponent (masterView);
+        masterView.onOpenStep = [this] (const std::string& step)
+        {
+            showGuide ("mastering");
+            if (const auto* g = guides::find ("mastering"))
+                for (size_t i = 0; i < g->steps.size(); ++i)
+                    if (g->steps[i].id == step)
+                        guides.expandStep (static_cast<int> (i));
+        };
+        masterView.onExport = [this] { runGuideAction ("openExport"); };
         dockHolder.addAndMakeVisible (dockTabs);
         dockHolder.addAndMakeVisible (maximiseDock);
         dockHolder.onResize = [this]
         {
             // The switcher sits over the left part of the docked view's header row.
             auto r = dockHolder.getLocalBounds();
-            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &chordsView, &mixer, &takes, &audioEditor, &looper, &score, &routing })
+            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &chordsView, &mixer, &takes, &audioEditor, &looper, &score, &routing, &masterView })
                 view->setBounds (r);
             auto tabs = r.removeFromTop (size::panelHeaderHeight + 4).reduced (space::sm, 4);
             dockTabs.setBounds (tabs.removeFromLeft (dockTabsWidth - space::sm * 2));
@@ -275,6 +286,7 @@ namespace ms::app
         looper.setVisible (d == Dock::looper);
         score.setVisible (d == Dock::score);
         routing.setVisible (d == Dock::routing);
+        masterView.setVisible (d == Dock::master);
         dockTabs.toFront (false);
         maximiseDock.toFront (false);
     }
@@ -319,7 +331,8 @@ namespace ms::app
     {
         static const std::pair<const char*, Dock> docks[] {
             { "rack", Dock::rack }, { "pianoRoll", Dock::pianoRoll }, { "chords", Dock::chords }, { "mixer", Dock::mixer },
-            { "takes", Dock::takes }, { "audio", Dock::audio }, { "looper", Dock::looper }, { "score", Dock::score }, { "routing", Dock::routing } };
+            { "takes", Dock::takes }, { "audio", Dock::audio }, { "looper", Dock::looper }, { "score", Dock::score }, { "routing", Dock::routing },
+            { "master", Dock::master } };
         for (const auto& [name, dock] : docks)
             if (view == name)
             {
@@ -982,6 +995,7 @@ namespace ms::app
             m.addItem (item (cmdTakes, "Takes", keyText (keys::Action::takes), true, currentDock == Dock::takes));
             m.addItem (item (cmdMixer, "Mixer", keyText (keys::Action::mixer), true, currentDock == Dock::mixer));
             m.addItem (item (cmdRouting, "Routing", keyText (keys::Action::routing), true, currentDock == Dock::routing));
+            m.addItem (item (cmdMaster, "Master", {}, true, currentDock == Dock::master));
             m.addItem (item (cmdBigDock, "Larger dock", {}, true, dockLarge));
             m.addSeparator();
             {
@@ -1145,6 +1159,7 @@ namespace ms::app
             case cmdLooper:       showDock (Dock::looper); break;
             case cmdScore:        showDock (Dock::score); break;
             case cmdRouting:      showDock (Dock::routing); break;
+            case cmdMaster:       showDock (Dock::master); break;
             case cmdChords:       showDock (Dock::chords); chordsView.grabKeyboardFocus(); break;
             case cmdChordLane:    chords::setLaneShown (studio, ! studio.project().chordLaneShown); break;
             case cmdLyricsLane:   LyricsLane::setShown (studio, ! studio.project().lyricsLaneShown); break;
@@ -2474,9 +2489,64 @@ namespace ms::app
                 setLook (look.id, false);
                 shoot ("67-guide-mastering-" + look.id);
             }
+            // The Master tab (ADR-0078): the song measured through an EQ and a limiter, beside a
+            // made-up reference that is a little brighter and has more sub.
+            runGuideAction ("addMasterEffect:limiter");
+            guides.expandStep (3);
+            // A made-up loop with bass, chords and hats, so the meters have something to read.
+            const auto loopFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio screenshot master loop.wav");
+            {
+                constexpr double rate = 48000.0;
+                juce::AudioBuffer<float> loop (2, static_cast<int> (rate * 8.0));
+                juce::Random rng (11);
+                const double chord[] { 220.0, 277.2, 329.6 };
+                for (int i = 0; i < loop.getNumSamples(); ++i)
+                {
+                    const auto t = i / rate;
+                    const auto beatPos = std::fmod (t, 0.5);
+                    auto l = 0.35 * std::sin (juce::MathConstants<double>::twoPi * 55.0 * t) * std::exp (-beatPos * 4.0);
+                    auto r = l;
+                    for (size_t k = 0; k < std::size (chord); ++k)
+                    {
+                        const auto v = 0.08 * std::sin (juce::MathConstants<double>::twoPi * chord[k] * t);
+                        l += v * (k == 0 ? 1.0 : 0.7);
+                        r += v * (k == 2 ? 1.0 : 0.7);
+                    }
+                    const auto hat = std::fmod (t + 0.25, 0.5) < 0.03 ? 0.12 * (rng.nextFloat() * 2.0 - 1.0) : 0.0;
+                    loop.setSample (0, i, static_cast<float> (l + hat * 0.8));
+                    loop.setSample (1, i, static_cast<float> (r + hat));
+                }
+                if (writeFloatWav (loopFile, loop, rate).ok())
+                {
+                    auto& s = studio.project();
+                    const auto t = s.addTrack ("Loop");
+                    const auto beats = 8.0 * s.bpm / 60.0;
+                    for (int k = 0; k < 3; ++k)
+                        (void) s.addAudioClip (t, loopFile.getFullPathName().toStdString(), beats * k, beats);
+                    studio.changed();
+                }
+            }
+            showDock (Dock::master);
+            masterView.measure();
+            masterView.waitForMeasure();
+            auto ref = masterView.masterMeasure();
+            if (ref.valid)
+            {
+                ref.integratedLufs += 1.0f;
+                for (size_t b = 0; b < ref.bandDb.size(); ++b)
+                    ref.bandDb[b] = juce::jlimit (-36.0f, 0.0f, ref.bandDb[b] + (b == 0 ? 4.0f : b >= 5 ? 3.0f : -0.5f));
+                masterView.setMeasures (masterView.masterMeasure(), ref, "Night Drive (mine)");
+            }
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("68-master-" + look.id);
+            }
             setLook (guideLook, false);
             toggleGuides();
+            shoot ("69-master-wide");   // the whole width, details under each check
             studio.project() = before;
+            loopFile.deleteFile();
             studio.changed();
         }
 

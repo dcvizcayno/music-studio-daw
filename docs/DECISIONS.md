@@ -885,6 +885,22 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Role guesses are English keyword rules; a wrong guess is fixed with the Role menu.
   - Tests: `tests/model/RolesTests.cpp` (roles, checks, progress), `tests/app/GuideLibraryTests.cpp` (built-in guides parse, broken files refused, roles and ticks survive a save). Screenshots 65 (Afterglow), 66 (guide list) and 67 (Mastering guide), each in every look, plus Afterglow versions of the per-look screenshots.
 
+## ADR-0078: The Master tab: measured checks, a level-matched reference and versions (guided workflows G1b)
+
+- **Status:** Accepted (12 Dec 2026). Second part of the guided workflows plan Daniel approved.
+- **Context:** The Mastering guide (ADR-0077) explains the seven steps, but the app could only show live loudness on the master strip. Finishing a song needs the whole song measured through the master chain, a comparison with a song the person likes at the same loudness, and the versions people deliver (instrumental, a cappella, a mix for an outside engineer).
+- **Decision:**
+  - `model::mastering` (pure, tested without audio): seven bands that match the band tokens; `Measure` (integrated loudness, true and sample peak, loudness range, short-term loudness each second, peak before the master's effects, low-end mono share below 120 Hz, mono loss, the level of the last 50 ms, band levels); `checks()` turns a measure and the song into plain-language checks per step (headroom into the master, low end centred, limiter in the last slot, true peak under the target's ceiling, loudness near the target, mono loss, the ending, and a manual "heard on other systems" row that follows the guide's Verify tick); `matchGainDb()` (reference gain, clamped to -24..+12 dB); `makeVersion()` (instrumental mutes vocal channels and vocal tracks that go straight to the master; a cappella solos vocal channels so their buses still play and mutes everything else that goes straight to the master; both are refused with a reason when no channel has a vocal role).
+  - `app::mastering` (`MasterAnalysis.cpp`, in `ms_export`): renders the song offline with a 2 s tail through a private player (twice: with the master's effects and without them, for the headroom check), measures any stereo buffer with the existing BS.1770 meter plus filters for the bands and the low end, and reads a reference file (up to 10 minutes; mono files are doubled).
+  - The Master tab (`MasterView`, the dock's tenth tab; View > Master): target switch (the Release Check targets), reference picker, "Ref" plays the reference from the playhead's time at the matched gain (stopping the song), Measure (runs in the background, Stop cancels), Versions (a call-out with four toggles; writes 24-bit 48 kHz WAVs to a folder and runs the Release Check on each). Below: the seven steps as a rail (current step in `accent`, done steps ticked; a click opens that step in the Mastering guide), then Loudness (integrated, true peak, short-term curve with the target as a dashed line, loudness range, PLR, peak before the master chain), Tonal balance (band bars in the band colours, the reference as outlines) and Checks. When the dock is short, check rows show the title only and the detail is the row's tooltip; when the song changes after measuring, the tab says the numbers are from before the change.
+  - `Studio::previewBuffer` plays audio held in memory through the preview path, with the gain applied to the copy (the preview player stops at unity).
+  - The Mastering guide's Listen, Measure, Verify and Export steps now point at the Master tab.
+- **Consequences:**
+  - Measuring renders the whole song twice, so it takes a few seconds for a long song; playback is not touched. Plugin instruments are rendered with their current state (as export does).
+  - The reference is compared, never added to the song, and it is not saved with the song (pick it again after reopening).
+  - The dock's view switcher is 730 px wide (10 tabs). Stage and the Frequency guide (G2, G3) will need a different home than more tabs.
+  - Tests: `tests/model/MasteringTests.cpp` (checks, statuses, matching, versions, bands) and `tests/app/MasterAnalysisTests.cpp` (a tone's loudness, bands and short-term curve; out-of-phase bass; a reference file; a song rendered with a limiter on the master; empty songs refused). Screenshots 68 (all looks, with the guide open) and 69 (full width).
+
 ---
 
 ## Dependency and licence register

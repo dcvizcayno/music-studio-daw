@@ -7,7 +7,8 @@
     {
       "id": "listen",
       "title": "Listen first, with fresh ears",
-      "body": "Take a short break, then play the whole song at a moderate level. Note only the big things: too much low end, a harsh top, a part that jumps out. If something is wrong inside the mix, fix it in the mix: mastering cannot pull one instrument back.",
+      "body": "Take a short break, then play the whole song at a moderate level. Note only the big things: too much low end, a harsh top, a part that jumps out. If something is wrong inside the mix, fix it in the mix: mastering cannot pull one instrument back. In the Master tab, add a reference track you like and play it at the same loudness as your song.",
+      "showMe": "master",
       "check": "manual"
     },
     {
@@ -40,22 +41,23 @@
     {
       "id": "measure",
       "title": "Measure loudness and peaks",
-      "body": "Play the loudest part and the whole song, and read the loudness on the master strip. Pick the target for where the song is going. Louder is not better: streaming services turn loud songs down to their own level.",
-      "showMe": "mixer",
+      "body": "Pick the target for where the song is going, then press Measure in the Master tab: it reads the whole song's loudness and true peak through the master chain. Louder is not better: streaming services turn loud songs down to their own level.",
+      "showMe": "master",
       "check": "manual",
       "actions": [ { "id": "openLoudness", "label": "Open the loudness meter" } ]
     },
     {
       "id": "verify",
       "title": "Check it everywhere",
-      "body": "Turn on the master's mono switch for a moment: the vocal and bass should stay clear. Then listen on headphones, on speakers and on a phone. Check the very start and the end for clicks and cut-off tails.",
-      "showMe": "mixer",
+      "body": "Turn on the master's mono switch for a moment: the vocal and bass should stay clear. Then listen on headphones, on speakers and on a phone. Check the very start and the end for clicks and cut-off tails. The Master tab's checks measure the mono loss and the ending for you; tick this step once you have listened.",
+      "showMe": "master",
       "check": "manual"
     },
     {
       "id": "export",
       "title": "Export and run the Release Check",
-      "body": "Keep an uncompressed master (WAV, 24-bit) and make the versions you need from it. Use dither only when you lower the bit depth, for example to 16-bit for CD. The Release Check compares each file with its target.",
+      "body": "Keep an uncompressed master (WAV, 24-bit) and make the versions you need from it. Use dither only when you lower the bit depth, for example to 16-bit for CD. The Release Check compares each file with its target. Export versions in the Master tab writes the master, an instrumental, an a cappella and a mix for mastering in one go.",
+      "showMe": "master",
       "check": "manual",
       "actions": [ { "id": "openExport", "label": "Open Export" } ]
     }
