@@ -18,7 +18,13 @@ namespace ms::app::setup
         inline constexpr const char* songsFolder = "songsFolder";
         inline constexpr const char* sampleFolders = "sampleFolders";    ///< one path per line
         inline constexpr const char* pluginFolders = "pluginFolders";    ///< one path per line
+        inline constexpr const char* audioLogOn = "audioLogOn";          ///< the audio logger (ADR-0084)
+        inline constexpr const char* audioLogMinutes = "audioLogMinutes";
+        inline constexpr const char* audioLogBeforeEffects = "audioLogBeforeEffects";
     }
+
+    /** The audio logger's lengths: 1, 2, 5 or 10 minutes. Anything else becomes the nearest. */
+    [[nodiscard]] int validLogMinutes (int minutes) noexcept;
 
     /** Where songs, samples and extra plugins live (Setup > Files). */
     struct Folders

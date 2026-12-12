@@ -62,6 +62,9 @@ namespace ms::app
             userFolders = setup::loadFolders (settings);
             audio.setMidiInputPlays (settings.getBoolValue (setup::key::midiInputPlays, true));
             audio.projectPlayer().setResampling (dsp::resamplingFromIndex (settings.getIntValue (setup::key::resampling, 1)));
+            loggerSettings.on = settings.getBoolValue (setup::key::audioLogOn, true);
+            loggerSettings.minutes = setup::validLogMinutes (settings.getIntValue (setup::key::audioLogMinutes, 2));
+            loggerSettings.beforeEffects = settings.getBoolValue (setup::key::audioLogBeforeEffects, true);
         }
         if (audio.openSavedDevice (8, 8, savedDevice.get()).failed() && audio.openDefaultDevice (2, 8).failed())
         {
@@ -2159,6 +2162,8 @@ namespace ms::app
     void Studio::timerCallback()
     {
         audio.projectPlayer().collectGarbage();
+        if (audio.projectPlayer().sampleRateInUse() != loggerRate)
+            applyAudioLogger();
         pollLooper();
         pollAutomation();
         drainScoreLog();

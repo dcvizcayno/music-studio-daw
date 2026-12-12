@@ -1,5 +1,7 @@
 #include "SetupSettings.h"
 
+#include <cstdlib>
+
 namespace ms::app::setup
 {
     juce::PropertiesFile::Options appSettingsOptions()
@@ -99,5 +101,15 @@ namespace ms::app::setup
             if (deviceName.containsIgnoreCase (word))
                 return true;
         return false;
+    }
+
+    int validLogMinutes (int minutes) noexcept
+    {
+        constexpr int lengths[] { 1, 2, 5, 10 };
+        int best = 2;
+        for (const auto m : lengths)
+            if (std::abs (minutes - m) < std::abs (minutes - best))
+                best = m;
+        return best;
     }
 }

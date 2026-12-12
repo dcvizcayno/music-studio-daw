@@ -427,6 +427,21 @@ namespace ms::app
         transpose.setBounds (cluster.removeFromLeft (76));
     }
 
+    void TransportBar::saveAudioLogAs()
+    {
+        const auto start = juce::File::getSpecialLocation (juce::File::userMusicDirectory)
+                               .getChildFile (juce::File::createLegalFileName (studio.songTitle() + " audio log") + ".wav");
+        logChooser = std::make_unique<juce::FileChooser> ("Save the audio log", start, "*.wav");
+        juce::Component::SafePointer<TransportBar> safe (this);
+        logChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                                 [safe] (const juce::FileChooser& fc)
+                                 {
+                                     const auto file = fc.getResult();
+                                     if (safe != nullptr && file != juce::File())
+                                         (void) safe->studio.saveAudioLog (10.0, false, file.withFileExtension (".wav"));
+                                 });
+    }
+
     void TransportBar::showRecordOptions()
     {
         juce::PopupMenu m;
@@ -471,10 +486,54 @@ namespace ms::app
         log.addSeparator();
         log.addItem (6, "Clear the score log", logged > 0.0);
         m.addSubMenu ("Score log (every note you played, kept 30 minutes)", log);
+        {
+            // Audio logger (ADR-0084): the last minutes of the master, in memory only.
+            const auto logger = studio.audioLogger();
+            const auto held = studio.audioLogSeconds();
+            juce::PopupMenu audioLog;
+            audioLog.addItem (7, "Keep the last minutes of the master in memory", true, logger.on);
+            juce::PopupMenu lengths;
+            for (const auto mins : { 1, 2, 5, 10 })
+                lengths.addItem (600 + mins, juce::String (mins) + (mins == 1 ? " minute" : " minutes") + " (about "
+                                     + juce::String (juce::roundToInt (mins * 60.0 * 48000.0 * 2.0 * 4.0 / 1.0e6)) + " MB at 48 kHz)",
+                                 true, logger.minutes == mins);
+            audioLog.addSubMenu ("Length", lengths, logger.on);
+            audioLog.addItem (8, "Capture before the master effects and fader", logger.on, logger.beforeEffects);
+            audioLog.addItem (9, "Capture after the master effects and fader", logger.on, ! logger.beforeEffects);
+            audioLog.addSeparator();
+            for (const auto mins : { 1, 2, 5, 10 })
+                if (mins <= logger.minutes)
+                    audioLog.addItem (700 + mins, "Put the last " + (mins == 1 ? juce::String ("minute") : juce::String (mins) + " minutes")
+                                                      + " on a new track", held > 0.0);
+            audioLog.addItem (10, "Save everything it holds as a WAV file...", held > 0.0);
+            audioLog.addItem (11, "Clear the audio log", held > 0.0);
+            m.addSubMenu ("Audio logger (" + (held > 0.0 ? juce::String (held / 60.0, 1) + " min held" : juce::String ("empty")) + ")", audioLog);
+        }
         m.addItem (5, "Cancel recording (keeps nothing)", studio.isRecording());
 
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recordOptionsButton), [this, grids] (int r)
         {
+            if (r >= 700)
+            {
+                (void) studio.saveAudioLog (static_cast<double> (r - 700), true);
+                return;
+            }
+            if (r >= 600)
+            {
+                auto logger = studio.audioLogger();
+                logger.minutes = r - 600;
+                studio.setAudioLogger (logger);
+                return;
+            }
+            if (r >= 7 && r <= 11)
+            {
+                auto logger = studio.audioLogger();
+                if (r == 7) { logger.on = ! logger.on; studio.setAudioLogger (logger); }
+                else if (r == 8 || r == 9) { logger.beforeEffects = r == 8; studio.setAudioLogger (logger); }
+                else if (r == 11) studio.clearAudioLog();
+                else saveAudioLogAs();
+                return;
+            }
             if (r >= 500)
             {
                 studio.dumpScoreLog (static_cast<double> (r - 500));
