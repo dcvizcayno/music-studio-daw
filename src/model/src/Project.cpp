@@ -552,7 +552,7 @@ namespace ms::model
     }
 
     // Automation ----------------------------------------------------------------------
-    float AutomationLane::valueAt (double beat) const noexcept
+    float automationValueAt (const std::vector<AutomationPoint>& points, double beat) noexcept
     {
         if (points.empty())
             return 0.0f;
@@ -570,6 +570,11 @@ namespace ms::model
             return b.value;
         const auto t = static_cast<float> ((beat - a.beat) / span);
         return a.value + (b.value - a.value) * bendCurve (t, a.curve);
+    }
+
+    float AutomationLane::valueAt (double beat) const noexcept
+    {
+        return automationValueAt (points, beat);
     }
 
     float bendCurve (float t, float curve) noexcept
@@ -688,6 +693,43 @@ namespace ms::model
     void AutomationLane::sortPoints()
     {
         std::stable_sort (points.begin(), points.end(), [] (const AutomationPoint& a, const AutomationPoint& b) { return a.beat < b.beat; });
+    }
+
+    float AutomationClip::valueAt (double beat) const noexcept
+    {
+        return automationValueAt (points, beat);
+    }
+
+    AutomationLane AutomationClip::asLane() const
+    {
+        AutomationLane lane;
+        lane.id = id;
+        lane.target = target;
+        lane.channel = channel;
+        lane.effectId = effectId;
+        lane.param = param;
+        lane.label = label;
+        lane.points = points;
+        return lane;
+    }
+
+    bool AutomationClip::drives (const AutomationLane& lane) const noexcept
+    {
+        return lane.target == target && lane.channel == channel
+            && (target != AutomationTarget::effectParam || (lane.effectId == effectId && lane.param == param));
+    }
+
+    AutomationClip* Project::findAutomationClip (Id id)
+    {
+        for (auto& a : automationClips)
+            if (a.id == id)
+                return &a;
+        return nullptr;
+    }
+
+    const AutomationClip* Project::findAutomationClip (Id id) const
+    {
+        return const_cast<Project*> (this)->findAutomationClip (id);
     }
 
     AutomationLane* Project::findLane (Id laneId)

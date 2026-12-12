@@ -1,4 +1,6 @@
 #include "Studio.h"
+
+#include <ms/model/AutomationClips.h>
 #include "views/AutomationUi.h"
 #include "AppLog.h"
 
@@ -871,14 +873,31 @@ namespace ms::app
 
     std::optional<float> Studio::automatedValue (model::AutomationTarget target, int channel, model::Id effectId, const std::string& param) const
     {
+        // The control's lane, with automation clips written in (ADR-0085).
+        model::AutomationLane control;
+        bool hasLane = false;
         for (const auto& lane : song.automation)
             if (lane.target == target && lane.channel == channel && lane.effectId == effectId && (param.empty() || lane.param == param))
             {
-                if (! lane.enabled || lane.points.empty() || audio.projectPlayer().isAutomationOverridden (lane.id))
-                    return std::nullopt;
-                return lane.valueAt (audio.projectPlayer().playheadBeat());
+                control = lane;
+                hasLane = true;
+                break;
             }
-        return std::nullopt;
+        if (! hasLane)
+        {
+            if (song.automationClips.empty())
+                return std::nullopt;
+            control.target = target;
+            control.channel = channel;
+            control.effectId = effectId;
+            control.param = param;
+            if (target == model::AutomationTarget::effectParam && param.empty())
+                return std::nullopt;
+        }
+        const auto played = model::autoclips::effectiveLane (song, control, hasLane);
+        if (! played || played->points.empty() || audio.projectPlayer().isAutomationOverridden (played->id))
+            return std::nullopt;
+        return played->valueAt (audio.projectPlayer().playheadBeat());
     }
 
     void Studio::pollAutomation()

@@ -3,6 +3,7 @@
 #include <ms/model/Lyrics.h>
 #include <ms/model/Takes.h>
 #include <ms/model/Arrangements.h>
+#include <ms/model/AutomationClips.h>
 #include <algorithm>
 
 #include <cmath>
@@ -1133,4 +1134,73 @@ TEST_CASE ("The lyrics lane survives a save and load (ADR-0076)", "[songfile][ly
     REQUIRE (app::projectFromJson (json, bad).ok());
     REQUIRE (bad.lyrics.size() == 1);
     CHECK (bad.lyrics[0].text == "5");
+}
+
+TEST_CASE ("Automation clips and their curves survive a save and load", "[songfile][autoclips]")
+{
+    auto original = model::Project::createDemo();
+    const auto fx = original.addEffect (2, "compressor");
+    model::AutomationLane control;
+    control.target = model::AutomationTarget::effectParam;
+    control.channel = 2;
+    control.effectId = fx;
+    control.param = "ratio";
+    const auto curve = model::autoclips::create (original, control, "Squash", 8.0,
+                                                 { { 0.0, 2.0f, 0.0f }, { 4.0, 8.0f, 0.5f }, { 8.0, 2.0f, 0.0f } });
+    REQUIRE (curve != model::invalidId);
+    const auto track = model::autoclips::trackNamed (original, "Automation");
+    const auto clip = model::autoclips::place (original, track, curve, 16.0);
+    original.findClip (clip)->patternOffsetBeats = 2.0;
+    original.findClip (clip)->muted = true;
+    // A curve on a removed channel keeps its clip but drives nothing.
+    model::AutomationLane pan;
+    pan.target = model::AutomationTarget::pan;
+    pan.channel = 3;
+    const auto orphan = model::autoclips::create (original, pan, "Orphan", 4.0, { { 0.0, -1.0f, 0.0f } });
+    original.findAutomationClip (orphan)->channel = -1;
+    model::autoclips::place (original, track, orphan, 0.0);
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    REQUIRE (loaded.automationClips.size() == 2);
+    const auto* a = loaded.findAutomationClip (curve);
+    REQUIRE (a != nullptr);
+    CHECK (a->name == "Squash");
+    CHECK (a->target == model::AutomationTarget::effectParam);
+    CHECK (a->channel == 2);
+    CHECK (a->param == "ratio");
+    const auto* fxLoaded = loaded.findEffect (a->effectId);
+    REQUIRE (fxLoaded != nullptr);
+    CHECK (fxLoaded->type == "compressor");
+    CHECK (a->lengthBeats == 8.0);
+    REQUIRE (a->points.size() == 3);
+    CHECK (std::abs (a->points[1].curve - 0.5f) < 1.0e-6f);
+    CHECK (loaded.findAutomationClip (orphan)->channel == -1);
+
+    const auto* t = loaded.findTrack (track);
+    REQUIRE (t != nullptr);
+    REQUIRE (t->clips.size() == 2);
+    const auto& c = t->clips[0].automationId == curve ? t->clips[0] : t->clips[1];
+    CHECK (c.kind == model::ClipKind::automation);
+    CHECK (c.startBeat == 16.0);
+    CHECK (c.patternOffsetBeats == 2.0);
+    CHECK (c.muted);
+    CHECK (loaded.peekNextId() > std::max (curve, orphan));
+}
+
+TEST_CASE ("Automation clips whose curve is missing are dropped on load", "[songfile][autoclips]")
+{
+    auto original = model::Project::createDemo();
+    model::AutomationLane vol;
+    vol.target = model::AutomationTarget::volume;
+    vol.channel = 1;
+    const auto curve = model::autoclips::create (original, vol, "Fade", 4.0, { { 0.0, 1.0f, 0.0f } });
+    const auto track = original.tracks.front().id;
+    model::autoclips::place (original, track, curve, 0.0);
+    const auto clipsBefore = original.findTrack (track)->clips.size();
+    original.automationClips.clear();   // as if the curve list were cut from the file
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    CHECK (loaded.findTrack (track)->clips.size() == clipsBefore - 1);
 }

@@ -2627,6 +2627,11 @@ namespace ms::assistant
                 put (co, "length_bars", round2 (c.lengthBeats / p.beatsPerBar()));
                 if (c.kind == model::ClipKind::pattern)
                     put (co, "pattern_id", idVar (c.patternId));
+                else if (c.kind == model::ClipKind::automation)
+                {
+                    if (const auto* curve = p.findAutomationClip (c.automationId))
+                        put (co, "automation_clip", utf8 (curve->name));
+                }
                 else
                     put (co, "audio", juce::File (utf8 (c.audioFile)).getFileName());
                 if (c.kind == model::ClipKind::audio && std::abs (c.gain - 1.0f) > 0.001f)

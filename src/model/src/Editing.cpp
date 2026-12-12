@@ -152,6 +152,8 @@ namespace ms::model::editing
             {
                 if (c.kind == ClipKind::pattern && p.findPattern (c.patternId) == nullptr)
                     continue;   // the pattern was deleted since the copy
+                if (c.kind == ClipKind::automation && p.findAutomationClip (c.automationId) == nullptr)
+                    continue;
                 c.id = p.newId();
                 c.startBeat += atBeat;
                 track->clips.push_back (c);

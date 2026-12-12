@@ -4,8 +4,10 @@
 #include "Studio.h"
 #include "Export.h"
 #include "SetupSettings.h"
+#include "views/AutomationUi.h"
 
 #include <ms/model/Arrangements.h>
+#include <ms/model/AutomationClips.h>
 
 #include <algorithm>
 #include <cmath>
@@ -476,6 +478,86 @@ namespace ms::app
             msg << ", " << r.newTracks << (r.newTracks == 1 ? " new track" : " new tracks");
         setMessage (msg);
         return true;
+    }
+
+    // ---- Automation clips (ADR-0085) ---------------------------------------------------------
+
+    model::Id Studio::addAutomationClip (model::AutomationTarget target, int channel, model::Id effectId, const std::string& param,
+                                         const std::string& label)
+    {
+        model::AutomationLane control;
+        control.target = target;
+        control.channel = channel;
+        control.effectId = effectId;
+        control.param = param;
+        control.label = label;
+        if (! automation::isPlayable (song, control))
+            return model::invalidId;
+        if (song.automationClips.size() >= model::Project::maxAutomationClips)
+        {
+            setMessage ("A song holds at most " + juce::String (static_cast<int> (model::Project::maxAutomationClips)) + " automation curves");
+            return model::invalidId;
+        }
+        auto before = song;
+        const auto bar = song.beatsPerBar();
+        const auto length = 4.0 * bar;
+        const auto value = automation::currentControlValue (song, control);
+        const auto name = automation::name (song, control).replace ("  ", " ").toStdString();
+        const auto curve = model::autoclips::create (song, control, name, length,
+                                                     { { 0.0, value, 0.0f }, { length, value, 0.0f } }, value);
+        const auto track = model::autoclips::trackNamed (song, "Automation");
+        const auto at = std::floor (std::max (0.0, playhead()) / bar + 1.0e-9) * bar;
+        const auto clip = model::autoclips::place (song, track, curve, at);
+        if (clip == model::invalidId)
+        {
+            song.automationClips.erase (std::remove_if (song.automationClips.begin(), song.automationClips.end(),
+                                                        [curve] (const model::AutomationClip& a) { return a.id == curve; }),
+                                        song.automationClips.end());
+            changed();
+            return model::invalidId;
+        }
+        checkpointFrom (std::move (before));
+        changed();
+        selectClip (clip);
+        setMessage ("Automation clip for " + text (name) + ": double-click it to draw the curve");
+        return clip;
+    }
+
+    model::Id Studio::convertLaneToClip (model::Id laneId)
+    {
+        const auto* lane = song.findLane (laneId);
+        if (lane == nullptr)
+            return model::invalidId;
+        if (lane->points.empty())
+        {
+            setMessage ("The lane has no points to move into a clip");
+            return model::invalidId;
+        }
+        auto before = song;
+        const auto name = automation::name (song, *lane).replace ("  ", " ").toStdString();
+        const auto track = model::autoclips::trackNamed (song, "Automation");
+        const auto clip = model::autoclips::fromLane (song, laneId, track, name);
+        if (clip == model::invalidId)
+            return model::invalidId;   // fromLane changes nothing when it fails
+        checkpointFrom (std::move (before));
+        changed();
+        validateSelection();
+        selectClip (clip);
+        setMessage ("Moved the lane into an automation clip on the Automation track");
+        return clip;
+    }
+
+    model::Id Studio::makeAutomationClipUnique (model::Id clipId)
+    {
+        auto before = song;
+        const auto curve = model::autoclips::makeUnique (song, clipId);
+        if (curve == model::invalidId)
+            return model::invalidId;
+        checkpointFrom (std::move (before));
+        changed();
+        if (const auto* c = song.findAutomationClip (curve))
+            setMessage ("This clip now plays its own curve, " + text (c->name));
+        return curve;
     }
 
     // ---- Consolidate and split by channel ------------------------------------------------

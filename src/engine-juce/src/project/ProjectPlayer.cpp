@@ -8,6 +8,7 @@
 #include <ms/core/Paths.h>
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Interpolation.h>
+#include <ms/model/AutomationClips.h>
 #include <ms/model/Controls.h>
 #include <ms/model/Editing.h>
 #include <ms/model/Scales.h>
@@ -893,7 +894,8 @@ namespace ms::engine
 
         // Automation lanes that point at something playable: volume, pan, built-in effect
         // parameters and plugin parameters ("plugin:<id>", values normalized 0..1).
-        for (const auto& lane : project.automation)
+        // Lanes come with the shown arrangement's automation clips written in (ADR-0085).
+        for (const auto& lane : model::autoclips::effectiveLanes (project))
         {
             if (! lane.enabled || lane.points.empty() || lane.channel < 0 || lane.channel >= numMixer)
                 continue;

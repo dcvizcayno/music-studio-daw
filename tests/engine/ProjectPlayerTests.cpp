@@ -1,4 +1,5 @@
 #include <ms/engine/ProjectPlayer.h>
+#include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
 #include <ms/model/Scales.h>
 
@@ -112,6 +113,28 @@ TEST_CASE ("The audio logger keeps what the master played, before or after its f
     }
     REQUIRE (played > 0.0f);
     CHECK (logged > played * 1.05f);   // before the fader turned it down
+}
+
+TEST_CASE ("Automation clips drive the mixer while they play", "[player][autoclips]")
+{
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto project = model::Project::createDemo();
+    model::AutomationLane master;
+    master.target = model::AutomationTarget::volume;
+    master.channel = 0;
+    const auto curve = model::autoclips::create (project, master, "Silence", 16.0, { { 0.0, 0.0f, 0.0f } });
+    const auto track = model::autoclips::trackNamed (project, "Automation");
+    const auto clip = model::autoclips::place (project, track, curve, 0.0);
+    player.setProject (project);
+
+    player.play();
+    CHECK (render (player, static_cast<int> (sr / block)).peak() == 0.0f);   // the master is held at 0
+
+    project.findClip (clip)->muted = true;
+    player.setProject (project);
+    player.setPlayheadBeat (0.0);
+    CHECK (render (player, static_cast<int> (sr / block)).peak() > 0.05f);
 }
 
 TEST_CASE ("ProjectPlayer wraps at the loop end", "[player]")

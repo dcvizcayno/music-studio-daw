@@ -170,7 +170,7 @@ namespace ms::model::history
             return describeTracks (before.tracks, after.tracks);
         if (before.mixer != after.mixer)
             return describeMixer (before.mixer, after.mixer);
-        if (before.automation != after.automation)
+        if (before.automation != after.automation || before.automationClips != after.automationClips)
             return "Automation";
         if (before.chords != after.chords || before.chordParts != after.chordParts || before.chordLaneShown != after.chordLaneShown)
             return "Chords";

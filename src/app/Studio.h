@@ -433,6 +433,15 @@ namespace ms::app
             a new track under the topmost one, playing to the master from the selection start (or
             the song start), and mutes the clips. Blocks while it renders. One undo step. */
         core::Result consolidate (const std::vector<model::Id>& clips, bool fromSongStart);
+        // Automation clips (ADR-0085), each one undo step
+        /** A new automation clip for a control: a flat curve at the control's value now, four bars
+            long, at the playhead's bar on the "Automation" track. Returns the clip. */
+        model::Id addAutomationClip (model::AutomationTarget, int channel, model::Id effectId, const std::string& param, const std::string& label);
+        /** Moves a lane's points into an automation clip (autoclips::fromLane). Returns the clip. */
+        model::Id convertLaneToClip (model::Id laneId);
+        /** Gives an automation clip a curve of its own. Returns the new curve. */
+        model::Id makeAutomationClipUnique (model::Id clipId);
+
         /** Splits a pattern by channel (see arrangements::splitByChannel), one undo step. */
         int splitPatternByChannel (model::Id patternId);
         [[nodiscard]] double playhead() const noexcept { return audio.projectPlayer().playheadBeat(); }
