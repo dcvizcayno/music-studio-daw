@@ -1,0 +1,68 @@
+{
+  "id": "beat",
+  "title": "Make your first beat",
+  "summary": "From an empty rack to a song: tempo, kick and snare, hats with feel, a bass that follows the kick, a melody, then the loop laid out as a song. Seven steps, each with a button that does the first pass for you.",
+  "topic": "beats",
+  "steps": [
+    {
+      "id": "tempo",
+      "title": "Set the tempo",
+      "body": "The tempo sets the mood before a single sound. Around 70 to 95 BPM feels laid back (hip-hop, R&B), 100 to 125 moves (pop, house), 130 to 150 pushes (trap is often written at half of that feel). Click the tempo field or tap it in.",
+      "check": "tempoNot:120",
+      "hint": "Ticks itself when the tempo is not the default 120 BPM."
+    },
+    {
+      "id": "drums",
+      "title": "Kick and snare",
+      "body": "The kick and snare are the skeleton. Start with the kick on beat 1 and the snare on beats 2 and 4, then move one kick to see how the groove changes. Starter kit adds the drums and a bass to the rack; Backbeat writes a plain pattern to start from.",
+      "showMe": "rack",
+      "check": "beatKickSnare",
+      "hint": "Ticks itself when a pattern has two or more kick steps and a snare or clap.",
+      "actions": [ { "id": "beatStarterKit", "label": "Starter kit" }, { "id": "beatBackbeat", "label": "Backbeat" } ]
+    },
+    {
+      "id": "hats",
+      "title": "Hats keep time",
+      "body": "Hats fill the space between kick and snare and keep the pulse. Eighth notes are the usual start; add a few sixteenths or an open hat before the snare for motion. Fill eighths sets every empty eighth, with the beats a little louder than the offbeats.",
+      "showMe": "rack",
+      "check": "beatHats",
+      "hint": "Ticks itself when a hat row has six or more steps.",
+      "actions": [ { "id": "beatFillEighths", "label": "Fill eighths" } ]
+    },
+    {
+      "id": "feel",
+      "title": "Give it feel",
+      "body": "Hits that are all equally loud and exactly on the grid sound stiff. Swing delays every second sixteenth; varied velocities make a drummer's hand. Laid back swings more and softens the offbeats; Bouncy swings a little with stronger accents. Both are normal edits, so undo or change any step by hand.",
+      "showMe": "rack",
+      "check": "beatFeel",
+      "hint": "Ticks itself when the song swings or a hat row has three or more different velocities.",
+      "actions": [ { "id": "beatFeel:laidBack", "label": "Laid back" }, { "id": "beatFeel:bouncy", "label": "Bouncy" }, { "id": "beatFeel:straight", "label": "Straight" } ]
+    },
+    {
+      "id": "bass",
+      "title": "A bass that follows the kick",
+      "body": "When the bass lands with the kick, the low end reads as one instrument. Bass from kick writes the root note of the song key on every kick step; then open the piano roll and move a few notes to other notes of the key. Set the key in the song info first if you have one in mind.",
+      "showMe": "pianoRoll",
+      "check": "beatBass",
+      "hint": "Ticks itself when a bass plays notes in a pattern that has kick steps.",
+      "actions": [ { "id": "beatBassFromKick", "label": "Bass from kick" } ]
+    },
+    {
+      "id": "melody",
+      "title": "A melody or a sample",
+      "body": "Add one part people can hum: a short phrase of three to five notes that repeats, or a sample dropped into the arrangement. The Chords tab can suggest a progression in the song key, and the Studio Synth guide helps shape the sound. Leave space for a vocal.",
+      "showMe": "chords",
+      "check": "beatMelody",
+      "hint": "Ticks itself when a melodic part has notes or the song has an audio clip."
+    },
+    {
+      "id": "song",
+      "title": "From loop to song",
+      "body": "A loop becomes a song when parts come and go. Build the song splits the pattern into drums, hats, bass and melody tracks and lays them out as Intro 8, A 16, B 16, Break 8, A 16 and Outro 8 bars, with markers. Taking parts out builds as much energy as adding them. Then balance it with the Stage and finish it in Master.",
+      "showMe": "arrangement",
+      "check": "beatSong",
+      "hint": "Ticks itself when the song's clips reach 32 bars.",
+      "actions": [ { "id": "beatBuildSong", "label": "Build the song" }, { "id": "showDock:master", "label": "Open Master" } ]
+    }
+  ]
+}

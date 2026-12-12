@@ -1,6 +1,7 @@
 #include "GuideLibrary.h"
 
 #include <GuideData.h>
+#include <ms/model/Beats.h>
 
 #include <set>
 
@@ -126,7 +127,10 @@ namespace ms::app::guides
             return arg == "eq" || arg == "compressor" || arg == "limiter";
         if (name == "showDock")
             return ! arg.empty() && isKnownView (arg);
+        if (name == "beatFeel")
+            return model::beats::findFeel (arg) != nullptr;
         return arg.empty() && (name == "openLoudness" || name == "openExport" || name == "stagePlaceAll" || name == "findClashes"
-                                || name == "openSynth");
+                                || name == "openSynth" || name == "beatStarterKit" || name == "beatBackbeat"
+                                || name == "beatFillEighths" || name == "beatBassFromKick" || name == "beatBuildSong");
     }
 }

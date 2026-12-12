@@ -2,6 +2,7 @@
 #include "views/SynthEditor.h"
 #include "GuideLibrary.h"
 
+#include <ms/model/Beats.h>
 #include <ms/model/Frequency.h>
 #include <ms/model/Stage.h>
 #include "views/ExportDialog.h"
@@ -448,6 +449,11 @@ namespace ms::app
             mixer.frequencyView().findClashes();
             return;
         }
+        if (name.rfind ("beat", 0) == 0)
+        {
+            runBeatAction (juce::String (name), juce::String (arg));
+            return;
+        }
         if (name == "openSynth")
         {
             showGuideView ("rack");
@@ -484,6 +490,96 @@ namespace ms::app
         }
         if (name == "showDock")
             showGuideView (arg);
+    }
+
+    void MainComponent::runBeatAction (const juce::String& name, const juce::String& arg)
+    {
+        auto& song = studio.project();
+        auto pattern = studio.selectedPattern();
+        if (song.findPattern (pattern) == nullptr)
+            pattern = song.patterns.empty() ? model::invalidId : song.patterns.front().id;
+
+        if (pattern == model::invalidId && name == "beatBuildSong")
+        {
+            studio.setMessage ("Make a loop in the rack first");
+            return;
+        }
+        studio.checkpoint();
+        if (pattern == model::invalidId)
+        {
+            pattern = song.addPattern ("Beat");
+            studio.selectPattern (pattern);
+        }
+        juce::String message;
+        if (name == "beatStarterKit")
+        {
+            showGuideView ("rack");
+            const auto n = model::beats::addStarterKit (song);
+            message = n == 0 ? juce::String ("The rack already has a kick, snare, clap, hats and a bass")
+                             : "Added " + juce::String (n) + (n == 1 ? " instrument" : " instruments") + " to the rack";
+        }
+        else if (name == "beatBackbeat")
+        {
+            showGuideView ("rack");
+            (void) model::beats::addStarterKit (song);
+            const auto n = model::beats::placeBackbeat (song, pattern);
+            message = n == 0 ? juce::String ("The kick and snare rows already have steps; nothing was changed")
+                             : juce::String ("Kick on 1, 3 and the and of 3; snare on 2 and 4");
+        }
+        else if (name == "beatFillEighths")
+        {
+            showGuideView ("rack");
+            if (model::beats::find (song, model::beats::Part::hat) == model::invalidId)
+                (void) model::beats::addStarterKit (song);
+            const auto n = model::beats::fillEighths (song, pattern);
+            message = n == 0 ? juce::String ("Every eighth of the hat row is already set") : "Set " + juce::String (n) + " hat steps";
+        }
+        else if (name == "beatFeel")
+        {
+            showGuideView ("rack");
+            if (const auto* feel = model::beats::findFeel (arg.toStdString()))
+            {
+                const auto n = model::beats::applyFeel (song, pattern, *feel, false);
+                message = juce::String (feel->name) + ": swing " + juce::String (juce::roundToInt (feel->swing * 100.0)) + "%, "
+                          + juce::String (n) + " drum steps changed";
+            }
+        }
+        else if (name == "beatBassFromKick")
+        {
+            const auto n = model::beats::bassFromKick (song, pattern);
+            if (n == 0)
+                message = "Put some kick steps in the pattern first";
+            else
+            {
+                studio.selectInstrument (model::beats::find (song, model::beats::Part::bass));
+                showGuideView ("pianoRoll");
+                message = "Wrote " + juce::String (n) + " bass notes on the kick";
+            }
+        }
+        else if (name == "beatBuildSong")
+        {
+            double start = 0.0;
+            for (const auto& t : song.tracks)
+                for (const auto& c : t.clips)
+                    start = std::max (start, c.endBeat());
+            if (start > 0.0)
+                start = std::ceil (start / song.beatsPerBar() - 1e-9) * song.beatsPerBar();
+            const auto built = model::beats::buildSong (song, pattern, start);
+            if (built.tracks == 0)
+                message = "The pattern is empty: make a loop first";
+            else
+            {
+                showGuideView ("arrangement");
+                const auto firstNew = song.tracks[song.tracks.size() - static_cast<size_t> (built.tracks)].id;
+                arrangement.showRegion (firstNew, start, built.endBeat);
+                message = "Laid the loop out on " + juce::String (built.tracks) + " tracks, "
+                          + juce::String (juce::roundToInt ((built.endBeat - start) / song.beatsPerBar())) + " bars"
+                          + (start > 0.0 ? " after what was already there" : "");
+            }
+        }
+        studio.changed();
+        if (message.isNotEmpty())
+            studio.setMessage (message + " (Ctrl+Z undoes it)");
     }
 
     void MainComponent::toggleAssistant()
@@ -2733,6 +2829,33 @@ namespace ms::app
                     toggleGuides();
                     break;
                 }
+
+            // Beat guide (ADR-0082): a new pattern built with the guide's buttons, the guide at its
+            // feel step over the rack, then the loop laid out as a song in the arrangement.
+            {
+                const auto beat = studio.project().addPattern ("First beat");
+                studio.selectPattern (beat);
+                studio.project().setTempo (88.0);
+                studio.project().info[model::SongField::key] = "A minor";
+                for (const auto* action : { "beatStarterKit", "beatBackbeat", "beatFillEighths", "beatFeel:laidBack" })
+                    runGuideAction (action);
+                showDock (Dock::rack);
+                showGuide ("beat");
+                guides.expandStep (3);
+                const auto guideLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    shoot ("73-beat-" + look.id);
+                }
+                setLook (guideLook, false);
+                runGuideAction ("beatBassFromKick");
+                showDock (Dock::rack);
+                runGuideAction ("beatBuildSong");
+                guides.expandStep (6);
+                shoot ("74-beat-song");
+                toggleGuides();
+            }
             studio.project() = before;
             loopFile.deleteFile();
             studio.changed();

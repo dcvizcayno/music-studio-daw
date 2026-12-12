@@ -128,6 +128,8 @@ namespace ms::app
         GuidePanel guides { studio };
         /** Runs a guide step's action ("addMasterEffect:limiter", "openExport" ...). */
         void runGuideAction (const std::string& action);
+        /** Runs a beat guide button (ADR-0082) on the selected pattern, as one undo step. */
+        void runBeatAction (const juce::String& name, const juce::String& arg);
         /** Opens the view a guide step points at ("mixer", "rack" ...). */
         void showGuideView (const std::string& view);
 
