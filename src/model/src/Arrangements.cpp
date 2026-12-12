@@ -719,6 +719,8 @@ namespace ms::model::arrangements
         {
             for (const auto& c : t.clips)
                 count (c);
+            for (const auto& slot : t.launchSlots)   // launcher slots keep their patterns (ADR-0086)
+                count (slot.second);
             for (const auto& g : t.takeGroups)
                 for (const auto& take : g.takes)
                     for (const auto& c : take.clips)

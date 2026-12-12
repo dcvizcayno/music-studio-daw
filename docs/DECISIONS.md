@@ -1014,6 +1014,24 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Not done (not asked for): FL's merging of several automation clips into one, the picker panel listing curves, the co-producer creating automation clips (it sees them by name in the song summary).
   - Tests: `tests/model/AutomationClipsTests.cpp` (placing, holding, offsets, muted clips and tracks, lanes in the gaps, overlaps, disabled lanes, converting a lane, make unique, cleanup, channel moves, per-arrangement playing), `tests/app/ProjectFileTests.cpp` (round trip including an effect parameter and an orphan curve, dropping clips without a curve), `tests/engine/ProjectPlayerTests.cpp` (a clip holds the master at 0, muting it brings the sound back). Screenshot 75 (all looks).
 
+## ADR-0086: Clip launcher for live performance (FL follow-up 4)
+
+- **Status:** Accepted (12 Dec 2026). Fourth and last part of the FL follow-up.
+- **Context:** FL Studio's public manual describes a performance mode: playlist clips placed before the song start become launchable per track, with several press modes, trigger sync and scenes, and a performance can be recorded into the playlist. We want launching clips per track and per scene for live playing, without a second playback engine and without copying FL's layout or names.
+- **Decision:**
+  - Each track has up to eight **slots** (`Track::launchSlots`, slot index -> a pattern or audio clip starting at 0). Automation clips and comp pieces cannot sit in a slot. Slots are filled from the arrangement (a clip's menu **Put in launcher slot**, a click on an empty slot while a clip of that track is selected, or **Fill empty slots from the arrangement**, which puts each track's distinct clips into its empty slots in song order).
+  - **Launching writes into the arrangement.** `model::launch` (pure model code) starts a slot at a launch point and writes copies of its clip pass after pass up to two bars past the playhead; Studio extends them from its 30 Hz timer and needs about 0.12 s for a launch to reach the engine. Whatever the track held where copies land is set aside and comes back when the slot stops early. So the engine, export, freeze and undo stay as they are: what you hear is the arrangement. The copies of one launch share a clip group, so they move together afterwards.
+  - One slot plays per track: launching another slot switches at the launch point; pressing the playing slot again, the track's stop button or Esc stops it at the launch point. A **scene** button launches that slot column on every track that has it and stops the other tracks.
+  - **Sync** (`Project::launchSync`): next bar (default), next beat or at once. A launch while stopped starts the transport, and the first launch turns the loop off for the performance (it comes back afterwards), since the copies follow the playhead forward.
+  - When the transport stops the performance ends. With **Keep what I play in the arrangement** on (default, `Project::keepPerformance`) the copies stay and the whole performance is one undo step; off, everything written is taken out and the arrangement is as it was. Undo, redo or opening another song during a performance ends it without writing more.
+  - UI: a **Clips** button in the looper's header shows the launcher over the pads (a **Pads** button goes back): a row per audio or MIDI track with its colour, name and stop button, eight slots showing the clip name and length, a progress bar while a slot plays and a blinking outline while it waits for its start, scene buttons over the columns, and the sync choice, Stop all and an options menu in the header.
+  - Songs save the slots (`launchSlots` on each track, clips as the arrangement saves them plus `slot`) and the two settings when they differ from the defaults. Slots whose pattern is missing are dropped on load. Patterns used only by a slot are kept by Remove unused patterns, and audio in slots goes into zipped projects.
+- **Consequences:**
+  - A performance is ordinary arrangement content: it can be edited, exported and undone like anything else, and an arrangement can be built by playing.
+  - Not done: FL's press modes other than latch (hold, retrigger, hold and motion), position sync, the performance zone before the song start, launching from MIDI controllers or the typing keyboard, and recording audio or MIDI input into a slot. The launcher has no own keyboard shortcuts beyond Esc.
+  - Edits made during a performance that take their own undo step land below the performance's step.
+  - Tests: `tests/model/LaunchTests.cpp` (launch points per sync and meter, filling and refusing slots, writing passes, stopping early gives the track back, switching slots, keeping and discarding), `tests/app/ProjectFileTests.cpp` (slots and settings round trip, a slot without its pattern is dropped). Screenshot 76 (all looks).
+
 ---
 
 ## Dependency and licence register

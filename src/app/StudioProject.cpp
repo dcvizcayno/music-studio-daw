@@ -85,6 +85,7 @@ namespace ms::app
         const auto last = current + static_cast<int> (redoStack.size());
         if (index < 0 || index > last || index == current)
             return false;
+        abandonPerformance();
         // Moves the copies between the stacks directly, so the engine hears one change.
         for (int at = current; at > index; --at)
         {

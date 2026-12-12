@@ -87,6 +87,7 @@ namespace ms::model::history
             if (b.clips.size() > a.clips.size()) return "Delete clip on " + name;
             if (b.clips != a.clips)              return "Clips on " + name;
             if (b.takeGroups != a.takeGroups)    return "Takes on " + name;
+            if (b.launchSlots != a.launchSlots)  return "Launcher slots on " + name;
             if (b.name != a.name)                return "Rename track " + name;
             if (b.muted != a.muted || b.solo != a.solo) return "Mute or solo " + name;
             return "Edit track " + name;
@@ -185,6 +186,8 @@ namespace ms::model::history
             return "Looper";
         if (before.video != after.video)
             return "Video";
+        if (before.launchSync != after.launchSync || before.keepPerformance != after.keepPerformance)
+            return "Clip launcher";
         if (before.peekNextId() != after.peekNextId())
             return "Edit";
         return "No change";

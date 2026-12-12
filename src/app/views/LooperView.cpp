@@ -24,7 +24,7 @@ namespace ms::app
         }
     }
 
-    LooperView::LooperView (Studio& s) : studio (s)
+    LooperView::LooperView (Studio& s) : studio (s), launcher (s)
     {
         setWantsKeyboardFocus (true);
 
@@ -74,6 +74,12 @@ namespace ms::app
 
         optionsButton.onClick = [this] { showOptionsMenu(); };
         addAndMakeVisible (optionsButton);
+
+        clipsButton.setLabel ("Clips");
+        clipsButton.onClick = [this] { showClips (true); };
+        addAndMakeVisible (clipsButton);
+        launcher.onShowPads = [this] { showClips (false); };
+        addChildComponent (launcher);
 
         studio.addListener (this);
         refresh();
@@ -280,11 +286,23 @@ namespace ms::app
             g.drawText (detail, inner.removeFromTop (16), juce::Justification::centredLeft, true);
     }
 
+    void LooperView::showClips (bool show)
+    {
+        launcher.setVisible (show);
+        if (show)
+            launcher.grabKeyboardFocus();
+        else
+            grabKeyboardFocus();
+    }
+
     void LooperView::resized()
     {
+        launcher.setBounds (getLocalBounds());
         auto bar = getLocalBounds().removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         optionsButton.setBounds (bar.removeFromRight (bar.getHeight()));
+        bar.removeFromRight (space::xs);
+        clipsButton.setBounds (bar.removeFromRight (72));
         bar.removeFromRight (space::xs);
         stopAllButton.setBounds (bar.removeFromRight (84));
         bar.removeFromRight (space::xs);

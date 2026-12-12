@@ -495,6 +495,7 @@ namespace ms::app
 
     bool Studio::undo()
     {
+        abandonPerformance();
         if (undoStack.empty())
             return false;
         redoStack.push_back (song);
@@ -565,6 +566,7 @@ namespace ms::app
 
     bool Studio::redo()
     {
+        abandonPerformance();
         if (redoStack.empty())
             return false;
         undoStack.push_back (song);
@@ -2021,6 +2023,7 @@ namespace ms::app
     // Files --------------------------------------------------------------------------
     void Studio::replaceProject (model::Project&& p, juce::var chatsForSong)
     {
+        abandonPerformance();
         audio.projectPlayer().stop();
         song = std::move (p);
         chats = chatsForSong.isArray() ? chatsForSong : juce::var();
@@ -2193,6 +2196,7 @@ namespace ms::app
             updateLivePreview();
         }
 
+        pollLaunch();
         stopAtSongEnd();
 
         if (recovery != nullptr && ! isRecording()

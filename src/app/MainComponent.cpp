@@ -2906,6 +2906,41 @@ namespace ms::app
             studio.undo();
         }
 
+        // Clip launcher (ADR-0086): the demo's clips filled into slots and scene 1 launched, in every look.
+        {
+            auto before = studio.project();
+            {
+                // The demo song's tracks, so the grid has something in every row.
+                const auto demo = model::Project::createDemo();
+                auto& song = studio.project();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+                song.automation.clear();
+                song.automationClips.clear();
+                song.keepPerformance = false;
+                studio.changed();
+            }
+            (void) studio.fillLaunchSlots();
+            player.setPlayheadBeat (0.0);
+            showDock (Dock::looper);
+            looper.showClips (true);
+            studio.launchScene (0);
+            const auto launcherLook = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("76-clip-launcher-" + look.id);
+            }
+            setLook (launcherLook, false);
+            player.stop();
+            studio.finishPerformance();
+            looper.showClips (false);
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }
