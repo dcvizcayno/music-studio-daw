@@ -15,7 +15,7 @@ namespace ms::app
         selected chord. Make part writes a block-chord or bass part on any instrument; parts
         follow the lane until their notes are edited by hand.
 
-        Pages beside the pads (ADR-0071): Next (six chords that could follow, each with the
+        Pages beside the pads (ADR-0073): Next (six chords that could follow, each with the
         reason it works and how often you made that move in your own songs), Progressions (our
         library and the ones you saved, ranked by how well they follow), Voicings (the
         selected chord close, open or drop 2 in every inversion) and Bass notes (slash chords

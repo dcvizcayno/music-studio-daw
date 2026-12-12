@@ -6,7 +6,7 @@
 
 #include <functional>
 
-/** The user's own chord material (ADR-0071), kept on this computer only: progressions they
+/** The user's own chord material (ADR-0073), kept on this computer only: progressions they
     saved from the Chords tab, and an index of chord moves found in their own songs, which
     ranks the Next suggestions. Nothing is sent anywhere. */
 namespace ms::app::chordlib

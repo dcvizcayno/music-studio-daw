@@ -82,7 +82,7 @@ namespace ms::app
         startTimerHz (30);
     }
 
-    /** Counts chord moves in the songs folder on a worker thread (ADR-0071). */
+    /** Counts chord moves in the songs folder on a worker thread (ADR-0073). */
     class Studio::ChordIndexJob final : public juce::Thread, private juce::AsyncUpdater
     {
     public:

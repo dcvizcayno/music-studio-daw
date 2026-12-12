@@ -104,7 +104,7 @@ namespace ms::app
         }
     }
 
-    /** The Progressions page's scrolling list (ADR-0071). */
+    /** The Progressions page's scrolling list (ADR-0073). */
     class ChordsView::ProgressionList final : public juce::Component
     {
     public:
@@ -439,7 +439,7 @@ namespace ms::app
         }
         updateButton.setEnabled (! song.chordParts.empty());
 
-        // Ideas (ADR-0071): what could follow at the place a new chord would go.
+        // Ideas (ADR-0073): what could follow at the place a new chord would go.
         const auto ctx = chords::nextContext (studio);
         h::SuggestContext sc;
         sc.before = ctx.before;

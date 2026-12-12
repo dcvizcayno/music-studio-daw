@@ -5,7 +5,7 @@
 #include <cstring>
 #include <cmath>
 
-/** Chord ideas (ADR-0071): suggestions for the next chord, a progression library and Roman
+/** Chord ideas (ADR-0073): suggestions for the next chord, a progression library and Roman
     numeral reading. Everything here is music theory written as rules; no song database. */
 namespace ms::model::harmony
 {

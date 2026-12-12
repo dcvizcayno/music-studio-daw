@@ -35,7 +35,7 @@ namespace ms::app
     /** Fills `out` (effect ids are invalidId: give them fresh ones before adding to a song). */
     [[nodiscard]] core::Result loadChannelState (const juce::File&, model::MixerChannel& out);
 
-    /** One chord of the chord lane as JSON and back (ADR-0070, ADR-0071), as the song file
+    /** One chord of the chord lane as JSON and back (ADR-0070, ADR-0073), as the song file
         writes it: defaults are left out, out-of-range values read back as their defaults.
         Saved progressions use the same form. */
     [[nodiscard]] juce::var chordToVar (const model::ChordSymbol&);

@@ -42,7 +42,7 @@ namespace ms::app
             virtual void transportChanged() {}
             virtual void pluginsChanged() {}   ///< the plugin catalog or scan progress changed
             virtual void libraryChanged() {}   ///< starred items, tags or saved presets changed (ADR-0066)
-            virtual void chordIdeasChanged() {} ///< saved progressions or the count of your songs changed (ADR-0071)
+            virtual void chordIdeasChanged() {} ///< saved progressions or the count of your songs changed (ADR-0073)
         };
 
         Studio();
@@ -110,7 +110,7 @@ namespace ms::app
             Returns the instrument, or invalidId. */
         model::Id sendSampleToSelected (const juce::File&, bool newStep);
 
-        // Chord ideas (ADR-0071)
+        // Chord ideas (ADR-0073)
         /** Chord moves counted in the songs folder, or nullptr while counting is off or has not
             finished. Counting runs on a worker thread; listeners hear chordIdeasChanged(). */
         [[nodiscard]] const model::harmony::PairCounts* yourChordMoves() const noexcept;

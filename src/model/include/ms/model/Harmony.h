@@ -60,7 +60,7 @@ namespace ms::model::harmony
     };
     inline constexpr std::uint16_t allShapes = (1 << 13) - 1;
 
-    /** How the chord's notes are spread (ADR-0071). Open and drop 2 start from the close
+    /** How the chord's notes are spread (ADR-0073). Open and drop 2 start from the close
         voicing in the chosen inversion: open raises its second note (and fourth, with five or
         more notes) an octave, drop 2 lowers the second note from the top an octave. */
     enum class Spread
@@ -192,7 +192,7 @@ namespace ms::model::harmony
         edited parts are rewritten too. Does not call changed(). */
     PartUpdate updateParts (Project&, bool force = false);
 
-    // ----- Ideas: what could come next (ADR-0071) -------------------------------------------
+    // ----- Ideas: what could come next (ADR-0073) -------------------------------------------
 
     /** Where a chord wants to go: home (tonic), away (predominant) or tension (dominant). Read
         from the root's distance to the tonic, so borrowed chords get the common pop reading

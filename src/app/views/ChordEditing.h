@@ -13,7 +13,7 @@ namespace ms::app::chords
         down to the beat (after the last chord when the playhead is inside one). */
     [[nodiscard]] double insertBeat (Studio&);
 
-    /** What a chord added now would follow (ADR-0071): the chord before insertBeat() (none when
+    /** What a chord added now would follow (ADR-0073): the chord before insertBeat() (none when
         the lane is empty there or a gap of a bar or more comes first), the one before that, and
         whether a marker closes a section where the new chord would end. */
     struct NextContext

@@ -521,7 +521,7 @@ namespace ms::model
         int inversion = -1;         ///< -1 automatic (smooth voice leading), 0 root, 1..3
         int bass = -1;              ///< pitch class of another bass note (slash chord), -1 = none
         int secondaryOf = -1;       ///< 1..6: the chord is the dominant of that degree (V/x), -1 = none
-        int voicing = 0;            ///< harmony::Spread: 0 close, 1 open, 2 drop 2 (ADR-0071)
+        int voicing = 0;            ///< harmony::Spread: 0 close, 1 open, 2 drop 2 (ADR-0073)
 
         [[nodiscard]] bool sameChord (const ChordSymbol& o) const noexcept
         {
