@@ -4,6 +4,7 @@
 #include "BrowserLibrary.h"
 #include "KeyMap.h"
 #include "MidiImport.h"
+#include "ProjectPackages.h"
 #include "SessionRecovery.h"
 #include "SetupSettings.h"
 
@@ -402,6 +403,29 @@ namespace ms::app
         core::Result saveTo (const juce::File&);
         core::Result openFrom (const juce::File&);
         [[nodiscard]] const juce::File& file() const noexcept { return currentFile; }
+
+        // FL plan step 7 (ADR-0075): templates, zipped projects and the undo history list.
+        /** Replaces the song with `start` (a template), carrying `info`. Not an undo step. */
+        void newSongFrom (model::Project start, const model::SongInfo& info = {});
+        /** The user's song templates: Music/Music Studio/Templates. */
+        [[nodiscard]] juce::File templatesFolder() const;
+        /** Saves the song as a template named `name` (song info, chats and the file stay out). */
+        core::Result saveAsTemplate (const juce::String& name);
+        /** Saves the song with its media in one zip. Does not change the current file. */
+        core::Result saveZipped (const juce::File& zip, ZipReport& report);
+        /** Unpacks a zipped project next to it and opens the song inside. */
+        core::Result openZipped (const juce::File& zip);
+
+        /** The undo history as a list of steps, oldest first: the name of each step (what it
+            changed) and which state is the current one. names[0] is the oldest state kept. */
+        struct History
+        {
+            juce::StringArray names;
+            int current = 0;
+        };
+        [[nodiscard]] History history() const;
+        /** Goes back or forward to state `index` of history() in one move. */
+        bool jumpToHistory (int index);
         /** The song info's title, else the file name, else "Untitled song". */
         [[nodiscard]] juce::String songTitle() const;
         [[nodiscard]] juce::File recordingsFolder() const;

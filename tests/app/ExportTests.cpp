@@ -575,3 +575,43 @@ TEST_CASE ("MP3 export through LAME writes the song info", "[export][tags][mp3]"
     const std::string utf16Title { 'D', '\0', 'o', '\0', 'o', '\0', 'r', '\0' };
     CHECK (bytes.find (utf16Title) != std::string::npos);
 }
+
+TEST_CASE ("Export tail: leave rings out, cut stops at the end, wrap folds the ring-out onto the start (ADR-0075)", "[export][tail]")
+{
+    TempDir tmp;
+    auto song = shortDemo();
+    auto o = twoBars();   // 8 beats at 92 BPM, 1 s tail
+    o.dither = false;
+    o.bitDepth = 32;
+    const auto body = static_cast<int> (song.secondsBetween (o.fromBeat, o.toBeat) * o.sampleRate);
+
+    const auto leaveFile = tmp.dir.getChildFile ("leave.wav");
+    REQUIRE (app::exportSong (song, leaveFile, o).result.ok());
+    const auto leave = readBack (leaveFile);
+    CHECK (leave.audio.getNumSamples() == body + static_cast<int> (o.sampleRate));
+
+    o.tail = app::TailMode::cut;
+    const auto cutFile = tmp.dir.getChildFile ("cut.wav");
+    REQUIRE (app::exportSong (song, cutFile, o).result.ok());
+    const auto cut = readBack (cutFile);
+    REQUIRE (cut.audio.getNumSamples() == body);
+    for (int i = 0; i < body; i += 997)   // the same audio as leave, without the tail
+        CHECK_THAT (cut.audio.getSample (0, i), WithinAbs (leave.audio.getSample (0, i), 1.0e-6));
+
+    o.tail = app::TailMode::wrap;
+    const auto wrapFile = tmp.dir.getChildFile ("wrap.wav");
+    REQUIRE (app::exportSong (song, wrapFile, o).result.ok());
+    const auto wrap = readBack (wrapFile);
+    REQUIRE (wrap.audio.getNumSamples() == body);
+    float tailEnergy = 0.0f;
+    for (int i = 0; i < static_cast<int> (o.sampleRate); i += 31)
+    {
+        // Start = range + the ring-out that followed it; after the ring-out it is the range alone.
+        const auto expected = leave.audio.getSample (0, i) + leave.audio.getSample (0, body + i);
+        CHECK_THAT (wrap.audio.getSample (0, i), WithinAbs (expected, 1.0e-5));
+        tailEnergy += std::abs (leave.audio.getSample (0, body + i));
+    }
+    CHECK (tailEnergy > 0.0f);   // the demo does ring out, so the test means something
+    for (int i = static_cast<int> (o.sampleRate); i < body; i += 997)
+        CHECK_THAT (wrap.audio.getSample (0, i), WithinAbs (leave.audio.getSample (0, i), 1.0e-6));
+}
