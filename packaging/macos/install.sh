@@ -34,11 +34,17 @@ done
 
 work="$(mktemp -d -t musicstudio)"
 mnt="$work/mount"
+attached=0
+# Detach first and never delete into a mounted image. Cleanup must not change the result.
 cleanup() {
-  if [[ -d "$mnt" ]] && mount | grep -q " on $mnt "; then
-    hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -force -quiet || true
+  if [[ "$attached" == "1" ]]; then
+    hdiutil detach "$mnt" -quiet 2>/dev/null || hdiutil detach "$mnt" -force -quiet 2>/dev/null || true
   fi
-  rm -rf "$work"
+  if [[ "$attached" == "1" ]] && mount | grep -qF "$(basename "$work")/mount"; then
+    printf 'Music Studio install: could not detach %s, left in place\n' "$mnt" >&2
+  else
+    rm -rf "$work" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
@@ -64,6 +70,7 @@ fi
 mkdir -p "$mnt"
 hdiutil attach "$dmg" -nobrowse -readonly -noautoopen -mountpoint "$mnt" -quiet \
   || fail "could not open the disk image."
+attached=1
 src="$mnt/$APP_NAME"
 [[ -d "$src" ]] || fail "the disk image has no $APP_NAME."
 codesign --verify --deep --strict "$src" 2>/dev/null || fail "the app's signature does not verify. Nothing was installed."
