@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "SongInfo.h"
+#include "Synth.h"
 
 namespace ms::model
 {
@@ -110,7 +111,9 @@ namespace ms::model
         InstrumentKind kind = InstrumentKind::synth;
         std::string pluginPath;     ///< UTF-8, only for InstrumentKind::plugin
         std::string pluginState;    ///< the plugin's own saved state, base64 (empty = its defaults)
-        std::string preset = "keys";  ///< built-in synth sound: "bass", "keys", "lead", "pad"
+        std::string preset = "keys";  ///< built-in synth sound: a synth::presets() id ("bass", "keys", "lead", "pad", "pluck" ...)
+        /** Studio Synth (ADR-0081): the edited sound; empty = the preset as it ships. */
+        std::optional<synth::Patch> synth;
         int bank = 0;               ///< soundfont: 0 = melodic sounds, 128 = drum kits
         int program = 0;            ///< soundfont: General MIDI program 0..127 (or the kit number)
         std::string soundFont;      ///< soundfont: UTF-8 path of the .sf2; empty = the bundled General MIDI set
@@ -125,6 +128,9 @@ namespace ms::model
         bool solo = false;          ///< while any instrument is soloed, only soloed ones play (the rack's solo, ADR-0065)
         float swingMix = 1.0f;      ///< how much of the song's main swing its rack steps get, 0..1 (FL's channel swing, ADR-0075)
     };
+
+    /** The Studio Synth sound an instrument plays: its edited patch, or its preset as it ships. */
+    [[nodiscard]] inline synth::Patch synthPatchOf (const Instrument& i) { return i.synth ? *i.synth : synth::presetPatch (i.preset); }
 
     /** The longest pattern: 256 bars of 4/4 (ADR-0061). Older versions load at most 256 steps. */
     inline constexpr int maxPatternSteps = 4096;

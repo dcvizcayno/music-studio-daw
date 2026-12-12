@@ -53,7 +53,8 @@ namespace ms::model::guides
     {
         const auto [name, arg] = parse (check);
         if (check.empty() || check == "manual" || name == "rolesSet" || name == "songKeySet"
-            || name == "stagePlaced" || name == "roomBus" || name == "lowCutsSet")
+            || name == "stagePlaced" || name == "roomBus" || name == "lowCutsSet"
+            || name == "synthEdited" || name == "synthUnison" || name == "synthLfo")
             return arg.empty();
         if (name == "masterHasEffect" || name == "masterLastEffect")
             return ! arg.empty();
@@ -101,6 +102,19 @@ namespace ms::model::guides
             return stage::roomBus (p) > 0;
         if (name == "lowCutsSet")
             return frequency::lowCutsSet (p);
+        if (name == "synthEdited" || name == "synthUnison" || name == "synthLfo")
+        {
+            for (const auto& i : p.instruments)
+            {
+                if (i.kind != InstrumentKind::synth || ! i.synth)
+                    continue;
+                if (name == "synthEdited"
+                    || (name == "synthUnison" && i.synth->voices() > 1 && i.synth->unisonDetune > 0.0f)
+                    || (name == "synthLfo" && i.synth->lfoDepth > 0.0f && i.synth->lfoGoesTo() != synth::LfoTarget::off))
+                    return true;
+            }
+            return false;
+        }
         if (name == "rolesSet")
         {
             bool any = false;

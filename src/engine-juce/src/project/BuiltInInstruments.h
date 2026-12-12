@@ -19,9 +19,13 @@ namespace ms::engine
         /** Adds into left/right. Events are MIDI note on/off at sample offsets. */
         virtual void render (float* left, float* right, int numSamples, const juce::MidiBuffer& events) noexcept = 0;
         virtual void allNotesOff() noexcept = 0;
+        /** Studio Synth only (ADR-0081): a new sound, from any thread; playing notes carry on. */
+        virtual void setSynthPatch (const model::synth::Patch&) {}
     };
 
     [[nodiscard]] std::unique_ptr<BuiltInInstrument> createBuiltInInstrument (model::InstrumentKind kind, const std::string& preset);
+    /** A Studio Synth playing this patch. */
+    [[nodiscard]] std::unique_ptr<BuiltInInstrument> createStudioSynth (const model::synth::Patch&);
 
     /** Tiny, fast white noise (xorshift32). */
     struct NoiseSource

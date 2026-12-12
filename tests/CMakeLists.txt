@@ -35,7 +35,8 @@ add_executable(ms_model_tests
     model/RolesTests.cpp
     model/MasteringTests.cpp
     model/StageTests.cpp
-    model/FrequencyTests.cpp)
+    model/FrequencyTests.cpp
+    model/SynthTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
@@ -62,7 +63,8 @@ add_executable(ms_engine_tests
     engine/PluginCatalogTests.cpp
     engine/PluginHostingTests.cpp
     engine/ProjectPlayerTests.cpp
-    engine/SoundFontTests.cpp)
+    engine/SoundFontTests.cpp
+    engine/StudioSynthTests.cpp)
 target_link_libraries(ms_engine_tests PRIVATE ms_engine_juce Catch2::Catch2WithMain)
 # A stand-in for the app's --probe-plugin child process.
 add_executable(ms_probe_helper engine/ProbeHelper.cpp)

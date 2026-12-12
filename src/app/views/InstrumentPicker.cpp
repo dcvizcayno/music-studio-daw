@@ -207,8 +207,9 @@ namespace ms::app::instrumentpicker
         else if (spec.startsWith ("synth:"))
         {
             const auto preset = spec.fromFirstOccurrenceOf ("synth:", false, false);
-            const auto name = preset == "bass" ? "Bass synth" : preset == "lead" ? "Lead" : preset == "pad" ? "Pad" : "Keys";
-            id = song.addInstrument (name, model::InstrumentKind::synth);
+            const auto* known = model::synth::findPreset (preset.toStdString());
+            const juce::String name = preset == "bass" ? juce::String ("Bass synth") : known != nullptr ? juce::String (known->name) : juce::String ("Keys");
+            id = song.addInstrument (name.toStdString(), model::InstrumentKind::synth);
             song.findInstrument (id)->preset = preset.toStdString();
             song.changed();
         }
