@@ -587,6 +587,17 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path chords()
+        {
+            // Three note heads stacked in thirds, sharing one stem: a chord.
+            juce::Path out;
+            out.addEllipse (5.0f, 15.0f, 8.0f, 6.0f);
+            out.addEllipse (5.0f, 9.5f, 8.0f, 6.0f);
+            out.addEllipse (5.0f, 4.0f, 8.0f, 6.0f);
+            out.addRoundedRectangle (12.0f, 2.0f, 1.8f, 16.5f, 0.9f);
+            return out;
+        }
+
         juce::Path noteColour()
         {
             // A note bar with a round colour chip on it.
