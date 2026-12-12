@@ -1,4 +1,6 @@
 #include "ProjectFile.h"
+
+#include <ms/model/Roles.h>
 #include <ms/model/Scales.h>
 
 #include <ms/model/Controls.h>
@@ -85,6 +87,7 @@ namespace ms::app
             if (m.separation != 0.0f) set (o, "separation", m.separation);
             if (m.swapSides) set (o, "swapSides", true);
             if (m.delayMs != 0.0f) set (o, "delayMs", m.delayMs);
+            if (! m.role.empty()) set (o, "role", utf8 (m.role));
             if (routing)
             {
                 if (m.dock != model::MixerDock::middle) set (o, "dock", model::mixerDockName (m.dock));
@@ -162,6 +165,8 @@ namespace ms::app
             m.invertPolarity = flag (v["invertPolarity"], false);
             m.separation = finite (juce::jlimit (-1.0, 1.0, num (v["separation"], 0.0)), 0.0);
             m.swapSides = flag (v["swapSides"], false);
+            if (const auto role = str (v["role"]); model::roles::fromId (role))
+                m.role = role;   // unknown roles (from a newer version) fall back to a guess
             m.delayMs = finite (juce::jlimit (0.0, static_cast<double> (model::MixerChannel::maxDelayMs), num (v["delayMs"], 0.0)), 0.0);
             if (routing)
             {
@@ -734,6 +739,19 @@ namespace ms::app
         }
         if (p.lyricsLaneShown)
             set (root, "lyricsLaneShown", true);
+        if (! p.guideTicks.empty())
+        {
+            auto guides = obj();
+            for (const auto& [guide, steps] : p.guideTicks)
+            {
+                juce::Array<var> ids;
+                for (const auto& step : steps)
+                    ids.add (var (utf8 (step)));
+                if (! ids.isEmpty() && ! guide.empty())
+                    guides.getDynamicObject()->setProperty (juce::Identifier (utf8 (guide)), ids);
+            }
+            set (root, "guideTicks", guides);
+        }
 
         // Video (optional key, ADR-0051)
         if (p.video)
@@ -1336,6 +1354,15 @@ namespace ms::app
                 (void) model::lyrics::placeLine (p, beat, length, str (v["text"]));
             }
         p.lyricsLaneShown = flag (root["lyricsLaneShown"], false);
+        if (const auto* guides = root["guideTicks"].getDynamicObject())
+            for (const auto& prop : guides->getProperties())
+                if (const auto* ids = prop.value.getArray(); ids != nullptr && p.guideTicks.size() < 256)
+                {
+                    auto& steps = p.guideTicks[prop.name.toString().toStdString()];
+                    for (const auto& id : *ids)
+                        if (id.isString() && steps.size() < 256)
+                            steps.push_back (id.toString().toStdString());
+                }
         {
             const auto t = num (root["transpose"], 0.0);
             p.transpose = std::isfinite (t) ? std::clamp (static_cast<int> (std::lround (t)), -model::Project::maxTranspose, model::Project::maxTranspose) : 0;

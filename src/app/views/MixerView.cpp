@@ -1,3 +1,4 @@
+#include <ms/model/Roles.h>
 #include "MixerView.h"
 
 #include "EffectEditor.h"
@@ -1262,6 +1263,17 @@ namespace ms::app
                                                std::pair { model::MixerDock::right, "Right" } })
                     dock.addItem (text, true, m->dock == d, [this, d = d] { editFlag ([d] (model::MixerChannel& mc) { mc.dock = d; }); });
                 menu.addSubMenu ("Dock to", dock);
+                // Role (ADR-0077): guessed from the name and what plays here; picking one fixes it.
+                const auto current = model::roles::channelRole (owner.studio.project(), channel);
+                juce::PopupMenu role;
+                role.addItem (current.guessed ? juce::String ("Guess (") + (current.role == model::roles::Role::none ? "none" : model::roles::info (current.role).name) + ")"
+                                              : juce::String ("Guess from name and sound"),
+                              true, current.guessed, [this] { editFlag ([] (model::MixerChannel& mc) { mc.role.clear(); }); });
+                role.addSeparator();
+                for (const auto& r : model::roles::all())
+                    role.addItem (r.name, true, ! current.guessed && current.role == r.role,
+                                  [this, id = std::string (r.id)] { editFlag ([id] (model::MixerChannel& mc) { mc.role = id; }); });
+                menu.addSubMenu ("Role", role);
             }
             menu.addItem (m->effectsOn ? "Turn all effects off" : "Turn all effects on", [this] { toggleEffects(); });
             menu.addSeparator();
@@ -1728,5 +1740,11 @@ namespace ms::app
         leftRow->updateMeters();
         rightRow->updateMeters();
         master->updateMeter();
+    }
+
+    void MixerView::openMasterLoudness()
+    {
+        if (master != nullptr && master->isShowing())
+            LoudnessPanel::open (studio, *master, master->getLocalBounds().withHeight (juce::jmin (120, master->getHeight())));
     }
 }

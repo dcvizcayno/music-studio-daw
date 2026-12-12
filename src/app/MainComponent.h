@@ -11,6 +11,7 @@
 #include "views/PianoRollView.h"
 #include "views/LooperView.h"
 #include "views/ChordsView.h"
+#include "views/GuidePanel.h"
 #include "views/RoutingView.h"
 #include "views/SetupWindow.h"
 #include "views/ScoreView.h"
@@ -43,6 +44,10 @@ namespace ms::app
         void toggleBrowser();
         void searchBrowser();   ///< Ctrl+F: shows the browser and puts the keyboard in its search
         void toggleAssistant();
+        /** Shows or hides the guides panel (ADR-0077); it shares the right side with the co-producer. */
+        void toggleGuides();
+        /** Opens the guides panel on one guide (by id), or on the list. */
+        void showGuide (const std::string& id);
         /** Opens the co-producer if needed and puts the cursor in its prompt box. */
         void quickPrompt();
         /** Switches the whole app to another look, live, and remembers it. */
@@ -118,6 +123,11 @@ namespace ms::app
         ScoreView score { studio };
         RoutingView routing { studio };
         AssistantPanel assistant { studio };
+        GuidePanel guides { studio };
+        /** Runs a guide step's action ("addMasterEffect:limiter", "openExport" ...). */
+        void runGuideAction (const std::string& action);
+        /** Opens the view a guide step points at ("mixer", "rack" ...). */
+        void showGuideView (const std::string& view);
 
         ui::Segmented dockTabs { { { "Rack", ui::icons::steps(), "Instrument rack: step sequencer and instruments (F6)" },
                                    { "Piano", ui::icons::piano(), "Notes of the selected instrument (F7)" },
@@ -143,6 +153,7 @@ namespace ms::app
         juce::StretchableLayoutResizerBar splitBar { &splitLayout, 1, false };
         bool browserVisible = true;
         bool assistantVisible = false;
+        bool guidesVisible = false;
         static constexpr int assistantWidth = 360;
         bool dockLarge = false;
         juce::TooltipWindow tooltips { this, 600 };

@@ -70,6 +70,16 @@ namespace ms::ui
         /** Text and marks drawn on content colours (chord degree colours, ADR-0070). Every
             degree colour keeps 4.5:1 against it (tools/design/contrast.mjs checks). */
         inline juce::Colour onContent { 0xff101216 };
+        /** Frequency band colours, sub to air (ADR-0077). Content colours like track colours: they
+            mark the seven named bands and the guided workflow steps, never live state, which stays
+            the accent's job. Every one keeps 3:1 against `panel` in its look (contrast.mjs). */
+        inline juce::Colour band1 { 0xff7d6bff };   ///< sub, 20 to 60 Hz
+        inline juce::Colour band2 { 0xffa98bff };   ///< low, 60 to 250 Hz
+        inline juce::Colour band3 { 0xff4f9dff };   ///< low mid, 250 to 500 Hz
+        inline juce::Colour band4 { 0xff36cbe6 };   ///< mid, 500 Hz to 2 kHz
+        inline juce::Colour band5 { 0xff4fd9a0 };   ///< upper mid, 2 to 4 kHz
+        inline juce::Colour band6 { 0xfff2c14e };   ///< presence, 4 to 6 kHz
+        inline juce::Colour band7 { 0xffff8a9e };   ///< air, 6 to 20 kHz
         /** Piano key faces: a real keyboard reads the same in every look, so no look overrides these. */
         inline const juce::Colour pianoWhite { 0xffd9dce3 };
         inline const juce::Colour pianoBlack { 0xff15181d };
@@ -126,6 +136,7 @@ namespace ms::ui
         juce::String id, name, mood;
         bool dark = true;
         bool editorialHeadings = false;   ///< serif, sentence-case panel titles instead of small caps
+        bool glow = false;                ///< cards draw a soft outer glow in their outline colour (Afterglow)
         float radius = 6.0f, radiusSmall = 4.0f;
         std::map<juce::String, juce::Colour> colours;  ///< token name -> value; missing tokens keep the base look's
     };
@@ -143,5 +154,10 @@ namespace ms::ui
     /** Shared drawing helpers so every surface is drawn the same way. */
     void drawPanelHeader (juce::Graphics&, juce::Rectangle<int> area, const juce::String& title);
     void drawSunkenField (juce::Graphics&, juce::Rectangle<float> area);
+    /** A card: `raised` fill and a 1 px outline in `outline` (a token or a content colour). In a
+        look with glow the outline also casts a soft halo of the same colour (ADR-0077). */
+    void drawCard (juce::Graphics&, juce::Rectangle<float> area, juce::Colour outline, float radius);
+    /** The band colour token for band 0..6 (sub to air); other values clamp. */
+    [[nodiscard]] const juce::Colour& bandColour (int band) noexcept;
     [[nodiscard]] juce::Colour contentColour (std::uint32_t argb);
 }

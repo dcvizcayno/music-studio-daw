@@ -102,7 +102,7 @@ namespace ms::app
 
     TransportBar::TransportBar (Studio& s) : studio (s)
     {
-        for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &settingsButton, &browserButton, &assistantButton, &lookButton })
+        for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &settingsButton, &browserButton, &assistantButton, &guidesButton, &lookButton })
             b->setFlat (true);
         exportButton.onClick = [this] { if (onExport) onExport(); };
 
@@ -116,6 +116,8 @@ namespace ms::app
         browserButton.setClickingTogglesState (false);
         assistantButton.onClick = [this] { if (onToggleAssistant) onToggleAssistant(); };
         assistantButton.setClickingTogglesState (false);
+        guidesButton.onClick = [this] { if (onToggleGuides) onToggleGuides(); };
+        guidesButton.setClickingTogglesState (false);
         lookButton.onClick = [this] { if (onPickLook) onPickLook(); };
 
         startButton.onClick = [this] { studio.setPlayhead (studio.project().loopEnabled ? studio.project().loopStartBeat : 0.0); };
@@ -130,7 +132,7 @@ namespace ms::app
         recordOptionsButton.onClick = [this] { showRecordOptions(); };
 
         for (auto* b : { &newButton, &openButton, &saveButton, &exportButton, &undoButton, &redoButton, &startButton, &stopButton, &playButton,
-                         &recordButton, &modeButton, &loopButton, &metronomeButton, &recordOptionsButton, &settingsButton, &browserButton, &assistantButton, &lookButton })
+                         &recordButton, &modeButton, &loopButton, &metronomeButton, &recordOptionsButton, &settingsButton, &browserButton, &assistantButton, &guidesButton, &lookButton })
             addAndMakeVisible (*b);
 
         tempo.setCaption ("Tempo");
@@ -380,12 +382,14 @@ namespace ms::app
         for (auto* button : { &undoButton, &redoButton })
             button->setBounds (r.removeFromLeft (b - 4));
 
-        auto right = r.removeFromRight (250);
+        auto right = r.removeFromRight (250 + b);
         settingsButton.setBounds (right.removeFromRight (b - 4));
         right.removeFromRight (space::xs);
         lookButton.setBounds (right.removeFromRight (b - 4));
         right.removeFromRight (space::xs);
         assistantButton.setBounds (right.removeFromRight (b - 4));
+        right.removeFromRight (space::xs);
+        guidesButton.setBounds (right.removeFromRight (b - 4));
         right.removeFromRight (space::xs);
         browserButton.setBounds (right.removeFromRight (b - 4));
         right.removeFromRight (space::md);

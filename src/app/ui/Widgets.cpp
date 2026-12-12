@@ -635,6 +635,70 @@ namespace ms::ui
             auto out = stroked (p, 3.0f);
             return out;
         }
+
+        // ------------------------------------------------------------- guided workflow icons
+        namespace
+        {
+            /** Line icon from SVG path data on the 24 px grid (drawn for Music Studio, ADR-0077). */
+            juce::Path line (const char* svg, float width = 1.6f)
+            {
+                juce::Path p = juce::Drawable::parseSVGPath (svg);
+                juce::Path out;
+                juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createStrokedPath (out, p);
+                return out;
+            }
+
+            juce::Path withCircle (juce::Path p, float cx, float cy, float r, bool filledDot = false, float width = 1.6f)
+            {
+                juce::Path c;
+                c.addEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
+                if (filledDot)
+                    p.addPath (c);
+                else
+                {
+                    juce::Path s;
+                    juce::PathStrokeType (width).createStrokedPath (s, c);
+                    p.addPath (s);
+                }
+                return p;
+            }
+        }
+
+        juce::Path guide()     { return withCircle (line ("M15.5 8.5 L13.5 13.5 L8.5 15.5 L10.5 10.5 Z"), 12.0f, 12.0f, 9.0f); }
+        juce::Path listen()    { return line ("M5 14 V12 A7 7 0 0 1 19 12 V14 M3.5 15 Q3.5 13.5 5 13.5 H6 Q7.5 13.5 7.5 15 V18.5 Q7.5 20 6 20 H5 Q3.5 20 3.5 18.5 Z M16.5 15 Q16.5 13.5 18 13.5 H19 Q20.5 13.5 20.5 15 V18.5 Q20.5 20 19 20 H18 Q16.5 20 16.5 18.5 Z"); }
+        juce::Path correct()   { return withCircle (line ("M3 15 C6 15 7 8 10 8 S13 17 16 17 S19 12 21 12"), 10.0f, 8.0f, 1.8f, true); }
+        juce::Path control()   { return withCircle (line ("M4 20 V4 M4 20 H20 M4 20 L12 12 C14 10 17 9 20 8.5"), 12.0f, 12.0f, 1.6f, true); }
+        juce::Path limit()     { return line ("M3 6 H5.5 M8 6 H10.5 M13 6 H15.5 M18 6 H21 M3 15 L5.5 10 L8 19 L10.5 7 L13 17 L15.5 10 L18 18 L21 12"); }
+        juce::Path measure()   { return line ("M5 20 V15 M9.5 20 V9 M14 20 V12 M18.5 20 V6 M3 3.5 H21"); }
+        juce::Path verify()    { return line ("M12 3 L19 6 V11 C19 16 16 19 12 21 C8 19 5 16 5 11 V6 Z M8.5 12 L11 14.5 L15.5 9.5"); }
+        juce::Path exportFile(){ return line ("M14 3 H7 A2 2 0 0 0 5 5 V19 A2 2 0 0 0 7 21 H17 A2 2 0 0 0 19 19 V8 Z M14 3 V8 H19 M12 11 V17 M9.5 14.5 L12 17 L14.5 14.5"); }
+        juce::Path mono()      { return line ("M3 7 L9 12 L3 17 M21 7 L15 12 L21 17 M9 12 H15"); }
+        juce::Path reference() { return line ("M3 9 H5 L6.5 6 L8.5 12 L10 9 H11 M13 15 H15 L16.5 12 L18.5 18 L20 15 H21 M12 4 V20"); }
+        juce::Path stage()     { return withCircle (line ("M3 18 A9 9 0 0 1 21 18 M7.5 18 A4.5 4.5 0 0 1 16.5 18"), 12.0f, 9.0f, 1.6f, true); }
+        juce::Path clash()     { return line ("M2 18 C4.5 18 5.5 8 8 8 S11 18 14 18 M9 18 C11.5 18 12.5 8 15 8 S18.5 18 22 18"); }
+        juce::Path check()     { return line ("M5 12.5 L9.5 17 L19 7.5", 2.0f); }
+        juce::Path alert()     { return withCircle (line ("M12 6 V14", 2.2f), 12.0f, 18.0f, 1.3f, true); }
+        juce::Path sine()      { return line ("M2 12 C4.5 4 7 4 9.5 12 S14.5 20 17 12 S20.5 7 22 7"); }
+        juce::Path triangle()  { return line ("M2 16 L7 7 L12 16 L17 7 L22 16"); }
+        juce::Path square()    { return line ("M2 16 H5 V8 H11 V16 H17 V8 H22"); }
+        juce::Path saw()       { return line ("M2 16 L10 7 V16 L18 7 V16 H22"); }
+        juce::Path pulse()     { return line ("M2 16 H4 V8 H7 V16 H14 V8 H17 V16 H22"); }
+        juce::Path noise()     { return line ("M2 12 L3.5 8 L5 15 L6.5 6 L8 16 L9.5 10 L11 14 L12.5 6 L14 15 L15.5 10 L17 16 L18.5 9 L20 14 L22 11", 1.3f); }
+        juce::Path envelope()  { return line ("M3 19 L7 6 L11 12 H17 L21 19"); }
+        juce::Path lfo()       { return line ("M2 12 C4 7 6 7 8 12 S12 17 14 12 S18 7 20 12 M19 5 L21 7 L19 9"); }
+        juce::Path filter()    { return line ("M3 9 H12 C15 9 16 10 17 13 L21 19"); }
+        juce::Path tempo()     { return line ("M9 3 H15 L18 21 H6 Z M12 15 L16 7"); }
+        juce::Path sections()
+        {
+            juce::Path out;
+            juce::Path boxes;
+            boxes.addRoundedRectangle (2.0f, 8.0f, 5.0f, 8.0f, 1.0f);
+            boxes.addRoundedRectangle (8.5f, 8.0f, 7.0f, 8.0f, 1.0f);
+            boxes.addRoundedRectangle (17.0f, 8.0f, 5.0f, 8.0f, 1.0f);
+            juce::PathStrokeType (1.6f).createStrokedPath (out, boxes);
+            return out;
+        }
+
     }
 
     void drawIcon (juce::Graphics& g, const juce::Path& icon, juce::Rectangle<float> box, juce::Colour c, bool filled)

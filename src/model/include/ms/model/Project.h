@@ -393,6 +393,9 @@ namespace ms::model
             (which this delay is not part of, so it really shifts the channel). 0 to maxDelayMs. */
         float delayMs = 0.0f;
         MixerDock dock = MixerDock::middle;
+        /** What the channel plays (ADR-0077), a roles::RoleInfo id such as "leadVocal". Empty =
+            guessed from its name and what plays through it (Roles.h). */
+        std::string role;
 
         static constexpr int maxEffects = 10;   ///< insert slots per channel (ADR-0063)
         static constexpr int maxSends = mixerChannelLimit - 2;   ///< any channel to any other (ADR-0069)
@@ -705,6 +708,9 @@ namespace ms::model
         int transpose = 0;                     ///< playback transpose of pitched instruments, -12..12 semitones (ADR-0074)
         std::vector<LyricLine> lyrics;         ///< the lyrics lane, sorted by beat (ADR-0076)
         bool lyricsLaneShown = false;          ///< the lyrics lane above the tracks (saved with the song)
+        /** Guide steps ticked by hand (ADR-0077): guide id -> step ids. Steps with a check
+            tick themselves from the song and are not stored. */
+        std::map<std::string, std::vector<std::string>> guideTicks;
 
         static constexpr size_t maxAutomationLanes = 64;
         static constexpr size_t maxMarkers = 256;

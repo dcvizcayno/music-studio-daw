@@ -39,7 +39,7 @@ namespace ms::app
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
-            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane,
+            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane, cmdGuides,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
@@ -87,6 +87,10 @@ namespace ms::app
         addAndMakeVisible (splitBar);
         addAndMakeVisible (dockHolder);
         addChildComponent (assistant);
+        addChildComponent (guides);
+        guides.onClose = [this] { if (guidesVisible) toggleGuides(); };
+        guides.onShowMe = [this] (const std::string& view) { showGuideView (view); };
+        guides.onAction = [this] (const std::string& action) { runGuideAction (action); };
         addChildComponent (pluginPicker);   // over everything while open (F8)
 
         dockHolder.addChildComponent (rack);
@@ -133,6 +137,7 @@ namespace ms::app
         transport.onExport = [this] { exportSong(); };
         transport.onToggleBrowser = [this] { toggleBrowser(); };
         transport.onToggleAssistant = [this] { toggleAssistant(); };
+        transport.onToggleGuides = [this] { toggleGuides(); };
         transport.onSettings = [this] { showSettings(); };
         transport.browserButton.setToggleState (true, juce::dontSendNotification);
 
@@ -289,9 +294,126 @@ namespace ms::app
         resized();
     }
 
+    void MainComponent::toggleGuides()
+    {
+        guidesVisible = ! guidesVisible;
+        if (guidesVisible && assistantVisible)
+        {
+            assistantVisible = false;   // one panel at a time on the right
+            assistant.setVisible (false);
+            transport.assistantButton.setToggleState (false, juce::dontSendNotification);
+        }
+        guides.setVisible (guidesVisible);
+        transport.guidesButton.setToggleState (guidesVisible, juce::dontSendNotification);
+        resized();
+    }
+
+    void MainComponent::showGuide (const std::string& id)
+    {
+        if (! guidesVisible)
+            toggleGuides();
+        guides.openGuide (id);
+    }
+
+    void MainComponent::showGuideView (const std::string& view)
+    {
+        static const std::pair<const char*, Dock> docks[] {
+            { "rack", Dock::rack }, { "pianoRoll", Dock::pianoRoll }, { "chords", Dock::chords }, { "mixer", Dock::mixer },
+            { "takes", Dock::takes }, { "audio", Dock::audio }, { "looper", Dock::looper }, { "score", Dock::score }, { "routing", Dock::routing } };
+        for (const auto& [name, dock] : docks)
+            if (view == name)
+            {
+                if (arrangementHidden)
+                    setArrangementShown (1);
+                showDock (dock);
+                if (dock == Dock::mixer)
+                    mixer.selectChannel (0);
+                return;
+            }
+        if (view == "arrangement" && arrangementHidden)
+            setArrangementShown (1);
+    }
+
+    void MainComponent::runGuideAction (const std::string& action)
+    {
+        const auto colon = action.find (':');
+        const auto name = action.substr (0, colon);
+        const auto arg = colon == std::string::npos ? std::string {} : action.substr (colon + 1);
+
+        if (name == "addMasterEffect" && dsp::effectTypeFromString (arg).has_value())
+        {
+            showGuideView ("mixer");
+            auto& song = studio.project();
+            if (song.mixer.empty())
+                return;
+            auto& fx = song.mixer.front().effects;
+            const auto has = std::find_if (fx.begin(), fx.end(), [&] (const model::Effect& e) { return e.type == arg; });
+            if (has != fx.end())
+            {
+                // Already there: a limiter still has to be the last slot.
+                if (arg == "limiter" && std::next (has) != fx.end())
+                {
+                    studio.checkpoint();
+                    std::rotate (has, std::next (has), fx.end());
+                    has->bypassed = false;
+                    song.changed();
+                    studio.changed();
+                    studio.setMessage ("Moved the master's limiter to the last slot");
+                }
+                else if (has->bypassed)
+                {
+                    studio.checkpoint();
+                    has->bypassed = false;
+                    studio.changed();
+                    studio.setMessage ("Turned the master's " + juce::String (dsp::displayName (*dsp::effectTypeFromString (arg))) + " back on");
+                }
+                repaint();
+                return;
+            }
+            studio.checkpoint();
+            const auto id = song.addEffect (0, arg);
+            if (id == model::invalidId)
+            {
+                studio.setMessage ("The master's effect slots are full");
+                repaint();
+                return;
+            }
+            // Keep a limiter last when something else goes in after it.
+            if (arg != "limiter")
+                if (const auto lim = std::find_if (fx.begin(), fx.end(), [] (const model::Effect& e) { return e.type == "limiter"; });
+                    lim != fx.end() && std::next (lim) != fx.end())
+                    std::rotate (lim, std::next (lim), fx.end());
+            song.changed();
+            studio.changed();
+            studio.setMessage ("Added " + juce::String (dsp::displayName (*dsp::effectTypeFromString (arg))) + " to the master");
+            repaint();
+            return;
+        }
+        if (name == "openLoudness")
+        {
+            showGuideView ("mixer");
+            juce::Component::SafePointer<MixerView> safe (&mixer);
+            juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->openMasterLoudness(); });
+            return;
+        }
+        if (name == "openExport")
+        {
+            exportSong();
+            return;
+        }
+        if (name == "showDock")
+            showGuideView (arg);
+    }
+
     void MainComponent::toggleAssistant()
     {
         assistantVisible = ! assistantVisible;
+        if (assistantVisible && guidesVisible)
+        {
+            guidesVisible = false;
+            guides.setVisible (false);
+            transport.guidesButton.setToggleState (false, juce::dontSendNotification);
+        }
         assistant.setVisible (assistantVisible);
         transport.assistantButton.setToggleState (assistantVisible, juce::dontSendNotification);
         resized();
@@ -410,6 +532,8 @@ namespace ms::app
             browser.setBounds (r.removeFromLeft (size::browserWidth));
         if (assistantVisible)
             assistant.setBounds (r.removeFromRight (juce::jmin (assistantWidth, r.getWidth() / 3)));
+        else if (guidesVisible)
+            guides.setBounds (r.removeFromRight (juce::jmin (assistantWidth, r.getWidth() / 3)));
 
         // F5 hides the arrangement (the dock fills the room); Enter gives it the full height (ADR-0064).
         arrangement.setVisible (! arrangementHidden);
@@ -844,6 +968,7 @@ namespace ms::app
             m.addItem (item (cmdBrowserSearch, "Search the browser", keyText (keys::Action::browserSearch)));
             m.addItem (item (cmdPluginPicker, "Plugin picker", keyText (keys::Action::pluginPicker)));
             m.addItem (item (cmdAssistant, "Co-producer", keyText (keys::Action::coProducer), true, assistantVisible));
+            m.addItem (item (cmdGuides, "Guides", {}, true, guidesVisible));
             m.addItem (item (cmdShowArrangement, "Arrangement", keyText (keys::Action::toggleArrangement), true, ! arrangementHidden));
             m.addSeparator();
             m.addItem (item (cmdRack, "Instrument rack", keyText (keys::Action::rack), true, currentDock == Dock::rack));
@@ -1011,6 +1136,7 @@ namespace ms::app
             case cmdBrowserSearch: searchBrowser(); break;
             case cmdPluginPicker: pluginPicker.open(); break;
             case cmdAssistant:    toggleAssistant(); break;
+            case cmdGuides:       toggleGuides(); break;
             case cmdRack:         showDock (Dock::rack); break;
             case cmdPiano:        showDock (Dock::pianoRoll); break;
             case cmdMixer:        showDock (Dock::mixer); break;
@@ -1628,7 +1754,9 @@ namespace ms::app
             if (look.id == looks().front().id)
                 continue;
             setLook (look.id, false);
-            shoot (juce::String (n++).paddedLeft ('0', 2) + "-look-" + look.id);
+            // Numbers 06-08 were taken before Afterglow (ADR-0077) arrived; it keeps its own.
+            const auto number = look.id == "afterglow" ? juce::String ("65") : juce::String (n++).paddedLeft ('0', 2);
+            shoot (number + "-look-" + look.id);
         }
         setLook (savedLook, false);
 
@@ -2325,6 +2453,31 @@ namespace ms::app
             (void) arrangement.addInstrumentTrack ("gm:0:0");
             showDock (Dock::rack);
             shoot ("37-instrument-track");
+        }
+
+        // Guides (ADR-0077): the list and the Mastering guide with its first step done, in every look.
+        {
+            const auto before = studio.project();
+            const auto guideLook = currentLook().id;
+            showDock (Dock::mixer);
+            runGuideAction ("addMasterEffect:eq");
+            showGuide ("");
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("66-guides-" + look.id);
+            }
+            showGuide ("mastering");
+            guides.expandStep (1);
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("67-guide-mastering-" + look.id);
+            }
+            setLook (guideLook, false);
+            toggleGuides();
+            studio.project() = before;
+            studio.changed();
         }
 
         if (offline)
