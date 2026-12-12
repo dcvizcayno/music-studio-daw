@@ -25,5 +25,11 @@ ln -s music-studio.png "$app/.DirIcon"
 
 mkdir -p "$out"
 # Extract-and-run: build machines (CI, containers) usually have no FUSE.
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$app" "$out/MusicStudio-Linux-x86_64.AppImage"
+# MS_APPIMAGE_RUNTIME (optional): a pinned runtime file, so appimagetool does not download one.
+runtime_args=()
+if [[ -n "${MS_APPIMAGE_RUNTIME:-}" ]]; then
+  test -s "$MS_APPIMAGE_RUNTIME"
+  runtime_args=(--runtime-file "$MS_APPIMAGE_RUNTIME")
+fi
+ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "${runtime_args[@]}" "$app" "$out/MusicStudio-Linux-x86_64.AppImage"
 chmod +x "$out/MusicStudio-Linux-x86_64.AppImage"

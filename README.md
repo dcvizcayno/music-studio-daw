@@ -83,6 +83,14 @@ Video import needs `ffmpeg` and `ffprobe` installed separately (ADR-0051).
 
 ## Build
 
+**One command per machine:** `bash tools/build/build-macos.sh` on a Mac, or
+`powershell -ExecutionPolicy Bypass -File tools\build\build-windows.ps1` on Windows, updates to the
+newest main, builds only what changed and installs the app. What to install first, timings and
+options: [docs/BUILDING.md](docs/BUILDING.md).
+
+The manual steps below build everything, tests included. Add `-DMS_LTO=OFF` to the first command
+for much faster links (tagged releases keep link-time optimisation on).
+
 Requirements: CMake 3.22+, a C++20 compiler (Visual Studio 2022, Xcode 15+, or GCC 13 / Clang 16), Git. Dependencies (JUCE, Catch2) are downloaded automatically at configure time.
 
 ### Windows (Visual Studio 2022)
