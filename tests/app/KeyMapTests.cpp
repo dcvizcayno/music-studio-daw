@@ -131,3 +131,26 @@ TEST_CASE ("Browser keys follow FL's browser", "[keys][browser]")
         CHECK (describe (layout).contains ("next sample to the selected instrument"));
     }
 }
+
+TEST_CASE ("Piano roll tool keys follow the FL manual's Tools menu (ADR-0067)", "[keys]")
+{
+    for (const auto layout : { Layout::fl, Layout::classic })
+    {
+        const auto pr = Scope::pianoRoll;
+        CHECK (find (layout, pr, key ('u', cmd)) == Action::quickChop);
+        CHECK (find (layout, pr, key ('u', alt)) == Action::chopTool);
+        CHECK (find (layout, pr, key ('g', cmd)) == Action::glueNotes);
+        CHECK (find (layout, pr, key ('a', alt)) == Action::arpeggiateTool);
+        CHECK (find (layout, pr, key ('s', alt)) == Action::strumTool);
+        CHECK (find (layout, pr, key ('f', alt)) == Action::flamTool);
+        CHECK (find (layout, pr, key ('k', alt)) == Action::limitTool);
+        CHECK (find (layout, pr, key ('y', alt)) == Action::flipTool);
+        CHECK (find (layout, pr, key ('r', alt)) == Action::randomizeTool);
+        CHECK (find (layout, pr, key ('x', alt)) == Action::scaleLevelsTool);
+        CHECK (find (layout, pr, key ('o', alt)) == Action::lfoTool);
+        CHECK (find (layout, pr, key ('m', cmd | shift)) == Action::exportMidi);
+        CHECK (find (layout, pr, key ('l', cmd)) == Action::quickLegato);
+        CHECK (find (layout, pr, key (juce::KeyPress::leftKey, cmd | shift)) == Action::rotateLeft);
+        CHECK (find (layout, pr, key ('f', shift)) == Action::cycleLane);
+    }
+}

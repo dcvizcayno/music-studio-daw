@@ -149,6 +149,15 @@ namespace ms::app
                     if (n.articulations != 0)  set (nv, "artic", static_cast<int> (n.articulations));
                     if (n.spelling != 0)       set (nv, "spell", static_cast<int> (n.spelling));
                     if (n.muted)               set (nv, "muted", true);
+                    // Per-note properties (ADR-0067), only when changed, so older builds still load the song.
+                    if (n.pan != 0.5f)         set (nv, "pan", n.pan);
+                    if (n.release != 0.5f)     set (nv, "release", n.release);
+                    if (n.finePitch != 0.5f)   set (nv, "fine", n.finePitch);
+                    if (n.modX != 0.5f)        set (nv, "modX", n.modX);
+                    if (n.modY != 0.5f)        set (nv, "modY", n.modY);
+                    if (n.group != 0)          set (nv, "group", static_cast<int> (n.group));
+                    if (n.slide)               set (nv, "slide", true);
+                    if (n.porta)               set (nv, "porta", true);
                     values.add (nv);
                 }
                 set (notes, idText (inst).toRawUTF8(), values);
@@ -603,6 +612,15 @@ namespace ms::app
                                 n.articulations = static_cast<std::uint8_t> (juce::jlimit (0, 63, static_cast<int> (num (nv["artic"], 0))));
                                 n.spelling = static_cast<std::int8_t> (juce::jlimit (-1, 1, static_cast<int> (num (nv["spell"], 0))));
                                 n.muted = flag (nv["muted"], false);
+                                auto unit = [&nv] (const char* name) { return static_cast<float> (juce::jlimit (0.0, 1.0, num (nv[name], 0.5))); };
+                                n.pan = unit ("pan");
+                                n.release = unit ("release");
+                                n.finePitch = unit ("fine");
+                                n.modX = unit ("modX");
+                                n.modY = unit ("modY");
+                                n.group = static_cast<std::uint8_t> (juce::jlimit (0, model::noteGroups - 1, static_cast<int> (num (nv["group"], 0))));
+                                n.slide = flag (nv["slide"], false);
+                                n.porta = flag (nv["porta"], false);
                                 list.push_back (n);
                             }
                     }

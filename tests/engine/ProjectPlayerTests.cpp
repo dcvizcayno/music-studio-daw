@@ -1367,3 +1367,106 @@ TEST_CASE ("Browser preview plays a file after the master, then stops by itself"
         CHECK (player.takeChannelPeak (0).left == 0.0f);
     }
 }
+
+#include "../../src/engine-juce/src/project/NoteExpression.h"
+
+TEST_CASE ("Note expression messages round-trip and glide", "[player][expression]")
+{
+    using namespace engine::expression;
+    std::uint8_t bytes[messageBytes];
+    encode (bytes, Type::porta, 61, 64 - 12, 250);
+    Message m;
+    REQUIRE (decode (bytes, messageBytes, m));
+    CHECK (m.type == Type::porta);
+    CHECK (m.key == 61);
+    CHECK (m.semitones() == -12);
+    CHECK (m.value == 250);
+    bytes[1] = 0x41;   // another manufacturer's message is not ours
+    CHECK_FALSE (decode (bytes, messageBytes, m));
+
+    Pending pending;
+    CHECK (pending.store ({ Type::fine, 60, 64, 16383 }));
+    CHECK (pending.store ({ Type::pan, 60, 64, 0 }));
+    CHECK_FALSE (pending.store ({ Type::glide, 60, 76, 100 }));
+    const auto next = pending.take (60);
+    CHECK_THAT (next.fineSemitones, Catch::Matchers::WithinAbs (1.0, 1e-4));
+    CHECK (next.pan == 0.0f);
+    CHECK (pending.take (60).pan == 0.5f);   // taken once
+
+    Glide g;
+    g.start (-12.0f, 0.0f, 0.001f, 1000.0f);
+    CHECK (g.advance());
+    CHECK (g.semitones == 0.0f);
+    CHECK_FALSE (g.advance());
+    float l = 0.0f, r = 0.0f;
+    panGains (0.5f, l, r);
+    CHECK ((l == 1.0f && r == 1.0f));
+    panGains (0.0f, l, r);
+    CHECK ((l == 1.0f && r == 0.0f));
+}
+
+TEST_CASE ("Per-note pan and slides play on the sampler; songs without them are unchanged (ADR-0067)", "[player][sampler][expression]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-expr-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto wav = writeConstantWav (folder, "second.wav", 1.0, 0.5f).getFullPathName().toStdString();
+
+    model::Id pattern, track;
+    auto song = samplerSong (pattern, track);
+    const auto inst = song.addInstrument ("tone", model::InstrumentKind::sampler);
+    song.findInstrument (inst)->sampler.file = wav;
+    model::Note n;
+    n.startBeat = 0.0;
+    n.lengthBeats = 4.0;
+    n.key = 60;
+    song.addNote (pattern, inst, n);
+
+    auto play = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        return render (player, static_cast<int> (sr * 1.5 / block));
+    };
+    auto peakOf = [] (const std::vector<float>& ch, double fromSeconds, double toSeconds)
+    {
+        float p = 0.0f;
+        for (auto i = static_cast<size_t> (fromSeconds * sr); i < static_cast<size_t> (toSeconds * sr) && i < ch.size(); ++i)
+            p = std::max (p, std::fabs (ch[i]));
+        return p;
+    };
+
+    const auto plain = play (song);
+    CHECK (peakOf (plain.left, 0.1, 0.4) > 0.05f);
+    CHECK (peakOf (plain.right, 0.1, 0.4) > 0.05f);
+    CHECK (peakOf (plain.left, 0.7, 0.9) > 0.05f);   // the one-second file still plays
+
+    // Hard left: the right side is silent.
+    auto panned = song;
+    panned.findPattern (pattern)->notes[inst][0].pan = 0.0f;
+    const auto left = play (panned);
+    CHECK (peakOf (left.left, 0.1, 0.4) > 0.05f);
+    CHECK (peakOf (left.right, 0.1, 0.4) < 1.0e-4f);
+
+    // A slide an octave up a quarter of a second in: the file plays twice as fast from there,
+    // so it ends before 0.6 s; the slide note itself starts no voice.
+    auto slid = song;
+    model::Note slide;
+    slide.startBeat = 0.5;
+    slide.lengthBeats = 0.02;
+    slide.key = 72;
+    slide.slide = true;
+    slid.addNote (pattern, inst, slide);
+    const auto glide = play (slid);
+    CHECK (peakOf (glide.left, 0.1, 0.2) > 0.05f);
+    CHECK (peakOf (glide.left, 0.7, 0.9) < 1.0e-3f);
+
+    // Fine pitch a semitone up: the file runs about 6% faster, so it is over by 0.97 s.
+    auto fine = song;
+    fine.findPattern (pattern)->notes[inst][0].finePitch = 1.0f;
+    CHECK (peakOf (play (fine).left, 0.96, 0.99) < 1.0e-3f);
+    CHECK (peakOf (plain.left, 0.96, 0.99) > 0.05f);
+    folder.deleteRecursively();
+}

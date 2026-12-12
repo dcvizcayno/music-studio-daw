@@ -2,6 +2,8 @@
 
 #include "ViewUtils.h"
 
+#include <ms/model/NoteTools.h>
+
 #include <functional>
 #include <map>
 #include <optional>
@@ -15,7 +17,10 @@ namespace ms::app
 
         Mouse: click to add, drag to move, drag the right edge to resize, right-drag to
         delete, right-click for the note menu (add, paste, transforms, other instruments),
-        Ctrl-drag to select an area, Shift-click to add to the selection. Keys: Delete,
+        Ctrl-drag to select an area, Shift-click to add to the selection, double-click a note
+        for its properties, double-right-click a ghost note to edit its instrument, Alt held
+        places and moves notes freely (no time or scale snap), Alt+wheel on a note changes the
+        lane's property (Ctrl+Alt+wheel finely). Keys: Delete,
         Ctrl+A, Ctrl+C/X/V, Ctrl+D (duplicate), Up/Down (semitone), Shift+Up/Down (octave).
         Musical typing plays the selected instrument from the letter keys (A is C, W is C#,
         Z and X change octave); step record writes each played note (or chord) at the step
@@ -48,14 +53,27 @@ namespace ms::app
             a note on every snap step you drag over, delete erases, mute silences notes without
             removing them, slice cuts notes along a line, select drags a selection box, zoom
             zooms in (right-click zooms out). */
-        enum class Tool { draw, paint, erase, mute, slice, select, zoom };
+        enum class Tool { draw, paint, erase, mute, slice, select, zoom, stamp };
         void setTool (Tool);
         [[nodiscard]] Tool currentTool() const noexcept { return tool; }
+
+        /** Runs a piano roll tool by its key action (ADR-0067): the quick ones at once, the
+            others open their panel with a live preview. False when the action is not a tool. */
+        bool runTool (keys::Action);
+
+        /** For screenshots: opens a tool's panel next to the Tools button. */
+        /** Screenshots only: while set, tool and note panels are handed to this hook (with the
+            area they would point at, in top-level coordinates) instead of opening, then closed. */
+        std::function<void (juce::Component& panel, juce::Rectangle<int> anchor)> panelHook;
+        void openToolPanelForSnapshot (keys::Action action) { openToolPanel (action); }
+        void openNotePropertiesForSnapshot (model::Id note) { showNoteProperties (note); }
 
     private:
         class Keyboard;
         class Grid;
         class VelocityLane;
+        friend class NoteToolPanel;
+        friend class NotePropertiesPanel;
 
         void projectChanged() override;
         void selectionChanged() override;
@@ -91,6 +109,29 @@ namespace ms::app
         [[nodiscard]] int keyInScale (int key, bool preferUp, bool bypass) const;
         void addChord (double startBeat, int nearKey, int degree, int notes);
 
+        // Piano roll tools (ADR-0067, PianoRollTools.cpp)
+        void showToolsMenu();
+        void showColourMenu();
+        void openToolPanel (keys::Action);
+        void showNoteProperties (model::Id note);
+        void exportMidi();
+        void applyColourToSelection();
+        void selectByColour();
+        void cycleLane (int direction);
+        void stampAt (double beat, int key);
+        void refreshColourButton();
+        void repaintNotes();
+        void presentPanel (std::unique_ptr<juce::Component> panel, juce::Rectangle<int> anchor);
+        juce::Component* gridComponent() const noexcept;
+        /** A new note drawn now: the current note colour, slide and portamento switches applied. */
+        [[nodiscard]] model::Note newNote (double start, double length, int key, float velocity = 0.8f) const;
+        /** The span tools work on: the whole bars of the selected notes, or the whole pattern. */
+        [[nodiscard]] std::pair<double, double> toolRange() const;
+        /** The note property the lane edits, or nothing for a controller lane. */
+        [[nodiscard]] std::optional<model::notes::Property> laneProperty() const;
+        /** The grid step for tools: the snap, or a 16th when snap is off. */
+        [[nodiscard]] double toolGrid() const;
+
         [[nodiscard]] model::Pattern* pattern() const;
         [[nodiscard]] std::vector<model::Note>* notes() const;  ///< of the selected instrument, or nullptr
         [[nodiscard]] double beatToX (double beat) const noexcept { return (beat - viewStart) * pxPerBeat; }
@@ -109,7 +150,7 @@ namespace ms::app
         model::Id shownInstrument = model::invalidId;
         model::Id shownPattern = model::invalidId;
 
-        int lane = -1;   ///< bottom lane: -1 velocity, else a controller
+        int lane = -1;   ///< bottom lane: -1 - property for a note property (-1 velocity), else a controller
         std::vector<model::Note> noteClipboard;   ///< starts relative to the first copied note
         double pasteBeat = 0.0;                   ///< where the last click in the grid was (snapped)
         std::set<model::Id> hiddenGhosts;         ///< other instruments whose notes are not drawn
@@ -126,6 +167,13 @@ namespace ms::app
         ui::IconButton quantizeButton { "Quantize", ui::icons::quantize() };
         ui::IconButton typingButton { "Musical typing", ui::icons::keys() };
         ui::IconButton stepButton { "Step record", ui::icons::record(), ui::colour::record };
+        ui::IconButton toolsButton { "Tools", ui::icons::noteTools() };
+        ui::IconButton colourButton { "Note colour", ui::icons::noteColour() };
+        int noteGroup = 0;                        ///< colour of new notes (0..15)
+        bool drawSlides = false, drawPorta = false;   ///< new notes are slide or portamento notes
+        int stampShape = 0;                       ///< index into notes::chordShapes(); -1 key triad, -2 key seventh
+        bool stampTopDown = false, stampOnce = false;
+        std::unique_ptr<juce::FileChooser> midiChooser;
         juce::Label patternLabel;
         std::unique_ptr<Keyboard> keyboard;
         std::unique_ptr<Grid> grid;

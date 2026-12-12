@@ -1,4 +1,5 @@
 #include "BuiltInInstruments.h"
+#include "NoteExpression.h"
 
 #include <cmath>
 
@@ -216,6 +217,7 @@ namespace ms::engine
                     v = {};
                 resetControllers();
                 gain = targetGain();
+                pending.clear();
             }
 
             void allNotesOff() noexcept override
@@ -236,7 +238,18 @@ namespace ms::engine
                     while (it != events.end() && (*it).samplePosition <= i)
                     {
                         const auto* d = (*it).data;
-                        if ((*it).numBytes == 3)
+                        if (expression::Message m; expression::decode (d, (*it).numBytes, m))
+                        {
+                            // Per-note properties and glides from the player (ADR-0067).
+                            if (! pending.store (m))
+                                for (auto& v : voices)
+                                    if (v.key == m.key && v.stage != Stage::off)
+                                    {
+                                        v.glide.setTarget (static_cast<float> (m.semitones()) + v.fine, m.seconds(), sampleRate);
+                                        v.gliding = true;
+                                    }
+                        }
+                        else if ((*it).numBytes == 3)
                         {
                             const auto status = d[0] & 0xf0;
                             if (status == 0x90 && d[2] > 0)              noteOn (d[1], d[2] / 127.0f);
@@ -287,6 +300,11 @@ namespace ms::engine
                 bool sustained = false;   // released while the sustain pedal was down
                 float panL = 0.707f, panR = 0.707f;
                 Svf filter;
+                // Per-note properties (ADR-0067)
+                expression::Glide glide;  // fine pitch, slides and portamento, in semitones
+                float fine = 0.0f, pitchRatio = 1.0f;
+                float cutoffMul = 1.0f, resonanceMul = 1.0f;
+                bool gliding = false;
             };
 
             static float polyBlep (float t, float dt) noexcept
@@ -325,6 +343,24 @@ namespace ms::engine
                 const float pan = juce::jlimit (-0.4f, 0.4f, (static_cast<float> (key) - 60.0f) / 40.0f);
                 target->panL = std::cos ((pan + 1.0f) * 0.25f * 3.14159265f);
                 target->panR = std::sin ((pan + 1.0f) * 0.25f * 3.14159265f);
+
+                // The note's own pan, fine pitch, mod X/Y and portamento, when the song set them.
+                const auto next = pending.take (key);
+                float l = 1.0f, r = 1.0f;
+                expression::panGains (next.pan, l, r);
+                target->panL *= l;
+                target->panR *= r;
+                target->fine = next.fineSemitones;
+                if (next.portaSeconds > 0.0f)
+                {
+                    target->glide.start (next.portaFrom + next.fineSemitones, next.fineSemitones, next.portaSeconds, sampleRate);
+                    target->gliding = true;
+                }
+                else
+                    target->glide.semitones = target->glide.target = next.fineSemitones;
+                target->pitchRatio = std::exp2 (target->glide.semitones / 12.0f);
+                target->cutoffMul = std::exp2 ((next.modX - 0.5f) * 4.0f);      // two octaves each way
+                target->resonanceMul = std::exp2 ((next.modY - 0.5f) * 2.0f);   // an octave of Q each way
             }
 
             void noteOff (int key) noexcept
@@ -425,7 +461,12 @@ namespace ms::engine
                 v.age += dt;
                 v.envFilter = std::exp (-v.age * 6.0f);
 
-                const float freq = v.freq * pitch;
+                if (v.gliding)
+                {
+                    v.gliding = v.glide.advance();
+                    v.pitchRatio = std::exp2 (v.glide.semitones / 12.0f);
+                }
+                const float freq = v.freq * pitch * v.pitchRatio;
                 const float incA = freq * (1.0f + preset.detune) * dt;
                 const float incB = freq * (1.0f - preset.detune) * dt;
                 float osc = (saw (v.phaseA, incA) + saw (v.phaseB, incB)) * 0.5f * preset.sawMix;
@@ -437,8 +478,8 @@ namespace ms::engine
                 if (++filterCounter >= 16)  // update coefficients at a control rate
                     filterCounter = 0;
                 if (filterCounter == 0 || v.age <= dt)
-                    v.filter.set ((preset.cutoff + preset.envAmount * v.envFilter * v.velocity) * cutoffScale,
-                                  preset.resonance * resonanceScale, sampleRate);
+                    v.filter.set ((preset.cutoff + preset.envAmount * v.envFilter * v.velocity) * cutoffScale * v.cutoffMul,
+                                  preset.resonance * resonanceScale * v.resonanceMul, sampleRate);
 
                 return v.filter.process (osc) * v.level * v.velocity * 0.35f;
             }
@@ -455,6 +496,7 @@ namespace ms::engine
             bool sustainDown = false;
             std::array<Voice, 16> voices {};
             int filterCounter = 0;
+            expression::Pending pending;
         };
     }
 

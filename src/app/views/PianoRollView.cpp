@@ -241,14 +241,15 @@ namespace ms::app
                 g.fillRect (endX, 0.0f, 2.0f, static_cast<float> (getHeight()));
             }
 
-            // Ghost notes from other instruments
+            // Ghost notes from other instruments (double-right-click one to edit its instrument)
             for (const auto& [instId, list] : pattern->notes)
             {
                 if (instId == owner.studio.selectedInstrument() || owner.hiddenGhosts.count (instId) > 0)
                     continue;
                 g.setColour (colour::textFaint.withAlpha (0.28f));
                 for (const auto& n : list)
-                    g.fillRoundedRectangle (noteBounds (n), 2.0f);
+                    if (! n.slide)
+                        g.fillRoundedRectangle (noteBounds (n), 2.0f);
             }
 
             // Notes
@@ -261,10 +262,36 @@ namespace ms::app
                     if (r.getRight() < 0.0f || r.getX() > static_cast<float> (getWidth()))
                         continue;
                     const bool sel = owner.selection.count (n.id) > 0;
-                    g.setColour (n.muted ? c.withAlpha (0.22f) : c.withMultipliedBrightness (0.55f + 0.45f * n.velocity));
+                    // Note colours (ADR-0067): group 0 keeps the instrument's colour.
+                    const auto nc = n.group == 0 ? c : contentColour (model::noteGroupColour (n.group));
+                    if (n.slide)
+                    {
+                        // A slide note: an outline with a ramp, as it makes no sound of its own.
+                        g.setColour (nc.withAlpha (n.muted ? 0.12f : 0.25f));
+                        g.fillRoundedRectangle (r, 2.5f);
+                        juce::Path ramp;
+                        ramp.startNewSubPath (r.getX() + 2.0f, r.getBottom() - 2.0f);
+                        ramp.lineTo (std::min (r.getRight() - 2.0f, r.getX() + r.getHeight() * 1.6f), r.getY() + 2.0f);
+                        g.setColour (nc);
+                        g.strokePath (ramp, juce::PathStrokeType (1.5f));
+                        g.setColour (sel ? colour::text : nc);
+                        g.drawRoundedRectangle (r.reduced (0.5f), 2.5f, sel ? 1.5f : 1.0f);
+                        continue;
+                    }
+                    g.setColour (n.muted ? nc.withAlpha (0.22f) : nc.withMultipliedBrightness (0.55f + 0.45f * n.velocity));
                     g.fillRoundedRectangle (r, 2.5f);
-                    g.setColour (sel ? colour::text : c.brighter (0.4f).withAlpha (0.8f));
+                    g.setColour (sel ? colour::text : nc.brighter (0.4f).withAlpha (0.8f));
                     g.drawRoundedRectangle (r.reduced (0.5f), 2.5f, sel ? 1.5f : 1.0f);
+                    if (n.porta)
+                    {
+                        // Portamento: a small rising curve at the note's start.
+                        juce::Path curve;
+                        const auto x = r.getX() + 1.5f, h = r.getHeight();
+                        curve.startNewSubPath (x, r.getBottom() - 1.5f);
+                        curve.quadraticTo (x, r.getY() + 1.5f, x + std::min (h, r.getWidth() * 0.5f), r.getY() + 1.5f);
+                        g.setColour (colour::canvas.withAlpha (0.85f));
+                        g.strokePath (curve, juce::PathStrokeType (1.5f));
+                    }
                     if (songKey && ! model::scale::inKey (n.key, *songKey))
                     {
                         // Outside the song key: a warning edge, so a key change never moves notes silently.
@@ -377,6 +404,22 @@ namespace ms::app
 
             if (e.mods.isPopupMenu())
             {
+                // FL: double-right-click a ghost note to switch to its instrument.
+                const auto now = juce::Time::getMillisecondCounter();
+                const auto ghost = ghostAt (e.getPosition());
+                if (ghost != model::invalidId && ghost == lastRightGhost && now - lastRightClick < 450
+                    && e.getPosition().getDistanceFrom (lastRightPosition) < 8)
+                {
+                    ++menuToken;   // the first click's menu never opens
+                    lastRightGhost = model::invalidId;
+                    mode = Mode::none;
+                    owner.studio.selectInstrument (ghost);
+                    owner.studio.setMessage ("Editing " + instrumentName (ghost) + " (double-right-clicked its ghost note)");
+                    return;
+                }
+                lastRightClick = now;
+                lastRightPosition = e.getPosition();
+                lastRightGhost = ghost;
                 mode = Mode::erasePending;   // a click opens the menu, a drag erases
                 return;
             }
@@ -418,14 +461,21 @@ namespace ms::app
 
             bool edge = false;
             auto* hit = noteAt (e.getPosition(), &edge);
+            const bool free = e.mods.isAltDown();   // FL: Alt places freely (no time snap, no scale snap)
+            if (hit == nullptr && tool == Tool::stamp)
+            {
+                const auto beat = free ? std::max (0.0, owner.xToBeat (e.x)) : std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
+                owner.stampAt (beat, owner.yToKey (e.y));
+                return;
+            }
             if (hit == nullptr)
             {
                 // Add a note, then keep dragging it.
                 owner.studio.checkpoint();
                 checkpointTaken = true;
-                const auto start = std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
-                const auto key = owner.keyInScale (owner.yToKey (e.y), false, e.mods.isAltDown());
-                const auto id = song.addNote (pattern->id, inst, model::Note { model::invalidId, start, owner.lastLength, key, 0.8f });
+                const auto start = free ? std::max (0.0, owner.xToBeat (e.x)) : std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
+                const auto key = owner.keyInScale (owner.yToKey (e.y), false, free);
+                const auto id = song.addNote (pattern->id, inst, owner.newNote (start, owner.lastLength, key));
                 extendPatternToFit (start + owner.lastLength);
                 owner.selection = { id };
                 preview (key);
@@ -494,7 +544,7 @@ namespace ms::app
             {
                 const auto step = std::max (1.0 / 32.0, snapBeats (owner.snap, song.beatsPerBar()) > 0.0
                                                             ? snapBeats (owner.snap, song.beatsPerBar()) : owner.lastLength);
-                const auto at = std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
+                const auto at = std::max (0.0, snapDown (owner.xToBeat (e.x), e.mods.isAltDown() ? Snap::off : owner.snap, song.beatsPerBar()));
                 if (std::abs (at - lastPaintBeat) >= step - 1.0e-6)
                 {
                     lastPaintBeat = at;
@@ -524,7 +574,7 @@ namespace ms::app
             auto* list = owner.notes();
             if (list == nullptr)
                 return;
-            const auto snapMode = e.mods.isShiftDown() ? Snap::off : owner.snap;
+            const auto snapMode = e.mods.isShiftDown() || e.mods.isAltDown() ? Snap::off : owner.snap;
             const auto bpb = song.beatsPerBar();
 
             if (mode == Mode::move)
@@ -580,8 +630,23 @@ namespace ms::app
             {
                 mode = Mode::none;
                 const auto* n = noteAt (e.getMouseDownPosition());
-                owner.showNoteMenu (e.getMouseDownPosition(), owner.xToBeat (e.getMouseDownX()), owner.yToKey (e.getMouseDownY()),
-                                    n != nullptr ? n->id : model::invalidId);
+                const auto pos = e.getMouseDownPosition();
+                const auto beat = owner.xToBeat (e.getMouseDownX());
+                const auto key = owner.yToKey (e.getMouseDownY());
+                const auto id = n != nullptr ? n->id : model::invalidId;
+                if (n == nullptr && lastRightGhost != model::invalidId)
+                {
+                    // Over a ghost note: wait a moment, a second right-click switches instruments instead.
+                    const auto token = ++menuToken;
+                    juce::Component::SafePointer<Grid> safe (this);
+                    juce::Timer::callAfterDelay (330, [safe, token, pos, beat, key, id]
+                    {
+                        if (safe != nullptr && safe->menuToken == token)
+                            safe->owner.showNoteMenu (pos, beat, key, id);
+                    });
+                    return;
+                }
+                owner.showNoteMenu (pos, beat, key, id);
                 return;
             }
             if (mode == Mode::slice)
@@ -605,15 +670,48 @@ namespace ms::app
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
+            // FL: double-click a note for its properties (right-drag or the delete tool removes notes).
+            if (e.mods.isPopupMenu())
+                return;
             if (auto* n = noteAt (e.getPosition()))
-            {
-                owner.studio.checkpoint();
-                deleteIds ({ n->id });
-            }
+                owner.showNoteProperties (n->id);
         }
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
         {
+            if (e.mods.isAltDown())
+            {
+                // FL: Alt+wheel changes the lane's property of the note under the mouse (Ctrl+Alt finely).
+                if (auto* n = noteAt (e.getPosition()))
+                {
+                    const auto prop = owner.laneProperty().value_or (model::notes::Property::velocity);
+                    const auto step = (e.mods.isCommandDown() || e.mods.isCtrlDown() ? 0.25f : 2.0f) / 127.0f;
+                    const auto delta = (w.deltaY > 0.0f ? 1.0f : w.deltaY < 0.0f ? -1.0f : 0.0f) * step;
+                    if (delta == 0.0f)
+                        return;
+                    const auto id = n->id;
+                    const bool inSelection = owner.selection.count (id) > 0;
+                    if (wheelNote != id)
+                    {
+                        owner.studio.checkpoint();   // one undo step per note turned
+                        wheelNote = id;
+                    }
+                    float shown = 0.0f;
+                    if (auto* list = owner.notes())
+                        for (auto& note : *list)
+                            if (note.id == id || (inSelection && owner.selection.count (note.id) > 0))
+                            {
+                                model::notes::set (note, prop, model::notes::get (note, prop) + delta);
+                                if (note.id == id)
+                                    shown = model::notes::get (note, prop);
+                            }
+                    owner.studio.changed();
+                    owner.studio.setMessage (juce::String (model::notes::propertyName (prop)) + " "
+                                             + juce::String (model::notes::propertyText (prop, shown)));
+                }
+                return;
+            }
+            wheelNote = model::invalidId;
             if (e.mods.isCommandDown() || e.mods.isCtrlDown())
                 owner.zoomBy (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, owner.xToBeat (e.x));
             else if (e.mods.isShiftDown())
@@ -734,7 +832,7 @@ namespace ms::app
                     return true;
                 }
                 default:
-                    return false;
+                    return owner.runTool (*action);
             }
         }
 
@@ -756,6 +854,29 @@ namespace ms::app
 
     private:
         enum class Mode { none, move, resize, erase, erasePending, marquee, paint, mute, slice };
+
+        /** The instrument of the ghost note under p, if any (other instruments' visible notes). */
+        model::Id ghostAt (juce::Point<int> p) const
+        {
+            const auto* pattern = owner.pattern();
+            if (pattern == nullptr)
+                return model::invalidId;
+            for (const auto& [instId, list] : pattern->notes)
+            {
+                if (instId == owner.studio.selectedInstrument() || owner.hiddenGhosts.count (instId) > 0)
+                    continue;
+                for (const auto& n : list)
+                    if (! n.slide && noteBounds (n).contains (p.toFloat()))
+                        return instId;
+            }
+            return model::invalidId;
+        }
+
+        juce::String instrumentName (model::Id id) const
+        {
+            const auto* inst = owner.studio.project().findInstrument (id);
+            return inst != nullptr ? juce::String::fromUTF8 (inst->name.c_str()) : juce::String ("instrument");
+        }
 
         model::Note* findNote (model::Id id)
         {
@@ -851,6 +972,11 @@ namespace ms::app
         bool muteValue = false;                 // what the mute tool sets on the notes it crosses
         double lastPaintBeat = -1.0;            // the paint tool's last snap step
         juce::Point<int> sliceStart, sliceEnd;  // the slice tool's line
+        juce::uint32 lastRightClick = 0;        // double-right-click on a ghost note (ADR-0067)
+        juce::Point<int> lastRightPosition;
+        model::Id lastRightGhost = model::invalidId;
+        int menuToken = 0;
+        model::Id wheelNote = model::invalidId; // Alt+wheel: the note being turned (one undo step each)
 
         void muteAt (juce::Point<int> p)
         {
@@ -902,16 +1028,18 @@ namespace ms::app
                 if (n.key == key && std::abs (n.startBeat - start) < 1.0e-6)
                     return;
             const auto id = owner.studio.project().addNote (pattern->id, owner.studio.selectedInstrument(),
-                                                            model::Note { model::invalidId, start, owner.lastLength, key, 0.8f });
+                                                            owner.newNote (start, owner.lastLength, key));
             owner.selection.insert (id);
             extendPatternToFit (start + owner.lastLength);
         }
     };
 
     // =================================================================================
-    /** The lane under the notes: note velocities, or one MIDI controller (CC or pitch bend)
-        drawn as held steps. Controllers: drag to draw (on the snap grid), Shift-drag for a
-        straight line, right-drag to erase. */
+    /** The lane under the notes: a note property (velocity, pan, release, fine pitch, mod X
+        or Y, ADR-0067) drawn as a stalk per note, or one MIDI controller (CC or pitch bend)
+        drawn as held steps. Note properties: drag over the stalks to set them (Shift-drag
+        sets a run to one value, Alt-click resets). Controllers: drag to draw (on the snap
+        grid), Shift-drag for a straight line, right-drag to erase. */
     class PianoRollView::VelocityLane final : public juce::Component
     {
     public:
@@ -926,7 +1054,7 @@ namespace ms::app
             const auto area = valueArea();
 
             if (owner.lane < 0)
-                paintVelocity (g, c, area);
+                paintProperty (g, c, area);
             else
                 paintController (g, c, area);
 
@@ -939,7 +1067,8 @@ namespace ms::app
             owner.studio.checkpoint();
             if (owner.lane < 0)
             {
-                applyVelocity (e);
+                pressValue = propertyValueAt (e.y);
+                applyProperty (e);
                 return;
             }
             auto* points = lanePoints (true);
@@ -957,7 +1086,7 @@ namespace ms::app
         void mouseDrag (const juce::MouseEvent& e) override
         {
             if (owner.lane < 0)
-                applyVelocity (e);
+                applyProperty (e);
             else
                 drawController (e);
         }
@@ -1048,20 +1177,45 @@ namespace ms::app
             return juce::String (juce::roundToInt (v * 127.0f));
         }
 
-        void paintVelocity (juce::Graphics& g, juce::Colour c, juce::Rectangle<float> area)
+        void paintProperty (juce::Graphics& g, juce::Colour c, juce::Rectangle<float> area)
         {
+            const auto prop = owner.laneProperty().value_or (model::notes::Property::velocity);
+            // Velocity and release grow from the bottom; pan, fine pitch and mod X/Y from the centre line.
+            const bool centred = prop != model::notes::Property::velocity && prop != model::notes::Property::release;
+            const auto base = centred ? area.getCentreY() : area.getBottom();
+            if (centred)
+            {
+                g.setColour (colour::gridBar);
+                g.fillRect (0.0f, std::round (base), static_cast<float> (getWidth()), 1.0f);
+            }
             if (const auto* list = owner.notes())
                 for (const auto& n : *list)
                 {
                     const auto x = static_cast<float> (owner.beatToX (n.startBeat)) + 1.0f;
                     if (x < -4.0f || x > static_cast<float> (getWidth()))
                         continue;
-                    const auto y = area.getBottom() - area.getHeight() * n.velocity;
+                    const auto y = area.getBottom() - area.getHeight() * model::notes::get (n, prop);
                     const bool sel = owner.selection.count (n.id) > 0;
-                    g.setColour (sel ? colour::text : c);
-                    g.fillRect (x, y, 2.0f, area.getBottom() - y);
+                    const auto nc = n.group == 0 ? c : contentColour (model::noteGroupColour (n.group));
+                    g.setColour (sel ? colour::text : nc.withAlpha (n.slide ? 0.5f : 1.0f));
+                    g.fillRect (x, std::min (y, base), 2.0f, std::abs (base - y));
                     g.fillEllipse (x - 3.0f, y - 4.0f, 8.0f, 8.0f);
                 }
+            if (readout.isNotEmpty())
+            {
+                g.setFont (font (type::caption, Weight::semibold));
+                const auto box = juce::Rectangle<int> (getWidth() - 96, 4, 88, 16);
+                g.setColour (colour::raised);
+                g.fillRoundedRectangle (box.toFloat(), 3.0f);
+                g.setColour (colour::text);
+                g.drawText (readout, box, juce::Justification::centred);
+            }
+        }
+
+        [[nodiscard]] float propertyValueAt (int y) const
+        {
+            const auto area = valueArea();
+            return juce::jlimit (0.0f, 1.0f, (area.getBottom() - static_cast<float> (y)) / area.getHeight());
         }
 
         void paintController (juce::Graphics& g, juce::Colour c, juce::Rectangle<float> area)
@@ -1158,27 +1312,38 @@ namespace ms::app
             }
         }
 
-        void applyVelocity (const juce::MouseEvent& e)
+        void applyProperty (const juce::MouseEvent& e)
         {
             auto* list = owner.notes();
             if (list == nullptr)
                 return;
-            const auto area = valueArea();
-            const auto value = juce::jlimit (0.02f, 1.0f, (area.getBottom() - static_cast<float> (e.y)) / area.getHeight());
+            const auto prop = owner.laneProperty().value_or (model::notes::Property::velocity);
+            auto value = propertyValueAt (e.y);
+            if (prop == model::notes::Property::velocity)
+                value = std::max (0.02f, value);
+            if (e.mods.isAltDown())
+                value = model::notes::propertyDefault (prop);   // FL: Alt-click resets
+            else if (e.mods.isShiftDown())
+                value = pressValue;                             // a run of notes to one value
             const auto beat = owner.xToBeat (e.x);
             const auto tolerance = 6.0 / owner.pxPerBeat;
+            // Shift-drag covers every note between the press and the mouse.
+            const auto from = e.mods.isShiftDown() ? std::min (owner.xToBeat (e.getMouseDownX()), beat) - tolerance : beat - tolerance;
+            const auto to = e.mods.isShiftDown() ? std::max (owner.xToBeat (e.getMouseDownX()), beat) + tolerance : beat + tolerance;
             bool any = false;
             for (auto& n : *list)
             {
                 const bool inSelection = owner.selection.empty() || owner.selection.count (n.id) > 0;
-                if (inSelection && std::abs (n.startBeat - beat) <= tolerance)
+                if (inSelection && n.startBeat >= from && n.startBeat <= to)
                 {
-                    n.velocity = value;
+                    model::notes::set (n, prop, value);
                     any = true;
                 }
             }
+            readout = juce::String (model::notes::propertyText (prop, value));
             if (any)
                 owner.studio.changed();
+            repaint();
         }
 
         void drawController (const juce::MouseEvent& e)
@@ -1240,13 +1405,16 @@ namespace ms::app
         snapBox.onChange = [this] { snap = snapFromMenu (snapBox.getSelectedId()); };
         addAndMakeVisible (snapBox);
 
-        laneBox.setTooltip ("What the lane under the notes edits: note velocity, or a MIDI controller such as the mod wheel, sustain pedal or pitch bend");
+        laneBox.setTooltip ("What the lane under the notes edits: a note property (velocity, pan, release, fine pitch, mod X or Y) "
+                            "or a MIDI controller such as the mod wheel, sustain pedal or pitch bend. Shift+F or the mouse wheel steps through them");
+        laneBox.setScrollWheelEnabled (true);
         laneBox.onChange = [this]
         {
             if (updatingHeader)
                 return;
             const auto id = laneBox.getSelectedId();
-            showLane (id >= controllerIdBase ? id - controllerIdBase : -1);
+            // Note properties are ids 1..6 (lane -1..-6); controllers start at controllerIdBase.
+            showLane (id >= controllerIdBase ? id - controllerIdBase : id >= velocityLaneId ? -id : -1);
         };
         addAndMakeVisible (laneBox);
 
@@ -1271,9 +1439,19 @@ namespace ms::app
         stepButton.onClick = [this] { setStepRecord (! stepRecord); };
         addAndMakeVisible (stepButton);
 
+        toolsButton.setLabel ("Tools");
+        toolsButton.setTooltip ("Piano roll tools: chop, glue, arpeggiate, strum, flam, limit, flip, rotate, randomize, "
+                                "scale levels, LFO, chord stamp, chord progression and riff, MIDI export");
+        toolsButton.onClick = [this] { showToolsMenu(); };
+        addAndMakeVisible (toolsButton);
+
+        colourButton.onClick = [this] { showColourMenu(); };
+        addAndMakeVisible (colourButton);
+        refreshColourButton();
+
         {
-            const char* names[] { "Draw", "Paint", "Delete", "Mute", "Slice", "Select", "Zoom" };
-            for (int i = 0; i < 7; ++i)
+            const char* names[] { "Draw", "Paint", "Delete", "Mute", "Slice", "Select", "Zoom", "Stamp" };
+            for (int i = 0; i < 8; ++i)
                 toolBox.addItem (names[i], i + 1);
             toolBox.setSelectedId (1, juce::dontSendNotification);
             toolBox.onChange = [this] { setTool (static_cast<Tool> (toolBox.getSelectedId() - 1)); };
@@ -1420,7 +1598,9 @@ namespace ms::app
 
         const juce::ScopedValueSetter<bool> guard (updatingHeader, true);
         laneBox.clear (juce::dontSendNotification);
-        laneBox.addItem ("Velocity", velocityLaneId);
+        // Per-note properties first (ADR-0067), then the instrument's controllers.
+        for (int p = 0; p < model::notes::propertyCount; ++p)
+            laneBox.addItem (model::notes::propertyName (static_cast<model::notes::Property> (p)), velocityLaneId + p);
         laneBox.addSeparator();
         std::set<int> listed;
         for (const auto& c : model::commonControllers())
@@ -1440,14 +1620,14 @@ namespace ms::app
             other.addSubMenu ("CC " + juce::String (group) + " to " + juce::String (std::min (group + 19, 119)), sub);
         }
         laneBox.getRootMenu()->addSubMenu ("Other controller", other);
-        laneBox.setSelectedId (lane < 0 ? velocityLaneId : controllerIdBase + lane, juce::dontSendNotification);
+        laneBox.setSelectedId (lane < 0 ? -lane : controllerIdBase + lane, juce::dontSendNotification);
         if (lane >= 0 && listed.count (lane) == 0)
             laneBox.setText (juce::String (juce::CharPointer_UTF8 (model::controllerName (lane).c_str())), juce::dontSendNotification);
     }
 
     void PianoRollView::showLane (int laneNumber)
     {
-        lane = laneNumber < 0 || laneNumber > model::lastControlLane ? -1 : laneNumber;
+        lane = laneNumber < -model::notes::propertyCount || laneNumber > model::lastControlLane ? -1 : laneNumber;
         refreshLaneBox();
         velocity->repaint();
         repaint();
@@ -1461,7 +1641,8 @@ namespace ms::app
         g.fillRect (corner);
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption, Weight::semibold));
-        const juce::String name = lane < 0 ? "VELOCITY" : lane == model::pitchBendLane ? "BEND" : lane == model::programLane ? "PROGRAM" : "CC " + juce::String (lane);
+        const juce::String name = lane < 0 ? juce::String (model::notes::propertyName (static_cast<model::notes::Property> (-lane - 1))).toUpperCase()
+                                : lane == model::pitchBendLane ? "BEND" : lane == model::programLane ? "PROGRAM" : "CC " + juce::String (lane);
         g.drawText (name, corner.withTrimmedBottom (10), juce::Justification::centred);
     }
 
@@ -1693,7 +1874,7 @@ namespace ms::app
             if (r == addNoteHere)
             {
                 v.studio.checkpoint();
-                const auto id = songNow.addNote (pat->id, v.studio.selectedInstrument(), model::Note { model::invalidId, start, v.lastLength, key, 0.8f });
+                const auto id = songNow.addNote (pat->id, v.studio.selectedInstrument(), v.newNote (start, v.lastLength, key));
                 v.extendPatternToFit (start + v.lastLength);
                 v.selection = { id };
                 v.studio.changed();
@@ -1822,9 +2003,10 @@ namespace ms::app
                               "Mute: click or drag over notes to silence them (again to unmute)",
                               "Slice: drag down across notes to cut them at that time",
                               "Select: drag a box to select notes",
-                              "Zoom: click zooms in, right-click zooms out" };
+                              "Zoom: click zooms in, right-click zooms out",
+                              "Stamp: click to place the chord chosen in Tools > Chord stamp" };
         studio.setMessage (hints[static_cast<int> (t)]);
-        grid->setMouseCursor (t == Tool::draw || t == Tool::select ? juce::MouseCursor::NormalCursor
+        grid->setMouseCursor (t == Tool::draw || t == Tool::select || t == Tool::stamp ? juce::MouseCursor::NormalCursor
                               : t == Tool::zoom ? juce::MouseCursor::UpDownLeftRightResizeCursor : juce::MouseCursor::CrosshairCursor);
         grid->repaint();
     }
@@ -1916,6 +2098,10 @@ namespace ms::app
         instrumentBox.setBounds (bar.removeFromLeft (170));
         bar.removeFromLeft (space::sm);
         toolBox.setBounds (bar.removeFromLeft (96));
+        bar.removeFromLeft (space::sm);
+        toolsButton.setBounds (bar.removeFromLeft (84));
+        bar.removeFromLeft (space::xs);
+        colourButton.setBounds (bar.removeFromLeft (bar.getHeight() + 20));
         bar.removeFromLeft (space::sm);
         snapBox.setBounds (bar.removeFromRight (150));
         bar.removeFromRight (space::sm);
@@ -2045,8 +2231,7 @@ namespace ms::app
         studio.checkpoint();
         selection.clear();
         for (const auto n : model::scale::chordOnDegree (degree, *k, nearKey, count))
-            selection.insert (studio.project().addNote (p->id, studio.selectedInstrument(),
-                                                        model::Note { model::invalidId, startBeat, lastLength, n, 0.8f }));
+            selection.insert (studio.project().addNote (p->id, studio.selectedInstrument(), newNote (startBeat, lastLength, n)));
         extendPatternToFit (startBeat + lastLength);
         studio.changed();
         studio.setMessage ("Added " + juce::String (model::scale::chordNameOnDegree (degree, *k, count)) + " ("
@@ -2120,4 +2305,12 @@ namespace ms::app
             v.repaint();
         });
     }
+
+    void PianoRollView::repaintNotes()
+    {
+        grid->repaint();
+        velocity->repaint();
+    }
+
+    juce::Component* PianoRollView::gridComponent() const noexcept { return grid.get(); }
 }

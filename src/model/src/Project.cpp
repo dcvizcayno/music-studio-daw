@@ -38,6 +38,16 @@ namespace ms::model
         return palette[static_cast<size_t> (((index % n) + n) % n)];
     }
 
+    std::uint32_t noteGroupColour (int group) noexcept
+    {
+        // Sixteen hues a step apart round the colour wheel, mid lightness so notes read on
+        // the dark and the light looks alike. Index 0 is never drawn (instrument colour).
+        static constexpr std::array<std::uint32_t, noteGroups> colours {
+            0xff8b93a6, 0xff5fb36b, 0xff3fae9e, 0xff3a9fc4, 0xff4f7fd9, 0xff6f6be0, 0xff9a62d6, 0xffc25cbf,
+            0xffd85b8f, 0xffdb5f5f, 0xffd9793f, 0xffd69a35, 0xffc9b538, 0xff9ebb3d, 0xff73b84a, 0xffa58d6b };
+        return colours[static_cast<size_t> (((group % noteGroups) + noteGroups) % noteGroups)];
+    }
+
     const char* toString (InstrumentKind k) noexcept
     {
         for (const auto& [kind, name] : kindNames)
@@ -254,6 +264,11 @@ namespace ms::model
                     f.num (n.velocity);
                     if (n.muted)
                         f.value (0x6d757465);
+                    if (hasNoteExpression (n))   // only when set, so tracks frozen before ADR-0067 stay frozen
+                    {
+                        f.num (n.pan); f.num (n.release); f.num (n.finePitch); f.num (n.modX); f.num (n.modY);
+                        f.value (static_cast<int> (n.group) | (n.slide ? 0x100 : 0) | (n.porta ? 0x200 : 0));
+                    }
                 }
                 instrumentIds.push_back (id);
             }

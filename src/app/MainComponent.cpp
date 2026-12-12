@@ -1307,6 +1307,65 @@ namespace ms::app
             studio.undo();
         }
 
+        // Piano roll tools (ADR-0067): tool panels open over the roll with their live preview, and the
+        // note properties panel on a coloured slide note. Screenshots only; every change is undone.
+        if (studio.project().findPattern (studio.selectedPattern()) != nullptr)
+        {
+            const auto before = studio.project();
+            juce::String shotName;
+            pianoRoll.panelHook = [&] (juce::Component& panel, juce::Rectangle<int> anchor)
+            {
+                {
+                    juce::CallOutBox box (panel, anchor, this);   // drawn as it opens for real
+                    render (0.0, 0.1);
+                    shoot (shotName);
+                }
+                panel.setVisible (false);
+            };
+            const auto lookBefore = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shotName = "43-piano-roll-progression-" + look.id;
+                pianoRoll.openToolPanelForSnapshot (keys::Action::progressionTool);
+            }
+            setLook (lookBefore, false);
+            shotName = "44-piano-roll-arpeggiator";
+            pianoRoll.openToolPanelForSnapshot (keys::Action::arpeggiateTool);
+            shotName = "45-piano-roll-lfo";
+            pianoRoll.openToolPanelForSnapshot (keys::Action::lfoTool);
+
+            // Colours, a slide and per-note pan on the bassline, then the note properties panel.
+            if (auto* p = studio.project().findPattern (studio.selectedPattern()))
+            {
+                auto& list = p->notes[studio.selectedInstrument()];
+                for (size_t i = 0; i < list.size(); ++i)
+                {
+                    list[i].group = static_cast<std::uint8_t> ((i / 4) % 4);
+                    list[i].pan = static_cast<float> (0.5 + 0.4 * std::sin (static_cast<double> (i)));
+                }
+                if (list.size() > 2)
+                {
+                    auto slide = list[1];
+                    slide.id = studio.project().newId();
+                    slide.slide = true;
+                    slide.key += 5;
+                    slide.startBeat += slide.lengthBeats * 0.5;
+                    slide.lengthBeats *= 0.5;
+                    list.push_back (slide);
+                }
+                studio.changed();
+                if (! list.empty())
+                {
+                    shotName = "46-piano-roll-note-properties";
+                    pianoRoll.openNotePropertiesForSnapshot (list.front().id);
+                }
+            }
+            pianoRoll.panelHook = nullptr;
+            studio.checkpointFrom (before);
+            studio.undo();
+        }
+
         showDock (Dock::mixer);
         player.resetLoudness();
         render (13.0, 3.5);
