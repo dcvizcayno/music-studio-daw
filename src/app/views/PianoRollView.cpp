@@ -21,13 +21,6 @@ namespace ms::app
         constexpr int controllerIdBase = 1000;   // laneBox id = base + CC number (or pitch bend lane)
         constexpr int resizeHandle = 6;
 
-        /** Musical typing: the home row plays white keys from C, the row above the black keys. */
-        int typedSemitone (juce::juce_wchar c)
-        {
-            static const juce::String keys ("awsedftgyhujkolp;'");
-            return keys.indexOfChar (juce::CharacterFunctions::toLowerCase (c));
-        }
-
         bool isBlackKey (int key)
         {
             const auto n = key % 12;
@@ -722,23 +715,9 @@ namespace ms::app
 
         bool keyPressed (const juce::KeyPress& key) override
         {
-            // Musical typing takes plain letter keys (Z and X shift the octave).
-            if (owner.typing && ! key.getModifiers().isAnyModifierKeyDown())
-            {
-                const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
-                if (c == 'z' || c == 'x')
-                {
-                    owner.releaseTypedKeys();
-                    owner.typingBase = juce::jlimit (0, 108, owner.typingBase + (c == 'x' ? 12 : -12));
-                    owner.studio.setMessage ("Musical typing: A plays " + noteName (owner.typingBase));
-                    return true;
-                }
-                if (const auto semi = typedSemitone (c); semi >= 0)
-                {
-                    owner.typeKey (key.getKeyCode(), true);
-                    return true;
-                }
-            }
+            // The typing keyboard takes plain letter keys (Z and X shift the octave), in every view (ADR-0072).
+            if (owner.studio.typingKey (key))
+                return true;
 
             if (owner.stepRecord && ! key.getModifiers().isAnyModifierKeyDown()
                 && (key.isKeyCode (juce::KeyPress::rightKey) || key.isKeyCode (juce::KeyPress::leftKey)))
@@ -838,17 +817,11 @@ namespace ms::app
 
         bool keyStateChanged (bool) override
         {
-            // Musical typing: a released letter stops its note.
-            std::vector<int> released;
-            for (const auto& [code, midiKey] : owner.typedKeys)
-                if (! juce::KeyPress::isKeyCurrentlyDown (code))
-                    released.push_back (code);
-            for (const auto code : released)
-                owner.typeKey (code, false);
-            return ! released.empty();
+            // The typing keyboard: a released letter stops its note at once.
+            return owner.studio.liftTypedKeys();
         }
 
-        void focusLost (FocusChangeType) override { owner.releaseTypedKeys(); }
+        void focusLost (FocusChangeType) override {}
 
         double playheadBeat = -1.0;
 
@@ -1430,7 +1403,7 @@ namespace ms::app
         typingButton.setClickingTogglesState (false);
         typingButton.setTooltip ("Musical typing: play the selected instrument from the computer keyboard "
                                  "(A S D F ... white keys, W E T Y U black keys, Z and X octave)");
-        typingButton.onClick = [this] { setTyping (! typing); };
+        typingButton.onClick = [this] { setTyping (! studio.typingKeyboard()); };
         addAndMakeVisible (typingButton);
 
         stepButton.setClickingTogglesState (false);
@@ -2013,12 +1986,8 @@ namespace ms::app
 
     void PianoRollView::setTyping (bool on)
     {
-        if (! on)
-            releaseTypedKeys();
-        typing = on;
+        studio.setTypingKeyboard (on);   // the typing keyboard is app-wide now (ADR-0072)
         typingButton.setToggleState (on, juce::dontSendNotification);
-        studio.setMessage (on ? "Musical typing on: A plays " + noteName (typingBase) + ", Z and X change octave. Letter shortcuts wait until it is off"
-                              : juce::String ("Musical typing off"));
         if (on)
             grid->grabKeyboardFocus();
     }
@@ -2042,33 +2011,6 @@ namespace ms::app
         studio.setMessage (on ? juce::String ("Step record on: play a note or chord to write it at the red cursor")
                               : juce::String ("Step record off"));
         grid->repaint();
-    }
-
-    void PianoRollView::typeKey (int keyCode, bool down)
-    {
-        if (down)
-        {
-            if (typedKeys.count (keyCode) > 0)
-                return;   // key repeat
-            const auto semi = typedSemitone (static_cast<juce::juce_wchar> (keyCode));
-            const auto midiKey = typingBase + semi;
-            if (semi < 0 || midiKey > 127)
-                return;
-            typedKeys[keyCode] = midiKey;
-            studio.engine().queueMidi (juce::MidiMessage::noteOn (1, midiKey, static_cast<juce::uint8> (100)));
-        }
-        else if (const auto it = typedKeys.find (keyCode); it != typedKeys.end())
-        {
-            studio.engine().queueMidi (juce::MidiMessage::noteOff (1, it->second));
-            typedKeys.erase (it);
-        }
-    }
-
-    void PianoRollView::releaseTypedKeys()
-    {
-        for (const auto& [code, midiKey] : typedKeys)
-            studio.engine().queueMidi (juce::MidiMessage::noteOff (1, midiKey));
-        typedKeys.clear();
     }
 
     void PianoRollView::pollStepRecord()
@@ -2180,6 +2122,8 @@ namespace ms::app
     {
         if (stepRecord)
             pollStepRecord();
+        if (typingButton.getToggleState() != studio.typingKeyboard())   // Ctrl+T works in every view
+            typingButton.setToggleState (studio.typingKeyboard(), juce::dontSendNotification);
         double beat = -1.0;
         if (studio.isPlaying())
             if (const auto* p = pattern())

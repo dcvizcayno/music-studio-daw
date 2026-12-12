@@ -358,6 +358,8 @@ namespace ms::app
 
         bool keyPressed (const juce::KeyPress& key) override
         {
+            if (owner.studio.typingKey (key))   // the typing keyboard plays in every view (ADR-0072)
+                return true;
             if (const auto action = owner.studio.keyAction (keys::Scope::browser, key))
             {
                 if (*action == keys::Action::nextSampleToChannel || *action == keys::Action::previousSampleToChannel)

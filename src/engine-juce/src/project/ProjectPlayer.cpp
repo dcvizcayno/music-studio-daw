@@ -1458,6 +1458,7 @@ namespace ms::engine
         }
 
         renderPreview (outputs, numOutputs, numSamples);
+        samplesDone.fetch_add (static_cast<std::uint64_t> (std::max (0, numSamples)), std::memory_order_relaxed);
         blocksDone.fetch_add (1);
     }
 
@@ -1721,6 +1722,16 @@ namespace ms::engine
         for (int i = 0; i < scope.blockSize2; ++i) out.push_back (captured[static_cast<size_t> (scope.startIndex2 + i)]);
     }
 
+    void ProjectPlayer::takeLoggedMidi (std::vector<LoggedMidi>& out)
+    {
+        const auto ready = logFifo.getNumReady();
+        if (ready <= 0)
+            return;
+        const auto scope = logFifo.read (ready);
+        for (int i = 0; i < scope.blockSize1; ++i) out.push_back (logged[static_cast<size_t> (scope.startIndex1 + i)]);
+        for (int i = 0; i < scope.blockSize2; ++i) out.push_back (logged[static_cast<size_t> (scope.startIndex2 + i)]);
+    }
+
     void ProjectPlayer::setNoteTap (bool on) noexcept
     {
         if (on)
@@ -1855,6 +1866,27 @@ namespace ms::engine
             if (auto* slot = snap.findInstrument (liveInstrument.load()))
                 for (const auto meta : *liveMidi)
                     slot->runtime->midi.addEvent (meta.data, meta.numBytes, std::min (meta.samplePosition, n - 1));
+
+            // The score log: every note-on and note-off, playing or not (ADR-0072).
+            {
+                const auto base = samplesDone.load (std::memory_order_relaxed);
+                const auto instrument = liveInstrument.load();
+                for (const auto meta : *liveMidi)
+                {
+                    const auto type = meta.numBytes == 3 ? (meta.data[0] & 0xf0) : 0;
+                    if (type != 0x90 && type != 0x80)
+                        continue;
+                    const auto scope = logFifo.write (1);
+                    if (scope.blockSize1 + scope.blockSize2 != 1)
+                        break;
+                    auto& e = logged[static_cast<size_t> (scope.blockSize1 == 1 ? scope.startIndex1 : scope.startIndex2)];
+                    e.sample = base + static_cast<std::uint64_t> (std::max (0, offset + meta.samplePosition));
+                    e.instrument = instrument;
+                    e.data[0] = meta.data[0];
+                    e.data[1] = meta.data[1];
+                    e.data[2] = meta.data[2];
+                }
+            }
 
             // Step recording: keep note-ons, playing or not (dropped if the FIFO is full).
             if (tapping.load (std::memory_order_relaxed))

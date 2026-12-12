@@ -141,6 +141,19 @@ namespace ms::engine
             std::uint8_t key = 0, velocity = 0;
         };
         void setNoteTap (bool on) noexcept;
+
+        /** The always-on score log (ADR-0072): every live note-on and note-off (devices and the
+            computer keyboard), playing or not, with the instrument it played and the number of
+            samples processed before it. Message thread drains it; dropped when the FIFO is full. */
+        struct LoggedMidi
+        {
+            std::uint64_t sample = 0;
+            model::Id instrument = model::invalidId;
+            std::uint8_t data[3] {};
+        };
+        void takeLoggedMidi (std::vector<LoggedMidi>& out);
+        /** Samples processed since the player was made (the score log's clock). Any thread. */
+        [[nodiscard]] std::uint64_t samplesProcessed() const noexcept { return samplesDone.load (std::memory_order_relaxed); }
         [[nodiscard]] bool noteTap() const noexcept { return tapping.load(); }
         /** Message thread: moves the tapped note-ons into `out` (appends). */
         void takeTappedNotes (std::vector<TappedNote>& out);
@@ -367,6 +380,10 @@ namespace ms::engine
         std::atomic<std::uint32_t> loopWraps { 0 };
         juce::AbstractFifo captureFifo { captureCapacity };
         std::array<CapturedMidi, captureCapacity> captured {};
+        static constexpr int logCapacity = 4096;
+        juce::AbstractFifo logFifo { logCapacity };
+        std::vector<LoggedMidi> logged = std::vector<LoggedMidi> (logCapacity);   // heap: keeps the player small enough for a stack (Windows has 1 MB)
+        std::atomic<std::uint64_t> samplesDone { 0 };
         static constexpr int tapCapacity = 256;
         std::atomic<bool> tapping { false };
         juce::AbstractFifo tapFifo { tapCapacity };

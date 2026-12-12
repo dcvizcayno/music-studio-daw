@@ -478,6 +478,8 @@ namespace ms::app
             setMessage ("Finish recording before switching to Pattern mode");
             return;
         }
+        if (! on && patternRecording)
+            finishRecording();   // what was played so far goes into the pattern
         auto& p = audio.projectPlayer();
         if (on)
             songPlayheadBeforePattern = p.playheadBeat();
@@ -1136,7 +1138,7 @@ namespace ms::app
         }
         if (patternPlay)
         {
-            setMessage ("Recording goes into the arrangement: switch to Song mode first");
+            startPatternRecording();   // FL: in Pattern mode, notes go into the selected pattern (ADR-0072)
             return;
         }
 
@@ -1157,14 +1159,17 @@ namespace ms::app
         const auto folder = recordingsFolder();
         recordingFile = folder.getNonexistentChildFile (juce::String (target->name) + " "
                                                         + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
-        const auto started = audio.startRecording (core::pathFromUtf8 (recordingFile.getFullPathName().toStdString()),
-                                                   target->input.first, target->input.channels);
+        const auto started = filter.audio
+            ? audio.startRecording (core::pathFromUtf8 (recordingFile.getFullPathName().toStdString()),
+                                    target->input.first, target->input.channels)
+            : core::Result::failure ("audio is off in the record filter");
         recordingAudio = started.ok();
-        recordingInstrument = song.findInstrument (instrumentSel) != nullptr ? instrumentSel : model::invalidId;
+        recordingInstrument = filter.notes && song.findInstrument (instrumentSel) != nullptr ? instrumentSel : model::invalidId;
         if (! recordingAudio && recordingInstrument == model::invalidId)
         {
             setMessage ("Cannot record: " + juce::String::fromUTF8 (started.message().c_str())
-                        + ". Select an instrument to record MIDI instead.");
+                        + (filter.notes ? juce::String (". Select an instrument to record MIDI instead.")
+                                        : juce::String (", and notes are off in the record filter.")));
             return;
         }
 
@@ -1338,6 +1343,11 @@ namespace ms::app
 
     void Studio::finishRecording()
     {
+        if (patternRecording)
+        {
+            finishPatternRecording();
+            return;
+        }
         if (recordingAudio)
             audio.stopRecording();
         drainRecordedMidi();
@@ -1376,6 +1386,7 @@ namespace ms::app
                     e.beat = song.loopStartBeat + std::fmod (e.beat - song.loopStartBeat, song.loopEndBeat - song.loopStartBeat);
             }
             notes = model::pairNotes (recordedMidi, endBeat, loopEnd);
+            model::quantizeRecorded (notes, inputGrid);
             controls = model::controlsFrom (recordedMidi);
         }
         recordedMidi.clear();
@@ -1484,6 +1495,8 @@ namespace ms::app
             }
             controlPasses = model::controlsByPass (events, from, to);
             midiPasses = model::notesByPass (std::move (events), from, to, endBeat, wraps);
+            for (auto& [pass, notes] : midiPasses)
+                model::quantizeRecorded (notes, inputGrid);
         }
         recordedMidi.clear();
 
@@ -1977,6 +1990,8 @@ namespace ms::app
         audio.projectPlayer().collectGarbage();
         pollLooper();
         pollAutomation();
+        drainScoreLog();
+        (void) liftTypedKeys();
         if (isRecording())
         {
             drainRecordedMidi();   // keeps the capture FIFO from filling on long takes

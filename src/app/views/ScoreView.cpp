@@ -1094,6 +1094,8 @@ namespace ms::app
 
     bool ScoreView::keyPressed (const juce::KeyPress& key)
     {
+        if (studio.typingKey (key))   // the typing keyboard plays in every view (ADR-0072)
+            return true;
         if ((key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) && ! selected.empty())
         {
             deleteSelected();

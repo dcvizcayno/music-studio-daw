@@ -71,6 +71,7 @@ target_sources(MusicStudio PRIVATE
     AppLog.cpp
     MainComponent.cpp
     Studio.cpp
+    StudioWorkflows.cpp
     Theme.cpp
     ui/LookAndFeel.cpp
     ui/Widgets.cpp

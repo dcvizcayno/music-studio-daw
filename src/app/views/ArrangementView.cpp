@@ -1,5 +1,7 @@
 #include "ArrangementView.h"
 
+#include <ms/model/Arrangements.h>
+
 #include <ms/model/Routing.h>
 #include "AutomationUi.h"
 #include "InstrumentPicker.h"
@@ -995,7 +997,16 @@ namespace ms::app
                 m.addItem (6, "Freeze track", t != nullptr && t->hasPatternClips());
             }
             if (self->holdsClips())
+            {
                 m.addItem (8, "Bounce to audio track", self->hasPatternClips());
+                m.addItem (9, "Consolidate track to audio", ! self->clips.empty());
+                juce::String lockText = "Lock to content";
+                if (const auto* lp = self->contentLock ? song.findPattern (self->lockedPattern) : nullptr)
+                    lockText << " (" << juce::String::fromUTF8 (lp->name.c_str()) << ")";
+                    else if (! self->lockedAudio.empty())
+                        lockText << " (" << juce::File (juce::String::fromUTF8 (self->lockedAudio.c_str())).getFileName() << ")";
+                m.addItem (10, lockText, true, self->contentLock);
+            }
             m.addSeparator();
             m.addItem (3, "Move up", index > 0);
             m.addItem (4, "Move down", index >= 0 && index + 1 < static_cast<int> (song.tracks.size()));
@@ -1014,6 +1025,34 @@ namespace ms::app
                 if (r == 7)
                 {
                     toggle ([] (model::Track& t) { t.collapsed = ! t.collapsed; });
+                    return;
+                }
+                if (r == 9)
+                {
+                    // FL's track consolidate: every clip on the track, from the song start.
+                    std::vector<model::Id> clips;
+                    if (const auto* t = s.findTrack (trackId))
+                        for (const auto& c : t->clips)
+                            if (c.takeGroup == model::invalidId)
+                                clips.push_back (c.id);
+                    auto& studio = owner.studio;
+                    (void) studio.consolidate (clips, true);   // reports in the status line; rebuilds headers
+                    return;
+                }
+                if (r == 10)
+                {
+                    // The track list may be rebuilt while this runs, so do not touch `this` after.
+                    auto& studio = owner.studio;
+                    const auto id = trackId;
+                    const auto before = s;
+                    const bool on = ! s.findTrack (id)->contentLock;
+                    if (model::arrangements::setContentLock (s, id, on))
+                    {
+                        studio.checkpointFrom (before);
+                        studio.changed();
+                        studio.setMessage (on ? juce::String ("Locked to content: double-click empty space on the track to place it")
+                                              : juce::String ("Track unlocked"));
+                    }
                     return;
                 }
                 if (r >= 400 && r < 400 + 1 + static_cast<int> (s.tracks.size()))
@@ -2293,6 +2332,17 @@ namespace ms::app
                 g.strokePath (loopMark, juce::PathStrokeType (1.3f));
             }
 
+            if (clip.group != model::invalidId && titleText.getWidth() > 40.0f)
+            {
+                // A small chain mark: the clip is in a group (ADR-0072).
+                const auto mark = titleText.removeFromRight (16.0f).withSizeKeepingCentre (12.0f, 8.0f);
+                juce::Path chain;
+                chain.addRoundedRectangle (mark.getX(), mark.getY(), 7.0f, mark.getHeight(), 3.0f);
+                chain.addRoundedRectangle (mark.getRight() - 7.0f, mark.getY(), 7.0f, mark.getHeight(), 3.0f);
+                g.setColour (colour::canvas.withAlpha (0.9f));
+                g.strokePath (chain, juce::PathStrokeType (1.2f));
+            }
+
             g.setColour (colour::canvas.withAlpha (0.9f));
             g.setFont (font (type::caption, Weight::semibold));
             g.drawText (label, titleText, juce::Justification::centredLeft, true);
@@ -2595,6 +2645,7 @@ namespace ms::app
                         ids.push_back (id);
                     if (ids.empty())
                         ids.push_back (dragClipId);
+                    std::vector<model::Id> copies;
                     for (const auto id : ids)
                     {
                         model::Track* owning = nullptr;
@@ -2602,9 +2653,12 @@ namespace ms::app
                         {
                             auto copy = *clip;
                             copy.id = song.newId();
+                            copies.push_back (copy.id);
                             owning->clips.push_back (copy);
                         }
                     }
+                    // The copies left behind form a group of their own (the originals keep theirs).
+                    model::arrangements::regroupCopies (song, copies);
                     if (! owner.isClipSelected (dragClipId))
                         owner.setSelection ({ dragClipId });
                 }
@@ -2758,11 +2812,31 @@ namespace ms::app
                     owner.showAddTrackMenu (nullptr, snapDown (owner.xToBeat (e.x), Snap::bar, song.beatsPerBar()));
                 return;
             }
+            const auto beat = snapDown (owner.xToBeat (e.x), owner.snap == Snap::off ? Snap::bar : owner.snap, song.beatsPerBar());
+            const auto trackId = song.tracks[static_cast<size_t> (h.row)].id;
+            if (song.tracks[static_cast<size_t> (h.row)].contentLock)
+            {
+                // Lock to content (ADR-0072): the track places its own pattern or audio file.
+                auto before = song;
+                if (const auto locked = model::arrangements::lockedContent (song, trackId))
+                {
+                    auto clip = *locked;
+                    if (clip.kind == model::ClipKind::audio && clip.lengthBeats <= 0.0)
+                        clip.lengthBeats = std::max (0.25, song.beatsForSeconds (beat, sourceSeconds (clip)));
+                    clip.id = song.newId();
+                    clip.startBeat = beat;
+                    song.findTrack (trackId)->clips.push_back (clip);
+                    owner.studio.checkpointFrom (std::move (before));
+                    owner.studio.changed();
+                    owner.studio.selectClip (clip.id);
+                    return;
+                }
+                // Nothing to lock to yet (the song is unchanged): place the selected pattern as usual.
+            }
             if (owner.studio.selectedPattern() == model::invalidId)
                 return;
             owner.studio.checkpoint();
-            const auto beat = snapDown (owner.xToBeat (e.x), owner.snap == Snap::off ? Snap::bar : owner.snap, song.beatsPerBar());
-            const auto id = song.addPatternClip (song.tracks[static_cast<size_t> (h.row)].id, owner.studio.selectedPattern(), beat);
+            const auto id = song.addPatternClip (trackId, owner.studio.selectedPattern(), beat);
             owner.studio.selectClip (id);
         }
 
@@ -2784,6 +2858,8 @@ namespace ms::app
 
         bool keyPressed (const juce::KeyPress& key) override
         {
+            if (owner.studio.typingKey (key))   // the typing keyboard plays in every view (ADR-0072)
+                return true;
             const auto cmd = juce::ModifierKeys::commandModifier;
             const auto mods = key.getModifiers();
             if (key == juce::KeyPress (juce::KeyPress::deleteKey, juce::ModifierKeys::shiftModifier, 0)
@@ -2818,6 +2894,10 @@ namespace ms::app
                     case A::toolSlice:  owner.setTool (Tool::razor); return true;
                     case A::toolSelect: owner.setTool (Tool::range); return true;
                     case A::toolZoom:   owner.setTool (Tool::zoom); return true;
+                    case A::groupClips:   return owner.groupSelection();
+                    case A::ungroupClips: return owner.ungroupSelection();
+                    case A::consolidate:          owner.consolidateSelection (false); return true;
+                    case A::consolidateFromStart: owner.consolidateSelection (true); return true;
                     default: break;
                 }
             }
@@ -2902,7 +2982,7 @@ namespace ms::app
             if (! toolDrag.erasedAny)
                 owner.studio.checkpoint();   // one undo step for the whole stroke
             toolDrag.erasedAny = true;
-            model::editing::removeClips (song, { clipId }, owner.ripple);
+            model::editing::removeClips (song, model::arrangements::withGroups (song, { clipId }), owner.ripple);   // a group goes together
             owner.setSelection ({});
             owner.studio.selectClip (model::invalidId);
             owner.studio.changed();
@@ -2970,6 +3050,7 @@ namespace ms::app
                 owner.studio.checkpoint();
                 auto copy = *clip;
                 copy.id = song.newId();
+                copy.group = model::invalidId;   // one clip copied alone joins no group
                 copy.startBeat = clip->startBeat + clip->lengthBeats;
                 owning->clips.push_back (copy);
                 owner.studio.changed();
@@ -2991,6 +3072,8 @@ namespace ms::app
                 m.addItem (1, "Open pattern");
                 m.addItem (4, "Make unique (copy pattern)");
             }
+            if (clip->kind == model::ClipKind::pattern && clip->takeGroup == model::invalidId)
+                m.addItem (11, "Split pattern by channel");
             const auto playhead = owner.studio.playhead();
             m.addItem (5, "Split at playhead", playhead > clip->startBeat && playhead < clip->endBeat(), false);
             m.addItem (2, "Duplicate", true, false);
@@ -3028,6 +3111,17 @@ namespace ms::app
                 m.addSubMenu ("Clip colour", colours, clip->takeGroup == model::invalidId);
             }
             m.addSeparator();
+            const auto groupKey = [this] (keys::Action a)
+            {
+                const auto k = keys::keyFor (owner.studio.keyLayout(), keys::Scope::arrangement, a);
+                return k.isEmpty() ? juce::String() : " (" + k + ")";
+            };
+            m.addItem (12, "Group clips" + groupKey (keys::Action::groupClips),
+                       owner.clipSelection.size() >= 2 && clip->takeGroup == model::invalidId);
+            m.addItem (13, "Ungroup" + groupKey (keys::Action::ungroupClips), clip->group != model::invalidId);
+            m.addItem (14, "Consolidate to audio" + groupKey (keys::Action::consolidate), clip->takeGroup == model::invalidId);
+            m.addItem (15, "Consolidate to audio from the song start", clip->takeGroup == model::invalidId);
+            m.addSeparator();
             m.addItem (3, "Delete");
             m.showMenuAsync (juce::PopupMenu::Options(), [this, clipId] (int r)
             {
@@ -3038,6 +3132,22 @@ namespace ms::app
                 if (r == 9)
                 {
                     if (owner.onOpenTakes) owner.onOpenTakes();
+                }
+                else if (r == 11)
+                    owner.studio.splitPatternByChannel (c->patternId);
+                else if (r == 12)
+                    owner.groupSelection();
+                else if (r == 13)
+                {
+                    if (! owner.isClipSelected (clipId))
+                        owner.setSelection ({ clipId });
+                    owner.ungroupSelection();
+                }
+                else if (r == 14 || r == 15)
+                {
+                    if (! owner.isClipSelected (clipId))
+                        owner.setSelection ({ clipId });
+                    owner.consolidateSelection (r == 15);
                 }
                 else if (r == 10)
                 {
@@ -3181,8 +3291,306 @@ namespace ms::app
     };
 
     // =================================================================================
+    // =================================================================================
+    // The picker panel (ADR-0072): every pattern and audio file in the song. Click a pattern to
+    // select it (double-click in a lane places it), drag either into the lanes, right-click to
+    // rename, colour, find its clips or remove unused patterns.
+    class ArrangementView::Picker final : public juce::Component
+    {
+    public:
+        explicit Picker (ArrangementView& o) : owner (o)
+        {
+            filter.setSelected (0);
+            filter.onChange = [this] (int) { scroll = 0; refresh(); };
+            addAndMakeVisible (filter);
+        }
+
+        void refresh()
+        {
+            const auto& song = owner.studio.project();
+            items.clear();
+            const auto which = filter.getSelected();
+            if (which != 2)
+                for (const auto& p : song.patterns)
+                    items.push_back ({ false, p.id, {}, juce::String::fromUTF8 (p.name.c_str()), juce::Colour (p.colour),
+                                       model::arrangements::patternUses (song, p.id) });
+            if (which != 1)
+                for (const auto& file : model::arrangements::audioFiles (song))
+                {
+                    int uses = 0;
+                    for (const auto& t : song.tracks)
+                        for (const auto& c : t.clips)
+                            if (c.kind == model::ClipKind::audio && c.audioFile == file)
+                                ++uses;
+                    items.push_back ({ true, model::invalidId, file,
+                                       juce::File (juce::String::fromUTF8 (file.c_str())).getFileNameWithoutExtension(),
+                                       colour::textDim, uses });
+                }
+            scroll = std::clamp (scroll, 0, std::max (0, static_cast<int> (items.size()) * rowHeight - listArea().getHeight()));
+            repaint();
+        }
+
+        void resized() override
+        {
+            filter.setBounds (getLocalBounds().removeFromTop (headerHeight).reduced (space::xs, space::xs));
+            refresh();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (colour::panel);
+            g.setColour (colour::hairline);
+            g.fillRect (getWidth() - 1, 0, 1, getHeight());
+            const auto area = listArea();
+            juce::Graphics::ScopedSaveState clip (g);
+            g.reduceClipRegion (area);
+            const auto selectedPattern = owner.studio.selectedPattern();
+            if (items.empty())
+            {
+                g.setColour (colour::textFaint);
+                g.setFont (font (type::label));
+                g.drawFittedText (filter.getSelected() == 2 ? "No audio clips in this arrangement" : "No patterns yet",
+                                  area.reduced (space::sm), juce::Justification::centredTop, 3);
+                return;
+            }
+            for (size_t i = 0; i < items.size(); ++i)
+            {
+                const auto& it = items[i];
+                const auto row = juce::Rectangle<int> (area.getX(), area.getY() + static_cast<int> (i) * rowHeight - scroll, area.getWidth(), rowHeight);
+                if (! row.intersects (area))
+                    continue;
+                const bool selected = ! it.audio && it.pattern == selectedPattern;
+                if (selected)
+                {
+                    g.setColour (colour::accentSoft);
+                    g.fillRect (row);
+                }
+                else if (static_cast<int> (i) == hover)
+                {
+                    g.setColour (colour::controlHover);
+                    g.fillRect (row);
+                }
+                auto r = row.reduced (space::sm, 0);
+                const auto swatch = r.removeFromLeft (4).withSizeKeepingCentre (4, rowHeight - space::sm).toFloat();
+                g.setColour (it.colour);
+                g.fillRoundedRectangle (swatch, 2.0f);
+                r.removeFromLeft (space::sm);
+                g.setFont (font (type::label));
+                g.setColour (colour::textFaint);
+                const auto count = juce::String (it.uses);
+                g.drawText (count, r.removeFromRight (28), juce::Justification::centredRight);
+                g.setColour (it.uses == 0 ? colour::textDim : colour::text);
+                g.drawText ((it.audio ? "~ " : "") + it.name, r, juce::Justification::centredLeft, true);
+            }
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            const auto i = itemAt (e.getPosition());
+            if (i != hover)
+            {
+                hover = i;
+                repaint();
+            }
+            const auto* it = i >= 0 ? &items[static_cast<size_t> (i)] : nullptr;
+            setMouseCursor (it != nullptr ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        }
+
+        void mouseExit (const juce::MouseEvent&) override
+        {
+            hover = -1;
+            repaint();
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            dragStarted = false;
+            const auto i = itemAt (e.getPosition());
+            if (i < 0)
+            {
+                if (e.mods.isPopupMenu())
+                    showMenu (-1);
+                return;
+            }
+            const auto& it = items[static_cast<size_t> (i)];
+            if (! it.audio)
+                owner.studio.selectPattern (it.pattern);
+            if (e.mods.isPopupMenu())
+                showMenu (i);
+            repaint();
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (dragStarted || e.mods.isPopupMenu() || e.getDistanceFromDragStart() < 5)
+                return;
+            const auto i = itemAt (e.getMouseDownPosition());
+            if (i < 0)
+                return;
+            const auto& it = items[static_cast<size_t> (i)];
+            if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
+            {
+                dragStarted = true;
+                const auto description = it.audio ? "audio:" + juce::String::fromUTF8 (it.file.c_str())
+                                                  : "pattern:" + juce::String (static_cast<juce::int64> (it.pattern));
+                container->startDragging (description, this);
+            }
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            const auto i = itemAt (e.getPosition());
+            if (i >= 0 && ! items[static_cast<size_t> (i)].audio && owner.onOpenPattern)
+                owner.onOpenPattern (items[static_cast<size_t> (i)].pattern);
+        }
+
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+        {
+            const auto maxScroll = std::max (0, static_cast<int> (items.size()) * rowHeight - listArea().getHeight());
+            scroll = std::clamp (scroll - juce::roundToInt (w.deltaY * 120.0f), 0, maxScroll);
+            repaint();
+        }
+
+    private:
+        struct Item
+        {
+            bool audio = false;
+            model::Id pattern = model::invalidId;
+            std::string file;
+            juce::String name;
+            juce::Colour colour;
+            int uses = 0;
+        };
+
+        [[nodiscard]] juce::Rectangle<int> listArea() const { return getLocalBounds().withTrimmedTop (headerHeight).withTrimmedRight (1); }
+
+        [[nodiscard]] int itemAt (juce::Point<int> p) const
+        {
+            const auto area = listArea();
+            if (! area.contains (p))
+                return -1;
+            const auto i = (p.y - area.getY() + scroll) / rowHeight;
+            return i >= 0 && i < static_cast<int> (items.size()) ? i : -1;
+        }
+
+        /** Selects the clips that play this item, in the shown arrangement (FL: Shift+C locates). */
+        void locate (const Item& it)
+        {
+            const auto& song = owner.studio.project();
+            std::vector<model::Id> ids;
+            double first = -1.0;
+            for (const auto& t : song.tracks)
+                for (const auto& c : t.clips)
+                    if (c.takeGroup == model::invalidId
+                        && (it.audio ? c.kind == model::ClipKind::audio && c.audioFile == it.file
+                                     : c.kind == model::ClipKind::pattern && c.patternId == it.pattern))
+                    {
+                        ids.push_back (c.id);
+                        first = first < 0.0 ? c.startBeat : std::min (first, c.startBeat);
+                    }
+            owner.setSelection (ids);
+            if (first >= 0.0 && (first < owner.viewStart || first > owner.viewStart + owner.visibleBeats()))
+            {
+                owner.viewStart = std::max (0.0, first - owner.visibleBeats() * 0.1);
+                owner.updateScrollBars();
+                owner.lanes->repaint();
+                owner.ruler->repaint();
+            }
+            owner.studio.setMessage (juce::String (static_cast<int> (ids.size())) + (ids.size() == 1 ? " clip plays " : " clips play ") + it.name);
+        }
+
+        void showMenu (int index)
+        {
+            juce::PopupMenu m;
+            const auto* it = index >= 0 ? &items[static_cast<size_t> (index)] : nullptr;
+            if (it != nullptr)
+            {
+                m.addItem (1, "Select its clips in the arrangement");
+                if (! it->audio)
+                {
+                    m.addItem (2, "Rename...");
+                    juce::PopupMenu colours;
+                    for (int c = 0; c < 8; ++c)
+                        colours.addColouredItem (100 + c, "Colour " + juce::String (c + 1), juce::Colour (model::paletteColour (c)));
+                    m.addSubMenu ("Colour", colours);
+                    m.addItem (4, "Split by channel");
+                }
+                m.addSeparator();
+            }
+            m.addItem (3, "Delete unused patterns");
+            const auto item = it != nullptr ? *it : Item {};
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, item] (int r)
+            {
+                auto& studio = owner.studio;
+                auto& song = studio.project();
+                if (r == 1)
+                    locate (item);
+                else if (r == 2)
+                    rename (item.pattern);
+                else if (r == 4)
+                    studio.splitPatternByChannel (item.pattern);
+                else if (r >= 100 && r < 108)
+                {
+                    if (auto* p = song.findPattern (item.pattern))
+                    {
+                        studio.checkpoint();
+                        p->colour = model::paletteColour (r - 100);
+                        studio.changed();
+                    }
+                }
+                else if (r == 3)
+                {
+                    auto before = song;
+                    const auto removed = model::arrangements::removeUnusedPatterns (song, studio.selectedPattern());
+                    if (removed.empty())
+                    {
+                        studio.setMessage ("Every pattern is placed in an arrangement: nothing to delete");
+                        return;
+                    }
+                    studio.checkpointFrom (std::move (before));
+                    studio.changed();
+                    studio.setMessage ("Deleted " + juce::String (static_cast<int> (removed.size()))
+                                       + (removed.size() == 1 ? " unused pattern" : " unused patterns") + " (Undo brings them back)");
+                }
+            });
+        }
+
+        void rename (model::Id patternId)
+        {
+            const auto* p = owner.studio.project().findPattern (patternId);
+            if (p == nullptr)
+                return;
+            auto* box = new juce::AlertWindow ("Rename pattern", {}, juce::MessageBoxIconType::NoIcon);
+            box->addTextEditor ("name", juce::String::fromUTF8 (p->name.c_str()));
+            box->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            box->enterModalState (true, juce::ModalCallbackFunction::create ([this, box, patternId] (int r)
+            {
+                const auto name = box->getTextEditorContents ("name").trim();
+                if (r != 1 || name.isEmpty())
+                    return;
+                if (auto* pattern = owner.studio.project().findPattern (patternId))
+                {
+                    owner.studio.checkpoint();
+                    pattern->name = name.toStdString();
+                    owner.studio.changed();
+                }
+            }), true);
+        }
+
+        ArrangementView& owner;
+        ui::Segmented filter { { { "All", {}, "Patterns and audio" }, { "Patterns", {}, "Patterns only" }, { "Audio", {}, "Audio clips only" } } };
+        std::vector<Item> items;
+        int scroll = 0, hover = -1;
+        bool dragStarted = false;
+        static constexpr int headerHeight = 32;
+        static constexpr int rowHeight = 24;
+    };
+
     ArrangementView::ArrangementView (Studio& s) : studio (s)
     {
+        picker = std::make_unique<Picker> (*this);
+        addChildComponent (*picker);
         ruler = std::make_unique<Ruler> (*this);
         headers = std::make_unique<Headers> (*this);
         lanes = std::make_unique<Lanes> (*this);
@@ -3210,6 +3618,16 @@ namespace ms::app
         chordsButton.onClick = [this] { chords::setLaneShown (studio, chordsButton.getToggleState()); };
         addAndMakeVisible (chordsButton);
 
+        arrangementLabel = juce::String::fromUTF8 (studio.project().arrangementName.c_str());
+        arrangementButton.setLabel (arrangementLabel);
+        arrangementButton.onClick = [this] { showArrangementMenu(); };
+        pickerButton.setClickingTogglesState (false);
+        pickerButton.onClick = [this] { togglePicker(); };
+        for (auto* b : { &arrangementButton, &pickerButton })
+        {
+            b->setFlat (true);
+            addAndMakeVisible (*b);
+        }
         addTrackButton.setLabel ("Track");
         addTrackButton.onClick = [this] { addTrack(); };
         addTrackButton.setTooltip ("Add a track: audio, an instrument (General MIDI, built-in, plugin or from the rack), MIDI, bus or folder");
@@ -3653,6 +4071,112 @@ namespace ms::app
         return y + scrollY >= 0 && row < static_cast<int> (rows.size()) ? rows[static_cast<size_t> (row)] : -1;
     }
 
+    bool ArrangementView::groupSelection()
+    {
+        auto before = studio.project();
+        const auto group = model::arrangements::group (studio.project(), clipSelection);
+        if (group == model::invalidId)
+        {
+            studio.setMessage ("Select two or more clips to group them");
+            return true;
+        }
+        studio.checkpointFrom (std::move (before));
+        studio.changed();
+        studio.setMessage ("Grouped " + juce::String (static_cast<int> (clipSelection.size())) + " clips: they select, move and delete together (Alt+G ungroups)");
+        return true;
+    }
+
+    bool ArrangementView::ungroupSelection()
+    {
+        auto before = studio.project();
+        const auto freed = model::arrangements::ungroup (studio.project(), clipSelection);
+        if (freed == 0)
+        {
+            studio.setMessage ("The selected clips are not in a group");
+            return true;
+        }
+        studio.checkpointFrom (std::move (before));
+        studio.changed();
+        studio.setMessage ("Ungrouped " + juce::String (freed) + " clips");
+        return true;
+    }
+
+    void ArrangementView::consolidateSelection (bool fromSongStart)
+    {
+        auto clips = clipSelection;
+        if (clips.empty() && studio.selectedClip() != model::invalidId)
+            clips.push_back (studio.selectedClip());
+        if (clips.empty())
+        {
+            studio.setMessage ("Select the clips to consolidate");
+            return;
+        }
+        const auto result = studio.consolidate (clips, fromSongStart);
+        if (result.failed())
+            studio.setMessage ("Consolidate: " + juce::String::fromUTF8 (result.message().c_str()));
+    }
+
+    void ArrangementView::togglePicker()
+    {
+        pickerShown = ! pickerShown;
+        if (picker != nullptr)
+        {
+            picker->setVisible (pickerShown);
+            if (pickerShown)
+                picker->refresh();
+        }
+        pickerButton.setToggleState (pickerShown, juce::dontSendNotification);
+        resized();
+    }
+
+    void ArrangementView::showArrangementMenu()
+    {
+        const auto& song = studio.project();
+        const auto names = model::arrangements::names (song);
+        juce::PopupMenu m;
+        m.addSectionHeader ("Arrangements");
+        for (size_t i = 0; i < names.size(); ++i)
+            m.addItem (1000 + static_cast<int> (i), juce::String::fromUTF8 (names[i].c_str()), true, static_cast<int> (i) == song.arrangementIndex);
+        m.addSeparator();
+        const bool room = names.size() < model::Project::maxArrangements;
+        m.addItem (1, "New arrangement (same tracks, no clips)", room);
+        m.addItem (2, "Clone this arrangement", room);
+        m.addItem (3, "Rename...");
+        m.addItem (4, "Delete this arrangement", names.size() > 1);
+        juce::Component::SafePointer<ArrangementView> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&arrangementButton), [safe] (int r)
+        {
+            if (safe == nullptr || r == 0)
+                return;
+            auto& st = safe->studio;
+            const int current = st.project().arrangementIndex;
+            if (r >= 1000)
+                st.switchArrangement (r - 1000);
+            else if (r == 1)
+                st.addArrangement (model::arrangements::uniqueName (st.project(), "Arrangement"), false);
+            else if (r == 2)
+                st.addArrangement (model::arrangements::uniqueName (st.project(), st.project().arrangementName), true);
+            else if (r == 4)
+                st.removeArrangement (current);
+            else if (r == 3)
+            {
+                auto* box = new juce::AlertWindow ("Rename arrangement", {}, juce::MessageBoxIconType::NoIcon, safe.getComponent());
+                box->addTextEditor ("name", juce::String::fromUTF8 (st.project().arrangementName.c_str()));
+                box->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+                box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box, current] (int answer)
+                {
+                    if (answer == 1 && safe != nullptr)
+                    {
+                        const auto name = box->getTextEditorContents ("name").trim().substring (0, 64);
+                        if (name.isNotEmpty())
+                            safe->studio.renameArrangement (current, name.toStdString());
+                    }
+                }), true);
+            }
+        });
+    }
+
     void ArrangementView::zoomBy (double factor, double anchorBeat)
     {
         const auto anchorX = beatToX (anchorBeat);
@@ -3691,6 +4215,10 @@ namespace ms::app
 
     void ArrangementView::setSelection (std::vector<model::Id> ids)
     {
+        // A clip in a group brings the whole group (ADR-0072), keeping the clicked clip last.
+        for (const auto id : model::arrangements::withGroups (studio.project(), ids))
+            if (std::find (ids.begin(), ids.end(), id) == ids.end())
+                ids.insert (ids.begin(), id);
         clipSelection = std::move (ids);
         if (! clipSelection.empty() && ! isClipSelected (studio.selectedClip()))
             studio.selectClip (clipSelection.back());
@@ -3699,9 +4227,15 @@ namespace ms::app
 
     void ArrangementView::toggleInSelection (model::Id id)
     {
-        if (isClipSelected (id))
-            clipSelection.erase (std::remove (clipSelection.begin(), clipSelection.end(), id), clipSelection.end());
-        else
+        const auto members = model::arrangements::withGroups (studio.project(), { id });   // a group toggles together
+        const bool remove = isClipSelected (id);
+        for (const auto m : members)
+        {
+            clipSelection.erase (std::remove (clipSelection.begin(), clipSelection.end(), m), clipSelection.end());
+            if (! remove && m != id)
+                clipSelection.push_back (m);
+        }
+        if (! remove)
             clipSelection.push_back (id);
         studio.selectClip (clipSelection.empty() ? model::invalidId : clipSelection.back());
         lanes->repaint();
@@ -3781,7 +4315,7 @@ namespace ms::app
         auto ids = clipSelection;
         if (ids.empty() && studio.selectedClip() != model::invalidId)
             ids.push_back (studio.selectedClip());
-        ids.erase (std::remove_if (ids.begin(), ids.end(), [&song] (model::Id id) { return song.findClip (id) == nullptr; }), ids.end());
+        ids = model::arrangements::withGroups (song, ids);   // a group is deleted together
         if (ids.empty())
             return false;
         studio.checkpoint();
@@ -3848,6 +4382,7 @@ namespace ms::app
         const auto added = model::editing::paste (song, board, rows, at, boardIsRange);
         if (added.empty() && ! boardIsRange)
             return false;
+        model::arrangements::regroupCopies (song, added);
         studio.checkpointFrom (before);
         studio.changed();
         setSelection (added);
@@ -3863,6 +4398,7 @@ namespace ms::app
             return false;
         studio.checkpoint();
         const auto added = model::editing::duplicate (studio.project(), ids);
+        model::arrangements::regroupCopies (studio.project(), added);
         studio.changed();
         setSelection (added);
         return ! added.empty();
@@ -3923,6 +4459,9 @@ namespace ms::app
         auto r = getLocalBounds();
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (120);
+        pickerButton.setBounds (bar.removeFromLeft (28));
+        bar.removeFromLeft (space::xs);
+        arrangementButton.setBounds (bar.removeFromLeft (juce::jlimit (96, 180, 40 + font (type::label).getStringWidth (arrangementLabel))));
         snapBox.setBounds (bar.removeFromRight (118));
         bar.removeFromRight (space::sm);
         zoomInButton.setBounds (bar.removeFromRight (28));
@@ -3937,6 +4476,10 @@ namespace ms::app
         bar.removeFromRight (space::sm);
         for (auto* b : { &eraserButton, &penButton, &splitButton, &rangeButton, &smartButton })
             b->setBounds (bar.removeFromRight (28));
+
+        picker->setVisible (pickerShown);
+        if (pickerShown)
+            picker->setBounds (r.removeFromLeft (pickerWidth));
 
         auto rulerRow = r.removeFromTop (rulerTotalHeight);
         rulerRow.removeFromLeft (size::trackHeaderWidth);
@@ -4000,6 +4543,14 @@ namespace ms::app
                                 range.tracks.end());
         }
         headers->rebuild();
+        if (const auto label = juce::String::fromUTF8 (studio.project().arrangementName.c_str()); label != arrangementLabel)
+        {
+            arrangementLabel = label;
+            arrangementButton.setLabel (label);
+            resized();
+        }
+        if (pickerShown && picker != nullptr)
+            picker->refresh();
         if (const auto& video = studio.project().video; (video && video->laneShown) != videoLaneShown
                                                          || studio.project().chordLaneShown != chordLaneShown)
             resized();   // the video or chord lane came or went

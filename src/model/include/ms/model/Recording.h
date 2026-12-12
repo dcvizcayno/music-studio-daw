@@ -130,4 +130,39 @@ namespace ms::model
         every clip are dropped, and repeats are thinned. Returns how many points were written.
         Calls changed() if any. */
     int addRecordedControls (Project&, const TakeResult&, Id instrumentId, const std::vector<RecordedControl>&);
+
+    // ---- FL-style recording (ADR-0072) ----------------------------------------------------
+
+    /** Input quantize: moves each note's start to the nearest multiple of `gridBeats` (song
+        beats), keeping its length. 0 or less leaves the notes as played. */
+    void quantizeRecorded (std::vector<RecordedNote>&, double gridBeats) noexcept;
+
+    /** Recording in Pattern mode: notes played over the looping pattern go into it. Positions
+        are pattern beats (a loop pass that ran past the end wraps back), each note is kept
+        inside the pattern, and notes join what is already there (overdub). Returns how many
+        notes were added. Calls changed() if any. */
+    int recordIntoPattern (Project&, Id patternId, Id instrumentId, std::vector<RecordedNote> notes);
+
+    /** One live MIDI message kept by the always-on score log, in seconds of app time. */
+    struct ScoreEvent
+    {
+        double seconds = 0.0;
+        Id instrument = invalidId;   ///< the instrument it played (the selected one at the time)
+        std::uint8_t status = 0, data1 = 0, data2 = 0;
+    };
+
+    /** The score log keeps this much (FL keeps 30 minutes, and offers the last 2 to 30). */
+    inline constexpr double scoreLogSeconds = 30.0 * 60.0;
+
+    /** What the log played in [fromSeconds, toSeconds], per instrument, as notes in beats at
+        `bpm` from the first note-on in that window (beat 0). Notes still held end at toSeconds.
+        Empty when no note started in the window. */
+    [[nodiscard]] std::map<Id, std::vector<RecordedNote>> scoreLogNotes (const std::vector<ScoreEvent>&, double fromSeconds,
+                                                                         double toSeconds, double bpm);
+
+    /** FL's "Dump score log to selected pattern": adds the notes to the pattern from its start,
+        each instrument its own, and lengthens the pattern to the whole bars they need (up to
+        maxPatternSteps; notes past that are dropped). Returns how many notes were added. Calls
+        changed() if any. */
+    int dumpScoreLog (Project&, Id patternId, const std::map<Id, std::vector<RecordedNote>>& notes);
 }

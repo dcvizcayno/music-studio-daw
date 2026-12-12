@@ -47,7 +47,9 @@ namespace ms::app
         /** Shows velocity (-1) or a controller lane (CC number, or model::pitchBendLane) under the notes. */
         void showLane (int laneNumber);
         /** Typing keyboard to piano on or off (FL's Ctrl+T); puts the keys on the note grid. */
-        void toggleTyping() { setTyping (! typing); }
+        void toggleTyping() { setTyping (! studio.typingKeyboard()); }
+        /** FL's step edit (Ctrl+E): played notes go in at the red cursor, one step at a time. */
+        void toggleStepRecord() { setStepRecord (! stepRecord); }
 
         /** Mouse tools (ADR-0064, FL keys P B D T C E Z): draw adds and edits notes, paint adds
             a note on every snap step you drag over, delete erases, mute silences notes without
@@ -96,8 +98,6 @@ namespace ms::app
         void paste (double atBeat);
         void setTyping (bool on);
         void setStepRecord (bool on);
-        void typeKey (int key, bool down);
-        void releaseTypedKeys();
         void pollStepRecord();
         [[nodiscard]] double stepBeats() const;
         void extendPatternToFit (double endBeat);
@@ -154,9 +154,7 @@ namespace ms::app
         std::vector<model::Note> noteClipboard;   ///< starts relative to the first copied note
         double pasteBeat = 0.0;                   ///< where the last click in the grid was (snapped)
         std::set<model::Id> hiddenGhosts;         ///< other instruments whose notes are not drawn
-        bool typing = false, stepRecord = false;
-        int typingBase = 60;                      ///< the key A plays (C4)
-        std::map<int, int> typedKeys;             ///< key code held -> MIDI key sounding
+        bool stepRecord = false;
         double stepCursor = 0.0;
         bool scaleSnap = true;                    ///< keep placed notes in the song key (ADR-0060)
         Tool tool = Tool::draw;

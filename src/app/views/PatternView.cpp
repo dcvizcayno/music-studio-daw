@@ -1136,6 +1136,8 @@ namespace ms::app
 
     bool PatternView::keyPressed (const juce::KeyPress& key)
     {
+        if (studio.typingKey (key))   // the typing keyboard plays in every view (ADR-0072)
+            return true;
         if (const auto action = studio.keyAction (keys::Scope::rack, key))
         {
             runRackAction (*action);
