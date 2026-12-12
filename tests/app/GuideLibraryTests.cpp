@@ -40,6 +40,10 @@ TEST_CASE ("Every built-in guide reads cleanly", "[guides]")
     REQUIRE (app::guides::find ("synth") != nullptr);
     CHECK (app::guides::find ("synth")->steps.size() == 7);
     CHECK (app::guides::isKnownAction ("openSynth"));
+    REQUIRE (app::guides::find ("beat") != nullptr);
+    CHECK (app::guides::find ("beat")->steps.size() == 7);
+    CHECK (app::guides::isKnownAction ("beatFeel:laidBack"));
+    CHECK_FALSE (app::guides::isKnownAction ("beatFeel:nope"));
     CHECK_FALSE (app::guides::isKnownAction ("addMasterEffect:reverb"));
     CHECK_FALSE (app::guides::isKnownView ("nowhere"));
 }
