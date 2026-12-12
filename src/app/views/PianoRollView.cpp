@@ -1,6 +1,7 @@
 #include "PianoRollView.h"
 
 #include <ms/model/GeneralMidi.h>
+#include <ms/model/Groove.h>
 #include <ms/model/Controls.h>
 #include <ms/model/NoteTools.h>
 #include <ms/model/Recording.h>
@@ -159,7 +160,7 @@ namespace ms::app
         {
             auto& song = owner.studio.project();
             const auto* pattern = owner.pattern();
-            const auto bpb = song.beatsPerBar();
+            const auto bpb = owner.barBeats();
 
             // Rows (a drum kit names its drums at the left of each row)
             const auto* kit = song.findInstrument (owner.studio.selectedInstrument());
@@ -384,7 +385,7 @@ namespace ms::app
 
             checkpointTaken = false;
             mode = Mode::none;
-            owner.pasteBeat = std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
+            owner.pasteBeat = std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, owner.barBeats()));
             if (owner.stepRecord)
                 owner.stepCursor = owner.pasteBeat;
 
@@ -457,7 +458,7 @@ namespace ms::app
             const bool free = e.mods.isAltDown();   // FL: Alt places freely (no time snap, no scale snap)
             if (hit == nullptr && tool == Tool::stamp)
             {
-                const auto beat = free ? std::max (0.0, owner.xToBeat (e.x)) : std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
+                const auto beat = free ? std::max (0.0, owner.xToBeat (e.x)) : std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, owner.barBeats()));
                 owner.stampAt (beat, owner.yToKey (e.y));
                 return;
             }
@@ -466,7 +467,7 @@ namespace ms::app
                 // Add a note, then keep dragging it.
                 owner.studio.checkpoint();
                 checkpointTaken = true;
-                const auto start = free ? std::max (0.0, owner.xToBeat (e.x)) : std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
+                const auto start = free ? std::max (0.0, owner.xToBeat (e.x)) : std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, owner.barBeats()));
                 const auto key = owner.keyInScale (owner.yToKey (e.y), false, free);
                 const auto id = song.addNote (pattern->id, inst, owner.newNote (start, owner.lastLength, key));
                 extendPatternToFit (start + owner.lastLength);
@@ -511,7 +512,6 @@ namespace ms::app
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
-            auto& song = owner.studio.project();
             if (mode == Mode::erasePending && e.getDistanceFromDragStart() >= 3)
             {
                 mode = Mode::erase;
@@ -535,9 +535,9 @@ namespace ms::app
             }
             if (mode == Mode::paint)
             {
-                const auto step = std::max (1.0 / 32.0, snapBeats (owner.snap, song.beatsPerBar()) > 0.0
-                                                            ? snapBeats (owner.snap, song.beatsPerBar()) : owner.lastLength);
-                const auto at = std::max (0.0, snapDown (owner.xToBeat (e.x), e.mods.isAltDown() ? Snap::off : owner.snap, song.beatsPerBar()));
+                const auto step = std::max (1.0 / 32.0, snapBeats (owner.snap, owner.barBeats()) > 0.0
+                                                            ? snapBeats (owner.snap, owner.barBeats()) : owner.lastLength);
+                const auto at = std::max (0.0, snapDown (owner.xToBeat (e.x), e.mods.isAltDown() ? Snap::off : owner.snap, owner.barBeats()));
                 if (std::abs (at - lastPaintBeat) >= step - 1.0e-6)
                 {
                     lastPaintBeat = at;
@@ -568,7 +568,7 @@ namespace ms::app
             if (list == nullptr)
                 return;
             const auto snapMode = e.mods.isShiftDown() || e.mods.isAltDown() ? Snap::off : owner.snap;
-            const auto bpb = song.beatsPerBar();
+            const auto bpb = owner.barBeats();
 
             if (mode == Mode::move)
             {
@@ -644,8 +644,7 @@ namespace ms::app
             }
             if (mode == Mode::slice)
             {
-                const auto& song = owner.studio.project();
-                const auto beat = snapBeat (owner.xToBeat (sliceStart.x), e.mods.isShiftDown() ? Snap::off : owner.snap, song.beatsPerBar());
+                const auto beat = snapBeat (owner.xToBeat (sliceStart.x), e.mods.isShiftDown() ? Snap::off : owner.snap, owner.barBeats());
                 sliceAt (beat, owner.yToKey (sliceStart.y), owner.yToKey (sliceEnd.y));
                 mode = Mode::none;
                 repaint();
@@ -1104,7 +1103,7 @@ namespace ms::app
 
         [[nodiscard]] double stepBeats() const
         {
-            return owner.snap == Snap::off ? 1.0 / 32.0 : snapBeats (owner.snap, owner.studio.project().beatsPerBar());
+            return owner.snap == Snap::off ? 1.0 / 32.0 : snapBeats (owner.snap, owner.barBeats());
         }
 
         /** The grid position under x, kept inside the pattern (points past its end never play). */
@@ -1198,7 +1197,7 @@ namespace ms::app
             auto yOf = [area] (float v) { return area.getBottom() - area.getHeight() * v; };
 
             // Beat lines and the centre line (where pitch bend and pan rest).
-            const auto bpb = owner.studio.project().beatsPerBar();
+            const auto bpb = owner.barBeats();
             for (double b = std::floor (std::max (0.0, owner.viewStart)); owner.beatToX (b) < width; b += 1.0)
             {
                 g.setColour (std::fmod (b, bpb) < 1.0e-6 ? colour::gridBar : colour::gridBeat);
@@ -1468,6 +1467,12 @@ namespace ms::app
         return studio.project().findPattern (studio.selectedPattern());
     }
 
+    double PianoRollView::barBeats() const
+    {
+        const auto* p = pattern();
+        return p != nullptr ? model::groove::beatsPerBar (model::groove::meterOf (studio.project(), *p)) : studio.project().beatsPerBar();
+    }
+
     std::vector<model::Note>* PianoRollView::notes() const
     {
         auto* p = pattern();
@@ -1624,7 +1629,7 @@ namespace ms::app
         auto* p = pattern();
         if (p == nullptr || notes() == nullptr)
             return;
-        const auto gridBeats = snap == Snap::off ? 0.25 : snapBeats (snap, studio.project().beatsPerBar());
+        const auto gridBeats = snap == Snap::off ? 0.25 : snapBeats (snap, barBeats());
         const std::vector<model::Id> only (selection.begin(), selection.end());
         const auto before = studio.project();
         const auto moved = model::quantizeNotes (studio.project(), p->id, shownInstrument, gridBeats, strength, only, lengths);
@@ -1676,7 +1681,7 @@ namespace ms::app
 
     void PianoRollView::performEdit (int r)
     {
-        const auto bpb = studio.project().beatsPerBar();
+        const auto bpb = barBeats();
         const auto grid = snap == Snap::off ? 0.25 : snapBeats (snap, bpb);
         if (r == quantizeFull) quantize (1.0f, false);
         else if (r == quantizeHalf) quantize (0.5f, false);
@@ -1767,7 +1772,7 @@ namespace ms::app
         if (p == nullptr)
             return;
         auto& song = studio.project();
-        const auto start = std::max (0.0, snapDown (beat, snap, song.beatsPerBar()));
+        const auto start = std::max (0.0, snapDown (beat, snap, barBeats()));
         if (noteUnderMouse != model::invalidId && selection.count (noteUnderMouse) == 0)
         {
             selection = { noteUnderMouse };
@@ -1963,7 +1968,7 @@ namespace ms::app
 
     double PianoRollView::stepBeats() const
     {
-        return snap == Snap::off ? 0.25 : snapBeats (snap, studio.project().beatsPerBar());
+        return snap == Snap::off ? 0.25 : snapBeats (snap, barBeats());
     }
 
     void PianoRollView::setTool (Tool t)

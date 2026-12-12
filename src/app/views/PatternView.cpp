@@ -1,6 +1,7 @@
 #include "PatternView.h"
 #include "InstrumentPicker.h"
 
+#include <ms/model/Groove.h>
 #include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
 
@@ -30,10 +31,11 @@ namespace ms::app
             return icons::drum();
         }
 
-        int stepX (int step) { return step * (stepWidth + stepGap) + (step / 4) * groupGap; }
+        /** A step's x: steps sit in groups of a beat of the pattern's meter (ADR-0075). */
+        int stepX (int step, int group) { return step * (stepWidth + stepGap) + (step / std::max (1, group)) * groupGap; }
 
         /** Right edge of the last step: where the pattern-length handle sits (ADR-0065). */
-        int stepsEndX (int steps) { return controlsWidth + stepX (std::max (1, steps) - 1) + stepWidth; }
+        int stepsEndX (int steps, int group) { return controlsWidth + stepX (std::max (1, steps) - 1, group) + stepWidth; }
         constexpr int lengthHandleWidth = 12;
         constexpr int maxDragSteps = 512;   // FL's pattern length range is 1 to 512 steps
 
@@ -124,7 +126,7 @@ namespace ms::app
 
             // Pattern length handle: drag to change the length (ADR-0065)
             {
-                const auto x = stepsEndX (pattern->lengthSteps) + (lengthHandleWidth - 2) / 2;
+                const auto x = stepsEndX (pattern->lengthSteps, owner.groupSteps) + (lengthHandleWidth - 2) / 2;
                 g.setColour (lengthDrag ? colour::accent : colour::hairline.brighter (0.25f));
                 g.fillRoundedRectangle (juce::Rectangle<float> (static_cast<float> (x), 8.0f, 2.0f, static_cast<float> (getHeight() - 17)), 1.0f);
             }
@@ -136,7 +138,7 @@ namespace ms::app
 
             if (hasNotes)
             {
-                const auto width = stepX (pattern->lengthSteps) - groupGap;
+                const auto width = stepX (pattern->lengthSteps, owner.groupSteps) - groupGap;
                 auto preview = stepsArea.withWidth (width).toFloat();
                 g.setColour (colour::canvas);
                 g.fillRoundedRectangle (preview, size::radiusSmall);
@@ -170,8 +172,8 @@ namespace ms::app
             const auto laneIt = pattern->steps.find (instrumentId);
             for (int s = 0; s < pattern->lengthSteps; ++s)
             {
-                const auto box = juce::Rectangle<int> (stepsArea.getX() + stepX (s), stepsArea.getY(), stepWidth, stepsArea.getHeight()).toFloat();
-                const bool darkGroup = (s / 4) % 2 == 1;
+                const auto box = juce::Rectangle<int> (stepsArea.getX() + stepX (s, owner.groupSteps), stepsArea.getY(), stepWidth, stepsArea.getHeight()).toFloat();
+                const bool darkGroup = (s / std::max (1, owner.groupSteps)) % 2 == 1;
                 const auto velocity = laneIt != pattern->steps.end() && static_cast<size_t> (s) < laneIt->second.size()
                                           ? laneIt->second[static_cast<size_t> (s)] : 0;
 
@@ -224,7 +226,7 @@ namespace ms::app
                 return -1;
             const auto x = p.x - controlsWidth;
             for (int s = 0; s < pattern->lengthSteps; ++s)
-                if (x >= stepX (s) && x < stepX (s) + stepWidth + stepGap)
+                if (x >= stepX (s, owner.groupSteps) && x < stepX (s, owner.groupSteps) + stepWidth + stepGap)
                     return s;
             return -1;
         }
@@ -243,7 +245,7 @@ namespace ms::app
             const auto* pattern = owner.studio.project().findPattern (owner.studio.selectedPattern());
             if (pattern == nullptr)
                 return false;
-            const auto x = stepsEndX (pattern->lengthSteps);
+            const auto x = stepsEndX (pattern->lengthSteps, owner.groupSteps);
             return p.x >= x && p.x < x + lengthHandleWidth;
         }
 
@@ -345,7 +347,7 @@ namespace ms::app
                 // The step count whose end is nearest the pointer.
                 int steps = 1;
                 for (int n = 1; n <= lengthDragMax; ++n)
-                    if (stepsEndX (n) <= e.x)
+                    if (stepsEndX (n, owner.groupSteps) <= e.x)
                         steps = n;
                     else
                         break;
@@ -483,6 +485,11 @@ namespace ms::app
                 route.addItem (100 + static_cast<int> (c), "Ch " + juce::String (static_cast<int> (c)) + "  "
                                + juce::String::fromUTF8 (song.mixer[c].name.c_str()), true, inst->mixerChannel == static_cast<int> (c));
             m.addSubMenu ("Mixer channel", route);
+            juce::PopupMenu swingMix;   // FL's channel swing (ADR-0075)
+            for (int i = 0; i <= 4; ++i)
+                swingMix.addItem (900 + i, juce::String (i * 25) + "%" + (i == 4 ? " (all of the main swing)" : i == 0 ? " (straight)" : ""),
+                                  true, std::abs (inst->swingMix - static_cast<float> (i) * 0.25f) < 0.01f);
+            m.addSubMenu ("Swing mix (" + juce::String (juce::roundToInt (inst->swingMix * 100.0f)) + "%)", swingMix);
 
             // Rack edits (ADR-0065). They act on every Shift-click-selected instrument.
             const auto layout = owner.studio.keyLayout();
@@ -539,6 +546,11 @@ namespace ms::app
                 }
                 if (handleSamplerChoice (r) || handleRackChoice (r))
                     return;
+                if (r >= 900 && r <= 904)
+                {
+                    edit ([mix = static_cast<float> (r - 900) * 0.25f] (model::Instrument& target) { target.swingMix = mix; });
+                    return;
+                }
                 if (r == 1)
                 {
                     auto* w = new juce::AlertWindow ("Rename instrument", {}, juce::MessageBoxIconType::NoIcon);
@@ -755,7 +767,7 @@ namespace ms::app
 
             const auto* pattern = song.findPattern (owner.studio.selectedPattern());
             const auto steps = pattern != nullptr ? pattern->lengthSteps : 16;
-            const auto width = controlsWidth + stepX (steps) + space::lg;
+            const auto width = controlsWidth + stepX (steps, owner.groupSteps) + space::lg;
             setSize (std::max (width, owner.viewport.getMaximumVisibleWidth()),
                      static_cast<int> (rows.size()) * rowHeight + 48);
             layout();
@@ -835,6 +847,11 @@ namespace ms::app
         };
         addAndMakeVisible (lengthBox);
 
+        meterButton.setFlat (true);
+        meterButton.setClickingTogglesState (false);
+        meterButton.onClick = [this] { showMeterMenu(); };
+        addAndMakeVisible (meterButton);
+
         newPatternButton.setLabel ("Pattern");
         newPatternButton.onClick = [this]
         {
@@ -886,9 +903,11 @@ namespace ms::app
         auto r = getLocalBounds();
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidth + 28);
-        patternBox.setBounds (bar.removeFromLeft (170));
+        patternBox.setBounds (bar.removeFromLeft (136));
         bar.removeFromLeft (space::xs);
         lengthBox.setBounds (bar.removeFromLeft (90));
+        bar.removeFromLeft (space::xs);
+        meterButton.setBounds (bar.removeFromLeft (50));
         bar.removeFromLeft (space::xs);
         newPatternButton.setBounds (bar.removeFromLeft (86));
         addInstrumentButton.setBounds (bar.removeFromRight (108));
@@ -913,6 +932,14 @@ namespace ms::app
         patternBox.setSelectedItemIndex (selectedIndex, juce::dontSendNotification);
         if (const auto* p = song.findPattern (studio.selectedPattern()))
         {
+            const auto meter = model::groove::meterOf (song, *p);
+            groupSteps = model::groove::stepsPerGroup (meter);
+            barSteps = model::groove::stepsPerBar (meter);
+            meterButton.setLabel (juce::String (meter.numerator) + "/" + juce::String (meter.denominator));
+            meterButton.setToggleState (model::groove::hasOwnMeter (*p), juce::dontSendNotification);
+            meterButton.setTooltip (model::groove::hasOwnMeter (*p)
+                                        ? "This pattern's own time signature. Click to change it or follow the song"
+                                        : "Time signature: this pattern follows the song's. Click to give it its own");
             fillLengthBox (p->lengthSteps);
             lengthBox.setSelectedId (p->lengthSteps, juce::dontSendNotification);
         }
@@ -971,22 +998,60 @@ namespace ms::app
     {
         // The usual lengths, plus the current one when it is another (a long imported part, ADR-0061).
         // Any length from 1 to 512 steps can also be dragged at the end of the steps (ADR-0065).
-        const int usual[] { 4, 8, 12, 16, 24, 32, 48, 64, 128, 256, 512 };
-        constexpr int usualCount = static_cast<int> (std::size (usual));
-        const bool other = std::find (std::begin (usual), std::end (usual), currentSteps) == std::end (usual) && currentSteps > 0;
-        if (lengthBox.getNumItems() == usualCount + (other ? 1 : 0) && (! other || lengthBox.indexOfItemId (currentSteps) >= 0))
-            return;
-        auto label = [] (int steps)
+        // Bars follow the pattern's meter (ADR-0075): 12 steps a bar in 3/4, 14 in 7/8.
+        std::vector<int> lengths { 4, 8, 12, 16, 24, 32, 48, 64, 128, 256, 512 };
+        if (barSteps != 16)
+            for (const auto bars : { 1, 2, 4, 8, 16 })
+                lengths.push_back (bars * barSteps);
+        if (currentSteps > 0)
+            lengths.push_back (currentSteps);
+        std::sort (lengths.begin(), lengths.end());
+        lengths.erase (std::unique (lengths.begin(), lengths.end()), lengths.end());
+        lengths.erase (std::remove_if (lengths.begin(), lengths.end(), [] (int n) { return n > maxDragSteps && n != model::maxPatternSteps; }), lengths.end());
+        const auto bar = barSteps;
+        auto label = [bar] (int steps)
         {
-            if (steps % 16 == 0)
-                return steps == 16 ? juce::String ("1 bar") : juce::String (steps / 16) + " bars";
+            if (steps % bar == 0)
+                return steps == bar ? juce::String ("1 bar") : juce::String (steps / bar) + " bars";
             return juce::String (steps) + (steps == 1 ? " step" : " steps");
         };
         lengthBox.clear (juce::dontSendNotification);
-        for (const auto steps : usual)
+        for (const auto steps : lengths)
             lengthBox.addItem (label (steps), steps);
-        if (other)
-            lengthBox.addItem (label (currentSteps), currentSteps);
+    }
+
+    void PatternView::showMeterMenu()
+    {
+        auto& song = studio.project();
+        const auto* p = song.findPattern (studio.selectedPattern());
+        if (p == nullptr)
+            return;
+        const model::groove::Meter meters[] { { 4, 4 }, { 3, 4 }, { 2, 4 }, { 5, 4 }, { 6, 8 }, { 7, 8 }, { 9, 8 }, { 12, 8 } };
+        const auto own = model::groove::hasOwnMeter (*p);
+        juce::PopupMenu m;
+        m.addSectionHeader ("Pattern time signature");
+        m.addItem (1, "Follow the song (" + juce::String (song.timeSigNumerator) + "/" + juce::String (song.timeSigDenominator) + ")", true, ! own);
+        m.addSeparator();
+        for (size_t i = 0; i < std::size (meters); ++i)
+            m.addItem (10 + static_cast<int> (i), juce::String (meters[i].numerator) + "/" + juce::String (meters[i].denominator), true,
+                       own && p->timeSigNumerator == meters[i].numerator && p->timeSigDenominator == meters[i].denominator);
+        const auto id = p->id;
+        juce::Component::SafePointer<PatternView> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&meterButton), [safe, id, meters] (int r)
+        {
+            if (safe == nullptr || r <= 0)
+                return;
+            const auto meter = r == 1 ? model::groove::Meter { 0, 0 } : meters[static_cast<size_t> (r - 10)];
+            auto before = safe->studio.project();
+            if (model::groove::setPatternMeter (safe->studio.project(), id, meter))
+            {
+                safe->studio.checkpointFrom (std::move (before));
+                if (auto* pat = safe->studio.project().findPattern (id))
+                    for (auto& [inst, lane] : pat->steps)
+                        lane.resize (static_cast<size_t> (pat->lengthSteps), 0);
+                safe->studio.changed();
+            }
+        });
     }
 
     void PatternView::addInstrument (const juce::String& spec)

@@ -846,15 +846,17 @@ namespace ms::ui
         g.drawText (juce::String (value, decimals) + suffix, content, juce::Justification::centredLeft);
     }
 
-    void DragNumber::mouseDown (const juce::MouseEvent&)
+    void DragNumber::mouseDown (const juce::MouseEvent& e)
     {
         dragStartValue = value;
         gestureStarted = false;
+        if (e.mods.isPopupMenu() && onRightClick)
+            onRightClick();
     }
 
     void DragNumber::mouseDrag (const juce::MouseEvent& e)
     {
-        if (! e.mouseWasDraggedSinceMouseDown())
+        if (! e.mouseWasDraggedSinceMouseDown() || e.mods.isPopupMenu())
             return;
         if (! gestureStarted)
         {

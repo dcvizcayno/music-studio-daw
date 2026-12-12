@@ -1,4 +1,6 @@
 #include "SongInfoDialog.h"
+#include "../ProjectFile.h"
+#include "../ProjectPackages.h"
 
 #include <algorithm>
 
@@ -164,6 +166,14 @@ namespace ms::app
         {
             startBox.addItem ("Empty song", 1);
             startBox.addItem ("Demo song", 2);
+            startBox.addItem ("Basic template (drums, bass, keys)", 3);   // FL's templates (ADR-0075)
+            templates = listTemplates (studio.templatesFolder());
+            if (! templates.isEmpty())
+            {
+                startBox.addSectionHeading ("Your templates");
+                for (int i = 0; i < templates.size(); ++i)
+                    startBox.addItem (templates[i].getFileNameWithoutExtension(), firstTemplateId + i);
+            }
             startBox.setSelectedId (1, juce::dontSendNotification);
             startBox.setTitle ("Start from");
             addAndMakeVisible (startBox);
@@ -341,9 +351,29 @@ namespace ms::app
         remember (settings, info);
         if (mode == Mode::newSong)
         {
-            if (beforeNewSong)
-                beforeNewSong();
-            studio.newSong (startBox.getSelectedId() == 2, info);
+            const auto start = startBox.getSelectedId();
+            if (start >= firstTemplateId && start - firstTemplateId < templates.size())
+            {
+                model::Project fromTemplate;
+                if (const auto r = loadProject (templates[start - firstTemplateId], fromTemplate); r.failed())
+                {
+                    status = "Could not read the template: " + u (r.message());
+                    repaint();
+                    return false;
+                }
+                if (beforeNewSong)
+                    beforeNewSong();
+                studio.newSongFrom (std::move (fromTemplate), info);
+            }
+            else
+            {
+                if (beforeNewSong)
+                    beforeNewSong();
+                if (start == 3)
+                    studio.newSongFrom (basicTemplate(), info);
+                else
+                    studio.newSong (start == 2, info);
+            }
             studio.setMessage ("New song: " + u (info[SongField::title]));
         }
         else

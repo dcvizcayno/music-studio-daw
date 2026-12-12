@@ -33,6 +33,7 @@ namespace ms::app
 
         /** Adds a built-in instrument ("kick", "synth:bass", ...) or a plugin file. */
         void fillLengthBox (int currentSteps);
+        void showMeterMenu();
         void addInstrument (const juce::String& spec);
         void showAddInstrumentMenu (juce::Component* target);
 
@@ -72,6 +73,8 @@ namespace ms::app
         std::unique_ptr<Rows> rows;
         juce::Viewport viewport;
         int currentStep = -1;
+        int groupSteps = 4, barSteps = 16;   ///< from the selected pattern's meter (ADR-0075)
+        ui::IconButton meterButton { "Time signature", ui::icons::metronome() };
         bool updatingHeader = false;
         std::set<model::Id> multi;   // Shift-click selection
 

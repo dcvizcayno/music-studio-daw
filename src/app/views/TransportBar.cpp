@@ -1,5 +1,7 @@
 #include "TransportBar.h"
 
+#include <ms/model/Groove.h>
+
 #include <array>
 #include <cmath>
 #include <utility>
@@ -7,6 +9,95 @@
 namespace ms::app
 {
     using namespace ui;
+
+    namespace
+    {
+        /** FL's tempo tapper (ADR-0075): click Tap, or press any key while it is open, on each
+            beat. From the second tap the song takes the tapped tempo, as one undo step. */
+        class TapTempoPanel final : public juce::Component
+        {
+        public:
+            explicit TapTempoPanel (Studio& s) : studio (s)
+            {
+                tapButton.setLabel ("Tap");
+                tapButton.setTooltip ("Click on each beat, or press any key");
+                tapButton.onClick = [this] { tap(); };
+                tapButton.setWantsKeyboardFocus (false);
+                addAndMakeVisible (tapButton);
+                setWantsKeyboardFocus (true);
+                setSize (220, 120);
+            }
+
+            void parentHierarchyChanged() override { if (isShowing()) grabKeyboardFocus(); }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey)
+                    return false;   // closes the call-out
+                tap();
+                return true;
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                g.fillAll (colour::raised);
+                auto r = getLocalBounds().reduced (space::md);
+                g.setColour (colour::textDim);
+                g.setFont (font (type::label, Weight::medium));
+                g.drawText ("Tap tempo", r.removeFromTop (18), juce::Justification::centredLeft);
+                g.setColour (colour::text);
+                g.setFont (monoFont (type::display));
+                const auto bpm = tapper.bpm();
+                g.drawText (bpm ? juce::String (*bpm, 1) + " BPM" : juce::String ("Tap the beat"), r.removeFromTop (30),
+                            juce::Justification::centredLeft);
+                g.setColour (colour::textFaint);
+                g.setFont (font (type::caption));
+                g.drawText (tapper.count() == 0 ? juce::String ("A 2 second pause starts again")
+                                                : juce::String (static_cast<int> (tapper.count())) + (tapper.count() == 1 ? " tap" : " taps"),
+                            r.removeFromTop (16), juce::Justification::centredLeft);
+            }
+
+            void resized() override
+            {
+                tapButton.setBounds (getLocalBounds().reduced (space::md).removeFromBottom (32).removeFromRight (96));
+            }
+
+            /** Screenshots: taps at fixed times, without touching the song. */
+            void showTaps (std::initializer_list<double> times)
+            {
+                for (const auto t : times)
+                    (void) tapper.tap (t);
+                repaint();
+            }
+
+        private:
+            void tap()
+            {
+                const auto restarted = tapper.count() == 0
+                    || juce::Time::getMillisecondCounterHiRes() / 1000.0 - lastTap > model::groove::TapTempo::resetAfterSeconds;
+                lastTap = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+                if (restarted)
+                    checkpointed = false;
+                if (const auto bpm = tapper.tap (lastTap))
+                {
+                    if (! checkpointed)
+                    {
+                        studio.checkpoint();   // one undo step per run of taps
+                        checkpointed = true;
+                    }
+                    studio.project().setTempo (*bpm);
+                    studio.changed();
+                }
+                repaint();
+            }
+
+            Studio& studio;
+            model::groove::TapTempo tapper;
+            double lastTap = 0.0;
+            bool checkpointed = false;
+            ui::IconButton tapButton { "Tap", ui::icons::metronome() };
+        };
+    }
 
     TransportBar::TransportBar (Studio& s) : studio (s)
     {
@@ -50,7 +141,20 @@ namespace ms::app
             studio.project().setTempo (bpm);   // audio clips keep their length in seconds
             studio.changed();
         };
+        tempo.onRightClick = [this] { showTempoMenu(); };
         addAndMakeVisible (tempo);
+
+        swing.setCaption ("Swing");
+        swing.setSuffix ("%");
+        swing.setTooltip ("Main swing: every second 1/16 step of the rack plays late (0% is straight). Each channel's "
+                          "swing mix sets how much of it the channel gets. Click to type, or drag");
+        swing.onGestureStart = [this] { studio.checkpoint(); };
+        swing.onChange = [this] (double percent)
+        {
+            studio.project().swing = juce::jlimit (0.0, 1.0, percent / 100.0);
+            studio.changed();
+        };
+        addAndMakeVisible (swing);
         addAndMakeVisible (outputMeter);
 
         studio.addListener (this);
@@ -107,6 +211,7 @@ namespace ms::app
         undoButton.setEnabled (studio.canUndo());
         redoButton.setEnabled (studio.canRedo());
         tempo.setValue (studio.project().bpm);
+        swing.setValue (studio.project().swing * 100.0);
         repaint();
     }
 
@@ -267,7 +372,7 @@ namespace ms::app
         cpuArea = right.removeFromRight (64);
 
         // Centre cluster
-        const int clusterWidth = 7 * (b + 2) + 76 + 12 + 200 + 8 + 84 + 8 + 64 + 8 + 64;
+        const int clusterWidth = 7 * (b + 2) + 76 + 12 + 200 + 8 + 84 + 8 + 68 + 8 + 64 + 8 + 64;
         auto cluster = r.withSizeKeepingCentre (std::min (clusterWidth, r.getWidth()), r.getHeight());
         startButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         stopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
@@ -280,6 +385,8 @@ namespace ms::app
         positionArea = cluster.removeFromLeft (200);
         cluster.removeFromLeft (8);
         tempo.setBounds (cluster.removeFromLeft (84));
+        cluster.removeFromLeft (8);
+        swing.setBounds (cluster.removeFromLeft (68));
         cluster.removeFromLeft (8);
         signatureArea = cluster.removeFromLeft (64);
         cluster.removeFromLeft (8);
@@ -473,6 +580,46 @@ namespace ms::app
         if (positionArea.contains (p))
             return "Position in bars, beats and ticks, and in minutes. Click to go to the start";
         return {};
+    }
+
+    void TransportBar::showTempoMenu()
+    {
+        juce::PopupMenu m;
+        const auto bpm = studio.project().bpm;
+        m.addItem (1, "Tap tempo...");
+        m.addSeparator();
+        m.addItem (2, "Double (" + juce::String (std::min (999.0, bpm * 2.0), 1) + " BPM)", bpm * 2.0 <= 999.0);
+        m.addItem (3, "Halve (" + juce::String (std::max (20.0, bpm / 2.0), 1) + " BPM)", bpm / 2.0 >= 20.0);
+        m.addItem (4, "Round to " + juce::String (std::round (bpm)) + " BPM", std::abs (bpm - std::round (bpm)) > 1.0e-6);
+        juce::Component::SafePointer<TransportBar> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&tempo), [safe] (int r)
+        {
+            if (safe == nullptr || r <= 0)
+                return;
+            if (r == 1)
+            {
+                safe->showTapTempo();
+                return;
+            }
+            auto& st = safe->studio;
+            const auto now = st.project().bpm;
+            st.checkpoint();
+            st.project().setTempo (r == 2 ? now * 2.0 : r == 3 ? now / 2.0 : std::round (now));
+            st.changed();
+        });
+    }
+
+    std::unique_ptr<juce::Component> TransportBar::tapTempoForSnapshot()
+    {
+        auto panel = std::make_unique<TapTempoPanel> (studio);
+        panel->showTaps ({ 0.0, 0.5, 1.0 });
+        return panel;
+    }
+
+    void TransportBar::showTapTempo()
+    {
+        auto panel = std::make_unique<TapTempoPanel> (studio);
+        juce::CallOutBox::launchAsynchronously (std::move (panel), tempo.getScreenBounds(), nullptr);
     }
 
     void TransportBar::showKeyMenu()

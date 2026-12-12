@@ -20,24 +20,34 @@ namespace ms::app
         struct Range
         {
             double from = 0.0, to = 0.0;
-            juce::int64 samples = 0;
+            juce::int64 samples = 0;   ///< what the file holds
+            juce::int64 tail = 0;      ///< the ring-out rendered after the range (all of it for leave, wrapped for wrap)
+            TailMode mode = TailMode::leave;
         };
 
-        Range rangeFor (const model::Project& song, const ExportOptions& o)
+        Range makeRange (const model::Project& song, double from, double to, double tailSeconds, TailMode mode, double sampleRate)
         {
             Range r;
-            r.from = std::max (0.0, o.fromBeat);
-            r.to = o.toBeat >= 0.0 ? o.toBeat : song.contentEndBeat();
-            r.to = std::max (r.to, r.from);
-            const auto seconds = song.secondsBetween (r.from, r.to) + std::max (0.0, o.tailSeconds);
-            r.samples = static_cast<juce::int64> (seconds * o.sampleRate);
+            r.from = std::max (0.0, from);
+            r.to = std::max (r.from, to);
+            r.mode = mode;
+            const auto body = static_cast<juce::int64> (song.secondsBetween (r.from, r.to) * sampleRate);
+            r.tail = mode == TailMode::cut ? 0 : static_cast<juce::int64> (std::max (0.0, tailSeconds) * sampleRate);
+            r.samples = mode == TailMode::leave ? body + r.tail : body;
             return r;
         }
 
-        /** Plays [from, to) plus the tail through a private player, handing each block to `sink`.
-            Returns false if `sink` asked to stop. */
-        bool render (const model::Project& song, const Range& range, double sampleRate,
-                     const std::function<bool (juce::AudioBuffer<float>&, int)>& sink)
+        Range rangeFor (const model::Project& song, const ExportOptions& o)
+        {
+            const auto from = std::max (0.0, o.fromBeat);
+            const auto to = o.toBeat >= 0.0 ? o.toBeat : song.contentEndBeat();
+            return makeRange (song, from, std::max (to, from), o.tailSeconds, o.tail, o.sampleRate);
+        }
+
+        /** Plays [from, to) plus `total` samples through a private player, handing each block to
+            `sink`. Returns false if `sink` asked to stop. */
+        bool play (const model::Project& song, const Range& range, juce::int64 total, double sampleRate,
+                   const std::function<bool (juce::AudioBuffer<float>&, int)>& sink)
         {
             auto copy = song;
             copy.loopEnabled = false;   // once through, then let tails ring out
@@ -60,9 +70,9 @@ namespace ms::app
                 player.process (buffer.getArrayOfWritePointers(), 2, n, none);
             }
 
-            for (juce::int64 done = 0; done < range.samples; done += block)
+            for (juce::int64 done = 0; done < total; done += block)
             {
-                const auto n = static_cast<int> (std::min<juce::int64> (block, range.samples - done));
+                const auto n = static_cast<int> (std::min<juce::int64> (block, total - done));
                 buffer.clear();
                 if (player.playheadBeat() >= range.to && player.isPlaying())
                     player.stop();   // song over: notes release, tails continue
@@ -72,6 +82,40 @@ namespace ms::app
             }
             player.collectGarbage();
             return true;
+        }
+
+        /** Renders a range as its tail mode says, handing each block of the file to `sink`.
+            Wrap plays the song twice: once to catch the ring-out after the range, once to write
+            the range with that ring-out added onto its start. */
+        bool render (const model::Project& song, const Range& range, double sampleRate,
+                     const std::function<bool (juce::AudioBuffer<float>&, int)>& sink)
+        {
+            if (range.mode != TailMode::wrap || range.tail <= 0 || range.samples <= 0)
+                return play (song, range, range.samples, sampleRate, sink);
+
+            juce::AudioBuffer<float> ringOut (2, static_cast<int> (range.tail));
+            ringOut.clear();
+            juce::int64 at = 0;
+            play (song, range, range.samples + range.tail, sampleRate, [&] (juce::AudioBuffer<float>& b, int n)
+            {
+                for (int i = 0; i < n; ++i, ++at)
+                    if (at >= range.samples)
+                        for (int ch = 0; ch < 2; ++ch)
+                            ringOut.setSample (ch, static_cast<int> (at - range.samples), b.getSample (ch, i));
+                return true;
+            });
+
+            juce::int64 written = 0;
+            return play (song, range, range.samples, sampleRate, [&] (juce::AudioBuffer<float>& b, int n)
+            {
+                // A ring-out longer than the range wraps round more than once.
+                for (int i = 0; i < n; ++i)
+                    for (juce::int64 t = written + i; t < range.tail; t += range.samples)
+                        for (int ch = 0; ch < 2; ++ch)
+                            b.addSample (ch, i, ringOut.getSample (ch, static_cast<int> (t)));
+                written += n;
+                return sink (b, n);
+            });
         }
 
         using Metadata = std::unordered_map<juce::String, juce::String>;
@@ -279,11 +323,7 @@ namespace ms::app
     bool renderSong (const model::Project& song, double fromBeat, double toBeat, double tailSeconds, double sampleRate,
                      const std::function<bool (juce::AudioBuffer<float>&, int)>& sink)
     {
-        Range r;
-        r.from = std::max (0.0, fromBeat);
-        r.to = std::max (r.from, toBeat);
-        r.samples = static_cast<juce::int64> ((song.secondsBetween (r.from, r.to) + std::max (0.0, tailSeconds)) * sampleRate);
-        return render (song, r, sampleRate, sink);
+        return render (song, makeRange (song, fromBeat, toBeat, tailSeconds, TailMode::leave, sampleRate), sampleRate, sink);
     }
 
     const char* extensionFor (ExportFormat f) noexcept

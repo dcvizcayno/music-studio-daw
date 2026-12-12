@@ -232,6 +232,8 @@ namespace ms::model
     {
         Fnv f;
         f.num (bpm);
+        if (swing > 0.0)   // only when set, so tracks frozen before ADR-0075 stay frozen
+            f.num (swing);
         std::vector<Id> instrumentIds;
         for (const auto& clip : track.clips)
         {
@@ -296,6 +298,8 @@ namespace ms::model
                 {
                     f.value (inst.id);
                     f.value (static_cast<int> (inst.kind));
+                    if (swing > 0.0 && inst.swingMix != 1.0f)   // NOLINT: exact default
+                        f.num (inst.swingMix);
                     f.text (inst.preset);
                     f.text (inst.pluginPath);   // not pluginState: plugins may re-save it differently after a reload
                     if (inst.kind == InstrumentKind::soundfont)   // only here, so older frozen tracks stay frozen

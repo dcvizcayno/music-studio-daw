@@ -98,6 +98,9 @@ namespace ms::app
         void setArrangementShown (int how);
         void nextEmptyPattern();
         void saveNewVersion();
+        void saveZipped();
+        [[nodiscard]] juce::PopupMenu historyMenu();
+        void saveTemplate();
         bool arrangementHidden = false, arrangementFull = false;
 
         Studio studio;

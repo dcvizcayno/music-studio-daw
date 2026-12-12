@@ -9,7 +9,7 @@ namespace ms::app
         constexpr int rowHeight = 28;
         constexpr int labelWidth = 120;
         constexpr int dialogWidth = 520;
-        constexpr int formHeight = 8 * (rowHeight + space::sm) + 3 * (rowHeight + space::xs);
+        constexpr int formHeight = 9 * (rowHeight + space::sm) + 3 * (rowHeight + space::xs);
         constexpr int reportHeight = 240;
         constexpr int reportTop = formHeight + rowHeight + 2 * space::lg;   // below the form and the button row
 
@@ -44,6 +44,7 @@ namespace ms::app
         setUpLabel (depthLabel, "Bit depth");
         setUpLabel (rateLabel, "Sample rate");
         setUpLabel (rangeLabel, "Range");
+        setUpLabel (tailLabel, "Tail");
         setUpLabel (normalizeLabel, "Normalize");
         setUpLabel (targetLabel, "Release target");
         setUpLabel (stemsLabel, "Stems");
@@ -71,6 +72,13 @@ namespace ms::app
                                           + " to " + formatPosition (selection->second, song.beatsPerBar()).upToFirstOccurrenceOf (".", false, false) + ")"
                                     : juce::String ("Time selection (select a range first)"), 3);
         rangeBox.setItemEnabled (3, selection.has_value());
+
+        // FL's tail choices (ADR-0075).
+        tailBox.addItem ("Leave the ring-out (2 s after the end)", 1);
+        tailBox.addItem ("Wrap the ring-out onto the start (seamless loops)", 2);
+        tailBox.addItem ("Cut at the end", 3);
+        tailBox.setTooltip ("What happens to reverb and releases after the range. Wrap keeps the file exactly the range long "
+                            "and mixes the ring-out back onto its start, so it loops without a gap or a click");
 
         stemsBox.addItem ("None", 1);
         stemsBox.addItem ("Each track", 2);
@@ -102,6 +110,7 @@ namespace ms::app
             rateBox.setSelectedId (48000, juce::dontSendNotification);
         rangeBox.setSelectedId (selection ? 3 : hasLoop && song.loopEnabled ? 2 : 1, juce::dontSendNotification);
         stemsBox.setSelectedId (juce::jlimit (1, 3, get ("exportStems", 1)), juce::dontSendNotification);
+        tailBox.setSelectedId (juce::jlimit (1, 3, get ("exportTail", 1)), juce::dontSendNotification);
         namesEditor.setText (settings != nullptr ? settings->getValue ("exportStemNames", "{project} - {name}") : juce::String ("{project} - {name}"), false);
         masterMixToggle.setToggleState (get ("exportMasterFx", 1) != 0, juce::dontSendNotification);
         masterStemsToggle.setToggleState (get ("exportMasterFxStems", 0) != 0, juce::dontSendNotification);
@@ -110,11 +119,11 @@ namespace ms::app
         targetBox.setSelectedId (juce::jlimit (1, id, get ("exportTarget", 1)), juce::dontSendNotification);
         ditherToggle.setToggleState (get ("exportDither", 1) != 0, juce::dontSendNotification);
 
-        for (auto* box : { &formatBox, &depthBox, &rateBox, &rangeBox, &normalizeBox, &targetBox, &stemsBox })
+        for (auto* box : { &formatBox, &depthBox, &rateBox, &rangeBox, &tailBox, &normalizeBox, &targetBox, &stemsBox })
             box->onChange = [this] { refreshEnabled(); };
-        for (auto* l : { &formatLabel, &depthLabel, &rateLabel, &rangeLabel, &normalizeLabel, &targetLabel, &stemsLabel, &namesLabel })
+        for (auto* l : { &formatLabel, &depthLabel, &rateLabel, &rangeLabel, &tailLabel, &normalizeLabel, &targetLabel, &stemsLabel, &namesLabel })
             addAndMakeVisible (*l);
-        for (auto* c : std::initializer_list<juce::Component*> { &formatBox, &depthBox, &rateBox, &rangeBox, &normalizeBox, &targetBox,
+        for (auto* c : std::initializer_list<juce::Component*> { &formatBox, &depthBox, &rateBox, &rangeBox, &tailBox, &normalizeBox, &targetBox,
                                                                  &stemsBox, &namesEditor, &ditherToggle, &masterMixToggle, &masterStemsToggle })
             addAndMakeVisible (*c);
 
@@ -175,7 +184,7 @@ namespace ms::app
         if (f == ExportFormat::mp3 && rateBox.getSelectedId() > 48000)
             rateBox.setSelectedId (48000, juce::dontSendNotification);
         const bool busy = job != nullptr;
-        for (auto* c : std::initializer_list<juce::Component*> { &formatBox, &rateBox, &rangeBox, &normalizeBox, &targetBox, &stemsBox,
+        for (auto* c : std::initializer_list<juce::Component*> { &formatBox, &rateBox, &rangeBox, &tailBox, &normalizeBox, &targetBox, &stemsBox,
                                                                  &masterMixToggle })
             c->setEnabled (! busy);
         const bool stems = stemsBox.getSelectedId() > 1;
@@ -209,6 +218,7 @@ namespace ms::app
             o.fromBeat = selection->first;
             o.toBeat = selection->second;
         }
+        o.tail = tailBox.getSelectedId() == 2 ? TailMode::wrap : tailBox.getSelectedId() == 3 ? TailMode::cut : TailMode::leave;
         o.dither = ditherToggle.getToggleState();
         o.normalize = normalizeBox.getSelectedId() == 2 ? Normalize::peak : normalizeBox.getSelectedId() == 3 ? Normalize::loudness : Normalize::off;
         o.targetLufs = target().lufs;
@@ -229,6 +239,7 @@ namespace ms::app
         settings->setValue ("exportDepth", depthBox.getSelectedId());
         settings->setValue ("exportRateHz", rateBox.getSelectedId());
         settings->setValue ("exportStems", stemsBox.getSelectedId());
+        settings->setValue ("exportTail", tailBox.getSelectedId());
         settings->setValue ("exportStemNames", namesEditor.getText());
         settings->setValue ("exportMasterFx", masterMixToggle.getToggleState() ? 1 : 0);
         settings->setValue ("exportMasterFxStems", masterStemsToggle.getToggleState() ? 1 : 0);
@@ -387,6 +398,7 @@ namespace ms::app
         place (depthLabel, depthBox);
         place (rateLabel, rateBox);
         place (rangeLabel, rangeBox);
+        place (tailLabel, tailBox);
         place (normalizeLabel, normalizeBox);
         place (targetLabel, targetBox);
         place (stemsLabel, stemsBox);
