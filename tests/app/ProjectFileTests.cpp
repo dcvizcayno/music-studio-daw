@@ -1,6 +1,7 @@
 #include <ProjectFile.h>
 #include <ms/model/Harmony.h>
 #include <ms/model/Takes.h>
+#include <ms/model/Arrangements.h>
 #include <algorithm>
 
 #include <cmath>
@@ -1019,4 +1020,55 @@ TEST_CASE ("A channel state file keeps a channel's sound without its routing", "
     CHECK (app::loadChannelState (file.getSiblingFile ("missing.mschannel"), loaded).failed());
     file.deleteFile();
     song2.deleteFile();
+}
+
+TEST_CASE ("Arrangements, clip groups and track locks survive a save and load (ADR-0072)", "[songfile][arrangements]")
+{
+    model::Project song;
+    const auto pat = song.addPattern ("Hook");
+    const auto t = song.addTrack ("Hook", model::TrackKind::midi);
+    const auto a = song.addPatternClip (t, pat, 0.0);
+    const auto b = song.addPatternClip (t, pat, 4.0);
+    (void) song.addPatternClip (t, pat, 8.0);
+    REQUIRE (model::arrangements::group (song, { a, b }) != model::invalidId);
+    REQUIRE (model::arrangements::setContentLock (song, t, true));
+    song.addMarker (4.0, "Drop");
+    (void) model::arrangements::add (song, "Radio edit", true);   // shown: the clone
+    song.loopEndBeat = 8.0;
+    (void) model::arrangements::add (song, "Sketch", false);
+    REQUIRE (model::arrangements::switchTo (song, 1));
+
+    const auto json = app::projectToJson (song);
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    CHECK (model::arrangements::names (loaded) == std::vector<std::string> { "Arrangement", "Radio edit", "Sketch" });
+    CHECK (loaded.arrangementIndex == 1);
+    CHECK (loaded.arrangementName == "Radio edit");
+    CHECK (loaded.loopEndBeat == 8.0);
+    REQUIRE (loaded.tracks.size() == 1);
+    const auto& clips = loaded.tracks[0].clips;
+    REQUIRE (clips.size() == 3);
+    CHECK (clips[0].group != model::invalidId);
+    CHECK (clips[0].group == clips[1].group);
+    CHECK (clips[2].group == model::invalidId);
+    CHECK (loaded.tracks[0].contentLock);
+    CHECK (loaded.tracks[0].lockedPattern == pat);
+    CHECK (loaded.markers.size() == 1);
+
+    // The stored ones keep their clips, markers and fresh, unique ids.
+    REQUIRE (loaded.otherArrangements.size() == 2);
+    const auto& first = loaded.otherArrangements[0];
+    REQUIRE (first.tracks.size() == 1);
+    CHECK (first.tracks[0].clips.size() == 3);
+    CHECK (first.tracks[0].clips[0].id != clips[0].id);
+    CHECK (first.tracks[0].clips[0].group != clips[0].group);   // each arrangement its own groups
+    CHECK (first.markers.size() == 1);
+    CHECK (loaded.otherArrangements[1].tracks[0].clips.empty());
+    const auto storedClip = first.tracks[0].clips[0].id;
+    REQUIRE (model::arrangements::switchTo (loaded, 0));
+    CHECK (loaded.findClip (storedClip) != nullptr);
+
+    // A song with one arrangement writes none of the new keys.
+    model::Project plain;
+    CHECK_FALSE (app::projectToJson (plain).contains ("otherArrangements"));
 }

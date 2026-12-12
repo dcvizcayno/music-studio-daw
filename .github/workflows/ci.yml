@@ -4,6 +4,12 @@ name: CI
 # push to main and version tag builds Linux, Windows and macOS (with app packages). A manual run
 # (Actions > CI > Run workflow) can build Linux alone. Documentation-only changes do not build.
 # If the repository goes private again, switch pull requests back to Linux only (ADR-0026).
+#
+# Speed (ADR-0071): every system builds with Ninja and a compiler cache (ccache, Windows
+# included), and link-time optimisation is off except for tagged releases, because it made
+# every test program re-optimise all of JUCE at link time. Third-party actions are pinned by
+# commit, downloaded tools by SHA-256, and caches are written by this repository's own runs only
+# (a pull request can read main's cache but never write to it).
 on:
   push:
     branches: [main]
@@ -31,18 +37,21 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
+      lto: ${{ steps.pick.outputs.lto }}
     steps:
       - id: pick
         shell: bash
         run: |
           linux='{"name":"Linux (GCC)","os":"ubuntu-24.04","generator":"Ninja"}'
           mac='{"name":"macOS (Apple Silicon)","os":"macos-latest","generator":"Ninja"}'
-          win='{"name":"Windows (MSVC)","os":"windows-2022","generator":"Visual Studio 17 2022"}'
+          win='{"name":"Windows (MSVC)","os":"windows-2022","generator":"Ninja"}'
           if [[ "${{ github.event_name }}" != "workflow_dispatch" || "${{ inputs.all_systems }}" == "true" ]]; then
             echo "matrix={\"include\":[$linux,$mac,$win]}" >> "$GITHUB_OUTPUT"
           else
             echo "matrix={\"include\":[$linux]}" >> "$GITHUB_OUTPUT"
           fi
+          # Link-time optimisation only for tagged releases (ADR-0071).
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then echo "lto=ON" >> "$GITHUB_OUTPUT"; else echo "lto=OFF" >> "$GITHUB_OUTPUT"; fi
 
   build-and-test:
     name: ${{ matrix.name }}
@@ -52,9 +61,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      MS_LTO: ${{ needs.plan.outputs.lto }}
+      CCACHE_VERSION: 4.14.4
+      CCACHE_WINDOWS_SHA256: e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -69,23 +82,47 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ninja ccache
 
-      # Compiler cache: unchanged files (JUCE above all) are not compiled again.
+      # ccache's official Windows build, pinned by version and checked against its SHA-256.
+      # Ninja comes with the runner's Visual Studio; the MSVC environment is loaded here so
+      # cl.exe, link.exe and ninja are on PATH for the later steps (no third-party action).
+      - name: Install Windows build tools (MSVC environment, ccache)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "$env:RUNNER_TEMP\ccache.zip"
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/ccache/ccache/releases/download/v$env:CCACHE_VERSION/ccache-$env:CCACHE_VERSION-windows-x86_64.zip"
+          $have = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          if ($have -ne $env:CCACHE_WINDOWS_SHA256) { throw "ccache download checksum mismatch: $have" }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\ccache"
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\ccache\ccache-$env:CCACHE_VERSION-windows-x86_64"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "Visual Studio C++ tools not found" }
+          $before = @{}; Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$' -and $before[$matches[1]] -ne $matches[2]) {
+              Add-Content $env:GITHUB_ENV "$($matches[1])=$($matches[2])"
+            }
+          }
+
+      # Compiler cache: unchanged files (JUCE above all) are not compiled again. The key
+      # separates LTO builds, whose objects differ. Saved after every successful run; GitHub
+      # scopes caches so a pull request reads main's but cannot overwrite it.
       - name: Cache compiled objects
-        if: runner.os != 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.ccache
-          key: ccache-${{ runner.os }}-${{ github.sha }}
-          restore-keys: ccache-${{ runner.os }}-
+          key: ccache-${{ runner.os }}-lto${{ env.MS_LTO }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-lto${{ env.MS_LTO }}-
 
       - name: Cache fetched dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/_deps/*-src
           key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Cache the General MIDI SoundFont
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/sounds
           key: gm-sounds-${{ hashFiles('cmake/Sounds.cmake') }}
@@ -93,15 +130,20 @@ jobs:
       - name: Configure
         shell: bash
         run: |
-          launcher=""
-          if [[ "${{ runner.os }}" != "Windows" ]]; then
-            export CCACHE_DIR="$HOME/.ccache"
-            echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
-            ccache --max-size=2G
-            launcher="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          ccache_dir="$HOME/.ccache"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            ccache_dir="$(cygpath -w "$ccache_dir")"
+            # MSVC: CMake's own compiler, not the Git-for-Windows one that bash may find first.
+            compilers="-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl"
+            command -v ninja >/dev/null || choco install ninja --no-progress -y
           fi
+          export CCACHE_DIR="$ccache_dir"
+          echo "CCACHE_DIR=$ccache_dir" >> "$GITHUB_ENV"
+          ccache --max-size=2G
+          ccache --zero-stats
           sha="${{ github.event.pull_request.head.sha || github.sha }}"
-          cmake -S . -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release -DMS_BUILD_ID="${sha:0:7}" $launcher
+          cmake -S . -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=Release -DMS_BUILD_ID="${sha:0:7}" \
+            -DMS_LTO="$MS_LTO" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ${compilers:-}
           echo "MS_BUILD_ID=${sha:0:7}" >> "$GITHUB_ENV"
 
       - name: Build
@@ -111,7 +153,7 @@ jobs:
         run: ctest --test-dir build --build-config Release --output-on-failure --parallel 4
 
       - name: Compiler cache statistics
-        if: runner.os != 'Windows'
+        shell: bash
         run: ccache --show-stats || true
 
       - name: Design contrast check (WCAG 2.2 AA)
@@ -133,7 +175,7 @@ jobs:
 
       - name: Upload screenshots
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: screenshots
           path: screenshots/
@@ -190,10 +232,14 @@ jobs:
       - name: Package app (Linux AppImage)
         if: runner.os == 'Linux'
         run: |
-          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          # Both build tools are pinned by release and SHA-256 (ADR-0071), so a changed upstream
+          # file stops the build instead of entering the AppImage.
+          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSL -o /tmp/appimage-runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /tmp/appimagetool" | sha256sum -c -
+          echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  /tmp/appimage-runtime" | sha256sum -c -
           chmod +x /tmp/appimagetool
-          echo "appimagetool sha256: $(sha256sum /tmp/appimagetool | cut -d' ' -f1)"
-          packaging/linux/make-appimage.sh build/src/app/MusicStudio_artefacts/Release package /tmp/appimagetool
+          MS_APPIMAGE_RUNTIME=/tmp/appimage-runtime packaging/linux/make-appimage.sh build/src/app/MusicStudio_artefacts/Release package /tmp/appimagetool
           export APPIMAGE_EXTRACT_AND_RUN=1
           ./package/MusicStudio-Linux-x86_64.AppImage --version /tmp/version.txt
           cat /tmp/version.txt
@@ -243,7 +289,7 @@ jobs:
           if (Test-Path $installed) { throw "uninstall left the app behind" }
 
       - name: Upload app
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: MusicStudio-${{ runner.os }}
           path: package/
@@ -266,7 +312,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       KEEP_BUILDS: 5
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: MusicStudio-*
           path: dist
@@ -308,7 +354,7 @@ jobs:
     needs: publish-latest
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install from the release with curl
         run: |
           MS_INSTALL_DIR=/tmp/ms-install MS_NO_OPEN=1 bash packaging/macos/install.sh

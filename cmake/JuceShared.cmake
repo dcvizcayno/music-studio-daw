@@ -16,8 +16,18 @@ target_link_libraries(ms_juce
         juce::juce_gui_extra
         juce::juce_recommended_warning_flags
     PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags)
+        juce::juce_recommended_config_flags)
+
+# Link-time optimisation (ADR-0071). JUCE recommends it for release apps, but it moves most
+# of the work into every link: each test program and the app re-optimise all of JUCE again,
+# and on Windows /GL objects cannot be cached. Pull requests, main builds and the local build
+# scripts turn it off; tagged releases (v*) keep it on. On by default so a plain configure
+# behaves as before.
+option(MS_LTO "Link-time optimisation in Release builds" ON)
+if(MS_LTO)
+    target_link_libraries(ms_juce PUBLIC juce::juce_recommended_lto_flags)
+endif()
+message(STATUS "Link-time optimisation: ${MS_LTO}")
 
 target_compile_definitions(ms_juce
     PUBLIC

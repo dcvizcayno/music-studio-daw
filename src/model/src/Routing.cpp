@@ -1,4 +1,5 @@
 #include <ms/model/Routing.h>
+#include <ms/model/Arrangements.h>
 
 #include <algorithm>
 #include <cctype>
@@ -212,8 +213,7 @@ namespace ms::model::routing
     int usersOf (const Project& p, int channel)
     {
         int n = 0;
-        for (const auto& t : p.tracks)
-            if (t.mixerChannel == channel) ++n;
+        arrangements::forEachTrack (p, [&n, channel] (const Track& t) { if (t.mixerChannel == channel) ++n; });
         for (const auto& i : p.instruments)
             if (i.mixerChannel == channel) ++n;
         for (const auto& pad : p.looper.pads)
@@ -239,11 +239,13 @@ namespace ms::model::routing
             for (auto& e : m.effects)
                 if (e.sidechain > 0) shift (e.sidechain, -1);
         }
-        for (auto& t : p.tracks) shift (t.mixerChannel, 0);
+        arrangements::forEachTrack (p, [&shift] (Track& t)
+        {
+            shift (t.mixerChannel, 0);
+            for (auto& stem : t.frozenStems) shift (stem.channel, 0);
+        });
         for (auto& i : p.instruments) shift (i.mixerChannel, 0);
         for (auto& pad : p.looper.pads) shift (pad.mixerChannel, 0);
-        for (auto& t : p.tracks)
-            for (auto& stem : t.frozenStems) shift (stem.channel, 0);
         p.automation.erase (std::remove_if (p.automation.begin(), p.automation.end(), [channel] (const AutomationLane& l) { return l.channel == channel; }),
                             p.automation.end());
         for (auto& l : p.automation) shift (l.channel, 0);
@@ -274,11 +276,11 @@ namespace ms::model::routing
             for (auto& s : m.sends) fix (s.target);
             for (auto& e : m.effects) fix (e.sidechain);
         }
-        for (auto& t : p.tracks)
+        arrangements::forEachTrack (p, [&fix] (Track& t)
         {
             fix (t.mixerChannel);
             for (auto& stem : t.frozenStems) fix (stem.channel);
-        }
+        });
         for (auto& i : p.instruments) fix (i.mixerChannel);
         for (auto& pad : p.looper.pads) fix (pad.mixerChannel);
         for (auto& l : p.automation) fix (l.channel);
@@ -611,15 +613,16 @@ namespace ms::model::routing
         // Instruments only this track plays (or is bound to, ADR-0062). One that no track plays
         // at all (still being written in the rack) is not this track's to take.
         auto candidates = instrumentsBoundTo (p, *t);
-        for (const auto& other : p.tracks)
+        // Tracks of the other arrangements (ADR-0072) count too: they share the rack.
+        arrangements::forEachTrack (p, [&] (const Track& other)
         {
             if (other.id == trackId)
-                continue;
+                return;
             const auto played = instrumentsBoundTo (p, other);
             candidates.erase (std::remove_if (candidates.begin(), candidates.end(),
                                               [&played] (Id id) { return std::find (played.begin(), played.end(), id) != played.end(); }),
                               candidates.end());
-        }
+        });
 
         // ... and one with notes in a pattern this track does not place stays too (rack work).
         std::vector<Id> ownPatterns;

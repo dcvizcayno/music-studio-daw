@@ -178,6 +178,7 @@ namespace ms::model
         bool muted = false;         ///< kept but silent (the arrangement's mute tool, ADR-0064)
         Id takeGroup = invalidId;   ///< set on clips built from a take group's comp (rebuilt, not edited)
         Id sourceTake = invalidId;  ///< which take a comp piece comes from (not saved: rebuilt)
+        Id group = invalidId;       ///< clip group (ADR-0072): selecting, moving or deleting one takes the whole group
         /** Tempo matching (audio clips): the tempo of `tempoSourceFile`, 0 = off. When set, the
             clip plays that file stretched to the song tempo (`audioFile` is the stretched copy,
             made for `fittedBpm`). */
@@ -279,6 +280,12 @@ namespace ms::model
         bool frozen = false;
         std::uint64_t frozenSignature = 0;   ///< Project::freezeSignature() when the stems were rendered
         std::vector<FrozenStem> frozenStems;
+        /** Lock to content (ADR-0072, FL's "Lock to content"): a click on empty space of this track
+            places the locked pattern or audio file, whatever the selected pattern is. Set on with
+            nothing locked yet, the first clip that lands on the track becomes the content. */
+        bool contentLock = false;
+        Id lockedPattern = invalidId;
+        std::string lockedAudio;    ///< UTF-8 path, when the track is locked to an audio file
 
         [[nodiscard]] bool hasPatternClips() const noexcept;
         [[nodiscard]] bool holdsClips() const noexcept { return kind == TrackKind::audio || kind == TrackKind::midi; }
@@ -581,6 +588,18 @@ namespace ms::model
         [[nodiscard]] double nextChangeAfter (const std::vector<TempoPoint>&, double beat) noexcept;
     }
 
+    /** An arrangement that is not being shown (ADR-0072): its own tracks with their clips, its
+        markers and loop range. The rack, patterns, mixer, automation lanes, tempo map and video
+        are the song's and shared by every arrangement, as in FL Studio. */
+    struct Arrangement
+    {
+        std::string name;
+        std::vector<Track> tracks;
+        std::vector<Marker> markers;
+        bool loopEnabled = true;
+        double loopStartBeat = 0.0, loopEndBeat = 16.0;
+    };
+
     /** How the mixer channels connect, after cycles are removed. */
     struct MixGraph
     {
@@ -619,6 +638,14 @@ namespace ms::model
         std::vector<ChordSymbol> chords;       ///< the chord lane, sorted by beat (ADR-0070)
         std::vector<ChordPart> chordParts;     ///< parts written from the chord lane
         bool chordLaneShown = false;           ///< the chord lane above the tracks (saved with the song)
+        /** Several arrangements per song (ADR-0072): the one shown lives in `tracks`, `markers`
+            and the loop fields and is named `arrangementName`; `otherArrangements[i]` holds the
+            rest, and `arrangementIndex` is where the shown one sits in the list (0..size). See
+            Arrangements.h for switching, cloning and removing. */
+        std::string arrangementName = "Arrangement";
+        std::vector<Arrangement> otherArrangements;
+        int arrangementIndex = 0;
+        static constexpr size_t maxArrangements = 32;
 
         static constexpr size_t maxAutomationLanes = 64;
         static constexpr size_t maxMarkers = 256;
