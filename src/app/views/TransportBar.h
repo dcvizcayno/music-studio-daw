@@ -71,6 +71,9 @@ namespace ms::app
         void showTapTempo();
         int hovered = 0;   ///< 1 song name, 2 key, 3 meter (for the hover outline)
         void showRecordOptions();
+        /** Asks where, then saves everything the audio logger holds as a WAV file. */
+        void saveAudioLogAs();
+        std::unique_ptr<juce::FileChooser> logChooser;
         void askRecordOffset();
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransportBar)

@@ -91,7 +91,8 @@ add_executable(ms_dsp_tests
     dsp/ChannelStripTests.cpp
     dsp/DspTests.cpp
     dsp/InterpolationTests.cpp
-    dsp/StudioEqTests.cpp)
+    dsp/StudioEqTests.cpp
+    dsp/AudioLogTests.cpp)
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 catch_discover_tests(ms_dsp_tests)
 

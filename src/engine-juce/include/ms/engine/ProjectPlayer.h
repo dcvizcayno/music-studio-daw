@@ -2,6 +2,7 @@
 
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/HostedPlugin.h>
+#include <ms/dsp/AudioLog.h>
 #include <ms/dsp/ChannelStrip.h>
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Interpolation.h>
@@ -177,6 +178,13 @@ namespace ms::engine
         [[nodiscard]] int spectrumChannelInUse() const noexcept { return spectrumChannel.load (std::memory_order_relaxed); }
         int readSpectrum (float* dest, int count) const noexcept;
         static constexpr int spectrumCapacity = 8192;
+
+        /** The audio logger (ADR-0084): what the master played, kept in memory. Give it a capacity
+            to turn it on (the app does, from its settings; renders leave it off). It logs
+            whether or not the transport runs, before or after the master's effects and fader. */
+        [[nodiscard]] dsp::AudioLog& audioLog() noexcept { return audioLogBuffer; }
+        void setAudioLogBeforeEffects (bool before) noexcept { audioLogBefore.store (before, std::memory_order_relaxed); }
+        [[nodiscard]] bool audioLogBeforeEffects() const noexcept { return audioLogBefore.load (std::memory_order_relaxed); }
 
         /** Loads (or returns the cached) audio file. nullptr if unreadable. */
         [[nodiscard]] std::shared_ptr<const AudioAsset> loadAudio (const std::string& utf8Path);
@@ -412,6 +420,8 @@ namespace ms::engine
         std::array<std::atomic<model::Id>, maxOverrides> automationOverrides {};
         std::array<PeakHold, numChannels> peaks;
         std::atomic<int> spectrumChannel { -1 };
+        dsp::AudioLog audioLogBuffer;
+        std::atomic<bool> audioLogBefore { false };
         std::array<std::atomic<float>, spectrumCapacity> spectrumRing {};
         std::atomic<std::uint64_t> spectrumWritten { 0 };
         std::array<float, numChannels> smoothedL {}, smoothedR {};

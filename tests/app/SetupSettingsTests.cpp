@@ -95,3 +95,16 @@ TEST_CASE ("Buffer readouts and the wireless warning", "[setup]")
     CHECK_FALSE (looksWireless ("Focusrite USB ASIO"));
     CHECK_FALSE (looksWireless ("Speakers (Realtek(R) Audio)"));
 }
+
+TEST_CASE ("Audio logger lengths snap to 1, 2, 5 or 10 minutes", "[setup][audiolog]")
+{
+    using ms::app::setup::validLogMinutes;
+    CHECK (validLogMinutes (1) == 1);
+    CHECK (validLogMinutes (2) == 2);
+    CHECK (validLogMinutes (5) == 5);
+    CHECK (validLogMinutes (10) == 10);
+    CHECK (validLogMinutes (0) == 1);
+    CHECK (validLogMinutes (4) == 5);
+    CHECK (validLogMinutes (60) == 10);
+    CHECK (validLogMinutes (-3) == 1);
+}
