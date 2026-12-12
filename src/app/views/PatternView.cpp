@@ -1,5 +1,6 @@
 #include "PatternView.h"
 #include "InstrumentPicker.h"
+#include "SynthEditor.h"
 
 #include <ms/model/Groove.h>
 #include <ms/model/Rack.h>
@@ -436,6 +437,8 @@ namespace ms::app
             }
         }
 
+        static constexpr int synthPresetItem = 10, maxSynthPresetItems = 20, synthEditItem = 32;
+
         void showMenu()
         {
             auto& song = owner.studio.project();
@@ -448,10 +451,16 @@ namespace ms::app
             if (inst->kind == model::InstrumentKind::synth)
             {
                 juce::PopupMenu sounds;
-                int id = 10;
-                for (const auto* p : { "bass", "keys", "lead", "pad" })
-                    sounds.addItem (id++, juce::String (p).substring (0, 1).toUpperCase() + juce::String (p).substring (1), true, inst->preset == p);
+                const auto all = model::synth::presets();
+                for (size_t n = 0; n < all.size() && n < maxSynthPresetItems; ++n)
+                {
+                    if (n == 4)
+                        sounds.addSeparator();   // the four original sounds, then the starting points
+                    sounds.addItem (synthPresetItem + static_cast<int> (n), all[n].name, true,
+                                    inst->preset == all[n].id && ! inst->synth.has_value());
+                }
                 m.addSubMenu ("Sound", sounds);
+                m.addItem (synthEditItem, inst->synth.has_value() ? "Edit sound (changed)..." : "Edit sound...");
             }
             if (inst->kind == model::InstrumentKind::soundfont)
             {
@@ -595,11 +604,19 @@ namespace ms::app
                 }
                 else if (r == 31)
                     edit ([] (model::Instrument& target) { target.soundFont.clear(); });
-                else if (r >= 10 && r < 14)
+                else if (r >= synthPresetItem && r < synthPresetItem + maxSynthPresetItems)
                 {
-                    const char* names[] { "bass", "keys", "lead", "pad" };
-                    edit ([p = names[r - 10]] (model::Instrument& target) { target.preset = p; });
+                    const auto all = model::synth::presets();
+                    const auto n = static_cast<size_t> (r - synthPresetItem);
+                    if (n < all.size())
+                        edit ([p = std::string (all[n].id)] (model::Instrument& target)
+                        {
+                            target.preset = p;
+                            target.synth.reset();   // a preset choice starts from the preset as it ships
+                        });
                 }
+                else if (r == synthEditItem)
+                    SynthEditor::open (owner.studio, instrumentId, *this);
                 else if (r == 40)
                 {
                     const bool follow = ! i->followProgramChanges;

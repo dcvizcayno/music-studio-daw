@@ -1,7 +1,9 @@
 #include "BuiltInInstruments.h"
 #include "NoteExpression.h"
 
+#include <atomic>
 #include <cmath>
+#include <mutex>
 
 namespace ms::engine
 {
@@ -198,26 +200,32 @@ namespace ms::engine
         };
 
         //==============================================================================
-        class PolySynth final : public BuiltInInstrument
+        /** The Studio Synth (ADR-0081): two oscillators with unison, a sub and noise, a state variable
+            filter with its own envelope, a volume envelope, one LFO and glide, all from a synth::Patch.
+            With the four original presets it renders the same samples the original fixed synth did. */
+        class StudioSynth final : public BuiltInInstrument
         {
         public:
-            explicit PolySynth (const std::string& presetName)
+            explicit StudioSynth (const model::synth::Patch& p) { applyPatch (p); }
+
+            void setSynthPatch (const model::synth::Patch& p) override
             {
-                if (presetName == "bass")      preset = { 0.003f, 0.25f, 0.65f, 0.08f, 0.15f, 0.55f, 420.0f, 900.0f, 0.9f, 0.0f };
-                else if (presetName == "lead") preset = { 0.005f, 0.2f, 0.7f, 0.15f, 0.9f, 0.0f, 1800.0f, 2500.0f, 1.2f, 0.008f };
-                else if (presetName == "pad")  preset = { 0.6f, 1.0f, 0.8f, 1.2f, 0.7f, 0.0f, 900.0f, 500.0f, 0.7f, 0.012f };
-                else /* keys */                preset = { 0.008f, 0.6f, 0.45f, 0.35f, 0.55f, 0.0f, 1400.0f, 2200.0f, 0.75f, 0.006f };
+                const std::lock_guard<std::mutex> lock (incomingLock);
+                incoming = p;
+                patchWaiting.store (true, std::memory_order_release);
             }
 
             void prepare (double sr) override
             {
                 sampleRate = static_cast<float> (sr);
+                takeWaitingPatch();
                 allNotesOff();
                 for (auto& v : voices)
                     v = {};
                 resetControllers();
                 gain = targetGain();
                 pending.clear();
+                lastKey = -1;
             }
 
             void allNotesOff() noexcept override
@@ -226,12 +234,13 @@ namespace ms::engine
                 {
                     v.sustained = false;
                     if (v.stage != Stage::off)
-                        v.stage = Stage::release;
+                        release (v);
                 }
             }
 
             void render (float* left, float* right, int numSamples, const juce::MidiBuffer& events) noexcept override
             {
+                takeWaitingPatch();
                 auto it = events.begin();
                 for (int i = 0; i < numSamples; ++i)
                 {
@@ -266,40 +275,56 @@ namespace ms::engine
                     pitch = bend * (modDepth > 0.0f ? std::pow (2.0f, std::sin (lfoPhase * twoPi) * modDepth * 0.5f / 12.0f) : 1.0f);
                     gain += (targetGain() - gain) * 0.002f;
 
+                    // The patch's LFO. Off (or at zero depth) it changes nothing at all.
+                    lfoPitch = lfoCutoff = lfoVolume = 1.0f;
+                    float lfoPanL = 1.0f, lfoPanR = 1.0f;
+                    if (lfoActive)
+                    {
+                        patchLfoPhase += patch.lfoRate / sampleRate;
+                        if (patchLfoPhase >= 1.0f) patchLfoPhase -= 1.0f;
+                        const auto value = lfoValue (patchLfoPhase) * patch.lfoDepth;
+                        switch (patch.lfoGoesTo())
+                        {
+                            case model::synth::LfoTarget::pitch:  lfoPitch = std::exp2 (value * 2.0f / 12.0f); break;    // up to 2 semitones
+                            case model::synth::LfoTarget::cutoff: lfoCutoff = std::exp2 (value * 2.0f); break;           // up to 2 octaves
+                            case model::synth::LfoTarget::volume: lfoVolume = 1.0f - 0.5f * (patch.lfoDepth - value); break;
+                            case model::synth::LfoTarget::pan:    lfoPanL = std::min (1.0f, 1.0f - value); lfoPanR = std::min (1.0f, 1.0f + value); break;
+                            case model::synth::LfoTarget::off:    break;
+                        }
+                    }
+
                     float l = 0.0f, r = 0.0f;
                     for (auto& v : voices)
                         if (v.stage != Stage::off)
                         {
-                            const float s = renderVoice (v);
-                            l += s * v.panL;
-                            r += s * v.panR;
+                            float vl = 0.0f, vr = 0.0f;
+                            renderVoice (v, vl, vr);
+                            l += vl * v.panL;
+                            r += vr * v.panR;
                         }
 
-                    left[i] += l * gain * panL;
-                    right[i] += r * gain * panR;
+                    left[i] += l * gain * panL * lfoPanL;
+                    right[i] += r * gain * panR * lfoPanR;
                 }
             }
 
         private:
             enum class Stage { off, attack, decay, sustain, release };
-
-            struct Preset
-            {
-                float attack, decay, sustain, release;
-                float sawMix, subMix;
-                float cutoff, envAmount, resonance, detune;
-            };
+            static constexpr int maxCopies = model::synth::maxUnison;
 
             struct Voice
             {
                 Stage stage = Stage::off;
                 int key = -1;
                 float level = 0.0f, velocity = 0.0f, freq = 440.0f;
-                float phaseA = 0.0f, phaseB = 0.25f, phaseSub = 0.0f;
+                std::array<float, maxCopies> phase1 {}, phase2 {};
+                float phaseSub = 0.0f;
                 float envFilter = 0.0f, age = 0.0f;
+                float releaseAge = -1.0f, filterAtRelease = 0.0f;
                 bool sustained = false;   // released while the sustain pedal was down
                 float panL = 0.707f, panR = 0.707f;
-                Svf filter;
+                Svf filterL, filterR;
+                NoiseSource noise;
                 // Per-note properties (ADR-0068)
                 expression::Glide glide;  // fine pitch, slides and portamento, in semitones
                 float fine = 0.0f, pitchRatio = 1.0f;
@@ -314,12 +339,83 @@ namespace ms::engine
                 return 0.0f;
             }
 
-            static float saw (float& phase, float inc) noexcept
+            /** One sample of a wave at `phase`, then the phase moves on by `inc`. */
+            float oscillator (model::synth::Wave wave, float& phase, float inc, NoiseSource& noise) const noexcept
             {
-                float v = 2.0f * phase - 1.0f - polyBlep (phase, inc);
+                float v = 0.0f;
+                switch (wave)
+                {
+                    case model::synth::Wave::saw:
+                        v = 2.0f * phase - 1.0f - polyBlep (phase, inc);
+                        break;
+                    case model::synth::Wave::square:
+                    {
+                        const auto pw = patch.pulseWidth;
+                        auto shifted = phase + 1.0f - pw;
+                        if (shifted >= 1.0f) shifted -= 1.0f;
+                        v = (phase < pw ? 1.0f : -1.0f) + polyBlep (phase, inc) - polyBlep (shifted, inc);
+                        break;
+                    }
+                    case model::synth::Wave::triangle: v = 4.0f * std::abs (phase - 0.5f) - 1.0f; break;
+                    case model::synth::Wave::sine:     v = std::sin (phase * twoPi); break;
+                    case model::synth::Wave::noise:    v = noise.next(); break;
+                }
                 phase += inc;
                 if (phase >= 1.0f) phase -= 1.0f;
                 return v;
+            }
+
+            float lfoValue (float phase) const noexcept
+            {
+                switch (patch.lfoShape())
+                {
+                    case model::synth::LfoWave::sine:     return std::sin (phase * twoPi);
+                    case model::synth::LfoWave::triangle: return 4.0f * std::abs (phase - 0.5f) - 1.0f;
+                    case model::synth::LfoWave::square:   return phase < 0.5f ? 1.0f : -1.0f;
+                    case model::synth::LfoWave::saw:      return 2.0f * phase - 1.0f;
+                }
+                return 0.0f;
+            }
+
+            void takeWaitingPatch() noexcept
+            {
+                if (! patchWaiting.load (std::memory_order_acquire))
+                    return;
+                if (! incomingLock.try_lock())
+                    return;   // the editor is writing; take it next block rather than wait
+                const auto next = incoming;
+                patchWaiting.store (false, std::memory_order_relaxed);
+                incomingLock.unlock();
+                applyPatch (next);
+            }
+
+            /** Everything that only depends on the patch, worked out once per change. */
+            void applyPatch (const model::synth::Patch& p) noexcept
+            {
+                patch = p;
+                copies = patch.voices();
+                const auto semi1 = std::exp2 (static_cast<double> (patch.osc1Semi) / 12.0);
+                const auto semi2 = std::exp2 (static_cast<double> (patch.osc2Semi) / 12.0);
+                const auto norm = 1.0f / std::sqrt (static_cast<float> (copies));
+                for (int k = 0; k < copies; ++k)
+                {
+                    // Copies spread evenly over +-half the unison detune and the stereo spread.
+                    const auto t = copies > 1 ? static_cast<double> (k) / (copies - 1) * 2.0 - 1.0 : 0.0;
+                    const auto cents = t * static_cast<double> (patch.unisonDetune) * 0.5;
+                    ratio1[static_cast<size_t> (k)] = static_cast<float> (semi1 * std::exp2 ((patch.osc1Fine + cents) / 1200.0));
+                    ratio2[static_cast<size_t> (k)] = static_cast<float> (semi2 * std::exp2 ((patch.osc2Fine + cents) / 1200.0));
+                    const auto pan = static_cast<float> (t) * patch.unisonSpread;
+                    copyL[static_cast<size_t> (k)] = (copies > 1 ? std::cos ((pan + 1.0f) * 0.25f * 3.14159265f) * std::sqrt (2.0f) : 1.0f) * norm;
+                    copyR[static_cast<size_t> (k)] = (copies > 1 ? std::sin ((pan + 1.0f) * 0.25f * 3.14159265f) * std::sqrt (2.0f) : 1.0f) * norm;
+                }
+                lfoActive = patch.lfoGoesTo() != model::synth::LfoTarget::off && patch.lfoDepth > 0.0f;
+            }
+
+            void release (Voice& v) noexcept
+            {
+                v.stage = Stage::release;
+                v.releaseAge = v.age;
+                v.filterAtRelease = v.envFilter;
             }
 
             void noteOn (int key, float velocity) noexcept
@@ -339,6 +435,14 @@ namespace ms::engine
                 target->key = key;
                 target->velocity = velocity;
                 target->freq = 440.0f * std::pow (2.0f, (static_cast<float> (key) - 69.0f) / 12.0f);
+                target->phase2[0] = 0.25f;
+                for (int k = 1; k < maxCopies; ++k)
+                {
+                    // Copies start at different points of the cycle, so unison never starts as one loud peak.
+                    target->phase1[static_cast<size_t> (k)] = std::fmod (0.618034f * static_cast<float> (k), 1.0f);
+                    target->phase2[static_cast<size_t> (k)] = std::fmod (0.25f + 0.381966f * static_cast<float> (k), 1.0f);
+                }
+                target->noise.state ^= static_cast<std::uint32_t> (key) * 2654435761u;
                 // Gentle stereo spread by pitch.
                 const float pan = juce::jlimit (-0.4f, 0.4f, (static_cast<float> (key) - 60.0f) / 40.0f);
                 target->panL = std::cos ((pan + 1.0f) * 0.25f * 3.14159265f);
@@ -356,11 +460,17 @@ namespace ms::engine
                     target->glide.start (next.portaFrom + next.fineSemitones, next.fineSemitones, next.portaSeconds, sampleRate);
                     target->gliding = true;
                 }
+                else if (patch.glide > 0.0f && lastKey >= 0 && lastKey != key)
+                {
+                    target->glide.start (static_cast<float> (lastKey - key) + next.fineSemitones, next.fineSemitones, patch.glide, sampleRate);
+                    target->gliding = true;
+                }
                 else
                     target->glide.semitones = target->glide.target = next.fineSemitones;
                 target->pitchRatio = std::exp2 (target->glide.semitones / 12.0f);
                 target->cutoffMul = std::exp2 ((next.modX - 0.5f) * 4.0f);      // two octaves each way
                 target->resonanceMul = std::exp2 ((next.modY - 0.5f) * 2.0f);   // an octave of Q each way
+                lastKey = key;
             }
 
             void noteOff (int key) noexcept
@@ -371,7 +481,7 @@ namespace ms::engine
                         if (sustainDown)
                             v.sustained = true;   // the pedal holds it
                         else
-                            v.stage = Stage::release;
+                            release (v);
                     }
             }
 
@@ -394,7 +504,7 @@ namespace ms::engine
                                 {
                                     voice.sustained = false;
                                     if (voice.stage != Stage::off)
-                                        voice.stage = Stage::release;
+                                        release (voice);
                                 }
                         break;
                     case 71:  resonanceScale = std::pow (2.0f, (v - 0.5f) * 2.0f); break;
@@ -434,58 +544,113 @@ namespace ms::engine
             [[nodiscard]] float targetGain() const noexcept
             {
                 const float vol = volume / (100.0f / 127.0f);
-                return vol * vol * expression * expression;
+                return vol * vol * expression * expression * patch.level;
             }
 
-            float renderVoice (Voice& v) noexcept
+            /** The filter envelope at the voice's age: a linear attack, then an exponential fall to the
+                sustain level; after the note ends, an exponential fall from wherever it was. */
+            float filterEnvelope (const Voice& v) const noexcept
+            {
+                if (v.releaseAge >= 0.0f)
+                    return v.filterAtRelease * std::exp (-(v.age - v.releaseAge) / std::max (patch.filterRelease, 0.001f));
+                if (patch.filterAttack > 0.0f && v.age < patch.filterAttack)
+                    return v.age / patch.filterAttack;
+                const auto s = patch.filterSustain;
+                return s + (1.0f - s) * std::exp (-(v.age - patch.filterAttack) / std::max (patch.filterDecay, 0.001f));
+            }
+
+            void renderVoice (Voice& v, float& outL, float& outR) noexcept
             {
                 const float dt = 1.0f / sampleRate;
                 switch (v.stage)
                 {
                     case Stage::attack:
-                        v.level += dt / std::max (preset.attack, 0.001f);
+                        v.level += dt / std::max (patch.attack, 0.001f);
                         if (v.level >= 1.0f) { v.level = 1.0f; v.stage = Stage::decay; }
                         break;
                     case Stage::decay:
-                        v.level -= dt / std::max (preset.decay, 0.001f) * (1.0f - preset.sustain);
-                        if (v.level <= preset.sustain) { v.level = preset.sustain; v.stage = Stage::sustain; }
+                        v.level -= dt / std::max (patch.decay, 0.001f) * (1.0f - patch.sustain);
+                        if (v.level <= patch.sustain) { v.level = patch.sustain; v.stage = Stage::sustain; }
                         break;
                     case Stage::sustain: break;
                     case Stage::release:
-                        v.level -= dt / std::max (preset.release, 0.001f);
-                        if (v.level <= 0.0f) { v.level = 0.0f; v.stage = Stage::off; return 0.0f; }
+                        v.level -= dt / std::max (patch.release, 0.001f);
+                        if (v.level <= 0.0f) { v.level = 0.0f; v.stage = Stage::off; return; }
                         break;
-                    case Stage::off: return 0.0f;
+                    case Stage::off: return;
                 }
 
                 v.age += dt;
-                v.envFilter = std::exp (-v.age * 6.0f);
+                v.envFilter = filterEnvelope (v);
 
                 if (v.gliding)
                 {
                     v.gliding = v.glide.advance();
                     v.pitchRatio = std::exp2 (v.glide.semitones / 12.0f);
                 }
-                const float freq = v.freq * pitch * v.pitchRatio;
-                const float incA = freq * (1.0f + preset.detune) * dt;
-                const float incB = freq * (1.0f - preset.detune) * dt;
-                float osc = (saw (v.phaseA, incA) + saw (v.phaseB, incB)) * 0.5f * preset.sawMix;
+                const float freq = v.freq * pitch * v.pitchRatio * lfoPitch;
+                const auto w1 = patch.wave1(), w2 = patch.wave2();
+                float oscL = 0.0f, oscR = 0.0f;
+                for (int k = 0; k < copies; ++k)
+                {
+                    const auto i = static_cast<size_t> (k);
+                    const float a = oscillator (w1, v.phase1[i], freq * ratio1[i] * dt, v.noise) * patch.osc1Level;
+                    const float b = oscillator (w2, v.phase2[i], freq * ratio2[i] * dt, v.noise) * patch.osc2Level;
+                    oscL += (a + b) * copyL[i];
+                    oscR += (a + b) * copyR[i];
+                }
 
                 v.phaseSub += freq * 0.5f * dt;
                 if (v.phaseSub >= 1.0f) v.phaseSub -= 1.0f;
-                osc += std::sin (v.phaseSub * twoPi) * preset.subMix;
+                float shared = std::sin (v.phaseSub * twoPi) * patch.subLevel;
+                if (patch.noiseLevel > 0.0f)
+                    shared += v.noise.next() * patch.noiseLevel;
+                oscL += shared;
+                oscR += shared;
 
                 if (++filterCounter >= 16)  // update coefficients at a control rate
                     filterCounter = 0;
                 if (filterCounter == 0 || v.age <= dt)
-                    v.filter.set ((preset.cutoff + preset.envAmount * v.envFilter * v.velocity) * cutoffScale * v.cutoffMul,
-                                  preset.resonance * resonanceScale * v.resonanceMul, sampleRate);
+                {
+                    const auto amount = patch.envAmount * v.envFilter * (1.0f - patch.velocityToFilter + patch.velocityToFilter * v.velocity);
+                    auto cutoff = (patch.cutoff + amount) * cutoffScale * v.cutoffMul * lfoCutoff;
+                    if (patch.keyTrack > 0.0f)
+                        cutoff *= std::pow (freq / 261.63f, patch.keyTrack);
+                    const auto q = patch.resonance * resonanceScale * v.resonanceMul;
+                    v.filterL.set (cutoff, q, sampleRate);
+                    v.filterR.set (cutoff, q, sampleRate);
+                }
 
-                return v.filter.process (osc) * v.level * v.velocity * 0.35f;
+                const auto amp = v.level * v.velocity * 0.35f * lfoVolume;
+                outL = filtered (v.filterL, oscL) * amp;
+                outR = filtered (v.filterR, oscR) * amp;
             }
 
-            Preset preset {};
+            float filtered (Svf& f, float x) const noexcept
+            {
+                float band = 0.0f, high = 0.0f;
+                const auto low = f.process (x, &band, &high);
+                switch (patch.filter())
+                {
+                    case model::synth::FilterMode::lowPass:  return low;
+                    case model::synth::FilterMode::highPass: return high;
+                    case model::synth::FilterMode::bandPass: return band;
+                }
+                return low;
+            }
+
+            model::synth::Patch patch {};
+            int copies = 1;
+            std::array<float, maxCopies> ratio1 {}, ratio2 {}, copyL {}, copyR {};
+            bool lfoActive = false;
+            float patchLfoPhase = 0.0f, lfoPitch = 1.0f, lfoCutoff = 1.0f, lfoVolume = 1.0f;
+            int lastKey = -1;
             float sampleRate = 48000.0f;
+
+            // A new patch from the editor, handed over without blocking the audio thread.
+            std::mutex incomingLock;
+            model::synth::Patch incoming {};
+            std::atomic<bool> patchWaiting { false };
 
             // Controllers (audio thread)
             static constexpr float bendRange = 2.0f;   // semitones each way
@@ -500,10 +665,15 @@ namespace ms::engine
         };
     }
 
+    std::unique_ptr<BuiltInInstrument> createStudioSynth (const model::synth::Patch& patch)
+    {
+        return std::make_unique<StudioSynth> (patch);
+    }
+
     std::unique_ptr<BuiltInInstrument> createBuiltInInstrument (model::InstrumentKind kind, const std::string& preset)
     {
         if (kind == model::InstrumentKind::synth)
-            return std::make_unique<PolySynth> (preset);
+            return std::make_unique<StudioSynth> (model::synth::presetPatch (preset));
         if (kind == model::InstrumentKind::plugin || kind == model::InstrumentKind::soundfont || kind == model::InstrumentKind::sampler)
             return nullptr;   // hosted plugins, SoundFonts and samplers are created by the player
         return std::make_unique<DrumInstrument> (kind);

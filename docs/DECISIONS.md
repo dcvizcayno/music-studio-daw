@@ -935,6 +935,24 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - The advice ranges are common starting points, not measurements of this song; the guide says to listen and compare with the EQ off.
   - Tests: `tests/dsp/StudioEqTests.cpp` (parameter layout, response, processing, the spectrum of a sine), `tests/model/FrequencyTests.cpp` (advice, slots, low cuts, the guide check, clash advice, dips), `tests/app/FrequencyAnalysisTests.cpp` (single-channel renders, a found clash, a low cut in a rendered song, defaults shared by model and DSP). Screenshot 71 (all looks).
 
+## ADR-0081: Studio Synth: an editable built-in synth with presets, unison and an LFO (guided workflows G4)
+
+- **Status:** Accepted (12 Dec 2026). Fifth part of the guided workflows plan Daniel approved.
+- **Context:** The built-in synth had four fixed sounds (bass, keys, lead, pad) and nothing to change. Learning how a synth works, and shaping a part to fit the mix, needs every stage of the sound in reach, without breaking songs that already use the four sounds.
+- **Decision:**
+  - `model::synth` (pure model code): a `Patch` of plain floats (choices stored as their index) and one table of 34 parameters, each with an id, range, unit, kind (knob, choice or steps), log flag and section. The editor, the song file and the presets all walk that table, so a new setting is one line.
+  - Sound: two oscillators (saw, square with pulse width, triangle, sine, noise; semitones and cents), a sub sine an octave down, noise, up to 7 unison copies per note spread over the detune and the stereo width, a low, high or band pass filter with key tracking, velocity and its own envelope, a volume envelope, one LFO (sine, triangle, square, saw) sent to pitch, cutoff, volume or pan, glide, and an output level. 16 voices.
+  - Presets: the four original sounds first, written so that the new engine renders what the old synth rendered (a test keeps a copy of the old synth and compares the output within 3e-5 of peak), then eight starting points: pluck, supersaw, reese, wobble, strings, brass, bell and soft lead.
+  - Songs: `Instrument::synth` is optional. A song stores only the preset name until the first edit; then it stores every setting (id to value), so the sound survives a change to a preset. Loading starts from the preset and applies only the stored values, clamped, so unknown or missing ids are harmless. A preset choice in the Sound menu clears the edits.
+  - Audio thread: a new patch is handed over with a try-lock and a waiting flag; filter and voice state are kept, so turning a knob while a note plays does not click.
+  - The **editor** (`SynthEditor`) opens from the rack instrument menu (Edit sound...) in a call-out. It has sections in signal order on three rows, knobs and segmented choices (wave icons for the oscillators and the LFO), small curves for both envelopes, a preset menu and Reset. Every knob drag is one undo step.
+  - A **synth guide** (`resources/guides/synth.json`, seven steps) with an Open the Studio Synth action (`openSynth`: the selected synth, else the first, else a new one), and the checks `synthEdited`, `synthUnison` (two or more detuned copies) and `synthLfo` (a target and a depth).
+  - The co-producer's `add_instrument` and `set_instrument` accept every preset id, and choosing a preset there also clears edits.
+- **Consequences:**
+  - Older versions of the app read a song with an edited synth as its preset; the `legacyBase` of each new preset names the closest original sound for that case.
+  - Seven unison copies on 16 voices cost about seven times the CPU of one copy; basses stay at one voice in the presets.
+  - Tests: `tests/model/SynthTests.cpp` (parameter table, presets, the guide checks), `tests/engine/StudioSynthTests.cpp` (the four original sounds match the old synth, unison width, LFO tremolo, waves, live patch changes), a save and load round trip in `tests/app/GuideLibraryTests.cpp`. Screenshot 72 (all looks).
+
 ---
 
 ## Dependency and licence register

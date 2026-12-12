@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <set>
 
 using namespace ms;
@@ -36,6 +37,9 @@ TEST_CASE ("Every built-in guide reads cleanly", "[guides]")
     CHECK (app::guides::find ("nope") == nullptr);
     REQUIRE (app::guides::find ("stage") != nullptr);
     REQUIRE (app::guides::find ("frequency") != nullptr);
+    REQUIRE (app::guides::find ("synth") != nullptr);
+    CHECK (app::guides::find ("synth")->steps.size() == 7);
+    CHECK (app::guides::isKnownAction ("openSynth"));
     CHECK_FALSE (app::guides::isKnownAction ("addMasterEffect:reverb"));
     CHECK_FALSE (app::guides::isKnownView ("nowhere"));
 }
@@ -72,4 +76,43 @@ TEST_CASE ("Channel roles and guide ticks survive a save", "[guides][songfile]")
     auto edited = json.replace ("\"leadVocal\"", "\"kazooSection\"");
     REQUIRE (app::projectFromJson (edited, loaded).ok());
     CHECK (loaded.mixer[1].role.empty());
+}
+
+TEST_CASE ("An edited Studio Synth sound survives a save; an unedited one stays a preset", "[synth][songfile]")
+{
+    auto original = model::Project::createDemo();
+    model::Instrument plain, edited;
+    plain.id = original.newId();
+    plain.name = "Plain";
+    plain.preset = "pad";
+    edited.id = original.newId();
+    edited.name = "Edited";
+    edited.preset = "pluck";
+    auto patch = model::synth::presetPatch ("pluck");
+    patch.unison = 3.0f;
+    patch.cutoff = 777.0f;
+    patch.lfoTarget = static_cast<float> (model::synth::LfoTarget::pan);
+    edited.synth = patch;
+    original.instruments.push_back (plain);
+    original.instruments.push_back (edited);
+
+    const auto json = app::projectToJson (original);
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    const auto* a = loaded.findInstrument (plain.id);
+    const auto* b = loaded.findInstrument (edited.id);
+    REQUIRE ((a != nullptr && b != nullptr));
+    CHECK_FALSE (a->synth.has_value());
+    CHECK (model::synthPatchOf (*a) == model::synth::presetPatch ("pad"));
+    REQUIRE (b->synth.has_value());
+    for (const auto& param : model::synth::params())   // songs keep six decimals
+    {
+        INFO (param.id);
+        CHECK (std::abs (model::synth::get (*b->synth, param) - model::synth::get (patch, param)) < 1.0e-5f);
+    }
+
+    // Values out of range are clamped; missing ones come from the preset.
+    auto broken = json.replace ("\"cutoff\": 777.0", "\"cutoff\": 99999.0");
+    REQUIRE (app::projectFromJson (broken, loaded).ok());
+    CHECK (loaded.findInstrument (edited.id)->synth->cutoff == 20000.0f);
 }

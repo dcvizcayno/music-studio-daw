@@ -306,6 +306,14 @@ namespace ms::app
             if (! i.pluginState.empty())
                 set (o, "pluginState", utf8 (i.pluginState));
             set (o, "preset", utf8 (i.preset));
+            if (i.kind == model::InstrumentKind::synth && i.synth)
+            {
+                // Studio Synth (ADR-0081): every parameter by id, so a song keeps its sound when presets change.
+                auto so = obj();
+                for (const auto& param : model::synth::params())
+                    set (so, param.id, static_cast<double> (model::synth::get (*i.synth, param)));
+                set (o, "synth", so);
+            }
             if (i.kind == model::InstrumentKind::soundfont)
             {
                 set (o, "bank", i.bank);
@@ -841,6 +849,14 @@ namespace ms::app
                 if (i.kind == model::InstrumentKind::plugin)
                     i.pluginState = pluginState (v["pluginState"]);
                 i.preset = v["preset"].isVoid() ? "keys" : str (v["preset"]);
+                if (const auto& so = v["synth"]; so.isObject() && i.kind == model::InstrumentKind::synth)
+                {
+                    auto patch = model::synth::presetPatch (i.preset);
+                    for (const auto& param : model::synth::params())
+                        if (const auto& value = so[param.id]; ! value.isVoid())
+                            model::synth::set (patch, param, static_cast<float> (num (value, model::synth::get (patch, param))));
+                    i.synth = patch;
+                }
                 i.bank = std::clamp (static_cast<int> (num (v["bank"], 0)), 0, 128);
                 i.program = std::clamp (static_cast<int> (num (v["program"], 0)), 0, 127);
                 i.soundFont = str (v["soundFont"]);

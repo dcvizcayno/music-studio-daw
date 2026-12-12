@@ -173,7 +173,13 @@ namespace ms::assistant
 
         // ---------------------------------------------------------------- song helpers
         const juce::StringArray drumTypes { "kick", "snare", "hat", "openHat", "clap", "tom" };
-        const juce::StringArray synthPresets { "bass", "keys", "lead", "pad" };
+        const juce::StringArray synthPresets = []
+        {
+            juce::StringArray ids;
+            for (const auto& preset : model::synth::presets())
+                ids.add (preset.id);
+            return ids;
+        }();
         constexpr int maxPatternBars = 8;
         constexpr int maxNotesPerCall = 512;
         constexpr int maxClipsPerCall = 64;
@@ -587,7 +593,7 @@ namespace ms::assistant
 
             juce::StringArray changes;
             if (name) { inst->name = name->toStdString(); changes.add ("renamed"); }
-            if (preset) { inst->preset = preset->toStdString(); changes.add ("preset " + *preset); }
+            if (preset) { inst->preset = preset->toStdString(); inst->synth.reset(); changes.add ("preset " + *preset); }
             if (newProgram)
             {
                 inst->program = *newProgram;

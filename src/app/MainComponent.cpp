@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "views/SynthEditor.h"
 #include "GuideLibrary.h"
 
 #include <ms/model/Frequency.h>
@@ -445,6 +446,40 @@ namespace ms::app
         {
             showGuideView ("frequency");
             mixer.frequencyView().findClashes();
+            return;
+        }
+        if (name == "openSynth")
+        {
+            showGuideView ("rack");
+            auto& song = studio.project();
+            const auto* chosen = song.findInstrument (studio.selectedInstrument());
+            if (chosen == nullptr || chosen->kind != model::InstrumentKind::synth)
+            {
+                chosen = nullptr;
+                for (const auto& i : song.instruments)
+                    if (i.kind == model::InstrumentKind::synth)
+                    {
+                        chosen = &i;
+                        break;
+                    }
+            }
+            model::Id id {};
+            if (chosen != nullptr)
+                id = chosen->id;
+            else
+            {
+                studio.checkpoint();
+                id = song.addInstrument ("Synth", model::InstrumentKind::synth);
+                studio.changed();
+                studio.setMessage ("Added a Studio Synth to the rack (Ctrl+Z undoes it)");
+            }
+            studio.selectInstrument (id);
+            juce::Component::SafePointer<MainComponent> safe (this);
+            juce::MessageManager::callAsync ([safe, id]
+            {
+                if (safe != nullptr)
+                    SynthEditor::open (safe->studio, id, safe->rack);
+            });
             return;
         }
         if (name == "showDock")
@@ -2662,6 +2697,42 @@ namespace ms::app
                     mixer.setStageMode (false);
                 }
             }
+
+            // Studio Synth (ADR-0081): the lead's sound in the editor, a wide detuned supersaw with
+            // the LFO on the cutoff, next to the synth guide at its unison step.
+            if (std::none_of (studio.project().instruments.begin(), studio.project().instruments.end(),
+                              [] (const model::Instrument& i) { return i.kind == model::InstrumentKind::synth; }))
+                (void) studio.project().addInstrument ("Lead", model::InstrumentKind::synth);
+            for (auto& inst : studio.project().instruments)
+                if (inst.kind == model::InstrumentKind::synth)
+                {
+                    inst.preset = "supersaw";
+                    auto patch = model::synth::presetPatch ("supersaw");
+                    patch.lfoTarget = static_cast<float> (model::synth::LfoTarget::cutoff);
+                    patch.lfoDepth = 0.25f;
+                    patch.lfoRate = 0.5f;
+                    inst.synth = patch;
+                    studio.changed();
+                    studio.selectInstrument (inst.id);
+                    showDock (Dock::rack);
+                    showGuide ("synth");
+                    guides.expandStep (5);
+                    const auto guideLook = currentLook().id;
+                    for (const auto& look : looks())
+                    {
+                        setLook (look.id, false);
+                        SynthEditor editor (studio, inst.id);
+                        const auto area = rack.getBoundsInParent().withTrimmedRight (guides.isVisible() ? guides.getWidth() : 0);
+                        {
+                            juce::CallOutBox box (editor, area.withSizeKeepingCentre (40, 40).translated (0, -area.getHeight() / 2 + 60), this);
+                            render (0.0, 0.1);
+                            shoot ("72-synth-" + look.id);
+                        }
+                    }
+                    setLook (guideLook, false);
+                    toggleGuides();
+                    break;
+                }
             studio.project() = before;
             loopFile.deleteFile();
             studio.changed();
