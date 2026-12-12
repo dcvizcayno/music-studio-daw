@@ -24,10 +24,11 @@ namespace ms::app
         std::unique_ptr<juce::Component> tapTempoForSnapshot();
 
         std::function<void()> onSongInfo;   ///< opens the song info form (title click, key menu)
-        std::function<void()> onNew, onOpen, onSave, onExport, onToggleBrowser, onToggleAssistant, onSettings, onPickLook;
+        std::function<void()> onNew, onOpen, onSave, onExport, onToggleBrowser, onToggleAssistant, onToggleGuides, onSettings, onPickLook;
         std::function<void()> onRecordOptionsChanged;   ///< so the app can remember the choices
         ui::IconButton browserButton { "Show or hide the browser (B)", ui::icons::browser() };
         ui::IconButton lookButton { "Look: switch between studio and web-style themes", ui::icons::look() };
+        ui::IconButton guidesButton { "Guides: step-by-step mixing, mastering, sound design and beatmaking", ui::icons::guide() };
         ui::IconButton assistantButton { "Co-producer: edit the song by describing it (Ctrl+Shift+Space)", ui::icons::sparkle() };
 
     private:

@@ -23,11 +23,13 @@ const PAIRS = [
   ["onAccent", "accent", 4.5, "text on accent buttons"],
   ["accent", "panel", 3.0, "accent as a UI component (WCAG 1.4.11)"],
   ["lineStrong", "panel", 1.5, "control outlines (advisory)"],
+  // Frequency band colours (ADR-0077): content marks such as band strips and step outlines.
+  ...[1, 2, 3, 4, 5, 6, 7].map((n) => [`band${n}`, "panel", 3.0, "frequency band colour as a UI mark (WCAG 1.4.11)"]),
 ];
 
 function parseLooks(text) {
   const looks = [];
-  const re = /makeLook\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"[\s\S]*?\{([\s\S]*?)\}\s*\)\s*[,}]/g;
+  const re = /makeLook\s*\(\s*"([^"]+)"\s*,\s*"([^"]+)"[\s\S]*?\{([\s\S]*?)\}\s*(?:,\s*(?:true|false)\s*)?\)\s*[,}]/g;
   let m;
   while ((m = re.exec(text))) {
     const colours = {};

@@ -1,0 +1,230 @@
+#include <ms/model/Roles.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+
+namespace ms::model::roles
+{
+    namespace
+    {
+        constexpr std::array<RoleInfo, 24> table { {
+            { Role::leadVocal, "leadVocal", "Lead vocal" },
+            { Role::backingVocal, "backingVocal", "Backing vocal" },
+            { Role::kick, "kick", "Kick" },
+            { Role::snare, "snare", "Snare or clap" },
+            { Role::hiHat, "hiHat", "Hi-hat" },
+            { Role::toms, "toms", "Toms" },
+            { Role::cymbals, "cymbals", "Cymbals and overheads" },
+            { Role::percussion, "percussion", "Percussion" },
+            { Role::drumBus, "drumBus", "Drum bus" },
+            { Role::bass, "bass", "Bass" },
+            { Role::sub, "sub", "Sub or 808" },
+            { Role::piano, "piano", "Piano" },
+            { Role::keys, "keys", "Keys" },
+            { Role::organ, "organ", "Organ" },
+            { Role::pad, "pad", "Pad" },
+            { Role::synthLead, "synthLead", "Synth lead" },
+            { Role::pluck, "pluck", "Pluck" },
+            { Role::acousticGuitar, "acousticGuitar", "Acoustic guitar" },
+            { Role::electricGuitar, "electricGuitar", "Electric guitar" },
+            { Role::leadGuitar, "leadGuitar", "Lead guitar" },
+            { Role::strings, "strings", "Strings" },
+            { Role::brass, "brass", "Brass" },
+            { Role::woodwind, "woodwind", "Woodwind" },
+            { Role::fx, "fx", "Effects and risers" },
+        } };
+
+        constexpr RoleInfo noneInfo { Role::none, "", "No role" };
+
+        std::string lower (std::string_view s)
+        {
+            std::string out (s);
+            for (auto& c : out)
+                c = static_cast<char> (std::tolower (static_cast<unsigned char> (c)));
+            return out;
+        }
+
+        /** True when `word` appears in `text` as a whole word (letters and digits around it
+            break it), so "bass" matches "Bass 2" but not "Bassoon" and "pad" not "padding". */
+        bool hasWord (const std::string& text, std::string_view word)
+        {
+            for (size_t at = text.find (word); at != std::string::npos; at = text.find (word, at + 1))
+            {
+                const bool startOk = at == 0 || ! std::isalpha (static_cast<unsigned char> (text[at - 1]));
+                const auto end = at + word.size();
+                const bool endOk = end >= text.size() || ! std::isalpha (static_cast<unsigned char> (text[end]));
+                if (startOk && endOk)
+                    return true;
+            }
+            return false;
+        }
+
+        bool hasAny (const std::string& text, std::initializer_list<std::string_view> words)
+        {
+            return std::any_of (words.begin(), words.end(), [&] (auto w) { return hasWord (text, w); });
+        }
+    }
+
+    std::span<const RoleInfo> all() noexcept { return table; }
+
+    const RoleInfo& info (Role r) noexcept
+    {
+        for (const auto& i : table)
+            if (i.role == r)
+                return i;
+        return noneInfo;
+    }
+
+    std::optional<Role> fromId (std::string_view id) noexcept
+    {
+        for (const auto& i : table)
+            if (id == i.id)
+                return i.role;
+        return std::nullopt;
+    }
+
+    Role guessFromName (std::string_view name) noexcept
+    {
+        const auto t = lower (name);
+        if (t.empty())
+            return Role::none;
+        // Most specific first: "lead guitar" before "lead", "backing vocal" before "vocal".
+        if (hasAny (t, { "bgv", "bgvs", "backing", "backings", "bv", "bvs", "harmony", "harmonies", "choir", "double", "dbl" })
+            && hasAny (t, { "vox", "vocal", "vocals", "voice", "bgv", "bgvs", "bv", "bvs", "harmony", "harmonies", "choir" }))
+            return Role::backingVocal;
+        if (hasAny (t, { "bgv", "bgvs", "bv", "bvs", "choir" }))
+            return Role::backingVocal;
+        if (hasAny (t, { "vox", "vocal", "vocals", "voice", "singer", "lead vox", "lv" }))
+            return Role::leadVocal;
+        if (hasAny (t, { "808", "sub" }))
+            return Role::sub;
+        if (hasAny (t, { "kick", "kik", "bd", "bassdrum" }) || t.find ("bass drum") != std::string::npos)
+            return Role::kick;
+        if (hasAny (t, { "snare", "snr", "sd", "clap", "rim", "rimshot" }))
+            return Role::snare;
+        if (hasAny (t, { "hat", "hats", "hihat", "hh", "hi-hat" }) || t.find ("hi hat") != std::string::npos || t.find ("hi-hat") != std::string::npos)
+            return Role::hiHat;
+        if (hasAny (t, { "tom", "toms", "floor" }))
+            return Role::toms;
+        if (hasAny (t, { "oh", "overhead", "overheads", "cymbal", "cymbals", "crash", "ride", "china", "splash" }))
+            return Role::cymbals;
+        if (hasAny (t, { "drums", "drum", "kit", "drumbus", "beat" }))
+            return Role::drumBus;
+        if (hasAny (t, { "perc", "percussion", "shaker", "tamb", "tambourine", "conga", "congas", "bongo", "bongos", "cowbell", "clave" }))
+            return Role::percussion;
+        if (hasAny (t, { "bass", "bassline" }))
+            return Role::bass;
+        if (hasAny (t, { "lead guitar", "solo guitar", "gtr solo", "lead gtr" }) || (hasAny (t, { "lead", "solo" }) && hasAny (t, { "gtr", "guitar" })))
+            return Role::leadGuitar;
+        if (hasAny (t, { "acoustic", "ac", "nylon", "ukulele", "uke" }))
+            return Role::acousticGuitar;
+        if (hasAny (t, { "gtr", "guitar", "guitars", "elec", "electric", "rhythm" }))
+            return Role::electricGuitar;
+        if (hasAny (t, { "piano", "pno", "grand", "rhodes", "wurli", "ep" }))
+            return Role::piano;
+        if (hasAny (t, { "organ", "b3", "hammond" }))
+            return Role::organ;
+        if (hasAny (t, { "pad", "pads", "atmos", "atmosphere", "drone" }))
+            return Role::pad;
+        if (hasAny (t, { "pluck", "plucks", "arp", "arps", "harp", "bell", "bells" }))
+            return Role::pluck;
+        if (hasAny (t, { "lead", "synth lead" }))
+            return Role::synthLead;
+        if (hasAny (t, { "keys", "key", "synth", "synths", "keyboard" }))
+            return Role::keys;
+        if (hasAny (t, { "strings", "string", "violin", "violins", "viola", "cello", "celli" }))
+            return Role::strings;
+        if (hasAny (t, { "brass", "horn", "horns", "trumpet", "trombone", "tuba", "sax" }))
+            return Role::brass;
+        if (hasAny (t, { "flute", "clarinet", "oboe", "bassoon", "woodwind", "woodwinds", "winds" }))
+            return Role::woodwind;
+        if (hasAny (t, { "fx", "sfx", "riser", "risers", "impact", "sweep", "noise", "whoosh" }))
+            return Role::fx;
+        return Role::none;
+    }
+
+    Role guessFromInstrument (const Instrument& inst) noexcept
+    {
+        switch (inst.kind)
+        {
+            case InstrumentKind::kick:    return Role::kick;
+            case InstrumentKind::snare:
+            case InstrumentKind::clap:    return Role::snare;
+            case InstrumentKind::hat:
+            case InstrumentKind::openHat: return Role::hiHat;
+            case InstrumentKind::tom:     return Role::toms;
+            case InstrumentKind::synth:
+                if (inst.preset == "bass") return Role::bass;
+                if (inst.preset == "pad")  return Role::pad;
+                if (inst.preset == "lead") return Role::synthLead;
+                return Role::keys;
+            case InstrumentKind::soundfont:
+            {
+                if (inst.bank == 128) return Role::drumBus;
+                const auto p = inst.program;   // General MIDI families of eight
+                if (p < 8)   return Role::piano;
+                if (p < 16)  return Role::pluck;            // chromatic percussion: bells, mallets
+                if (p < 24)  return Role::organ;
+                if (p < 26)  return Role::acousticGuitar;
+                if (p < 30)  return Role::electricGuitar;
+                if (p < 32)  return Role::leadGuitar;       // overdriven and distortion
+                if (p < 40)  return Role::bass;
+                if (p < 56)  return Role::strings;          // strings and ensembles (voices 52-54 too)
+                if (p < 64)  return Role::brass;
+                if (p < 80)  return Role::woodwind;
+                if (p < 88)  return Role::synthLead;
+                if (p < 96)  return Role::pad;
+                if (p < 104) return Role::fx;
+                if (p < 112) return Role::pluck;            // ethnic plucked
+                if (p < 120) return Role::percussion;
+                return Role::fx;
+            }
+            case InstrumentKind::plugin:
+            case InstrumentKind::sampler:
+            default:
+                return guessFromName (inst.name);
+        }
+    }
+
+    ChannelRole channelRole (const Project& project, int channel)
+    {
+        if (channel <= 0 || channel >= static_cast<int> (project.mixer.size()))
+            return {};
+        const auto& ch = project.mixer[static_cast<size_t> (channel)];
+        if (! ch.role.empty())
+            if (const auto r = fromId (ch.role))
+                return { *r, false };
+
+        if (const auto r = guessFromName (ch.name); r != Role::none)
+            return { r, true };
+
+        // What plays through the channel: one kind of instrument gives its role; several
+        // different drum voices on one channel make it a drum bus.
+        Role found = Role::none;
+        bool mixed = false, allDrums = true;
+        int count = 0;
+        for (const auto& inst : project.instruments)
+        {
+            if (inst.mixerChannel != channel)
+                continue;
+            const auto r = guessFromInstrument (inst);
+            allDrums = allDrums && isDrum (inst.kind);
+            if (r == Role::none)
+                continue;
+            if (count++ > 0 && r != found)
+                mixed = true;
+            found = r;
+        }
+        if (mixed)
+            return { allDrums ? Role::drumBus : Role::none, true };
+        if (found != Role::none)
+            return { found, true };
+
+        for (const auto& track : project.tracks)
+            if (track.mixerChannel == channel)
+                if (const auto r = guessFromName (track.name); r != Role::none)
+                    return { r, true };
+        return {};
+    }
+}

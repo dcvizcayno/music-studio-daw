@@ -31,7 +31,8 @@ add_executable(ms_model_tests
     model/ArrangementsTests.cpp
     model/KeyChangeTests.cpp
     model/GrooveTests.cpp
-    model/LyricsTests.cpp)
+    model/LyricsTests.cpp
+    model/RolesTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
@@ -41,8 +42,9 @@ add_executable(ms_songfile_tests
     app/MidiImportTests.cpp
     app/MidiExportTests.cpp
     app/ChordLibraryTests.cpp
-    app/ProjectPackagesTests.cpp)
-target_link_libraries(ms_songfile_tests PRIVATE ms_songfile Catch2::Catch2WithMain)
+    app/ProjectPackagesTests.cpp
+    app/GuideLibraryTests.cpp)
+target_link_libraries(ms_songfile_tests PRIVATE ms_songfile ms_guides Catch2::Catch2WithMain)
 catch_discover_tests(ms_songfile_tests)
 
 # Test plugins (not shipped).

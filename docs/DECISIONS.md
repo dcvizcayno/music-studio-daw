@@ -867,6 +867,24 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Lyrics are not shown in the score yet.
   - Tests: `tests/model/LyricsTests.cpp`, the lyrics round-trip in `ProjectFileTests.cpp`, `[chords]` and `[lyrics]` cases in `AssistantTests.cpp`. Screenshot 64 (lyrics lane, all looks).
 
+## ADR-0077: Afterglow look, track roles and guides with a Mastering guide (guided workflows G1a)
+
+- **Status:** Accepted (12 Dec 2026). First part of the guided workflows plan Daniel approved (Afterglow look, guides, Stage, Frequency guide and Studio EQ, Master tab, Studio Synth, Beatmaking). Built after the chord pad, as agreed.
+- **Context:** Daniel liked the neon icons and colours of five infographics (mix placement, frequency spectrum, mastering, synths, beatmaking) and asked for features around them. The plan keeps the topics only: our own text, data, icons, colours and layout, nothing copied. The later parts (Stage, Studio EQ, Master tab, Studio Synth, Beatmaking) need three shared pieces first: a look in that spirit, a way to know what each channel plays, and a guide framework.
+- **Decision:**
+  - Afterglow, a fifth look: deep ink canvas `#060a14`, panel `#0a1020`, one cyan signal `#3ee0ff` with ink `#041018` on it, caps panel labels. `Look::glow` turns on a soft outline glow for cards (`ui::drawCard`, a cached `juce::DropShadow`); every other look draws the same card without it. Glow is decoration only.
+  - Band tokens `band1` to `band7` (sub, low, low mids, mids, high mids, presence, air) in every look; light looks use deeper shades. The contrast check now covers them (3:1 on `panel`) and parses looks with the glow flag. All five looks pass.
+  - 25 new line icons in `ui::icons` (guide, listen, correct, control, limit, measure, verify, export, mono, reference, stage, clash, check, alert, the six wave shapes, envelope, LFO, filter, tempo, sections), drawn as SVG paths with a 1.6 px rounded stroke.
+  - Track roles: `model::roles` (24 roles: vocals, drum voices, bass and sub, keys, guitars, orchestra, FX). `MixerChannel::role` holds a role set by hand (mixer strip menu > Role); otherwise a role is guessed from the channel name (whole words: "Lead Vox", "BGV", "808"), then from the instruments routed there (built-in drum voices, synth presets, General MIDI program families, kits), then from track names. Saved as `role`; unknown ids are dropped on load.
+  - Guides: `model::guides` (Guide, Step, Action) with checks that read the song (`masterHasEffect`, `masterLastEffect`, `hasRole`, `rolesSet`, `songKeySet`, `tempoNot`, `instrumentKind`); "manual" steps are ticked by hand. A step is done when its check passes or the user ticks it; ticks are saved per song (`guideTicks`, capped at 256 guides and 256 steps). Guides are JSON files in `resources/guides`, compiled in (`ms_guide_data`) and validated by `app::guides::parse` (unknown checks and actions are refused with a reason).
+  - Guides panel: the compass button in the transport bar or View > Guides shows it in the right slot, taking turns with the co-producer. The list shows each guide with its progress; a guide shows its steps, with the first step not done open. Show me opens the view a step is about; action buttons run normal undoable edits (add an EQ, compressor or limiter to the master, keeping the limiter last; open the loudness meter; open export). Nothing changes the song without a button press.
+  - First guide: "Finish a song: mastering", seven steps (listen, broad tone, gentle glue, limiter last, measure, check everywhere, export).
+- **Consequences:**
+  - Only the Mastering guide ships now; Stage, Frequency, Synth and Beatmaking guides arrive with their parts (G2 to G5). The Master workspace with reference matching and the Release Check is G1b.
+  - The plan's mock-up showed Afterglow with serif headings; the app uses caps labels in Afterglow, like Studio Night, because the glow already carries the mood and caps read better at small sizes on deep ink.
+  - Role guesses are English keyword rules; a wrong guess is fixed with the Role menu.
+  - Tests: `tests/model/RolesTests.cpp` (roles, checks, progress), `tests/app/GuideLibraryTests.cpp` (built-in guides parse, broken files refused, roles and ticks survive a save). Screenshots 65 (Afterglow), 66 (guide list) and 67 (Mastering guide), each in every look, plus Afterglow versions of the per-look screenshots.
+
 ---
 
 ## Dependency and licence register

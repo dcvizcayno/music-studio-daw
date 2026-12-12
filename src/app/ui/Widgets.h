@@ -59,6 +59,33 @@ namespace ms::ui
         juce::Path chords();    ///< chords: three stacked note heads on one stem
         juce::Path noteColour();///< note colour (group): a note with a colour dot
         juce::Path lyrics();    ///< lyrics: lines of text with a speech tail
+
+        // Guided workflow icons (ADR-0077): line icons on the 24 px grid, 1.6 px stroke.
+        juce::Path guide();     ///< guides: a compass
+        juce::Path listen();    ///< headphones
+        juce::Path correct();   ///< an EQ curve with one node
+        juce::Path control();   ///< a compressor's bending transfer curve
+        juce::Path limit();     ///< a wave under a dashed ceiling
+        juce::Path measure();   ///< loudness bars under a line
+        juce::Path verify();    ///< a shield with a tick
+        juce::Path exportFile();///< a page with a down arrow
+        juce::Path mono();      ///< left and right folding into one line
+        juce::Path reference(); ///< two short waves, A and B
+        juce::Path stage();     ///< a half circle stage with a listener dot
+        juce::Path clash();     ///< two overlapping bumps
+        juce::Path check();     ///< a tick
+        juce::Path alert();     ///< an exclamation mark
+        juce::Path sine();
+        juce::Path triangle();
+        juce::Path square();
+        juce::Path saw();
+        juce::Path pulse();
+        juce::Path noise();
+        juce::Path envelope();  ///< an ADSR outline
+        juce::Path lfo();       ///< a slow wave with a turning arrow
+        juce::Path filter();    ///< a low-pass slope
+        juce::Path tempo();     ///< a metronome body
+        juce::Path sections();  ///< three blocks in a row: song sections
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */

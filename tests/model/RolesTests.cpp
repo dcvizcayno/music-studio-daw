@@ -1,0 +1,200 @@
+#include <ms/model/Roles.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <set>
+#include <string>
+
+using namespace ms::model;
+using namespace ms::model::roles;
+
+TEST_CASE ("Role ids are unique and round-trip", "[roles]")
+{
+    std::set<std::string> ids, names;
+    for (const auto& r : all())
+    {
+        REQUIRE (ids.insert (r.id).second);
+        REQUIRE (names.insert (r.name).second);
+        REQUIRE (fromId (r.id) == r.role);
+        REQUIRE (std::string (info (r.role).id) == r.id);
+    }
+    REQUIRE_FALSE (fromId ("noSuchRole").has_value());
+    REQUIRE_FALSE (fromId ("").has_value());
+}
+
+TEST_CASE ("Roles are guessed from common channel names", "[roles]")
+{
+    CHECK (guessFromName ("Lead Vocal") == Role::leadVocal);
+    CHECK (guessFromName ("Vox") == Role::leadVocal);
+    CHECK (guessFromName ("BGV 2") == Role::backingVocal);
+    CHECK (guessFromName ("Backing vocals") == Role::backingVocal);
+    CHECK (guessFromName ("Vox double") == Role::backingVocal);
+    CHECK (guessFromName ("Guitar double") == Role::electricGuitar);
+    CHECK (guessFromName ("Kick 2") == Role::kick);
+    CHECK (guessFromName ("Bass drum") == Role::kick);
+    CHECK (guessFromName ("Snare") == Role::snare);
+    CHECK (guessFromName ("Clap") == Role::snare);
+    CHECK (guessFromName ("Hi-hat") == Role::hiHat);
+    CHECK (guessFromName ("Closed hat") == Role::hiHat);
+    CHECK (guessFromName ("Tom 1") == Role::toms);
+    CHECK (guessFromName ("Overheads") == Role::cymbals);
+    CHECK (guessFromName ("Drums") == Role::drumBus);
+    CHECK (guessFromName ("808") == Role::sub);
+    CHECK (guessFromName ("Bass") == Role::bass);
+    CHECK (guessFromName ("Bassoon") == Role::woodwind);   // whole words only
+    CHECK (guessFromName ("Lead guitar") == Role::leadGuitar);
+    CHECK (guessFromName ("Rhythm gtr L") == Role::electricGuitar);
+    CHECK (guessFromName ("Acoustic") == Role::acousticGuitar);
+    CHECK (guessFromName ("Piano") == Role::piano);
+    CHECK (guessFromName ("Warm pad") == Role::pad);
+    CHECK (guessFromName ("Lead") == Role::synthLead);
+    CHECK (guessFromName ("Keys") == Role::keys);
+    CHECK (guessFromName ("Strings") == Role::strings);
+    CHECK (guessFromName ("Riser FX") == Role::fx);
+    CHECK (guessFromName ("Audio 3") == Role::none);
+    CHECK (guessFromName ("") == Role::none);
+    CHECK (guessFromName ("Padding") == Role::none);
+}
+
+TEST_CASE ("Roles are guessed from instruments", "[roles]")
+{
+    Instrument i;
+    i.kind = InstrumentKind::kick;
+    CHECK (guessFromInstrument (i) == Role::kick);
+    i.kind = InstrumentKind::openHat;
+    CHECK (guessFromInstrument (i) == Role::hiHat);
+    i.kind = InstrumentKind::synth;
+    i.preset = "pad";
+    CHECK (guessFromInstrument (i) == Role::pad);
+    i.preset = "bass";
+    CHECK (guessFromInstrument (i) == Role::bass);
+    i.kind = InstrumentKind::soundfont;
+    i.program = 0;
+    CHECK (guessFromInstrument (i) == Role::piano);
+    i.program = 33;
+    CHECK (guessFromInstrument (i) == Role::bass);
+    i.program = 89;
+    CHECK (guessFromInstrument (i) == Role::pad);
+    i.bank = 128;
+    CHECK (guessFromInstrument (i) == Role::drumBus);
+    i.kind = InstrumentKind::sampler;
+    i.name = "Snare sample";
+    CHECK (guessFromInstrument (i) == Role::snare);
+}
+
+TEST_CASE ("A channel's role: set by hand, then name, then what plays through it", "[roles]")
+{
+    Project p;
+    p.mixer.resize (5);
+    p.mixer[1].name = "Lead vox";
+    p.mixer[2].name = "Insert 2";
+    p.mixer[3].name = "Insert 3";
+    p.mixer[4].name = "Insert 4";
+
+    Instrument kick, snare, pad;
+    kick.kind = InstrumentKind::kick;
+    kick.mixerChannel = 2;
+    snare.kind = InstrumentKind::snare;
+    snare.mixerChannel = 2;
+    pad.kind = InstrumentKind::synth;
+    pad.preset = "pad";
+    pad.mixerChannel = 3;
+    p.instruments = { kick, snare, pad };
+
+    Track t;
+    t.name = "Acoustic gtr";
+    t.mixerChannel = 4;
+    p.tracks.push_back (t);
+
+    CHECK (channelRole (p, 1).role == Role::leadVocal);
+    CHECK (channelRole (p, 1).guessed);
+    CHECK (channelRole (p, 2).role == Role::drumBus);   // two drum voices share it
+    CHECK (channelRole (p, 3).role == Role::pad);
+    CHECK (channelRole (p, 4).role == Role::acousticGuitar);
+    CHECK (channelRole (p, 0).role == Role::none);      // the master
+    CHECK (channelRole (p, 9).role == Role::none);      // out of range
+
+    p.mixer[1].role = "backingVocal";
+    CHECK (channelRole (p, 1).role == Role::backingVocal);
+    CHECK_FALSE (channelRole (p, 1).guessed);
+
+    p.mixer[1].role = "fromTheFuture";                  // unknown: falls back to the guess
+    CHECK (channelRole (p, 1).role == Role::leadVocal);
+}
+
+#include <ms/model/Guides.h>
+
+TEST_CASE ("Guide checks tick steps from the song", "[guides]")
+{
+    using namespace ms::model::guides;
+    Project p;
+    p.mixer.resize (3);
+    p.mixer[1].name = "Kick";
+
+    CHECK (isKnownCheck ("manual"));
+    CHECK (isKnownCheck (""));
+    CHECK (isKnownCheck ("masterLastEffect:limiter"));
+    CHECK (isKnownCheck ("hasRole:kick"));
+    CHECK (isKnownCheck ("tempoNot:120"));
+    CHECK (isKnownCheck ("instrumentKind:synth"));
+    CHECK_FALSE (isKnownCheck ("hasRole:banjo"));
+    CHECK_FALSE (isKnownCheck ("tempoNot:fast"));
+    CHECK_FALSE (isKnownCheck ("masterHasEffect"));
+    CHECK_FALSE (isKnownCheck ("noSuchCheck"));
+    CHECK_FALSE (isKnownCheck ("rolesSet:extra"));
+
+    CHECK_FALSE (evaluate (p, "manual").has_value());
+    CHECK_FALSE (evaluate (p, "noSuchCheck").has_value());
+    CHECK (evaluate (p, "hasRole:kick") == true);
+    CHECK (evaluate (p, "hasRole:snare") == false);
+
+    CHECK (evaluate (p, "masterHasEffect:limiter") == false);
+    p.addEffect (0, "limiter");
+    CHECK (evaluate (p, "masterHasEffect:limiter") == true);
+    CHECK (evaluate (p, "masterLastEffect:limiter") == true);
+    p.addEffect (0, "eq");
+    CHECK (evaluate (p, "masterLastEffect:limiter") == false);   // something comes after it
+    p.mixer[0].effects.back().bypassed = true;
+    CHECK (evaluate (p, "masterHasEffect:eq") == false);           // bypassed effects do not count
+
+    p.bpm = 120.0;
+    CHECK (evaluate (p, "tempoNot:120") == false);
+    p.setTempo (92.0);
+    CHECK (evaluate (p, "tempoNot:120") == true);
+
+    CHECK (evaluate (p, "songKeySet") == false);
+    p.info[SongField::key] = "C major";
+    CHECK (evaluate (p, "songKeySet") == true);
+
+    CHECK (evaluate (p, "rolesSet") == false);   // nothing plays yet
+    Instrument pad;
+    pad.kind = InstrumentKind::synth;
+    pad.preset = "pad";
+    pad.mixerChannel = 2;
+    p.instruments.push_back (pad);
+    CHECK (evaluate (p, "rolesSet") == true);
+    CHECK (evaluate (p, "instrumentKind:synth") == true);
+    CHECK (evaluate (p, "instrumentKind:sampler") == false);
+}
+
+TEST_CASE ("Guide progress: checks and hand ticks", "[guides]")
+{
+    using namespace ms::model::guides;
+    Project p;
+    Guide g;
+    g.id = "mastering";
+    g.steps = { { "listen", "Listen", "", "", "manual", "", {} },
+                { "limit", "Limit", "", "", "masterLastEffect:limiter", "", {} } };
+
+    CHECK (doneCount (p, g) == 0);
+    CHECK (currentStep (p, g) == 0);
+    REQUIRE (setTicked (p, "mastering", "listen", true));
+    CHECK_FALSE (setTicked (p, "mastering", "listen", true));   // already ticked
+    CHECK (isTicked (p, "mastering", "listen"));
+    CHECK (currentStep (p, g) == 1);
+    p.addEffect (0, "limiter");
+    CHECK (doneCount (p, g) == 2);
+    CHECK (currentStep (p, g) == 2);
+    REQUIRE (setTicked (p, "mastering", "listen", false));
+    CHECK (p.guideTicks.empty());   // an empty guide entry is removed
+}

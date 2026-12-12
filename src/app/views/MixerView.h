@@ -41,6 +41,8 @@ namespace ms::app
         /** Moves the current channel one place left (-1) or right (+1). */
         void moveCurrent (int direction);
         void renameCurrent();
+        /** Opens the master's loudness meter (momentary, range, target), as a click on its readout does. */
+        void openMasterLoudness();
         /** Shows or hides the channel panel. */
         void setPanelVisible (bool);
 

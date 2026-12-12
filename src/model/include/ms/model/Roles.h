@@ -1,0 +1,53 @@
+#pragma once
+
+#include <ms/model/Project.h>
+
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+/** Track roles (ADR-0077): what a mixer channel plays in the song (lead vocal, kick, pad ...).
+    The guided workflows read it: Stage suggestions, EQ guide zones and clash advice. A channel
+    either has a role set by hand (MixerChannel::role) or one guessed from its name and from
+    the instruments and tracks that play through it. */
+namespace ms::model::roles
+{
+    enum class Role
+    {
+        none,
+        leadVocal, backingVocal,
+        kick, snare, hiHat, toms, cymbals, percussion, drumBus,
+        bass, sub,
+        piano, keys, organ, pad, synthLead, pluck,
+        acousticGuitar, electricGuitar, leadGuitar,
+        strings, brass, woodwind,
+        fx
+    };
+
+    struct RoleInfo
+    {
+        Role role = Role::none;
+        const char* id = "";     ///< saved in songs; never changes once released
+        const char* name = "";   ///< shown to the user
+    };
+
+    /** Every role except none, in menu order. */
+    [[nodiscard]] std::span<const RoleInfo> all() noexcept;
+    [[nodiscard]] const RoleInfo& info (Role) noexcept;
+    [[nodiscard]] std::optional<Role> fromId (std::string_view) noexcept;
+
+    /** A guess from a name alone ("Lead Vox", "Kick 2", "BGV", "808" ...); none when unsure. */
+    [[nodiscard]] Role guessFromName (std::string_view name) noexcept;
+    /** A guess from an instrument: built-in drum voices, synth presets, General MIDI programs. */
+    [[nodiscard]] Role guessFromInstrument (const Instrument&) noexcept;
+
+    struct ChannelRole
+    {
+        Role role = Role::none;
+        bool guessed = true;   ///< false when set by hand
+    };
+    /** The role of mixer channel `channel` (1.. ; the master has none). A role set by hand wins;
+        otherwise the channel's name, then the instruments and tracks routed to it. */
+    [[nodiscard]] ChannelRole channelRole (const Project&, int channel);
+}
