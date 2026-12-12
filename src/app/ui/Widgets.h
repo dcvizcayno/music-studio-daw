@@ -56,6 +56,7 @@ namespace ms::ui
         juce::Path history();   ///< earlier chats: a clock face with a turning arrow
         juce::Path details();   ///< show tool details: angle brackets around a line
         juce::Path noteTools(); ///< piano roll tools: notes fanning out from one (chop, arpeggiate, strum ...)
+        juce::Path chords();    ///< chords: three stacked note heads on one stem
         juce::Path noteColour();///< note colour (group): a note with a colour dot
     }
 

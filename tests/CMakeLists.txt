@@ -25,7 +25,8 @@ add_executable(ms_model_tests
     model/ScalesTests.cpp
     model/PatternsTests.cpp
     model/RackTests.cpp
-    model/PianoRollToolsTests.cpp)
+    model/PianoRollToolsTests.cpp
+    model/HarmonyTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
@@ -72,6 +73,7 @@ target_link_libraries(ms_assistant_tests PRIVATE ms_assistant Catch2::Catch2With
 catch_discover_tests(ms_assistant_tests)
 
 add_executable(ms_dsp_tests
+    dsp/ChannelStripTests.cpp
     dsp/DspTests.cpp
     dsp/InterpolationTests.cpp)
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)

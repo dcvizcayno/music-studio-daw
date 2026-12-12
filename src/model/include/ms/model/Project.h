@@ -300,6 +300,34 @@ namespace ms::model
         [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
     };
 
+    /** Channels in a song's mixer: the master and 125 channels (FL Studio's classic count, ADR-0069). */
+    inline constexpr int mixerChannelLimit = 126;
+
+    /** The channel's own 3-band EQ (ADR-0069), after the effect slots: a low shelf, a bell and a
+        high shelf. Off while every gain is 0 dB, so it costs nothing until used. */
+    struct ChannelEq
+    {
+        float lowFreq = 100.0f, lowGain = 0.0f;                    ///< Hz, dB
+        float midFreq = 1000.0f, midGain = 0.0f, midWidth = 1.0f;  ///< Hz, dB, Q (0.3 wide .. 6 narrow)
+        float highFreq = 8000.0f, highGain = 0.0f;                 ///< Hz, dB
+
+        static constexpr float minFreq = 20.0f, maxFreq = 20000.0f;
+        static constexpr float maxGainDb = 18.0f;
+        static constexpr float minWidth = 0.3f, maxWidth = 6.0f;
+
+        [[nodiscard]] bool active() const noexcept { return lowGain != 0.0f || midGain != 0.0f || highGain != 0.0f; }
+        [[nodiscard]] bool isDefault() const noexcept { return *this == ChannelEq {}; }
+        /** Every field inside its range (frequencies, gains, width). */
+        void clamp() noexcept;
+        bool operator== (const ChannelEq&) const = default;
+    };
+
+    /** Where a channel strip sits in the mixer (FL's Dock to). Left and right stay put; the
+        middle scrolls. Nothing else about the channel changes. */
+    enum class MixerDock { middle, left, right };
+    [[nodiscard]] const char* mixerDockName (MixerDock) noexcept;
+    [[nodiscard]] MixerDock mixerDockFromName (const std::string&) noexcept;
+
     /** A copy of a channel's signal sent to another channel (an aux or bus). */
     struct Send
     {
@@ -328,8 +356,28 @@ namespace ms::model
         int directOut = 0;
         float graphX = -1.0f, graphY = -1.0f;   ///< node position in the routing graph (-1 = automatic)
 
+        // FL-style channel controls (ADR-0069), in signal order after the effect slots:
+        bool effectsOn = true;      ///< the effects switch: off skips every slot at once (each keeps its own bypass)
+        ChannelEq eq {};            ///< the channel's own 3-band EQ
+        bool invertPolarity = false;
+        /** Stereo separation: 0 leaves it, toward +1 narrows to mono, toward -1 widens (the side
+            signal doubled at -1). A mono source has no side signal, so it stays as it is. */
+        float separation = 0.0f;
+        bool swapSides = false;     ///< left and right swapped
+        /** Track delay in milliseconds, after the effects, on top of automatic delay compensation
+            (which this delay is not part of, so it really shifts the channel). 0 to maxDelayMs. */
+        float delayMs = 0.0f;
+        MixerDock dock = MixerDock::middle;
+
         static constexpr int maxEffects = 10;   ///< insert slots per channel (ADR-0063)
-        static constexpr int maxSends = 4;
+        static constexpr int maxSends = mixerChannelLimit - 2;   ///< any channel to any other (ADR-0069)
+        static constexpr float maxDelayMs = 1000.0f;
+
+        /** True when the FL-style controls are all at rest (nothing to save, nothing to run). */
+        [[nodiscard]] bool channelControlsAtRest() const noexcept
+        {
+            return effectsOn && eq.isDefault() && ! invertPolarity && separation == 0.0f && ! swapSides && delayMs == 0.0f;
+        }
     };
 
     /** A breakpoint on an automation lane. `value` is in the target's own units:
@@ -455,6 +503,43 @@ namespace ms::model
         std::string name;
     };
 
+    /** A chord on the song's chord lane (ADR-0070), written relative to the song key so it
+        keeps its meaning (its Roman numeral) when the key changes. harmony::intervals() turns
+        it into notes; harmony::chordName() and harmony::numeral() spell it. Plain data: the
+        enums for `borrow`, `quality` and `shape` are in Harmony.h. */
+    struct ChordSymbol
+    {
+        Id id = invalidId;
+        double beat = 0.0;          ///< song time, kept sorted and never overlapping
+        double lengthBeats = 4.0;
+        int degree = 0;             ///< scale degree 0..6 of the key (or of the borrowed scale)
+        int shift = 0;              ///< -1 lowers the root a semitone, +1 raises it (chords outside every scale)
+        int borrow = 0;             ///< harmony::Borrow: 0 = the key's own scale
+        int quality = 0;            ///< harmony::Quality: 0 = stacked thirds of the scale
+        int notes = 3;              ///< 3 triad, 4 seventh, 5 ninth, 6 eleventh, 7 thirteenth
+        std::uint16_t shape = 0;    ///< harmony::Shape bits: sus, add and altered notes
+        int inversion = -1;         ///< -1 automatic (smooth voice leading), 0 root, 1..3
+        int bass = -1;              ///< pitch class of another bass note (slash chord), -1 = none
+        int secondaryOf = -1;       ///< 1..6: the chord is the dominant of that degree (V/x), -1 = none
+
+        [[nodiscard]] bool sameChord (const ChordSymbol& o) const noexcept
+        {
+            return degree == o.degree && shift == o.shift && borrow == o.borrow && quality == o.quality && notes == o.notes
+                && shape == o.shape && inversion == o.inversion && bass == o.bass && secondaryOf == o.secondaryOf;
+        }
+    };
+
+    /** A part written from the chord lane (ADR-0070): an instrument's notes in one pattern,
+        rewritten when the chords change as long as nobody edited them by hand (`signature`
+        is the fingerprint of the notes as last written). */
+    struct ChordPart
+    {
+        Id pattern = invalidId;
+        Id instrument = invalidId;
+        int style = 0;                  ///< harmony::PartStyle
+        std::uint64_t signature = 0;
+    };
+
     /** A video that plays with the song (ADR-0051). Its first frame shows `startSeconds` into
         the song. The probe values are kept so a song opens without reading the file again. */
     struct VideoAttachment
@@ -529,10 +614,14 @@ namespace ms::model
         std::vector<Marker> markers;   ///< sorted by beat
         std::vector<TempoPoint> tempoPoints;   ///< sorted by beat, all after beat 0
         std::optional<VideoAttachment> video;  ///< at most one video per song (ADR-0051)
+        std::vector<ChordSymbol> chords;       ///< the chord lane, sorted by beat (ADR-0070)
+        std::vector<ChordPart> chordParts;     ///< parts written from the chord lane
+        bool chordLaneShown = false;           ///< the chord lane above the tracks (saved with the song)
 
         static constexpr size_t maxAutomationLanes = 64;
         static constexpr size_t maxMarkers = 256;
         static constexpr size_t maxTempoPoints = 256;
+        static constexpr size_t maxChords = 4096;
 
         // Tempo map (ADR-0033): the song's bpm until the first point, then each point's.
         /** Tempo in effect at a beat. */
@@ -571,7 +660,7 @@ namespace ms::model
         [[nodiscard]] const Marker* nextMarker (double beat) const;
         [[nodiscard]] const Marker* previousMarker (double beat) const;
 
-        static constexpr int maxMixerChannels = 33;  ///< master + 32 (raised from 16 after the stems QA, ADR-0059)
+        static constexpr int maxMixerChannels = mixerChannelLimit;  ///< master + 125 (32 in ADR-0059, 125 since ADR-0069)
 
         [[nodiscard]] Id newId() noexcept { return nextId++; }
         void setNextId (Id id) noexcept { nextId = id; }

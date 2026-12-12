@@ -1,4 +1,5 @@
 #include <ProjectFile.h>
+#include <ms/model/Harmony.h>
 #include <ms/model/Takes.h>
 #include <algorithm>
 
@@ -858,4 +859,162 @@ TEST_CASE ("Per-note properties, colours, slides and portamento are saved only w
     // Untouched notes write none of the new keys, so the file reads the same in older builds.
     CHECK (json.contains ("\"group\": 15"));
     CHECK (json.indexOf ("\"modY\"") == json.lastIndexOf ("\"modY\""));
+}
+
+TEST_CASE ("The chord lane and its parts survive a save and load", "[songfile][chords]")
+{
+    namespace h = model::harmony;
+    model::Project p;
+    p.info[model::SongField::key] = "C";
+    auto g = h::diatonic (4, 4);
+    g.inversion = 1;
+    g.shape = h::sus4 | h::flat9;
+    h::placeChord (p, h::diatonic (0), 0.0, 4.0);
+    h::placeChord (p, g, 4.0, 2.0);
+    auto bb = h::borrowed (6, h::Borrow::parallel);
+    bb.bass = 0;
+    h::placeChord (p, bb, 6.0, 2.0);
+    model::ChordSymbol e;
+    e.secondaryOf = 5;
+    e.notes = 4;
+    h::placeChord (p, e, 8.0, 4.0);
+    p.chordLaneShown = true;
+    const auto keys = p.addInstrument ("Keys", model::InstrumentKind::synth);
+    const auto pattern = h::writePart (p, keys, h::PartStyle::block);
+
+    const auto json = app::projectToJson (p);
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    REQUIRE (back.chords.size() == 4);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        CHECK (back.chords[i].sameChord (p.chords[i]));
+        CHECK (back.chords[i].beat == p.chords[i].beat);
+        CHECK (back.chords[i].lengthBeats == p.chords[i].lengthBeats);
+    }
+    CHECK (h::chordName (back.chords[2], h::laneKey (back)) == "Bb/C");
+    CHECK (back.chordLaneShown);
+    REQUIRE (back.chordParts.size() == 1);
+    CHECK (back.chordParts[0].pattern == pattern);
+    CHECK (back.chordParts[0].signature == p.chordParts[0].signature);
+    // The loaded part is still recognised as untouched: a chord edit rewrites it.
+    back.chords[0].degree = 5;
+    CHECK (h::updateParts (back).rewritten == 1);
+
+    const auto plain = app::projectToJson (model::Project {});
+    CHECK_FALSE (plain.contains ("\"chords\""));
+    CHECK_FALSE (plain.contains ("chordLaneShown"));
+}
+
+TEST_CASE ("Bad chord values in a song file fall back to defaults", "[songfile][chords]")
+{
+    model::Project p;
+    auto json = app::projectToJson (p);
+    json = json.replaceFirstOccurrenceOf ("{", "{\"chords\": [{\"beat\": 0, \"length\": 4, \"degree\": 9, \"notes\": 99, \"bass\": 40, \"secondaryOf\": 0},"
+                                             " {\"beat\": \"x\", \"length\": -1}, {\"beat\": 4, \"length\": 2, \"quality\": 3}],"
+                                             " \"chordParts\": [{\"pattern\": \"777\", \"instrument\": \"778\"}],");
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    REQUIRE (back.chords.size() == 2);
+    CHECK (back.chords[0].degree == 0);
+    CHECK (back.chords[0].notes == 3);
+    CHECK (back.chords[0].bass == -1);
+    CHECK (back.chords[0].secondaryOf == -1);
+    CHECK (back.chords[1].quality == 3);
+    CHECK (back.chordParts.empty());
+}
+
+TEST_CASE ("FL-style channel controls are saved, and older songs load at rest", "[songfile][mixer]")
+{
+    auto original = model::Project::createDemo();
+    auto& m = original.mixer[2];
+    m.effectsOn = false;
+    m.eq.lowFreq = 80.0f;
+    m.eq.lowGain = 2.5f;
+    m.eq.midFreq = 350.0f;
+    m.eq.midGain = -4.0f;
+    m.eq.midWidth = 2.0f;
+    m.eq.highFreq = 9000.0f;
+    m.eq.highGain = 1.5f;
+    m.invertPolarity = true;
+    m.separation = -0.4f;
+    m.swapSides = true;
+    m.delayMs = 7.5f;
+    m.dock = model::MixerDock::right;
+    original.mixer[1].dock = model::MixerDock::left;
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    const auto& l = loaded.mixer[2];
+    CHECK_FALSE (l.effectsOn);
+    CHECK (l.eq == m.eq);
+    CHECK (l.invertPolarity);
+    CHECK (l.separation == -0.4f);
+    CHECK (l.swapSides);
+    CHECK (l.delayMs == 7.5f);
+    CHECK (l.dock == model::MixerDock::right);
+    CHECK (loaded.mixer[1].dock == model::MixerDock::left);
+
+    // Channels at rest write none of it, so songs stay readable by older builds.
+    const auto plain = app::projectToJson (model::Project::createDemo());
+    for (const auto* key : { "effectsOn", "\"eq\": {", "invertPolarity", "separation", "swapSides", "delayMs", "dock" })
+        CHECK_FALSE (plain.contains (key));
+    model::Project old;
+    REQUIRE (app::projectFromJson (plain, old).ok());
+    for (const auto& ch : old.mixer)
+    {
+        CHECK (ch.channelControlsAtRest());
+        CHECK (ch.dock == model::MixerDock::middle);
+    }
+
+    // Out-of-range values are clamped on load.
+    auto wild = app::projectToJson (original).replace ("\"separation\": -0.4", "\"separation\": -7").replace ("\"delayMs\": 7.5", "\"delayMs\": 99999");
+    model::Project clamped;
+    REQUIRE (app::projectFromJson (wild, clamped).ok());
+    CHECK (clamped.mixer[2].separation == -1.0f);
+    CHECK (clamped.mixer[2].delayMs == model::MixerChannel::maxDelayMs);
+}
+
+TEST_CASE ("A channel state file keeps a channel's sound without its routing", "[songfile][mixer]")
+{
+    auto song = model::Project::createDemo();
+    auto& m = song.mixer[1];
+    m.name = "Lead vox";
+    m.volume = 0.6f;
+    m.eq.midGain = -2.0f;
+    m.separation = 0.25f;
+    m.output = 3;
+    m.sends = { { 4, 0.3f } };
+    const auto comp = song.addEffect (1, "compressor");
+    song.findEffect (comp)->params["ratio"] = 4.0f;
+    song.findEffect (comp)->sidechain = 2;
+    song.addEffect (1, "plugin", "/plugins/Verb.vst3");
+    song.mixer[1].effects.back().pluginState = "AAEC";
+
+    const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("ms-channel", app::channelStateExtension);
+    REQUIRE (app::saveChannelState (song.mixer[1], file).ok());
+    const auto text = file.loadFileAsString();
+    CHECK_FALSE (text.contains ("\"sends\""));
+    CHECK_FALSE (text.contains ("\"output\""));
+    CHECK_FALSE (text.contains ("sidechain"));
+
+    model::MixerChannel loaded;
+    REQUIRE (app::loadChannelState (file, loaded).ok());
+    CHECK (loaded.name == "Lead vox");
+    CHECK (loaded.volume == 0.6f);
+    CHECK (loaded.eq.midGain == -2.0f);
+    CHECK (loaded.separation == 0.25f);
+    CHECK (loaded.output == 0);
+    CHECK (loaded.sends.empty());
+    REQUIRE (loaded.effects.size() == song.mixer[1].effects.size());
+    CHECK (loaded.effects[static_cast<size_t> (loaded.effects.size() - 2)].params.at ("ratio") == 4.0f);
+    CHECK (loaded.effects[static_cast<size_t> (loaded.effects.size() - 2)].sidechain == -1);
+    CHECK (loaded.effects.back().pluginState == "AAEC");
+
+    const auto song2 = file.getSiblingFile ("not-a-channel.mschannel");
+    REQUIRE (song2.replaceWithText ("{\"format\":\"something else\"}"));
+    CHECK (app::loadChannelState (song2, loaded).failed());
+    CHECK (app::loadChannelState (file.getSiblingFile ("missing.mschannel"), loaded).failed());
+    file.deleteFile();
+    song2.deleteFile();
 }

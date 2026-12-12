@@ -87,12 +87,16 @@ target_sources(MusicStudio PRIVATE
     views/SongInfoDialog.cpp
     views/MidiImportDialog.cpp
     views/AutomationUi.cpp
+    views/ChannelPanel.cpp
     views/MixerView.cpp
     views/PatternView.cpp
     views/PianoRollView.cpp
     views/PianoRollTools.cpp
     views/LoudnessPanel.cpp
     views/LooperView.cpp
+    views/ChordEditing.cpp
+    views/ChordLane.cpp
+    views/ChordsView.cpp
     views/RoutingView.cpp
     views/VideoViews.cpp
     views/ScoreView.cpp
