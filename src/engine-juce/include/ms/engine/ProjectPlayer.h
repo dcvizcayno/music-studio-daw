@@ -382,7 +382,7 @@ namespace ms::engine
         std::array<CapturedMidi, captureCapacity> captured {};
         static constexpr int logCapacity = 4096;
         juce::AbstractFifo logFifo { logCapacity };
-        std::array<LoggedMidi, logCapacity> logged {};
+        std::vector<LoggedMidi> logged = std::vector<LoggedMidi> (logCapacity);   // heap: keeps the player small enough for a stack (Windows has 1 MB)
         std::atomic<std::uint64_t> samplesDone { 0 };
         static constexpr int tapCapacity = 256;
         std::atomic<bool> tapping { false };
