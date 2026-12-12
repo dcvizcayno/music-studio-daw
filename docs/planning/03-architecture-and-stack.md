@@ -1,5 +1,7 @@
 # 03. Technical Architecture and Stack Recommendation
 
+> **Historical proposal (6 Dec 2026), kept as written.** What was built: C++20 on JUCE 8 with our own song engine, mixer and effects behind `engine-api`, and our own CLAP host. Tracktion Engine was evaluated on paper and never added (see the register in `docs/DECISIONS.md`). The licence is AGPL-3.0-only (ADR-0054). The README describes the app as it is today.
+
 Version 0.1, 6 Dec 2026. Status: proposal. No code has been written. Items marked **[Verify]** must be confirmed in Phase 0 spikes before we commit.
 
 ## 1. Requirements that drive the architecture

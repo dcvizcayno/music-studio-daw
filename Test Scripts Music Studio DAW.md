@@ -1,4 +1,6 @@
-Manual QA test scripts for OpenDAW v0.1.31 · 7 December 2026 · **Execution status: Not run**
+Manual QA test scripts for Music Studio: feature-coverage checklist · 7 December 2026 · **Execution status: Not run**
+
+> **What this file is.** A checklist of user-facing features, written from the public repository and documentation of OpenDAW v0.1.31 (a GPL DAW) and cross-checked against the FL Studio and REAPER manuals, then run against Music Studio to measure feature coverage. Music Studio is not based on OpenDAW: no OpenDAW code was copied into it or used to write it. Where a case names the reference app's files or labels (for example `OpenDaw.log`), use Music Studio's equivalent. The scope section below describes the reference build the checklist was written from.
 
 ![Download Music-Studio-DAW.md](visualize\:fde1_bGliZmlsZV9sanN3cGEwQlBNSkl0WXNvVnVRT253_FileDrive_798a1023d218819186b0591bbfe3ef97)
 

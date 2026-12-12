@@ -45,6 +45,168 @@ namespace ms::app
 
         double num (const var& v, double fallback) { return v.isVoid() ? fallback : static_cast<double> (v); }
         bool flag (const var& v, bool fallback) { return v.isVoid() ? fallback : static_cast<bool> (v); }
+
+        // Mixer channels -------------------------------------------------------------------
+        /** One channel as JSON. Without routing it is a channel state (ADR-0069): what the
+            channel sounds like, but not where it goes or what keys its effects. */
+        var channelToVar (const model::MixerChannel& m, bool routing)
+        {
+            auto o = obj();
+            set (o, "name", utf8 (m.name));
+            set (o, "volume", m.volume);
+            set (o, "pan", m.pan);
+            if (routing)
+            {
+                set (o, "muted", m.muted);
+                set (o, "solo", m.solo);
+            }
+            if (m.mono) set (o, "mono", true);
+            // FL-style channel controls (ADR-0069): written only when they differ from rest.
+            if (! m.effectsOn) set (o, "effectsOn", false);
+            if (! m.eq.isDefault())
+            {
+                auto eq = obj();
+                set (eq, "lowFreq", m.eq.lowFreq);
+                set (eq, "lowGain", m.eq.lowGain);
+                set (eq, "midFreq", m.eq.midFreq);
+                set (eq, "midGain", m.eq.midGain);
+                set (eq, "midWidth", m.eq.midWidth);
+                set (eq, "highFreq", m.eq.highFreq);
+                set (eq, "highGain", m.eq.highGain);
+                set (o, "eq", eq);
+            }
+            if (m.invertPolarity) set (o, "invertPolarity", true);
+            if (m.separation != 0.0f) set (o, "separation", m.separation);
+            if (m.swapSides) set (o, "swapSides", true);
+            if (m.delayMs != 0.0f) set (o, "delayMs", m.delayMs);
+            if (routing)
+            {
+                if (m.dock != model::MixerDock::middle) set (o, "dock", model::mixerDockName (m.dock));
+                if (m.directOut != 0) set (o, "directOut", m.directOut);
+                if (m.graphX >= 0.0f && m.graphY >= 0.0f)
+                    set (o, "graph", juce::Array<var> { var (m.graphX), var (m.graphY) });
+                set (o, "output", m.output);
+            }
+            juce::Array<var> effects;
+            for (const auto& e : m.effects)
+            {
+                auto eo = obj();
+                set (eo, "type", utf8 (e.type));
+                if (e.isPlugin())
+                {
+                    set (eo, "plugin", utf8 (e.pluginPath));
+                    if (! e.pluginState.empty())
+                        set (eo, "pluginState", utf8 (e.pluginState));
+                }
+                if (e.bypassed)
+                    set (eo, "bypassed", true);
+                if (routing && e.sidechain > 0)
+                    set (eo, "sidechain", e.sidechain);
+                auto params = obj();
+                for (const auto& [id, value] : e.params)
+                    set (params, id.c_str(), value);
+                set (eo, "params", params);
+                effects.add (eo);
+            }
+            set (o, "effects", effects);
+            if (routing)
+            {
+                juce::Array<var> sends;
+                for (const auto& sd : m.sends)
+                {
+                    auto so = obj();
+                    set (so, "target", sd.target);
+                    set (so, "level", sd.level);
+                    if (sd.preFader)
+                        set (so, "preFader", true);
+                    if (sd.muted)
+                        set (so, "muted", true);
+                    if (sd.inverted)
+                        set (so, "inverted", true);
+                    sends.add (so);
+                }
+                set (o, "sends", sends);
+            }
+            return o;
+        }
+
+        float finite (double v, double fallback) { return static_cast<float> (std::isfinite (v) ? v : fallback); }
+
+        /** The reverse of channelToVar(). Effect ids are left for the caller to give. */
+        model::MixerChannel channelFromVar (const var& v, bool routing)
+        {
+            model::MixerChannel m;
+            m.name = str (v["name"]);
+            m.volume = finite (juce::jlimit (0.0, 2.0, num (v["volume"], 0.8)), 0.8);
+            m.pan = finite (juce::jlimit (-1.0, 1.0, num (v["pan"], 0.0)), 0.0);
+            m.mono = flag (v["mono"], false);
+            m.effectsOn = flag (v["effectsOn"], true);
+            if (const auto& eq = v["eq"]; eq.isObject())
+            {
+                model::ChannelEq d;
+                m.eq.lowFreq = finite (num (eq["lowFreq"], d.lowFreq), d.lowFreq);
+                m.eq.lowGain = finite (num (eq["lowGain"], 0.0), 0.0);
+                m.eq.midFreq = finite (num (eq["midFreq"], d.midFreq), d.midFreq);
+                m.eq.midGain = finite (num (eq["midGain"], 0.0), 0.0);
+                m.eq.midWidth = finite (num (eq["midWidth"], d.midWidth), d.midWidth);
+                m.eq.highFreq = finite (num (eq["highFreq"], d.highFreq), d.highFreq);
+                m.eq.highGain = finite (num (eq["highGain"], 0.0), 0.0);
+                m.eq.clamp();
+            }
+            m.invertPolarity = flag (v["invertPolarity"], false);
+            m.separation = finite (juce::jlimit (-1.0, 1.0, num (v["separation"], 0.0)), 0.0);
+            m.swapSides = flag (v["swapSides"], false);
+            m.delayMs = finite (juce::jlimit (0.0, static_cast<double> (model::MixerChannel::maxDelayMs), num (v["delayMs"], 0.0)), 0.0);
+            if (routing)
+            {
+                m.muted = flag (v["muted"], false);
+                m.solo = flag (v["solo"], false);
+                m.dock = model::mixerDockFromName (str (v["dock"]));
+                m.directOut = juce::jlimit (-1, 32, static_cast<int> (num (v["directOut"], 0.0)));
+                if (const auto* g = v["graph"].getArray(); g != nullptr && g->size() == 2 && isNumber ((*g)[0]) && isNumber ((*g)[1]))
+                {
+                    m.graphX = static_cast<float> (juce::jlimit (0.0, 100000.0, static_cast<double> ((*g)[0])));
+                    m.graphY = static_cast<float> (juce::jlimit (0.0, 100000.0, static_cast<double> ((*g)[1])));
+                }
+                m.output = static_cast<int> (num (v["output"], 0.0));
+                if (const auto* inserts = v["inserts"].getArray())   // version 1: plugin paths only
+                    for (const auto& path : *inserts)
+                    {
+                        model::Effect e;
+                        e.type = "plugin";
+                        e.pluginPath = str (path);
+                        m.effects.push_back (std::move (e));
+                    }
+            }
+            if (const auto* effects = v["effects"].getArray())
+                for (const auto& ev : *effects)
+                {
+                    model::Effect e;
+                    e.type = str (ev["type"]);
+                    if (e.type.empty())
+                        continue;
+                    e.pluginPath = str (ev["plugin"]);
+                    if (e.isPlugin())
+                        e.pluginState = pluginState (ev["pluginState"]);
+                    e.bypassed = flag (ev["bypassed"], false);
+                    e.sidechain = routing ? static_cast<int> (num (ev["sidechain"], -1.0)) : -1;
+                    if (auto* params = ev["params"].getDynamicObject())
+                        for (const auto& prop : params->getProperties())
+                            if (prop.value.isDouble() || prop.value.isInt() || prop.value.isInt64())
+                                e.params[prop.name.toString().toStdString()] = static_cast<float> (static_cast<double> (prop.value));
+                    m.effects.push_back (std::move (e));
+                }
+            if (static_cast<int> (m.effects.size()) > model::MixerChannel::maxEffects)
+                m.effects.resize (static_cast<size_t> (model::MixerChannel::maxEffects));
+            if (routing)
+                if (const auto* sends = v["sends"].getArray())
+                    for (const auto& sv : *sends)
+                        if (static_cast<int> (m.sends.size()) < model::MixerChannel::maxSends)
+                            m.sends.push_back ({ static_cast<int> (num (sv["target"], 0.0)),
+                                                 static_cast<float> (juce::jlimit (0.0, static_cast<double> (model::Send::maxLevel), num (sv["level"], 0.5))),
+                                                 flag (sv["preFader"], false), flag (sv["muted"], false), flag (sv["inverted"], false) });
+            return m;
+        }
     }
 
     juce::String projectToJson (const model::Project& p, const juce::var& extras)
@@ -315,57 +477,7 @@ namespace ms::app
 
         juce::Array<var> mixer;
         for (const auto& m : p.mixer)
-        {
-            auto o = obj();
-            set (o, "name", utf8 (m.name));
-            set (o, "volume", m.volume);
-            set (o, "pan", m.pan);
-            set (o, "muted", m.muted);
-            set (o, "solo", m.solo);
-            if (m.mono) set (o, "mono", true);
-            if (m.directOut != 0) set (o, "directOut", m.directOut);
-            if (m.graphX >= 0.0f && m.graphY >= 0.0f)
-                set (o, "graph", juce::Array<var> { var (m.graphX), var (m.graphY) });
-            set (o, "output", m.output);
-            juce::Array<var> effects;
-            for (const auto& e : m.effects)
-            {
-                auto eo = obj();
-                set (eo, "type", utf8 (e.type));
-                if (e.isPlugin())
-                {
-                    set (eo, "plugin", utf8 (e.pluginPath));
-                    if (! e.pluginState.empty())
-                        set (eo, "pluginState", utf8 (e.pluginState));
-                }
-                if (e.bypassed)
-                    set (eo, "bypassed", true);
-                if (e.sidechain > 0)
-                    set (eo, "sidechain", e.sidechain);
-                auto params = obj();
-                for (const auto& [id, value] : e.params)
-                    set (params, id.c_str(), value);
-                set (eo, "params", params);
-                effects.add (eo);
-            }
-            set (o, "effects", effects);
-            juce::Array<var> sends;
-            for (const auto& sd : m.sends)
-            {
-                auto so = obj();
-                set (so, "target", sd.target);
-                set (so, "level", sd.level);
-                if (sd.preFader)
-                    set (so, "preFader", true);
-                if (sd.muted)
-                    set (so, "muted", true);
-                if (sd.inverted)
-                    set (so, "inverted", true);
-                sends.add (so);
-            }
-            set (o, "sends", sends);
-            mixer.add (o);
-        }
+            mixer.add (channelToVar (m, true));
         set (root, "mixer", mixer);
 
         // Automation. Effect ids are not stored, so a lane names its effect by its
@@ -818,57 +930,7 @@ namespace ms::app
 
         if (const auto* arr = root["mixer"].getArray())
             for (const auto& v : *arr)
-            {
-                model::MixerChannel m;
-                m.name = str (v["name"]);
-                m.volume = static_cast<float> (num (v["volume"], 0.8));
-                m.pan = static_cast<float> (num (v["pan"], 0.0));
-                m.muted = flag (v["muted"], false);
-                m.solo = flag (v["solo"], false);
-                m.mono = flag (v["mono"], false);
-                m.directOut = juce::jlimit (-1, 32, static_cast<int> (num (v["directOut"], 0.0)));
-                if (const auto* g = v["graph"].getArray(); g != nullptr && g->size() == 2 && isNumber ((*g)[0]) && isNumber ((*g)[1]))
-                {
-                    m.graphX = static_cast<float> (juce::jlimit (0.0, 100000.0, static_cast<double> ((*g)[0])));
-                    m.graphY = static_cast<float> (juce::jlimit (0.0, 100000.0, static_cast<double> ((*g)[1])));
-                }
-                m.output = static_cast<int> (num (v["output"], 0.0));
-                if (const auto* inserts = v["inserts"].getArray())   // version 1: plugin paths only
-                    for (const auto& path : *inserts)
-                    {
-                        model::Effect e;
-                        e.type = "plugin";
-                        e.pluginPath = str (path);
-                        m.effects.push_back (std::move (e));
-                    }
-                if (const auto* effects = v["effects"].getArray())
-                    for (const auto& ev : *effects)
-                    {
-                        model::Effect e;
-                        e.type = str (ev["type"]);
-                        if (e.type.empty())
-                            continue;
-                        e.pluginPath = str (ev["plugin"]);
-                        if (e.isPlugin())
-                            e.pluginState = pluginState (ev["pluginState"]);
-                        e.bypassed = flag (ev["bypassed"], false);
-                        e.sidechain = static_cast<int> (num (ev["sidechain"], -1.0));
-                        if (auto* params = ev["params"].getDynamicObject())
-                            for (const auto& prop : params->getProperties())
-                                if (prop.value.isDouble() || prop.value.isInt() || prop.value.isInt64())
-                                    e.params[prop.name.toString().toStdString()] = static_cast<float> (static_cast<double> (prop.value));
-                        m.effects.push_back (std::move (e));
-                    }
-                if (static_cast<int> (m.effects.size()) > model::MixerChannel::maxEffects)
-                    m.effects.resize (static_cast<size_t> (model::MixerChannel::maxEffects));
-                if (const auto* sends = v["sends"].getArray())
-                    for (const auto& sv : *sends)
-                        if (static_cast<int> (m.sends.size()) < model::MixerChannel::maxSends)
-                            m.sends.push_back ({ static_cast<int> (num (sv["target"], 0.0)),
-                                                 static_cast<float> (juce::jlimit (0.0, static_cast<double> (model::Send::maxLevel), num (sv["level"], 0.5))),
-                                                 flag (sv["preFader"], false), flag (sv["muted"], false), flag (sv["inverted"], false) });
-                p.mixer.push_back (m);
-            }
+                p.mixer.push_back (channelFromVar (v, true));
 
         if (p.mixer.empty())
             p.mixer.push_back ({ "Master", 1.0f, 0.0f, false, false, {}, {}, 0 });
@@ -1139,5 +1201,30 @@ namespace ms::app
                 return candidate;
         }
         return folder.getNonexistentChildFile (stem + "_v", ext, false);
+    }
+
+    core::Result saveChannelState (const model::MixerChannel& channel, const juce::File& file)
+    {
+        auto root = obj();
+        set (root, "format", "music-studio-channel");
+        set (root, "version", channelStateVersion);
+        set (root, "channel", channelToVar (channel, false));
+        juce::TemporaryFile temp (file);
+        if (! temp.getFile().replaceWithText (juce::JSON::toString (root), false, false, "\n") || ! temp.overwriteTargetFileWithTemporary())
+            return core::Result::failure ("Could not write " + file.getFullPathName().toStdString());
+        return core::Result::success();
+    }
+
+    core::Result loadChannelState (const juce::File& file, model::MixerChannel& out)
+    {
+        if (! file.existsAsFile())
+            return core::Result::failure ("File not found: " + file.getFullPathName().toStdString());
+        if (file.getSize() > 256 * 1024 * 1024)
+            return core::Result::failure (file.getFileName().toStdString() + " is too large to be a channel state.");
+        const auto root = juce::JSON::parse (file.loadFileAsString());
+        if (! root.isObject() || root["format"].toString() != "music-studio-channel" || ! root["channel"].isObject())
+            return core::Result::failure (file.getFileName().toStdString() + " is not a Music Studio channel state.");
+        out = channelFromVar (root["channel"], false);
+        return core::Result::success();
     }
 }

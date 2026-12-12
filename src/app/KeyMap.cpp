@@ -193,6 +193,12 @@ namespace ms::app::keys
                 // Browser (FL: Shift+Up/Down sends the previous or next sample to the selected channel)
                 { both, Scope::browser, Action::previousSampleToChannel, k (K::upKey, shift) },
                 { both, Scope::browser, Action::nextSampleToChannel, k (K::downKey, shift) },
+
+                // Mixer (FL: F2 renames the selected track, Alt+Left/Right moves it, Ctrl+A selects all)
+                { flOnly, Scope::mixer, Action::renameMixerChannel, k (K::F2Key) },
+                { both, Scope::mixer, Action::moveMixerChannelLeft, k (K::leftKey, alt) },
+                { both, Scope::mixer, Action::moveMixerChannelRight, k (K::rightKey, alt) },
+                { both, Scope::mixer, Action::selectAll, k ('a', cmd) },
             };
 
             // Single-key tools, the same in the piano roll and the arrangement (FL: P B D T C E Z).
@@ -352,11 +358,15 @@ namespace ms::app::keys
             { Scope::rack, Action::rotateRight, "rotate steps right" },
             { Scope::browser, Action::previousSampleToChannel, "previous sample to the selected instrument" },
             { Scope::browser, Action::nextSampleToChannel, "next sample to the selected instrument" },
+            { Scope::mixer, Action::renameMixerChannel, "rename the selected channel" },
+            { Scope::mixer, Action::moveMixerChannelLeft, "move the selected channel left" },
+            { Scope::mixer, Action::moveMixerChannelRight, "move the selected channel right" },
+            { Scope::mixer, Action::selectAll, "select every channel" },
         };
 
         juce::String text;
-        const char* headings[] { "Everywhere", "Piano roll", "Arrangement", "Instrument rack", "Browser" };
-        for (const auto scope : { Scope::global, Scope::pianoRoll, Scope::arrangement, Scope::rack, Scope::browser })
+        const char* headings[] { "Everywhere", "Piano roll", "Arrangement", "Instrument rack", "Browser", "Mixer" };
+        for (const auto scope : { Scope::global, Scope::pianoRoll, Scope::arrangement, Scope::rack, Scope::browser, Scope::mixer })
         {
             juce::StringArray items;
             for (const auto& line : lines)
