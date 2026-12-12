@@ -1,6 +1,7 @@
 #include "ms/engine/ProjectPlayer.h"
 
 #include "BuiltInInstruments.h"
+#include "NoteExpression.h"
 #include "SamplerInstrument.h"
 #include "SoundFontInstrument.h"
 
@@ -189,6 +190,9 @@ namespace ms::engine
             double beat = 0.0;
             InstrumentRuntime* instrument = nullptr;
             std::uint8_t status = 0, key = 0, velocity = 0;
+            std::uint8_t channel = 0;   // note group (ADR-0068): plugins hear it as a MIDI channel offset
+            std::uint8_t aux = 0;       // status 0xf0 (note expression): velocity = type, aux and value its data
+            std::uint16_t value = 0;
         };
 
         struct AudioClipPlay
@@ -892,10 +896,23 @@ namespace ms::engine
             return it != instrumentCache.end() ? it->second.get() : nullptr;
         };
 
-        auto addNote = [&snap] (InstrumentRuntime* rt, double on, double off, int key, float velocity)
+        auto addNote = [&snap] (InstrumentRuntime* rt, double on, double off, int key, float velocity,
+                                std::uint8_t releaseVelocity = 0, std::uint8_t channel = 0)
         {
-            snap->events.push_back ({ on, rt, 0x90, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), toMidiVelocity (velocity) });
-            snap->events.push_back ({ off, rt, 0x80, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), 0 });
+            const auto k = static_cast<std::uint8_t> (std::clamp (key, 0, 127));
+            snap->events.push_back ({ on, rt, 0x90, k, toMidiVelocity (velocity), channel });
+            snap->events.push_back ({ off, rt, 0x80, k, releaseVelocity, channel });
+        };
+
+        // Per-note properties for the built-in synth and sampler (ADR-0068, NoteExpression.h).
+        auto addExpression = [&snap] (InstrumentRuntime* rt, double at, expression::Type type, int key, int aux, int value)
+        {
+            snap->events.push_back ({ at, rt, 0xf0, static_cast<std::uint8_t> (std::clamp (key, 0, 127)), static_cast<std::uint8_t> (type), 0,
+                                      static_cast<std::uint8_t> (std::clamp (aux, 0, 127)), static_cast<std::uint16_t> (std::clamp (value, 0, 16383)) });
+        };
+        auto expressive = [] (const InstrumentRuntime* rt)
+        {
+            return rt->builtIn != nullptr && (rt->kind == model::InstrumentKind::synth || rt->kind == model::InstrumentKind::sampler);
         };
 
         auto addControl = [&snap] (InstrumentRuntime* rt, double at, int lane, float value)
@@ -1022,6 +1039,7 @@ namespace ms::engine
                         auto* rt = runtimeFor (instrumentId);
                         if (rt == nullptr)
                             continue;
+                        const bool richVoices = expressive (rt);
                         for (const auto& note : notes)
                         {
                             if (note.startBeat >= patternLength || note.muted)
@@ -1030,7 +1048,50 @@ namespace ms::engine
                             if (on >= clipEnd || on < clipStart - 1.0e-9)
                                 continue;
                             const auto off = std::min ({ on + std::max (0.01, note.lengthBeats), clipEnd, repeat + patternLength });
-                            addNote (rt, on, off, note.key, note.velocity);
+                            // Release velocity only when the note sets one, so songs from before schedule as they did.
+                            const auto releaseVelocity = note.release != 0.5f ? toMidiVelocity (note.release) : std::uint8_t (0);  // NOLINT: exact default
+
+                            if (richVoices && note.slide)
+                            {
+                                // A slide note makes no sound: the notes of its group sounding where it starts
+                                // glide over its length, moving by the interval from the highest of them to it.
+                                int top = -1;
+                                std::vector<int> sounding;
+                                for (const auto& other : notes)
+                                    if (! other.slide && ! other.muted && other.group == note.group && other.startBeat < note.startBeat - 1.0e-9
+                                        && other.startBeat + other.lengthBeats > note.startBeat + 1.0e-9)
+                                    {
+                                        sounding.push_back (other.key);
+                                        top = std::max (top, other.key);
+                                    }
+                                const auto ms = static_cast<int> (std::lround (project.secondsBetween (on, on + note.lengthBeats) * 1000.0));
+                                for (const auto key : sounding)
+                                    addExpression (rt, on, expression::Type::glide, key, 64 + std::clamp (note.key - top, -64, 63), std::max (1, ms));
+                                continue;
+                            }
+                            if (richVoices && hasNoteExpression (note))
+                            {
+                                if (note.pan != 0.5f)        addExpression (rt, on, expression::Type::pan, note.key, 64, expression::toValue (note.pan));          // NOLINT
+                                if (note.finePitch != 0.5f)  addExpression (rt, on, expression::Type::fine, note.key, 64, expression::toValue (note.finePitch));   // NOLINT
+                                if (note.modX != 0.5f)       addExpression (rt, on, expression::Type::modX, note.key, 64, expression::toValue (note.modX));        // NOLINT
+                                if (note.modY != 0.5f)       addExpression (rt, on, expression::Type::modY, note.key, 64, expression::toValue (note.modY));        // NOLINT
+                                if (note.porta)
+                                {
+                                    // Glides in from the previous note of its group (the latest that starts before it).
+                                    const model::Note* previous = nullptr;
+                                    for (const auto& other : notes)
+                                        if (! other.slide && other.group == note.group && other.startBeat < note.startBeat - 1.0e-9
+                                            && (previous == nullptr || other.startBeat > previous->startBeat))
+                                            previous = &other;
+                                    if (previous != nullptr && previous->key != note.key)
+                                    {
+                                        const auto ms = static_cast<int> (std::lround (project.secondsBetween (on - 0.125, on) * 1000.0));
+                                        addExpression (rt, on, expression::Type::porta, note.key, 64 + std::clamp (previous->key - note.key, -64, 63), std::max (1, ms));
+                                    }
+                                }
+                            }
+                            addNote (rt, on, off, note.key, note.velocity, releaseVelocity,
+                                     rt->plugin != nullptr ? static_cast<std::uint8_t> (note.group % model::noteGroups) : std::uint8_t (0));
                         }
                     }
 
@@ -1130,6 +1191,8 @@ namespace ms::engine
             mix (bits);
             mix (reinterpret_cast<std::uintptr_t> (e.instrument));
             mix (static_cast<std::uint64_t> (e.status) << 16 | static_cast<std::uint64_t> (e.key) << 8 | e.velocity);
+            if (e.channel != 0 || e.aux != 0 || e.value != 0)   // only when set: older schedules hash as before
+                mix (static_cast<std::uint64_t> (e.channel) << 32 | static_cast<std::uint64_t> (e.aux) << 16 | e.value);
         }
         snap->eventsHash = hash;
 
@@ -1924,7 +1987,8 @@ namespace ms::engine
             {
                 if (slot.midiChannel > 1 && ! rt.midi.isEmpty())
                 {
-                    // The plugin listens on another channel: move every channel message there.
+                    // The plugin listens on another channel: move every channel message there. Note groups
+                    // (ADR-0068) count up from the instrument's channel, wrapping after 16.
                     rt.channelScratch.clear();
                     for (const auto meta : rt.midi)
                     {
@@ -1932,7 +1996,7 @@ namespace ms::engine
                         const auto size = std::min (meta.numBytes, 3);
                         std::copy (meta.data, meta.data + size, bytes);
                         if (bytes[0] >= 0x80 && bytes[0] < 0xf0)
-                            bytes[0] = static_cast<std::uint8_t> ((bytes[0] & 0xf0) | (slot.midiChannel - 1));
+                            bytes[0] = static_cast<std::uint8_t> ((bytes[0] & 0xf0) | (((bytes[0] & 0x0f) + slot.midiChannel - 1) % 16));
                         rt.channelScratch.addEvent (bytes, size, meta.samplePosition);
                     }
                     rt.midi.swapWith (rt.channelScratch);
@@ -2095,7 +2159,16 @@ namespace ms::engine
         {
             auto& rt = *it->instrument;
             const auto pos = std::clamp (sampleOffset + static_cast<int> ((it->beat - fromBeat) / beatsPerSample), 0, limit);
-            const std::uint8_t data[3] { it->status, it->key, it->velocity };
+            if (it->status == 0xf0)
+            {
+                std::uint8_t message[expression::messageBytes];
+                expression::encode (message, static_cast<expression::Type> (it->velocity), it->key, it->aux, it->value);
+                rt.midi.addEvent (message, expression::messageBytes, pos);
+                continue;
+            }
+            // Note groups (ADR-0068) go out on their MIDI channel (plugins only; the player sets channel 0 for others).
+            const std::uint8_t data[3] { static_cast<std::uint8_t> (it->status | ((it->status == 0x80 || it->status == 0x90) ? (it->channel & 0x0f) : 0)),
+                                         it->key, it->velocity };
 
             if (it->status == 0xb0 || it->status == 0xe0)
             {
@@ -2110,7 +2183,7 @@ namespace ms::engine
             if (it->status == 0x90)
             {
                 if (rt.held.test (it->key))  // retrigger: end the old note first
-                    rt.midi.addEvent (juce::MidiMessage::noteOff (1, it->key), pos);
+                    rt.midi.addEvent (juce::MidiMessage::noteOff (1 + (it->channel & 0x0f), it->key), pos);
                 rt.held.set (it->key);
             }
             else

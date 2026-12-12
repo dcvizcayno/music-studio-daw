@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BuiltInInstruments.h"
+#include "NoteExpression.h"
 
 #include <ms/engine/ProjectPlayer.h>
 
@@ -14,7 +15,8 @@ namespace ms::engine
         group (a note in a group silences what the group was playing). Real-time safe after
         prepare(): voices are fixed and the sample is shared, read only. MIDI understood: note
         on and off, pitch bend (2 semitones), CC 7 and 11 (level), CC 64 (sustain), CC 120 and
-        123 (cut everything quickly: how other members of the cut group stop it). */
+        123 (cut everything quickly: how other members of the cut group stop it), and the
+        player's per-note pan, fine pitch, slides and portamento (ADR-0068, NoteExpression.h). */
     class SamplerInstrument final : public BuiltInInstrument
     {
     public:
@@ -37,6 +39,10 @@ namespace ms::engine
             float releaseStep = 0.0f;            // per output sample while releasing
             bool held = false;                   // released by the sustain pedal later
             std::uint32_t age = 0;
+            float panL = 1.0f, panR = 1.0f;      // the note's own pan (ADR-0068)
+            expression::Glide glide;             // fine pitch, slides and portamento, in semitones
+            double pitchRatio = 1.0;             // 2^(glide/12)
+            float fine = 0.0f;                   // the note's fine pitch, kept under slides
         };
 
         void noteOn (int key, float velocity) noexcept;
@@ -53,5 +59,6 @@ namespace ms::engine
         bool sustainDown = false;
         std::uint32_t counter = 0;
         std::array<Voice, 32> voices {};
+        expression::Pending pending;
     };
 }
