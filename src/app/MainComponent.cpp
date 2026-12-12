@@ -6,6 +6,8 @@
 #include "views/ChordEditing.h"
 #include "views/KeyPanel.h"
 #include <ms/model/Groove.h>
+#include "views/LyricsLane.h"
+#include <ms/model/Lyrics.h>
 #include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
 
@@ -37,7 +39,7 @@ namespace ms::app
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
-            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane,
+            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
@@ -848,6 +850,7 @@ namespace ms::app
             m.addItem (item (cmdPiano, "Piano roll", keyText (keys::Action::pianoRoll), true, currentDock == Dock::pianoRoll));
             m.addItem (item (cmdChords, "Chords", {}, true, currentDock == Dock::chords));
             m.addItem (item (cmdChordLane, "Chord lane", {}, true, studio.project().chordLaneShown));
+            m.addItem (item (cmdLyricsLane, "Lyrics lane", {}, true, studio.project().lyricsLaneShown));
             m.addItem (item (cmdScore, "Sheet music", keyText (keys::Action::score), true, currentDock == Dock::score));
             m.addItem (item (cmdLooper, "Looper", keyText (keys::Action::looper), true, currentDock == Dock::looper));
             m.addItem (item (cmdAudio, "Audio editor", keyText (keys::Action::audioEditor), true, currentDock == Dock::audio));
@@ -1018,6 +1021,7 @@ namespace ms::app
             case cmdRouting:      showDock (Dock::routing); break;
             case cmdChords:       showDock (Dock::chords); chordsView.grabKeyboardFocus(); break;
             case cmdChordLane:    chords::setLaneShown (studio, ! studio.project().chordLaneShown); break;
+            case cmdLyricsLane:   LyricsLane::setShown (studio, ! studio.project().lyricsLaneShown); break;
             case cmdBigDock:      if (maximiseDock.onClick) maximiseDock.onClick(); break;
             case cmdPlay:         studio.togglePlay(); break;
             case cmdStop:         studio.stop(); break;
@@ -2151,6 +2155,18 @@ namespace ms::app
                         shoot (juce::String ("59-pianoroll-chords-") + id);
                     }
                     showDock (Dock::chords);
+                }
+
+                // Lyrics lane (ADR-0076): a verse placed a line per bar under the chords.
+                (void) model::lyrics::placeText (ks, "I left the door half open\nso the hallway light could stay\n"
+                                                     "every step you never took\nstill echoes on the way", 0.0, 1);
+                (void) model::lyrics::placeLine (ks, 4.0 * ks.beatsPerBar(), 2.0 * ks.beatsPerBar(), "and I'm still here");
+                ks.lyricsLaneShown = true;
+                studio.changed();
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    shoot ("64-lyrics-lane-" + look.id);
                 }
                 studio.undo();
             }

@@ -570,6 +570,20 @@ namespace ms::model
         Id id = invalidId;
         double beat = 0.0;     ///< always after 0; kept sorted
         std::string key;
+
+        [[nodiscard]] bool operator== (const KeyChange&) const = default;
+    };
+
+    /** A line of lyrics on the lyrics lane (ADR-0076): a phrase sung from `beat` for
+        `lengthBeats`, kept sorted and never overlapping. See Lyrics.h. */
+    struct LyricLine
+    {
+        Id id = invalidId;
+        double beat = 0.0;
+        double lengthBeats = 4.0;
+        std::string text;   ///< UTF-8, one line, at most lyrics::maxLineBytes
+
+        [[nodiscard]] bool operator== (const LyricLine&) const = default;
     };
 
     /** A part written from the chord lane (ADR-0070): an instrument's notes in one pattern,
@@ -689,12 +703,15 @@ namespace ms::model
         static constexpr size_t maxArrangements = 32;
         std::vector<KeyChange> keyChanges;     ///< sorted by beat, all after beat 0 (ADR-0074)
         int transpose = 0;                     ///< playback transpose of pitched instruments, -12..12 semitones (ADR-0074)
+        std::vector<LyricLine> lyrics;         ///< the lyrics lane, sorted by beat (ADR-0076)
+        bool lyricsLaneShown = false;          ///< the lyrics lane above the tracks (saved with the song)
 
         static constexpr size_t maxAutomationLanes = 64;
         static constexpr size_t maxMarkers = 256;
         static constexpr size_t maxTempoPoints = 256;
         static constexpr size_t maxChords = 4096;
         static constexpr size_t maxKeyChanges = 64;
+        static constexpr size_t maxLyricLines = 2048;
         static constexpr int maxTranspose = 12;
 
         // Tempo map (ADR-0033): the song's bpm until the first point, then each point's.

@@ -5,6 +5,9 @@
 #include <ms/model/Analysis.h>
 #include <ms/model/GeneralMidi.h>
 #include <ms/model/Recording.h>
+#include <ms/model/Harmony.h>
+#include <ms/model/Lyrics.h>
+#include <ms/model/Scales.h>
 
 #include <ms/dsp/Effects.h>
 
@@ -1480,6 +1483,204 @@ namespace ms::assistant
             return ToolResult::success (var ("ok"), "Looper " + changes.joinIntoString (", "));
         }
 
+        // ---------------------------------------------------------------- chords, key and lyrics (ADR-0076)
+        juce::String barText (const model::Project& p, double beat) { return juce::String (round2 (beat / p.beatsPerBar() + 1.0)); }
+
+        /** A chord typed as a name ("Am7", "G/B") or a Roman numeral ("vi", "V7/vi") in a key. */
+        std::optional<model::ChordSymbol> readChord (const juce::String& t, model::scale::SongKey key)
+        {
+            const auto s = t.trim().toStdString();
+            if (auto c = model::harmony::parseNumeral (s, key)) return c;
+            return model::harmony::parseChord (s, key);
+        }
+
+        ToolResult getChords (model::Project& p, Args& a)
+        {
+            const auto from = a.number ("from_bar", 1.0, 100000.0);
+            const auto to = a.number ("to_bar", 1.0, 100000.0);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            namespace h = model::harmony;
+            const auto bpb = p.beatsPerBar();
+            auto out = obj();
+            put (out, "song_key", utf8 (model::scale::songKeyName (h::laneKey (p))) + (model::scale::songKeyOf (p) ? "" : " (no key set)"));
+            juce::Array<var> changes;
+            for (const auto& k : p.keyChanges)
+            {
+                auto o = obj();
+                put (o, "bar", round2 (k.beat / bpb + 1.0));
+                put (o, "key", utf8 (k.key));
+                changes.add (o);
+            }
+            put (out, "key_changes", changes);
+            juce::Array<var> list;
+            for (const auto& c : p.chords)
+            {
+                const auto bar = c.beat / bpb + 1.0;
+                if ((from && bar < *from - 1.0e-9) || (to && bar >= *to + 1.0 - 1.0e-9))
+                    continue;
+                const auto key = h::keyAt (p, c.beat);
+                const auto n = h::numeral (c, key);
+                auto o = obj();
+                put (o, "chord_id", idVar (c.id));
+                put (o, "bar", round2 (bar));
+                put (o, "length_beats", round2 (c.lengthBeats));
+                put (o, "name", utf8 (h::chordName (c, key)));
+                put (o, "numeral", utf8 (n.text()));
+                if (! h::inKey (c, key)) put (o, "outside_key", true);
+                list.add (o);
+            }
+            put (out, "chords", list);
+            put (out, "chord_parts", static_cast<int> (p.chordParts.size()));
+            return ToolResult::success (out, {});
+        }
+
+        ToolResult setChords (model::Project& p, Args& a)
+        {
+            namespace h = model::harmony;
+            const auto bar = a.number ("at_bar", 1.0, 100000.0, true);
+            const auto text = a.text ("chords", 800, true);
+            const auto beats = a.number ("beats_each", 0.25, 64.0);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto bpb = p.beatsPerBar();
+            const auto length = beats ? *beats : bpb;
+            auto at = (*bar - 1.0) * bpb;
+            const auto tokens = juce::StringArray::fromTokens (text->replace (",", " ").replace ("|", " "), " ", "");
+            std::vector<model::ChordSymbol> chordsToPlace;
+            for (const auto& t : tokens)
+            {
+                if (t.trim().isEmpty()) continue;
+                const auto c = readChord (t, h::keyAt (p, at + length * static_cast<double> (chordsToPlace.size())));
+                if (! c) return ToolResult::failure ("'" + t + "' is not a chord name or Roman numeral; nothing was changed");
+                chordsToPlace.push_back (*c);
+            }
+            if (chordsToPlace.empty()) return ToolResult::failure ("no chords given");
+            if (chordsToPlace.size() > 64) return ToolResult::failure ("at most 64 chords per call");
+            juce::StringArray names;
+            for (const auto& c : chordsToPlace)
+            {
+                if (h::placeChord (p, c, at, length) == model::invalidId) return ToolResult::failure ("the chord lane is full");
+                names.add (utf8 (h::chordName (c, h::keyAt (p, at))));
+                at += length;
+            }
+            p.chordLaneShown = true;
+            const auto rewritten = h::updateParts (p).rewritten;
+            p.changed();
+            return ToolResult::success (var ("ok"), "Chords from bar " + juce::String (*bar, 2) + ": " + names.joinIntoString (" ")
+                                                      + (rewritten > 0 ? " (" + juce::String (rewritten) + " chord parts rewritten)" : juce::String()));
+        }
+
+        ToolResult editChord (model::Project& p, Args& a)
+        {
+            namespace h = model::harmony;
+            const auto id = a.id ("chord_id", true);
+            const auto chordText = a.text ("chord", 40);
+            const auto beats = a.number ("length_beats", 0.25, 1024.0);
+            const auto remove = a.boolean ("remove");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            auto* c = h::findChord (p, *id);
+            if (c == nullptr) return ToolResult::failure ("no chord with that id (see get_chords)");
+            const auto key = h::keyAt (p, c->beat);
+            const auto before = utf8 (h::chordName (*c, key));
+            if (remove && *remove)
+            {
+                h::removeChord (p, *id);
+                (void) h::updateParts (p);
+                p.changed();
+                return ToolResult::success (var ("ok"), "Removed " + before);
+            }
+            if (! chordText && ! beats) return ToolResult::failure ("nothing to change");
+            if (chordText)
+            {
+                const auto parsed = readChord (*chordText, key);
+                if (! parsed) return ToolResult::failure ("'" + *chordText + "' is not a chord name or Roman numeral");
+                const auto beat = c->beat, len = c->lengthBeats;
+                *c = *parsed;
+                c->id = *id;
+                c->beat = beat;
+                c->lengthBeats = len;
+            }
+            if (beats) h::setChordTime (p, *id, h::findChord (p, *id)->beat, *beats);
+            (void) h::updateParts (p);
+            p.changed();
+            const auto* now = h::findChord (p, *id);
+            return ToolResult::success (var ("ok"), "Changed " + before + " to " + utf8 (h::chordName (*now, key)));
+        }
+
+        ToolResult setKey (model::Project& p, Args& a)
+        {
+            namespace h = model::harmony;
+            const auto keyText = a.text ("key", 40, true);
+            const auto bar = a.number ("from_bar", 1.0, 100000.0);
+            const auto keep = a.text ("keep", 10);
+            if (! a.ok()) return ToolResult::failure (a.error);
+            const auto key = model::scale::parseSongKey (keyText->toStdString());
+            if (! key) return ToolResult::failure ("'" + *keyText + "' is not a key; write it like C, F#m, Bb, D Dorian or A harmonic minor");
+            if (keep && *keep != "shape" && *keep != "sound") return ToolResult::failure ("keep must be shape or sound");
+            const auto mode = keep && *keep == "sound" ? h::KeepMode::sound : h::KeepMode::shape;
+            const auto beat = bar ? (*bar - 1.0) * p.beatsPerBar() : 0.0;
+            if (! h::setKeyFrom (p, beat, *key, mode))
+                return ToolResult::success (var ("ok"), "The key is already " + utf8 (model::scale::songKeyName (*key)) + " there");
+            (void) h::updateParts (p);
+            p.changed();
+            return ToolResult::success (var ("ok"), (beat <= 0.0 ? juce::String ("Song key ") : "Key from bar " + juce::String (*bar, 2) + ": ")
+                                                      + utf8 (model::scale::songKeyName (*key))
+                                                      + (mode == h::KeepMode::sound ? " (chords keep their sound)" : " (chords keep their numbers)"));
+        }
+
+        ToolResult getLyrics (model::Project& p, Args& a)
+        {
+            if (! a.ok()) return ToolResult::failure (a.error);
+            auto out = obj();
+            juce::Array<var> list;
+            for (const auto& l : p.lyrics)
+            {
+                auto o = obj();
+                put (o, "line_id", idVar (l.id));
+                put (o, "bar", round2 (l.beat / p.beatsPerBar() + 1.0));
+                put (o, "length_beats", round2 (l.lengthBeats));
+                put (o, "text", utf8 (l.text));
+                put (o, "syllables", model::lyrics::syllables (l.text));
+                if (const auto* c = model::harmony::chordAt (p, l.beat))
+                    put (o, "chord_at_start", utf8 (model::harmony::chordName (*c, model::harmony::keyAt (p, c->beat))));
+                list.add (o);
+            }
+            put (out, "lines", list);
+            put (out, "text", utf8 (model::lyrics::lyricsText (p)));
+            return ToolResult::success (out, {});
+        }
+
+        ToolResult setLyrics (model::Project& p, Args& a)
+        {
+            const auto id = a.id ("line_id", false);
+            const auto bar = a.number ("at_bar", 1.0, 100000.0);
+            const auto text = a.text ("text", 8000);
+            const auto bars = a.integer ("bars_per_line", 1, 16);
+            const auto remove = a.boolean ("remove");
+            if (! a.ok()) return ToolResult::failure (a.error);
+            namespace ly = model::lyrics;
+            if (id)
+            {
+                auto* l = ly::findLine (p, *id);
+                if (l == nullptr) return ToolResult::failure ("no lyric line with that id (see get_lyrics)");
+                if (remove && *remove)
+                {
+                    ly::removeLine (p, *id);
+                    p.changed();
+                    return ToolResult::success (var ("ok"), "Removed a lyric line");
+                }
+                if (! text && ! bar) return ToolResult::failure ("nothing to change");
+                if (text) ly::setLineText (p, *id, text->toStdString());
+                if (bar) ly::setLineTime (p, *id, (*bar - 1.0) * p.beatsPerBar(), ly::findLine (p, *id)->lengthBeats);
+                p.changed();
+                return ToolResult::success (var ("ok"), "Changed a lyric line");
+            }
+            if (! bar || ! text) return ToolResult::failure ("at_bar and text are needed to place lyrics");
+            const auto n = ly::placeText (p, text->toStdString(), (*bar - 1.0) * p.beatsPerBar(), bars ? *bars : 1);
+            if (n > 0) p.lyricsLaneShown = true;
+            p.changed();
+            return ToolResult::success (var ("ok"), "Placed " + juce::String (n) + " lyric lines from bar " + juce::String (*bar, 2));
+        }
+
         ToolResult setMarker (model::Project& p, Args& a)
         {
             const auto id = a.id ("marker_id", false);
@@ -2156,6 +2357,35 @@ namespace ms::assistant
                                 { "instrument_id" }), false }, analyzeNotes },
                     { { "split_hands", "Split a piano part into two instruments: the left-hand notes of every pattern move to a copy of the instrument named '<name> left hand' (same sound and channel); the right hand stays.",
                         schema ({ { "instrument_id", idProp ("Instrument id.") } }, { "instrument_id" }) }, splitHandsTool },
+                    { { "get_chords", "Read the chord lane: the song key, key changes, and each chord with its id, bar, length, name and Roman numeral. Read-only.",
+                        schema ({ { "from_bar", prop ("number", "Optional first bar.") },
+                                  { "to_bar", prop ("number", "Optional last bar.") } },
+                                {}), false }, getChords },
+                    { { "set_chords", "Write chords on the chord lane from a bar, one after another, replacing what is there. Chords are names (Am7, G/B, Fmaj7) or Roman numerals in the key there (vi, IV, V7/vi, bVII). Parts written from the chords are rewritten.",
+                        schema ({ { "at_bar", prop ("number", "1-based bar where the first chord starts.") },
+                                  { "chords", prop ("string", "Chords separated by spaces, e.g. 'I V vi IV' or 'C G/B Am F'.") },
+                                  { "beats_each", prop ("number", "Length of each chord in beats; default one bar.") } },
+                                { "at_bar", "chords" }) }, setChords },
+                    { { "edit_chord", "Change one chord on the chord lane (chord_id from get_chords): what it is, its length, or remove it.",
+                        schema ({ { "chord_id", idProp ("Chord id from get_chords.") },
+                                  { "chord", prop ("string", "New chord: a name or a Roman numeral.") },
+                                  { "length_beats", prop ("number", "New length in beats.") },
+                                  { "remove", prop ("boolean", "true deletes the chord.") } },
+                                { "chord_id" }) }, editChord },
+                    { { "set_key", "Set the song key, or change key from a bar on (a modulation). Keys: C, F#m, Bb, D Dorian, A harmonic minor, E Phrygian dominant... keep=shape keeps the chords' numbers so their notes move; keep=sound keeps their notes and renames them in the new key.",
+                        schema ({ { "key", prop ("string", "The key.") },
+                                  { "from_bar", prop ("number", "1-based bar; leave out (or 1) for the whole song.") },
+                                  { "keep", enumProp ({ "shape", "sound" }, "What the chords keep. Default shape.") } },
+                                { "key" }) }, setKey },
+                    { { "get_lyrics", "Read the lyrics lane: each line with its id, bar, length, text, syllable count and the chord where it starts, and all lyrics as text with section headings. Read-only.",
+                        schema ({}, {}), false }, getLyrics },
+                    { { "set_lyrics", "Place lyrics on the lyrics lane from a bar (each text line takes bars_per_line bars; an empty line leaves a bar), or change, move or remove one line (line_id from get_lyrics). Write lyrics only when the user asks you to.",
+                        schema ({ { "line_id", idProp ("Existing line; leave out to place new lyrics.") },
+                                  { "at_bar", prop ("number", "1-based bar.") },
+                                  { "text", prop ("string", "The lyrics: several lines for new lyrics, one line for an existing line.") },
+                                  { "bars_per_line", prop ("integer", "1..16, default 1.") },
+                                  { "remove", prop ("boolean", "true deletes the line.") } },
+                                {}) }, setLyrics },
                     { { "set_marker", "Add a song marker (a named place such as Verse or Chorus), or rename, move or remove one (marker_id from get_song).",
                         schema ({ { "marker_id", idProp ("Existing marker; leave out to add a new one.") },
                                   { "at_bar", prop ("number", "1-based bar, fractions allowed.") },
