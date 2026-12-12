@@ -10,6 +10,7 @@
 #include <ms/dsp/Interpolation.h>
 #include <ms/model/Controls.h>
 #include <ms/model/Editing.h>
+#include <ms/model/Scales.h>
 #include <ms/model/Routing.h>
 
 #include <algorithm>
@@ -1118,6 +1119,8 @@ namespace ms::engine
                         auto* rt = runtimeFor (instrumentId);
                         if (rt == nullptr)
                             continue;
+                        const int stepKey = project.transpose != 0 && model::scale::isPitched (project, instrumentId)
+                                                ? 60 + std::clamp (project.transpose, -model::Project::maxTranspose, model::Project::maxTranspose) : 60;
                         for (size_t s = 0; s < lane.size() && static_cast<int> (s) < pattern->lengthSteps; ++s)
                         {
                             if (lane[s] == 0)
@@ -1127,7 +1130,7 @@ namespace ms::engine
                                 break;
                             if (on < clipStart - 1.0e-9)
                                 continue;
-                            addNote (rt, on, std::min (on + model::beatsPerStep, clipEnd), 60, lane[s] / 127.0f);
+                            addNote (rt, on, std::min (on + model::beatsPerStep, clipEnd), stepKey, lane[s] / 127.0f);
                         }
                     }
 
@@ -1137,6 +1140,10 @@ namespace ms::engine
                         if (rt == nullptr)
                             continue;
                         const bool richVoices = expressive (rt);
+                        // Song transpose (ADR-0074): pitched instruments only, never drums or audio.
+                        const int shift = project.transpose != 0 && model::scale::isPitched (project, instrumentId)
+                                              ? std::clamp (project.transpose, -model::Project::maxTranspose, model::Project::maxTranspose) : 0;
+                        const auto tk = [shift] (int key) { return std::clamp (key + shift, 0, 127); };
                         for (const auto& note : notes)
                         {
                             if (note.startBeat >= patternLength || note.muted)
@@ -1158,20 +1165,20 @@ namespace ms::engine
                                     if (! other.slide && ! other.muted && other.group == note.group && other.startBeat < note.startBeat - 1.0e-9
                                         && other.startBeat + other.lengthBeats > note.startBeat + 1.0e-9)
                                     {
-                                        sounding.push_back (other.key);
-                                        top = std::max (top, other.key);
+                                        sounding.push_back (tk (other.key));
+                                        top = std::max (top, tk (other.key));
                                     }
                                 const auto ms = static_cast<int> (std::lround (project.secondsBetween (on, on + note.lengthBeats) * 1000.0));
                                 for (const auto key : sounding)
-                                    addExpression (rt, on, expression::Type::glide, key, 64 + std::clamp (note.key - top, -64, 63), std::max (1, ms));
+                                    addExpression (rt, on, expression::Type::glide, key, 64 + std::clamp (tk (note.key) - top, -64, 63), std::max (1, ms));
                                 continue;
                             }
                             if (richVoices && hasNoteExpression (note))
                             {
-                                if (note.pan != 0.5f)        addExpression (rt, on, expression::Type::pan, note.key, 64, expression::toValue (note.pan));          // NOLINT
-                                if (note.finePitch != 0.5f)  addExpression (rt, on, expression::Type::fine, note.key, 64, expression::toValue (note.finePitch));   // NOLINT
-                                if (note.modX != 0.5f)       addExpression (rt, on, expression::Type::modX, note.key, 64, expression::toValue (note.modX));        // NOLINT
-                                if (note.modY != 0.5f)       addExpression (rt, on, expression::Type::modY, note.key, 64, expression::toValue (note.modY));        // NOLINT
+                                if (note.pan != 0.5f)        addExpression (rt, on, expression::Type::pan, tk (note.key), 64, expression::toValue (note.pan));          // NOLINT
+                                if (note.finePitch != 0.5f)  addExpression (rt, on, expression::Type::fine, tk (note.key), 64, expression::toValue (note.finePitch));   // NOLINT
+                                if (note.modX != 0.5f)       addExpression (rt, on, expression::Type::modX, tk (note.key), 64, expression::toValue (note.modX));        // NOLINT
+                                if (note.modY != 0.5f)       addExpression (rt, on, expression::Type::modY, tk (note.key), 64, expression::toValue (note.modY));        // NOLINT
                                 if (note.porta)
                                 {
                                     // Glides in from the previous note of its group (the latest that starts before it).
@@ -1183,11 +1190,11 @@ namespace ms::engine
                                     if (previous != nullptr && previous->key != note.key)
                                     {
                                         const auto ms = static_cast<int> (std::lround (project.secondsBetween (on - 0.125, on) * 1000.0));
-                                        addExpression (rt, on, expression::Type::porta, note.key, 64 + std::clamp (previous->key - note.key, -64, 63), std::max (1, ms));
+                                        addExpression (rt, on, expression::Type::porta, tk (note.key), 64 + std::clamp (tk (previous->key) - tk (note.key), -64, 63), std::max (1, ms));
                                     }
                                 }
                             }
-                            addNote (rt, on, off, note.key, note.velocity, releaseVelocity,
+                            addNote (rt, on, off, tk (note.key), note.velocity, releaseVelocity,
                                      rt->plugin != nullptr ? static_cast<std::uint8_t> (note.group % model::noteGroups) : std::uint8_t (0));
                         }
                     }

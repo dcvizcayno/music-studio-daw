@@ -1,4 +1,5 @@
 #include "ChordLane.h"
+#include "KeyPanel.h"
 #include "ChordEditing.h"
 
 namespace ms::app
@@ -69,7 +70,10 @@ namespace ms::app
                     header.removeFromTop (16), juce::Justification::centredLeft, true);
         g.setColour (colour::textDim);
         g.setFont (font (type::caption));
-        g.drawText (song.chords.empty() ? "Double-click or press 1-7" : juce::String (static_cast<int> (song.chords.size())) + " chords",
+        const auto changes = static_cast<int> (song.keyChanges.size());
+        g.drawText (song.chords.empty() ? "Double-click or press 1-7"
+                    : juce::String (static_cast<int> (song.chords.size())) + " chords"
+                          + (changes > 0 ? ", " + juce::String (changes) + (changes == 1 ? " key change" : " key changes") : juce::String()),
                     header, juce::Justification::centredLeft, true);
         if (hasKeyboardFocus (false))
         {
@@ -108,7 +112,28 @@ namespace ms::app
             const auto r = chordBounds (c);
             if (r.getRight() < static_cast<float> (left) || r.getX() > static_cast<float> (getWidth()))
                 continue;
-            chords::paintChord (g, r, c, key, c.id == studio.selectedChord(), 19.0f);
+            // A chord that starts at a key change sits under the change's tag.
+            const auto drawn = h::keyChangeAt (song, c.beat) != nullptr ? r.withTrimmedTop (11.0f) : r;
+            chords::paintChord (g, drawn, c, h::keyAt (song, c.beat), c.id == studio.selectedChord(), 19.0f);
+        }
+
+        // Key changes (ADR-0074): a line at the change and the new key in a tag above it.
+        for (const auto& k : song.keyChanges)
+        {
+            const auto x = static_cast<float> (left + beatToX (k.beat));
+            if (x < static_cast<float> (left) - 80.0f || x > static_cast<float> (getWidth()))
+                continue;
+            const auto parsed = model::scale::parseSongKey (k.key);
+            const auto label = juce::String::fromUTF8 (parsed ? model::scale::songKeyText (*parsed).c_str() : k.key.c_str());
+            g.setColour (colour::text);
+            g.fillRect (x - 1.0f, 0.0f, 2.0f, static_cast<float> (getHeight()));
+            const auto f = font (type::caption, Weight::semibold);
+            const auto w = static_cast<float> (juce::GlyphArrangement::getStringWidthInt (f, label)) + 10.0f;
+            const juce::Rectangle<float> tag (x, 0.0f, w, 15.0f);
+            g.fillRoundedRectangle (tag, size::radiusSmall);
+            g.setColour (colour::panel);
+            g.setFont (f);
+            g.drawText (label, tag, juce::Justification::centred);
         }
 
         // Where a dragged chord will land.
@@ -119,7 +144,7 @@ namespace ms::app
                 ghost.beat = ghostBeat;
                 ghost.lengthBeats = ghostLength;
                 const auto r = chordBounds (ghost);
-                chords::paintChord (g, r, ghost, key, true, 19.0f);
+                chords::paintChord (g, r, ghost, h::keyAt (song, c->beat), true, 19.0f);
             }
 
         // Playhead
@@ -152,6 +177,8 @@ namespace ms::app
         {
             if (e.mods.isPopupMenu())
                 showMenu (nullptr, 0.0);
+            else
+                openKeyPanel (0.0);   // the key name in the header opens the Key panel
             return;
         }
         if (e.mods.isPopupMenu())
@@ -243,6 +270,11 @@ namespace ms::app
         if (onOpenChords) onOpenChords();
     }
 
+    void ChordLane::openKeyPanel (double beat)
+    {
+        KeyPanel::open (studio, *this, juce::Rectangle<int> (0, 0, size::trackHeaderWidth, getHeight()), beat);
+    }
+
     bool ChordLane::keyPressed (const juce::KeyPress& key)
     {
         return chords::handleKey (studio, key);
@@ -252,7 +284,9 @@ namespace ms::app
     {
         juce::PopupMenu m;
         const auto id = c != nullptr ? c->id : model::invalidId;
-        const auto key = h::laneKey (studio.project());
+        const auto key = h::keyAt (studio.project(), c != nullptr ? c->beat : beat);
+        const auto barBeat = std::max (0.0, std::floor (beat / studio.project().beatsPerBar() + 1.0e-9) * studio.project().beatsPerBar());
+        const auto changeBeat = c != nullptr ? c->beat : barBeat;
         if (c != nullptr)
         {
             m.addSectionHeader (juce::String::fromUTF8 (h::chordName (*c, key).c_str()) + "   " + chords::numeralText (*c, key));
@@ -275,10 +309,15 @@ namespace ms::app
             m.addSubMenu ("Add a chord here", add);
             m.addSeparator();
         }
+        m.addItem (7, changeBeat > 0.0 ? "Change the key from here..." : "Change the song key...");
+        const auto* existing = h::keyChangeAt (studio.project(), changeBeat);
+        m.addItem (8, "Remove the key change", existing != nullptr);
+        m.addSeparator();
         m.addItem (6, "Hide the chord lane");
         auto* self = this;
         const juce::Component::SafePointer<ChordLane> safe (self);
-        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, id, beat] (int r)
+        const auto existingId = existing != nullptr ? existing->id : model::invalidId;
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, id, beat, changeBeat, existingId] (int r)
         {
             if (safe == nullptr || r == 0)
                 return;
@@ -291,6 +330,15 @@ namespace ms::app
                 case 4: if (const auto copy = chords::duplicate (st, id); copy != model::invalidId) st.selectChord (copy); break;
                 case 5: st.selectChord (id); chords::removeSelected (st); break;
                 case 6: chords::setLaneShown (st, false); break;
+                case 7: safe->openKeyPanel (changeBeat); break;
+                case 8:
+                    st.checkpoint();
+                    if (h::removeKeyChange (st.project(), existingId, h::KeepMode::shape))
+                    {
+                        chords::finishEdit (st);
+                        st.setMessage ("Removed the key change (chords keep their numbers)");
+                    }
+                    break;
                 default:
                     if (r >= 100 && r < 107)
                     {

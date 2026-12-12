@@ -3,6 +3,8 @@
 #include "PdfWriter.h"
 
 #include <ms/model/Analysis.h>
+#include <ms/model/Harmony.h>
+#include <ms/model/Scales.h>
 #include <functional>
 #include <map>
 #include <set>
@@ -165,9 +167,9 @@ namespace ms::app
         return path.getBounds().getRight();
     }
 
-    float ScoreCanvas::headerWidth (bool first) const
+    float ScoreCanvas::headerWidth (bool first, int fifths) const
     {
-        auto w = 2.5f * sp + 3.6f * sp + static_cast<float> (std::abs (current.key.fifths)) * 1.1f * sp + 1.0f * sp;
+        auto w = 2.5f * sp + 3.6f * sp + static_cast<float> (std::abs (fifths)) * 1.1f * sp + 1.0f * sp;
         if (first)
             w += 3.0f * sp;
         return w;
@@ -206,10 +208,17 @@ namespace ms::app
             System s;
             s.firstBar = bar;
             s.top = y + marginAbove * sp;
-            s.barsLeft = 12.0f + headerWidth (first);
+            s.barsLeft = 12.0f + headerWidth (first, current.keyAtBar (bar).fifths);
             const auto available = std::max (minBar, static_cast<float> (width) - s.barsLeft - 16.0f);
             const auto fit = std::max (1, static_cast<int> (available / minBar));
             s.bars = std::min (fit, current.bars - bar);
+            // A key change starts a new system, which opens with the new signature (ADR-0074).
+            for (int b = bar + 1; b < bar + s.bars; ++b)
+                if (current.keyChangesAt (b))
+                {
+                    s.bars = b - bar;
+                    break;
+                }
             s.barWidth = available / static_cast<float> (fit);
             systems.push_back (s);
             bar += s.bars;
@@ -383,7 +392,16 @@ namespace ms::app
         glyph (g, smufl::gClef, x, yFor (s, nt::Staff::treble, 2));
         glyph (g, smufl::fClef, x, yFor (s, nt::Staff::bass, 6));
         x += 3.6f * sp;
-        const auto fifths = std::clamp (current.key.fifths, -7, 7);
+        const auto fifths = std::clamp (current.keyAtBar (s.firstBar).fifths, -7, 7);
+        if (current.keyChangesAt (s.firstBar))
+        {
+            // Name the new key above the staff, where the change starts.
+            g.setColour (palette.ink);
+            g.setFont (font (type::label, Weight::semibold));
+            const auto label = current.keyLabels.count (s.firstBar) > 0 ? current.keyLabels.at (s.firstBar) : nt::keyName (current.keyAtBar (s.firstBar));
+            g.drawText (juce::String::fromUTF8 (label.c_str()),
+                        juce::Rectangle<float> (left, trebleTop - 3.4f * sp, 200.0f, 1.6f * sp), juce::Justification::centredLeft);
+        }
         for (int i = 0; i < std::abs (fifths); ++i)
         {
             const auto pos = fifths > 0 ? sharpPositions[static_cast<size_t> (i)] : flatPositions[static_cast<size_t> (i)];
@@ -661,9 +679,10 @@ namespace ms::app
         addAndMakeVisible (sourceBox);
 
         keyBox.addItem ("Key: detect", 1);
+        keyBox.addItem ("Key: the song's (with key changes)", songKeyId);
         for (int f = -7; f <= 7; ++f)
             keyBox.addItem (juce::String::fromUTF8 (nt::keyName ({ f, false }).c_str()), f + 9);
-        keyBox.setSelectedId (1, juce::dontSendNotification);
+        keyBox.setSelectedId (songKeyId, juce::dontSendNotification);
         keyBox.setTooltip ("Key signature: detected from the notes, or chosen");
         keyBox.onChange = [this] { refresh(); };
         addAndMakeVisible (keyBox);
@@ -780,9 +799,36 @@ namespace ms::app
                         + (wholeSong ? "." : ". Choose Whole song, or write notes in the piano roll.");
 
         nt::Options options;
-        const auto keyId = keyBox.getSelectedId();
+        auto keyId = keyBox.getSelectedId();
+        const bool songHasKey = model::scale::songKeyOf (song).has_value();
+        if (keyId == songKeyId && ! songHasKey && song.keyChanges.empty())
+            keyId = 1;   // no song key to follow: detect
         options.autoKey = keyId <= 1;
-        if (! options.autoKey)
+        std::map<int, std::string> keyLabels;
+        juce::String songKeyText;
+        const auto toNotation = [] (model::scale::SongKey k) -> nt::Key
+        {
+            return { model::scale::keySignatureFifths (k), k.mode == model::scale::Mode::minor };
+        };
+        if (keyId == songKeyId)
+        {
+            // The song key where the score starts, and in the whole song each key change (ADR-0074).
+            const auto first = model::harmony::keyAt (song, startBeat);
+            options.key = toNotation (first);
+            songKeyText = juce::String::fromUTF8 (model::scale::songKeyName (first).c_str());
+            if (wholeSong)
+                for (const auto& kc : song.keyChanges)
+                    if (const auto k = model::scale::parseSongKey (kc.key))
+                    {
+                        const auto bar = static_cast<int> (std::floor ((kc.beat - startBeat) / song.beatsPerBar() + 1.0e-9));
+                        if (bar > 0)
+                        {
+                            options.keyChanges.push_back ({ bar, toNotation (*k) });
+                            keyLabels[bar] = model::scale::songKeyName (*k);
+                        }
+                    }
+        }
+        else if (! options.autoKey)
             options.key = { keyId - 9, false };
         const auto split = splitBox.getSelectedId();
         options.splitKey = split == 2 ? 55 : split == 3 ? 72 : split == 4 ? 0 : split == 5 ? 128 : 60;
@@ -791,7 +837,8 @@ namespace ms::app
             options.rightHand = model::analysis::splitHands (notes);
 
         auto score = nt::layout (notes, song.timeSigNumerator, song.timeSigDenominator, std::max (length, song.beatsPerBar()), options);
-        const auto keyText = juce::String::fromUTF8 (nt::keyName (score.key).c_str());
+        score.keyLabels = std::move (keyLabels);
+        const auto keyText = songKeyText.isNotEmpty() ? songKeyText : juce::String::fromUTF8 (nt::keyName (score.key).c_str());
 
         // Chord symbols: one per window, shown when the chord changes.
         std::vector<ScoreCanvas::ChordSymbol> symbols;

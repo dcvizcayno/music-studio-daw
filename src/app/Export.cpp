@@ -2,6 +2,7 @@
 
 #include <ms/dsp/Loudness.h>
 #include <ms/engine/ProjectPlayer.h>
+#include <ms/model/Scales.h>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -790,7 +791,18 @@ namespace ms::app
             if (name == "TITLE")            args.addArray ({ "--tt", v });
             else if (name == "ARTIST")      args.addArray ({ "--ta", v });
             else if (name == "DATE")        args.addArray ({ "--ty", v.substring (0, 4), "--tv", "TRDA=" + v });
-            else if (name == "KEY")         args.addArray ({ "--tv", "TKEY=" + v });
+            else if (name == "KEY")
+            {
+                // ID3 TKEY holds at most three characters ("Dm", "F#"): a modal key is written as its
+                // tonic with m for a minor third (ADR-0074); the full name goes in TXXX:KEY.
+                auto tkey = v;
+                if (const auto k = model::scale::parseSongKey (value); k && k->mode != model::scale::Mode::major && k->mode != model::scale::Mode::minor)
+                {
+                    tkey = juce::String (model::scale::songKeyText ({ k->tonic, model::scale::hasMinorThird (k->mode) ? model::scale::Mode::minor : model::scale::Mode::major }));
+                    args.addArray ({ "--tv", "TXXX=KEY=" + v });
+                }
+                args.addArray ({ "--tv", "TKEY=" + tkey });
+            }
             else if (name == "COMPOSER")    args.addArray ({ "--tv", "TCOM=" + v });
             else if (name == "LYRICIST")    args.addArray ({ "--tv", "TEXT=" + v });
             else if (name == "COMMENT")     args.addArray ({ "--tc", v });

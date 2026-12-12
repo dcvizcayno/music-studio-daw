@@ -272,6 +272,11 @@ namespace ms::model::notation
         score.timeSigDenominator = timeSigDenominator == 2 || timeSigDenominator == 8 || timeSigDenominator == 16 ? timeSigDenominator : 4;
         score.sixteenthsPerBar = std::max (1, score.timeSigNumerator * 16 / score.timeSigDenominator);
         score.key = options.autoKey ? detectKey (notes) : options.key;
+        if (! options.autoKey)
+            for (const auto& [bar, k] : options.keyChanges)
+                if (bar > 0 && (score.keyChanges.empty() || bar > score.keyChanges.back().first)
+                    && ! (k == score.keyAtBar (bar)))
+                    score.keyChanges.push_back ({ bar, { std::clamp (k.fifths, -7, 7), k.minor } });
 
         const auto lengthSixteenths = std::max (static_cast<int> (std::lround (std::max (0.0, lengthBeats) * 4.0)), 1);
         score.bars = std::clamp ((lengthSixteenths + score.sixteenthsPerBar - 1) / score.sixteenthsPerBar, 1, 2000);
@@ -363,7 +368,7 @@ namespace ms::model::notation
                         for (const auto k : order)
                         {
                             const auto pref = span.spellings[k] != 0 ? span.spellings[k] : (options.preferFlats ? -1 : 0);
-                            auto pitch = spell (span.keys[k], score.key, pref);
+                            auto pitch = spell (span.keys[k], score.keyAtBar (bar), pref);
                             pitch.source = span.sources[k];
                             e.pitches.push_back (pitch);
                         }
@@ -393,7 +398,7 @@ namespace ms::model::notation
                 {
                     const auto& p = e.pitches[i];
                     const auto it = state.find (p.diatonic());
-                    const auto current = it != state.end() ? it->second : signatureAccidental (score.key, p.letter);
+                    const auto current = it != state.end() ? it->second : signatureAccidental (score.keyAtBar (e.bar), p.letter);
                     if (continuing)
                     {
                         state[p.diatonic()] = p.accidental;

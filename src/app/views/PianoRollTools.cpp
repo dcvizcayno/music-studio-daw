@@ -1049,7 +1049,10 @@ namespace ms::app
                 for (int i = 0; i < model::notes::scaleKindCount; ++i)
                     scales.add (model::notes::scaleKindName (static_cast<model::notes::ScaleKind> (i)));
                 const auto tonic = songKey ? songKey->tonic : 0;
-                const auto scaleIndex = songKey && songKey->mode == model::scale::Mode::minor ? 1 : 0;
+                const auto scaleIndex = ! songKey ? 0
+                                      : songKey->mode == model::scale::Mode::harmonicMinor ? 5
+                                      : songKey->mode == model::scale::Mode::dorian ? 6
+                                      : model::scale::hasMinorThird (songKey->mode) ? 1 : 0;
                 params = { P::toggle ("Write notes", true), P::choice ("Key", tonics, tonic), P::choice ("Scale", scales, scaleIndex),
                            P::slider ("Octave", 1, 7, 1, 4, [] (double o) { return "from C" + juce::String (juce::roundToInt (o)); }),
                            P::slider ("Octaves", 1, 4, 1, 1, count),
@@ -1161,7 +1164,7 @@ namespace ms::app
                 juce::StringArray progs;
                 for (const auto& p : model::notes::progressions())
                     progs.add (juce::String::fromUTF8 (p.name));
-                const auto minorKey = songKey && songKey->mode == model::scale::Mode::minor;
+                const auto minorKey = songKey && model::scale::hasMinorThird (songKey->mode);
                 params = { P::choice ("Progression", progs, minorKey ? 8 : 0), P::choice ("Chord length", { "Half a bar", "One bar", "Two bars" }, 1),
                            P::choice ("Chords", { "Triads", "Sevenths", "Ninths" }, 0), P::slider ("Octave", 2, 6, 1, 4, [] (double o) { return "C" + juce::String (juce::roundToInt (o)); }),
                            P::toggle ("Voice leading", true), P::toggle ("Bass note", false), P::toggle ("Add a riff", false),

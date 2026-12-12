@@ -52,6 +52,7 @@ namespace ms::app
                        recordOptionsButton { "Recording options: count-in, punch, pre-roll and post-roll, offset", ui::icons::punch(), ui::colour::record },
                        settingsButton { "Setup: audio, MIDI, files (Ctrl+,)", ui::icons::gear() };
         ui::DragNumber tempo { 20.0, 999.0, 0.1, 1 };
+        ui::DragNumber transpose { -12.0, 12.0, 1.0, 0 };   ///< playback transpose of pitched instruments (ADR-0074)
         ui::LevelMeter outputMeter;
         juce::Rectangle<int> positionArea, signatureArea, keyArea, cpuArea, titleArea, songNameArea;
         juce::String positionText, timeText;

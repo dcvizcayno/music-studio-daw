@@ -6,7 +6,7 @@
 
 namespace ms::app
 {
-    /** The Key panel (ADR-0072): a circle of fifths (major keys outside, their relative minors
+    /** The Key panel (ADR-0074): a circle of fifths (major keys outside, their relative minors
         inside), the ten scales with a line on how each sounds, and what happens to the chords
         after the change (keep the shape or keep the sound). Opens as a call-out from the Chords
         tab, the chord lane header and the chord lane menu. At beat 0 it sets the song key;

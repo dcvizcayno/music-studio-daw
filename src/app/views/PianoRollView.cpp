@@ -1,7 +1,9 @@
 #include "PianoRollView.h"
+#include "KeyPanel.h"
 
 #include <ms/model/GeneralMidi.h>
 #include <ms/model/Controls.h>
+#include <ms/model/Harmony.h>
 #include <ms/model/NoteTools.h>
 #include <ms/model/Recording.h>
 #include <ms/model/Scales.h>
@@ -199,6 +201,24 @@ namespace ms::app
                 g.fillRect (x, 0.0f, 1.0f, static_cast<float> (getHeight()));
             }
 
+            // Chord lane (ADR-0074): rows of the sounding chord's tones are tinted in its colour.
+            const auto visibleChords = owner.visibleChords (getWidth());
+            if (songKey)
+                for (const auto& vc : visibleChords)
+                {
+                    const auto tones = model::harmony::pitchClasses (vc.chord, vc.key);
+                    g.setColour (contentColour (model::harmony::chordColour (vc.chord)).withAlpha (0.10f));
+                    for (int key = 0; key < 128; ++key)
+                    {
+                        if (std::find (tones.begin(), tones.end(), key % 12) == tones.end())
+                            continue;
+                        const auto y = owner.keyToY (key);
+                        if (y > getHeight() || y + owner.rowHeight < 0)
+                            continue;
+                        g.fillRect (vc.x0, static_cast<float> (y), vc.x1 - vc.x0, static_cast<float> (owner.rowHeight - 1));
+                    }
+                }
+
             if (drumNames)
             {
                 g.setFont (font (type::caption - 1.0f));
@@ -298,6 +318,28 @@ namespace ms::app
                         g.drawText (keyLabel (inst, n.key), r.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
                     }
                 }
+
+            // Chord strip: the chord lane's chords across the top of the grid (ADR-0074).
+            if (owner.chordStrip && ! visibleChords.empty())
+            {
+                g.setColour (colour::panel.withAlpha (0.92f));
+                g.fillRect (0, 0, getWidth(), chordStripHeight);
+                for (const auto& vc : visibleChords)
+                {
+                    const auto r = juce::Rectangle<float> (vc.x0 + 1.0f, 2.0f, std::max (2.0f, vc.x1 - vc.x0 - 2.0f), static_cast<float> (chordStripHeight - 4));
+                    g.setColour (contentColour (model::harmony::chordColour (vc.chord)));
+                    g.fillRoundedRectangle (r, size::radiusSmall);
+                    if (r.getWidth() > 18.0f)
+                    {
+                        g.setColour (colour::onContent);
+                        g.setFont (font (type::caption, Weight::semibold));
+                        g.drawText (juce::String::fromUTF8 (model::harmony::chordName (vc.chord, vc.key).c_str()), r.reduced (4.0f, 0.0f),
+                                    juce::Justification::centredLeft, true);
+                    }
+                }
+                g.setColour (colour::hairline);
+                g.fillRect (0, chordStripHeight, getWidth(), 1);
+            }
 
             // Step record cursor
             if (owner.stepRecord)
@@ -467,7 +509,7 @@ namespace ms::app
                 owner.studio.checkpoint();
                 checkpointTaken = true;
                 const auto start = free ? std::max (0.0, owner.xToBeat (e.x)) : std::max (0.0, snapDown (owner.xToBeat (e.x), owner.snap, song.beatsPerBar()));
-                const auto key = owner.keyInScale (owner.yToKey (e.y), false, free);
+                const auto key = owner.keyInScale (owner.yToKey (e.y), false, free, start);
                 const auto id = song.addNote (pattern->id, inst, owner.newNote (start, owner.lastLength, key));
                 extendPatternToFit (start + owner.lastLength);
                 owner.selection = { id };
@@ -541,7 +583,7 @@ namespace ms::app
                 if (std::abs (at - lastPaintBeat) >= step - 1.0e-6)
                 {
                     lastPaintBeat = at;
-                    paintAt (at, owner.keyInScale (owner.yToKey (e.y), false, e.mods.isAltDown()));
+                    paintAt (at, owner.keyInScale (owner.yToKey (e.y), false, e.mods.isAltDown(), at));
                     owner.studio.changed();
                 }
                 return;
@@ -578,23 +620,23 @@ namespace ms::app
                 // Scale snap: notes that change pitch land on the key's nearest note in the drag's
                 // direction; a drag in time only never changes a pitch (ADR-0060).
                 const bool bypass = e.mods.isAltDown();
-                auto pitchFor = [&] (int original)
+                auto pitchFor = [&] (int original, double at)
                 {
                     const auto raw = juce::jlimit (0, 127, original + deltaKeys);
-                    return deltaKeys == 0 ? original : owner.keyInScale (raw, deltaKeys > 0, bypass);
+                    return deltaKeys == 0 ? original : owner.keyInScale (raw, deltaKeys > 0, bypass, at);
                 };
                 double furthest = 0.0;
                 for (auto& n : *list)
                     if (const auto it = originals.find (n.id); it != originals.end())
                     {
                         n.startBeat = std::max (0.0, it->second.startBeat + deltaBeats);
-                        n.key = pitchFor (it->second.key);
+                        n.key = pitchFor (it->second.key, n.startBeat);
                         furthest = std::max (furthest, n.startBeat + n.lengthBeats);
                     }
                 if (deltaKeys != lastPreviewDelta)
                 {
                     lastPreviewDelta = deltaKeys;
-                    preview (pitchFor (anchorKey));
+                    preview (pitchFor (anchorKey, anchorStart + deltaBeats));
                 }
                 extendPatternToFit (furthest);
             }
@@ -1530,9 +1572,11 @@ namespace ms::app
         refreshLaneBox();
         {
             // The Scale button shows the song key and lights up while notes snap to it (ADR-0060).
-            const auto songKey = studio.songKey();
             const auto pitched = activeKey().has_value();
-            scaleButton.setLabel (songKey ? "Scale: " + juce::String (model::scale::songKeyText (*songKey)) : juce::String ("Scale: none"));
+            const auto songKey = pitched ? activeKey() : studio.songKey();
+            scaleButton.setLabel (! songKey ? juce::String ("Scale: none")
+                                  : chordSnap && scaleSnap ? juce::String ("Snap: chord tones")
+                                  : "Scale: " + juce::String (model::scale::songKeyText (*songKey)));
             scaleButton.setToggleState (pitched && scaleSnap, juce::dontSendNotification);
             scaleButton.setTooltip (! songKey ? juce::String ("No song key yet. Click to set one: the piano roll then lights its scale and keeps notes in it")
                                   : ! pitched ? "Key " + juce::String (model::scale::songKeyName (*songKey)) + ". Drums ignore the key"
@@ -2155,13 +2199,81 @@ namespace ms::app
         const auto inst = studio.selectedInstrument();
         if (inst == model::invalidId || ! model::scale::isPitched (studio.project(), inst))
             return std::nullopt;
-        return studio.songKey();
+        if (! studio.songKey() && studio.project().keyChanges.empty())
+            return std::nullopt;
+        // After a key change the pattern follows the key where it first plays (ADR-0074).
+        return model::harmony::keyAt (studio.project(), patternSongStart().value_or (0.0));
     }
 
-    int PianoRollView::keyInScale (int key, bool preferUp, bool bypass) const
+    std::vector<PianoRollView::VisibleChord> PianoRollView::visibleChords (int width) const
+    {
+        std::vector<VisibleChord> out;
+        const auto& song = studio.project();
+        if (song.chords.empty() || ! activeKey())
+            return out;
+        const auto start = patternSongStart();
+        if (! start)
+            return out;
+        for (const auto& c : song.chords)
+        {
+            const auto x0 = static_cast<float> (beatToX (c.beat - *start));
+            const auto x1 = static_cast<float> (beatToX (c.beat + c.lengthBeats - *start));
+            if (x1 < 0.0f || x0 > static_cast<float> (width))
+                continue;
+            out.push_back ({ c, model::harmony::keyAt (song, c.beat), x0, x1 });
+        }
+        return out;
+    }
+
+    std::optional<double> PianoRollView::patternSongStart() const
+    {
+        const auto* p = pattern();
+        if (p == nullptr)
+            return std::nullopt;
+        std::optional<double> best;
+        for (const auto& t : studio.project().tracks)
+            for (const auto& c : t.clips)
+                if (c.kind == model::ClipKind::pattern && c.patternId == p->id)
+                {
+                    const auto zero = c.startBeat - c.patternOffsetBeats;
+                    if (! best || zero < *best)
+                        best = zero;
+                }
+        return best;
+    }
+
+    const model::ChordSymbol* PianoRollView::chordAtPatternBeat (double beat, model::scale::SongKey* keyOut) const
+    {
+        const auto& song = studio.project();
+        if (song.chords.empty())
+            return nullptr;
+        const auto start = patternSongStart();
+        if (! start)
+            return nullptr;
+        const auto at = *start + beat;
+        const auto* c = model::harmony::chordAt (song, at);
+        if (c != nullptr && keyOut != nullptr)
+            *keyOut = model::harmony::keyAt (song, c->beat);
+        return c;
+    }
+
+    int PianoRollView::keyInScale (int key, bool preferUp, bool bypass, double atBeat) const
     {
         if (! scaleSnap || bypass)
             return key;
+        if (chordSnap && atBeat >= 0.0 && activeKey())
+        {
+            model::scale::SongKey ck;
+            if (const auto* c = chordAtPatternBeat (atBeat, &ck))
+            {
+                const auto tones = model::harmony::pitchClasses (*c, ck);
+                // Nearest chord tone, ties going the way the note moves.
+                for (int d = 0; d <= 6; ++d)
+                    for (const auto k : preferUp ? std::array<int, 2> { key + d, key - d } : std::array<int, 2> { key - d, key + d })
+                        if (k >= 0 && k <= 127 && std::find (tones.begin(), tones.end(), ((k % 12) + 12) % 12) != tones.end())
+                            return k;
+            }
+        }
         const auto k = activeKey();
         return k ? model::scale::snapToKey (key, *k, preferUp) : key;
     }
@@ -2187,7 +2299,7 @@ namespace ms::app
     {
         using model::scale::Mode;
         using model::scale::SongKey;
-        enum { snapItem = 1, rowsItem, fitItem, clearItem, keyBase = 100, moveBase = 200 };
+        enum { snapItem = 1, rowsItem, fitItem, clearItem, chordSnapItem, stripItem, panelItem, keyBase = 100, moveBase = 200 };
         const auto current = studio.songKey();
         const bool pitched = activeKey().has_value();
 
@@ -2207,13 +2319,17 @@ namespace ms::app
         juce::PopupMenu m;
         if (current)
             m.addSectionHeader ("Key: " + juce::String (model::scale::songKeyName (*current)) + (pitched ? juce::String() : juce::String (" (drums ignore it)")));
-        m.addItem (snapItem, "Snap notes to the scale (hold Alt for any note)", current.has_value(), scaleSnap);
+        const bool hasChords = ! studio.project().chords.empty() && patternSongStart().has_value();
+        m.addItem (snapItem, "Snap notes to the scale (hold Alt for any note)", current.has_value(), scaleSnap && ! chordSnap);
+        m.addItem (chordSnapItem, "Snap notes to the chord's tones (chord lane)", current.has_value() && hasChords, scaleSnap && chordSnap);
+        m.addItem (stripItem, "Show the chords over the notes", ! studio.project().chords.empty(), chordStrip);
         m.addItem (rowsItem, "Light the scale's rows", current.has_value(), scaleRows);
         m.addItem (fitItem, selection.empty() ? "Move notes outside the key into it" : "Move selected notes outside the key into it", pitched);
         m.addSeparator();
         m.addSubMenu (current ? "Change key (notes stay)" : "Set the song key", keys);
         m.addSubMenu ("Change key and move the notes", move, current.has_value());
         m.addItem (clearItem, "No key", current.has_value());
+        m.addItem (panelItem, "Other scales and key changes...");
 
         juce::Component::SafePointer<PianoRollView> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&scaleButton), [safe] (int r)
@@ -2223,9 +2339,21 @@ namespace ms::app
             auto& v = *safe;
             if (r == snapItem)
             {
-                v.scaleSnap = ! v.scaleSnap;
+                v.scaleSnap = v.chordSnap ? true : ! v.scaleSnap;
+                v.chordSnap = false;
                 v.studio.setMessage (v.scaleSnap ? "Scale snap on: notes stay in the key (hold Alt for any note)" : "Scale snap off: any note");
             }
+            else if (r == chordSnapItem)
+            {
+                v.chordSnap = ! (v.scaleSnap && v.chordSnap);
+                v.scaleSnap = v.chordSnap ? true : v.scaleSnap;
+                v.studio.setMessage (v.chordSnap ? "Chord snap on: new and moved notes land on the tones of the chord above them (hold Alt for any note)"
+                                                 : "Chord snap off: notes snap to the scale");
+            }
+            else if (r == stripItem)
+                v.chordStrip = ! v.chordStrip;
+            else if (r == panelItem)
+                KeyPanel::open (v.studio, v.scaleButton, v.scaleButton.getLocalBounds(), 0.0);
             else if (r == rowsItem)
                 v.scaleRows = ! v.scaleRows;
             else if (r == fitItem)

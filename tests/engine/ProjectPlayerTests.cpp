@@ -1,5 +1,6 @@
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/Routing.h>
+#include <ms/model/Scales.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1617,4 +1618,48 @@ TEST_CASE ("The score log keeps every live note with its instrument and sample t
     CHECK (got[0].sample == 10);
     CHECK ((got[1].data[0] & 0xf0) == 0x80);
     CHECK (got[1].sample == static_cast<std::uint64_t> (2 * block + 5));
+}
+
+TEST_CASE ("Song transpose moves pitched instruments only (ADR-0074)", "[player][transpose]")
+{
+    auto song = model::Project::createDemo();
+    song.mixer[0].effects.clear();
+    for (auto& ch : song.mixer)
+        ch.sends.clear();
+    auto play = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        return render (player, static_cast<int> (sr * 2.0 / block));
+    };
+    const auto same = [] (const Render& a, const Render& b)
+    {
+        for (size_t i = 0; i < a.left.size(); ++i)
+            if (a.left[i] != b.left[i] || a.right[i] != b.right[i])
+                return false;
+        return true;
+    };
+
+    auto up = song;
+    up.transpose = 5;
+    const auto plain = play (song);
+    REQUIRE (plain.peak() > 0.01f);
+    CHECK_FALSE (same (plain, play (up)));
+
+    // Drums alone sound the same at any transpose.
+    auto drums = song;
+    for (auto& pattern : drums.patterns)
+    {
+        for (auto it = pattern.notes.begin(); it != pattern.notes.end();)
+            it = model::scale::isPitched (drums, it->first) ? pattern.notes.erase (it) : std::next (it);
+        for (auto it = pattern.steps.begin(); it != pattern.steps.end();)
+            it = model::scale::isPitched (drums, it->first) ? pattern.steps.erase (it) : std::next (it);
+    }
+    auto drumsUp = drums;
+    drumsUp.transpose = 5;
+    const auto d = play (drums);
+    REQUIRE (d.peak() > 0.01f);
+    CHECK (same (d, play (drumsUp)));
 }

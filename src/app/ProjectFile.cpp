@@ -1,4 +1,5 @@
 #include "ProjectFile.h"
+#include <ms/model/Scales.h>
 
 #include <ms/model/Controls.h>
 
@@ -694,6 +695,21 @@ namespace ms::app
         }
         if (p.chordLaneShown)
             set (root, "chordLaneShown", true);
+        // Key changes and playback transpose (optional keys, ADR-0074)
+        if (! p.keyChanges.empty())
+        {
+            juce::Array<var> keys;
+            for (const auto& k : p.keyChanges)
+            {
+                auto ko = obj();
+                set (ko, "beat", k.beat);
+                set (ko, "key", utf8 (k.key));
+                keys.add (ko);
+            }
+            set (root, "keyChanges", keys);
+        }
+        if (p.transpose != 0)
+            set (root, "transpose", p.transpose);
 
         // Video (optional key, ADR-0051)
         if (p.video)
@@ -1255,6 +1271,26 @@ namespace ms::app
                     p.chordParts.push_back (part);
             }
         p.chordLaneShown = flag (root["chordLaneShown"], false);
+        // Key changes (ADR-0074): unknown keys, beat 0 and extras past the limit are dropped.
+        if (const auto* arr = root["keyChanges"].getArray())
+            for (const auto& v : *arr)
+            {
+                if (p.keyChanges.size() >= model::Project::maxKeyChanges)
+                    break;
+                const auto beat = num (v["beat"], 0.0);
+                const auto key = model::scale::parseSongKey (str (v["key"]));
+                if (! std::isfinite (beat) || beat <= 1.0e-3 || beat > 1.0e6 || ! key)
+                    continue;
+                if (model::harmony::keyChangeAt (p, beat) != nullptr)
+                    continue;
+                p.keyChanges.push_back ({ p.newId(), beat, model::scale::songKeyText (*key) });
+            }
+        std::stable_sort (p.keyChanges.begin(), p.keyChanges.end(),
+                          [] (const model::KeyChange& a, const model::KeyChange& b) { return a.beat < b.beat; });
+        {
+            const auto t = num (root["transpose"], 0.0);
+            p.transpose = std::isfinite (t) ? std::clamp (static_cast<int> (std::lround (t)), -model::Project::maxTranspose, model::Project::maxTranspose) : 0;
+        }
 
         if (const auto* arr = root["tempoPoints"].getArray())
             for (const auto& v : *arr)

@@ -13,6 +13,29 @@ namespace ms::model::scale
     {
         constexpr std::array<int, 7> majorSteps { 0, 2, 4, 5, 7, 9, 11 };
         constexpr std::array<int, 7> minorSteps { 0, 2, 3, 5, 7, 8, 10 };
+        constexpr std::array<std::array<int, 7>, modeCount> modeSteps { {
+            majorSteps,
+            minorSteps,
+            { 0, 2, 3, 5, 7, 8, 11 },   // harmonic minor
+            { 0, 2, 3, 5, 7, 9, 11 },   // melodic minor
+            { 0, 2, 3, 5, 7, 9, 10 },   // Dorian
+            { 0, 1, 3, 5, 7, 8, 10 },   // Phrygian
+            { 0, 2, 4, 6, 7, 9, 11 },   // Lydian
+            { 0, 2, 4, 5, 7, 9, 10 },   // Mixolydian
+            { 0, 1, 3, 5, 6, 8, 10 },   // Locrian
+            { 0, 1, 4, 5, 7, 8, 10 }    // Phrygian dominant
+        } };
+        constexpr const char* modeNames[modeCount] { "Major", "Minor", "Harmonic minor", "Melodic minor", "Dorian",
+                                                     "Phrygian", "Lydian", "Mixolydian", "Locrian", "Phrygian dominant" };
+        // How each name is written after the tonic in a key ("D Dorian", "A harmonic minor").
+        constexpr const char* modeKeyNames[modeCount] { "major", "minor", "harmonic minor", "melodic minor", "Dorian",
+                                                        "Phrygian", "Lydian", "Mixolydian", "Locrian", "Phrygian dominant" };
+
+        int modeIndex (Mode m) noexcept
+        {
+            const auto i = static_cast<int> (m);
+            return i >= 0 && i < modeCount ? i : 0;
+        }
 
         // Key signatures of the 24 keys as songKeys() spells them (Gb major and D#m are written F# and Ebm).
         constexpr std::array<int, 12> majorFifths { 0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5 };
@@ -38,8 +61,30 @@ namespace ms::model::scale
 
     const std::array<int, 7>& intervals (Mode m) noexcept
     {
-        return m == Mode::major ? majorSteps : minorSteps;
+        return modeSteps[static_cast<size_t> (modeIndex (m))];
     }
+
+    std::string modeName (Mode m) { return modeNames[modeIndex (m)]; }
+
+    std::string modeMood (Mode m)
+    {
+        switch (m)
+        {
+            case Mode::major: return "Bright and settled";
+            case Mode::minor: return "Dark and inward";
+            case Mode::harmonicMinor: return "Minor with a raised 7th: a strong pull home, an exotic step";
+            case Mode::melodicMinor: return "Minor with a raised 6th and 7th: smooth and modern";
+            case Mode::dorian: return "Minor with a raised 6th: soulful, folk and funk";
+            case Mode::phrygian: return "Minor with a lowered 2nd: dark and Spanish-tinged";
+            case Mode::lydian: return "Major with a raised 4th: dreamy and floating";
+            case Mode::mixolydian: return "Major with a lowered 7th: loose, rock and blues";
+            case Mode::locrian: return "Diminished tonic: unstable, rarely a home";
+            case Mode::phrygianDominant: return "Major third over a lowered 2nd: flamenco and Middle Eastern colour";
+        }
+        return {};
+    }
+
+    bool hasMinorThird (Mode m) noexcept { return intervals (m)[2] == 3; }
 
     std::optional<SongKey> parseSongKey (std::string_view raw)
     {
@@ -69,26 +114,64 @@ namespace ms::model::scale
         else if (at < s.size() && s[at] == 'b') { --tonic; ++at; }
 
         const auto rest = s.substr (at);
+        const auto low = lower (rest);
         Mode mode;
-        if (rest.empty() || rest == "M" || lower (rest) == "maj" || lower (rest) == "major")
+        if (rest.empty() || rest == "M" || low == "maj" || low == "major" || low == "ionian")
             mode = Mode::major;
-        else if (rest == "m" || lower (rest) == "min" || lower (rest) == "minor" || lower (rest) == "-")
+        else if (rest == "m" || low == "min" || low == "minor" || low == "-" || low == "aeolian")
             mode = Mode::minor;
         else
-            return std::nullopt;
+        {
+            // The other modes, written out (spaces were removed above): "Dorian", "harmonic minor"...
+            int found = -1;
+            for (int i = 2; i < modeCount; ++i)
+            {
+                std::string name;
+                for (const char* c = modeKeyNames[i]; *c != '\0'; ++c)
+                    if (*c != ' ')
+                        name += static_cast<char> (std::tolower (static_cast<unsigned char> (*c)));
+                if (low == name)
+                    found = i;
+            }
+            if (low == "harmonicm" || low == "harm" || low == "hm") found = static_cast<int> (Mode::harmonicMinor);
+            if (low == "melodicm" || low == "mm") found = static_cast<int> (Mode::melodicMinor);
+            if (found < 0)
+                return std::nullopt;
+            mode = static_cast<Mode> (found);
+        }
         return SongKey { pc (tonic), mode };
+    }
+
+    int keySignatureFifths (SongKey k) noexcept
+    {
+        const auto t = pc (k.tonic);
+        switch (k.mode)
+        {
+            case Mode::major: return majorFifths[static_cast<size_t> (t)];
+            case Mode::minor:
+            case Mode::harmonicMinor:
+            case Mode::melodicMinor: return minorFifths[static_cast<size_t> (t)];
+            case Mode::phrygianDominant: return minorFifths[static_cast<size_t> (pc (t + 5))];
+            case Mode::dorian: return majorFifths[static_cast<size_t> (pc (t - 2))];
+            case Mode::phrygian: return majorFifths[static_cast<size_t> (pc (t - 4))];
+            case Mode::lydian: return majorFifths[static_cast<size_t> (pc (t - 5))];
+            case Mode::mixolydian: return majorFifths[static_cast<size_t> (pc (t - 7))];
+            case Mode::locrian: return majorFifths[static_cast<size_t> (pc (t - 11))];
+        }
+        return 0;
     }
 
     std::string songKeyText (SongKey k)
     {
         static constexpr const char* majors[] { "C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
         static constexpr const char* minors[] { "Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "G#m", "Am", "Bbm", "Bm" };
-        return k.mode == Mode::major ? majors[pc (k.tonic)] : minors[pc (k.tonic)];
-    }
-
-    int keySignatureFifths (SongKey k) noexcept
-    {
-        return k.mode == Mode::major ? majorFifths[static_cast<size_t> (pc (k.tonic))] : minorFifths[static_cast<size_t> (pc (k.tonic))];
+        if (k.mode == Mode::major) return majors[pc (k.tonic)];
+        if (k.mode == Mode::minor) return minors[pc (k.tonic)];
+        // Other modes: the tonic spelled for the mode's signature, then the mode written out.
+        static constexpr const char* sharps[] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        static constexpr const char* flats[] { "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B" };
+        const auto i = static_cast<size_t> (pc (k.tonic));
+        return std::string (keySignatureFifths (k) < 0 ? flats[i] : sharps[i]) + " " + modeKeyNames[modeIndex (k.mode)];
     }
 
     std::string pitchClassName (int pitchClass, SongKey k)
@@ -105,6 +188,8 @@ namespace ms::model::scale
         auto text = songKeyText (k);
         if (k.mode == Mode::minor)
             text.pop_back();
+        if (k.mode != Mode::major && k.mode != Mode::minor)
+            return text;
         return text + (k.mode == Mode::major ? " major" : " minor");
     }
 
@@ -126,13 +211,17 @@ namespace ms::model::scale
         midiKey = std::clamp (midiKey, 0, 127);
         if (inKey (midiKey, k))
             return midiKey;
-        // Both neighbours are in the key: neither scale has two semitones in a row.
-        const int first = preferUp ? midiKey + 1 : midiKey - 1;
-        const int second = preferUp ? midiKey - 1 : midiKey + 1;
-        if (first >= 0 && first <= 127 && inKey (first, k))
-            return first;
-        if (second >= 0 && second <= 127 && inKey (second, k))
-            return second;
+        // The nearest key note, a semitone away in every scale here except at the ends of the
+        // MIDI range next to a gap of three semitones (harmonic minor, Phrygian dominant).
+        for (int d = 1; d <= 3; ++d)
+        {
+            const int first = preferUp ? midiKey + d : midiKey - d;
+            const int second = preferUp ? midiKey - d : midiKey + d;
+            if (first >= 0 && first <= 127 && inKey (first, k))
+                return first;
+            if (second >= 0 && second <= 127 && inKey (second, k))
+                return second;
+        }
         return midiKey;
     }
 
@@ -211,13 +300,15 @@ namespace ms::model::scale
         degree = ((degree % 7) + 7) % 7;
         const auto q = qualityOn (degree, k);
         const auto root = pitchClassName (k.tonic + intervals (k.mode)[static_cast<size_t> (degree)], k);
-        const bool minor3 = q.third == 3, dim5 = q.fifth == 6;
+        const bool minor3 = q.third == 3, dim5 = q.fifth == 6, aug5 = q.fifth == 8;
         if (notes < 4)
-            return root + (dim5 ? "dim" : minor3 ? "m" : "");
-        if (dim5)
-            return root + "m7b5";
+            return root + (dim5 ? (minor3 ? "dim" : "b5") : aug5 ? "aug" : minor3 ? "m" : "");
+        if (dim5 && minor3)
+            return root + (q.seventh == 9 ? "dim7" : "m7b5");
+        if (aug5)
+            return root + (q.seventh == 11 ? "maj7#5" : "7#5");
         if (minor3)
-            return root + "m7";
+            return root + (q.seventh == 11 ? "mMaj7" : "m7");
         return root + (q.seventh == 11 ? "maj7" : "7");
     }
 
@@ -227,10 +318,12 @@ namespace ms::model::scale
         static constexpr const char* lowerCase[] { "i", "ii", "iii", "iv", "v", "vi", "vii" };
         degree = ((degree % 7) + 7) % 7;
         const auto q = qualityOn (degree, k);
-        const bool minor3 = q.third == 3, dim5 = q.fifth == 6;
+        const bool minor3 = q.third == 3, dim5 = q.fifth == 6, aug5 = q.fifth == 8;
         std::string out = minor3 ? lowerCase[degree] : upper[degree];
-        if (dim5)
-            out += notes < 4 ? "\xC2\xB0" : "\xC3\xB8" "7";   // degree sign, or half-diminished slashed o
+        if (dim5 && minor3)
+            out += notes < 4 ? "\xC2\xB0" : (q.seventh == 9 ? "\xC2\xB0" "7" : "\xC3\xB8" "7");   // diminished, or half-diminished slashed o
+        else if (aug5)
+            out += notes >= 4 ? (q.seventh == 11 ? "+maj7" : "+7") : "+";
         else if (notes >= 4)
             out += q.seventh == 11 ? "maj7" : "7";
         return out;

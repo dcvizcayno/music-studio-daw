@@ -1,4 +1,5 @@
 #include "TransportBar.h"
+#include "KeyPanel.h"
 
 #include <array>
 #include <cmath>
@@ -51,6 +52,22 @@ namespace ms::app
             studio.changed();
         };
         addAndMakeVisible (tempo);
+
+        transpose.setCaption ("Transpose");
+        transpose.setTooltip ("Plays every pitched instrument higher or lower by semitones (drums and audio stay). "
+                              "The notes themselves do not change. Double-click to type; 0 is off");
+        transpose.onGestureStart = [this] { studio.checkpoint(); };
+        transpose.onChange = [this] (double v)
+        {
+            const auto t = std::clamp (static_cast<int> (std::lround (v)), -model::Project::maxTranspose, model::Project::maxTranspose);
+            if (t == studio.project().transpose)
+                return;
+            studio.project().transpose = t;
+            studio.changed();
+            studio.setMessage (t == 0 ? juce::String ("Transpose off") : "Transpose " + juce::String (t > 0 ? "+" : "") + juce::String (t)
+                                                                           + " semitones (playback and export; notes unchanged)");
+        };
+        addAndMakeVisible (transpose);
         addAndMakeVisible (outputMeter);
 
         studio.addListener (this);
@@ -107,6 +124,8 @@ namespace ms::app
         undoButton.setEnabled (studio.canUndo());
         redoButton.setEnabled (studio.canRedo());
         tempo.setValue (studio.project().bpm);
+        transpose.setValue (studio.project().transpose);
+        transpose.setSuffix (studio.project().transpose > 0 ? " st" : studio.project().transpose < 0 ? " st" : "");
         repaint();
     }
 
@@ -185,7 +204,8 @@ namespace ms::app
         g.drawText (positionText, content.removeFromLeft (118.0f), juce::Justification::centredLeft);
         g.setColour (colour::textDim);
         g.setFont (monoFont (type::label));
-        g.drawText (timeText, content, juce::Justification::centredRight);
+        if (content.getWidth() >= 56.0f)   // a narrow window keeps the bars and drops the minutes
+            g.drawText (timeText, content, juce::Justification::centredRight);
 
         // Time signature
         auto sig = signatureArea.toFloat();
@@ -210,12 +230,14 @@ namespace ms::app
         auto keyContent = keyR.reduced (8.0f, 2.0f);
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption - 1.0f, Weight::semibold));
-        g.drawText ("KEY", keyContent.removeFromTop (12.0f), juce::Justification::centredLeft);
+        const auto t = studio.project().transpose;
+        g.drawText (t == 0 ? juce::String ("KEY") : "KEY  " + juce::String (t > 0 ? "+" : "") + juce::String (t) + " ST",
+                    keyContent.removeFromTop (12.0f), juce::Justification::centredLeft);
         if (const auto k = studio.songKey())
         {
             g.setColour (colour::text);
             g.setFont (monoFont (15.0f));
-            g.drawText (juce::String (model::scale::songKeyText (*k)), keyContent, juce::Justification::centredLeft);
+            g.drawFittedText (juce::String (model::scale::songKeyText (*k)), keyContent.toNearestInt(), juce::Justification::centredLeft, 1, 0.6f);
         }
         else
         {
@@ -267,7 +289,12 @@ namespace ms::app
         cpuArea = right.removeFromRight (64);
 
         // Centre cluster
-        const int clusterWidth = 7 * (b + 2) + 76 + 12 + 200 + 8 + 84 + 8 + 64 + 8 + 64;
+        const int clusterWidth = 7 * (b + 2) + 76 + 12 + 200 + 8 + 84 + 8 + 64 + 8 + 80 + 8 + 76;
+        // In a narrow window the position field gives way first (down to the bars alone), then
+        // the transpose field hides (ADR-0074).
+        const auto extra = std::max (0, clusterWidth - r.getWidth());
+        const auto positionWidth = std::max (124, 200 - extra);
+        const bool showTranspose = extra <= 200 - 124;
         auto cluster = r.withSizeKeepingCentre (std::min (clusterWidth, r.getWidth()), r.getHeight());
         startButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         stopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
@@ -277,13 +304,16 @@ namespace ms::app
         loopButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         metronomeButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (2);
         recordOptionsButton.setBounds (cluster.removeFromLeft (b)); cluster.removeFromLeft (12);
-        positionArea = cluster.removeFromLeft (200);
+        positionArea = cluster.removeFromLeft (positionWidth);
         cluster.removeFromLeft (8);
         tempo.setBounds (cluster.removeFromLeft (84));
         cluster.removeFromLeft (8);
         signatureArea = cluster.removeFromLeft (64);
         cluster.removeFromLeft (8);
-        keyArea = cluster.removeFromLeft (64);
+        keyArea = cluster.removeFromLeft (80);
+        cluster.removeFromLeft (8);
+        transpose.setVisible (showTranspose);
+        transpose.setBounds (cluster.removeFromLeft (76));
     }
 
     void TransportBar::showRecordOptions()
@@ -480,7 +510,7 @@ namespace ms::app
         using model::scale::Mode;
         using model::scale::SongKey;
         const auto current = studio.songKey();
-        constexpr int majorBase = 1, minorBase = 13, moveBase = 100, clearId = 200, infoId = 201;
+        constexpr int majorBase = 1, minorBase = 13, moveBase = 100, clearId = 200, infoId = 201, panelId = 202, transposeBase = 300;
 
         // Majors and minors side by side, each in circle-of-semitones order.
         juce::PopupMenu m;
@@ -508,6 +538,12 @@ namespace ms::app
             move.addItem (moveBase + i, juce::String (model::scale::songKeyName (k)), current.has_value() && current != k);
         }
         m.addSubMenu ("Change key and move the notes", move, current.has_value());
+        m.addItem (panelId, "Other scales and key changes...");
+        juce::PopupMenu shift;
+        for (int t = model::Project::maxTranspose; t >= -model::Project::maxTranspose; --t)
+            shift.addItem (transposeBase + t, t == 0 ? juce::String ("Off") : juce::String (t > 0 ? "+" : "") + juce::String (t) + " semitones",
+                           true, studio.project().transpose == t);
+        m.addSubMenu ("Transpose playback (notes stay)", shift);
         m.addItem (clearId, "No key (turns scale snap off)", current.has_value());
         m.addSeparator();
         m.addItem (infoId, "Song info...");
@@ -536,6 +572,15 @@ namespace ms::app
             {
                 st.setSongKey (std::nullopt);
                 st.setMessage ("The song has no key now");
+            }
+            else if (r >= transposeBase - model::Project::maxTranspose && r <= transposeBase + model::Project::maxTranspose)
+            {
+                st.checkpoint();
+                safe->transpose.setValue (r - transposeBase, true);
+            }
+            else if (r == panelId)
+            {
+                KeyPanel::open (st, *safe, safe->keyArea, 0.0);
             }
             else if (r == infoId && safe->onSongInfo)
             {
