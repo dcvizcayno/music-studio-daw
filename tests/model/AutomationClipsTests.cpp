@@ -127,11 +127,13 @@ TEST_CASE ("Automation clips: converting a lane, making a clip unique and cleani
     CHECK (c->lengthBeats == Approx (4.0)); // to the bar after the last
     CHECK (played (s.p, pan, 6.0) == Approx (before));
 
-    // Two clips share one curve until one is made unique.
+    // Two clips share one curve until one is made unique. (Read the curve id first: duplicating
+    // can move the track's clips, so `c` must not be used after it.)
+    const auto curveId = c->automationId;
     const auto copy = editing::duplicate (s.p, { clip });
     REQUIRE (copy.size() == 1);
     const auto shared = s.p.findClip (copy[0])->automationId;
-    CHECK (shared == c->automationId);
+    CHECK (shared == curveId);
     CHECK (autoclips::uses (s.p, shared) == 2);
     const auto own = autoclips::makeUnique (s.p, copy[0]);
     REQUIRE (own != invalidId);
