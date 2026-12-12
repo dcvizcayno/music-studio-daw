@@ -472,6 +472,18 @@ namespace ms::engine
         return channel >= 0 && channel < numChannels ? latencyReport[static_cast<size_t> (channel)] : 0;
     }
 
+    int ProjectPlayer::readSpectrum (float* dest, int count) const noexcept
+    {
+        if (dest == nullptr || count <= 0)
+            return 0;
+        const auto end = spectrumWritten.load (std::memory_order_acquire);
+        const auto n = static_cast<int> (std::min<std::uint64_t> ({ end, static_cast<std::uint64_t> (count),
+                                                                     static_cast<std::uint64_t> (spectrumCapacity) }));
+        for (int i = 0; i < n; ++i)
+            dest[i] = spectrumRing[static_cast<size_t> ((end - static_cast<std::uint64_t> (n) + static_cast<std::uint64_t> (i)) % spectrumCapacity)].load (std::memory_order_relaxed);
+        return n;
+    }
+
     LevelReading ProjectPlayer::takeChannelPeak (int channel) noexcept
     {
         if (channel < 0 || channel >= numChannels)
@@ -2259,6 +2271,13 @@ namespace ms::engine
 
             storeMax (peaks[static_cast<size_t> (c)].left, peakL);
             storeMax (peaks[static_cast<size_t> (c)].right, peakR);
+            if (c == spectrumChannel.load (std::memory_order_relaxed))
+            {
+                auto at = spectrumWritten.load (std::memory_order_relaxed);
+                for (int i = 0; i < n; ++i, ++at)
+                    spectrumRing[static_cast<size_t> (at % spectrumCapacity)].store (0.5f * (l[i] + r[i]), std::memory_order_relaxed);
+                spectrumWritten.store (at, std::memory_order_release);
+            }
 
             for (const auto& sd : state.sends)
                 if (! sd.preFader)

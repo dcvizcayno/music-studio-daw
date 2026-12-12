@@ -11,10 +11,10 @@
 namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
-    enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift };
+    enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq };
 
-    inline constexpr std::array<EffectType, 11> allEffectTypes {
-        EffectType::eq, EffectType::filter, EffectType::compressor, EffectType::gate, EffectType::limiter,
+    inline constexpr std::array<EffectType, 12> allEffectTypes {
+        EffectType::eq, EffectType::studioEq, EffectType::filter, EffectType::compressor, EffectType::gate, EffectType::limiter,
         EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::phaser, EffectType::saturator,
         EffectType::pitchShift };
 
@@ -37,7 +37,7 @@ namespace ms::dsp
     [[nodiscard]] const std::vector<ParamSpec>& paramSpecs (EffectType);
     [[nodiscard]] int paramIndex (EffectType, std::string_view id) noexcept;  ///< -1 if unknown
 
-    inline constexpr int maxParams = 8;
+    inline constexpr int maxParams = 32;   ///< the Studio EQ has the most (23)
 
     /** One built-in effect instance.
         Threading: prepare() and reset() on a non-audio thread while the effect is not processing.

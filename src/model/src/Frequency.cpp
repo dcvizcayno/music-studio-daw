@@ -1,0 +1,201 @@
+#include <ms/model/Frequency.h>
+#include <ms/model/Routing.h>
+#include <ms/model/Stage.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+
+namespace ms::model::frequency
+{
+    namespace
+    {
+        using roles::Role;
+
+        struct Entry { Role role; RoleAdvice advice; int priority; };
+        // Our own starting points, from common mixing practice. Ranges in Hz.
+        const std::array<Entry, 25> table { {
+            { Role::none,           { 0,   {},              {},             "" }, 0 },
+            { Role::leadVocal,      { 90,  { 150, 1000 },   { 2000, 5000 },  "The words live between 2 and 5 kHz; clear room for them there before boosting anything." }, 10 },
+            { Role::backingVocal,   { 150, { 200, 1500 },   { 3000, 8000 },  "Keep backing vocals thinner than the lead: a higher low cut and a little less around 3 kHz." }, 6 },
+            { Role::kick,           { 30,  { 40, 100 },     { 2000, 5000 },  "The weight is at 40 to 100 Hz and the click at 2 to 5 kHz; decide with the bass who owns the lowest octave." }, 9 },
+            { Role::snare,          { 80,  { 150, 300 },    { 2000, 6000 },  "Body around 200 Hz, crack between 2 and 6 kHz." }, 8 },
+            { Role::hiHat,          { 300, { 6000, 14000 }, { 8000, 12000 }, "Nothing useful lives low in a hi-hat; a high low cut keeps it out of the vocal's way." }, 3 },
+            { Role::toms,           { 60,  { 80, 300 },     { 3000, 5000 },  "Toms ring in the low mids; the attack sits around 3 to 5 kHz." }, 4 },
+            { Role::cymbals,        { 300, { 3000, 16000 }, { 8000, 14000 }, "Cymbals are mostly air; cut the lows and watch harshness around 3 kHz." }, 3 },
+            { Role::percussion,     { 150, { 300, 6000 },   { 2000, 8000 },  "Percussion adds rhythm above the drums; keep it out of the low mids." }, 3 },
+            { Role::drumBus,        { 25,  { 40, 8000 },    { 2000, 5000 },  "Shape the kit as a whole here; fix single drums on their own channels." }, 7 },
+            { Role::bass,           { 30,  { 40, 250 },     { 700, 1500 },   "The notes are heard at 700 Hz to 1.5 kHz, especially on small speakers; the weight is below 250 Hz." }, 9 },
+            { Role::sub,            { 25,  { 25, 80 },      { 40, 60 },      "A sub is felt more than heard; keep everything else out of its octave." }, 8 },
+            { Role::piano,          { 60,  { 100, 4000 },   { 1000, 4000 },  "A piano covers most of the range; thin its lows when the bass plays." }, 5 },
+            { Role::keys,           { 100, { 200, 4000 },   { 1000, 3000 },  "Keys fill the middle; cut lows so they sit above the bass." }, 4 },
+            { Role::organ,          { 80,  { 100, 3000 },   { 800, 2500 },   "Organs build up in the low mids; a small dip around 300 Hz often clears the mix." }, 4 },
+            { Role::pad,            { 150, { 200, 5000 },   { 1000, 4000 },  "Pads fill space; cut the lows hard so kick and bass stay clear." }, 2 },
+            { Role::synthLead,      { 120, { 300, 5000 },   { 1500, 4000 },  "A lead synth competes with the vocal around 2 kHz; let it give way when both play." }, 7 },
+            { Role::pluck,          { 150, { 300, 6000 },   { 2000, 6000 },  "Plucks are mostly attack; they need little below 200 Hz." }, 3 },
+            { Role::acousticGuitar, { 100, { 150, 5000 },   { 3000, 6000 },  "The body booms around 200 Hz; the strings sparkle at 3 to 6 kHz." }, 5 },
+            { Role::electricGuitar, { 90,  { 150, 4000 },   { 1500, 3500 },  "Rhythm guitars crowd the vocal around 2 to 3 kHz; pan them out and dip there if needed." }, 5 },
+            { Role::leadGuitar,     { 100, { 300, 5000 },   { 1500, 4000 },  "A lead guitar takes the vocal's place between lines; keep it out of the way while the vocal sings." }, 7 },
+            { Role::strings,        { 100, { 200, 6000 },   { 2000, 6000 },  "Strings fill the middle and the top; cut their lows under a busy mix." }, 4 },
+            { Role::brass,          { 100, { 200, 5000 },   { 1000, 3000 },  "Brass is loud at 1 to 3 kHz; watch it against the vocal." }, 4 },
+            { Role::woodwind,       { 120, { 250, 6000 },   { 1500, 4000 },  "Woodwinds sit with the vocal; give one of them the space at a time." }, 4 },
+            { Role::fx,             { 200, { 300, 10000 },  {},              "Effects and risers rarely need lows; cut them so they never cloud the beat." }, 1 },
+        } };
+
+        const Entry& entryFor (Role r) noexcept
+        {
+            for (const auto& e : table)
+                if (e.role == r)
+                    return e;
+            return table.front();
+        }
+
+        bool validChannel (const Project& p, int c) noexcept { return c > 0 && c < static_cast<int> (p.mixer.size()); }
+
+        // The Studio EQ's bells (bands 2 to 6) and their default frequencies (dsp::studioEq).
+        constexpr std::array<double, 5> bellDefaults { 150.0, 350.0, 1000.0, 3000.0, 5000.0 };
+
+        std::string hz (double f)
+        {
+            char buf[32];
+            if (f >= 1000.0)
+                std::snprintf (buf, sizeof buf, f >= 10000.0 ? "%.0f kHz" : "%.1f kHz", f / 1000.0);
+            else
+                std::snprintf (buf, sizeof buf, "%.0f Hz", f);
+            std::string s (buf);
+            if (const auto at = s.find (".0 kHz"); at != std::string::npos)
+                s.erase (at, 2);
+            return s;
+        }
+    }
+
+    const RoleAdvice& advice (roles::Role r) noexcept { return entryFor (r).advice; }
+    int priority (roles::Role r) noexcept { return entryFor (r).priority; }
+
+    int studioEqSlot (const Project& p, int channel)
+    {
+        if (! validChannel (p, channel))
+            return -1;
+        const auto& fx = p.mixer[static_cast<size_t> (channel)].effects;
+        for (size_t i = 0; i < fx.size(); ++i)
+            if (fx[i].type == studioEqType)
+                return static_cast<int> (i);
+        return -1;
+    }
+
+    int ensureStudioEq (Project& p, int channel)
+    {
+        if (const auto slot = studioEqSlot (p, channel); slot >= 0)
+            return slot;
+        if (! validChannel (p, channel))
+            return -1;
+        auto& fx = p.mixer[static_cast<size_t> (channel)].effects;
+        if (static_cast<int> (fx.size()) >= MixerChannel::maxEffects)
+            return -1;
+        Effect e;
+        e.id = p.newId();
+        e.type = studioEqType;
+        fx.insert (fx.begin(), e);   // first, so later compression hears the cleaned-up signal
+        return 0;
+    }
+
+    float lowCutOf (const Project& p, int channel)
+    {
+        float best = 20.0f;
+        if (! validChannel (p, channel))
+            return best;
+        for (const auto& e : p.mixer[static_cast<size_t> (channel)].effects)
+            if (! e.bypassed && (e.type == studioEqType || e.type == "eq"))
+                if (const auto it = e.params.find ("lowCut"); it != e.params.end())
+                    best = std::max (best, it->second);
+        return best;
+    }
+
+    bool setLowCut (Project& p, int channel, float hz)
+    {
+        const auto slot = ensureStudioEq (p, channel);
+        if (slot < 0)
+            return false;
+        p.mixer[static_cast<size_t> (channel)].effects[static_cast<size_t> (slot)].params["lowCut"] = std::clamp (hz, 20.0f, 1000.0f);
+        return true;
+    }
+
+    std::vector<int> lowCutChannels (const Project& p)
+    {
+        std::vector<int> out;
+        for (const auto c : stage::stageChannels (p))
+            if (advice (roles::channelRole (p, c).role).lowCutHz >= 60.0)
+                out.push_back (c);
+        return out;
+    }
+
+    bool lowCutsSet (const Project& p)
+    {
+        const auto list = lowCutChannels (p);
+        return ! list.empty() && std::all_of (list.begin(), list.end(), [&p] (int c)
+        {
+            return lowCutOf (p, c) >= 0.5 * advice (roles::channelRole (p, c).role).lowCutHz;
+        });
+    }
+
+    int givesWay (roles::Role a, roles::Role b) noexcept
+    {
+        const auto pa = priority (a), pb = priority (b);
+        return pa == pb ? -1 : (pa < pb ? 0 : 1);
+    }
+
+    std::string adviceFor (const Project& p, const Clash& clash)
+    {
+        if (! validChannel (p, clash.a) || ! validChannel (p, clash.b))
+            return {};
+        const auto ra = roles::channelRole (p, clash.a).role, rb = roles::channelRole (p, clash.b).role;
+        const auto& na = p.mixer[static_cast<size_t> (clash.a)].name;
+        const auto& nb = p.mixer[static_cast<size_t> (clash.b)].name;
+        const auto centre = std::sqrt (std::max (1.0, clash.band.lowHz) * std::max (1.0, clash.band.highHz));
+        const auto lowEnd = clash.band.highHz <= 160.0;
+        const auto kickAndBass = (ra == Role::kick && (rb == Role::bass || rb == Role::sub))
+                              || (rb == Role::kick && (ra == Role::bass || ra == Role::sub));
+        if (kickAndBass && lowEnd)
+            return na + " and " + nb + " share the lowest octave. Let one own it (often the kick around 60 Hz, the bass just above), "
+                   "or duck the bass from the kick with a sidechain compressor.";
+        const auto way = givesWay (ra, rb);
+        if (way < 0)
+            return na + " and " + nb + " both fill " + hz (clash.band.lowHz) + " to " + hz (clash.band.highHz)
+                   + ". Dip one of them by 2 to 3 dB around " + hz (centre) + ", or move them apart on the Stage.";
+        const auto& loser = way == 0 ? na : nb;
+        const auto& winner = way == 0 ? nb : na;
+        return "Dip " + loser + " by 2 to 3 dB around " + hz (centre) + " so " + winner + " comes through.";
+    }
+
+    int applyDip (Project& song, int channel, double hzAt, float gainDb, float q)
+    {
+        auto p = song;
+        const auto slot = ensureStudioEq (p, channel);
+        if (slot < 0)
+            return -1;
+        auto& params = p.mixer[static_cast<size_t> (channel)].effects[static_cast<size_t> (slot)].params;
+        auto value = [&params] (const std::string& id, double fallback)
+        {
+            const auto it = params.find (id);
+            return it == params.end() ? fallback : static_cast<double> (it->second);
+        };
+        int best = -1, bestFree = -1;
+        double bestDist = 1.0e9, bestFreeDist = 1.0e9;
+        for (int b = 0; b < 5; ++b)
+        {
+            const auto n = std::to_string (b + 2);
+            const auto f = value ("f" + n, bellDefaults[static_cast<size_t> (b)]);
+            const auto dist = std::abs (std::log2 (f / std::max (1.0, hzAt)));
+            if (dist < bestDist) { bestDist = dist; best = b; }
+            if (std::abs (value ("g" + n, 0.0)) < 0.01 && dist < bestFreeDist) { bestFreeDist = dist; bestFree = b; }
+        }
+        const auto band = bestFree >= 0 ? bestFree : best;
+        const auto n = std::to_string (band + 2);
+        params["f" + n] = static_cast<float> (std::clamp (hzAt, 20.0, 20000.0));
+        params["g" + n] = std::clamp (gainDb, -18.0f, 18.0f);
+        params["q" + n] = std::clamp (q, 0.3f, 10.0f);
+        song = std::move (p);
+        return band + 2;
+    }
+}

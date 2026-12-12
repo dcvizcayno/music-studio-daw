@@ -1,5 +1,6 @@
 #include <ms/model/Roles.h>
 #include "MixerView.h"
+#include "FrequencyView.h"
 #include "StageView.h"
 
 #include "EffectEditor.h"
@@ -1450,8 +1451,15 @@ namespace ms::app
         addChildComponent (*stage);
         stageButton.setLabel ("Stage");
         stageButton.setFlat (true);
-        stageButton.onClick = [this] { setStageMode (! stageMode); };
+        stageButton.onClick = [this] { setMode (viewMode == Mode::stage ? Mode::strips : Mode::stage); };
         addAndMakeVisible (stageButton);
+        frequency = std::make_unique<FrequencyView> (studio);
+        frequency->currentChannel = [this] { return current; };
+        addChildComponent (*frequency);
+        frequencyButton.setLabel ("Frequency");
+        frequencyButton.setFlat (true);
+        frequencyButton.onClick = [this] { setMode (viewMode == Mode::frequency ? Mode::strips : Mode::frequency); };
+        addAndMakeVisible (frequencyButton);
 
         panelButton.setLabel ("Panel");
         panelButton.setFlat (true);
@@ -1596,6 +1604,11 @@ namespace ms::app
             stage->resized();   // refreshes the buttons for the new channel
             stage->repaint();
         }
+        if (frequency != nullptr)
+        {
+            frequency->resized();
+            frequency->repaint();
+        }
     }
 
     void MixerView::moveCurrent (int direction)
@@ -1692,7 +1705,7 @@ namespace ms::app
         drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
         g.setColour (colour::hairline);
         g.fillRect (master->getX() - space::sm, headerBarHeight, 1, getHeight() - headerBarHeight);
-        if (stageMode)
+        if (viewMode != Mode::strips)
             return;
         if (leftRow->getWidth() > 0)
             g.fillRect (leftRow->getRight(), headerBarHeight, 1, getHeight() - headerBarHeight);
@@ -1704,9 +1717,10 @@ namespace ms::app
     {
         auto r = getLocalBounds();
         r.removeFromTop (headerBarHeight);
-        // The Stage needs the width; its side column shows the selected channel's placement.
-        panel->setVisible (panelShown && ! stageMode);
-        if (panelShown && ! stageMode)
+        // The Stage and Frequency views need the width; their side columns replace the channel panel.
+        const auto strips = viewMode == Mode::strips;
+        panel->setVisible (panelShown && strips);
+        if (panelShown && strips)
             panel->setBounds (r.removeFromRight (ChannelPanel::preferredWidth));
         master->setBounds (r.removeFromRight (size::stripWidth + 34).reduced (space::sm, space::sm));
         r.removeFromRight (space::sm);
@@ -1722,20 +1736,23 @@ namespace ms::app
             rightWidth = static_cast<int> (rightWidth * scale);
         }
         stage->setBounds (r);
-        stage->setVisible (stageMode);
+        stage->setVisible (viewMode == Mode::stage);
+        frequency->setBounds (r);
+        frequency->setVisible (viewMode == Mode::frequency);
         for (juce::Component* c : { static_cast<juce::Component*> (leftRow.get()), static_cast<juce::Component*> (rightRow.get()),
                                     static_cast<juce::Component*> (&viewport) })
-            c->setVisible (! stageMode);
+            c->setVisible (strips);
         leftRow->setBounds (r.removeFromLeft (leftWidth).withHeight (r.getHeight()));
         rightRow->setBounds (r.removeFromRight (rightWidth));
         viewport.setBounds (r);
     }
 
-    void MixerView::setStageMode (bool on)
+    void MixerView::setMode (Mode m)
     {
-        stageMode = on;
-        stageButton.setToggleState (on, juce::dontSendNotification);
-        panelButton.setEnabled (! on);   // the Stage's own side column replaces the channel panel
+        viewMode = m;
+        stageButton.setToggleState (m == Mode::stage, juce::dontSendNotification);
+        frequencyButton.setToggleState (m == Mode::frequency, juce::dontSendNotification);
+        panelButton.setEnabled (m == Mode::strips);   // the modes' own side columns replace the channel panel
         layoutRows();
         repaint();
     }
@@ -1749,6 +1766,8 @@ namespace ms::app
         panelButton.setToggleState (panelShown, juce::dontSendNotification);
         bar.removeFromRight (space::xs);
         stageButton.setBounds (bar.removeFromRight (80));
+        bar.removeFromRight (space::xs);
+        frequencyButton.setBounds (bar.removeFromRight (108));
         layoutRows();
         rebuild();
     }

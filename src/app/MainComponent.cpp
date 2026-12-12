@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "GuideLibrary.h"
 
+#include <ms/model/Frequency.h>
 #include <ms/model/Stage.h>
 #include "views/ExportDialog.h"
 #include "views/SongInfoDialog.h"
@@ -24,6 +25,7 @@
 #include "AppLog.h"
 #include "ui/LookAndFeel.h"
 #include "views/EffectEditor.h"
+#include "views/FrequencyView.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -350,12 +352,12 @@ namespace ms::app
                 }
                 return;
             }
-        if (view == "stage")
+        if (view == "stage" || view == "frequency")
         {
             if (arrangementHidden)
                 setArrangementShown (1);
             showDock (Dock::mixer);
-            mixer.setStageMode (true);
+            mixer.setMode (view == "stage" ? MixerView::Mode::stage : MixerView::Mode::frequency);
             return;
         }
         if (view == "arrangement" && arrangementHidden)
@@ -437,6 +439,12 @@ namespace ms::app
             studio.changed();
             studio.setMessage (n == 0 ? juce::String ("No channel has a role yet: set one with the mixer strip menu > Role")
                                       : "Placed " + juce::String (n) + (n == 1 ? " channel" : " channels") + " by role (Ctrl+Z undoes it)");
+            return;
+        }
+        if (name == "findClashes")
+        {
+            showGuideView ("frequency");
+            mixer.frequencyView().findClashes();
             return;
         }
         if (name == "showDock")
@@ -2607,6 +2615,52 @@ namespace ms::app
                 setLook (guideLook, false);
                 toggleGuides();
                 mixer.setStageMode (false);
+
+                // Frequency (ADR-0080): the lead vocal's spectrum, a Studio EQ with a low cut, a dip and a
+                // presence lift, its role zones, and the clashes it has with the pad and an electric guitar.
+                const auto vocal = channelNamed ("Lead vocal");
+                if (vocal > 0)
+                {
+                    (void) model::frequency::setLowCut (s, vocal, 90.0f);
+                    auto& eqParams = s.mixer[static_cast<size_t> (vocal)].effects.front().params;
+                    eqParams["f3"] = 320.0f; eqParams["g3"] = -3.0f; eqParams["q3"] = 1.4f;
+                    eqParams["f5"] = 3200.0f; eqParams["g5"] = 2.0f; eqParams["q5"] = 0.9f;
+                    studio.changed();
+                    showGuideView ("frequency");
+                    mixer.selectChannel (vocal);
+                    // A sung note: harmonics of 196 Hz with a little breath, louder around the 3 kHz presence range.
+                    std::vector<float> voice (4096);
+                    juce::Random noise (7);
+                    for (size_t i = 0; i < voice.size(); ++i)
+                    {
+                        double v = 0.0;
+                        for (int h = 1; h <= 60; ++h)
+                        {
+                            const auto f = 196.0 * h;
+                            const auto formant = 1.0 + 2.5 * std::exp (-std::pow (std::log2 (f / 3000.0), 2.0) * 4.0) + 1.5 * std::exp (-std::pow (std::log2 (f / 600.0), 2.0) * 3.0);
+                            v += formant / h * std::sin (juce::MathConstants<double>::twoPi * f * static_cast<double> (i) / 48000.0 + h);
+                        }
+                        voice[i] = static_cast<float> (0.08 * v + 0.004 * (noise.nextFloat() - 0.5f));
+                    }
+                    mixer.frequencyView().holdSpectrum (voice, 48000.0);
+                    std::vector<model::frequency::Clash> found;
+                    if (const auto pad = channelNamed ("Pad"); pad > 0)
+                        found.push_back ({ vocal, pad, { 250.0, 500.0 }, 0.72f });
+                    if (const auto gtr = channelNamed ("Electric gtr"); gtr > 0)
+                        found.push_back ({ vocal, gtr, { 2000.0, 4000.0 }, 0.41f });
+                    mixer.frequencyView().showClashes (vocal, found);
+                    mixer.frequencyView().selectHandle (4);   // band 3, the dip
+                    showGuide ("frequency");
+                    guides.expandStep (4);
+                    for (const auto& look : looks())
+                    {
+                        setLook (look.id, false);
+                        shoot ("71-frequency-" + look.id);
+                    }
+                    setLook (guideLook, false);
+                    toggleGuides();
+                    mixer.setStageMode (false);
+                }
             }
             studio.project() = before;
             loopFile.deleteFile();

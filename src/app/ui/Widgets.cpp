@@ -675,6 +675,7 @@ namespace ms::ui
         juce::Path mono()      { return line ("M3 7 L9 12 L3 17 M21 7 L15 12 L21 17 M9 12 H15"); }
         juce::Path reference() { return line ("M3 9 H5 L6.5 6 L8.5 12 L10 9 H11 M13 15 H15 L16.5 12 L18.5 18 L20 15 H21 M12 4 V20"); }
         juce::Path stage()     { return withCircle (line ("M3 18 A9 9 0 0 1 21 18 M7.5 18 A4.5 4.5 0 0 1 16.5 18"), 12.0f, 9.0f, 1.6f, true); }
+        juce::Path eqCurve()   { return line ("M2 14 H5 C7.5 14 7.5 6 10 6 S12.5 14 15 14 C16.5 14 16.5 17 18 17 S19.5 14 22 14"); }
         juce::Path clash()     { return line ("M2 18 C4.5 18 5.5 8 8 8 S11 18 14 18 M9 18 C11.5 18 12.5 8 15 8 S18.5 18 22 18"); }
         juce::Path check()     { return line ("M5 12.5 L9.5 17 L19 7.5", 2.0f); }
         juce::Path alert()     { return withCircle (line ("M12 6 V14", 2.2f), 12.0f, 18.0f, 1.3f, true); }

@@ -11,7 +11,7 @@ target_link_libraries(ms_setup PUBLIC ms_juce)
 ms_enable_warnings(ms_setup)
 
 # Offline export (formats, stems, normalizing, Release Check), separate so tests can use it.
-add_library(ms_export STATIC Export.cpp PdfWriter.cpp MixAnalysis.cpp MasterAnalysis.cpp)
+add_library(ms_export STATIC Export.cpp PdfWriter.cpp MixAnalysis.cpp MasterAnalysis.cpp FrequencyAnalysis.cpp)
 target_include_directories(ms_export PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_export PUBLIC ms_engine_juce ms_dsp ms_model ms_core ms_juce)
 ms_enable_warnings(ms_export)
@@ -52,7 +52,8 @@ juce_add_binary_data(ms_guide_data
     NAMESPACE GuideData
     SOURCES
         ${PROJECT_SOURCE_DIR}/resources/guides/mastering.json
-        ${PROJECT_SOURCE_DIR}/resources/guides/stage.json)
+        ${PROJECT_SOURCE_DIR}/resources/guides/stage.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/frequency.json)
 add_library(ms_guides STATIC GuideLibrary.cpp)
 target_include_directories(ms_guides PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_guides PUBLIC ms_model ms_juce PRIVATE ms_guide_data)
@@ -115,6 +116,7 @@ target_sources(MusicStudio PRIVATE
     views/GuidePanel.cpp
     views/MasterView.cpp
     views/StageView.cpp
+    views/FrequencyView.cpp
     views/ChordsView.cpp
     views/RoutingView.cpp
     views/VideoViews.cpp
