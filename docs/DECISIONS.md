@@ -839,8 +839,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Live playing on a MIDI keyboard is not transposed (only the song's notes).
   - Tests: `tests/model/KeyChangeTests.cpp`, the ten-scale test in `ScalesTests.cpp`, `SongInfoTests.cpp`, key changes in `NotationTests.cpp`, file round-trip in `ProjectFileTests.cpp`, transpose in `ProjectPlayerTests.cpp`. Screenshots 57 (key change, all looks), 58 (Key panel, all looks), 59 (piano roll chord strip).
 
----
-
 ## ADR-0075: Main swing, tap tempo, pattern time signatures, templates, zipped projects, undo history and export tail
 
 - **Status:** Accepted (12 Dec 2026, increment 7, the last, of the FL workflow build plan, from Daniel's Keep marks on the Transport, Song and project, and Export rows). Behaviour follows the public Image-Line manual; the look, names and code are our own. Save new version (Ctrl+N in the FL layout) already shipped with ADR-0064.
@@ -854,6 +852,22 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - **Undo history.** Edit > Undo history lists the kept steps, newest first, with the current one ticked and undone ones marked; picking one jumps there in one move. Undo keeps whole copies of the song, so each step is named by comparing the copy before with the one after (`model::history::describe`, "Notes in Beat", "Add track Vocals", "Tempo 128 BPM"); every model struct got a defaulted `operator==` for this.
   - **Export tail.** The export dialog's Tail: leave the ring-out (2 s, as before), wrap it onto the start (the file is exactly the range long and loops seamlessly; this renders twice) or cut at the end. Stems follow the same choice.
 - **Consequences:** Songs that use swing, channel swing mix or a pattern meter add `swing`, `swingMix` and a pattern `timeSignature`; older builds ignore them and play straight. Songs without them save exactly as before. Wrapped exports take about twice as long. A step's name in the history is a best guess from what changed, so an edit that touches several things shows the first one it finds. Zipped projects copy media into the zip, so they are as large as the samples.
+
+## ADR-0076: Lyrics lane and co-producer chord, key and lyrics tools (chord pad increment 4)
+
+- **Status:** Accepted (12 Dec 2026). Increment 4 of the chord pad plan Daniel approved.
+- **Context:** A songwriter writes words and chords together. The arrangement had a chord lane but nowhere to put the words, and the co-producer could not read or write chords, keys or lyrics. The plan also asked for a tempo popover with tap tempo and song swing; FL plan step 7 (ADR-0075) builds both, so this increment does not duplicate them.
+- **Decision:**
+  - Model: `Project::lyrics` holds `LyricLine`s (beat, length, text; at most 2,048 lines, 400 bytes a line, one line of text). `model::lyrics` places, finds, moves, resizes and removes lines, pastes a block of text one line per bar (a blank line leaves a bar empty), writes the lyrics back out with marker names as headings, and counts syllables with an English rule of thumb (silent e, -le, -ed). Saved as `lyrics` and `lyricsLaneShown`; bad values are dropped on load.
+  - Lyrics lane (`LyricsLane`, 36 px under the chord lane): the Lyrics button in the arrangement header or View > Lyrics lane shows it. Double-click or Enter writes a line in place; Enter commits and moves on to the next free bar, Esc or clicking away commits, and an empty new line is removed. Lines show their syllable count, drag to move, drag the right edge to resize, Delete removes, Ctrl or Cmd+V pastes lyrics from the clipboard at the click. The menu adds Copy all lyrics and Hide. Every edit is one undo step.
+  - Co-producer tools: `get_chords` (key, key changes, every chord with bar, length, name and numeral), `set_chords` (names or numerals from a bar; nothing changes if any chord is unreadable), `edit_chord`, `set_key` (from a bar, keep the shape or the sound), `get_lyrics` and `set_lyrics` (write, place, replace or remove lines). Chord edits refresh the "From chords" parts, like the Chords tab.
+  - Tempo popover: tap tempo (right-click the Tempo field) and song swing come from ADR-0075. Nothing extra was added here.
+- **Consequences:**
+  - The syllable count is a guide for English; other languages count vowel groups only.
+  - Lyrics are not shown in the score yet.
+  - Tests: `tests/model/LyricsTests.cpp`, the lyrics round-trip in `ProjectFileTests.cpp`, `[chords]` and `[lyrics]` cases in `AssistantTests.cpp`. Screenshot 64 (lyrics lane, all looks).
+
+---
 
 ## Dependency and licence register
 

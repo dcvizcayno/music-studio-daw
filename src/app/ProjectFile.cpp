@@ -5,6 +5,7 @@
 #include <ms/model/Groove.h>
 
 #include <ms/model/Harmony.h>
+#include <ms/model/Lyrics.h>
 #include <ms/model/Takes.h>
 
 #include <functional>
@@ -717,6 +718,22 @@ namespace ms::app
         }
         if (p.transpose != 0)
             set (root, "transpose", p.transpose);
+        // Lyrics lane (optional keys, ADR-0076)
+        if (! p.lyrics.empty())
+        {
+            juce::Array<var> lines;
+            for (const auto& l : p.lyrics)
+            {
+                auto lo = obj();
+                set (lo, "beat", l.beat);
+                set (lo, "length", l.lengthBeats);
+                set (lo, "text", utf8 (l.text));
+                lines.add (lo);
+            }
+            set (root, "lyrics", lines);
+        }
+        if (p.lyricsLaneShown)
+            set (root, "lyricsLaneShown", true);
 
         // Video (optional key, ADR-0051)
         if (p.video)
@@ -1306,6 +1323,19 @@ namespace ms::app
             }
         std::stable_sort (p.keyChanges.begin(), p.keyChanges.end(),
                           [] (const model::KeyChange& a, const model::KeyChange& b) { return a.beat < b.beat; });
+        // Lyrics (ADR-0076): bad times are skipped; placeLine trims overlaps and long text.
+        if (const auto* arr = root["lyrics"].getArray())
+            for (const auto& v : *arr)
+            {
+                if (p.lyrics.size() >= model::Project::maxLyricLines)
+                    break;
+                const auto beat = num (v["beat"], 0.0);
+                const auto length = num (v["length"], 4.0);
+                if (! std::isfinite (beat) || ! std::isfinite (length) || length <= 0.0)
+                    continue;
+                (void) model::lyrics::placeLine (p, beat, length, str (v["text"]));
+            }
+        p.lyricsLaneShown = flag (root["lyricsLaneShown"], false);
         {
             const auto t = num (root["transpose"], 0.0);
             p.transpose = std::isfinite (t) ? std::clamp (static_cast<int> (std::lround (t)), -model::Project::maxTranspose, model::Project::maxTranspose) : 0;

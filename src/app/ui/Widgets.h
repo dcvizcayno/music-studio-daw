@@ -58,6 +58,7 @@ namespace ms::ui
         juce::Path noteTools(); ///< piano roll tools: notes fanning out from one (chop, arpeggiate, strum ...)
         juce::Path chords();    ///< chords: three stacked note heads on one stem
         juce::Path noteColour();///< note colour (group): a note with a colour dot
+        juce::Path lyrics();    ///< lyrics: lines of text with a speech tail
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */

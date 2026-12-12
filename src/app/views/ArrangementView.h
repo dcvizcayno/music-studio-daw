@@ -220,6 +220,9 @@ namespace ms::app
         std::unique_ptr<juce::Component> chordLane;   // ChordLane (ADR-0070), shown with the song's chordLaneShown
         bool chordLaneShown = false;
         ui::IconButton chordsButton { "Show or hide the chord lane (the song's chords above the tracks)", ui::icons::chords() };
+        ui::IconButton lyricsButton { "Show or hide the lyrics lane (lines of lyrics over their bars)", ui::icons::lyrics() };
+        std::unique_ptr<juce::Component> lyricsLane;   // LyricsLane (ADR-0076), shown with the song's lyricsLaneShown
+        bool lyricsLaneShown = false;
         juce::ScrollBar hScroll { false }, vScroll { true };
 
         double lastPlayheadX = -1.0;
