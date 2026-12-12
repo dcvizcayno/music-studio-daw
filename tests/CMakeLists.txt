@@ -36,7 +36,8 @@ add_executable(ms_model_tests
     model/MasteringTests.cpp
     model/StageTests.cpp
     model/FrequencyTests.cpp
-    model/SynthTests.cpp)
+    model/SynthTests.cpp
+    model/BeatsTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 

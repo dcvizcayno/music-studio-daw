@@ -53,6 +53,12 @@ namespace ms::model::guides
         - synthEdited              a built-in synth's sound was changed in the Studio Synth editor (ADR-0081)
         - synthUnison              ...with more than one unison voice, detuned
         - synthLfo                 ...with the LFO sent to a target and turned up
+        - beatKickSnare            a pattern has a kick (2+ steps) and a snare or clap (ADR-0082)
+        - beatHats                 a hat row has 6 or more steps
+        - beatFeel                 the song swings, or hat velocities vary
+        - beatBass                 a bass plays notes in a pattern with kick steps
+        - beatMelody               a melodic part has notes, or the song has an audio clip
+        - beatSong                 the song's clips reach 32 bars
         - tempoNot:<bpm>           the song tempo differs from that value
         - instrumentKind:<kind>    an instrument of that kind is in the rack (kick, synth ...) */
     [[nodiscard]] std::optional<bool> evaluate (const Project&, std::string_view check);

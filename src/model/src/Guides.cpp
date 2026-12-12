@@ -1,4 +1,5 @@
 #include <ms/model/Guides.h>
+#include <ms/model/Beats.h>
 
 #include <ms/model/Roles.h>
 #include <ms/model/Frequency.h>
@@ -54,7 +55,9 @@ namespace ms::model::guides
         const auto [name, arg] = parse (check);
         if (check.empty() || check == "manual" || name == "rolesSet" || name == "songKeySet"
             || name == "stagePlaced" || name == "roomBus" || name == "lowCutsSet"
-            || name == "synthEdited" || name == "synthUnison" || name == "synthLfo")
+            || name == "synthEdited" || name == "synthUnison" || name == "synthLfo"
+            || name == "beatKickSnare" || name == "beatHats" || name == "beatFeel" || name == "beatBass"
+            || name == "beatMelody" || name == "beatSong")
             return arg.empty();
         if (name == "masterHasEffect" || name == "masterLastEffect")
             return ! arg.empty();
@@ -102,6 +105,12 @@ namespace ms::model::guides
             return stage::roomBus (p) > 0;
         if (name == "lowCutsSet")
             return frequency::lowCutsSet (p);
+        if (name == "beatKickSnare") return beats::hasKickAndSnare (p);
+        if (name == "beatHats")      return beats::hasHats (p);
+        if (name == "beatFeel")      return beats::hasFeel (p);
+        if (name == "beatBass")      return beats::hasBassLine (p);
+        if (name == "beatMelody")    return beats::hasMelody (p);
+        if (name == "beatSong")      return beats::isSong (p);
         if (name == "synthEdited" || name == "synthUnison" || name == "synthLfo")
         {
             for (const auto& i : p.instruments)
