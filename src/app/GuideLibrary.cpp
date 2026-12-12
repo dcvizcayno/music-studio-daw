@@ -113,7 +113,7 @@ namespace ms::app::guides
     bool isKnownView (const std::string& view)
     {
         static const std::set<std::string> views { "", "rack", "pianoRoll", "chords", "mixer", "takes", "audio", "looper",
-                                                   "score", "routing", "master", "stage", "arrangement" };
+                                                   "score", "routing", "master", "stage", "frequency", "arrangement" };
         return views.count (view) != 0;
     }
 
@@ -126,6 +126,6 @@ namespace ms::app::guides
             return arg == "eq" || arg == "compressor" || arg == "limiter";
         if (name == "showDock")
             return ! arg.empty() && isKnownView (arg);
-        return arg.empty() && (name == "openLoudness" || name == "openExport" || name == "stagePlaceAll");
+        return arg.empty() && (name == "openLoudness" || name == "openExport" || name == "stagePlaceAll" || name == "findClashes");
     }
 }

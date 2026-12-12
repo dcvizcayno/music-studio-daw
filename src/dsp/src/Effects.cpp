@@ -1,4 +1,5 @@
 #include <ms/dsp/Effects.h>
+#include <ms/dsp/StudioEq.h>
 
 #include "Biquad.h"
 
@@ -795,6 +796,7 @@ namespace ms::dsp
             case EffectType::filter:     return "filter";
             case EffectType::phaser:     return "phaser";
             case EffectType::pitchShift: return "pitchShift";
+            case EffectType::studioEq:   return "studioEq";
         }
         return "eq";
     }
@@ -814,6 +816,7 @@ namespace ms::dsp
             case EffectType::filter:     return "Low-pass filter";
             case EffectType::phaser:     return "Phaser";
             case EffectType::pitchShift: return "Pitch shifter";
+            case EffectType::studioEq:   return "Studio EQ";
         }
         return "EQ";
     }
@@ -833,6 +836,7 @@ namespace ms::dsp
             case EffectType::filter:     return "Resonant low-pass filter, 12 or 24 dB per octave, for sweeps and darkening.";
             case EffectType::phaser:     return "Sweeping notches from six all-pass stages, with feedback for resonance.";
             case EffectType::pitchShift: return "Shifts pitch by semitones and cents, keeping the timing.";
+            case EffectType::studioEq:   return "Low and high cut, low and high shelf and five bells, one in each frequency band.";
         }
         return "";
     }
@@ -862,6 +866,7 @@ namespace ms::dsp
             case EffectType::filter:     return filterSpecs;
             case EffectType::phaser:     return phaserSpecs;
             case EffectType::pitchShift: return pitchShiftSpecs;
+            case EffectType::studioEq:   return studioEq::specs();
         }
         return eqSpecs;
     }
@@ -911,6 +916,7 @@ namespace ms::dsp
             case EffectType::filter:     return std::make_unique<Filter>();
             case EffectType::phaser:     return std::make_unique<Phaser>();
             case EffectType::pitchShift: return std::make_unique<PitchShift>();
+            case EffectType::studioEq:   return studioEq::create();
         }
         return nullptr;
     }

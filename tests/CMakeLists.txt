@@ -34,7 +34,8 @@ add_executable(ms_model_tests
     model/LyricsTests.cpp
     model/RolesTests.cpp
     model/MasteringTests.cpp
-    model/StageTests.cpp)
+    model/StageTests.cpp
+    model/FrequencyTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
@@ -86,12 +87,13 @@ catch_discover_tests(ms_assistant_tests)
 add_executable(ms_dsp_tests
     dsp/ChannelStripTests.cpp
     dsp/DspTests.cpp
-    dsp/InterpolationTests.cpp)
+    dsp/InterpolationTests.cpp
+    dsp/StudioEqTests.cpp)
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 catch_discover_tests(ms_dsp_tests)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
-add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp)
+add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp)
 target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
 

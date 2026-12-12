@@ -35,6 +35,7 @@ TEST_CASE ("Every built-in guide reads cleanly", "[guides]")
     CHECK (app::guides::find ("mastering")->steps.size() == 7);
     CHECK (app::guides::find ("nope") == nullptr);
     REQUIRE (app::guides::find ("stage") != nullptr);
+    REQUIRE (app::guides::find ("frequency") != nullptr);
     CHECK_FALSE (app::guides::isKnownAction ("addMasterEffect:reverb"));
     CHECK_FALSE (app::guides::isKnownView ("nowhere"));
 }
