@@ -95,6 +95,11 @@ add_executable(ms_keys_tests app/KeyMapTests.cpp)
 target_link_libraries(ms_keys_tests PRIVATE ms_keys Catch2::Catch2WithMain)
 catch_discover_tests(ms_keys_tests)
 
+# Browser (ADR-0066): search language, starred items and tags, presets, sample stepping.
+add_executable(ms_browser_tests app/BrowserLibraryTests.cpp)
+target_link_libraries(ms_browser_tests PRIVATE ms_browser Catch2::Catch2WithMain)
+catch_discover_tests(ms_browser_tests)
+
 # Audio clip editor: edits in memory, clip window maths and new files on disk.
 add_executable(ms_audioedit_tests app/AudioEditTests.cpp)
 target_link_libraries(ms_audioedit_tests PRIVATE ms_audioedit Catch2::Catch2WithMain)

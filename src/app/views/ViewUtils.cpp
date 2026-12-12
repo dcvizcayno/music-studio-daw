@@ -14,9 +14,232 @@ namespace ms::app
             static std::map<engine::HostedPlugin*, std::unique_ptr<PluginWindow>> w;
             return w;
         }
+
+        /** Each plugin's spare state (FL's "store in spare state"), while its window exists. */
+        std::map<engine::HostedPlugin*, std::vector<std::uint8_t>>& spares()
+        {
+            static std::map<engine::HostedPlugin*, std::vector<std::uint8_t>> s;
+            return s;
+        }
+
+        /** The preset bar above a plugin's own editor (ADR-0066). */
+        class PluginFrame final : public juce::Component, private juce::ComponentListener
+        {
+        public:
+            static constexpr int barHeight = 40;
+            static constexpr int minWidth = 440;
+
+            PluginFrame (engine::HostedPlugin& p, std::unique_ptr<juce::Component> ed, Studio& s, const juce::String& path)
+                : plugin (p), editor (std::move (ed)), studio (s), pluginPath (path)
+            {
+                const auto info = plugin.info();
+                pluginName = info.name.empty() ? juce::File (path).getFileNameWithoutExtension() : juce::String (info.name);
+                pluginFormat = info.format;
+                instrument = info.isInstrument;
+
+                for (auto* b : { &presetsButton, &saveButton, &storeButton, &swapButton })
+                    addAndMakeVisible (b);
+                presetsButton.setTooltip ("Load a preset saved for this plugin");
+                saveButton.setTooltip ("Save these settings as a preset; it shows in the browser under Presets");
+                storeButton.setTooltip ("Keep a copy of these settings as the spare, to come back to or compare");
+                swapButton.setTooltip ("Swap the settings with the spare: press again to swap back");
+                presetsButton.onClick = [this] { showPresets(); };
+                saveButton.onClick = [this] { askPresetName(); };
+                storeButton.onClick = [this] { storeSpare(); };
+                swapButton.onClick = [this] { swapWithSpare(); };
+                updateButtons();
+
+                addAndMakeVisible (*editor);
+                editor->addComponentListener (this);
+                fitToEditor();
+            }
+
+            ~PluginFrame() override
+            {
+                editor->removeComponentListener (this);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                g.fillAll (ui::colour::panel);
+                auto bar = getLocalBounds().removeFromTop (barHeight);
+                g.setColour (ui::colour::raised);
+                g.fillRect (bar);
+                g.setColour (ui::colour::hairline);
+                g.fillRect (bar.removeFromBottom (1));
+            }
+
+            void resized() override
+            {
+                auto bar = getLocalBounds().removeFromTop (barHeight).reduced (ui::space::sm, 6);
+                presetsButton.setBounds (bar.removeFromLeft (84));
+                bar.removeFromLeft (ui::space::xs);
+                saveButton.setBounds (bar.removeFromLeft (100));
+                swapButton.setBounds (bar.removeFromRight (124));
+                bar.removeFromRight (ui::space::xs);
+                storeButton.setBounds (bar.removeFromRight (100));
+                editor->setTopLeftPosition (0, barHeight);
+            }
+
+        private:
+            void componentMovedOrResized (juce::Component&, bool, bool wasResized) override
+            {
+                if (wasResized)
+                    fitToEditor();
+            }
+
+            void fitToEditor()
+            {
+                setSize (std::max (minWidth, editor->getWidth()), editor->getHeight() + barHeight);
+            }
+
+            void updateButtons()
+            {
+                swapButton.setEnabled (spares().count (&plugin) > 0);
+            }
+
+            void showPresets()
+            {
+                const auto list = browser::findPresets (studio.presetsFolder(), pluginPath);
+                juce::PopupMenu menu;
+                if (list.empty())
+                    menu.addItem ("No presets for " + pluginName + " yet", false, false, [] {});
+                for (const auto& p : list)
+                    menu.addItem (p.name, [this, file = p.file] { loadPreset (file); });
+                menu.addSeparator();
+                menu.addItem ("Show presets folder", [folder = studio.presetsFolder()]
+                              {
+                                  (void) folder.createDirectory();
+                                  folder.revealToUser();
+                              });
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetsButton));
+            }
+
+            void loadPreset (const juce::File& file)
+            {
+                std::vector<std::uint8_t> state;
+                juce::String error;
+                const auto preset = browser::readPreset (file, state, error);
+                if (! preset)
+                    studio.setMessage (error);
+                else if (! plugin.loadState (state))
+                    studio.setMessage (pluginName + " refused the preset " + preset->name + ".");
+                else
+                {
+                    studio.syncPluginStates();
+                    studio.setMessage ("Preset " + preset->name + " loaded.");
+                }
+            }
+
+            void askPresetName()
+            {
+                auto* box = new juce::AlertWindow ("Save preset", "Save " + pluginName + "'s settings as a preset. It shows in the browser under Presets.",
+                                                   juce::MessageBoxIconType::NoIcon, this);
+                box->addTextEditor ("name", "", "Name");
+                box->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+                box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                box->enterModalState (true, juce::ModalCallbackFunction::create (
+                                                [safe = juce::Component::SafePointer<PluginFrame> (this), box] (int result)
+                                                {
+                                                    if (result == 1 && safe != nullptr)
+                                                        safe->savePreset (box->getTextEditorContents ("name").trim());
+                                                }),
+                                      true);
+            }
+
+            void savePreset (const juce::String& name)
+            {
+                if (name.isEmpty())
+                {
+                    studio.setMessage ("The preset needs a name.");
+                    return;
+                }
+                const auto target = studio.presetsFolder().getChildFile (browser::safeFileName (pluginName))
+                                        .getChildFile (browser::safeFileName (name) + browser::Preset::extension);
+                if (target.existsAsFile())
+                {
+                    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Replace preset?",
+                                                        "A preset named " + name + " already exists for " + pluginName + ".", "Replace", "Cancel", this,
+                                                        juce::ModalCallbackFunction::create (
+                                                            [safe = juce::Component::SafePointer<PluginFrame> (this), name] (int ok)
+                                                            {
+                                                                if (ok != 0 && safe != nullptr)
+                                                                    safe->writePreset (name);
+                                                            }));
+                    return;
+                }
+                writePreset (name);
+            }
+
+            void writePreset (const juce::String& name)
+            {
+                std::vector<std::uint8_t> state;
+                if (! plugin.saveState (state))
+                {
+                    studio.setMessage (pluginName + " cannot save its settings.");
+                    return;
+                }
+                browser::Preset meta;
+                meta.name = name;
+                meta.pluginName = pluginName;
+                meta.pluginPath = pluginPath;
+                meta.pluginFormat = pluginFormat;
+                meta.instrument = instrument;
+                juce::String error;
+                if (browser::savePreset (studio.presetsFolder(), meta, state, error) == juce::File())
+                {
+                    studio.setMessage (error);
+                    return;
+                }
+                studio.setMessage ("Saved the preset " + name + ".");
+                studio.saveBrowserLibrary();   // the browser lists it
+            }
+
+            void storeSpare()
+            {
+                std::vector<std::uint8_t> state;
+                if (! plugin.saveState (state))
+                {
+                    studio.setMessage (pluginName + " cannot save its settings.");
+                    return;
+                }
+                spares()[&plugin] = std::move (state);
+                updateButtons();
+                studio.setMessage ("Stored these settings as the spare. Swap with spare compares them.");
+            }
+
+            void swapWithSpare()
+            {
+                const auto it = spares().find (&plugin);
+                if (it == spares().end())
+                    return;
+                std::vector<std::uint8_t> now;
+                if (! plugin.saveState (now))
+                {
+                    studio.setMessage (pluginName + " cannot save its settings.");
+                    return;
+                }
+                if (! plugin.loadState (it->second))
+                {
+                    studio.setMessage (pluginName + " refused the spare settings.");
+                    return;
+                }
+                it->second = std::move (now);
+                studio.syncPluginStates();
+                studio.setMessage ("Swapped with the spare settings. Press again to swap back.");
+            }
+
+            engine::HostedPlugin& plugin;
+            std::unique_ptr<juce::Component> editor;
+            Studio& studio;
+            juce::String pluginPath, pluginName, pluginFormat;
+            bool instrument = false;
+            juce::TextButton presetsButton { "Presets" }, saveButton { "Save preset" }, storeButton { "Store spare" },
+                swapButton { "Swap with spare" };
+        };
     }
 
-    void showPluginEditor (engine::HostedPlugin* plugin, const juce::String& title)
+    void showPluginEditor (engine::HostedPlugin* plugin, const juce::String& title, Studio* studio, const juce::String& pluginPath)
     {
         if (plugin == nullptr)
             return;
@@ -34,12 +257,18 @@ namespace ms::app
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title, "This plugin has no editor window.");
             return;
         }
-        all[plugin] = std::make_unique<PluginWindow> (title, std::move (editor));
+        std::unique_ptr<juce::Component> content;
+        if (studio != nullptr)
+            content = std::make_unique<PluginFrame> (*plugin, std::move (editor), *studio, pluginPath);
+        else
+            content = std::move (editor);
+        all[plugin] = std::make_unique<PluginWindow> (title, std::move (content));
     }
 
     void closeAllPluginEditors()
     {
         windows().clear();
+        spares().clear();
     }
 
     void closePluginEditorsExcept (const std::vector<engine::HostedPlugin*>& alive)
@@ -47,6 +276,9 @@ namespace ms::app
         auto& all = windows();
         for (auto it = all.begin(); it != all.end();)
             it = std::find (alive.begin(), alive.end(), it->first) == alive.end() ? all.erase (it) : std::next (it);
+        auto& spare = spares();
+        for (auto it = spare.begin(); it != spare.end();)
+            it = std::find (alive.begin(), alive.end(), it->first) == alive.end() ? spare.erase (it) : std::next (it);
     }
 
     void addGeneralMidiItems (juce::PopupMenu& menu, int firstId, int currentBank, int currentProgram)

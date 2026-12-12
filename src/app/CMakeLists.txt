@@ -40,6 +40,12 @@ target_include_directories(ms_keys PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_keys PUBLIC ms_juce)
 ms_enable_warnings(ms_keys)
 
+# Browser logic: search language, starred items and tags, plugin presets (ADR-0066), separate so tests can use it.
+add_library(ms_browser STATIC BrowserLibrary.cpp)
+target_include_directories(ms_browser PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_browser PUBLIC ms_juce)
+ms_enable_warnings(ms_browser)
+
 juce_add_binary_data(ms_app_fonts
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData
@@ -73,6 +79,7 @@ target_sources(MusicStudio PRIVATE
     views/AssistantPanel.cpp
     views/AudioEditorView.cpp
     views/BrowserPanel.cpp
+    views/PluginPicker.cpp
     views/EffectEditor.cpp
     views/EffectPicker.cpp
     views/InstrumentPicker.cpp
@@ -93,7 +100,7 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_model ms_juce ms_app_fonts)
 
 # Build identity shown in About, the log and --version, so a tester can tell which build a
 # package holds. CI passes the commit; a local build asks git, or says "local".

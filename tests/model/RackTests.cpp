@@ -122,3 +122,31 @@ TEST_CASE ("Fill each and rotate work on steps and notes", "[rack]")
     rack::rotate (p, pat, synth, -1);   // wraps to the last step
     CHECK (p.findPattern (pat)->notes[synth].front().startBeat == p.findPattern (pat)->lengthBeats() - beatsPerStep);
 }
+
+TEST_CASE ("A sample put on a sampler names it until the user renames it", "[rack]")
+{
+    auto p = emptyRack();
+    const auto s = p.addInstrument ("Sampler", InstrumentKind::sampler);
+    const auto synth = p.addInstrument ("Keys", InstrumentKind::synth);
+
+    CHECK (rack::fileStem ("/kits/Kick 01.wav") == "Kick 01");
+    CHECK (rack::fileStem ("C:\\kits\\snare.final.aif") == "snare.final");
+    CHECK (rack::fileStem ("noext") == "noext");
+    CHECK (rack::fileStem (".hidden") == ".hidden");
+
+    CHECK (rack::setSample (p, s, "/kits/Kick 01.wav"));
+    CHECK (p.findInstrument (s)->sampler.file == "/kits/Kick 01.wav");
+    CHECK (p.findInstrument (s)->name == "Kick 01");
+    CHECK (rack::setSample (p, s, "/kits/Kick 02.wav"));
+    CHECK (p.findInstrument (s)->name == "Kick 02");   // still named after its sample: follows
+
+    p.findInstrument (s)->name = "My kick";
+    CHECK (rack::setSample (p, s, "/kits/Kick 03.wav"));
+    CHECK (p.findInstrument (s)->name == "My kick");   // typed name stays
+    CHECK (p.findInstrument (s)->sampler.file == "/kits/Kick 03.wav");
+
+    CHECK_FALSE (rack::setSample (p, s, "/kits/Kick 03.wav"));   // already plays it
+    CHECK_FALSE (rack::setSample (p, synth, "/kits/Kick 03.wav"));
+    CHECK_FALSE (rack::setSample (p, 9999, "/kits/Kick 03.wav"));
+    CHECK_FALSE (rack::setSample (p, s, ""));
+}

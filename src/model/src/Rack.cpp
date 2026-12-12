@@ -185,4 +185,26 @@ namespace ms::model::rack
         }
         song.changed();
     }
+
+    std::string fileStem (const std::string& path)
+    {
+        const auto slash = path.find_last_of ("/\\");
+        auto name = slash == std::string::npos ? path : path.substr (slash + 1);
+        if (const auto dot = name.find_last_of ('.'); dot != std::string::npos && dot > 0)
+            name.resize (dot);
+        return name;
+    }
+
+    bool setSample (Project& song, Id instrumentId, const std::string& path)
+    {
+        auto* inst = song.findInstrument (instrumentId);
+        if (inst == nullptr || inst->kind != InstrumentKind::sampler || path.empty() || inst->sampler.file == path)
+            return false;
+        const bool autoName = inst->sampler.file.empty() || inst->name == fileStem (inst->sampler.file);
+        inst->sampler.file = path;
+        if (autoName)
+            inst->name = fileStem (path);
+        song.changed();
+        return true;
+    }
 }

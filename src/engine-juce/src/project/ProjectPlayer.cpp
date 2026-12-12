@@ -345,7 +345,10 @@ namespace ms::engine
     {
         current.store (nullptr);
         loopRecording.store (nullptr);
+        preview.store (nullptr);
         const std::lock_guard lock (runtimeMutex);
+        retiredPreviews.clear();
+        ownedPreview.reset();
         retired.clear();
         owned.reset();
         retiredRecordings.clear();
@@ -1160,6 +1163,89 @@ namespace ms::engine
         retiredRecordings.erase (std::remove_if (retiredRecordings.begin(), retiredRecordings.end(), [&] (const auto& r)
                                  { return ! deviceRunning || done >= r.second + 2; }),
                                  retiredRecordings.end());
+        retiredPreviews.erase (std::remove_if (retiredPreviews.begin(), retiredPreviews.end(), [&] (const auto& r)
+                               { return ! deviceRunning || done >= r.second + 2; }),
+                               retiredPreviews.end());
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Browser preview (ADR-0066)
+
+    void ProjectPlayer::retirePreviewLocked()
+    {
+        if (ownedPreview != nullptr)
+            retiredPreviews.emplace_back (std::move (ownedPreview), blocksDone.load());
+    }
+
+    void ProjectPlayer::previewAudio (std::shared_ptr<const AudioAsset> asset, double maxSeconds, float gain)
+    {
+        if (asset == nullptr || asset->buffer.getNumSamples() == 0)
+        {
+            stopPreviewAudio();
+            return;
+        }
+        auto next = std::make_unique<AudioPreview>();
+        const auto frames = static_cast<double> (asset->buffer.getNumSamples());
+        next->endFrame = maxSeconds > 0.0 ? std::min (frames, maxSeconds * asset->sampleRate) : frames;
+        next->gain = juce::jlimit (0.0f, 1.0f, gain);
+        next->asset = std::move (asset);
+
+        const std::lock_guard lock (runtimeMutex);
+        retirePreviewLocked();
+        ownedPreview = std::move (next);
+        previewSounding.store (true);
+        preview.store (ownedPreview.get(), std::memory_order_release);
+    }
+
+    void ProjectPlayer::stopPreviewAudio()
+    {
+        preview.store (nullptr, std::memory_order_release);
+        previewSounding.store (false);
+        const std::lock_guard lock (runtimeMutex);
+        retirePreviewLocked();
+    }
+
+    void ProjectPlayer::renderPreview (float* const* outputs, int numOutputs, int numSamples) noexcept
+    {
+        auto* p = preview.load (std::memory_order_acquire);
+        if (p != previewSeen)
+        {
+            previewSeen = p;
+            previewPos = 0.0;
+        }
+        if (p == nullptr || sampleRate <= 0.0 || outputs == nullptr || numOutputs <= 0)
+            return;
+        if (previewPos >= p->endFrame)
+        {
+            previewSounding.store (false, std::memory_order_relaxed);
+            return;
+        }
+
+        const auto& buffer = p->asset->buffer;
+        const auto srcChannels = buffer.getNumChannels();
+        const auto lastFrame = buffer.getNumSamples() - 1;
+        const auto step = p->asset->sampleRate / sampleRate;
+        const auto fadeFrames = 0.010 * p->asset->sampleRate;
+        const bool fadeAtEnd = p->endFrame < buffer.getNumSamples();   // cut short: fade, don't click
+        const auto outPairs = std::min (numOutputs, 2);
+        for (int i = 0; i < numSamples && previewPos < p->endFrame; ++i, previewPos += step)
+        {
+            const auto i0 = std::min (static_cast<int> (previewPos), lastFrame);
+            const auto i1 = std::min (i0 + 1, lastFrame);
+            const auto frac = static_cast<float> (previewPos - i0);
+            auto g = p->gain;
+            if (fadeAtEnd && p->endFrame - previewPos < fadeFrames)
+                g *= static_cast<float> ((p->endFrame - previewPos) / fadeFrames);
+            for (int ch = 0; ch < outPairs; ++ch)
+            {
+                if (outputs[ch] == nullptr)
+                    continue;
+                const auto* src = buffer.getReadPointer (std::min (ch, srcChannels - 1));
+                outputs[ch][i] += g * (src[i0] + frac * (src[i1] - src[i0]));
+            }
+        }
+        if (previewPos >= p->endFrame)
+            previewSounding.store (false, std::memory_order_relaxed);
     }
 
     // ---------------------------------------------------------------------------------
@@ -1211,6 +1297,7 @@ namespace ms::engine
             }
         }
 
+        renderPreview (outputs, numOutputs, numSamples);
         blocksDone.fetch_add (1);
     }
 
