@@ -870,6 +870,7 @@ TEST_CASE ("The chord lane and its parts survive a save and load", "[songfile][c
     auto g = h::diatonic (4, 4);
     g.inversion = 1;
     g.shape = h::sus4 | h::flat9;
+    g.voicing = static_cast<int> (h::Spread::drop2);
     h::placeChord (p, h::diatonic (0), 0.0, 4.0);
     h::placeChord (p, g, 4.0, 2.0);
     auto bb = h::borrowed (6, h::Borrow::parallel);
@@ -911,7 +912,7 @@ TEST_CASE ("Bad chord values in a song file fall back to defaults", "[songfile][
 {
     model::Project p;
     auto json = app::projectToJson (p);
-    json = json.replaceFirstOccurrenceOf ("{", "{\"chords\": [{\"beat\": 0, \"length\": 4, \"degree\": 9, \"notes\": 99, \"bass\": 40, \"secondaryOf\": 0},"
+    json = json.replaceFirstOccurrenceOf ("{", "{\"chords\": [{\"beat\": 0, \"length\": 4, \"degree\": 9, \"notes\": 99, \"bass\": 40, \"secondaryOf\": 0, \"voicing\": 7},"
                                              " {\"beat\": \"x\", \"length\": -1}, {\"beat\": 4, \"length\": 2, \"quality\": 3}],"
                                              " \"chordParts\": [{\"pattern\": \"777\", \"instrument\": \"778\"}],");
     model::Project back;
@@ -921,6 +922,7 @@ TEST_CASE ("Bad chord values in a song file fall back to defaults", "[songfile][
     CHECK (back.chords[0].notes == 3);
     CHECK (back.chords[0].bass == -1);
     CHECK (back.chords[0].secondaryOf == -1);
+    CHECK (back.chords[0].voicing == 0);
     CHECK (back.chords[1].quality == 3);
     CHECK (back.chordParts.empty());
 }

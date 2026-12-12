@@ -13,6 +13,28 @@ namespace ms::app::chords
         down to the beat (after the last chord when the playhead is inside one). */
     [[nodiscard]] double insertBeat (Studio&);
 
+    /** What a chord added now would follow (ADR-0073): the chord before insertBeat() (none when
+        the lane is empty there or a gap of a bar or more comes first), the one before that, and
+        whether a marker closes a section where the new chord would end. */
+    struct NextContext
+    {
+        const model::ChordSymbol* before = nullptr;
+        const model::ChordSymbol* twoBefore = nullptr;
+        bool endsSection = false;
+        double beat = 0.0;
+    };
+    [[nodiscard]] NextContext nextContext (Studio&);
+
+    /** Adds chords one after another from insertBeat(), each `lengthBeats` long, as one undo
+        step, and selects the last. */
+    model::Id addChords (Studio&, const std::vector<model::ChordSymbol>&, double lengthBeats);
+
+    /** Lengthens (+1) or shortens (-1) the selected chord by a beat (by halves below a beat),
+        never past the next chord. False when nothing changed. */
+    bool nudgeLength (Studio&, int direction);
+    /** Cycles the selected chord's inversion: automatic, root, 1st, 2nd (3rd with a seventh). */
+    bool cycleInversion (Studio&);
+
     /** Adds a chord at insertBeat() (replacing what it lands on) and selects it. */
     model::Id addChord (Studio&, model::ChordSymbol, double lengthBeats);
     /** Puts a chord at an exact place (double-click on the lane) and selects it. */
@@ -47,8 +69,9 @@ namespace ms::app::chords
     [[nodiscard]] double newChordLength (const Studio&);
 
     /** The chord keys shared by the lane and the Chords tab: 1 to 7 add the degree's chord,
-        Shift adds its seventh, Alt the chord borrowed from the parallel scale; Delete and
-        Backspace remove the selected chord; Enter plays it; Esc clears the selection. True
+        Shift adds its seventh, Alt the chord borrowed from the parallel scale; [ and ] shorten
+        and lengthen the selected chord, I cycles its inversion; Delete and Backspace remove the
+        selected chord; Enter plays it; Esc clears the selection. True
         when the key was one of these. */
     bool handleKey (Studio&, const juce::KeyPress&);
 

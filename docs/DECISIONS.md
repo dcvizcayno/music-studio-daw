@@ -778,8 +778,6 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - `tools/build/build-macos.sh` and `tools/build/build-windows.ps1` update the repository to main by fast-forward only (stopping on uncommitted or unpushed work), build incrementally in `build-local/` (the app alone unless `--test`), and install: macOS ad-hoc signs, verifies and swaps the app into Applications (the same steps as ADR-0067's installer; a locally built app has no quarantine flag); Windows installs per user to `%LOCALAPPDATA%\Programs\Music Studio` with a Start menu entry, after checking the staged copy reports the right build. Setup is in `docs/BUILDING.md`.
 - **Consequences:** Pull request and main builds, and the per-commit build releases they publish, are no longer link-time optimised; only tagged releases are. LTO typically changes run-time speed by a few percent at most for code like this, but that was not measured here; a tag build is the way to compare. Tests on main now run the non-LTO build, so an LTO-only fault would first show on a tag build. Caches are written only by this repository's workflow runs; GitHub scopes them so a pull request reads main's cache but cannot change it, and fork pull requests get no secrets. ccache trusts its own cache contents, which is acceptable because only this workflow writes them. The Windows Build Tools and Xcode Command Line Tools licences apply to the owner's machines as before. Pinned versions need a deliberate bump (Dependabot for actions is a possible follow-up).
 
----
-
 ## ADR-0072: Several arrangements, clip groups, consolidate, lock to content, picker panel and FL-style recording
 
 - **Status:** Accepted (12 Dec 2026, increment 6 of the FL workflow build plan, from Daniel's Keep and Change marks on the Arrangement and Recording rows). Behaviour follows the public Image-Line playlist, picker panel and recording pages; the look, names and code are our own.
@@ -795,6 +793,34 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - **Score log.** The engine logs every live note on and off, playing or not, to a lock-free FIFO; the app keeps the last 30 minutes in memory (not saved, cleared on restart) and can dump the last 2, 5, 10, 20 or 30 minutes into the selected pattern, stretched to whole bars.
   - **Typing keyboard everywhere.** The typing keyboard moved from the piano roll to `Studio`, so it plays the selected instrument from every view (Z and X change octave). In the FL key layout Ctrl+E turns on step recording in the piano roll (export stays on Ctrl+E in the classic layout and in the File menu).
 - **Consequences:** Older builds open songs with several arrangements showing only the one that was shown when saved; the others are dropped if such a build saves. Automation lanes are shared by all arrangements (FL keeps automation clips per arrangement); automation clips, clip launching in a performance mode, merging arrangements, the audio logger and an automation option in the record filter are not built yet. Consolidate blocks the app while it renders, as an export does. The score log holds notes only (no controllers or pitch bend).
+
+---
+
+## ADR-0073: Chord ideas: next-chord suggestions, progressions, voicings and bass notes (chord pad increment 2)
+
+- **Status:** Accepted (12 Dec 2026). This is increment 2 of the chord pad plan that Daniel approved.
+- **Context:** Increment 1 (ADR-0070) let you write chords. A songwriter also wants help choosing them: what could come next and why, whole progressions to start from, and ways to voice a chord or put it over another bass note. The plan rules still apply. Suggestions come from music theory rules and from Daniel's own songs, never from an outside chord or song database. Nothing goes over the network.
+- **Decision:**
+  - `harmony::suggestNext` (`HarmonyIdeas.cpp`) is a deterministic rule engine. It sees the chord before, the one before that, and whether a marker closes a section where the new chord would end. It scores the key's chords, the parallel scale's chords and the secondary dominants. The rules are:
+    - the flow of functions (home, away, tension, home);
+    - root motion (a fifth down strongest, then steps and thirds);
+    - shared notes;
+    - resolving a secondary dominant to its target;
+    - authentic, deceptive and plagal moves;
+    - cadences at the end of a section;
+    - named colour moves (IV to iv, bVI to bVII, bVII to I).
+    It returns four of the key's own chords and two colour chords. Each comes with a strength label (Strong, Common, Colour) and the reason from its biggest rule, in one plain sentence.
+  - Your own songs: `chordlib::buildIndex` reads every song in the songs folder from Setup > Files (up to 2000) on a worker thread and counts moves between chords. Moves are keyed by Roman numeral, so songs in different keys count together. A cache (`chord-index.json` beside app.settings) keeps each file's counts with its modification time, so only new or changed songs are read again. Counts add to a suggestion's score and are shown as "Your songs: 14×". The reason text always stays the theory reason. The Next page's "Count my songs" switch turns counting off and drops the counts. The setting is `countYourSongs` in app.settings, on by default.
+  - Progressions: 30 for major keys and 12 for minor keys. We wrote them as Roman numeral text ("I V vi IV", "V7/vi", "iiø7") and named them by feel. They are read by `harmony::parseNumeral`, which builds a chord name and passes it to the typed-chord parser, so numerals and typed chords agree. After a chord, the list is sorted by how well each progression's first chord follows it, and the top three are marked "Fits here". Save progression stores the selected chord and the chords after it (up to 8, stopping at a gap or a section marker) in `progressions.json` beside app.settings. The Mine filter lists them, and right-click deletes one.
+  - Voicings: `ChordSymbol::voicing` (Spread: close, open, drop 2) is saved in the song only when it is not close. It applies to every inversion and to the automatic smooth choice. The Voicings page shows the selected chord in a grid of 3 spreads by Smooth plus each inversion, each with its notes on a small keyboard. The Bass notes page puts the chord over each note of the key and says whether that note is a chord tone (an inversion) or a pedal or passing bass.
+  - The Chords tab gets a page switch (Pads, Next, Progressions, Voicings, Bass notes) where the heading used to be. The key name moved into the hint line. New keys on the lane and the tab: [ and ] shorten and lengthen the selected chord (by beats, by halves below a beat, never past the next chord), and I cycles its inversion.
+- **Consequences:**
+  - Suggestions are theory, so they can feel generic until Daniel has several songs with chord lanes.
+  - The library assumes the common pop reading of each chord's function, and only the parallel scale's chords are offered as colour (not every mode).
+  - Saved progressions keep chords without timing. A new song added to the folder is counted the next time the Next page opens, or when counting is switched on again.
+  - Tests: `tests/model/HarmonyIdeasTests.cpp`, `tests/app/ChordLibraryTests.cpp`, the voicing field in `tests/app/ProjectFileTests.cpp`. Screenshots 49 (Next, all four looks) and 50 to 52 (Progressions, Voicings, Bass notes in Studio Night and Paper Atelier).
+
+---
 
 ## Dependency and licence register
 
