@@ -5,6 +5,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
+
 using namespace ms;
 
 namespace
@@ -155,4 +157,37 @@ TEST_CASE ("A zip that would unpack outside its folder or has no song is refused
     const auto noSong = write ("nosong.zip", "Samples/a.wav");
     CHECK (app::unzipProject (noSong, tmp.dir.getChildFile ("b"), song).failed());
     CHECK (app::unzipProject (tmp.dir.getChildFile ("missing.zip"), tmp.dir.getChildFile ("c"), song).failed());
+}
+
+TEST_CASE ("A zip that unpacks far larger than allowed, or holds too many files, is refused before writing", "[zip][security]")
+{
+    // Audit M10: no limit on entries or unpacked size, so a small "zip bomb" could fill the disk.
+    TempDir tmp;
+    juce::MemoryBlock zeros (4 * 1024 * 1024, true);   // 4 MB that compresses to almost nothing
+    juce::ZipFile::Builder builder;
+    builder.addEntry (new juce::MemoryInputStream ("{}", 2, true), 9, "Song.mssong", juce::Time::getCurrentTime());
+    builder.addEntry (new juce::MemoryInputStream (zeros, true), 9, "Samples/zeros.wav", juce::Time::getCurrentTime());
+    const auto zip = tmp.dir.getChildFile ("bomb.zip");
+    {
+        juce::FileOutputStream out (zip);
+        REQUIRE (builder.writeToStream (out, nullptr));
+    }
+    REQUIRE (zip.getSize() < 64 * 1024);
+
+    juce::File song;
+    app::UnzipLimits small;
+    small.maxBytes = 1024 * 1024;
+    const auto tooBig = app::unzipProject (zip, tmp.dir.getChildFile ("big"), song, small);
+    CHECK (tooBig.failed());
+    CHECK_FALSE (tmp.dir.getChildFile ("big").exists());
+
+    app::UnzipLimits few;
+    few.maxEntries = 1;
+    CHECK (app::unzipProject (zip, tmp.dir.getChildFile ("many"), song, few).failed());
+    CHECK_FALSE (tmp.dir.getChildFile ("many").exists());
+
+    app::UnzipLimits noRoom;
+    noRoom.headroomBytes = std::numeric_limits<juce::int64>::max() / 2;   // more than any disk has free
+    CHECK (app::unzipProject (zip, tmp.dir.getChildFile ("full"), song, noRoom).failed());
+    CHECK_FALSE (tmp.dir.getChildFile ("full").exists());
 }

@@ -162,6 +162,10 @@ namespace ms::assistant
         if (! allowRemote && ! isLoopbackHost (host))
             return "The co-producer only talks to a model server on this computer (localhost). To use \"" + host
                  + "\", turn on \"Allow a server on another computer\" in Co-producer settings.";
+        // A key sent over plain http to another computer can be read on the way (audit M10).
+        if (headerValue (apiKey).isNotEmpty() && url.startsWithIgnoreCase ("http://") && ! isLoopbackHost (host))
+            return "Your API key would travel unencrypted to \"" + host
+                 + "\". Use an https:// address for this server, or remove the key if it does not need one.";
         return {};
     }
 
