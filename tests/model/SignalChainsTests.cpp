@@ -4,6 +4,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
+
 using namespace ms::model;
 using Catch::Approx;
 
@@ -176,4 +178,61 @@ TEST_CASE ("A channel's built-in effects become chain steps; plugins are counted
     CHECK (steps[0].params.at ("lowCut") == 90.0f);
     CHECK (steps[1].effect == "compressor");
     CHECK (chains::stepsFrom (p, 9).empty());
+}
+
+TEST_CASE ("Sends to a return make the return bus once, with its insert and its onward send", "[chains][returns]")
+{
+    auto set = testSet();
+    chains::ReturnSpec plate { "plate", "Vocal plate", { "spaceReverb", "Vocal plate", "", { { "mix", 1.0f } }, false }, "", -18.0f };
+    chains::ReturnSpec echo { "echo", "Vocal echo", { "echoDelay", "Vocal echo", "", { { "mix", 1.0f } }, false }, "plate", -16.0f };
+    chains::ReturnSpec throwEcho { "throw", "Vocal throw", { "echoDelay", "Vocal throw", "", {}, false }, "plate", -14.0f };
+    set.returns = { plate, echo, throwEcho };
+    set.chains[0].sends = { { "", -14.0f, false, "plate", false }, { "", -16.0f, false, "echo", false }, { "", -18.0f, false, "throw", true },
+                            { "", -18.0f, false, "missing", false } };
+
+    Project p;
+    const auto a = audioTrackWithChannel (p, "Lead vox");
+    const auto b = audioTrackWithChannel (p, "Lead vox 2");
+    const auto report = chains::applyAll (p, set);
+
+    const auto named = [&p] (const std::string& name)
+    {
+        for (int c = 1; c < static_cast<int> (p.mixer.size()); ++c)
+            if (p.mixer[static_cast<size_t> (c)].name == name)
+                return c;
+        return -1;
+    };
+    const auto plateCh = named ("Vocal plate"), echoCh = named ("Vocal echo"), throwCh = named ("Vocal throw");
+    REQUIRE (plateCh > 0);
+    REQUIRE (echoCh > 0);
+    REQUIRE (throwCh > 0);
+    CHECK (p.mixer[static_cast<size_t> (plateCh)].effects.size() == 1);
+    CHECK (p.mixer[static_cast<size_t> (plateCh)].effects[0].type == "spaceReverb");
+    CHECK (p.mixer[static_cast<size_t> (plateCh)].effects[0].params.at ("mix") == Approx (1.0f));
+
+    // The echo returns send on into the plate.
+    for (const auto ch : { echoCh, throwCh })
+    {
+        const auto& sends = p.mixer[static_cast<size_t> (ch)].sends;
+        REQUIRE (sends.size() == 1);
+        CHECK (sends[0].target == plateCh);
+    }
+    CHECK (p.mixer[static_cast<size_t> (echoCh)].sends[0].level == Approx (std::pow (10.0f, -16.0f / 20.0f)));
+
+    // Both vocals send to the same three returns; the throw starts at zero. Nothing is made twice.
+    for (const auto ch : { a, b })
+    {
+        const auto& sends = p.mixer[static_cast<size_t> (ch)].sends;
+        REQUIRE (sends.size() == 3);
+        CHECK (sends[0].target == plateCh);
+        CHECK (sends[0].level == Approx (std::pow (10.0f, -14.0f / 20.0f)));
+        CHECK (sends[1].target == echoCh);
+        CHECK (sends[2].target == throwCh);
+        CHECK (sends[2].level == 0.0f);
+    }
+    int plates = 0;
+    for (const auto& m : p.mixer)
+        plates += m.name == "Vocal plate" ? 1 : 0;
+    CHECK (plates == 1);
+    CHECK (report.busesMade.size() == 4);   // Vocals bus and three returns
 }
