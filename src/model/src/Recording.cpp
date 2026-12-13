@@ -166,6 +166,7 @@ namespace ms::model
                     note.lengthBeats = std::clamp (n.lengthBeats, minNoteBeats, std::max (minNoteBeats, chunkEnd - n.startBeat));
                     note.key = std::clamp (n.key, 0, 127);
                     note.velocity = std::clamp (n.velocity, 0.01f, 1.0f);
+                    note.pan = n.pan; note.finePitch = n.finePitch; note.modX = n.modX; note.modY = n.modY;
                     pattern->notes[instrumentId].push_back (note);
                     ++result.notes;
                 }
@@ -442,6 +443,7 @@ namespace ms::model
             note.lengthBeats = std::clamp (n.lengthBeats, minNoteBeats, std::max (minNoteBeats, length - start));
             note.key = std::clamp (n.key, 0, 127);
             note.velocity = std::clamp (n.velocity, 0.0f, 1.0f);
+            note.pan = n.pan; note.finePitch = n.finePitch; note.modX = n.modX; note.modY = n.modY;
             list.push_back (note);
             ++added;
         }
@@ -514,6 +516,8 @@ namespace ms::model
                 note.lengthBeats = std::clamp (n.lengthBeats, minNoteBeats, maxBeats - n.startBeat);
                 note.key = std::clamp (n.key, 0, 127);
                 note.velocity = std::clamp (n.velocity, 0.0f, 1.0f);
+                note.pan = n.pan; note.finePitch = n.finePitch; note.modX = n.modX; note.modY = n.modY;
+            note.pan = n.pan; note.finePitch = n.finePitch; note.modX = n.modX; note.modY = n.modY;
                 into.push_back (note);
                 ++added;
             }
@@ -522,5 +526,35 @@ namespace ms::model
         if (added > 0)
             song.changed();
         return added;
+    }
+
+    void applyNoteDetails (std::vector<RecordedNote>& notes, const std::vector<NoteDetail>& details)
+    {
+        std::vector<size_t> order (notes.size());
+        for (size_t i = 0; i < order.size(); ++i)
+            order[i] = i;
+        std::stable_sort (order.begin(), order.end(), [&notes] (size_t a, size_t b) { return notes[a].startBeat < notes[b].startBeat; });
+        std::map<int, size_t> used;
+        for (const auto i : order)
+        {
+            auto& n = notes[i];
+            auto& next = used[n.key];
+            size_t seen = 0;
+            for (const auto& d : details)
+            {
+                if (d.key != n.key)
+                    continue;
+                if (seen++ < next)
+                    continue;
+                if (d.velocity >= 0.0f)
+                    n.velocity = std::clamp (d.velocity, 0.0f, 1.0f);
+                n.pan = std::clamp (d.pan, 0.0f, 1.0f);
+                n.finePitch = std::clamp (d.finePitch, 0.0f, 1.0f);
+                n.modX = std::clamp (d.modX, 0.0f, 1.0f);
+                n.modY = std::clamp (d.modY, 0.0f, 1.0f);
+                break;
+            }
+            ++next;
+        }
     }
 }

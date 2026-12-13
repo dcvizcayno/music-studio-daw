@@ -230,3 +230,18 @@ TEST_CASE ("Recorded audio is placed by latency and offset", "[model][recording]
     const auto onsetB = song.secondsAt (b.startBeat) - b.fileOffsetSeconds;
     CHECK_THAT (onsetA - onsetB, WithinAbs (0.02, 1e-9));
 }
+
+TEST_CASE ("MIDI 2.0 note detail goes to the matching recorded notes", "[recording][midi2]")
+{
+    std::vector<ms::model::RecordedNote> notes { { 0.0, 1.0, 60, 0.5f }, { 2.0, 1.0, 60, 0.5f }, { 1.0, 1.0, 64, 0.5f }, { 3.0, 1.0, 67, 0.5f } };
+    ms::model::NoteDetail first { 60, 0.25f }, second { 60, 0.75f }, other { 64, -1.0f };
+    second.finePitch = 0.9f;
+    other.modX = 0.1f;
+    ms::model::applyNoteDetails (notes, { first, other, second });
+    CHECK (notes[0].velocity == 0.25f);
+    CHECK (notes[1].velocity == 0.75f);
+    CHECK (notes[1].finePitch == 0.9f);
+    CHECK (notes[2].velocity == 0.5f);   // no velocity sent: kept
+    CHECK (notes[2].modX == 0.1f);
+    CHECK (notes[3].velocity == 0.5f);   // no detail for this key
+}

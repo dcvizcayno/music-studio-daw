@@ -77,7 +77,8 @@ add_executable(ms_engine_tests
     engine/ProjectPlayerTests.cpp
     engine/SoundFontTests.cpp
     engine/StudioSynthTests.cpp
-    engine/DrumStyleTests.cpp)
+    engine/DrumStyleTests.cpp
+    engine/UmpDecoderTests.cpp)
 target_link_libraries(ms_engine_tests PRIVATE ms_engine_juce Catch2::Catch2WithMain)
 # A stand-in for the app's --probe-plugin child process.
 add_executable(ms_probe_helper engine/ProbeHelper.cpp)

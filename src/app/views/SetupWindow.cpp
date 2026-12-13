@@ -897,6 +897,10 @@ namespace ms::app
                 row ("", playsToggle);
                 hint ("Off: MIDI devices stay connected and show in the monitor below, but play nothing.");
                 row ("Devices", inputList, &refreshButton, 120, listRowHeight + 2, [this] (int) { return inputList.heightFor(); });
+                row ("", midi2Toggle);
+                hint ("For MIDI 2.0 keyboards: records 16-bit velocity and each note's own pitch bend, pan, brightness and "
+                      "timbre into the notes. Needs Windows MIDI Services, Core MIDI on macOS, or Linux 6.5 or later. The same "
+                      "keyboard's MIDI 1.0 port is switched off while this is on, so notes do not arrive twice.");
                 hint ("Every controller works as a general device: notes, velocity, pitch bend, sustain and other controller "
                       "messages go to the selected instrument. Named controller profiles are not available yet. If a device "
                       "is missing, reconnect it or reinstall its driver, then press Refresh.");
@@ -927,6 +931,20 @@ namespace ms::app
                     studio.engine().setMidiInputPlays (playsToggle.getToggleState());
                     props.setValue (st::key::midiInputPlays, playsToggle.getToggleState());
                     props.saveIfNeeded();
+                };
+                midi2Toggle.setButtonText ("Use MIDI 2.0 where a device offers it");
+                midi2Toggle.setToggleState (studio.engine().midi2InputOn(), juce::dontSendNotification);
+                midi2Toggle.onClick = [this]
+                {
+                    const auto want = midi2Toggle.getToggleState();
+                    const auto opened = studio.engine().setMidi2Input (want);
+                    if (want && opened.isEmpty())
+                        midi2Toggle.setToggleState (false, juce::dontSendNotification);   // nothing speaks MIDI 2.0 here
+                    midi2Toggle.setTooltip (opened.isEmpty() ? juce::String ("No MIDI 2.0 device found")
+                                                             : "MIDI 2.0: " + opened.joinIntoString (", "));
+                    props.setValue (st::key::midi2Input, want);
+                    props.saveIfNeeded();
+                    inputList.refresh();
                 };
                 pauseToggle.setButtonText ("Pause the monitor");
                 pauseToggle.onClick = [this] { log.setPaused (pauseToggle.getToggleState()); };
@@ -974,7 +992,7 @@ namespace ms::app
         private:
             Studio& studio;
             juce::PropertiesFile& props;
-            juce::ToggleButton playsToggle, pauseToggle;
+            juce::ToggleButton playsToggle, pauseToggle, midi2Toggle;
             MidiInputList inputList;
             IconButton refreshButton { "Refresh", icons::search() };
             IconButton clearButton { "Clear", icons::minus() };

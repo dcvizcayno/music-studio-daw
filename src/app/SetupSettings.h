@@ -14,6 +14,7 @@ namespace ms::app::setup
     {
         inline constexpr const char* audioDevice = "audioDeviceState";   ///< AudioDeviceManager XML
         inline constexpr const char* midiInputPlays = "midiInputPlays";
+        inline constexpr const char* midi2Input = "midi2Input";          ///< MIDI 2.0 input through UMP (ADR-0104), off by default
         inline constexpr const char* resampling = "resampling";          ///< 0 linear, 1 cubic, 2 sinc
         inline constexpr const char* songsFolder = "songsFolder";
         inline constexpr const char* sampleFolders = "sampleFolders";    ///< one path per line

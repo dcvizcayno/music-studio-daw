@@ -1320,6 +1320,23 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Tests: `tests/model/SignalChainsTests.cpp` (returns made once, insert at 100% wet, onward send to the reverb, throw at zero, unknown return skipped), `tests/app/SignalChainFileTests.cpp` (19 returns from the presets, preset inserts filled and overridable, send levels from presets, throws, wrong preset and unknown return reported). Screenshots 85 and 86 refreshed.
   - Chain editing in the app (ADR-0099) writes returns and throws back to the file, so an edited chain keeps its return sends.
 
+## ADR-0104: MIDI 2.0 keyboard input
+
+- **Status:** Accepted (13 Dec 2026). Increment M3 of the visual EQ, presets and MIDI 2.0 plan Daniel approved (its JUCE upgrade landed first as ADR-0100).
+- **Context:** A MIDI 2.0 keyboard sends 16-bit velocity, 32-bit controllers and per-note pitch bend and controllers in Universal MIDI Packets (UMP). JUCE 8.0.11 and later open UMP endpoints (`juce::ump::Endpoints`, `Session`, `Input`) on Windows MIDI Services, Core MIDI and Linux 6.5 or later. Everything after the input in Music Studio (the queue, the player, recording, the monitor) speaks MIDI 1.0 bytes, and notes already carry float velocity, pan, fine pitch and two modulation values (ADR-0068).
+- **Decision:**
+  - `engine::UmpDecoder` (no JUCE) reads MIDI 2.0 channel voice packets. Each one comes out as its MIDI 1.0 version, scaled as the UMP specification's translation does (top bits kept; a MIDI 2.0 note-on never becomes velocity 0; a program change with a bank adds the two bank selects). MIDI 1.0 packets pass through. While a note is held it gathers what MIDI 2.0 adds: per-note pitch bend (as Note fine pitch, assuming a 2-semitone per-note bend range), registered per-note pan (#10), and per-note controllers #74 (brightness, as modX) and #71 (timbre, as modY). On note-off it reports a `model::NoteDetail` with the 16-bit velocity.
+  - `JuceAudioEngine::setMidi2Input` opens every endpoint that supports MIDI 2.0 in the MIDI 2.0 protocol and feeds the decoder; its MIDI 1.0 output goes through the existing input path, so playback, the monitor and recording are unchanged. The MIDI 1.0 port with a matching name is switched off while it is on (and switched back when off), so notes do not arrive twice. Note details wait in a locked list for the recorder.
+  - Recording drains the details at the start of a take (and throws them away) and after it, and `model::applyNoteDetails` gives the n-th note of each key the n-th detail of that key. `RecordedNote` carries pan, fine pitch, modX and modY into the notes it makes.
+  - Setup, MIDI page: "Use MIDI 2.0 where a device offers it", off by default and remembered (`midi2Input`). It turns itself back off when no MIDI 2.0 endpoint is found.
+- **Consequences:**
+  - Not tested with MIDI 2.0 hardware (none here). The decoder is tested with packets built by hand; opening endpoints only runs on a system that lists them.
+  - The 32-bit resolution of channel controllers and pitch bend is reduced to MIDI 1.0 on the way in; only notes keep their MIDI 2.0 detail. Plugins still get MIDI 1.0 (JUCE hosts VST3 and AU with MIDI 1.0); CLAP note expressions are M2.
+  - Per-note pitch bend beyond one semitone is clamped, because Note fine pitch spans one semitone each way. A device that changes its per-note bend range is not followed yet.
+  - Loop recording into one take per pass does not apply the details yet; single takes do.
+  - Matching the MIDI 1.0 port by name may miss a port with a very different name; the monitor shows notes arriving twice if so, and that port can be switched off by hand.
+  - Tests: `tests/engine/UmpDecoderTests.cpp` (packet sizes; 16-bit velocity, per-note bend, pan and brightness on one note; MIDI 1.0 versions of note, controller, pitch bend, program with bank, pressure and a MIDI 1.0 packet; detail for another key or before the note ignored), `tests/model/RecordingTests.cpp` (details matched by key and order).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
