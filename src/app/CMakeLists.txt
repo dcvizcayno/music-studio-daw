@@ -137,6 +137,7 @@ target_sources(MusicStudio PRIVATE
     views/StageView.cpp
     views/FrequencyView.cpp
     views/ChainsView.cpp
+    views/GrooveView.cpp
     views/SynthEditor.cpp
     views/ChordsView.cpp
     views/RoutingView.cpp

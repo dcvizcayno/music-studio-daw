@@ -89,3 +89,26 @@ TEST_CASE ("Drum styles: snare styles sound different and stay in range", "[drum
     }
     CHECK (tail (hit (model::InstrumentKind::snare, "fat", 1.0)) > tail (hit (model::InstrumentKind::snare, "tight", 1.0)));
 }
+
+TEST_CASE ("Drum styles: hats, cymbals and toms (ADR-0096)", "[drums]")
+{
+    using K = model::InstrumentKind;
+    // Older songs store "keys" on drums: they keep the original sounds.
+    CHECK (hit (K::hat, "keys", 0.5) == hit (K::hat, "standard", 0.5));
+    CHECK (hit (K::openHat, "keys", 1.2) == hit (K::openHat, "standard", 1.2));
+    CHECK (hit (K::tom, "keys", 1.0) == hit (K::tom, "standard", 1.0));
+
+    CHECK (tail (hit (K::hat, "pedal", 0.5)) < tail (hit (K::hat, "standard", 0.5)));
+    CHECK (tail (hit (K::openHat, "ride", 3.0)) > tail (hit (K::openHat, "standard", 3.0)));
+    CHECK (tail (hit (K::openHat, "crash", 3.5)) > 1.5);
+    CHECK (tail (hit (K::tom, "low", 1.2)) > tail (hit (K::tom, "high", 1.2)));
+    for (const auto* style : { "conga", "cowbell", "clave", "high", "low" })
+    {
+        INFO (style);
+        const auto s = hit (K::tom, style, 1.0);
+        float peak = 0.0f;
+        for (auto v : s) peak = std::max (peak, std::abs (v));
+        CHECK (peak > 0.05f);
+        CHECK (peak < 2.0f);
+    }
+}

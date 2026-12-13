@@ -1189,6 +1189,25 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0096: Groove library
+
+- **Status:** Accepted (13 Dec 2026). Increment 6, second part, of the Review 1 plan (item 9).
+- **Context:** Daniel asked for drum grooves across styles (pop and rock, swing and shuffle, Latin, reggae, funk), each with variations and a fill, straight or swung, with humanise. His notes quoted drum lessons; we take only the rhythms' names and write our own step data.
+- **Decision:**
+  - `model::grooves`: 28 grooves in five families (6 pop and rock, 5 swing and shuffle, 10 Latin, 3 reggae, 4 funk). Each has an A groove, a B variation and a fill, written as step rows ('X' accent, 'x' hit, 'o' ghost) for 15 voices (kick, snare, cross-stick, clap, closed, open and pedal hat, ride, crash, high and low tom, cowbell, clave, shaker, conga). B and the fill list only the rows that change.
+  - Swing and shuffle grooves are written in 12/8 (jazz waltz in 9/8, the 6/8 bell in 6/8), so their triplets sit exactly on the 1/16 grid and the pattern gets that time signature. Their typical tempos are given in the song's beats (quarter notes). 4/4 grooves can be put in "swung", which turns on the song's swing (ADR-0075); "straight" leaves the swing as it is.
+  - Variations: A, B, Fill, or the four-bar phrase A, A, B, fill.
+  - Humanise varies hit levels by up to 18 steps of 127, from a seed, so the same groove gives the same result each time. Step timing is not moved (rack steps have no per-step timing).
+  - Putting a groove in a pattern (`apply`) reuses an instrument by its name ("Kick", "Cross-stick") or a built-in of the right kind and style, otherwise adds one: the user's sample from the sample library when Use my samples is on (`sampleForVoice`: a starred sample of the right category first; cross-stick from a snare tagged rim; high and low tom by root key; clave, shaker and conga from percussion by name), or a built-in drum. Hat samples share a cut group. It replaces those rows, keeps every other row and sets the pattern length. One undo step.
+  - New built-in styles so every voice has a sound: closed hat pedal and shaker; open hat ride (with a bell tone) and crash; tom high, low, conga, cowbell (two square tones) and clave. "standard" and unknown ids keep the original sounds.
+  - UI: a Groove library call-out from the rack's Grooves button and the pattern menu (Put a groove in it...): the list by family, the step grid of the chosen variation, Straight or Swung, Humanise, Use my samples with the sounds it will use, and Put in pattern.
+- **Consequences:**
+  - No audition before putting it in (Ctrl+Z after listening does the same); no per-step timing feel.
+  - A pattern given a 12/8 groove keeps 12/8 until another groove or the meter menu changes it.
+  - Tests: `tests/model/GroovesTests.cpp` (28 grooves, families, row lengths and characters, variations differ, apply adds and reuses instruments, styles, swing, 12/8 meter, samples, humanise repeatable), `tests/app/SampleLibraryFileTests.cpp` (voice to sample choice), `tests/engine/DrumStyleTests.cpp` (hat, cymbal and tom styles). Screenshots 89 (the groove library, every look) and 90 (a groove put in the rack with the user's samples).
+
+---
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

@@ -1,5 +1,6 @@
 #include "PatternView.h"
 #include "InstrumentPicker.h"
+#include "GrooveView.h"
 #include "SynthEditor.h"
 
 #include <ms/model/DrumStyles.h>
@@ -927,7 +928,9 @@ namespace ms::app
                 studio.changed();
             }
         };
-        for (auto* b : { &newPatternButton, &addInstrumentButton, &clearButton })
+        groovesButton.setLabel ("Grooves");
+        groovesButton.onClick = [this] { GrooveView::open (studio, groovesButton); };
+        for (auto* b : { &newPatternButton, &addInstrumentButton, &clearButton, &groovesButton })
         {
             b->setFlat (true);
             addAndMakeVisible (*b);
@@ -965,8 +968,18 @@ namespace ms::app
         bar.removeFromLeft (space::xs);
         newPatternButton.setBounds (bar.removeFromLeft (86));
         addInstrumentButton.setBounds (bar.removeFromRight (108));
-        bar.removeFromRight (space::xs);
-        clearButton.setBounds (bar.removeFromRight (70));
+        // Narrow docks: Grooves before Clear, and a button only shows when it fits (both are also
+        // in the pattern and channel menus).
+        for (auto [button, w] : { std::pair { &groovesButton, 92 }, std::pair { &clearButton, 70 } })
+        {
+            const bool fits = bar.getWidth() >= w + space::xs;
+            button->setVisible (fits);
+            if (fits)
+            {
+                bar.removeFromRight (space::xs);
+                button->setBounds (bar.removeFromRight (w));
+            }
+        }
         viewport.setBounds (r);
         rows->rebuild();
     }
@@ -1265,6 +1278,8 @@ namespace ms::app
         m.addItem (1, "Rename pattern...");
         m.addItem (2, "Open in the piano roll", withNotes != model::invalidId || studio.selectedInstrument() != model::invalidId);
         m.addItem (3, "Select the track that plays it", model::patterns::trackPlaying (studio.project(), id) != model::invalidId);
+        m.addSeparator();
+        m.addItem (4, "Put a groove in it...");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&patternBox),
                          [safe = juce::Component::SafePointer<PatternView> (this), id, withNotes] (int r)
         {
@@ -1282,6 +1297,8 @@ namespace ms::app
             }
             else if (r == 3)
                 view.selectPlayingTrack();
+            else if (r == 4)
+                GrooveView::open (view.studio, view.patternBox);   // the groove library (ADR-0096)
         });
     }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ms/model/Grooves.h>
 #include <ms/model/SampleLibrary.h>
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -40,6 +41,13 @@ namespace ms::app::sampleLibrary
         std::map<std::string, model::samples::Entry> byPath;
         juce::int64 lastScan = 0;
     };
+
+    /** The user's sample for a groove voice (ADR-0096), or empty to use the built-in sound. A
+        starred sample of the right category wins, then the first by name. Cross-stick takes a snare
+        tagged rim; high and low tom take the highest and lowest tuned toms; clave, shaker and conga
+        take percussion with that word in the name. Files that no longer exist are skipped. */
+    [[nodiscard]] juce::String sampleForVoice (const Library&, model::grooves::Voice,
+                                               const std::function<bool (const juce::String& path)>& isStarred);
 
     /** Reads up to `maxSeconds` of a file (mixed to mono) and measures it. Empty when unreadable. */
     [[nodiscard]] std::optional<model::samples::Features> analyseFile (juce::AudioFormatManager&, const juce::File&,

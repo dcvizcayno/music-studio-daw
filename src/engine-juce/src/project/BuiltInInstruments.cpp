@@ -49,7 +49,8 @@ namespace ms::engine
         {
         public:
             DrumInstrument (model::InstrumentKind k, const std::string& style)
-                : kind (k), kick (model::drums::kickVoice (style)), snare (model::drums::snareVoice (style)) {}
+                : kind (k), kick (model::drums::kickVoice (style)), snare (model::drums::snareVoice (style)),
+                  hat (model::drums::hatVoice (k, style)), tom (model::drums::tomVoice (style)) {}
 
             void prepare (double sr) override
             {
@@ -91,7 +92,7 @@ namespace ms::engine
             struct Voice
             {
                 bool active = false;
-                float t = 0.0f, phase = 0.0f, velocity = 1.0f;
+                float t = 0.0f, phase = 0.0f, phase2 = 0.0f, velocity = 1.0f;
                 Svf filterA, filterB;
             };
 
@@ -119,8 +120,8 @@ namespace ms::engine
                                                              target->filterB.set (1300.0f, 2.2f, sampleRate);
                                                          break;
                     case model::InstrumentKind::hat:
-                    case model::InstrumentKind::openHat: target->filterA.set (7500.0f, 0.8f, sampleRate);
-                                                         target->filterB.set (11000.0f, 0.7f, sampleRate); break;
+                    case model::InstrumentKind::openHat: target->filterA.set (hat.filterAHz, hat.filterAQ, sampleRate);
+                                                         target->filterB.set (hat.filterBHz, hat.filterBQ, sampleRate); break;
                     case model::InstrumentKind::clap:    target->filterA.set (1300.0f, 2.2f, sampleRate); break;
                     default: break;
                 }
@@ -178,9 +179,17 @@ namespace ms::engine
                         v.filterA.process (noise.next(), nullptr, &high);
                         float high2 = 0.0f;
                         v.filterB.process (high, nullptr, &high2);
-                        const float rate = kind == model::InstrumentKind::hat ? 38.0f : 6.0f;
-                        s = (high * 0.7f + high2 * 0.5f) * std::exp (-t * rate) * 0.55f;
-                        decayEnd = kind == model::InstrumentKind::hat ? 0.25f : 1.0f;
+                        // Style numbers (ADR-0096); "standard" is the original hat.
+                        float env = std::exp (-t * hat.rate);
+                        if (hat.attack > 0.0f)
+                            env *= std::min (1.0f, t / hat.attack);
+                        s = (high * 0.7f + high2 * 0.5f) * env * hat.level;
+                        if (hat.bell > 0.0f)
+                        {
+                            v.phase += twoPi * hat.bellHz * dt;
+                            s += std::sin (v.phase) * std::exp (-t * 4.0f) * hat.bell;
+                        }
+                        decayEnd = hat.length;
                         break;
                     }
                     case model::InstrumentKind::clap:
@@ -200,10 +209,21 @@ namespace ms::engine
                     }
                     case model::InstrumentKind::tom:
                     {
-                        const float freq = 95.0f + 60.0f * std::exp (-t * 18.0f);
+                        const float freq = tom.baseHz + tom.sweepHz * std::exp (-t * tom.sweepRate);
                         v.phase += twoPi * freq * dt;
-                        s = std::sin (v.phase) * std::exp (-t * 9.0f) * 0.8f;
-                        decayEnd = 0.7f;
+                        if (tom.secondHz > 0.0f)
+                        {
+                            // Cowbell: two square waves, the second kept in the voice's spare phase.
+                            v.phase2 += twoPi * tom.secondHz * dt;
+                            const float a = std::sin (v.phase) >= 0.0f ? 1.0f : -1.0f;
+                            const float b = std::sin (v.phase2) >= 0.0f ? 1.0f : -1.0f;
+                            s = (a + b) * std::exp (-t * tom.decay) * tom.level;
+                        }
+                        else
+                            s = std::sin (v.phase) * std::exp (-t * tom.decay) * tom.level;
+                        if (tom.slap > 0.0f)
+                            s += noise.next() * std::exp (-t * 200.0f) * tom.slap;
+                        decayEnd = tom.length;
                         break;
                     }
                     default: break;
@@ -218,6 +238,8 @@ namespace ms::engine
             model::InstrumentKind kind;
             model::drums::KickVoice kick;
             model::drums::SnareVoice snare;
+            model::drums::HatVoice hat;
+            model::drums::TomVoice tom;
             float sampleRate = 48000.0f;
             std::array<Voice, 6> voices {};
             NoiseSource noise;
