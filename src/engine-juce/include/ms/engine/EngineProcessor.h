@@ -122,10 +122,14 @@ namespace ms::engine
         core::RoundTripDetector detector;
         PeakHold inputPeaks, outputPeaks;
 
-        void waitForAudioThreadToLeave() const noexcept;
+        /** False when the audio thread is still inside process() after the timeout (a stalled device). */
+        [[nodiscard]] bool waitForAudioThreadToLeave() const noexcept;
         void renderInstrument (HostedPlugin&, float* const* outputs, int numOutputs, int numSamples) noexcept;
 
         std::unique_ptr<HostedPlugin> ownedInstrument;            // message thread
+        /** Instruments swapped out while the audio thread never left process(): it may still be
+            using them, so they are kept (not released) until a later wait succeeds (audit H9). */
+        std::vector<std::unique_ptr<HostedPlugin>> strandedInstruments;   // message thread
         std::atomic<HostedPlugin*> activeInstrument { nullptr };  // read by the audio thread
         std::atomic<bool> insideProcess { false };
         MidiInputQueue midiQueue;

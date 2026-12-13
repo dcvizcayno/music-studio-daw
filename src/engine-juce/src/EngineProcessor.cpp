@@ -205,13 +205,14 @@ namespace ms::engine
         }
     }
 
-    void EngineProcessor::waitForAudioThreadToLeave() const noexcept
+    bool EngineProcessor::waitForAudioThreadToLeave() const noexcept
     {
         // After the pointer swap, any callback that starts later sees the new pointer.
         // Only a callback already inside process() can still hold the old one.
         const auto deadline = juce::Time::getMillisecondCounter() + 2000;
         while (insideProcess.load() && juce::Time::getMillisecondCounter() < deadline)
             std::this_thread::yield();
+        return ! insideProcess.load();
     }
 
     core::Result EngineProcessor::setInstrument (std::unique_ptr<HostedPlugin> plugin)
@@ -224,16 +225,29 @@ namespace ms::engine
         }
 
         activeInstrument.store (plugin != nullptr && isPrepared() ? plugin.get() : nullptr);
-        waitForAudioThreadToLeave();
+        const bool left = waitForAudioThreadToLeave();
 
         auto previous = std::move (ownedInstrument);
         ownedInstrument = std::move (plugin);
+
+        if (! left)
+        {
+            // The device stalled inside process() and may still be running the old instrument:
+            // releasing or freeing it now would pull it out from under the audio thread (audit H9).
+            if (previous != nullptr)
+                strandedInstruments.push_back (std::move (previous));
+            return core::Result::success();
+        }
 
         if (previous != nullptr)
         {
             previous->release();
             previous.reset();
         }
+        // The audio thread has left since: anything stranded earlier is no longer in use.
+        for (auto& stranded : strandedInstruments)
+            stranded->release();
+        strandedInstruments.clear();
 
         return core::Result::success();
     }

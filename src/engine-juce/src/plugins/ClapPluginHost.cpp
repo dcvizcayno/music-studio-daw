@@ -1,4 +1,5 @@
 #include "ClapPluginHost.h"
+#include "PluginTransport.h"
 
 #include <ms/core/Paths.h>
 
@@ -113,12 +114,21 @@ namespace ms::engine
             setOpaque (true);
         }
 
-        ~Editor() override
+        ~Editor() override { detach(); }
+
+        /** Ends the plugin's GUI and forgets the plugin. Called by the editor's destructor, or by
+            the plugin's destructor when the editor outlives it (audit H9): afterwards this
+            component is an empty black panel and never touches the plugin again. */
+        void detach()
         {
+            if (orphaned)
+                return;
             if (attached)
                 owner.guiExt->hide (owner.plugin);
             owner.guiExt->destroy (owner.plugin);
             owner.editor = nullptr;
+            orphaned = true;
+            attached = false;
         }
 
         void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black); }
@@ -127,7 +137,7 @@ namespace ms::engine
 
         void resized() override
         {
-            if (attached && ! resizingFromPlugin && owner.guiExt->can_resize (owner.plugin))
+            if (! orphaned && attached && ! resizingFromPlugin && owner.guiExt->can_resize (owner.plugin))
             {
                 auto w = static_cast<std::uint32_t> (getWidth());
                 auto h = static_cast<std::uint32_t> (getHeight());
@@ -140,13 +150,14 @@ namespace ms::engine
         {
             const juce::ScopedValueSetter<bool> svs (resizingFromPlugin, true);
             setSize (static_cast<int> (w), static_cast<int> (h));
-            owner.guiExt->set_size (owner.plugin, w, h);
+            if (! orphaned)
+                owner.guiExt->set_size (owner.plugin, w, h);
         }
 
     private:
         void attachIfPossible()
         {
-            if (attached)
+            if (attached || orphaned)
                 return;
 
             auto* peer = getPeer();
@@ -174,6 +185,7 @@ namespace ms::engine
         const char* api;
         bool attached = false;
         bool resizingFromPlugin = false;
+        bool orphaned = false;   // the plugin is gone (or its GUI ended): owner must not be used
     };
 
     void ClapPluginHost::MainThreadPoller::timerCallback()
@@ -234,7 +246,7 @@ namespace ms::engine
             [] (const clap_host_t*) {}  // flush happens on the next process() call
         };
 
-        static inline const clap_host_latency_t latency { [] (const clap_host_t*) {} };
+        static inline const clap_host_latency_t latency { [] (const clap_host_t* h) { from (h).latencyChanged.store (true); } };
 
         static inline const clap_host_gui_t gui {
             [] (const clap_host_t*) {},
@@ -428,7 +440,12 @@ namespace ms::engine
 
     ClapPluginHost::~ClapPluginHost()
     {
-        jassert (editor == nullptr);  // the editor must be destroyed before the plugin
+        // The editor should be destroyed first. If it is still open, end the plugin's GUI now and
+        // cut the editor loose, so closing its window later cannot reach a destroyed plugin
+        // (a jassert alone vanishes in release builds; audit H9).
+        jassert (editor == nullptr);
+        if (editor != nullptr)
+            editor->detach();
 
         poller.reset();
         release();
@@ -588,6 +605,12 @@ namespace ms::engine
         return static_cast<float> (std::clamp ((value - p.min) / (p.max - p.min), 0.0, 1.0));
     }
 
+    void ClapPluginHost::setTransport (const HostTransport& transport) noexcept
+    {
+        transportEvent = transport::toClap (transport);
+        hasTransport = true;
+    }
+
     void ClapPluginHost::setParameter (int index, float normalized) noexcept
     {
         if (index < 0 || index >= static_cast<int> (paramInfos.size()))
@@ -704,7 +727,7 @@ namespace ms::engine
         clap_process_t proc {};
         proc.steady_time = steadyTime;
         proc.frames_count = static_cast<std::uint32_t> (numSamples);
-        proc.transport = nullptr;
+        proc.transport = hasTransport ? &transportEvent : nullptr;   // audit H2
         proc.audio_inputs = clapInputs.data();
         proc.audio_outputs = clapOutputs.data();
         proc.audio_inputs_count = static_cast<std::uint32_t> (clapInputs.size());

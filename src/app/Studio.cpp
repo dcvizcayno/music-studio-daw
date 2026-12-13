@@ -2327,6 +2327,8 @@ namespace ms::app
     void Studio::timerCallback()
     {
         audio.projectPlayer().collectGarbage();
+        if (audio.projectPlayer().latencyChanged())
+            pushToEngine();   // a plugin or Oversample/Linear phase changed its latency: redo delay compensation
         if (audio.projectPlayer().sampleRateInUse() != loggerRate)
             applyAudioLogger();
         pollLooper();

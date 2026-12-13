@@ -3,7 +3,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <cmath>
+#include <thread>
 #include <vector>
 
 using namespace ms;
@@ -296,4 +298,62 @@ TEST_CASE ("Recording can take one input of a pair, and refuses inputs the devic
     for (int i = 0; i < blocks * blockSize; ++i)
         maxError = std::max (maxError, std::abs (readBack.getSample (0, i) - testSignal (1, i)));
     CHECK (maxError < 1.0e-6f);   // input 2, not input 1
+}
+
+namespace
+{
+    /** A plugin whose process() can be held, to stand in for a stalled audio device. */
+    struct StallingPlugin final : engine::HostedPlugin
+    {
+        std::atomic<bool>* hold = nullptr;
+        std::atomic<bool>* inside = nullptr;
+        std::atomic<int>* released = nullptr;
+        std::atomic<int>* destroyed = nullptr;
+        ~StallingPlugin() override { if (destroyed != nullptr) ++*destroyed; }
+        engine::PluginInfo info() const override { engine::PluginInfo i; i.name = "Stall"; i.isInstrument = true; return i; }
+        bool prepare (double, int, std::string&) override { return true; }
+        void release() override { if (released != nullptr) ++*released; }
+        void process (float* const*, int, int, const juce::MidiBuffer&) noexcept override
+        {
+            if (hold == nullptr)
+                return;
+            inside->store (true);
+            while (hold->load())
+                std::this_thread::yield();
+            inside->store (false);
+        }
+        std::unique_ptr<juce::Component> createEditor() override { return nullptr; }
+        bool saveState (std::vector<std::uint8_t>&) override { return false; }
+        bool loadState (const std::vector<std::uint8_t>&) override { return false; }
+    };
+}
+
+TEST_CASE ("An instrument swapped out during a stalled callback is not freed under it", "[engine][rtsafety]")
+{
+    // Audit H9: after a 2 s wait the old instrument was released and freed even if the audio
+    // thread was still inside process() using it.
+    Fixture f;
+    f.processor.prepare (sampleRate, blockSize, 2, 2);
+    std::atomic<bool> hold { true }, inside { false };
+    std::atomic<int> released { 0 }, destroyed { 0 };
+    auto stalling = std::make_unique<StallingPlugin>();
+    stalling->hold = &hold;
+    stalling->inside = &inside;
+    stalling->released = &released;
+    stalling->destroyed = &destroyed;
+    REQUIRE (f.processor.setInstrument (std::move (stalling)).ok());
+
+    std::thread audio ([&f] { f.process(); });
+    while (! inside.load())
+        std::this_thread::yield();
+
+    REQUIRE (f.processor.setInstrument (nullptr).ok());   // gives up waiting after 2 s
+    CHECK (released.load() == 0);
+    CHECK (destroyed.load() == 0);
+
+    hold.store (false);
+    audio.join();
+    REQUIRE (f.processor.setInstrument (nullptr).ok());   // the audio thread has left: now it goes
+    CHECK (released.load() == 1);
+    CHECK (destroyed.load() == 1);
 }
