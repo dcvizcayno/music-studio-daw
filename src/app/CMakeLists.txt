@@ -66,7 +66,7 @@ juce_add_binary_data(ms_chain_data
     HEADER_NAME ChainData.h
     NAMESPACE ChainData
     SOURCES ${PROJECT_SOURCE_DIR}/resources/chains/signal_chains.json)
-add_library(ms_chains STATIC SignalChainFile.cpp StageTemplates.cpp SampleLibraryFile.cpp)
+add_library(ms_chains STATIC SignalChainFile.cpp StageTemplates.cpp SampleLibraryFile.cpp EffectPresets.cpp)
 target_include_directories(ms_chains PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_chains PUBLIC ms_model ms_dsp ms_juce PRIVATE ms_chain_data)
 ms_enable_warnings(ms_chains)
@@ -146,6 +146,7 @@ target_sources(MusicStudio PRIVATE
     views/FrequencyView.cpp
     views/ChainsView.cpp
     views/GrooveView.cpp
+    views/EffectPresetView.cpp
     views/LooksView.cpp
     views/SynthEditor.cpp
     views/ChordsView.cpp
