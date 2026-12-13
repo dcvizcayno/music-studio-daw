@@ -1,5 +1,5 @@
 {
-  "about": "Music Studio signal chains (ADR-0093). Per role: the bus it feeds, its pan and mono switch, the average level imported audio is set to (trimTargetDb), its inserts in order and its sends. Each insert is a built-in effect with its settings; add \"plugin\": \"Name\" to use an installed plugin of that name instead. Sends only go to channels that already exist by that name. Edit your copy in Music Studio/Signal chains; the app reads it on start and when you choose Reload.",
+  "about": "Music Studio signal chains (ADR-0093, ADR-0103). Per role: the bus it feeds, its pan and mono switch, the average level imported audio is set to (trimTargetDb), its inserts in order and its sends. Each insert is a built-in effect with its settings, or \"preset\": a built-in preset of that effect (its settings, which \"params\" may change); add \"plugin\": \"Name\" to use an installed plugin of that name instead. A send names an existing channel (\"bus\"), or a return (\"return\": a Space reverb or Echo delay preset id), which is made the first time it is needed; its level defaults to the preset's, and \"throw\": true starts it at zero for automating. Edit your copy in Music Studio/Signal chains; the app reads it on start and when you choose Reload.",
   "version": 1,
   "buses": [
     {
@@ -111,30 +111,14 @@
           }
         },
         {
-          "effect": "compressor",
-          "label": "Fast peak catcher",
-          "params": {
-            "threshold": -20,
-            "ratio": 4,
-            "attack": 2,
-            "release": 60,
-            "knee": 3,
-            "makeup": 2,
-            "mix": 1.0
-          }
+          "effect": "fetCompressor",
+          "preset": "vocalLeadCatch",
+          "label": "Fast peak catcher"
         },
         {
-          "effect": "compressor",
-          "label": "Smooth leveller",
-          "params": {
-            "threshold": -24,
-            "ratio": 2,
-            "attack": 30,
-            "release": 250,
-            "knee": 10,
-            "makeup": 2,
-            "mix": 1.0
-          }
+          "effect": "optoLeveler",
+          "preset": "vocalLeadLevel",
+          "label": "Smooth leveller"
         },
         {
           "effect": "studioEq",
@@ -172,12 +156,14 @@
       ],
       "sends": [
         {
-          "bus": "Reverb bus",
-          "levelDb": -18
+          "return": "vocalLeadPlate"
         },
         {
-          "bus": "Delay bus",
-          "levelDb": -22
+          "return": "vocalEighthGroove"
+        },
+        {
+          "return": "vocalQuarterThrow",
+          "throw": true
         }
       ],
       "trimTargetDb": -18.0
@@ -210,17 +196,9 @@
           }
         },
         {
-          "effect": "compressor",
-          "label": "Leveller",
-          "params": {
-            "threshold": -22,
-            "ratio": 3,
-            "attack": 10,
-            "release": 150,
-            "knee": 6,
-            "makeup": 2,
-            "mix": 1.0
-          }
+          "effect": "optoLeveler",
+          "preset": "vocalBackingStack",
+          "label": "Leveller"
         },
         {
           "effect": "studioEq",
@@ -233,8 +211,7 @@
       ],
       "sends": [
         {
-          "bus": "Reverb bus",
-          "levelDb": -14
+          "return": "vocalBackingChamber"
         }
       ],
       "trimTargetDb": -18.0
@@ -365,8 +342,11 @@
       ],
       "sends": [
         {
-          "bus": "Reverb bus",
-          "levelDb": -16
+          "return": "snarePlate"
+        },
+        {
+          "return": "snareDubThrow",
+          "throw": true
         }
       ],
       "trimTargetDb": -18.0
@@ -403,8 +383,8 @@
       ],
       "sends": [
         {
-          "bus": "Reverb bus",
-          "levelDb": -14
+          "return": "snarePlate",
+          "levelDb": -17
         }
       ],
       "trimTargetDb": -18.0
@@ -462,8 +442,7 @@
       ],
       "sends": [
         {
-          "bus": "Reverb bus",
-          "levelDb": -18
+          "return": "drumGlueRoom"
         }
       ],
       "trimTargetDb": -18.0
@@ -725,17 +704,14 @@
           }
         },
         {
-          "effect": "compressor",
-          "label": "Leveller",
-          "params": {
-            "threshold": -20,
-            "ratio": 5,
-            "attack": 20,
-            "release": 80,
-            "knee": 6,
-            "makeup": 3,
-            "mix": 1.0
-          }
+          "effect": "fetCompressor",
+          "preset": "bassPunch",
+          "label": "Punch"
+        },
+        {
+          "effect": "optoLeveler",
+          "preset": "bassSmoothLevel",
+          "label": "Leveller"
         }
       ],
       "trimTargetDb": -18.0
@@ -820,17 +796,14 @@
           }
         },
         {
-          "effect": "compressor",
-          "label": "Gentle compressor",
-          "params": {
-            "threshold": -22,
-            "ratio": 2,
-            "attack": 25,
-            "release": 150,
-            "knee": 6,
-            "makeup": 1,
-            "mix": 1.0
-          }
+          "effect": "fetCompressor",
+          "preset": "keysPeakTame",
+          "label": "Peak tamer"
+        },
+        {
+          "effect": "optoLeveler",
+          "preset": "keysGentle",
+          "label": "Gentle leveller"
         },
         {
           "effect": "studioEq",
@@ -841,7 +814,12 @@
           }
         }
       ],
-      "trimTargetDb": -18.0
+      "trimTargetDb": -18.0,
+      "sends": [
+        {
+          "return": "pianoConcertHall"
+        }
+      ]
     },
     {
       "role": "keys",
@@ -858,20 +836,18 @@
           }
         },
         {
-          "effect": "compressor",
-          "label": "Gentle compressor",
-          "params": {
-            "threshold": -22,
-            "ratio": 2,
-            "attack": 20,
-            "release": 150,
-            "knee": 6,
-            "makeup": 1,
-            "mix": 1.0
-          }
+          "effect": "optoLeveler",
+          "preset": "keysGentle",
+          "label": "Gentle leveller"
         }
       ],
-      "trimTargetDb": -18.0
+      "trimTargetDb": -18.0,
+      "sends": [
+        {
+          "return": "keysWidePingPong",
+          "levelDb": -18
+        }
+      ]
     },
     {
       "role": "organ",
@@ -919,17 +895,14 @@
           }
         },
         {
-          "effect": "compressor",
-          "label": "Compressor",
-          "params": {
-            "threshold": -20,
-            "ratio": 3.5,
-            "attack": 12,
-            "release": 60,
-            "knee": 6,
-            "makeup": 2,
-            "mix": 1.0
-          }
+          "effect": "fetCompressor",
+          "preset": "acousticPick",
+          "label": "Pick control"
+        },
+        {
+          "effect": "optoLeveler",
+          "preset": "acousticShimmer",
+          "label": "Leveller"
         },
         {
           "effect": "studioEq",
@@ -950,7 +923,12 @@
           }
         }
       ],
-      "trimTargetDb": -18.0
+      "trimTargetDb": -18.0,
+      "sends": [
+        {
+          "return": "acousticRoom"
+        }
+      ]
     },
     {
       "role": "electricGuitar",
@@ -980,21 +958,18 @@
           }
         },
         {
-          "effect": "compressor",
+          "effect": "fetCompressor",
+          "preset": "electricTighten",
           "label": "Optional compressor",
-          "params": {
-            "threshold": -20,
-            "ratio": 3,
-            "attack": 10,
-            "release": 100,
-            "knee": 6,
-            "makeup": 1,
-            "mix": 1.0
-          },
           "bypassed": true
         }
       ],
-      "trimTargetDb": -18.0
+      "trimTargetDb": -18.0,
+      "sends": [
+        {
+          "return": "electricSpring"
+        }
+      ]
     },
     {
       "role": "leadGuitar",
@@ -1027,8 +1002,7 @@
       ],
       "sends": [
         {
-          "bus": "Delay bus",
-          "levelDb": -20
+          "return": "guitarDottedEighth"
         }
       ],
       "trimTargetDb": -18.0
@@ -1073,8 +1047,8 @@
       ],
       "sends": [
         {
-          "bus": "Delay bus",
-          "levelDb": -22
+          "return": "keysWidePingPong",
+          "levelDb": -20
         }
       ],
       "trimTargetDb": -18.0
@@ -1109,8 +1083,7 @@
       ],
       "sends": [
         {
-          "bus": "Reverb bus",
-          "levelDb": -16
+          "return": "padWideHall"
         }
       ],
       "trimTargetDb": -18.0
@@ -1142,8 +1115,7 @@
       ],
       "sends": [
         {
-          "bus": "Delay bus",
-          "levelDb": -20
+          "return": "keysWidePingPong"
         }
       ],
       "trimTargetDb": -18.0
@@ -1178,8 +1150,8 @@
       ],
       "sends": [
         {
-          "bus": "Reverb bus",
-          "levelDb": -16
+          "return": "pianoConcertHall",
+          "levelDb": -18
         }
       ],
       "trimTargetDb": -18.0

@@ -1,6 +1,9 @@
 #include "SignalChainFile.h"
 
+#include <ms/dsp/Effects.h>
 #include <ms/model/Roles.h>
+
+#include <algorithm>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -108,7 +111,14 @@ TEST_CASE ("Signal chains edited in the app save and read back the same", "[chai
             CHECK (a.inserts[k].bypassed == b.inserts[k].bypassed);
             CHECK (a.inserts[k].params.size() == b.inserts[k].params.size());
         }
-        CHECK (a.sends.size() == b.sends.size());
+        REQUIRE (a.sends.size() == b.sends.size());
+        for (size_t k = 0; k < a.sends.size(); ++k)
+        {
+            CHECK (a.sends[k].bus == b.sends[k].bus);
+            CHECK (a.sends[k].returnId == b.sends[k].returnId);   // returns and throws (ADR-0103) survive editing
+            CHECK (a.sends[k].isThrow == b.sends[k].isThrow);
+            CHECK (std::abs (a.sends[k].levelDb - b.sends[k].levelDb) < 0.05f);
+        }
     }
     CHECK (back.chains.front().inserts.back().label == "Added in the app");
 
@@ -119,4 +129,43 @@ TEST_CASE ("Signal chains edited in the app save and read back the same", "[chai
     CHECK (loadProblems.isEmpty());
     CHECK (loaded.chains.front().inserts.size() == first.inserts.size());
     folder.deleteRecursively();
+}
+
+TEST_CASE ("Chains can use built-in presets and send to returns", "[chains][returns]")
+{
+    const auto& set = app::signalChains::builtIn();
+    CHECK (set.returns.size() == 19);   // every Space and Echo preset
+    const auto* plate = set.returnSpec ("vocalLeadPlate");
+    REQUIRE (plate != nullptr);
+    CHECK (plate->name == "Lead vocal plate");
+    CHECK (plate->insert.effect == "spaceReverb");
+    CHECK (plate->insert.params.at ("mix") == 1.0f);
+    const auto* groove = set.returnSpec ("vocalEighthGroove");
+    REQUIRE (groove != nullptr);
+    CHECK (groove->feedsInto == "vocalLeadPlate");
+
+    const auto* vocal = set.chainFor ("leadVocal");
+    REQUIRE (vocal != nullptr);
+    const auto fet = std::find_if (vocal->inserts.begin(), vocal->inserts.end(), [] (const auto& s) { return s.effect == "fetCompressor"; });
+    REQUIRE (fet != vocal->inserts.end());
+    CHECK (fet->params.at ("ratio") == 4.0f);       // from the vocalLeadCatch preset
+    CHECK (fet->params.size() == dsp::paramSpecs (dsp::EffectType::fetCompressor).size());
+    REQUIRE (vocal->sends.size() == 3);
+    CHECK (vocal->sends[0].returnId == "vocalLeadPlate");
+    CHECK (vocal->sends[0].levelDb == -14.0f);       // the preset's own send level
+    CHECK_FALSE (vocal->sends[0].isThrow);
+    CHECK (vocal->sends[2].isThrow);
+
+    model::chains::ChainSet user;
+    const auto problems = app::signalChains::parse (R"({ "chains": [
+        { "role": "leadVocal", "inserts": [ { "effect": "fetCompressor", "preset": "vocalLeadCatch", "params": { "ratio": 8 } },
+                                            { "effect": "compressor", "preset": "vocalLeadCatch" } ],
+          "sends": [ { "return": "nope" }, { "return": "snareDubThrow" }, { "return": "padWideHall", "levelDb": -9 } ] } ] })", user);
+    CHECK (problems.size() == 2);   // the preset of another effect, the unknown return
+    REQUIRE (user.chains.size() == 1);
+    REQUIRE (user.chains[0].inserts.size() == 1);
+    CHECK (user.chains[0].inserts[0].params.at ("ratio") == 8.0f);
+    REQUIRE (user.chains[0].sends.size() == 2);
+    CHECK (user.chains[0].sends[0].isThrow);         // a throw preset has no send level
+    CHECK (user.chains[0].sends[1].levelDb == -9.0f);
 }

@@ -83,6 +83,44 @@ namespace ms::model::chains
         }
     }
 
+    namespace
+    {
+        /** The return bus for a ReturnSpec: an existing channel of its name, or a new one with its
+            insert, plus its send on into another return. -1 when unknown or the mixer is full. */
+        int returnChannel (Project& p, const ChainSet& set, const std::string& id, const PluginFinder& findPlugin, Report& report, int depth = 0)
+        {
+            const auto* spec = set.returnSpec (id);
+            if (spec == nullptr || spec->name.empty() || depth > 2)
+                return -1;
+            if (const auto existing = channelNamed (p, spec->name); existing > 0)
+                return existing;
+            const auto bus = routing::addBus (p, spec->name);
+            if (bus < 0)
+            {
+                addNotice (report, "The mixer is full, so the " + spec->name + " return could not be made.");
+                return -1;
+            }
+            (void) addStep (p, bus, spec->insert, findPlugin, report);
+            report.busesMade.push_back (bus);
+            if (! spec->feedsInto.empty())
+            {
+                const auto next = returnChannel (p, set, spec->feedsInto, findPlugin, report, depth + 1);
+                if (next > 0 && next != bus)
+                {
+                    const auto level = std::clamp (std::pow (10.0f, spec->feedsIntoDb / 20.0f), 0.0f, Send::maxLevel);
+                    (void) routing::addSend (p, bus, next, level, false);
+                }
+            }
+            return bus;
+        }
+    }
+
+    const ReturnSpec* ChainSet::returnSpec (const std::string& id) const
+    {
+        const auto it = std::find_if (returns.begin(), returns.end(), [&id] (const ReturnSpec& r) { return r.id == id; });
+        return it == returns.end() ? nullptr : &*it;
+    }
+
     const Chain* ChainSet::chainFor (const std::string& roleId) const
     {
         const auto it = std::find_if (chains.begin(), chains.end(), [&roleId] (const Chain& c) { return c.role == roleId; });
@@ -161,6 +199,16 @@ namespace ms::model::chains
                 m.mono = m.mono || chain->mono;
                 for (const auto& send : chain->sends)
                 {
+                    if (! send.returnId.empty())
+                    {
+                        const auto target = returnChannel (p, set, send.returnId, findPlugin, report);
+                        if (target > 0)
+                        {
+                            const auto level = send.isThrow ? 0.0f : std::clamp (std::pow (10.0f, send.levelDb / 20.0f), 0.0f, Send::maxLevel);
+                            (void) routing::addSend (p, channel, target, level, send.preFader);
+                        }
+                        continue;
+                    }
                     const auto target = channelNamed (p, send.bus);
                     if (target < 0)
                     {
