@@ -141,6 +141,7 @@ namespace ms::app
             setContentOwned (content.release(), true);
             setResizable (false, false);
             centreWithSize (getWidth(), getHeight());
+            setAlwaysOnTop (true);   // several effect and plugin windows stay visible together (ADR-0088)
             setVisible (true);
             toFront (true);
         }
@@ -179,6 +180,18 @@ namespace ms::app
         first track, that plays through it, so the mixer and Routing match the tracks. The
         master and channels nothing plays through give `fallback`. */
     [[nodiscard]] juce::Colour partColour (const model::Project&, int channel, juce::Colour fallback);
+
+    /** An effects bus holding one built-in effect (ADR-0088): any effect, not only the four
+        send effects. Send effects (those with a "mix") run fully wet; the others as they are,
+        so a compressor bus is parallel compression. Returns the bus or -1. */
+    int makeEffectsBus (model::Project&, const std::string& effectType, const std::string& label);
+
+    /** Fills a "New effects bus" menu (ADR-0088): the four send effects, every other built-in
+        effect under "Other effects", and scanned plugin effects under "Plugin" when `plugins`
+        lists any. `builtIn` gets (type, label); `plugin` gets (path, name). */
+    void addEffectsBusItems (juce::PopupMenu&, const engine::PluginCatalog* plugins,
+                             std::function<void (std::string type, std::string label)> builtIn,
+                             std::function<void (juce::String path, juce::String name)> plugin);
 
     /** Asks for a new name for a pattern and applies it as one undo step (ADR-0087). Used by
         the rack's pattern box, the pattern clip menu and the picker panel. */

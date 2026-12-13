@@ -181,7 +181,7 @@ namespace ms::app
                     }
                     apply (studio, [=] (model::Project& p)
                     {
-                        const auto bus = type.empty() ? model::routing::addBus (p) : model::routing::addEffectsBus (p, type, label);
+                        const auto bus = type.empty() ? model::routing::addBus (p) : makeEffectsBus (p, type, label);
                         if (bus < 0)
                             return false;
                         if (worldPos.x >= 0.0f)
@@ -195,8 +195,19 @@ namespace ms::app
             };
             menu.addItem ("New bus", make ({}, {}));
             juce::PopupMenu fx;
-            for (const auto& [type, label] : effectsBusKinds())
-                fx.addItem (label, make (type, label));
+            addEffectsBusItems (fx, &studio.pluginCatalog(),
+                                [make] (std::string type, std::string label) { make (type, label)(); },
+                                [&studio, make] (juce::String path, juce::String name)
+                                {
+                                    // A plain bus first (routed like any new bus), then the plugin in it.
+                                    const auto before = studio.project().mixer.size();
+                                    make ({}, {})();
+                                    if (studio.project().mixer.size() <= before)
+                                        return;
+                                    const auto bus = static_cast<int> (studio.project().mixer.size()) - 1;
+                                    studio.project().mixer[static_cast<size_t> (bus)].name = (name + " bus").toStdString();
+                                    studio.setMessage (studio.addPluginEffect (bus, path).message);
+                                });
             menu.addSubMenu ("New effects bus", fx);
         }
 

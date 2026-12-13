@@ -18,6 +18,11 @@ namespace ms::model::routing
         "Reverb bus". Returns its channel or -1. */
     int addEffectsBus (Project&, const std::string& effectType, const std::string& displayName);
 
+    /** A copy of effect `from` on `channel` (settings, plugin state, bypass), with a new id,
+        inserted at slot `to` (0..size; the copy lands before what is there). ADR-0088: Alt-drag in
+        the mixer. invalidId when the channel or slot is out of range or the channel is full. */
+    Id copyEffect (Project&, int channel, int from, int to);
+
     /** Sends the channel to the master (0) or a bus, ending any direct or "nowhere" output. */
     bool setOutput (Project&, int channel, int target);
 

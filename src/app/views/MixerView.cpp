@@ -678,7 +678,7 @@ namespace ms::app
         {
             switch (h.region)
             {
-                case Region::fx:       return "Click to edit, right-click for options. Drop a plugin here to add it.";
+                case Region::fx:       return "Click to edit, right-click for options. Drag to move, Alt-drag to copy. Drop a plugin here to add it.";
                 case Region::send:     return "Drag left or right to set the send level. Click for options.";
                 case Region::output:   return "Where this channel goes: the master or a bus";
                 case Region::loudness: return "Master loudness (EBU R 128). Click for momentary, range, target and Reset.";
@@ -810,13 +810,15 @@ namespace ms::app
             owner.studio.changed();
         }
 
-        void mouseUp (const juce::MouseEvent&) override
+        void mouseUp (const juce::MouseEvent& e) override
         {
             if (dragFx >= 0)
             {
                 const auto from = dragFx, to = dropFx;
                 dragFx = dropFx = -1;
-                if (dragged && to >= 0 && to != from)
+                if (dragged && to >= 0 && e.mods.isAltDown())
+                    copyEffect (from, to > from ? to + 1 : to);   // Alt-drag copies (ADR-0088)
+                else if (dragged && to >= 0 && to != from)
                     moveEffect (from, to);
                 else if (! dragged)
                     clickEffect (from, false);
@@ -922,6 +924,21 @@ namespace ms::app
                 mc.effects.erase (mc.effects.begin() + from);
                 mc.effects.insert (mc.effects.begin() + to, std::move (fx));
             });
+        }
+
+        void copyEffect (int from, int to)
+        {
+            if (mixerChannel() == nullptr)
+                return;
+            if (static_cast<int> (mixerChannel()->effects.size()) >= model::MixerChannel::maxEffects)
+            {
+                owner.studio.setMessage ("A channel holds up to " + juce::String (model::MixerChannel::maxEffects) + " effects.");
+                return;
+            }
+            owner.studio.checkpoint();
+            if (model::routing::copyEffect (owner.studio.project(), channel, from, to) != model::invalidId)
+                owner.studio.setMessage ("Effect copied. Alt-drag copies, a plain drag moves.");
+            owner.studio.changed();
         }
 
         /** The effects switch; with this channel among several selected, it sets them all alike. */
@@ -1206,13 +1223,22 @@ namespace ms::app
                     choose (bus);
             });
             juce::PopupMenu effectsBus;
-            for (const auto& [type, label] : effectsBusKinds())
-                effectsBus.addItem (label, [this, choose, type = type, label = label]
-                {
-                    const auto bus = owner.createEffectsBus (type, label);
-                    if (bus > 0)
-                        choose (bus);
-                });
+            addEffectsBusItems (effectsBus, &owner.studio.pluginCatalog(),
+                                [this, choose] (std::string type, std::string label)
+                                {
+                                    const auto bus = owner.createEffectsBus (type, label);
+                                    if (bus > 0)
+                                        choose (bus);
+                                },
+                                [this, choose] (juce::String path, juce::String name)
+                                {
+                                    const auto bus = owner.createBus();
+                                    if (bus <= 0)
+                                        return;
+                                    owner.studio.project().mixer[static_cast<size_t> (bus)].name = (name + " bus").toStdString();
+                                    owner.studio.setMessage (owner.studio.addPluginEffect (bus, path).message);
+                                    choose (bus);
+                                });
             menu.addSubMenu ("New effects bus", effectsBus);
             return menu;
         }
@@ -1567,7 +1593,7 @@ namespace ms::app
             return -1;
         }
         studio.checkpoint();
-        const auto bus = model::routing::addEffectsBus (studio.project(), type, label);
+        const auto bus = makeEffectsBus (studio.project(), type, label);
         studio.changed();
         return bus;
     }

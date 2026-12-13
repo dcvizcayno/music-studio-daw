@@ -1,6 +1,10 @@
 #include "ViewUtils.h"
 
 #include <ms/model/GeneralMidi.h>
+#include <ms/model/Routing.h>
+#include <ms/dsp/Effects.h>
+
+#include <set>
 
 #include <cmath>
 #include <map>
@@ -364,6 +368,46 @@ namespace ms::app
             if (t.mixerChannel == channel && t.kind != model::TrackKind::folder)
                 return ui::contentColour (t.colour);
         return fallback;
+    }
+
+    int makeEffectsBus (model::Project& song, const std::string& effectType, const std::string& label)
+    {
+        const auto bus = model::routing::addEffectsBus (song, effectType, label);
+        if (bus < 0)
+            return bus;
+        const auto t = dsp::effectTypeFromString (effectType);
+        if (t && dsp::paramIndex (*t, "mix") < 0)
+            song.mixer[static_cast<size_t> (bus)].effects.back().params.erase ("mix");   // no wet/dry on this effect
+        return bus;
+    }
+
+    void addEffectsBusItems (juce::PopupMenu& menu, const engine::PluginCatalog* plugins,
+                             std::function<void (std::string, std::string)> builtIn,
+                             std::function<void (juce::String, juce::String)> plugin)
+    {
+        std::set<std::string> sendKinds;
+        for (const auto& [type, label] : effectsBusKinds())
+        {
+            sendKinds.insert (type);
+            menu.addItem (label, [builtIn, type = type, label = label] { builtIn (type, label); });
+        }
+        juce::PopupMenu others;
+        for (const auto t : dsp::allEffectTypes)
+            if (const std::string id = dsp::toString (t); sendKinds.count (id) == 0)
+                others.addItem (dsp::displayName (t), [builtIn, id, name = std::string (dsp::displayName (t))] { builtIn (id, name); });
+        menu.addSubMenu ("Other effects", others);
+        if (plugins == nullptr || ! plugin)
+            return;
+        juce::PopupMenu pluginMenu;
+        int count = 0;
+        for (const auto* e : plugins->search ({}, false))
+        {
+            if (! e->usable() || ++count > 40)
+                break;
+            pluginMenu.addItem (e->name, [plugin, path = e->path, name = e->name] { plugin (path, name); });
+        }
+        if (count > 0)
+            menu.addSubMenu ("Plugin", pluginMenu);
     }
 
     void askToRenamePattern (Studio& studio, model::Id patternId)
