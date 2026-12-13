@@ -61,6 +61,8 @@ namespace ms::app
         juce::Rectangle<int> positionArea, signatureArea, keyArea, cpuArea, titleArea, songNameArea;
         juce::String positionText, timeText;
         double cpu = 0.0;
+        std::int64_t audioBytes = 0;   ///< decoded audio the song holds in memory (audit M1)
+        bool memoryHigh = false;       ///< over half the computer's RAM: the meter says so
 
         void mouseDown (const juce::MouseEvent&) override;
         void mouseMove (const juce::MouseEvent&) override;

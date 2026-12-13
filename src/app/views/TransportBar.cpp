@@ -255,6 +255,14 @@ namespace ms::app
         const auto peak = studio.engine().outputPeak();
         outputMeter.setLevels (peak.left, peak.right);
 
+        audioBytes = studio.engine().projectPlayer().audioMemoryBytes();
+        const auto physical = static_cast<std::int64_t> (juce::SystemStats::getMemorySizeInMegabytes()) * 1024 * 1024;
+        if (const auto high = physical > 0 && audioBytes > physical / 2; high != memoryHigh)
+        {
+            memoryHigh = high;
+            repaint (cpuArea);
+        }
+
         const auto newCpu = studio.engine().cpuLoad();
         if (std::abs (newCpu - cpu) > 0.005)
         {
@@ -357,7 +365,22 @@ namespace ms::app
         auto cpuR = cpuArea.toFloat();
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption - 1.0f, Weight::semibold));
-        g.drawText ("CPU", cpuR.removeFromTop (cpuR.getHeight() * 0.5f), juce::Justification::bottomLeft);
+        {
+            auto caption = cpuR.removeFromTop (cpuR.getHeight() * 0.5f);
+            g.drawText ("CPU", caption, juce::Justification::bottomLeft);
+            if (memoryHigh)
+            {
+                // "RAM" in body text (it must stay readable in the light looks) behind a warning dot,
+                // a UI mark that needs only 3:1. The tooltip says what it means.
+                const auto font = g.getCurrentFont();
+                const auto width = juce::GlyphArrangement::getStringWidth (font, "RAM");
+                g.setColour (colour::text);
+                g.drawText ("RAM", caption, juce::Justification::bottomRight);
+                const auto dot = 5.0f;
+                g.setColour (colour::warning);
+                g.fillEllipse (caption.getRight() - width - dot - 3.0f, caption.getBottom() - font.getHeight() * 0.5f - dot * 0.5f, dot, dot);
+            }
+        }
         auto barArea = cpuR.removeFromTop (6.0f).withTrimmedTop (2.0f);
         g.setColour (colour::canvas);
         g.fillRoundedRectangle (barArea, 2.0f);
@@ -672,6 +695,16 @@ namespace ms::app
             return "Time signature: click to change";
         if (positionArea.contains (p))
             return "Position in bars, beats and ticks, and in minutes. Click to go to the start";
+        if (cpuArea.contains (p))
+        {
+            const auto gb = static_cast<double> (audioBytes) / (1024.0 * 1024.0 * 1024.0);
+            const auto size = gb >= 1.0 ? juce::String (gb, 1) + " GB"
+                                        : juce::String (juce::roundToInt (gb * 1024.0)) + " MB";
+            const auto ram = juce::String (juce::roundToInt (juce::SystemStats::getMemorySizeInMegabytes() / 1024.0)) + " GB";
+            return "Audio engine load: " + juce::String (juce::roundToInt (cpu * 100.0)) + "%. The song's audio uses "
+                 + size + " of memory (this computer has " + ram + ")"
+                 + (memoryHigh ? ". That is over half of it, so close other programs if playback stutters" : juce::String());
+        }
         return {};
     }
 

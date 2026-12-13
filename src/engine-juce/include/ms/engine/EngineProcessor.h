@@ -30,10 +30,8 @@ namespace ms::engine
     class EngineProcessor
     {
     public:
-        /** @param diskThread    background thread used for recording (and read-ahead).
-                                 Must be started by the owner.
-            @param useReadAhead  false gives synchronous, deterministic file reads (tests). */
-        EngineProcessor (juce::TimeSliceThread& diskThread, bool useReadAhead);
+        /** @param diskThread  background thread the recorder writes to disk on. */
+        explicit EngineProcessor (juce::TimeSliceThread& diskThread);
         ~EngineProcessor();
 
         void prepare (double sampleRate, int maximumBlockSize, int numInputChannels, int numOutputChannels);
@@ -44,16 +42,6 @@ namespace ms::engine
         void process (const float* const* inputs, int numInputs,
                       float* const* outputs, int numOutputs,
                       int numSamples) noexcept;
-
-        // Playback
-        core::Result loadFile (const std::filesystem::path& file);
-        void unloadFile();
-        void play();
-        void stop();
-        void setPositionSeconds (double seconds);
-        [[nodiscard]] double positionSeconds() const;
-        [[nodiscard]] double lengthSeconds() const;
-        [[nodiscard]] bool isPlaying() const;
 
         // Recording
         /** Records inputs firstInput .. firstInput + numChannels - 1 (numChannels 1 or 2, fewer
@@ -104,11 +92,6 @@ namespace ms::engine
         };
 
         juce::TimeSliceThread& diskThread;
-        const bool readAhead;
-
-        juce::AudioFormatManager formatManager;
-        juce::AudioTransportSource transport;
-        std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
 
         juce::SpinLock writerLock;
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;  // guarded by writerLock

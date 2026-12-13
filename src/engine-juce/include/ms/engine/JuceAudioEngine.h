@@ -61,15 +61,6 @@ namespace ms::engine
         void closeDevice() override;
         [[nodiscard]] DeviceStatus deviceStatus() const override;
 
-        core::Result loadPlaybackFile (const std::filesystem::path& file) override { return processor.loadFile (file); }
-        void unloadPlaybackFile() override                                      { processor.unloadFile(); }
-        void play() override                                                    { processor.play(); }
-        void stop() override                                                    { processor.stop(); }
-        void setPositionSeconds (double seconds) override                       { processor.setPositionSeconds (seconds); }
-        [[nodiscard]] double positionSeconds() const override                   { return processor.positionSeconds(); }
-        [[nodiscard]] double lengthSeconds() const override                     { return processor.lengthSeconds(); }
-        [[nodiscard]] bool isPlaying() const override                           { return processor.isPlaying(); }
-
         core::Result startRecording (const std::filesystem::path& file, int firstInput, int numChannels) override
         {
             return processor.startRecording (file, firstInput, numChannels);
@@ -142,7 +133,7 @@ namespace ms::engine
 
         juce::TimeSliceThread diskThread { "Music Studio disk I/O" };
         juce::AudioDeviceManager devices;
-        EngineProcessor processor { diskThread, true };
+        EngineProcessor processor { diskThread };
         DeviceCallback callback { processor };
         MidiInputForwarder midiForwarder { processor };
 
