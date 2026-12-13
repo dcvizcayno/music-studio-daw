@@ -1490,6 +1490,14 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - M2: when a block is cut into parts (at a tempo change, the loop end or the block size), every part gets the live MIDI and takes the events that fall inside it, so a note played late in the block is no longer moved to the end of the first part. After a loop wrap inside a part, the rest runs at the loop start's tempo.
 - **Consequences:** No change to saved songs. M1 (disk streaming for long clips) is still open and gets its own ADR.
 
+## ADR-0119: Audio memory meter, no disk streaming yet; spike-1 file player removed (audit M1, M11)
+
+- **Status:** Accepted (13 Dec 2026). Medium findings from the 13 Dec audit; Daniel was offered full disk streaming, a memory meter, or skipping M1, and the meter was recommended.
+- **Decision:**
+  - M1: audio files stay decoded whole in memory (32-bit float). Streaming long clips from disk would touch about 32 places in the engine, audio editor and waveforms, for sessions much larger than Daniel's (a 4 minute, 30 track song at 48 kHz is about 2.8 GB). Instead `ProjectPlayer::audioMemoryBytes()` reports the total after every `setProject`, the transport bar's CPU meter tooltip shows it next to the computer's RAM, and over half the RAM the meter shows "RAM" behind a warning dot (text in body colour so it reads in the light looks).
+  - M11: the spike-1 one-file player (`loadPlaybackFile`, `play`, `stop`, position and length on `AudioEngine`; the transport, reader and read-ahead in `EngineProcessor`) had no callers in the app and ran every block; it is removed and the processor clears the output itself. The spike-2 instrument slot stays: the plugin hosting tests drive plugins through it. `renderInstrument` returns at once when not prepared, instead of looping forever on a zero-size buffer.
+- **Consequences:** Very large sessions can still run out of memory; the meter warns first. Streaming stays possible later behind `AudioAsset`.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

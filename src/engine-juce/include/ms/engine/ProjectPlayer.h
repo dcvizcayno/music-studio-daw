@@ -189,6 +189,10 @@ namespace ms::engine
         /** Loads (or returns the cached) audio file. nullptr if unreadable. */
         [[nodiscard]] std::shared_ptr<const AudioAsset> loadAudio (const std::string& utf8Path);
 
+        /** Bytes of decoded audio the current song holds in memory (clips, stems, pads, samples);
+            updated by setProject. Every file is held whole, decoded to 32-bit float (audit M1). */
+        [[nodiscard]] std::int64_t audioMemoryBytes() const noexcept { return audioBytes.load (std::memory_order_relaxed); }
+
         /** The hosted plugin behind an instrument or insert, for opening its editor. */
         [[nodiscard]] HostedPlugin* instrumentPlugin (model::Id instrument) const;
         [[nodiscard]] HostedPlugin* effectPlugin (model::Id effect) const;
@@ -409,6 +413,7 @@ namespace ms::engine
         juce::AbstractFifo logFifo { logCapacity };
         std::vector<LoggedMidi> logged = std::vector<LoggedMidi> (logCapacity);   // heap: keeps the player small enough for a stack (Windows has 1 MB)
         std::atomic<std::uint64_t> samplesDone { 0 };
+        std::atomic<std::int64_t> audioBytes { 0 };
         static constexpr int tapCapacity = 256;
         std::atomic<bool> tapping { false };
         juce::AbstractFifo tapFifo { tapCapacity };
