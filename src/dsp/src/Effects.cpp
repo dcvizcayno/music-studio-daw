@@ -4,6 +4,7 @@
 #include <ms/dsp/Space.h>
 
 #include "Biquad.h"
+#include "Glide.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,6 +27,7 @@ namespace ms::dsp
         }
 
         using detail::Biquad;
+        using detail::Glide;
 
         /** Ring buffer delay line with linear-interpolated fractional reads. */
         struct DelayLine
@@ -616,8 +618,18 @@ namespace ms::dsp
         {
         public:
             Saturator() : Effect (EffectType::saturator) {}
-            void prepare (double sr, int) override { sampleRate = sr; reset(); }
-            void reset() noexcept override { for (auto& t : tone) t.clear(); lastTone = -1.0f; }
+            void prepare (double sr, int) override
+            {
+                sampleRate = sr;
+                for (auto& g : glides) g.prepare (sr);
+                reset();
+            }
+            void reset() noexcept override
+            {
+                for (auto& t : tone) t.clear();
+                lastTone = -1.0f;
+                for (auto& g : glides) g.reset();
+            }
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
@@ -630,19 +642,26 @@ namespace ms::dsp
                 const auto out = dbToGain (param (2));
                 const auto mix = std::clamp (param (3), 0.0f, 1.0f);
                 float* io[2] = { l, r };
+                auto moving = glides;   // both sides glide the same way from the same start
                 for (int c = 0; c < 2; ++c)
+                {
+                    moving = glides;
                     for (int i = 0; i < n; ++i)
                     {
                         const auto x = io[c][i];
-                        const auto wet = tone[static_cast<size_t> (c)].run (std::tanh (x * drive)) * out;
-                        io[c][i] = x * (1.0f - mix) + wet * mix;
+                        const auto d = moving[0].next (drive), o = moving[1].next (out), m = moving[2].next (mix);
+                        const auto wet = tone[static_cast<size_t> (c)].run (std::tanh (x * d)) * o;
+                        io[c][i] = x * (1.0f - m) + wet * m;
                     }
+                }
+                glides = moving;
             }
 
         private:
             double sampleRate = 48000.0;
             std::array<Biquad, 2> tone {};
             float lastTone = -1.0f;
+            std::array<Glide, 3> glides {};   // drive, output, mix
         };
 
         // ---------------------------------------------------------------------------------- filter
@@ -1008,10 +1027,15 @@ namespace ms::dsp
         {
         public:
             SoftClipper() : Effect (EffectType::softClipper) {}
-            void prepare (double, int) override { reset(); }
+            void prepare (double sr, int) override
+            {
+                for (auto& g : glides) g.prepare (sr);
+                reset();
+            }
             void reset() noexcept override
             {
                 reduction.store (0.0f, std::memory_order_relaxed);
+                for (auto& g : glides) g.reset();
                 for (auto& o : over) o.clear();
                 for (auto& d : dry) d.fill (0.0f);
                 dryPos = 0;
@@ -1032,11 +1056,11 @@ namespace ms::dsp
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
-                const auto drive = dbToGain (param (0));
+                const auto driveTarget = dbToGain (param (0));
                 const auto ceiling = dbToGain (std::clamp (param (1), -12.0f, 0.0f));
                 const auto knee = 1.0f - 0.5f * std::clamp (param (2), 0.0f, 1.0f);
-                const auto output = dbToGain (param (3));
-                const auto mix = std::clamp (param (4), 0.0f, 1.0f);
+                const auto outputTarget = dbToGain (param (3));
+                const auto mixTarget = std::clamp (param (4), 0.0f, 1.0f);
                 const auto os = oversampling();
                 if (os != wasOversampling)
                 {
@@ -1049,6 +1073,7 @@ namespace ms::dsp
                 }
                 float deepest = 0.0f;
                 float* io[2] = { l, r };
+                auto moving = glides;   // both sides glide the same way from the same start
                 auto clip = [&] (float driven)
                 {
                     const auto wet = shape (driven / ceiling, knee) * ceiling;
@@ -1061,9 +1086,11 @@ namespace ms::dsp
                     auto& o = over[static_cast<size_t> (c)];
                     auto& d = dry[static_cast<size_t> (c)];
                     auto pos = dryPos;
+                    moving = glides;
                     for (int i = 0; i < n; ++i)
                     {
                         const auto x = io[c][i];
+                        const auto drive = moving[0].next (driveTarget), output = moving[1].next (outputTarget), mix = moving[2].next (mixTarget);
                         float wet = 0.0f, original = x;
                         if (os)
                         {
@@ -1085,12 +1112,14 @@ namespace ms::dsp
                     if (c == 1)
                         dryPos = pos;
                 }
+                glides = moving;
                 reduction.store (deepest, std::memory_order_relaxed);
             }
 
         private:
             [[nodiscard]] bool oversampling() const noexcept { return param (5) >= 0.5f; }
             bool wasOversampling = false;   // audio thread
+            std::array<Glide, 3> glides {};  // drive, output, mix; audio thread
 
             std::array<Oversampler4, 2> over {};
             std::array<std::array<float, Oversampler4::latency>, 2> dry {};

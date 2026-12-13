@@ -1472,6 +1472,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - L2: MIDI buffers are preallocated at 32 KB per instrument and per engine block (were 4 KB and 8 KB), so dense chords, CCs and a panic do not allocate on the audio thread.
 - **Consequences:** About 28 KB more memory per instrument. L1 (icon file names), L4 (parameter smoothing), L6 (repository size, old branches) and L7 (auto-created send buses) are not done.
 
+## ADR-0117: Gain and mix glide, icon file names (audit L4, L1)
+
+- **Status:** Accepted (13 Dec 2026). Low findings from the 13 Dec audit.
+- **Decision:**
+  - L4: the Studio EQ output (with match level), the FET input, output and mix, the Opto gain and mix, and the Saturator and Soft Clipper drive, output and mix now glide toward a new value over about 10 ms (one pole, `dsp/src/Glide.h`), per sample, instead of stepping once per block. The first value after prepare or reset is used as it is, so a fresh effect starts at its setting. Both sides of a stereo effect glide from the same start.
+  - L1: the six icons named `daw-floor-tom`, `daw-rap-vocal`, `daw-saxophone`, `daw-shaker`, `daw-synth-pad` and `daw-violin` drop the prefix, like the other 42. Icon ids are not saved in songs, but `icons::find` still turns an old `daw-` id into the new one.
+  - L7 was already done by ADR-0103: a chain's send can name a return, which is made the first time it is needed.
+- **Consequences:** A knob or automation move now reaches its value about 30 ms later (three time constants); settled controls cost nothing extra. Other effects' controls (for example reverb and delay mix) are not covered yet. L6 (repository size, old branches) needs history rewriting and branch deletes, so it waits for the owner.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

@@ -2,6 +2,7 @@
 
 #include "Biquad.h"
 #include "LinearPhase.h"
+#include "Glide.h"
 
 #include <algorithm>
 #include <cmath>
@@ -225,6 +226,7 @@ namespace ms::dsp::studioEq
                 wasLinear = false;
                 std::fill (cached.begin(), cached.end(), -1.0e9f);
                 settings.dynFreq = -1.0f;   // the next update designs the detector at this rate
+                outputGlide.prepare (sr);
                 reset();
             }
             void reset() noexcept override
@@ -244,6 +246,7 @@ namespace ms::dsp::studioEq
                 fir.reset();
                 for (auto& line : dryLine) std::fill (line.begin(), line.end(), 0.0f);
                 dryPos = 0;
+                outputGlide.reset();
             }
 
             int latencySamples() const noexcept override { return param (linearPhaseIndex) >= 0.5f ? linearPhaseLatency : 0; }
@@ -338,10 +341,11 @@ namespace ms::dsp::studioEq
                     }
                     if (channels[0].anyFree)
                         runFree (l + start, r + start, count, linear);
-                    const auto gain = channels[0].output * matchGain;
+                    const auto gainTarget = channels[0].output * matchGain;
                     for (int i = 0; i < count; ++i)
                     {
                         const auto k = static_cast<size_t> (i);
+                        const auto gain = outputGlide.next (gainTarget);   // glides while hearing the change too
                         if (delta)
                         {
                             l[start + i] -= dry[0][k];
@@ -572,6 +576,7 @@ namespace ms::dsp::studioEq
             Settings settings {};
             Biquad detector {};
             float envelope = 0.0f, dynamicGain = 0.0f, matchGain = 1.0f;
+            detail::Glide outputGlide;
             std::array<std::array<float, 32>, 2> dry {};   // the input of the current step, for Hear the change
             std::array<float, 32> hitWeight {};            // 0 in a tail, 1 on a hit, per sample of the step
             float fastEnv = 0.0f, slowEnv = 0.0f, hitSmooth = 0.0f;
