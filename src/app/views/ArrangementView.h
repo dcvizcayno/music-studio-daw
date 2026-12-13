@@ -185,6 +185,10 @@ namespace ms::app
         [[nodiscard]] int laneRowY (int laneIndex) const noexcept;
         /** A lane's row height (1 to 3 track rows, ADR-0040). */
         [[nodiscard]] int laneHeight (int laneIndex) const noexcept;
+        /** Per lane: the track index it sits under, -1 below the tracks, -2 folded away (ADR-0091). */
+        [[nodiscard]] const std::vector<int>& laneOwnerRows() const;
+        /** Height of the lanes shown under a track. */
+        [[nodiscard]] int underHeight (int trackIndex) const;
         /** Height of every shown track and lane row. */
         [[nodiscard]] int contentHeight() const noexcept;
         [[nodiscard]] double visibleBeats() const noexcept;
@@ -200,6 +204,8 @@ namespace ms::app
         Studio& studio;
         mutable std::vector<int> shownRows;   // cache for shownTracks(), checked against the song
         mutable std::vector<model::Id> shownRowsKey;
+        mutable std::vector<int> laneOwnerCache;   // cache for laneOwnerRows()
+        mutable bool laneOwnersDirty = true;
         Snap snap = Snap::bar;
         Tool tool = Tool::smart;
         bool ripple = false;

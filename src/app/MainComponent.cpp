@@ -3268,6 +3268,74 @@ namespace ms::app
             wav.deleteFile();
         }
 
+        // Automation lanes under their tracks (ADR-0091): a vocal's volume lane in Trim, its pan
+        // lane Off, and a master lane below the tracks, in every look.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+                song.automation.clear();
+                song.automationClips.clear();
+                song.trackGroups.clear();
+            }
+            const auto vocal = song.addTrack ("Lead vocal");
+            const auto channel = model::routing::giveTrackChannel (song, vocal);
+            if (channel > 0)
+            {
+                model::AutomationLane volume;
+                volume.id = song.newId();
+                volume.target = model::AutomationTarget::volume;
+                volume.channel = channel;
+                volume.mode = model::AutomationMode::trim;
+                volume.trim = -2.5f;
+                for (const auto& [beat, value] : std::vector<std::pair<double, float>> { { 0.0, 0.7f }, { 8.0, 0.7f }, { 10.0, 0.9f }, { 16.0, 0.9f }, { 18.0, 0.6f }, { 32.0, 0.6f } })
+                    volume.setPoint ({ beat, value, 0.0f });
+                song.automation.push_back (volume);
+                auto pan = volume;
+                pan.id = song.newId();
+                pan.target = model::AutomationTarget::pan;
+                pan.mode = model::AutomationMode::off;
+                pan.trim = 0.0f;
+                pan.points.clear();
+                for (const auto& [beat, value] : std::vector<std::pair<double, float>> { { 0.0, 0.0f }, { 12.0, -0.4f }, { 20.0, 0.4f }, { 32.0, 0.0f } })
+                    pan.setPoint ({ beat, value, 0.0f });
+                song.automation.push_back (pan);
+                auto master = volume;
+                master.id = song.newId();
+                master.channel = 0;
+                master.mode = model::AutomationMode::read;
+                master.trim = 0.0f;
+                master.points.clear();
+                for (const auto& [beat, value] : std::vector<std::pair<double, float>> { { 0.0, 1.0f }, { 24.0, 1.0f }, { 32.0, 0.5f } })
+                    master.setPoint ({ beat, value, 0.0f });
+                song.automation.push_back (master);
+                // Shorter rows and a full-height arrangement so the lanes show in the window.
+                for (auto& t : song.tracks)
+                    if (t.id != vocal)
+                        t.height = model::trackHeightSmall;
+                studio.changed();
+                studio.selectTrack (vocal);
+                setArrangementShown (2);
+                arrangement.showRegion (song.tracks.front().id, 0.0, 32.0);
+                const auto lanesLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    render (0.0, 0.2);
+                    shoot ("82-lanes-under-tracks-" + look.id);
+                }
+                setLook (lanesLook, false);
+                setArrangementShown (1);
+            }
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }

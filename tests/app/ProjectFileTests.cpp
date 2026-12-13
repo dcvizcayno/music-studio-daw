@@ -1346,3 +1346,35 @@ TEST_CASE ("Track groups survive a save and load (ADR-0090)", "[songfile][groups
     CHECK (loaded.findTrack (a)->group == g);
     CHECK (loaded.findTrack (b)->group == g);
 }
+
+TEST_CASE ("Lane trim, Off and Trim modes and folded lanes survive a save and load (ADR-0091)", "[songfile][automation]")
+{
+    model::Project original;
+    original.tracks.clear();
+    const auto t = original.addTrack ("Vocal");
+    original.findTrack (t)->lanesHidden = true;
+    model::AutomationLane l;
+    l.id = original.newId();
+    l.channel = 0;
+    l.mode = model::AutomationMode::trim;
+    l.trim = -3.5f;
+    l.setPoint ({ 0.0, 0.8f });
+    original.automation.push_back (l);
+    auto off = l;
+    off.id = original.newId();
+    off.target = model::AutomationTarget::pan;
+    off.channel = model::routing::giveTrackChannel (original, t);
+    REQUIRE (off.channel > 0);
+    off.mode = model::AutomationMode::off;
+    off.trim = 0.0f;
+    original.automation.push_back (off);
+    const auto json = app::projectToJson (original);
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.automation.size() == 2);
+    CHECK (loaded.automation[0].mode == model::AutomationMode::trim);
+    CHECK (loaded.automation[0].trim == -3.5f);
+    CHECK (loaded.automation[1].mode == model::AutomationMode::off);
+    CHECK (loaded.findTrack (t)->lanesHidden);
+}

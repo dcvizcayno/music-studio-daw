@@ -310,6 +310,7 @@ namespace ms::model
             on it whichever track is selected. Made armed, hearing its input while armed. */
         bool recordTrack = false;
         Id group = invalidId;       ///< the track group it belongs to (ADR-0090), see TrackGroups.h
+        bool lanesHidden = false;   ///< its automation lanes are folded away (ADR-0091)
         InputMonitor monitor = InputMonitor::off;   ///< hear the audio input through this track's channel
         TrackInput input;           ///< which device inputs it records and monitors
         int mixerChannel = 1;
@@ -473,7 +474,8 @@ namespace ms::model
         writes while you hold a control, then returns to the curve. Latch writes from the
         first touch until the transport stops. Write writes the control's value for the
         whole pass. */
-    enum class AutomationMode { read, touch, latch, write };
+    /** Off ignores the lane; Trim offsets the whole curve by the lane's `trim` (ADR-0091). */
+    enum class AutomationMode { read, touch, latch, write, off, trim };
     [[nodiscard]] const char* automationModeName (AutomationMode) noexcept;
     [[nodiscard]] AutomationMode automationModeFromName (const std::string&) noexcept;
 
@@ -501,6 +503,9 @@ namespace ms::model
         std::string label;                  ///< plugin parameters: the parameter's name, for display
         bool enabled = true;
         AutomationMode mode = AutomationMode::read;
+        /** Trim (ADR-0091), kept apart from the points so the detail is never erased: dB for
+            volume, -1..1 added for pan, 0..1 added for plugin parameters; 0 = none. */
+        float trim = 0.0f;
         int rows = 1;                       ///< lane height in track rows, 1 to 3
         std::vector<AutomationPoint> points;   ///< kept sorted by beat
 
@@ -515,7 +520,23 @@ namespace ms::model
         void replaceRange (double fromBeat, double toBeat, const std::vector<AutomationPoint>& pass, bool holdAfter = true);
 
         static constexpr size_t maxPoints = 4096;
+        static constexpr float maxTrimDb = 24.0f;
     };
+
+    /** True when a lane's trim applies to its target: volume, pan and plugin parameters. */
+    [[nodiscard]] bool canTrim (const AutomationLane&) noexcept;
+    /** A curve value with the lane's trim applied (clamped to the target's range). */
+    [[nodiscard]] float trimmed (const AutomationLane&, float value) noexcept;
+    /** The trim that makes the curve's `curveValue` play as `wanted` (volume in dB). */
+    [[nodiscard]] float trimFor (const AutomationLane&, float curveValue, float wanted) noexcept;
+
+    class Project;
+
+    /** Which track each automation lane sits under in the arrangement (ADR-0091): the first
+        audio or MIDI track, in song order, that plays through the lane's channel (its lanes fold
+        away with Track::lanesHidden or a collapsed folder). -1 for the rest (master, buses, channels no track plays), shown below
+        the tracks. Index = lane, value = index into `tracks`. */
+    [[nodiscard]] std::vector<int> laneOwners (const Project&);
 
     /** An automation clip's curve (ADR-0085, FL's automation clip): a curve for one mixer
         control, placed on tracks as clips (ClipKind::automation), like a pattern. Every clip of

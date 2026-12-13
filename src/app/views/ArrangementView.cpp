@@ -18,6 +18,24 @@
 
 namespace ms::app
 {
+    namespace
+    {
+        /** The six automation modes (ADR-0091) as menu items `firstId`..`firstId + 5`, in the
+            order of model::AutomationMode, plus "Reset trim" as 20 when there is one. */
+        void addModeItems (juce::PopupMenu& m, const model::AutomationLane& l, int firstId)
+        {
+            using M = model::AutomationMode;
+            m.addItem (firstId + static_cast<int> (M::off), "Off: ignore the lane", true, l.mode == M::off);
+            m.addItem (firstId + static_cast<int> (M::read), "Read: play the curve", true, l.mode == M::read);
+            m.addItem (firstId + static_cast<int> (M::touch), "Touch: write while you hold the control", true, l.mode == M::touch);
+            m.addItem (firstId + static_cast<int> (M::latch), "Latch: write from the first touch until stop", true, l.mode == M::latch);
+            m.addItem (firstId + static_cast<int> (M::write), "Write: write one pass, then Touch", true, l.mode == M::write);
+            m.addItem (firstId + static_cast<int> (M::trim), "Trim: move the whole curve, points kept", model::canTrim (l), l.mode == M::trim);
+            if (l.trim != 0.0f && firstId == 1)
+                m.addItem (20, "Reset trim");
+        }
+    }
+
     using namespace ui;
 
     namespace
@@ -1057,6 +1075,13 @@ namespace ms::app
             }
             if (self->kind != model::TrackKind::folder)
                 m.addItem (11, "Mixer strip on top", self->mixerChannel >= 0 && self->mixerChannel < static_cast<int> (song.mixer.size()));
+            {
+                // Automation lanes sit under the track that plays their channel (ADR-0091).
+                const auto owners = model::laneOwners (song);
+                const auto own = static_cast<int> (std::count (owners.begin(), owners.end(), index));
+                if (own > 0)
+                    m.addItem (720, "Show its automation lanes (" + juce::String (own) + ")", true, ! self->lanesHidden);
+            }
             m.addSubMenu ("Colour", colours);
             {
                 // Row height (ADR-0087). Also: drag the header's bottom edge, or Alt+wheel over it.
@@ -1130,6 +1155,12 @@ namespace ms::app
                 if (r == 700)
                 {
                     owner.groupTracks();
+                    return;
+                }
+                if (r == 720)
+                {
+                    toggle ([] (model::Track& t) { t.lanesHidden = ! t.lanesHidden; });
+                    owner.resized();
                     return;
                 }
                 if (r == 701 || r == 702)
@@ -1287,8 +1318,9 @@ namespace ms::app
             };
             addAndMakeVisible (onButton);
 
-            modeButton.setTooltip ("Automation mode. Read plays the curve; Touch writes while you hold the control; "
-                                   "Latch writes from your first touch until you stop; Write writes the whole pass.");
+            modeButton.setTooltip ("Automation mode. Off ignores the lane; Read plays the curve; Touch writes while you hold the control; "
+                                   "Latch writes from your first touch until you stop; Write writes one pass, then Touch; "
+                                   "Trim moves the whole curve up or down without changing its points.");
             modeButton.setWantsKeyboardFocus (false);
             modeButton.onClick = [this] { showModeMenu(); };
             addAndMakeVisible (modeButton);
@@ -1300,7 +1332,7 @@ namespace ms::app
             if (const auto* l = owner.studio.project().findLane (laneId))
             {
                 onButton.setToggleState (l->enabled, juce::dontSendNotification);
-                static const char* letters[] { "R", "T", "L", "W" };
+                static const char* letters[] { "R", "T", "L", "W", "O", "Tr" };
                 modeButton.setButtonText (letters[static_cast<int> (l->mode)]);
                 modeButton.setToggleState (l->mode != model::AutomationMode::read, juce::dontSendNotification);
             }
@@ -1313,14 +1345,18 @@ namespace ms::app
             if (l == nullptr)
                 return;
             juce::PopupMenu m;
-            m.addItem (1, "Read: play the curve", true, l->mode == model::AutomationMode::read);
-            m.addItem (2, "Touch: write while you hold the control", true, l->mode == model::AutomationMode::touch);
-            m.addItem (3, "Latch: write from the first touch until stop", true, l->mode == model::AutomationMode::latch);
-            m.addItem (4, "Write: write the whole pass", true, l->mode == model::AutomationMode::write);
+            addModeItems (m, *l, 1);
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&modeButton), [&o = owner, id = laneId] (int r)
             {
-                if (r > 0)
+                if (r >= 1 && r <= 6)
                     o.studio.setLaneMode (id, static_cast<model::AutomationMode> (r - 1));
+                else if (r == 20)
+                    if (auto* lane = o.studio.project().findLane (id))
+                    {
+                        o.studio.checkpoint();
+                        lane->trim = 0.0f;
+                        o.studio.changed();
+                    }
             });
         }
 
@@ -1339,7 +1375,8 @@ namespace ms::app
             g.fillRect (r.removeFromLeft (2).reduced (0, 8));
 
             auto text = r.reduced (space::md, 0).withTrimmedRight (30);
-            g.setColour (l->mode == model::AutomationMode::read ? colour::textFaint : colour::record);
+            g.setColour (l->mode == model::AutomationMode::read || l->mode == model::AutomationMode::off ? colour::textFaint
+                         : l->mode == model::AutomationMode::trim ? colour::text : colour::record);
             g.setFont (font (type::caption, Weight::semibold));
             g.drawText (l->mode == model::AutomationMode::read ? juce::String ("AUTOMATION")
                                                                : "AUTOMATION  " + juce::String (model::automationModeName (l->mode)).toUpperCase(),
@@ -1351,8 +1388,11 @@ namespace ms::app
             const auto value = l->points.empty() ? automation::currentControlValue (song, *l) : l->valueAt (owner.studio.playhead());
             g.setColour (colour::textDim);
             g.setFont (monoFont (type::caption));
-            g.drawText (l->points.empty() ? "No points yet" : automation::valueText (song, *l, value),
-                        text.removeFromTop (16), juce::Justification::centredLeft, true);
+            juce::String shown = l->points.empty() ? juce::String ("No points yet") : automation::valueText (song, *l, model::trimmed (*l, value));
+            if (l->trim != 0.0f && model::canTrim (*l))
+                shown << "  trim " << (l->trim > 0.0f ? "+" : "") << juce::String (l->trim, l->target == model::AutomationTarget::volume ? 1 : 2)
+                      << (l->target == model::AutomationTarget::volume ? " dB" : "");
+            g.drawText (shown, text.removeFromTop (16), juce::Justification::centredLeft, true);
         }
 
         void resized() override
@@ -1821,8 +1861,8 @@ namespace ms::app
         {
             const auto rowY = owner.laneRowY (index);
             const auto rowHeight = owner.laneHeight (index);
-            if (rowY > getHeight() || rowY + rowHeight < 0)
-                return;
+            if (rowHeight <= 0 || rowY > getHeight() || rowY + rowHeight < 0)
+                return;   // folded away with its track (ADR-0091), or off screen
 
             g.setColour (colour::panel.withAlpha (0.55f));
             g.fillRect (0, rowY, getWidth(), rowHeight);
@@ -1830,7 +1870,7 @@ namespace ms::app
             g.fillRect (0, rowY + rowHeight - 1, getWidth(), 1);
 
             const auto area = laneArea (index);
-            const auto on = l.enabled && automation::isPlayable (song, l);
+            const auto on = l.enabled && l.mode != model::AutomationMode::off && automation::isPlayable (song, l);
             const auto& lineColour = on ? colour::accent : colour::textFaint;
 
             if (l.points.empty())
@@ -2000,10 +2040,7 @@ namespace ms::app
         void showLaneMenu (model::AutomationLane& l, int hit, int segment)
         {
             juce::PopupMenu modes;
-            for (const auto m : { model::AutomationMode::read, model::AutomationMode::touch, model::AutomationMode::latch, model::AutomationMode::write })
-                modes.addItem (50 + static_cast<int> (m), juce::String (model::automationModeName (m)).toUpperCase().substring (0, 1)
-                                                              + juce::String (model::automationModeName (m)).substring (1),
-                               true, l.mode == m);
+            addModeItems (modes, l, 50);
             juce::PopupMenu heights;
             for (int rows = 1; rows <= 3; ++rows)
                 heights.addItem (60 + rows, rows == 1 ? "Normal" : rows == 2 ? "Tall" : "Extra tall", true, l.rows == rows);
@@ -2031,7 +2068,7 @@ namespace ms::app
                     owner.studio.convertLaneToClip (id);
                     return;
                 }
-                if (r >= 50 && r < 54)
+                if (r >= 50 && r < 56)
                 {
                     owner.studio.setLaneMode (id, static_cast<model::AutomationMode> (r - 50));
                     return;
@@ -4380,25 +4417,63 @@ namespace ms::app
         return shownTrackCount() + static_cast<int> (song.automation.size());
     }
 
+    const std::vector<int>& ArrangementView::laneOwnerRows() const
+    {
+        const auto& song = studio.project();
+        if (laneOwnersDirty || laneOwnerCache.size() != song.automation.size())
+        {
+            laneOwnerCache = model::laneOwners (song);
+            for (auto& owner : laneOwnerCache)
+                if (owner >= 0)
+                {
+                    const auto& t = song.tracks[static_cast<size_t> (owner)];
+                    if (t.lanesHidden || ! song.isTrackShown (t))
+                        owner = -2;   // folded away with its track
+                }
+            laneOwnersDirty = false;
+        }
+        return laneOwnerCache;
+    }
+
+    int ArrangementView::underHeight (int trackIndex) const
+    {
+        const auto& owners = laneOwnerRows();
+        int total = 0;
+        for (size_t i = 0; i < owners.size(); ++i)
+            if (owners[i] == trackIndex)
+                total += laneHeight (static_cast<int> (i));
+        return total;
+    }
+
     int ArrangementView::laneHeight (int laneIndex) const noexcept
     {
         const auto& lanes = studio.project().automation;
         if (laneIndex < 0 || laneIndex >= static_cast<int> (lanes.size()))
             return size::trackHeight;
+        if (const auto& owners = laneOwnerRows(); laneIndex < static_cast<int> (owners.size()) && owners[static_cast<size_t> (laneIndex)] == -2)
+            return 0;
         return size::trackHeight * std::clamp (lanes[static_cast<size_t> (laneIndex)].rows, 1, 3);
     }
 
     int ArrangementView::contentHeight() const noexcept
     {
-        const auto lanes = static_cast<int> (studio.project().automation.size());
-        return laneRowY (lanes) + scrollY;
+        int y = shownTracksHeight();
+        const auto& owners = laneOwnerRows();
+        for (size_t i = 0; i < owners.size(); ++i)
+            if (owners[i] < 0)
+                y += laneHeight (static_cast<int> (i));
+        return y;
     }
 
     int ArrangementView::laneRowY (int laneIndex) const noexcept
     {
-        auto y = shownTracksHeight();
-        for (int i = 0; i < laneIndex; ++i)
-            y += laneHeight (i);
+        // Under its track (ADR-0091), after the track's earlier lanes; the rest below the tracks.
+        const auto& owners = laneOwnerRows();
+        const auto owner = laneIndex >= 0 && laneIndex < static_cast<int> (owners.size()) ? owners[static_cast<size_t> (laneIndex)] : -1;
+        int y = owner >= 0 ? trackRowY (owner) + scrollY + trackHeightAt (owner) : shownTracksHeight();
+        for (int i = 0; i < laneIndex && i < static_cast<int> (owners.size()); ++i)
+            if (owners[static_cast<size_t> (i)] == owner || (owner < 0 && owners[static_cast<size_t> (i)] < 0))
+                y += laneHeight (i);
         return y - scrollY;
     }
 
@@ -4525,7 +4600,7 @@ namespace ms::app
         const auto row = it == rows.begin() ? 0 : static_cast<int> (std::distance (rows.begin(), it)) - 1;
         int top = 0;
         for (int r = 0; r < row; ++r)
-            top += trackHeightAt (rows[static_cast<size_t> (r)]);
+            top += trackHeightAt (rows[static_cast<size_t> (r)]) + underHeight (rows[static_cast<size_t> (r)]);
         return top - scrollY;
     }
 
@@ -4540,6 +4615,10 @@ namespace ms::app
             if (at < h)
                 return index;
             at -= h;
+            const auto under = underHeight (index);   // its automation lanes (ADR-0091)
+            if (at < under)
+                return -1;
+            at -= under;
         }
         return -1;
     }
@@ -4556,7 +4635,7 @@ namespace ms::app
     {
         int total = 0;
         for (const auto index : shownTracks())
-            total += trackHeightAt (index);
+            total += trackHeightAt (index) + underHeight (index);
         return total;
     }
 
@@ -5101,6 +5180,7 @@ namespace ms::app
 
     void ArrangementView::projectChanged()
     {
+        laneOwnersDirty = true;   // routing, clips or lanes may have moved (ADR-0091)
         {
             const auto& song = studio.project();
             clipSelection.erase (std::remove_if (clipSelection.begin(), clipSelection.end(),

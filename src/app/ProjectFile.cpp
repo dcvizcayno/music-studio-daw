@@ -473,6 +473,7 @@ namespace ms::app
             set (o, "mixerChannel", t.mixerChannel);
             if (t.height > 0)
                 set (o, "height", model::trackRowHeight (t));   // ADR-0087
+            if (t.lanesHidden) set (o, "lanesHidden", true);   // ADR-0091
             if (t.contentLock)
             {
                 auto lo = obj();   // lock to content (ADR-0072)
@@ -644,6 +645,8 @@ namespace ms::app
                 set (o, "enabled", false);
             if (l.mode != model::AutomationMode::read)
                 set (o, "mode", model::automationModeName (l.mode));
+            if (l.trim != 0.0f)
+                set (o, "trim", l.trim);   // ADR-0091
             if (l.rows > 1)
                 set (o, "rows", l.rows);
             juce::Array<var> points;
@@ -1086,6 +1089,7 @@ namespace ms::app
                     if (t.input.none()) t.input.first = 0;
                 }
                 t.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
+                t.lanesHidden = flag (v["lanesHidden"], false);
                 if (v.hasProperty ("height"))
                     t.height = std::clamp (static_cast<int> (num (v["height"], 0.0)), model::trackHeightMin, model::trackHeightMax);
                 if (const auto& lo = v["lock"]; lo.isObject())
@@ -1379,6 +1383,8 @@ namespace ms::app
                 l.enabled = flag (v["enabled"], true);
                 l.mode = model::automationModeFromName (str (v["mode"]));
                 l.rows = juce::jlimit (1, 3, static_cast<int> (num (v["rows"], 1.0)));
+                if (const auto trim = num (v["trim"], 0.0); std::isfinite (trim))
+                    l.trim = std::clamp (static_cast<float> (trim), -model::AutomationLane::maxTrimDb, model::AutomationLane::maxTrimDb);
                 if (const auto* pts = v["points"].getArray())
                     for (const auto& pv : *pts)
                         if (const auto* pair = pv.getArray(); pair != nullptr && (pair->size() == 2 || pair->size() == 3)
