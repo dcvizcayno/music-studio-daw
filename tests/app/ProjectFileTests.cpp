@@ -1,3 +1,4 @@
+#include <ArticulationMapFile.h>
 #include <ProjectFile.h>
 #include <ms/model/Harmony.h>
 #include <ms/model/Lyrics.h>
@@ -1377,4 +1378,93 @@ TEST_CASE ("Lane trim, Off and Trim modes and folded lanes survive a save and lo
     CHECK (loaded.automation[0].trim == -3.5f);
     CHECK (loaded.automation[1].mode == model::AutomationMode::off);
     CHECK (loaded.findTrack (t)->lanesHidden);
+}
+
+namespace
+{
+    // The owner's articulation_map.json example (ADR-0106), as sent.
+    const char* const ownersMap = R"({
+  "schemaVersion": "1.0",
+  "instrument": "Orchestral_Strings_Section",
+  "universalRemoteOctave": "C0",
+  "groups": [ { "id": "technique", "exclusive": true }, { "id": "color", "exclusive": false } ],
+  "articulations": [
+    { "canonicalId": "strings.legato", "label": "Legato", "group": "technique", "scope": "direction", "color": "#5EB1F6",
+      "remoteTrigger": "D0", "timingOffsetMs": -75, "midi2AttributeId": 1, "fallbackCanonicalId": "strings.sustain",
+      "activationSequence": [ { "type": "cc", "cc": 32, "value": 20 }, { "type": "note", "pitch": "C-1", "velocity": 100 } ],
+      "offSequence": [], "modifiers": { "channel": 1, "velocityScale": 1.0, "lengthPercent": 102 } },
+    { "canonicalId": "strings.con_sordino", "label": "Con Sordino", "group": "color", "scope": "direction", "color": "#A689F7",
+      "remoteTrigger": "C#1", "timingOffsetMs": 0,
+      "activationSequence": [ { "type": "cc", "cc": 68, "value": 127 } ],
+      "offSequence": [ { "type": "cc", "cc": 68, "value": 0 } ] }
+  ]
+})";
+}
+
+TEST_CASE ("Articulation maps, note articulations and learnt fallbacks round-trip (ADR-0106)", "[songfile][articulation]")
+{
+    model::Project p;
+    const auto inst = p.addInstrument ("Strings", model::InstrumentKind::plugin, "strings.clap");
+    juce::StringArray problems;
+    const auto map = app::articulationMaps::parse (ownersMap, problems);
+    INFO (problems.joinIntoString ("\n"));
+    REQUIRE (map);
+    CHECK (problems.isEmpty());
+    p.instruments.back().articulationMap = *map;
+    app::articulationMaps::learnFallbacks (*map, p.articulationFallbacks);
+    const auto pattern = p.addPattern ("A");
+    model::Note n;
+    n.articulation = "strings.legato";
+    n.articulationAddOns = std::vector<std::string> { "strings.con_sordino" };
+    p.addNote (pattern, inst, n);
+    model::Note plain;
+    plain.startBeat = 1.0;
+    p.addNote (pattern, inst, plain);
+
+    const auto text = app::projectToJson (p);
+    model::Project back;
+    REQUIRE_FALSE (app::projectFromJson (text, back).failed());
+    REQUIRE (back.instruments.back().articulationMap);
+    CHECK (*back.instruments.back().articulationMap == *map);
+    CHECK (back.articulationFallbacks == p.articulationFallbacks);
+    const auto& notes = back.findPattern (pattern)->notes.at (inst);
+    REQUIRE (notes.size() == 2);
+    CHECK (notes[0].articulation == "strings.legato");
+    REQUIRE (notes[0].articulationAddOns);
+    CHECK (*notes[0].articulationAddOns == std::vector<std::string> { "strings.con_sordino" });
+    CHECK (notes[1].articulation.empty());
+    CHECK_FALSE (notes[1].articulationAddOns);
+    CHECK_FALSE (text.contains ("\"artAdd\": []"));
+}
+
+TEST_CASE ("The owner's articulation map reads as written (ADR-0106)", "[songfile][articulation]")
+{
+    juce::StringArray problems;
+    const auto map = app::articulationMaps::parse (ownersMap, problems);
+    REQUIRE (map);
+    CHECK (map->name == "Orchestral_Strings_Section");
+    REQUIRE (map->articulations.size() == 2);
+    const auto* legato = map->find ("strings.legato");
+    REQUIRE (legato != nullptr);
+    CHECK (legato->timingOffsetMs == -75.0);
+    CHECK (legato->fallback == "strings.sustain");
+    CHECK (legato->midi2Attribute == 1);
+    REQUIRE (legato->on.size() == 2);
+    CHECK (legato->on[1].kind == model::articulation::Step::Kind::note);
+    CHECK (legato->on[1].number == 0);   // C-1
+    CHECK (legato->lengthPercent == 102.0f);
+    CHECK (map->isAddOn ("strings.con_sordino"));
+    CHECK_FALSE (map->isAddOn ("strings.legato"));
+
+    // Bad steps are left out and named; a file that is not a map is refused.
+    juce::StringArray bad;
+    const auto partial = app::articulationMaps::parse (
+        R"({"instrument":"X","articulations":[{"canonicalId":"a","activationSequence":[{"type":"note","pitch":"H9"},{"type":"cc","cc":1,"value":5}]},{"label":"no id"}]})", bad);
+    REQUIRE (partial);
+    CHECK (partial->articulations.size() == 1);
+    CHECK (partial->articulations[0].on.size() == 1);
+    CHECK (bad.size() == 2);
+    juce::StringArray none;
+    CHECK_FALSE (app::articulationMaps::parse ("[1,2]", none));
+    CHECK (none.size() == 1);
 }

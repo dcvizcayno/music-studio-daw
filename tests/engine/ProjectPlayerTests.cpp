@@ -1754,3 +1754,44 @@ TEST_CASE ("Main swing plays every second rack step late, by the channel's swing
     song.toggleStep (pat, kick, 0);
     CHECK (onset (playSong (song, 0.5), 0.01f) < static_cast<int> (0.003 * sr));
 }
+
+TEST_CASE ("Articulation maps move a plugin's notes by their timing offset (ADR-0106)", "[player][plugins][articulation]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+
+    // A4 at beat 1, asking for a technique that speaks 250 ms late (half a beat at 120 BPM).
+    auto song = pluginSong ({});
+    song.mixer[0].effects.clear();
+    song.loopEnabled = false;
+    auto& pattern = song.patterns.back();
+    auto& notes = pattern.notes.begin()->second;
+    notes.front().startBeat = 1.0;
+    notes.front().articulation = "test.slow";
+
+    auto onsetSeconds = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (p);
+        player.play();
+        const auto r = render (player, static_cast<int> (1.0 * sr / block));
+        for (size_t i = 0; i < r.left.size(); ++i)
+            if (std::fabs (r.left[i]) > 0.01f)
+                return static_cast<double> (i) / sr;
+        return -1.0;
+    };
+    const auto plain = onsetSeconds (song);
+    REQUIRE (plain == Catch::Approx (0.5).margin (0.01));   // no map: the note starts on beat 1
+
+    model::articulation::Map map;
+    map.name = "Test";
+    map.groups = { { "technique", true } };
+    model::articulation::Articulation slow;
+    slow.id = "test.slow";
+    slow.group = "technique";
+    slow.timingOffsetMs = -250.0;
+    slow.on = { { model::articulation::Step::Kind::cc, 32, 20 } };
+    map.articulations = { slow };
+    song.instruments.back().articulationMap = map;
+    CHECK (onsetSeconds (song) == Catch::Approx (0.25).margin (0.01));
+}

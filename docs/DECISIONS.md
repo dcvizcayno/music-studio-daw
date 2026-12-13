@@ -1367,6 +1367,21 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - The drawn total curve and the preset thumbnails add mid and side bands as if they were stereo. Each band's own filled shape is right.
   - Not done: Hits and Tails on the classic bands, a choice of filter length, and showing the latency in the window.
 
+## ADR-0106: Articulation maps (engine, files, playback)
+
+- **Status:** Accepted (13 Dec 2026). First half (M1a) of increment M1 of the visual EQ, presets and MIDI 2.0 plan Daniel approved. The piano roll lane is M1b.
+- **Context:** Sample libraries switch playing techniques (legato, pizzicato) and colours (con sordino) with key switches, controller values or program changes, sent just before the note. Daniel sent an articulation map schema (`articulation_map.json`: groups that are exclusive or stack, activation and off sequences, timing offset, MIDI 2.0 attribute, fallback, channel, velocity and length modifiers) and seven acceptance tests (ART-01 to ART-07) in his MIDI 2.0 and CLAP notes. There is no standard way to read a plugin's articulations, so maps are files the user loads.
+- **Decision:**
+  - `ms/model/Articulations.h` (no JUCE) holds the map and the rules. `render()` turns a part's notes into MIDI with their switches: a changed technique sends the old one's off sequence and then the new one's on sequence; colours that end send their off and new ones their on; offs always go before ons. Switches lead their note by 1/960 beat, and key switches end before the note starts. A technique's timing offset moves its notes (a negative offset starts them early, converted with the tempo at the note). No note moves before beat 0 plus the lead, so a shifted first note still gets its switch (ART-03). Velocity and length follow the technique's scales. A technique with a channel plays its notes there, and their note-offs follow (ART-05). Transpose changes note keys only, never switches (ART-06). An id that a map lacks follows the map's fallbacks, then fallbacks the song learnt from maps used before; if nothing fits, the notes play without a switch and one warning names the id (ART-07).
+  - Notes carry `articulation` (the technique, empty = keep the current one) and optional `articulationAddOns` (the colours that should be on). Instruments carry an optional `articulationMap`. The song keeps `articulationFallbacks`. All of these are saved only when set, so older songs and builds are unaffected.
+  - `app::articulationMaps` reads and writes Daniel's schema. Steps or entries it cannot read are left out and named, one line each. Pitch names use C-1 = 0. Songs store the map in the same shape.
+  - Playback: only plugin instruments use maps, because a key switch would sound as a note on the built-in instruments. The player gathers every mapped note in the song and renders it once, so switches follow the song's order. CLAP note expressions move with their note. Controller and program switches are chased like any controller. Key switches are kept per change and resent when playback starts mid-song (ART-01). Channels count from the instrument's MIDI channel.
+  - The rack menu of a plugin instrument has "Articulation map": Load or replace a map file, or Remove it. Loading adds the map's fallbacks to the song.
+- **Consequences:**
+  - Tests: `tests/model/ArticulationsTests.cpp` (ART-01 to ART-07, pitch names), `tests/app/ProjectFileTests.cpp` (Daniel's file reads as written, bad steps are named, songs round-trip), `tests/engine/ProjectPlayerTests.cpp` (a CLAP instrument's note starts 250 ms early under a -250 ms technique).
+  - Until M1b, the only way to set a note's articulation is in the song file. The piano roll lane, remote triggers while recording and the MIDI 2.0 attribute are M1b and later.
+  - Not done: per-note articulation in MIDI export, maps for built-in instruments, reading a plugin's own articulation list.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
