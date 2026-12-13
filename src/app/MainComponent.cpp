@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "views/ChainsView.h"
 #include "views/GrooveView.h"
+#include "views/EffectPresetView.h"
 #include "views/LooksView.h"
 #include <ms/model/Palette.h>
 #include "views/FloatingStrip.h"
@@ -3722,6 +3723,42 @@ namespace ms::app
                 render (0.0, 0.1);
                 shoot ("94-custom-look");
                 clearCustomLook();
+            }
+            studio.project() = songBefore;
+            studio.changed();
+            setLook (lookBefore, false);
+        }
+
+        // Studio EQ presets (ADR-0098): the browser on channel 1's Studio EQ with Lead Vocal in use
+        // and the pointer resting on Sheen's card.
+        if (studio.project().mixer.size() > 1)
+        {
+            const auto lookBefore = currentLook().id;
+            const auto songBefore = studio.project();
+            const auto slot = model::frequency::ensureStudioEq (studio.project(), 1);
+            if (slot >= 0)
+            {
+                studio.changed();
+                const auto fxId = studio.project().mixer[1].effects[static_cast<size_t> (slot)].id;
+                EffectPresetView view (studio, fxId);
+                for (int i = 0; i < view.shownCount(); ++i)
+                    if (view.shownName (i) == "Lead Vocal")
+                        (void) view.apply (i);
+                for (int i = 0; i < view.shownCount(); ++i)
+                    if (view.shownName (i) == "Sheen")
+                    {
+                        view.scrollToShow (i);
+                        view.setHovered (i);
+                    }
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                for (const auto& look : shotLooks())
+                {
+                    setLook (look.id, false);
+                    view.lookAndFeelChanged();
+                    shoot ("95-eq-presets-" + look.id);
+                }
+                removeChildComponent (&view);
             }
             studio.project() = songBefore;
             studio.changed();

@@ -47,6 +47,7 @@ namespace ms::app
         dsp::EffectType fxType;
         juce::OwnedArray<Cell> cells;
         ui::PillToggle onButton { "On", ui::colour::success };
+        juce::TextButton presetsButton { "Presets" };
         juce::ComboBox keyBox;
         float reductionDb = 0.0f;
         bool hasReduction = false;

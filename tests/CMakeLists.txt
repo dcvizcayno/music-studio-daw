@@ -58,7 +58,8 @@ add_executable(ms_songfile_tests
     app/GuideLibraryTests.cpp
     app/SignalChainFileTests.cpp
     app/SampleLibraryFileTests.cpp
-    app/StageTemplatesTests.cpp)
+    app/StageTemplatesTests.cpp
+    app/EffectPresetsTests.cpp)
 target_link_libraries(ms_songfile_tests PRIVATE ms_songfile ms_guides ms_chains Catch2::Catch2WithMain)
 catch_discover_tests(ms_songfile_tests)
 
@@ -103,6 +104,7 @@ add_executable(ms_dsp_tests
     dsp/DspTests.cpp
     dsp/InterpolationTests.cpp
     dsp/StudioEqTests.cpp
+    dsp/StudioEqPresetsTests.cpp
     dsp/AudioLogTests.cpp
     dsp/TempoDetectTests.cpp)
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)

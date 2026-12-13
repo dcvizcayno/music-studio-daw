@@ -1,0 +1,39 @@
+#pragma once
+
+#include <ms/dsp/StudioEq.h>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+/** Built-in Studio EQ presets (ADR-0098): original curves written for a purpose, not copied from any
+    product. Each preset lists the bands it moves; applying it starts from the EQ's defaults, so a
+    preset always sounds the same whatever was set before. Output level is the user's and is kept. */
+namespace ms::dsp::studioEq
+{
+    enum class PresetBandKind { lowCut, highCut, lowShelf, highShelf, bell, dynamic };
+
+    struct PresetBand
+    {
+        PresetBandKind kind = PresetBandKind::bell;
+        float hz = 1000.0f;
+        float db = 0.0f;       ///< gain; for the dynamic band, its range (below 0 dips when loud)
+        float q = 1.0f;        ///< bell and dynamic Q; for cuts the slope, 12 or 24 dB per octave
+    };
+
+    struct Preset
+    {
+        std::string id, name, group, description;
+        std::vector<PresetBand> bands;
+    };
+
+    /** Every built-in preset, by name. Ids are stable (songs and user files may name them). */
+    [[nodiscard]] const std::vector<Preset>& presets();
+    [[nodiscard]] const Preset* findPreset (std::string_view id);
+    /** The groups in the order the browser shows them. */
+    [[nodiscard]] const std::vector<std::string>& presetGroups();
+
+    /** Parameter values in specs() order: the defaults with the preset's bands placed in. Bells take
+        bands 2 to 6 from low to high; the output level is taken from `keepOutputDb`. */
+    [[nodiscard]] std::vector<float> valuesFor (const Preset&, float keepOutputDb = 0.0f);
+}
