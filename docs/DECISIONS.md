@@ -1481,6 +1481,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - L7 was already done by ADR-0103: a chain's send can name a return, which is made the first time it is needed.
 - **Consequences:** A knob or automation move now reaches its value about 30 ms later (three time constants); settled controls cost nothing extra. Other effects' controls (for example reverb and delay mix) are not covered yet. L6 (repository size, old branches) needs history rewriting and branch deletes, so it waits for the owner.
 
+## ADR-0118: Engine hot paths and live MIDI timing (audit M2, M3, M4)
+
+- **Status:** Accepted (13 Dec 2026). Medium findings from the 13 Dec audit.
+- **Decision:**
+  - M4: the limiter keeps a running minimum of the gain its look-ahead window needs (a ring of rising values, amortised constant time) instead of scanning the whole window every sample. Same output; at 192 kHz that was about 290 comparisons per sample per limiter.
+  - M3: a mono audio clip is read (and resampled) once for both sides.
+  - M2: when a block is cut into parts (at a tempo change, the loop end or the block size), every part gets the live MIDI and takes the events that fall inside it, so a note played late in the block is no longer moved to the end of the first part. After a loop wrap inside a part, the rest runs at the loop start's tempo.
+- **Consequences:** No change to saved songs. M1 (disk streaming for long clips) is still open and gets its own ADR.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

@@ -297,6 +297,49 @@ namespace ms::dsp
             with windowed-sinc interpolation (as a BS.1770 true-peak meter does). The gain applied
             to each delayed sample is the minimum gain required by every sample in the look-ahead
             window, so neither samples nor the peaks between them pass the ceiling. */
+        /** The smallest of the last `window` values, in amortised constant time: a ring of values
+            that only ever increase from front to back, each with the step it arrived at. A new value
+            drops every larger one from the back; the front leaves once it is older than the window.
+            Storage is set in allocate(), never on the audio thread. */
+        class SlidingMinimum
+        {
+        public:
+            void allocate (int windowLength)
+            {
+                window = std::max (1, windowLength);
+                values.assign (static_cast<size_t> (window), 0.0f);
+                steps.assign (static_cast<size_t> (window), 0);
+                clear();
+            }
+
+            void clear() noexcept { head = count = 0; step = 0; }
+
+            /** Adds a value and returns the minimum of the window that ends with it. */
+            float push (float v) noexcept
+            {
+                while (count > 0 && values[at (count - 1)] >= v)
+                    --count;
+                if (count > 0 && steps[at (0)] <= step - window)
+                {
+                    head = (head + 1) % window;
+                    --count;
+                }
+                values[at (count)] = v;
+                steps[at (count)] = step;
+                ++count;
+                ++step;
+                return values[at (0)];
+            }
+
+        private:
+            [[nodiscard]] size_t at (int i) const noexcept { return static_cast<size_t> ((head + i) % window); }
+
+            int window = 1, head = 0, count = 0;
+            long long step = 0;
+            std::vector<float> values;
+            std::vector<long long> steps;
+        };
+
         class Limiter final : public Effect
         {
         public:
@@ -326,7 +369,7 @@ namespace ms::dsp
                 sampleRate = sr;
                 lookahead = std::max (1, static_cast<int> (std::lround (0.0015 * sr)));
                 for (auto& d : delay) d.allocate (lookahead + half + 4);
-                required.assign (static_cast<size_t> (lookahead + 1), 1.0f);
+                minimum.allocate (lookahead + 1);
                 reset();
             }
 
@@ -334,8 +377,7 @@ namespace ms::dsp
             {
                 for (auto& d : delay) d.clear();
                 for (auto& h : history) h.fill (0.0f);
-                std::fill (required.begin(), required.end(), 1.0f);
-                pos = 0;
+                minimum.clear();
                 hpos = 0;
                 gain = 1.0f;
             }
@@ -348,7 +390,6 @@ namespace ms::dsp
                 const auto ceiling = dbToGain (std::min (0.0f, param (0)));
                 const auto inGain = dbToGain (param (1));
                 const auto release = timeCoef (param (2), sampleRate);
-                const auto window = static_cast<int> (required.size());
                 float lowest = 1.0f;
 
                 for (int i = 0; i < n; ++i)
@@ -374,11 +415,9 @@ namespace ms::dsp
                             peak = std::max (peak, std::fabs (v));
                         }
                     }
-                    required[static_cast<size_t> (pos)] = peak > ceiling ? ceiling / peak : 1.0f;
-                    if (++pos >= window) pos = 0;
-
-                    float need = 1.0f;
-                    for (const auto v : required) need = std::min (need, v);
+                    // The lowest gain any sample in the look-ahead window needs (audit M4: a running
+                    // minimum, not a scan of the whole window every sample).
+                    const auto need = minimum.push (peak > ceiling ? ceiling / peak : 1.0f);
 
                     gain = need < gain ? need : gain + (need - gain) * release;
                     gain = std::min (gain, need);
@@ -399,10 +438,10 @@ namespace ms::dsp
             std::array<std::array<float, taps>, phases> coef {};
             std::array<std::array<float, taps>, 2> history {};
             double sampleRate = 48000.0;
-            int lookahead = 72, pos = 0, hpos = 0;
+            int lookahead = 72, hpos = 0;
             float gain = 1.0f;
             std::array<DelayLine, 2> delay;
-            std::vector<float> required;
+            SlidingMinimum minimum;
         };
 
         // ---------------------------------------------------------------------------------- reverb
