@@ -236,11 +236,14 @@ namespace ms::app::instrumentpicker
         else if (const auto styled = model::instrumentKindFromString (spec.upToFirstOccurrenceOf (":", false, false).toStdString());
                  styled && model::drums::hasStyles (*styled) && spec.containsChar (':'))
         {
-            // "kick:808": a built-in drum in a style (ADR-0095).
+            // "kick:808", "tom:cowbell": a built-in drum in a style (ADR-0095, ADR-0096).
             const auto styleId = spec.fromFirstOccurrenceOf (":", false, false).toStdString();
             const auto* style = model::drums::findStyle (*styled, styleId);
-            const std::string base = *styled == model::InstrumentKind::kick ? "Kick" : "Snare";
-            const std::string name = style == nullptr || styleId == "standard" ? base : base + " (" + style->name + ")";
+            using K = model::InstrumentKind;
+            const std::string base = *styled == K::kick ? "Kick" : *styled == K::snare ? "Snare" : *styled == K::hat ? "Closed hat"
+                                   : *styled == K::openHat ? "Open hat" : "Tom";
+            const std::string name = style == nullptr || styleId == "standard" ? base
+                                   : *styled == K::tom ? std::string (style->name) : base + " (" + style->name + ")";
             id = song.addInstrument (name, *styled);
             song.findInstrument (id)->preset = style != nullptr ? styleId : "standard";
             song.changed();

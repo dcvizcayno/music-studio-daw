@@ -78,6 +78,7 @@ namespace ms::app
         ui::IconButton newPatternButton { "New pattern", ui::icons::plus() };
         ui::IconButton addInstrumentButton { "Add instrument", ui::icons::plus() };
         ui::IconButton clearButton { "Clear pattern", ui::icons::minus() };
+        ui::IconButton groovesButton { "Groove library: 28 drum grooves to put in this pattern", ui::icons::steps() };
         ui::IconButton patternMenuButton { "Pattern options: rename, open in the piano roll", ui::icons::details() };
         std::unique_ptr<Rows> rows;
         juce::Viewport viewport;
