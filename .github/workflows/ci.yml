@@ -295,6 +295,87 @@ jobs:
           path: package/
           retention-days: 14
 
+  # Sanitizers (audit 13 Dec 2026): the engine and DSP tests again under AddressSanitizer with
+  # UndefinedBehaviorSanitizer, and the cross-thread tests under ThreadSanitizer, so memory and
+  # threading bugs on the audio thread fail CI instead of passing by luck. Linux, GCC (as the main
+  # Linux build), test programs only (no app, no packaging); a separate compiler cache per sanitizer.
+  sanitizers:
+    name: Sanitizers (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ASan + UBSan
+            id: asan
+            flags: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+            targets: ms_core_tests ms_model_tests ms_dsp_tests ms_engine_tests
+          - name: TSan
+            id: tsan
+            flags: -fsanitize=thread -fno-omit-frame-pointer
+            targets: ms_dsp_tests ms_engine_tests
+    env:
+      ASAN_OPTIONS: detect_leaks=0:strict_string_checks=1:detect_stack_use_after_return=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev \
+            libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev \
+            libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev \
+            libcurl4-openssl-dev ccache
+          # Ubuntu 24.04 runners map memory at addresses TSan cannot shadow with the default
+          # 32-bit mmap randomisation; 28 bits is what the LLVM project recommends.
+          sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Cache compiled objects
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.ccache
+          key: ccache-sanitizer-${{ matrix.id }}-${{ github.sha }}
+          restore-keys: ccache-sanitizer-${{ matrix.id }}-
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/_deps/*-src
+          key: deps-${{ runner.os }}-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        run: |
+          export CCACHE_DIR="$HOME/.ccache"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
+          ccache --max-size=2G
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            "-DCMAKE_C_FLAGS=${{ matrix.flags }}" "-DCMAKE_CXX_FLAGS=${{ matrix.flags }}" \
+            "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.flags }}" "-DCMAKE_SHARED_LINKER_FLAGS=${{ matrix.flags }}" \
+            "-DCMAKE_MODULE_LINKER_FLAGS=${{ matrix.flags }}"
+
+      - name: Build test programs
+        run: cmake --build build --parallel --target ${{ matrix.targets }}
+
+      # Test programs are run directly: ctest would also list the app's tests, not built here.
+      - name: Test (ASan + UBSan)
+        if: matrix.id == 'asan'
+        run: |
+          for t in ms_core_tests ms_model_tests ms_dsp_tests ms_engine_tests; do
+            echo "::group::$t"
+            ./build/tests/$t --reporter console::out=-::colour-mode=none
+            echo "::endgroup::"
+          done
+
+      - name: Test (TSan, cross-thread tests)
+        if: matrix.id == 'tsan'
+        run: |
+          ./build/tests/ms_dsp_tests "[threads]"
+          ./build/tests/ms_engine_tests "[rtsafety]"
+
   # Every push to main publishes a release with the apps, marked Latest, so they can be fetched
   # without signing in. Releases here are immutable (assets and tag fixed once published), so each
   # build gets its own tag and is filled as a draft before it is published. The installer downloads
