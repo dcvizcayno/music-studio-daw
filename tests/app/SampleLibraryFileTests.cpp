@@ -95,3 +95,48 @@ TEST_CASE ("Sample library file: an unplugged folder keeps its files", "[samples
     REQUIRE (merged.entries().size() == 1);
     CHECK (merged.entries().begin()->second.category == Category::snare);
 }
+
+TEST_CASE ("Sample library file: groove voices take a starred sample of the right kind", "[samples]")
+{
+    juce::TemporaryFile tempDir;
+    const auto root = tempDir.getFile();
+    REQUIRE (root.createDirectory());
+    app::sampleLibrary::Library lib;
+    auto add = [&] (const juce::String& name, Category c, std::vector<std::string> styles = {}, int rootKey = -1)
+    {
+        const auto f = root.getChildFile (name);
+        REQUIRE (f.replaceWithText ("x"));
+        model::samples::Entry e;
+        e.path = f.getFullPathName().toStdString();
+        e.category = c;
+        e.styles = std::move (styles);
+        e.rootKey = rootKey;
+        lib.put (e);
+        return f.getFullPathName();
+    };
+    const auto kickA = add ("a kick.wav", Category::kick);
+    const auto kickB = add ("b kick.wav", Category::kick);
+    const auto snare = add ("snare.wav", Category::snare);
+    const auto rim = add ("rim.wav", Category::snare, { "rim" });
+    const auto highTom = add ("tom hi.wav", Category::tom, {}, 50);
+    const auto lowTom = add ("tom lo.wav", Category::tom, {}, 40);
+    const auto shaker = add ("Shaker 2.wav", Category::percussion);
+    model::samples::Entry gone;
+    gone.path = root.getChildFile ("gone.wav").getFullPathName().toStdString();
+    gone.category = Category::clap;
+    lib.put (gone);
+
+    using V = model::grooves::Voice;
+    const auto none = [] (const juce::String&) { return false; };
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::kick, none) == kickA);
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::kick, [&] (const juce::String& p) { return p == kickB; }) == kickB);
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::snare, none) == snare);
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::crossStick, none) == rim);
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::highTom, none) == highTom);
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::lowTom, none) == lowTom);
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::shaker, none) == shaker);
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::clap, none).isEmpty());      // the file is gone
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::pedalHat, none).isEmpty());
+    CHECK (app::sampleLibrary::sampleForVoice (lib, V::ride, none).isEmpty());
+    (void) root.deleteRecursively();
+}

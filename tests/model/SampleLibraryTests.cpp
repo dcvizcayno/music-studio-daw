@@ -94,7 +94,8 @@ TEST_CASE ("Drum styles: standard is the original voice and unknown ids fall bac
 
     CHECK (drums::stylesFor (InstrumentKind::kick).size() == 6);
     CHECK (drums::stylesFor (InstrumentKind::snare).size() == 6);
-    CHECK (drums::stylesFor (InstrumentKind::hat).empty());
+    CHECK (drums::stylesFor (InstrumentKind::hat).size() == 3);
+    CHECK (drums::stylesFor (InstrumentKind::clap).empty());
     CHECK (drums::findStyle (InstrumentKind::kick, "909") != nullptr);
     CHECK (drums::findStyle (InstrumentKind::snare, "909") == nullptr);
 }

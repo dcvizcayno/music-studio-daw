@@ -115,6 +115,70 @@ namespace ms::app::sampleLibrary
         return n;
     }
 
+    juce::String sampleForVoice (const Library& lib, model::grooves::Voice voice,
+                                 const std::function<bool (const juce::String&)>& isStarred)
+    {
+        using V = model::grooves::Voice;
+        using C = samples::Category;
+        auto hasStyle = [] (const samples::Entry& e, const char* style)
+        {
+            return std::find (e.styles.begin(), e.styles.end(), style) != e.styles.end();
+        };
+        auto nameHas = [] (const samples::Entry& e, std::initializer_list<const char*> any)
+        {
+            const auto w = samples::words (juce::File (juce::String::fromUTF8 (e.path.c_str())).getFileNameWithoutExtension().toStdString());
+            for (const auto* a : any)
+                if (std::find (w.begin(), w.end(), a) != w.end())
+                    return true;
+            return false;
+        };
+
+        std::function<bool (const samples::Entry&)> wanted;
+        switch (voice)
+        {
+            case V::kick:       wanted = [] (const samples::Entry& e) { return e.category == C::kick; }; break;
+            case V::snare:      wanted = [&] (const samples::Entry& e) { return e.category == C::snare && ! hasStyle (e, "rim"); }; break;
+            case V::crossStick: wanted = [&] (const samples::Entry& e) { return e.category == C::snare && hasStyle (e, "rim"); }; break;
+            case V::clap:       wanted = [] (const samples::Entry& e) { return e.category == C::clap; }; break;
+            case V::closedHat:  wanted = [] (const samples::Entry& e) { return e.category == C::closedHat; }; break;
+            case V::openHat:    wanted = [] (const samples::Entry& e) { return e.category == C::openHat; }; break;
+            case V::ride:       wanted = [] (const samples::Entry& e) { return e.category == C::ride; }; break;
+            case V::crash:      wanted = [] (const samples::Entry& e) { return e.category == C::cymbal; }; break;
+            case V::cowbell:    wanted = [] (const samples::Entry& e) { return e.category == C::cowbell; }; break;
+            case V::clave:      wanted = [&] (const samples::Entry& e) { return e.category == C::percussion && nameHas (e, { "clave", "claves" }); }; break;
+            case V::shaker:     wanted = [&] (const samples::Entry& e) { return e.category == C::percussion && nameHas (e, { "shaker", "shakers", "maraca", "maracas" }); }; break;
+            case V::conga:      wanted = [&] (const samples::Entry& e) { return e.category == C::percussion && nameHas (e, { "conga", "congas" }); }; break;
+            case V::highTom:
+            case V::lowTom:
+            {
+                // Toms by pitch: the highest root key for the high tom, the lowest for the low one.
+                const samples::Entry* best = nullptr;
+                for (const auto& [path, e] : lib.entries())
+                    if (e.category == C::tom && juce::File (juce::String::fromUTF8 (path.c_str())).existsAsFile())
+                        if (best == nullptr || (voice == V::highTom ? e.rootKey > best->rootKey : e.rootKey < best->rootKey))
+                            best = &e;
+                return best != nullptr ? juce::String::fromUTF8 (best->path.c_str()) : juce::String();
+            }
+            case V::pedalHat:
+                return {};   // a pedal hat is rarely its own sample: the built-in one is used
+        }
+
+        juce::String first;
+        for (const auto& [path, e] : lib.entries())   // sorted by path
+        {
+            if (! wanted (e))
+                continue;
+            const auto p = juce::String::fromUTF8 (path.c_str());
+            if (! juce::File (p).existsAsFile())
+                continue;
+            if (isStarred && isStarred (p))
+                return p;
+            if (first.isEmpty())
+                first = p;
+        }
+        return first;
+    }
+
     std::optional<samples::Features> analyseFile (juce::AudioFormatManager& formats, const juce::File& file, double maxSeconds)
     {
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));

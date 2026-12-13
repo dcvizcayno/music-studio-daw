@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "views/ChainsView.h"
+#include "views/GrooveView.h"
 #include "views/FloatingStrip.h"
 #include "views/TempoImportDialog.h"
 #include "views/GroupDialog.h"
@@ -3566,6 +3567,30 @@ namespace ms::app
             }
             setLook (lookBefore, false);
             browser.setTab (BrowserPanel::Tab::all);
+
+            // Groove library (ADR-0096): bossa nova picked, then put in the pattern with these samples.
+            {
+                const auto songBefore = studio.project();
+                GrooveView grooves (studio);
+                grooves.show ("bossaNova", model::grooves::Variation::a);
+                addAndMakeVisible (grooves);
+                grooves.setCentrePosition (getLocalBounds().getCentre());
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    shoot ("89-groove-library-" + look.id);
+                }
+                setLook (lookBefore, false);
+                grooves.show ("fatback", model::grooves::Variation::phrase);
+                (void) grooves.putInPattern();
+                removeChildComponent (&grooves);
+                showDock (Dock::rack);
+                render (0.0, 0.1);
+                shoot ("90-groove-in-rack");
+                studio.project() = songBefore;
+                studio.changed();
+            }
+
             studio.setSampleLibraryInMemory (samplesBefore);
             dir.deleteRecursively();
         }
