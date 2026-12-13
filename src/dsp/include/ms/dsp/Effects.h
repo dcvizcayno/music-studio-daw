@@ -12,10 +12,11 @@ namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
     enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq,
-                            deEsser, transientShaper, softClipper };
+                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler };
 
-    inline constexpr std::array<EffectType, 15> allEffectTypes {
-        EffectType::eq, EffectType::studioEq, EffectType::filter, EffectType::compressor, EffectType::gate, EffectType::limiter,
+    inline constexpr std::array<EffectType, 17> allEffectTypes {
+        EffectType::eq, EffectType::studioEq, EffectType::filter, EffectType::compressor, EffectType::fetCompressor,
+        EffectType::optoLeveler, EffectType::gate, EffectType::limiter,
         EffectType::deEsser, EffectType::transientShaper, EffectType::softClipper, EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::phaser, EffectType::saturator,
         EffectType::pitchShift };
 
@@ -23,7 +24,7 @@ namespace ms::dsp
     [[nodiscard]] const char* displayName (EffectType) noexcept;         ///< UI name, e.g. "Compressor"
     [[nodiscard]] const char* describe (EffectType) noexcept;            ///< one line for tooltips and the co-producer
     [[nodiscard]] std::optional<EffectType> effectTypeFromString (std::string_view) noexcept;
-    [[nodiscard]] bool supportsSidechain (EffectType) noexcept;          ///< only the compressor today
+    [[nodiscard]] bool supportsSidechain (EffectType) noexcept;          ///< the compressors and the gate
 
     struct ParamSpec
     {

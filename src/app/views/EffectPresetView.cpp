@@ -2,9 +2,11 @@
 
 #include "../EffectPresets.h"
 
+#include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/StudioEq.h>
 #include <ms/dsp/StudioEqPresets.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace ms::app
@@ -39,6 +41,9 @@ namespace ms::app
         if (fxType == dsp::EffectType::studioEq)
             for (const auto& g : eq::presetGroups())
                 groups.push_back (juce::String::fromUTF8 (g.c_str()));
+        for (const auto& p : dsp::builtInPresets (fxType))
+            if (const auto g = juce::String::fromUTF8 (p.group.c_str()); std::find (groups.begin(), groups.end(), g) == groups.end())
+                groups.push_back (g);
         groups.push_back ("Yours");
         groupBar = std::make_unique<ui::Segmented> (groupItems (groups));
         groupBar->setSelected (0);
@@ -78,7 +83,7 @@ namespace ms::app
         juce::CallOutBox::launchAsynchronously (std::move (view), top->getLocalArea (&anchor, anchor.getLocalBounds()), top);
     }
 
-    bool EffectPresetView::hasBuiltInPresets (dsp::EffectType t) { return t == dsp::EffectType::studioEq; }
+    bool EffectPresetView::hasBuiltInPresets (dsp::EffectType t) { return t == dsp::EffectType::studioEq || ! dsp::builtInPresets (t).empty(); }
 
     model::Effect* EffectPresetView::effect() { return studio.project().findEffect (effectId); }
 
@@ -90,6 +95,9 @@ namespace ms::app
             for (const auto& p : eq::presets())
                 cards.push_back ({ juce::String::fromUTF8 (p.name.c_str()), juce::String::fromUTF8 (p.group.c_str()),
                                    juce::String::fromUTF8 (p.description.c_str()), eq::valuesFor (p), true, {} });
+        for (const auto& p : dsp::builtInPresets (fxType))
+            cards.push_back ({ juce::String::fromUTF8 (p.name.c_str()), juce::String::fromUTF8 (p.group.c_str()),
+                               juce::String::fromUTF8 (p.description.c_str()), dsp::valuesFor (fxType, p), false, {} });
         for (const auto& u : effectPresets::list (effectPresets::folderFor (studio.userLibraryFolder(), fxType)))
             if (u.type == fxType)
                 cards.push_back ({ u.name, "Yours", u.description, effectPresets::valuesFor (u), false, u.file });
