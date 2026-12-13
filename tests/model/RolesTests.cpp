@@ -27,6 +27,8 @@ TEST_CASE ("Roles are guessed from common channel names", "[roles]")
     CHECK (guessFromName ("Lead Vocal") == Role::leadVocal);
     CHECK (guessFromName ("Vox") == Role::leadVocal);
     CHECK (guessFromName ("BGV 2") == Role::backingVocal);
+    CHECK (guessFromName ("Double Bass") == Role::bass);        // not a vocal double (audit M9)
+    CHECK (guessFromName ("Kick2") == Role::kick);              // digits do not break a word
     CHECK (guessFromName ("Backing vocals") == Role::backingVocal);
     CHECK (guessFromName ("Vox double") == Role::backingVocal);
     CHECK (guessFromName ("Guitar double") == Role::electricGuitar);

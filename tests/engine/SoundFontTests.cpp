@@ -177,3 +177,26 @@ TEST_CASE ("A program lane changes the sound when the instrument follows it", "[
     CHECK (distance (fixed, piano) < 1.0e-4);         // not following: it stays a piano
     CHECK (distance (following, piano) > 1.0e-3);
 }
+
+#ifdef MS_TEST_SOUNDFONT
+TEST_CASE ("A SoundFont that was missing loads once the file is back, without a restart", "[gm][soundfont]")
+{
+    // Audit M7: a failed load was remembered for the life of the app, so restoring the .sf2 or
+    // plugging the drive back in did not help until Music Studio was restarted.
+    REQUIRE (haveSoundFont());
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-sf-back-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto copy = folder.getChildFile ("Restored.sf2");
+    const auto path = copy.getFullPathName().toStdString();
+
+    std::string error;
+    CHECK_FALSE (engine::soundFontAvailable (path, error));
+    CHECK_FALSE (engine::soundFontAvailable (path, error));   // still missing: the remembered answer
+
+    REQUIRE (juce::File (MS_TEST_SOUNDFONT).copyFileTo (copy));
+    error.clear();
+    CHECK (engine::soundFontAvailable (path, error));
+    CHECK (error.empty());
+    folder.deleteRecursively();
+}
+#endif
