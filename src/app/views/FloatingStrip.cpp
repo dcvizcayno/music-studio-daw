@@ -3,6 +3,7 @@
 #include "EffectPicker.h"
 
 #include <ms/dsp/Effects.h>
+#include <ms/model/TrackGroups.h>
 
 #include <map>
 
@@ -131,7 +132,9 @@ namespace ms::app
         {
             if (auto* m = mixerChannel(); m != nullptr && ! refreshing)
             {
+                const auto old = m->volume;
                 m->volume = dbToGain (fader.getValue());
+                (void) model::groups::moveLinkedVolume (studio.project(), channel, old, m->volume);   // linked group (ADR-0090)
                 studio.changed();
             }
         };

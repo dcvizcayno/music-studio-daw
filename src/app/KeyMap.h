@@ -48,7 +48,9 @@ namespace ms::app::keys
         // Mixer (ADR-0069)
         renameMixerChannel, moveMixerChannelLeft, moveMixerChannelRight,
         // Arrangement and recording (ADR-0072)
-        stepEdit, pickerPanel, groupClips, ungroupClips, consolidate, consolidateFromStart
+        stepEdit, pickerPanel, groupClips, ungroupClips, consolidate, consolidateFromStart,
+        // Track groups (ADR-0090)
+        groupTracks, ungroupTracks
     };
 
     struct Binding

@@ -95,6 +95,7 @@ target_sources(MusicStudio PRIVATE
     views/ViewUtils.cpp
     views/FloatingStrip.cpp
     views/TempoImportDialog.cpp
+    views/GroupDialog.cpp
     views/ArrangementView.cpp
     views/AssistantPanel.cpp
     views/AudioEditorView.cpp

@@ -881,7 +881,9 @@ namespace ms::app
         changed();
         setMessage (juce::String ("Lane mode: ") + model::automationModeName (mode)
                     + (mode == model::AutomationMode::read ? ""
-                       : mode == model::AutomationMode::write ? ". It writes the control's value whenever the song plays."
+                       : mode == model::AutomationMode::off ? ". The lane is ignored; the control stays where you set it."
+                       : mode == model::AutomationMode::trim ? ". Play and move the control to raise or lower the whole curve; its points stay."
+                       : mode == model::AutomationMode::write ? ". It writes the control's value for one pass, then switches to Touch."
                                                                : ". Play and move the control to write."));
     }
 
@@ -908,10 +910,13 @@ namespace ms::app
             if (target == model::AutomationTarget::effectParam && param.empty())
                 return std::nullopt;
         }
+        if (hasLane && control.mode == model::AutomationMode::trim && touchedLanes.count (control.id) > 0)
+            return std::nullopt;   // the control is being moved to set the trim (ADR-0091)
         const auto played = model::autoclips::effectiveLane (song, control, hasLane);
         if (! played || played->points.empty() || audio.projectPlayer().isAutomationOverridden (played->id))
             return std::nullopt;
-        return played->valueAt (audio.projectPlayer().playheadBeat());
+        const auto value = played->valueAt (audio.projectPlayer().playheadBeat());
+        return hasLane && control.mode != model::AutomationMode::off ? model::trimmed (control, value) : value;
     }
 
     void Studio::pollAutomation()
@@ -933,10 +938,22 @@ namespace ms::app
                 ++it;
         }
 
-        bool committed = false;
+        bool committed = false, trimmedNow = false;
         for (auto& lane : song.automation)
         {
-            if (lane.mode == model::AutomationMode::read && automationWriters.count (lane.id) == 0)
+            // Trim (ADR-0091): moving the control offsets the whole curve; no points are written.
+            if (lane.mode == model::AutomationMode::trim && lane.enabled && ! lane.points.empty() && model::canTrim (lane)
+                && touchedLanes.count (lane.id) > 0)
+            {
+                const auto trim = model::trimFor (lane, lane.valueAt (beat), automation::currentControlValue (song, lane));
+                if (std::abs (trim - lane.trim) > 1.0e-3f)
+                {
+                    lane.trim = trim;
+                    trimmedNow = true;
+                }
+            }
+            if ((lane.mode == model::AutomationMode::read || lane.mode == model::AutomationMode::off || lane.mode == model::AutomationMode::trim)
+                && automationWriters.count (lane.id) == 0)
                 continue;
             auto& writer = automationWriters[lane.id];
             const auto mode = lane.enabled ? lane.mode : model::AutomationMode::read;
@@ -949,6 +966,8 @@ namespace ms::app
                 // Thin to a small part of the control's range (on its own scale).
                 const auto span = std::abs (automation::fromNorm (song, lane, 1.0f) - automation::fromNorm (song, lane, 0.0f));
                 writer.commitTo (lane, span * 0.002f);
+                if (lane.mode == model::AutomationMode::write)
+                    lane.mode = model::AutomationMode::touch;   // one Write pass, then Touch, so the next play does not overwrite it
             }
             player.setAutomationOverride (lane.id, writer.isWriting());
         }
@@ -957,6 +976,8 @@ namespace ms::app
             changed();
             setMessage ("Automation written.");
         }
+        else if (trimmedNow)
+            changed();   // the trim moved (undo step taken when the control was grabbed)
     }
 
     void Studio::setClipLoop (model::Id clipId, bool on)

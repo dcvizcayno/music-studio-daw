@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "views/FloatingStrip.h"
 #include "views/TempoImportDialog.h"
+#include "views/GroupDialog.h"
 #include "views/AutomationClipEditor.h"
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Editing.h>
@@ -3207,6 +3208,132 @@ namespace ms::app
             studio.project() = before;
             studio.changed();
             wav.deleteFile();
+        }
+
+        // Track groups (ADR-0090): three drum mics grouped as "Drums" (bus, links, folder), and
+        // the Ctrl+G dialog for two vocal tracks, in every look.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+                song.automation.clear();
+                song.automationClips.clear();
+                song.trackGroups.clear();
+            }
+            const auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio screenshot mics.wav");
+            constexpr double rate = 44100.0;
+            juce::AudioBuffer<float> audio (1, static_cast<int> (rate * 8.0));
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+            {
+                const auto t = i / rate;
+                audio.setSample (0, i, static_cast<float> (0.7 * std::exp (-std::fmod (t, 0.5) * 14.0) * std::sin (juce::MathConstants<double>::twoPi * 70.0 * t)));
+            }
+            if (writeFloatWav (wav, audio, rate).ok())
+            {
+                std::vector<model::Id> mics, vocals;
+                for (const auto* name : { "Kick in", "Snare top", "Overheads", "Lead vocal", "Double" })
+                {
+                    const auto id = song.addTrack (name);
+                    (void) model::routing::giveTrackChannel (song, id);
+                    (void) song.addAudioClip (id, wav.getFullPathName().toStdString(), 4.0, song.beatsForSeconds (4.0, 8.0));
+                    (std::string (name) == "Lead vocal" || std::string (name) == "Double" ? vocals : mics).push_back (id);
+                }
+                model::groups::Options o;
+                o.name = "Drums";
+                (void) model::groups::create (song, mics, o);
+                studio.changed();
+                studio.selectTrack (mics.front());
+                showDock (Dock::mixer);
+                arrangement.showRegion (song.trackGroups.empty() ? mics.front() : song.trackGroups.front().folder, 0.0, 24.0);
+                const auto groupsLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    GroupDialog dialog (studio, vocals);
+                    addAndMakeVisible (dialog);
+                    dialog.setTopRightPosition (getWidth() - 40, 150);
+                    render (0.0, 0.2);
+                    shoot ("81-track-groups-" + look.id);
+                    removeChildComponent (&dialog);
+                }
+                setLook (groupsLook, false);
+            }
+            studio.project() = before;
+            studio.changed();
+            wav.deleteFile();
+        }
+
+        // Automation lanes under their tracks (ADR-0091): a vocal's volume lane in Trim, its pan
+        // lane Off, and a master lane below the tracks, in every look.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+                song.automation.clear();
+                song.automationClips.clear();
+                song.trackGroups.clear();
+            }
+            const auto vocal = song.addTrack ("Lead vocal");
+            const auto channel = model::routing::giveTrackChannel (song, vocal);
+            if (channel > 0)
+            {
+                model::AutomationLane volume;
+                volume.id = song.newId();
+                volume.target = model::AutomationTarget::volume;
+                volume.channel = channel;
+                volume.mode = model::AutomationMode::trim;
+                volume.trim = -2.5f;
+                for (const auto& [beat, value] : std::vector<std::pair<double, float>> { { 0.0, 0.7f }, { 8.0, 0.7f }, { 10.0, 0.9f }, { 16.0, 0.9f }, { 18.0, 0.6f }, { 32.0, 0.6f } })
+                    volume.setPoint ({ beat, value, 0.0f });
+                song.automation.push_back (volume);
+                auto pan = volume;
+                pan.id = song.newId();
+                pan.target = model::AutomationTarget::pan;
+                pan.mode = model::AutomationMode::off;
+                pan.trim = 0.0f;
+                pan.points.clear();
+                for (const auto& [beat, value] : std::vector<std::pair<double, float>> { { 0.0, 0.0f }, { 12.0, -0.4f }, { 20.0, 0.4f }, { 32.0, 0.0f } })
+                    pan.setPoint ({ beat, value, 0.0f });
+                song.automation.push_back (pan);
+                auto master = volume;
+                master.id = song.newId();
+                master.channel = 0;
+                master.mode = model::AutomationMode::read;
+                master.trim = 0.0f;
+                master.points.clear();
+                for (const auto& [beat, value] : std::vector<std::pair<double, float>> { { 0.0, 1.0f }, { 24.0, 1.0f }, { 32.0, 0.5f } })
+                    master.setPoint ({ beat, value, 0.0f });
+                song.automation.push_back (master);
+                // Shorter rows and a full-height arrangement so the lanes show in the window.
+                for (auto& t : song.tracks)
+                    if (t.id != vocal)
+                        t.height = model::trackHeightSmall;
+                studio.changed();
+                studio.selectTrack (vocal);
+                setArrangementShown (2);
+                arrangement.showRegion (song.tracks.front().id, 0.0, 32.0);
+                const auto lanesLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    render (0.0, 0.2);
+                    shoot ("82-lanes-under-tracks-" + look.id);
+                }
+                setLook (lanesLook, false);
+                setArrangementShown (1);
+            }
+            studio.project() = before;
+            studio.changed();
         }
 
         if (offline)

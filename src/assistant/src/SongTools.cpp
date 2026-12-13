@@ -1331,8 +1331,8 @@ namespace ms::assistant
             const auto enabled = a.boolean ("enabled");
             const auto mode = a.text ("mode", 8);
             if (! a.ok()) return ToolResult::failure (a.error);
-            if (mode && ! juce::StringArray { "read", "touch", "latch", "write" }.contains (*mode))
-                return ToolResult::failure ("mode must be read, touch, latch or write");
+            if (mode && ! juce::StringArray { "read", "touch", "latch", "write", "off", "trim" }.contains (*mode))
+                return ToolResult::failure ("mode must be off, read, touch, latch, write or trim");
             auto* l = p.findLane (*id);
             if (l == nullptr) return ToolResult::failure ("no automation lane with id " + juce::String (static_cast<juce::int64> (*id)));
             juce::StringArray changes;
@@ -2351,7 +2351,7 @@ namespace ms::assistant
                     { { "set_automation", "Replace a lane's points, switch the lane on or off, or set its mode.",
                         schema ({ { "lane_id", idProp ("Lane id from get_song.") },
                                   { "enabled", prop ("boolean", "Off keeps the curve but stops it driving the control.") },
-                                  { "mode", enumProp ({ "read", "touch", "latch", "write" }, "read plays the curve; touch, latch and write record the user's control moves while the song plays.") },
+                                  { "mode", enumProp ({ "off", "read", "touch", "latch", "write", "trim" }, "off ignores the lane; read plays the curve; touch, latch and write record the user's control moves while the song plays (write switches to touch after one pass); trim moves the whole curve up or down when the user moves the control.") },
                                   { "points", pointsProp } },
                                 { "lane_id" }) }, setAutomation },
                     { { "remove_automation", "Delete an automation lane. The control keeps its fader or knob value.",

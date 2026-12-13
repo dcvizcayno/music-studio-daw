@@ -1,4 +1,5 @@
 #include <ms/model/Arrangements.h>
+#include <ms/model/TrackGroups.h>
 #include <ms/model/Editing.h>
 
 #include <algorithm>
@@ -509,8 +510,9 @@ namespace ms::model::arrangements
         return n;
     }
 
-    std::vector<Id> withGroups (const Project& p, const std::vector<Id>& clips)
+    std::vector<Id> withGroups (const Project& p, const std::vector<Id>& seeds)
     {
+        const auto clips = groups::withLinkedEdits (p, seeds);   // track groups that link edits (ADR-0090)
         std::set<Id> want (clips.begin(), clips.end());
         std::set<Id> groups;
         for (const auto& t : p.tracks)

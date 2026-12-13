@@ -1,5 +1,6 @@
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Arrangements.h>
+#include <ms/model/TrackGroups.h>
 
 #include <algorithm>
 #include <cmath>
@@ -225,7 +226,7 @@ namespace ms::model::autoclips
     std::optional<AutomationLane> effectiveLane (const Project& p, const AutomationLane& control, bool hasLane)
     {
         const auto instances = instancesFor (p, control);
-        const bool base = hasLane && control.enabled && ! control.points.empty();
+        const bool base = hasLane && control.enabled && control.mode != AutomationMode::off && ! control.points.empty();
         if (instances.empty())
         {
             if (base)
@@ -309,7 +310,12 @@ namespace ms::model::autoclips
         {
             seen.push_back (lane);
             if (auto l = effectiveLane (p, lane, true))
+            {
+                if (lane.trim != 0.0f && lane.mode != AutomationMode::off && canTrim (lane))
+                    for (auto& pt : l->points)
+                        pt.value = trimmed (lane, pt.value);   // Trim (ADR-0091): the whole curve, points untouched
                 out.push_back (std::move (*l));
+            }
         }
         if (p.automationClips.empty())
             return out;
@@ -322,6 +328,69 @@ namespace ms::model::autoclips
             seen.push_back (control);
             if (auto l = effectiveLane (p, control, false))
                 out.push_back (std::move (*l));
+        }
+        return out;
+    }
+}
+
+namespace ms::model
+{
+    namespace
+    {
+        bool isPluginParam (const AutomationLane& l) noexcept
+        {
+            return l.target == AutomationTarget::effectParam && l.param.rfind ("plugin:", 0) == 0;
+        }
+    }
+
+    bool canTrim (const AutomationLane& l) noexcept
+    {
+        return l.target == AutomationTarget::volume || l.target == AutomationTarget::pan || isPluginParam (l);
+    }
+
+    float trimmed (const AutomationLane& l, float v) noexcept
+    {
+        if (l.trim == 0.0f || ! canTrim (l))
+            return v;
+        if (l.target == AutomationTarget::volume)
+            return std::clamp (v * std::pow (10.0f, std::clamp (l.trim, -AutomationLane::maxTrimDb, AutomationLane::maxTrimDb) / 20.0f), 0.0f, 1.25f);
+        if (l.target == AutomationTarget::pan)
+            return std::clamp (v + l.trim, -1.0f, 1.0f);
+        return std::clamp (v + l.trim, 0.0f, 1.0f);
+    }
+
+    float trimFor (const AutomationLane& l, float curveValue, float wanted) noexcept
+    {
+        if (! canTrim (l))
+            return 0.0f;
+        if (l.target == AutomationTarget::volume)
+        {
+            if (curveValue <= 1.0e-6f || wanted <= 1.0e-6f)
+                return wanted <= 1.0e-6f ? -AutomationLane::maxTrimDb : l.trim;
+            return std::clamp (20.0f * std::log10 (wanted / curveValue), -AutomationLane::maxTrimDb, AutomationLane::maxTrimDb);
+        }
+        const auto limit = l.target == AutomationTarget::pan ? 2.0f : 1.0f;
+        return std::clamp (wanted - curveValue, -limit, limit);
+    }
+
+    std::vector<int> laneOwners (const Project& p)
+    {
+        // Channel -> first track (song order) that plays through it.
+        std::map<int, int> owner;
+        for (size_t i = 0; i < p.tracks.size(); ++i)
+        {
+            const auto& t = p.tracks[i];
+            if (t.kind != TrackKind::audio && t.kind != TrackKind::midi)
+                continue;
+            for (const auto c : groups::channelsOf (p, t))
+                owner.try_emplace (c, static_cast<int> (i));
+        }
+        std::vector<int> out;
+        out.reserve (p.automation.size());
+        for (const auto& lane : p.automation)
+        {
+            const auto it = owner.find (lane.channel);
+            out.push_back (lane.channel > 0 && it != owner.end() ? it->second : -1);
         }
         return out;
     }

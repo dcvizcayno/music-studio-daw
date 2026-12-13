@@ -1,5 +1,9 @@
 // Automation curves, range writes and Read/Touch/Latch/Write passes (ADR-0040).
 #include <ms/model/AutomationWriter.h>
+#include <ms/model/AutomationClips.h>
+#include <ms/model/Routing.h>
+
+#include <cmath>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -133,4 +137,81 @@ TEST_CASE ("A loop jump closes the pass, and a new lane gets its first points", 
     }
     CHECK (passes == 2);
     CHECK_THAT (empty.valueAt (2.0), WithinAbs (0.7, 1.0e-6));   // the second lap wrote over the first
+}
+
+TEST_CASE ("Off and Trim never write points (ADR-0091)", "[automation][trim]")
+{
+    for (const auto mode : { AutomationMode::off, AutomationMode::trim })
+    {
+        auto lane = ramp();
+        AutomationWriter w;
+        CHECK (play (w, lane, mode, 0.0, 16.0, [] (double) { return 0.3f; }, [] (double) { return true; }) == 0);
+        CHECK (lane.points.size() == 2);
+    }
+    CHECK (automationModeFromName ("off") == AutomationMode::off);
+    CHECK (automationModeFromName ("trim") == AutomationMode::trim);
+    CHECK (std::string (automationModeName (AutomationMode::trim)) == "trim");
+}
+
+TEST_CASE ("Trim offsets the whole curve without touching its points (ADR-0091)", "[automation][trim]")
+{
+    AutomationLane vol;
+    vol.target = AutomationTarget::volume;
+    vol.trim = -6.0f;
+    CHECK_THAT (trimmed (vol, 1.0f), WithinAbs (0.501187, 1.0e-4));
+    CHECK_THAT (trimFor (vol, 0.5f, 1.0f), WithinAbs (6.0206, 1.0e-3));
+    vol.trim = 24.0f;
+    CHECK (trimmed (vol, 1.0f) == 1.25f);   // clamped to the fader's top
+
+    AutomationLane pan;
+    pan.target = AutomationTarget::pan;
+    pan.trim = 0.25f;
+    CHECK_THAT (trimmed (pan, 0.9f), WithinAbs (1.0, 1.0e-6));
+    CHECK_THAT (trimFor (pan, 0.0f, -0.5f), WithinAbs (-0.5, 1.0e-6));
+
+    AutomationLane fx;
+    fx.target = AutomationTarget::effectParam;
+    fx.param = "mix";   // a built-in parameter: no trim
+    fx.trim = 0.5f;
+    CHECK_FALSE (canTrim (fx));
+    CHECK (trimmed (fx, 0.2f) == 0.2f);
+
+    // The engine's lanes carry the trim; the song's points stay as written. Off drops the lane.
+    Project p;
+    auto lane = ramp();
+    lane.id = p.newId();
+    lane.target = AutomationTarget::volume;
+    lane.channel = 0;
+    lane.trim = -6.0f;
+    p.automation.push_back (lane);
+    auto played = autoclips::effectiveLanes (p);
+    REQUIRE (played.size() == 1);
+    CHECK_THAT (played[0].points.back().value, WithinAbs (0.501187, 1.0e-4));
+    CHECK (p.automation[0].points.back().value == 1.0f);
+    p.automation[0].mode = AutomationMode::off;
+    CHECK (autoclips::effectiveLanes (p).empty());
+}
+
+TEST_CASE ("Lanes sit under the first track that plays their channel (ADR-0091)", "[automation][lanes]")
+{
+    Project p;
+    p.tracks.clear();
+    const auto a = p.addTrack ("Vocal");
+    const auto b = p.addTrack ("Guitar");
+    const auto chA = routing::giveTrackChannel (p, a);
+    const auto bus = routing::addBus (p);
+    for (const auto ch : { chA, bus, 0 })
+    {
+        AutomationLane l;
+        l.id = p.newId();
+        l.channel = ch;
+        l.setPoint ({ 0.0, 0.5f });
+        p.automation.push_back (l);
+    }
+    const auto owners = laneOwners (p);
+    REQUIRE (owners.size() == 3);
+    CHECK (owners[0] == p.trackIndex (a));
+    CHECK (owners[1] == -1);   // a bus no track plays: below the tracks
+    CHECK (owners[2] == -1);   // the master
+    (void) b;
 }

@@ -1,4 +1,5 @@
 #include <ms/model/Routing.h>
+#include <ms/model/TrackGroups.h>
 #include <ms/model/Arrangements.h>
 
 #include <algorithm>
@@ -266,6 +267,7 @@ namespace ms::model::routing
                             p.automation.end());
         for (auto& l : p.automation) shift (l.channel, 0);
         for (auto& a : p.automationClips) shift (a.channel, -1);   // its clips stay but drive nothing
+        for (auto& g : p.trackGroups) shift (g.bus, -1);          // a group whose bus went no longer sums
         return true;
     }
 
@@ -298,6 +300,7 @@ namespace ms::model::routing
             fix (t.mixerChannel);
             for (auto& stem : t.frozenStems) fix (stem.channel);
         });
+        for (auto& g : p.trackGroups) fix (g.bus);
         for (auto& i : p.instruments) fix (i.mixerChannel);
         for (auto& pad : p.looper.pads) fix (pad.mixerChannel);
         for (auto& l : p.automation) fix (l.channel);
@@ -672,6 +675,7 @@ namespace ms::model::routing
             }
         removeChannelsIfUnused (p, channels, r.channels);
         p.pruneAutomation();
+        (void) groups::tidy (p);   // a group left with one track is no group (ADR-0090)
         return r;
     }
 
