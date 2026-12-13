@@ -114,7 +114,6 @@ namespace ms::engine
         devices.closeAudioDevice();
         [[maybe_unused]] auto ignored = processor.setInstrument (nullptr);
         processor.stopRecording();
-        processor.unloadFile();
         diskThread.stopThread (2000);
     }
 

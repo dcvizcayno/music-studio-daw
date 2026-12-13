@@ -1478,6 +1478,14 @@ namespace ms::engine
         // Keep only audio still in use.
         for (auto it = audioCache.begin(); it != audioCache.end();)
             it = assets.count (it->first) != 0 ? std::next (it) : audioCache.erase (it);
+        {
+            std::int64_t bytes = 0;
+            for (const auto& [path, asset] : audioCache)
+                if (asset != nullptr)
+                    bytes += static_cast<std::int64_t> (asset->buffer.getNumChannels()) * asset->buffer.getNumSamples() * static_cast<std::int64_t> (sizeof (float))
+                           + static_cast<std::int64_t> (asset->peaks.size() * sizeof (float));
+            audioBytes.store (bytes, std::memory_order_relaxed);
+        }
 
         // Publish
         auto previous = std::move (owned);

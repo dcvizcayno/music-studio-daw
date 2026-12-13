@@ -2023,3 +2023,38 @@ TEST_CASE ("A live note lands at its own sample when a tempo change cuts the blo
     }
     CHECK (first == cutBlock * block + noteAt);
 }
+
+TEST_CASE ("The player reports how much decoded audio the song holds", "[player][memory]")
+{
+    // Audit M1: every audio file is held whole in memory; the transport bar shows the total.
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-audio-memory-test");
+    folder.createDirectory();
+    const auto file = folder.getChildFile ("one-second.wav");
+    {
+        juce::AudioBuffer<float> one (2, 48000);
+        one.clear();
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (one, 0, one.getNumSamples()));
+    }
+
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    CHECK (player.audioMemoryBytes() == 0);
+
+    model::Project song;
+    const auto track = song.addTrack ("Audio");
+    song.addAudioClip (track, file.getFullPathName().toStdString(), 0.0, 2.0);
+    player.setProject (song);
+    // 48000 frames x 2 channels x 4 bytes, plus the waveform overview.
+    CHECK (player.audioMemoryBytes() >= 48000 * 2 * 4);
+    CHECK (player.audioMemoryBytes() < 48000 * 2 * 4 + 4096);
+
+    song.findTrack (track)->clips.clear();
+    player.setProject (song);
+    CHECK (player.audioMemoryBytes() == 0);
+    folder.deleteRecursively();
+}

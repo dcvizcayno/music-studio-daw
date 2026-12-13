@@ -10,7 +10,6 @@ namespace ms::engine
 {
     namespace
     {
-        constexpr int readAheadSamples = 32768;
         constexpr int recorderFifoSamples = 1 << 16;  // about 1.4 s at 48 kHz of slack for disk stalls
         constexpr int recordingBitDepth = 24;
         constexpr int midiBlockBytes = 32768;   // audit L2
@@ -48,17 +47,15 @@ namespace ms::engine
         return { left.exchange (0.0f, std::memory_order_relaxed), right.exchange (0.0f, std::memory_order_relaxed) };
     }
 
-    EngineProcessor::EngineProcessor (juce::TimeSliceThread& thread, bool useReadAhead)
-        : diskThread (thread), readAhead (useReadAhead)
+    EngineProcessor::EngineProcessor (juce::TimeSliceThread& thread)
+        : diskThread (thread)
     {
-        formatManager.registerBasicFormats();
     }
 
     EngineProcessor::~EngineProcessor()
     {
         [[maybe_unused]] auto ignored = setInstrument (nullptr);
         stopRecording();
-        transport.setSource (nullptr);
     }
 
     void EngineProcessor::prepare (double sampleRate, int maximumBlockSize, int numInputChannels, int /*numOutputChannels*/)
@@ -69,7 +66,6 @@ namespace ms::engine
         preparedSampleRate = sampleRate;
         preparedBlockSize = maximumBlockSize;
         preparedInputs = numInputChannels;
-        transport.prepareToPlay (maximumBlockSize, sampleRate);
 
         midiBlock.ensureSize (midiBlockBytes);
         instrumentBuffer.setSize (2, maximumBlockSize);
@@ -94,7 +90,6 @@ namespace ms::engine
     void EngineProcessor::release()
     {
         stopRecording();
-        transport.releaseResources();
         if (ownedInstrument != nullptr)
             ownedInstrument->release();
         player.release();
@@ -139,12 +134,11 @@ namespace ms::engine
         if (numOutputs <= 0 || outputs == nullptr)
             return;
 
-        // 2. Output: file playback (overwrites the buffers).
-        {
-            juce::AudioBuffer<float> outputBuffer (outputs, numOutputs, numSamples);  // wraps, no allocation
-            const juce::AudioSourceChannelInfo info (&outputBuffer, 0, numSamples);
-            transport.getNextAudioBlock (info);
-        }
+        // 2. Output starts silent; everything below adds to it. (The one-file player of spike 1
+        //    that used to fill it was never used by the app and is gone, audit M11.)
+        for (int ch = 0; ch < numOutputs; ++ch)
+            if (outputs[ch] != nullptr)
+                juce::FloatVectorOperations::clear (outputs[ch], numSamples);
 
         // 2b. Instrument plugin, fed by queued MIDI (drained even with no instrument,
         //     so stale notes never pile up).
@@ -184,6 +178,8 @@ namespace ms::engine
     void EngineProcessor::renderInstrument (HostedPlugin& plugin, float* const* outputs, int numOutputs, int numSamples) noexcept
     {
         const auto capacity = instrumentBuffer.getNumSamples();
+        if (capacity <= 0)
+            return;   // not prepared: nothing to render into (and no endless loop, audit M11)
         bool firstChunk = true;
         const juce::MidiBuffer noMidi;
 
@@ -251,45 +247,6 @@ namespace ms::engine
 
         return core::Result::success();
     }
-
-    core::Result EngineProcessor::loadFile (const std::filesystem::path& file)
-    {
-        const auto juceFile = toJuceFile (file);
-
-        if (! juceFile.existsAsFile())
-            return core::Result::failure ("File not found: " + core::pathToUtf8 (file));
-
-        std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (juceFile));
-
-        if (reader == nullptr)
-            return core::Result::failure ("Unsupported or unreadable audio file: " + core::pathToUtf8 (file));
-
-        const auto fileSampleRate = reader->sampleRate;
-        auto newSource = std::make_unique<juce::AudioFormatReaderSource> (reader.release(), true);
-
-        transport.stop();
-        transport.setSource (newSource.get(),
-                             readAhead ? readAheadSamples : 0,
-                             readAhead ? &diskThread : nullptr,
-                             fileSampleRate,
-                             2);
-        readerSource = std::move (newSource);
-        return core::Result::success();
-    }
-
-    void EngineProcessor::unloadFile()
-    {
-        transport.stop();
-        transport.setSource (nullptr);
-        readerSource.reset();
-    }
-
-    void EngineProcessor::play()                          { if (readerSource != nullptr) transport.start(); }
-    void EngineProcessor::stop()                          { transport.stop(); }
-    void EngineProcessor::setPositionSeconds (double s)   { transport.setPosition (std::max (0.0, s)); }
-    double EngineProcessor::positionSeconds() const       { return transport.getCurrentPosition(); }
-    double EngineProcessor::lengthSeconds() const         { return transport.getLengthInSeconds(); }
-    bool EngineProcessor::isPlaying() const               { return transport.isPlaying(); }
 
     core::Result EngineProcessor::startRecording (const std::filesystem::path& file, int firstInput, int numChannels)
     {

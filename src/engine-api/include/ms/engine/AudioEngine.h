@@ -61,16 +61,6 @@ namespace ms::engine
         virtual void closeDevice() = 0;
         [[nodiscard]] virtual DeviceStatus deviceStatus() const = 0;
 
-        // Playback of one audio file (spike scope)
-        virtual core::Result loadPlaybackFile (const std::filesystem::path& file) = 0;
-        virtual void unloadPlaybackFile() = 0;
-        virtual void play() = 0;
-        virtual void stop() = 0;
-        virtual void setPositionSeconds (double seconds) = 0;
-        [[nodiscard]] virtual double positionSeconds() const = 0;
-        [[nodiscard]] virtual double lengthSeconds() const = 0;
-        [[nodiscard]] virtual bool isPlaying() const = 0;
-
         // Recording the device input to a WAV file
         /** Records `numChannels` (1 or 2) active inputs starting at input `firstInput` (0-based). */
         virtual core::Result startRecording (const std::filesystem::path& file, int firstInput, int numChannels) = 0;

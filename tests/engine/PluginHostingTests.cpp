@@ -160,7 +160,7 @@ TEST_CASE ("Engine plays queued notes through the instrument slot", "[plugins][e
 
     juce::TimeSliceThread disk ("test disk");
     disk.startThread();
-    engine::EngineProcessor processor (disk, false);
+    engine::EngineProcessor processor (disk);
     processor.prepare (sampleRate, blockSize, 0, 2);
 
     std::string error;
@@ -194,7 +194,7 @@ TEST_CASE ("Instruments can be swapped while the audio thread is running", "[plu
     const juce::ScopedJuceInitialiser_GUI juce;
     juce::TimeSliceThread disk ("test disk");
     disk.startThread();
-    engine::EngineProcessor processor (disk, false);
+    engine::EngineProcessor processor (disk);
     processor.prepare (sampleRate, blockSize, 0, 2);
 
     std::atomic<bool> running { true };
