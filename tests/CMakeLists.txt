@@ -66,6 +66,7 @@ catch_discover_tests(ms_songfile_tests)
 
 # Test plugins (not shipped).
 add_subdirectory(fixtures/clap-test-synth)
+add_subdirectory(fixtures/clap-transport-probe)
 add_subdirectory(fixtures/vst3-test-synth)
 
 # Engine tests: drive EngineProcessor and the plugin hosts offline, no audio device needed.
@@ -75,19 +76,21 @@ add_executable(ms_engine_tests
     engine/MidiInputQueueTests.cpp
     engine/PluginCatalogTests.cpp
     engine/PluginHostingTests.cpp
+    engine/PluginTransportTests.cpp
     engine/ProjectPlayerTests.cpp
     engine/RealTimeSafetyTests.cpp
     engine/SoundFontTests.cpp
     engine/StudioSynthTests.cpp
     engine/DrumStyleTests.cpp
     engine/UmpDecoderTests.cpp)
-target_link_libraries(ms_engine_tests PRIVATE ms_engine_juce Catch2::Catch2WithMain)
+target_link_libraries(ms_engine_tests PRIVATE ms_engine_juce clap Catch2::Catch2WithMain)
 # A stand-in for the app's --probe-plugin child process.
 add_executable(ms_probe_helper engine/ProbeHelper.cpp)
 target_link_libraries(ms_probe_helper PRIVATE ms_engine_juce)
-add_dependencies(ms_engine_tests ms_clap_test_synth MSTestSineVST3_VST3 ms_probe_helper)
+add_dependencies(ms_engine_tests ms_clap_test_synth ms_clap_transport_probe MSTestSineVST3_VST3 ms_probe_helper)
 target_compile_definitions(ms_engine_tests PRIVATE
     MS_TEST_CLAP_PLUGIN="$<TARGET_FILE:ms_clap_test_synth>"
+    MS_TEST_CLAP_TRANSPORT_PROBE="$<TARGET_FILE:ms_clap_transport_probe>"
     MS_PROBE_HELPER="$<TARGET_FILE:ms_probe_helper>"
     MS_TEST_VST3_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:MSTestSineVST3_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 if(MS_GM_SOUNDFONT)

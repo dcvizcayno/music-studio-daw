@@ -1713,6 +1713,51 @@ TEST_CASE ("Plugin delay compensation lines a look-ahead channel up with a dry o
     folder.deleteRecursively();
 }
 
+TEST_CASE ("Delay compensation counts a plugin instrument's latency", "[player][mixer][pdc][plugins]")
+{
+    // Audit H5: plugin instruments that report latency were left out of delay compensation, so
+    // they played late against everything else.
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-pdc-inst-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto wav = writeConstantWav (folder, "dc.wav", 2.0, 0.25f).getFullPathName().toStdString();
+    constexpr int synthLatency = 480;   // what MS Latency Synth reports (ClapTransportProbe.cpp)
+
+    auto song = twoClipSong (wav);
+    song.tracks.front().clips.clear();                 // channel 1: the synth only
+    const auto inst = song.addInstrument ("Late", model::InstrumentKind::plugin, MS_TEST_CLAP_TRANSPORT_PROBE);
+    song.findInstrument (inst)->mixerChannel = 1;
+    const auto pattern = song.addPattern ("A");
+    song.addNote (pattern, inst, { model::invalidId, 0.0, 2.0, 60, 1.0f });
+    song.addPatternClip (song.tracks.front().id, pattern, 1.0);   // beat 1, like the audio clip
+
+    engine::ProjectPlayer player;
+    playSong (song, 0.1, &player);
+    REQUIRE (player.instrumentPlugin (inst) != nullptr);
+    CHECK (player.instrumentPlugin (inst)->info().latencySamples == synthLatency);
+    CHECK (player.channelLatencySamples (1) == synthLatency);
+    CHECK (player.channelLatencySamples (2) == 0);
+    CHECK (player.outputLatencySamples() == synthLatency);
+    CHECK_FALSE (player.latencyChanged());             // what it reported on loading is already counted
+
+    // The synth sounds `synthLatency` late; the audio clip now waits for it.
+    const auto start = static_cast<int> (0.5 * sr) + synthLatency;
+    auto synthOnly = song;
+    synthOnly.mixer[2].muted = true;
+    CHECK (onset (playSong (synthOnly, 1.0), 0.1f) == Approx (start).margin (2));
+    auto audioOnly = song;
+    audioOnly.mixer[1].muted = true;
+    CHECK (onset (playSong (audioOnly, 1.0), 0.1f) == Approx (start).margin (2));
+
+    // Without the synth nothing waits.
+    auto plain = audioOnly;
+    plain.instruments.clear();
+    engine::ProjectPlayer none;
+    CHECK (onset (playSong (plain, 1.0, &none), 0.1f) == Approx (static_cast<int> (0.5 * sr)).margin (2));
+    CHECK (none.outputLatencySamples() == 0);
+    folder.deleteRecursively();
+}
+
 TEST_CASE ("Track delay shifts a channel, and the channel EQ and stereo tools run", "[player][mixer]")
 {
     const juce::ScopedJuceInitialiser_GUI juce;

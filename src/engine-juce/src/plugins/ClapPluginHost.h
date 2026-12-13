@@ -42,6 +42,8 @@ namespace ms::engine
         [[nodiscard]] std::vector<PluginParameter> parameters() override;
         [[nodiscard]] float parameterValue (int index) override;
         void setParameter (int index, float normalized) noexcept override;
+        void setTransport (const HostTransport& transport) noexcept override;
+        bool takeLatencyChanged() noexcept override { return latencyChanged.exchange (false); }
 
     private:
         struct Module;
@@ -91,6 +93,8 @@ namespace ms::engine
         double activeSampleRate = 0.0;
         int maxBlock = 0;
         std::int64_t steadyTime = 0;
+        clap_event_transport_t transportEvent {};   // audio thread: set before each process()
+        bool hasTransport = false;
 
         // Audio ports: one buffer set per port, channel_count channels each.
         struct PortBuffers
@@ -122,6 +126,7 @@ namespace ms::engine
         // Requests that may arrive on any thread, serviced by a main-thread poller
         // (no allocation or locking on the calling thread).
         std::atomic<bool> callbackRequested { false };
+        std::atomic<bool> latencyChanged { false };   // the plugin called clap_host_latency::changed
         std::atomic<std::uint64_t> pendingResize { 0 };  // (width << 32) | height, 0 = none
         std::unique_ptr<MainThreadPoller> poller;
 
