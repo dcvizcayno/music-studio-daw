@@ -78,6 +78,7 @@ namespace ms::app
             bool instrument = false, failed = false;   // plugins and presets
             juce::Path icon;
             juce::Colour colour;
+            juce::String instrumentIcon;               // one of the owner's 48 icons (ADR-0097), drawn instead of `icon`
         };
 
         class List;

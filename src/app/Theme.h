@@ -146,6 +146,16 @@ namespace ms::ui
     /** Writes the look's values into the tokens. Unknown ids fall back to the first look. */
     void applyLook (const juce::String& id);
 
+    /** The id of the user's own look (ADR-0097), listed last once it exists. */
+    inline const juce::String customLookId { "custom" };
+    /** Adds or replaces the user's own look with these colours (a full token set, see
+        model::palette::derive). Re-applies it when it is the current look. */
+    void setCustomLook (const juce::String& name, bool dark, const std::map<juce::String, juce::Colour>& colours);
+    /** Removes the user's own look; when it was current the first look is applied. */
+    void clearCustomLook();
+    /** The looks that ship with the app (every look but the user's own). */
+    [[nodiscard]] size_t builtInLookCount();
+
     /** Display serif (Instrument Serif) for editorial headings in web-style looks. */
     [[nodiscard]] juce::Font displayFont (float height);
     /** Music notation glyphs (Bravura, SMuFL code points). */

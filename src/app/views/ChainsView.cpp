@@ -1,6 +1,7 @@
 #include "ChainsView.h"
 
 #include "EffectEditor.h"
+#include "../ui/InstrumentIcons.h"
 
 #include <ms/dsp/Effects.h>
 #include <ms/model/Roles.h>
@@ -261,7 +262,15 @@ namespace ms::app
             }
             g.setColour (on ? colour::text : colour::textDim);
             g.setFont (font (type::label, on ? Weight::medium : Weight::regular));
-            g.drawText (roleName (chains[i].role), row.reduced (space::sm, 0), juce::Justification::centredLeft, true);
+            auto text = row.reduced (space::sm, 0);
+            {
+                // The role's instrument icon (ADR-0097); a gap keeps the names in line when there is none.
+                const auto role = model::roles::fromId (chains[i].role);
+                ui::drawInstrumentIcon (g, model::icons::forRole (role ? *role : model::roles::Role::none),
+                                        text.removeFromLeft (16).toFloat().withSizeKeepingCentre (16.0f, 16.0f));
+                text.removeFromLeft (space::xs + 2);
+            }
+            g.drawText (roleName (chains[i].role), text, juce::Justification::centredLeft, true);
             g.setColour (colour::textFaint);
             g.setFont (monoFont (type::caption));
             g.drawText (juce::String (chains[i].inserts.size()), row.reduced (space::sm, 0), juce::Justification::centredRight);

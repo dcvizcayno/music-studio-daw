@@ -57,6 +57,10 @@ namespace ms::app
         /** Switches the whole app to another look, live, and remembers it. */
         void setLook (const juce::String& id, bool remember = true);
         void showLookMenu();
+        /** The Looks window (ADR-0097): every look, make your own, the instrument icons. */
+        void showLooksWindow (juce::Component& anchor);
+        /** Works out the user's look from its name and codes; false when they do not parse or pass. */
+        bool setCustomLookFrom (const juce::String& name, const juce::String& codes, bool remember);
         [[nodiscard]] Studio& getStudio() noexcept { return studio; }
 
         /** Headless screenshots of every dock view (used for docs and reviews). */

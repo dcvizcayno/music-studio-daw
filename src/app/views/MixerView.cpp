@@ -1,6 +1,7 @@
 #include <ms/model/Roles.h>
 #include "MixerView.h"
 #include "FloatingStrip.h"
+#include "../ui/InstrumentIcons.h"
 #include "ChainsView.h"
 #include "FrequencyView.h"
 #include "StageView.h"
@@ -376,7 +377,10 @@ namespace ms::app
             auto name = nameBounds().reduced (6, 0);
             g.setColour (colour::textFaint);
             g.setFont (monoFont (type::caption));
-            g.drawText (channel == 0 ? juce::String ("MASTER") : juce::String (channel), name.removeFromTop (14), juce::Justification::centred);
+            const auto numberRow = name.removeFromTop (14);
+            g.drawText (channel == 0 ? juce::String ("MASTER") : juce::String (channel), numberRow, juce::Justification::centred);
+            if (channel > 0)   // the part's instrument icon (ADR-0097), left of the number
+                ui::drawInstrumentIcon (g, model::icons::forChannel (owner.studio.project(), channel), numberRow.withWidth (14).toFloat());
             g.setColour (colour::text);
             g.setFont (font (type::label, Weight::medium));
             g.drawText (channel == 0 ? juce::String ("Out 1/2") : juce::String::fromUTF8 (m->name.c_str()), name, juce::Justification::centred, true);
