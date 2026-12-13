@@ -8,7 +8,7 @@ namespace ms::app
 {
     /** Editor for one built-in effect: a knob per parameter, on/off, sidechain key and a
         gain-reduction meter for dynamics. Edits go through Studio, so they undo.
-        Shown in a call-out next to the mixer slot that opened it. */
+        Shown in its own window that stays above the app (ADR-0088). */
     class EffectEditor final : public juce::Component,
                                private Studio::Listener,
                                private juce::Timer
@@ -17,8 +17,14 @@ namespace ms::app
         EffectEditor (Studio&, model::Id effectId);
         ~EffectEditor() override;
 
-        /** Opens the editor for a built-in effect, or the plugin window for a plugin effect. */
+        /** Opens the editor for a built-in effect in its own window, or the plugin window for a
+            plugin effect (ADR-0088). Several stay open at once, above the app; an editor already
+            open comes to the front. It reopens where it was last, else near `anchor`. */
         static void open (Studio&, model::Id effectId, juce::Component& anchor);
+        /** Closes every built-in effect window (a new or opened song, quitting). */
+        static void closeAll();
+        /** Effects whose window is open. */
+        [[nodiscard]] static std::vector<model::Id> openEffects();
 
         void paint (juce::Graphics&) override;
         void resized() override;

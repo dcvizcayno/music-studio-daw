@@ -357,6 +357,9 @@ namespace ms::model
         bool bypassed = false;
         int sidechain = -1;                  ///< mixer channel that keys this effect, -1 = itself
         std::string pluginState;             ///< the plugin's own saved state, base64
+        /** Where its editor window was last (ADR-0088), screen pixels; -1 = never opened. Saved with
+            the song so editors reopen where they were. */
+        int windowX = -1, windowY = -1;
 
         [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
     };

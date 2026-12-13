@@ -49,6 +49,22 @@ namespace ms::model::routing
         return bus;
     }
 
+    Id copyEffect (Project& p, int channel, int from, int to)
+    {
+        if (channel < 0 || channel >= static_cast<int> (p.mixer.size()))
+            return invalidId;
+        auto& fx = p.mixer[static_cast<size_t> (channel)].effects;
+        const auto n = static_cast<int> (fx.size());
+        if (from < 0 || from >= n || to < 0 || to > n || n >= MixerChannel::maxEffects)
+            return invalidId;
+        auto copy = fx[static_cast<size_t> (from)];
+        copy.id = p.newId();
+        const auto id = copy.id;
+        fx.insert (fx.begin() + to, std::move (copy));
+        p.changed();
+        return id;
+    }
+
     bool setOutput (Project& p, int channel, int target)
     {
         if (channel <= 0 || ! valid (p, channel) || ! valid (p, target) || target == channel)

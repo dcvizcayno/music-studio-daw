@@ -1055,6 +1055,21 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0088: Effect windows, Alt-drag copy and effects buses with any effect
+
+- **Status:** Accepted (13 Dec 2026). Increment 2 of the Review 1 plan.
+- **Context:** Built-in effect editors opened in a call-out, so only one showed at a time and it closed on the next click; Daniel wanted a plugin (an EQ) and the built-in compressor open together. Effects could be reordered (ADR-0069) but not copied by dragging, and "New effects bus" offered only reverb, delay, chorus and phaser.
+- **Decision:**
+  - **Effect windows:** `EffectEditor::open` puts a built-in editor in its own window that stays above the app, one per effect; opening it again brings it forward. Plugin windows also stay above the app now, so plugins and built-in editors show together. A window opens where it was last (`Effect::windowX/windowY`, saved in the song as `window: [x, y]`, a view position with no undo step), else beside the slot that opened it, each further one a step right and down, kept on screen. It closes when its effect is removed or undone away, and every one closes with a new or opened song and on quit.
+  - **Alt-drag copy:** in a mixer strip, dragging an effect moves it (ADR-0069); with Alt held at the drop it is copied there instead (`routing::copyEffect`: settings, plugin state and bypass, a new id), refused when the channel is full. The drop line is the same.
+  - **Effects bus with any effect:** "New effects bus" in the mixer and Routing lists the four send effects, then **Other effects** (every other built-in effect: EQ, Studio EQ, filter, compressor, gate, limiter, saturator, pitch shift) and **Plugin** (scanned plugin effects, the first 40). Send effects run fully wet; effects without a mix control are left as they are, so a compressor bus is parallel compression. A plugin bus is a plain bus with the plugin added to it.
+- **Consequences:**
+  - Windows that stay above the app can cover the main window on small screens; they can be moved and are remembered where they are moved to.
+  - Not done: a pin to let a built-in editor drop behind the app, Alt-drag between channels, and a search in the plugin list of the bus menu (the effect picker has one).
+  - Tests: `tests/model/RoutingTests.cpp` (copying an effect, refusals), `tests/app/ProjectFileTests.cpp` (window positions round trip). Screenshot 79 (two editors open together, every look).
+
+---
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

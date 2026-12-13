@@ -112,6 +112,11 @@ namespace ms::app
                 }
                 if (e.bypassed)
                     set (eo, "bypassed", true);
+                if (e.windowX >= 0 && e.windowY >= 0)
+                {
+                    juce::Array<var> at { e.windowX, e.windowY };   // editor window position (ADR-0088)
+                    set (eo, "window", at);
+                }
                 if (routing && e.sidechain > 0)
                     set (eo, "sidechain", e.sidechain);
                 auto params = obj();
@@ -205,6 +210,11 @@ namespace ms::app
                     if (e.isPlugin())
                         e.pluginState = pluginState (ev["pluginState"]);
                     e.bypassed = flag (ev["bypassed"], false);
+                    if (const auto* at = ev["window"].getArray(); at != nullptr && at->size() == 2 && isNumber ((*at)[0]) && isNumber ((*at)[1]))
+                    {
+                        e.windowX = std::clamp (static_cast<int> (static_cast<double> ((*at)[0])), 0, 30000);
+                        e.windowY = std::clamp (static_cast<int> (static_cast<double> ((*at)[1])), 0, 30000);
+                    }
                     e.sidechain = routing ? static_cast<int> (num (ev["sidechain"], -1.0)) : -1;
                     if (auto* params = ev["params"].getDynamicObject())
                         for (const auto& prop : params->getProperties())

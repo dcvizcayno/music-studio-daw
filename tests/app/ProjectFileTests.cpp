@@ -1285,3 +1285,24 @@ TEST_CASE ("An audio clip's processing list survives a save and load (ADR-0087)"
     const auto* c = &loaded.tracks[0].clips[0];
     CHECK (c->processing == std::vector<std::string> { "Normalize -1 dB", "Gain +6 dB" });
 }
+
+TEST_CASE ("Effect editor window positions survive a save and load (ADR-0088)", "[songfile][effects]")
+{
+    auto original = model::Project::createDemo();
+    const auto fx = original.addEffect (1, "reverb");
+    original.findEffect (fx)->windowX = 640;
+    original.findEffect (fx)->windowY = 120;
+    const auto other = original.addEffect (1, "delay");   // never opened: not written
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    const auto& effects = loaded.mixer[1].effects;
+    REQUIRE (effects.size() >= 2);
+    const auto& reverb = effects[effects.size() - 2];
+    const auto& delay = effects.back();
+    CHECK (reverb.type == "reverb");
+    CHECK (reverb.windowX == 640);
+    CHECK (reverb.windowY == 120);
+    CHECK (delay.windowX == -1);
+    (void) other;
+}

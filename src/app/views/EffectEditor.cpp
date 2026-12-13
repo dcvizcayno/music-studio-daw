@@ -1,5 +1,7 @@
 #include "EffectEditor.h"
 
+#include <map>
+
 namespace ms::app
 {
     using namespace ui;
@@ -127,6 +129,59 @@ namespace ms::app
         studio.removeListener (this);
     }
 
+    namespace
+    {
+        /** A built-in effect's editor window (ADR-0088). It remembers where it was in the effect,
+            so the song reopens it there. */
+        class EffectWindow final : public juce::DocumentWindow
+        {
+        public:
+            EffectWindow (Studio& s, model::Id id, const juce::String& title, std::unique_ptr<EffectEditor> editor)
+                : juce::DocumentWindow (title, colour::panel, juce::DocumentWindow::closeButton), studio (s), effectId (id)
+            {
+                setUsingNativeTitleBar (true);
+                setContentOwned (editor.release(), true);
+                setResizable (false, false);
+                setAlwaysOnTop (true);
+            }
+
+            void closeButtonPressed() override;
+            void moved() override
+            {
+                juce::DocumentWindow::moved();
+                if (auto* e = studio.project().findEffect (effectId); e != nullptr && isVisible())
+                {
+                    e->windowX = getX();   // a view position: no undo step
+                    e->windowY = getY();
+                }
+            }
+
+            Studio& studio;
+            const model::Id effectId;
+        };
+
+        std::map<model::Id, std::unique_ptr<EffectWindow>>& effectWindows()
+        {
+            static std::map<model::Id, std::unique_ptr<EffectWindow>> w;
+            return w;
+        }
+
+        /** Takes a window out of the list and deletes it after the current callback. */
+        void closeLater (model::Id id)
+        {
+            auto& all = effectWindows();
+            const auto it = all.find (id);
+            if (it == all.end())
+                return;
+            auto owned = std::shared_ptr<EffectWindow> (it->second.release());
+            all.erase (it);
+            owned->setVisible (false);
+            juce::MessageManager::callAsync ([owned] {});
+        }
+
+        void EffectWindow::closeButtonPressed() { closeLater (effectId); }
+    }
+
     void EffectEditor::open (Studio& studio, model::Id effectId, juce::Component& anchor)
     {
         int ch = -1;
@@ -139,11 +194,52 @@ namespace ms::app
             showPluginEditor (studio.player().effectPlugin (effectId), pluginFile.getFileNameWithoutExtension(), &studio, pluginFile.getFullPathName());
             return;
         }
-        if (! dsp::effectTypeFromString (e->type))
+        const auto type = dsp::effectTypeFromString (e->type);
+        if (! type)
             return;
-        auto editor = std::make_unique<EffectEditor> (studio, effectId);
-        auto* top = anchor.getTopLevelComponent();
-        juce::CallOutBox::launchAsynchronously (std::move (editor), top->getLocalArea (&anchor, anchor.getLocalBounds()), top);
+        auto& all = effectWindows();
+        if (const auto it = all.find (effectId); it != all.end())
+        {
+            it->second->setVisible (true);
+            it->second->toFront (true);
+            return;
+        }
+        const auto& mixer = studio.project().mixer;
+        const auto where = ch == 0 ? juce::String ("Master")
+                                   : "Ch " + juce::String (ch) + (ch > 0 && ch < static_cast<int> (mixer.size())
+                                                                      ? "  " + juce::String::fromUTF8 (mixer[static_cast<size_t> (ch)].name.c_str()) : juce::String());
+        const auto wx = e->windowX, wy = e->windowY;
+        auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  ·  " + where,
+                                                      std::make_unique<EffectEditor> (studio, effectId));
+        const auto area = juce::Desktop::getInstance().getDisplays().getTotalBounds (true);
+        juce::Point<int> at;
+        if (wx >= 0 && wy >= 0 && area.contains (wx + 40, wy + 20))
+            at = { wx, wy };
+        else
+        {
+            // Beside the slot that opened it, each further window a step right and down.
+            const auto anchorArea = anchor.getScreenBounds();
+            const auto step = static_cast<int> (all.size()) * 28;
+            at = { anchorArea.getRight() + 12 + step, anchorArea.getY() - 40 + step };
+        }
+        window->setTopLeftPosition (juce::jlimit (area.getX(), std::max (area.getX(), area.getRight() - window->getWidth()), at.x),
+                                    juce::jlimit (area.getY(), std::max (area.getY(), area.getBottom() - window->getHeight()), at.y));
+        window->setVisible (true);
+        window->toFront (true);
+        all[effectId] = std::move (window);
+    }
+
+    void EffectEditor::closeAll()
+    {
+        effectWindows().clear();
+    }
+
+    std::vector<model::Id> EffectEditor::openEffects()
+    {
+        std::vector<model::Id> out;
+        for (const auto& [id, w] : effectWindows())
+            out.push_back (id);
+        return out;
     }
 
     model::Effect* EffectEditor::effect() { return studio.project().findEffect (effectId); }
@@ -171,8 +267,8 @@ namespace ms::app
         auto* e = effect();
         if (e == nullptr)
         {
-            if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
-                box->dismiss();
+            // The effect is gone (removed, or undone): its window goes too.
+            juce::MessageManager::callAsync ([id = effectId] { closeLater (id); });
             return;
         }
         for (auto* c : cells)

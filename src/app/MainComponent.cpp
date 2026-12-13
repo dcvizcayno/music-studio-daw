@@ -321,6 +321,7 @@ namespace ms::app
         FloatingStrip::onShowInMixer = nullptr;
         FloatingStrip::closeAll();
         closeAllPluginEditors();
+        EffectEditor::closeAll();
     }
 
     void MainComponent::showDock (Dock d)
@@ -1062,6 +1063,7 @@ namespace ms::app
             if (result == 1)
             {
                 closeAllPluginEditors();
+                EffectEditor::closeAll();
                 if (const auto r = studio.recover (e); r.failed())
                     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not recover",
                                                             juce::String::fromUTF8 (r.message().c_str()));
@@ -1102,7 +1104,7 @@ namespace ms::app
             if (! ok)
                 return;
             // The song info form chooses empty or demo, and only clears the project when confirmed (ADR-0058).
-            SongInfoDialog::show (studio, appSettings.get(), SongInfoDialog::Mode::newSong, [this] { closeAllPluginEditors(); });
+            SongInfoDialog::show (studio, appSettings.get(), SongInfoDialog::Mode::newSong, [this] { closeAllPluginEditors(); EffectEditor::closeAll(); });
         });
     }
 
@@ -1122,6 +1124,7 @@ namespace ms::app
                                       if (file == juce::File())
                                           return;
                                       closeAllPluginEditors();
+                                      EffectEditor::closeAll();
                                       if (const auto result = studio.openFrom (file); result.failed())
                                           juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not open the song",
                                                                                   juce::String::fromUTF8 (result.message().c_str()));
@@ -1531,6 +1534,7 @@ namespace ms::app
             if (! ok)
                 return;
             closeAllPluginEditors();
+            EffectEditor::closeAll();
             if (const auto result = studio.openFrom (file); result.failed())
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not open the song",
                                                         juce::String::fromUTF8 (result.message().c_str()));
@@ -3086,6 +3090,45 @@ namespace ms::app
                 studio.changed();
                 wav.deleteFile();
             }
+        }
+
+        // Effect windows (ADR-0088): two built-in editors open together over the mixer, as
+        // their windows sit side by side, in every look.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();   // a full mixer behind the editors
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            if (song.mixer.size() > 2)
+            {
+                const auto comp = song.addEffect (2, "compressor");
+                const auto eq = song.addEffect (2, "studioEq");
+                studio.changed();
+                showDock (Dock::mixer);
+                const auto windowsLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    EffectEditor first (studio, comp), second (studio, eq);
+                    for (auto* ed : { &first, &second })
+                        addAndMakeVisible (ed);
+                    const auto origin = mixer.getScreenPosition() - getScreenPosition();
+                    first.setTopLeftPosition (origin.x + 180, origin.y - 260);
+                    second.setTopLeftPosition (first.getRight() + 16, origin.y - 300);
+                    render (0.0, 0.2);
+                    shoot ("79-effect-windows-" + look.id);
+                    removeChildComponent (&first);
+                    removeChildComponent (&second);
+                }
+                setLook (windowsLook, false);
+            }
+            studio.project() = before;
+            studio.changed();
         }
 
         if (offline)
