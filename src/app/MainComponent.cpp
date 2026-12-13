@@ -3830,6 +3830,25 @@ namespace ms::app
                     shoot (juce::String ("97-fet-presets-") + id);
                     removeChildComponent (&view);
                 }
+
+                // Space reverb and Echo delay (ADR-0102): the lead vocal plate and eighth-note groove.
+                const auto spaceId = addPreset ("vocalLeadPlate");
+                const auto echoId = addPreset ("vocalEighthGroove");
+                studio.changed();
+                for (const auto* id : { "studio-night", "paper-atelier" })
+                {
+                    setLook (id, false);
+                    EffectEditor first (studio, spaceId), second (studio, echoId);
+                    for (auto* ed : { &first, &second })
+                        addAndMakeVisible (ed);
+                    const auto origin = mixer.getScreenPosition() - getScreenPosition();
+                    first.setTopLeftPosition (origin.x + 60, origin.y - 260);
+                    second.setTopLeftPosition (first.getRight() + 16, origin.y - 260);
+                    render (0.0, 0.2);
+                    shoot (juce::String ("98-space-and-echo-") + id);
+                    for (auto* ed : { &first, &second })
+                        removeChildComponent (ed);
+                }
                 setLook (lookBefore, false);
             }
             studio.project() = before;
