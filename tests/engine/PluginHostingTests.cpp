@@ -6,6 +6,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <thread>
@@ -326,4 +327,40 @@ TEST_CASE ("Plugin parameters are listed and automatable on both hosts", "[plugi
         CHECK (std::abs (plugin->parameterValue (gainIndex) - 0.25f) < 1.0e-3f);
         plugin->release();
     }
+}
+
+TEST_CASE ("A CLAP parameter can be set from another thread while the plugin plays", "[plugins][parameters][rtsafety]")
+{
+    // Audit M6: setParameter() wrote an unguarded list the audio thread read, so a call from any
+    // thread other than the audio thread raced with process(). ThreadSanitizer checks this in CI.
+    const juce::ScopedJuceInitialiser_GUI juce;
+    std::string error;
+    auto plugin = engine::loadPluginFile (testPlugin (MS_TEST_CLAP_PLUGIN), sampleRate, blockSize, error);
+    REQUIRE (plugin != nullptr);
+    const auto params = plugin->parameters();
+    REQUIRE (! params.empty());
+    REQUIRE (plugin->prepare (sampleRate, blockSize, error));
+
+    std::atomic<bool> stop { false };
+    std::thread audio ([&]
+    {
+        std::vector<float> l (blockSize), r (blockSize);
+        float* outs[2] { l.data(), r.data() };
+        const juce::MidiBuffer none;
+        while (! stop.load())
+            plugin->process (outs, 2, blockSize, none);
+    });
+    for (int i = 0; i < 20000; ++i)
+        for (int p = 0; p < static_cast<int> (params.size()); ++p)
+            plugin->setParameter (p, static_cast<float> (i % 100) / 100.0f);
+    for (int p = 0; p < static_cast<int> (params.size()); ++p)
+        plugin->setParameter (p, 0.25f);
+    std::this_thread::sleep_for (std::chrono::milliseconds (50));   // a few blocks take the last values
+    stop.store (true);
+    audio.join();
+
+    for (int p = 0; p < static_cast<int> (params.size()); ++p)
+        if (params[static_cast<size_t> (p)].steps == 0)   // stepped ones round to a step
+            CHECK (std::abs (plugin->parameterValue (p) - 0.25f) < 1.0e-2f);
+    plugin->release();
 }

@@ -4,6 +4,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <array>
 #include <atomic>
 
 namespace ms::engine
@@ -28,6 +29,11 @@ namespace ms::engine
         [[nodiscard]] float parameterValue (int index) override;
         void setParameter (int index, float normalized) noexcept override;
         void setTransport (const HostTransport& transport) noexcept override { playHead.transport = transport; }
+        void setSidechain (const float* left, const float* right) noexcept override
+        {
+            sidechainLeft = left;
+            sidechainRight = right != nullptr ? right : left;
+        }
         bool takeLatencyChanged() noexcept override { return latencyChanged.exchange (false); }
 
     private:
@@ -46,6 +52,9 @@ namespace ms::engine
         juce::AudioBuffer<float> buffer;  // max(in, out) channels, preallocated in prepare()
         juce::MidiBuffer midiScratch;
         bool prepared = false;
+        const float* sidechainLeft = nullptr;   // audio thread: set before each process()
+        const float* sidechainRight = nullptr;
+        std::array<int, 2> sidechainChannels { -1, -1 };   // buffer channels of input bus 1, -1 = none
         std::atomic<bool> latencyChanged { false };   // set from any thread by audioProcessorChanged()
 
         void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}

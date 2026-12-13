@@ -1421,6 +1421,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Delay compensation counts the slowest plugin instrument on each mixer channel like an effect on that channel. When a plugin reports a new latency (JUCE latency change, CLAP `latency.changed`) or a built-in effect's latency moves (Linear phase, Oversample), the Studio timer sets the song again so compensation is redone.
 - **Consequences:** CLAP plugins that change latency while active ask for a restart, which the host still does not do (`request_restart` is ignored), so their new latency counts from the next load. Other sources on the same channel as a late instrument are not shifted against it. Tests use a new fixture, `MSTransportProbe.clap`, holding a transport-recording effect and a 480-sample latency synth.
 
+## ADR-0112: Sidechain keys for plugin effects, thread-safe CLAP parameters
+
+- **Status:** Accepted (13 Dec 2026). Plugin hosting group from the 13 Dec audit (H6, M6).
+- **Context:** Only built-in compressors and gates heard a sidechain key; plugin effects got silence on their key input (the CLAP host zeroed every input after the main one, the JUCE host never filled bus 1). CLAP `setParameter()` wrote a plain list that the audio thread read, so a call from any thread but the audio thread raced with `process()`.
+- **Decision:**
+  - `HostedPlugin::setSidechain` hands the key channel's tap to a plugin effect before each block. CLAP plugins get it on their second input port (stereo, or the average for a mono port); JUCE-hosted plugins on input bus 1, asked for stereo when they take it. `PluginInfo::hasSidechainInput` says whether a plugin has such an input.
+  - The Routing view's key jack now also offers loaded plugin effects with a sidechain input, named by their file.
+  - CLAP parameter edits go through one atomic slot per parameter (last value before a block wins) and an "anything pending" flag, so `setParameter()` is safe from any thread. Up to 256 parameter events go out per block; the rest wait a block.
+- **Consequences:** Plugin-originated CLAP events (`out_events`: knob moves, gestures, MIDI out) are still dropped, so turning a plugin's own knobs is not yet recorded as automation and CLAP MIDI effects send nothing on. That needs a design for touch recording from plugin windows. The key is not delay-compensated against the keyed channel, as for built-ins.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
