@@ -59,7 +59,7 @@ namespace ms::app
         bool addDipAt (const HotSpot&);
 
         /** Default and smallest sizes of the window. */
-        static constexpr int defaultWidth = 1180, defaultHeight = 700, minWidth = 900, minHeight = 560;
+        static constexpr int defaultWidth = 1180, defaultHeight = 700, minWidth = 1040, minHeight = 560;
 
     private:
         /** A band the view can show and edit: one of the free bands, or a classic one (the cuts and
@@ -116,7 +116,7 @@ namespace ms::app
 
         // Header controls
         ui::PillToggle watchButton { "Watch", ui::colour::accent }, hearButton { "Hear the change", ui::colour::warning },
-                       matchButton { "Match level", ui::colour::accent };
+                       matchButton { "Match level", ui::colour::accent }, linearButton { "Linear phase", ui::colour::accent };
         std::unique_ptr<ui::Segmented> rangeBar;
         juce::Slider amountSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
         juce::TextButton presetsButton { "Presets" };

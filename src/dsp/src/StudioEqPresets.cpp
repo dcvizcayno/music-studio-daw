@@ -14,11 +14,14 @@ namespace ms::dsp::studioEq
         PresetBand hs (float hz, float db) { return { K::highShelf, hz, db, 0.7f }; }
         PresetBand bell (float hz, float db, float q) { return { K::bell, hz, db, q }; }
         PresetBand dyn (float hz, float range, float q) { return { K::dynamic, hz, range, q }; }
+        PresetBand mid (PresetBand b) { b.place = Place::mid; return b; }
+        PresetBand side (PresetBand b) { b.place = Place::side; return b; }
+        PresetBand hits (PresetBand b) { b.timing = Timing::hits; return b; }
+        PresetBand tails (PresetBand b) { b.timing = Timing::tails; return b; }
 
         std::vector<Preset> makePresets()
         {
-            // Sixteen of the 23 curves in the presets plan. The seven that need Mid/Side or
-            // Hits/Tails band modes arrive with those modes (plan increments E1 and E2).
+            // The 23 curves of the presets plan; the seven Mid and side, Hits and tails ones use free bands (ADR-0108).
             return {
                 { "analog-midrange", "Analog Midrange", "Midrange", "Rounded lows, a softer low-mid and a touch of forward presence.",
                   { lc (25, 12), bell (60, 2, 0.7f), bell (180, -1.5f, 1.2f), bell (2500, 1, 0.8f) } },
@@ -52,6 +55,20 @@ namespace ms::dsp::studioEq
                   { bell (100, 1, 1), bell (1000, 1.5f, 0.6f), bell (4000, -1.5f, 1.2f), hc (16000, 12) } },
                 { "warm-low-and-high-end", "Warm Low and High End", "Character", "A gentle smile: warm lows, a little air, low mids eased.",
                   { ls (90, 1.8f), bell (300, -0.8f, 1), hs (9000, 1.5f) } },
+                { "enhance-focus", "Enhance Focus", "Mid and side", "Centre only: body and presence for the middle, sides left alone.",
+                  { mid (bell (200, 1, 1.5f)), mid (bell (500, -1.8f, 1.5f)), mid (bell (2500, 0.8f, 0.6f)) } },
+                { "rich-midrange", "Rich Midrange", "Mid and side", "A fuller, clearer centre with presence that opens the sides a little.",
+                  { mid (bell (120, 1.5f, 1.2f)), mid (bell (600, -2, 1.2f)), mid (bell (3000, 1.2f, 0.7f)), side (hs (4000, 1)) } },
+                { "richness-and-depth", "Richness and Depth", "Mid and side", "Deep centre lows and wide, airy sides for depth.",
+                  { mid (ls (80, 1.5f)), mid (bell (3000, -1, 1)), side (hs (10000, 1.5f)) } },
+                { "tight-bass", "Tight Bass", "Mid and side", "Mono-style lows: side below 120 Hz removed, centre bass firmed up.",
+                  { mid (bell (55, 1, 1)), mid (bell (140, -0.8f, 1.2f)), side (lc (120, 24)) } },
+                { "kick-thump", "Kick Thump", "Hits and tails", "Hits only: more low thump on each attack, the tail untouched.",
+                  { hits (bell (60, 5, 1.4f)) } },
+                { "sustained-highs", "Sustained Highs", "Hits and tails", "Opens the top of sustained notes; attacks stay as they are.",
+                  { tails (hs (3000, 3)) } },
+                { "transient-smile", "Transient Smile", "Hits and tails", "More punch and click on hits only, sustain left smooth.",
+                  { hits (ls (80, 2)), hits (hs (6000, 2)) } },
             };
         }
     }
@@ -72,7 +89,7 @@ namespace ms::dsp::studioEq
 
     const std::vector<std::string>& presetGroups()
     {
-        static const std::vector<std::string> groups { "Low end", "Midrange", "High end", "Character", "Instrument" };
+        static const std::vector<std::string> groups { "Low end", "Midrange", "High end", "Character", "Instrument", "Mid and side", "Hits and tails" };
         return groups;
     }
 
@@ -91,7 +108,26 @@ namespace ms::dsp::studioEq
         set (outputIndex, keepOutputDb);
 
         std::vector<PresetBand> bells;
+        int nextFree = 0;
         for (const auto& b : p.bands)
+        {
+            if (b.needsFreeBand())
+            {
+                if (nextFree >= freeBandCount || b.kind == K::dynamic)
+                    continue;   // a preset with more is a mistake the tests catch
+                const auto f = nextFree++;
+                const auto shape = b.kind == K::lowCut ? Shape::lowCut : b.kind == K::highCut ? Shape::highCut
+                                 : b.kind == K::lowShelf ? Shape::lowShelf : b.kind == K::highShelf ? Shape::highShelf : Shape::bell;
+                const bool cut = shape == Shape::lowCut || shape == Shape::highCut;
+                set (freeShapeIndex (f), static_cast<float> (shape));
+                set (freeFreqIndex (f), b.hz);
+                set (freeGainIndex (f), cut ? 0.0f : b.db);
+                set (freeQIndex (f), cut || shape == Shape::lowShelf || shape == Shape::highShelf ? 1.0f : b.q);
+                set (freeSlopeIndex (f), cut ? (b.q >= 48.0f ? 2.0f : b.q >= 24.0f ? 1.0f : 0.0f) : 0.0f);
+                set (freePlaceIndex (f), static_cast<float> (b.place));
+                set (freeTimingIndex (f), static_cast<float> (b.timing));
+                continue;
+            }
             switch (b.kind)
             {
                 case K::lowCut:    set (lowCutIndex, b.hz);  if (b.q >= 24.0f) set (steepIndex, 1.0f); break;
@@ -101,6 +137,7 @@ namespace ms::dsp::studioEq
                 case K::dynamic:   set (dynFreqIndex, b.hz); set (dynRangeIndex, b.db); set (dynQIndex, b.q); break;
                 case K::bell:      bells.push_back (b); break;
             }
+        }
         std::sort (bells.begin(), bells.end(), [] (const PresetBand& a, const PresetBand& b) { return a.hz < b.hz; });
         // Five bells at most (bands 2 to 6). A preset with more is a mistake the tests catch.
         for (size_t i = 0; i < bells.size() && i < static_cast<size_t> (bandCount - 2); ++i)

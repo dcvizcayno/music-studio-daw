@@ -1,10 +1,12 @@
 #include <ms/dsp/StudioEq.h>
 
 #include "Biquad.h"
+#include "LinearPhase.h"
 
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
 #include <string>
 #include <utility>
@@ -83,6 +85,20 @@ namespace ms::dsp::studioEq
             s.push_back ({ "amount",     "Amount",              "%", 0.0f, 200.0f, 100.0f });
             s.push_back ({ "matchLevel", "Match level",         "",  0.0f, 1.0f, 0.0f, false, true });
             s.push_back ({ "hearChange", "Hear the change",     "",  0.0f, 1.0f, 0.0f, false, true });
+            // When each free band works, then Linear phase (ADR-0108).
+            static const std::vector<std::string> timing = []
+            {
+                std::vector<std::string> t;
+                for (int b = 1; b <= freeBandCount; ++b)
+                {
+                    t.push_back ("b" + std::to_string (b) + "Timing");
+                    t.push_back ("Free band " + std::to_string (b) + " works on");
+                }
+                return t;
+            }();
+            for (size_t b = 0; b < static_cast<size_t> (freeBandCount); ++b)
+                s.push_back ({ timing[b * 2].c_str(), timing[b * 2 + 1].c_str(), "", 0.0f, 2.0f, 0.0f, false, false, "Always|Hits|Tails" });
+            s.push_back ({ "linearPhase", "Linear phase", "", 0.0f, 1.0f, 0.0f, false, true });
             return s;
         }
 
@@ -102,9 +118,12 @@ namespace ms::dsp::studioEq
                 std::array<Biquad, 4> f {};
                 int sections = 0;          // 0 = off
                 Place place = Place::stereo;
+                Timing timing = Timing::always;
+                /** Stereo and always on: part of the linear-phase filter when that is on. */
+                [[nodiscard]] bool fixed() const noexcept { return place == Place::stereo && timing == Timing::always; }
             };
             std::array<Free, freeBandCount> free {};
-            bool anyFree = false, anyMidSide = false;
+            bool anyFree = false, anyMidSide = false, anyTimed = false;
         };
 
         // Butterworth eighth order (48 dB per octave): four sections.
@@ -114,6 +133,7 @@ namespace ms::dsp::studioEq
         void designFree (const Settings::FreeBand& b, float amount, double sr, Design::Free& out) noexcept
         {
             out.place = b.place;
+            out.timing = b.timing;
             out.sections = 0;
             if (! b.active())
                 return;
@@ -174,6 +194,7 @@ namespace ms::dsp::studioEq
                 designFree (s.free[b], s.amount, sr, d.free[b]);
                 d.anyFree = d.anyFree || d.free[b].sections > 0;
                 d.anyMidSide = d.anyMidSide || (d.free[b].sections > 0 && d.free[b].place != Place::stereo);
+                d.anyTimed = d.anyTimed || (d.free[b].sections > 0 && d.free[b].timing != Timing::always);
             }
             d.dynamicOn = std::abs (dynamicGainDb * s.amount) > 0.01f;
             if (d.dynamicOn)
@@ -197,6 +218,11 @@ namespace ms::dsp::studioEq
             void prepare (double sr, int) override
             {
                 sampleRate = sr;
+                if (! fir.allocated())
+                    fir.allocate();   // about 0.4 MB; here, never on the audio thread
+                for (auto& line : dryLine)
+                    line.assign (static_cast<size_t> (linearPhaseLatency), 0.0f);
+                wasLinear = false;
                 std::fill (cached.begin(), cached.end(), -1.0e9f);
                 settings.dynFreq = -1.0f;   // the next update designs the detector at this rate
                 reset();
@@ -213,11 +239,28 @@ namespace ms::dsp::studioEq
                 }
                 detector.clear();
                 envelope = 0.0f;
+                fastEnv = slowEnv = hitSmooth = 0.0f;
+                hitWeight.fill (0.0f);
+                fir.reset();
+                for (auto& line : dryLine) std::fill (line.begin(), line.end(), 0.0f);
+                dryPos = 0;
             }
+
+            int latencySamples() const noexcept override { return param (linearPhaseIndex) >= 0.5f ? linearPhaseLatency : 0; }
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
                 updateDesign();
+                for (int start = 0; start < n; start += chunk)
+                    processChunk (l + start, r + start, std::min (chunk, n - start));
+                reduction.store (dynamicGain, std::memory_order_relaxed);
+            }
+
+        private:
+            static constexpr int chunk = 256;
+
+            void processChunk (float* l, float* r, int n) noexcept
+            {
                 {
                     // Watch mode: keep what comes in (before any band) for the EQ window's spectrum.
                     auto pos = inputWrite.load (std::memory_order_relaxed);
@@ -226,6 +269,25 @@ namespace ms::dsp::studioEq
                     pos = (pos + n) % inputHistory;
                     inputWrite.store (pos, std::memory_order_release);
                     inputFilled.store (std::min (inputHistory, inputFilled.load (std::memory_order_relaxed) + n), std::memory_order_relaxed);
+                }
+                // Linear phase (ADR-0108): the fixed bands run as one linear-phase filter first, and the
+                // dry signal for Hear the change waits as long as that filter does.
+                const bool linear = settings.linearPhase && fir.allocated();
+                if (linear)
+                {
+                    if (firDirty && samplesSinceFir >= static_cast<int> (sampleRate * 0.03))
+                        designFir();
+                    samplesSinceFir += n;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const auto k = static_cast<size_t> (dryPos);
+                        delayedDry[0][static_cast<size_t> (i)] = dryLine[0][k];
+                        delayedDry[1][static_cast<size_t> (i)] = dryLine[1][k];
+                        dryLine[0][k] = l[i];
+                        dryLine[1][k] = r[i];
+                        dryPos = (dryPos + 1) % linearPhaseLatency;
+                    }
+                    fir.process (l, r, n);
                 }
                 float* io[2] = { l, r };
                 // The dynamic band works in 32-sample steps: the detector follows the level of its
@@ -240,9 +302,13 @@ namespace ms::dsp::studioEq
                     const bool delta = settings.hearChange;
                     if (delta)
                     {
-                        std::copy (l + start, l + start + count, dry[0].begin());
-                        std::copy (r + start, r + start + count, dry[1].begin());
+                        const auto* fromL = linear ? delayedDry[0].data() + start : l + start;
+                        const auto* fromR = linear ? delayedDry[1].data() + start : r + start;
+                        std::copy (fromL, fromL + count, dry[0].begin());
+                        std::copy (fromR, fromR + count, dry[1].begin());
                     }
+                    if (channels[0].anyTimed)
+                        followHits (l + start, r + start, count);
                     for (size_t c = 0; c < 2; ++c)
                     {
                         auto& d = channels[c];
@@ -250,6 +316,12 @@ namespace ms::dsp::studioEq
                         for (int i = 0; i < count; ++i)
                         {
                             float s = x[i];
+                            if (linear)
+                            {
+                                if (d.dynamicOn)
+                                    x[i] = d.dynamic.run (s);
+                                continue;
+                            }
                             if (d.useLowCut)
                                 for (int k = 0; k < d.cutSections; ++k)
                                     s = d.lowCut[static_cast<size_t> (k)].run (s);
@@ -265,7 +337,7 @@ namespace ms::dsp::studioEq
                         }
                     }
                     if (channels[0].anyFree)
-                        runFree (l + start, r + start, count);
+                        runFree (l + start, r + start, count, linear);
                     const auto gain = channels[0].output * matchGain;
                     for (int i = 0; i < count; ++i)
                     {
@@ -282,14 +354,12 @@ namespace ms::dsp::studioEq
                         }
                     }
                 }
-                reduction.store (dynamicGain, std::memory_order_relaxed);
             }
 
-        private:
             /** The free bands: stereo ones on each side, then mid and side ones on the middle and the
                 difference. Linear filters in a row give the same result in any order, so the order of
                 the bands does not matter. Each band keeps two filter states (left and right, or one used). */
-            void runFree (float* l, float* r, int count) noexcept
+            void runFree (float* l, float* r, int count, bool linear) noexcept
             {
                 auto& d0 = channels[0];
                 auto& d1 = channels[1];
@@ -299,14 +369,18 @@ namespace ms::dsp::studioEq
                     for (size_t n = 0; n < static_cast<size_t> (freeBandCount); ++n)
                     {
                         auto& f0 = d0.free[n];
-                        if (f0.sections == 0 || f0.place != Place::stereo)
+                        if (f0.sections == 0 || f0.place != Place::stereo || (linear && f0.fixed()))
                             continue;
                         auto& f1 = d1.free[n];
+                        float fa = a, fb = b;
                         for (int k = 0; k < f0.sections; ++k)
                         {
-                            a = f0.f[static_cast<size_t> (k)].run (a);
-                            b = f1.f[static_cast<size_t> (k)].run (b);
+                            fa = f0.f[static_cast<size_t> (k)].run (fa);
+                            fb = f1.f[static_cast<size_t> (k)].run (fb);
                         }
+                        const auto w = weightFor (f0.timing, i);
+                        a += w * (fa - a);
+                        b += w * (fb - b);
                     }
                     if (d0.anyMidSide)
                     {
@@ -317,8 +391,10 @@ namespace ms::dsp::studioEq
                             if (f0.sections == 0 || f0.place == Place::stereo)
                                 continue;
                             auto& v = f0.place == Place::mid ? m : sd;
+                            float fv = v;
                             for (int k = 0; k < f0.sections; ++k)
-                                v = f0.f[static_cast<size_t> (k)].run (v);
+                                fv = f0.f[static_cast<size_t> (k)].run (fv);
+                            v += weightFor (f0.timing, i) * (fv - v);
                         }
                         a = m + sd;
                         b = m - sd;
@@ -326,6 +402,60 @@ namespace ms::dsp::studioEq
                     l[i] = a;
                     r[i] = b;
                 }
+            }
+
+            /** How much a band of this timing works on sample i of the current step. */
+            [[nodiscard]] float weightFor (Timing t, int i) const noexcept
+            {
+                const auto h = hitWeight[static_cast<size_t> (i)];
+                return t == Timing::hits ? h : t == Timing::tails ? 1.0f - h : 1.0f;
+            }
+
+            /** Hits and tails (ADR-0108): the power over the last 5 ms against the last 60 ms. While the
+                short one is clearly above the long one, a sound is starting (a hit): from 1.5 dB above,
+                fully at 7.5 dB. A held or fading sound is a tail. */
+            void followHits (const float* l, const float* r, int count) noexcept
+            {
+                const auto sr = static_cast<float> (sampleRate);
+                const auto coef = [sr] (float ms) { return 1.0f - std::exp (-1.0f / std::max (1.0f, ms * 0.001f * sr)); };
+                const auto fast = coef (5.0f), slow = coef (60.0f), smooth = coef (2.0f);
+                for (int i = 0; i < count; ++i)
+                {
+                    const auto x = 0.5f * (l[i] + r[i]);
+                    fastEnv += (x * x - fastEnv) * fast;
+                    slowEnv += (x * x - slowEnv) * slow;
+                    const auto ratioDb = 10.0f * std::log10 ((fastEnv + 1.0e-10f) / (slowEnv + 1.0e-10f));
+                    const auto target = std::clamp ((ratioDb - 1.5f) / 6.0f, 0.0f, 1.0f);
+                    hitSmooth += (target - hitSmooth) * smooth;
+                    hitWeight[static_cast<size_t> (i)] = hitSmooth;
+                }
+            }
+
+            /** The linear-phase filter: every fixed band's magnitude, multiplied. */
+            void designFir() noexcept
+            {
+                const auto& d = channels[0];
+                const auto sr = sampleRate;
+                fir.setResponse ([&d, sr] (double hz)
+                {
+                    const auto w = 2.0 * std::numbers::pi * std::min (hz, sr * 0.5) / sr;
+                    double g = 1.0;
+                    for (int k = 0; k < d.cutSections; ++k)
+                    {
+                        if (d.useLowCut)  g *= magnitude (d.lowCut[static_cast<size_t> (k)], w);
+                        if (d.useHighCut) g *= magnitude (d.highCut[static_cast<size_t> (k)], w);
+                    }
+                    for (size_t b = 0; b < static_cast<size_t> (bandCount); ++b)
+                        if (d.bandOn[b])
+                            g *= magnitude (d.bands[b], w);
+                    for (const auto& fb : d.free)
+                        if (fb.sections > 0 && fb.fixed())
+                            for (int k = 0; k < fb.sections; ++k)
+                                g *= magnitude (fb.f[static_cast<size_t> (k)], w);
+                    return g;
+                }, sr);
+                firDirty = false;
+                samplesSinceFir = 0;
             }
 
             void followDynamic (const float* l, const float* r, int count) noexcept
@@ -408,8 +538,10 @@ namespace ms::dsp::studioEq
                             copyCoefficients (to.f[k], from.f[k]);
                         to.sections = from.sections;
                         to.place = from.place;
+                        to.timing = from.timing;
                     }
                     d.anyFree = fresh.anyFree;
+                    d.anyTimed = fresh.anyTimed;
                     d.anyMidSide = fresh.anyMidSide;
                     if (fresh.useLowCut && ! d.useLowCut) for (auto& f : d.lowCut) f.clear();
                     if (fresh.useHighCut && ! d.useHighCut) for (auto& f : d.highCut) f.clear();
@@ -420,6 +552,17 @@ namespace ms::dsp::studioEq
                     d.output = fresh.output;
                 }
                 setDynamicGain (settings.dynamicOn() ? dynamicGain : 0.0f);
+                if (settings.linearPhase)
+                {
+                    if (! wasLinear)
+                    {
+                        fir.reset();
+                        for (auto& line : dryLine) std::fill (line.begin(), line.end(), 0.0f);
+                        samplesSinceFir = std::numeric_limits<int>::max() / 2;
+                    }
+                    firDirty = true;
+                }
+                wasLinear = settings.linearPhase;
                 matchGain = settings.matchLevel ? std::pow (10.0f, matchGainDb (settings, sampleRate) / 20.0f) : 1.0f;
             }
 
@@ -430,6 +573,13 @@ namespace ms::dsp::studioEq
             Biquad detector {};
             float envelope = 0.0f, dynamicGain = 0.0f, matchGain = 1.0f;
             std::array<std::array<float, 32>, 2> dry {};   // the input of the current step, for Hear the change
+            std::array<float, 32> hitWeight {};            // 0 in a tail, 1 on a hit, per sample of the step
+            float fastEnv = 0.0f, slowEnv = 0.0f, hitSmooth = 0.0f;
+            detail::LinearPhaseFir<linearPhaseTaps, linearPhaseBlock> fir;
+            std::array<std::vector<float>, 2> dryLine;     // linearPhaseLatency long, sized in prepare
+            std::array<std::array<float, chunk>, 2> delayedDry {};
+            int dryPos = 0, samplesSinceFir = 0;
+            bool firDirty = false, wasLinear = false;
 
         public:
             int copyInput (float* dest, int count) const noexcept
@@ -472,7 +622,7 @@ namespace ms::dsp::studioEq
 
     static_assert (dynFreqIndex == 4 + 2 * 2 + 3 * (bandCount - 2), "the dynamic band follows the seven bands");
     static_assert (freeBaseIndex == dynReleaseIndex + 1, "the free bands follow the dynamic band");
-    static_assert (hearChangeIndex + 1 <= maxParams, "every Studio EQ parameter fits");
+    static_assert (linearPhaseIndex + 1 <= maxParams, "every Studio EQ parameter fits");
 
     Settings Settings::fromValues (const std::vector<float>& values)
     {
@@ -509,10 +659,12 @@ namespace ms::dsp::studioEq
             f.q = value (freeQIndex (b));
             f.slope = static_cast<int> (std::lround (value (freeSlopeIndex (b))));
             f.place = static_cast<Place> (std::lround (value (freePlaceIndex (b))));
+            f.timing = static_cast<Timing> (std::lround (value (freeTimingIndex (b))));
         }
         s.amount = value (amountIndex) / 100.0f;
         s.matchLevel = value (matchLevelIndex) >= 0.5f;
         s.hearChange = value (hearChangeIndex) >= 0.5f;
+        s.linearPhase = value (linearPhaseIndex) >= 0.5f;
         return s;
     }
 
@@ -589,6 +741,17 @@ namespace ms::dsp::studioEq
             case Shape::notch:     return "Notch";
         }
         return "Off";
+    }
+
+    const char* timingName (Timing t) noexcept
+    {
+        switch (t)
+        {
+            case Timing::hits:   return "Hits";
+            case Timing::tails:  return "Tails";
+            case Timing::always: break;
+        }
+        return "Always";
     }
 
     const char* placeName (Place p) noexcept
