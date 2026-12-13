@@ -93,6 +93,8 @@ namespace ms::app
         void addEditItems (juce::PopupMenu&);
         void performEdit (int itemId);
         void showNoteMenu (juce::Point<int> gridPosition, double beat, int key, model::Id noteUnderMouse);
+        [[nodiscard]] juce::PopupMenu articulationMenu (const model::articulation::Map&);
+        void applyArticulation (int menuItem);
         /** Applies a transform to the selected notes (or all), as one undo step. */
         void transform (const juce::String& what, const std::function<int (std::vector<model::Note>&, const std::set<model::Id>&)>& fn);
         void copySelection (bool cut);

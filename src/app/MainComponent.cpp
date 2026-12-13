@@ -3856,6 +3856,77 @@ namespace ms::app
             studio.changed();
         }
 
+        // Articulation maps (ADR-0106): a string part with techniques along the tops of its notes
+        // and colours as dots. The map goes on the pattern's instrument for the picture only.
+        {
+            const auto before = studio.project();
+            const auto lookBefore = currentLook().id;
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            model::Pattern* chords = nullptr;
+            for (auto& p : song.patterns)
+                if (p.name == "Chords")
+                    chords = &p;
+            if (chords != nullptr && ! chords->notes.empty())
+            {
+                namespace art = model::articulation;
+                auto& [instId, list] = *chords->notes.begin();
+                if (auto* inst = song.findInstrument (instId); inst != nullptr && ! list.empty())
+                {
+                    art::Map map;
+                    map.name = "Strings section";
+                    map.groups = { { "technique", true }, { "color", false } };
+                    auto add = [&map] (const char* id, const char* label, const char* group, const char* hex, const char* trigger)
+                    {
+                        art::Articulation a;
+                        a.id = id; a.label = label; a.group = group; a.colour = hex; a.remoteTrigger = trigger;
+                        map.articulations.push_back (a);
+                    };
+                    add ("strings.legato", "Legato", "technique", "#5EB1F6", "D0");
+                    add ("strings.sustain", "Sustain", "technique", "#7BD88F", "C0");
+                    add ("strings.staccato", "Staccato", "technique", "#F2B45A", "E0");
+                    add ("strings.pizzicato", "Pizzicato", "technique", "#F27C8C", "F0");
+                    add ("strings.con_sordino", "Con sordino", "color", "#A689F7", "C#1");
+                    add ("strings.tremolo", "Tremolo", "color", "#E8E27A", "D#1");
+                    inst->articulationMap = map;
+                    const char* techniques[] { "strings.legato", "strings.staccato", "", "strings.pizzicato", "strings.sustain" };
+                    std::sort (list.begin(), list.end(), [] (const model::Note& a, const model::Note& b) { return a.startBeat < b.startBeat; });
+                    std::vector<double> starts;   // one technique per chord
+                    for (const auto& n : list)
+                        if (starts.empty() || n.startBeat > starts.back() + 1.0e-6)
+                            starts.push_back (n.startBeat);
+                    for (size_t i = 0; i < list.size(); ++i)
+                    {
+                        const auto chord = static_cast<size_t> (std::lower_bound (starts.begin(), starts.end(), list[i].startBeat - 1.0e-6) - starts.begin());
+                        list[i].articulation = techniques[chord % std::size (techniques)];
+                        if (i % 5 == 0)
+                            list[i].articulationAddOns = std::vector<std::string> { "strings.con_sordino" };
+                        if (i % 7 == 3)
+                            list[i].articulationAddOns = std::vector<std::string> { "strings.con_sordino", "strings.tremolo" };
+                    }
+                    studio.changed();
+                    studio.selectPattern (chords->id);
+                    pianoRoll.showInstrument (instId);
+                    showDock (Dock::pianoRoll);
+                    for (const auto* id : { "studio-night", "paper-atelier" })
+                    {
+                        setLook (id, false);
+                        render (0.0, 0.2);
+                        shoot (juce::String ("99-articulations-") + id);
+                    }
+                }
+            }
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
         // The Studio EQ window (ADR-0107) on the demo song's chords.
         {
             const auto before = studio.project();
