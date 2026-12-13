@@ -1,6 +1,7 @@
 #include "PatternView.h"
 #include "InstrumentPicker.h"
 #include "GrooveView.h"
+#include "../ui/InstrumentIcons.h"
 #include "SynthEditor.h"
 
 #include <ms/model/DrumStyles.h>
@@ -110,7 +111,12 @@ namespace ms::app
             g.setColour (selected ? c.withAlpha (0.8f) : colour::hairline.brighter (0.1f));
             g.drawRoundedRectangle (nameArea.reduced (0.5f), size::radiusSmall, 1.0f);
             auto content = nameArea.reduced (6.0f, 0.0f);
-            drawIcon (g, iconFor (inst->kind), content.removeFromLeft (14.0f).withSizeKeepingCentre (14.0f, 14.0f), c);
+            {
+                // The owner's instrument icon (ADR-0097) when the name or sound matches one, else the kind icon.
+                const auto box = content.removeFromLeft (14.0f).withSizeKeepingCentre (14.0f, 14.0f);
+                if (! ui::drawInstrumentIcon (g, model::icons::forInstrument (*inst), box.expanded (1.0f)))
+                    drawIcon (g, iconFor (inst->kind), box, c);
+            }
             content.removeFromLeft (6.0f);
             g.setColour (inst->muted || silencedBySolo ? colour::textFaint : colour::text);
             g.setFont (font (type::label, Weight::medium));

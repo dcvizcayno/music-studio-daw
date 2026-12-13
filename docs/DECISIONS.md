@@ -1208,6 +1208,24 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0097: More looks, make your own look, instrument icons
+
+- **Status:** Accepted (13 Dec 2026). Increment 7 of the Review 1 plan (items 13 and 14).
+- **Context:** Daniel asked for more colour schemes (with Canva palettes as inspiration only) and supplied 48 line icons of his own (vocals, drums, guitars, keys, strings, brass, winds) to show on parts. Every look must pass WCAG 2.2 AA, and icons must read in light and dark looks.
+- **Decision:**
+  - Five new looks in `Theme.cpp`: Dusk Rose, Sea Glass, Ember, Linen (light) and High Contrast. Values come from `model::palette::derive` on the mock-up colours, written as literals so `tools/design/contrast.mjs` checks them. All ten looks pass.
+  - `model::palette` (pure, tested): WCAG luminance and contrast, hex parsing, palettes of two or five codes, `derive` (every token from a canvas and signal colour, moving only what cannot pass and saying so) and `checkAll` (the 17 required pairs of contrast.mjs).
+  - Your own look: `ui::setCustomLook` adds one look with id `custom` at the end of the list. The Looks window (call-out from the transport's look button and View > Look) shows every look as a card, the Make your own fields with live swatches, the check result and a sample button, and saves only when every check passes. Stored as name and five codes under `customLook`, re-derived at start.
+  - Instrument icons: the 48 SVGs ship as binary data (`ms_icon_data`), stroke colour set to black and replaced at draw time (`ui::drawInstrumentIcon`), metadata stripped. `model::icons` maps names (most specific first: "rap vox" before "vox", "grand piano" before "acoustic", "upright bass" before "bass") and roles to icons and families; families draw in band tokens. Shown on track headers (a colour dot when no match), mixer strips, rack channels (the kind icon when no match), routing graph nodes, the signal chain list and the sample library.
+  - Older screenshot scenes render in the first five looks only; new scenes 91 to 94 cover the new looks, the icons and a custom look.
+- **Consequences:**
+  - Nine families share seven band colours (brass with drums, winds with synths), so colour alone does not tell those apart; the icon shape does.
+  - Name matching is a best guess in English; a channel's role set by hand wins over its name.
+  - Only one custom look at a time; it is not exported with songs.
+  - Tests: `tests/model/PaletteTests.cpp` (contrast formula, parsing, derived looks pass for eight canvases including grey on grey, kept and adjusted colours, all 48 icons listed, name and role matching). Screenshots 91 (Looks window in Studio Night and the five new looks), 92 (icons on tracks and mixer in Studio Night, Linen and High Contrast), 93 (routing in Sea Glass), 94 (a look made from #1a1420 and #ffb86b).
+
+---
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
@@ -1229,4 +1247,5 @@ Short records of decisions that shape the project. Newest last. Status is one of
 | appimagetool and AppImage type 2 runtime | appimagetool 1.9.1, runtime 20251108 (SHA-256 pinned, ADR-0071) | MIT | Builds the Linux AppImage | The runtime, at the start of the AppImage |
 | ccache | 4.14.4 on Windows CI (SHA-256 pinned); system package elsewhere | GPLv3 | Compiler cache in CI and optional in local builds (ADR-0071) | No (build tool) |
 | Instrument Serif typeface | upstream 2022 release | SIL OFL 1.1 | Editorial headings, embedded | Yes (OFL allows bundling) |
+| Instrument icons (48) | Dec 2026 | The project owner's own artwork, supplied for this app (ADR-0097) | Part icons, embedded | Yes |
 | libcurl | system (Linux) | curl licence (MIT style) | HTTPS for the opt-in co-producer | No (system library) |

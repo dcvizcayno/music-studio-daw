@@ -71,6 +71,13 @@ target_include_directories(ms_chains PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_chains PUBLIC ms_model ms_dsp ms_juce PRIVATE ms_chain_data)
 ms_enable_warnings(ms_chains)
 
+# The owner's 48 instrument icons (ADR-0097), colour stripped; drawn in each family's colour.
+file(GLOB MS_INSTRUMENT_ICONS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/resources/icons/instruments/*.svg)
+juce_add_binary_data(ms_icon_data
+    HEADER_NAME InstrumentIconData.h
+    NAMESPACE InstrumentIconData
+    SOURCES ${MS_INSTRUMENT_ICONS})
+
 juce_add_binary_data(ms_app_fonts
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData
@@ -103,6 +110,7 @@ target_sources(MusicStudio PRIVATE
     Theme.cpp
     ui/LookAndFeel.cpp
     ui/Widgets.cpp
+    ui/InstrumentIcons.cpp
     views/ViewUtils.cpp
     views/FloatingStrip.cpp
     views/TempoImportDialog.cpp
@@ -138,6 +146,7 @@ target_sources(MusicStudio PRIVATE
     views/FrequencyView.cpp
     views/ChainsView.cpp
     views/GrooveView.cpp
+    views/LooksView.cpp
     views/SynthEditor.cpp
     views/ChordsView.cpp
     views/RoutingView.cpp
@@ -148,7 +157,7 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
 
 # Build identity shown in About, the log and --version, so a tester can tell which build a
 # package holds. CI passes the commit; a local build asks git, or says "local".

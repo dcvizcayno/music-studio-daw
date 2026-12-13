@@ -1,4 +1,5 @@
 #include "RoutingView.h"
+#include "../ui/InstrumentIcons.h"
 #include "FloatingStrip.h"
 
 #include <ms/dsp/Effects.h>
@@ -1025,6 +1026,14 @@ namespace ms::app
             g.setColour (n.id == 0 ? colour::onAccent : device ? colour::textDim : colour::text);
             g.drawText (badgeText, badge, juce::Justification::centred, false);
             top.removeFromLeft (6.0f);
+            if (! device && n.id > 0)
+            {
+                // The part's instrument icon (ADR-0097) after the number, when it matches one.
+                const auto icon = model::icons::forChannel (song, n.id);
+                const auto box = top.withWidth (top.getHeight());
+                if (icon.valid() && ui::drawInstrumentIcon (g, icon, box))
+                    top.removeFromLeft (box.getWidth() + 4.0f);
+            }
 
             if (! device && n.id > 0)
             {

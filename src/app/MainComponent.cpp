@@ -1,6 +1,8 @@
 #include "MainComponent.h"
 #include "views/ChainsView.h"
 #include "views/GrooveView.h"
+#include "views/LooksView.h"
+#include <ms/model/Palette.h>
 #include "views/FloatingStrip.h"
 #include "views/TempoImportDialog.h"
 #include "views/GroupDialog.h"
@@ -39,6 +41,8 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <span>
+
 namespace ms::app
 {
     using namespace ui;
@@ -46,6 +50,13 @@ namespace ms::app
     namespace
     {
         constexpr int menuBarHeight = 26;
+
+        /** The five looks every older screenshot scene is rendered in; the Review 1 looks
+            (ADR-0097) get their own scenes so the screenshot set does not double. */
+        std::span<const Look> shotLooks()
+        {
+            return { looks().data(), std::min<size_t> (5, looks().size()) };
+        }
 
         enum Command
         {
@@ -63,6 +74,7 @@ namespace ms::app
             cmdSaveNewVersion = 400, cmdKeysFl, cmdKeysClassic, cmdSongPatternMode, cmdNextEmptyPattern, cmdShowArrangement,
             cmdPluginPicker, cmdBrowserSearch,
             cmdSaveZipped = 420, cmdSaveTemplate, cmdTemplatesFolder,
+            cmdLooksWindow = 430,
             cmdHistoryBase = 1000, // + state index (ADR-0075)
             cmdRecentBase = 100,   // + index
             cmdLookBase = 200      // + index
@@ -276,7 +288,7 @@ namespace ms::app
         studio.engine().deviceManager().addChangeListener (&deviceWatcher);
         enableNewMidiInputs();
         midiDevicesConnection = juce::MidiDeviceListConnection::make ([this] { enableNewMidiInputs(); });
-        transport.onPickLook = [this] { showLookMenu(); };
+        transport.onPickLook = [this] { showLooksWindow (transport.lookButton); };
         {
             // Recording options (ADR-0034). Older settings kept the count-in as "countInBars".
             auto countIn = model::countInFromName (appSettings->getValue ("countIn").toStdString());
@@ -318,6 +330,13 @@ namespace ms::app
                 const auto v = shares[i].getDoubleValue();
                 dockShare[static_cast<size_t> (i)] = v >= 0.05 && v <= 0.98 ? v : 0.0;
             }
+        }
+        {
+            // The user's own look (ADR-0097) is stored as its name and five codes and worked out
+            // again here, so it always holds every token, including ones added since it was saved.
+            const auto mine = juce::StringArray::fromLines (appSettings->getValue ("customLook"));
+            if (mine.size() >= 2)
+                setCustomLookFrom (mine[0], mine[1], false);
         }
         setLook (appSettings->getValue ("look", looks().front().id));
         recentSongs.addLines (appSettings->getValue ("recentSongs"));
@@ -714,6 +733,51 @@ namespace ms::app
             window->setBackgroundColour (colour::canvas);
         sendLookAndFeelChange();
         repaint();
+    }
+
+    bool MainComponent::setCustomLookFrom (const juce::String& name, const juce::String& codes, bool remember)
+    {
+        const auto input = model::palette::parsePalette (codes.toStdString());
+        if (! input)
+            return false;
+        const auto result = model::palette::derive (*input);
+        if (! result.passes())
+            return false;
+        std::map<juce::String, juce::Colour> colours;
+        for (const auto& [token, value] : result.colours)
+            colours[juce::String (token)] = juce::Colour (value);
+        setCustomLook (name, result.dark, colours);
+        if (remember && appSettings != nullptr)
+        {
+            appSettings->setValue ("customLook", name.trim() + "\n" + codes.trim());
+            appSettings->saveIfNeeded();
+        }
+        return true;
+    }
+
+    void MainComponent::showLooksWindow (juce::Component& anchor)
+    {
+        LooksView::open (anchor, [safe = juce::Component::SafePointer<MainComponent> (this)] (LooksView& view)
+        {
+            view.onUseLook = [safe] (const juce::String& id) { if (safe != nullptr) safe->setLook (id); };
+            view.onSaveLook = [safe] (const juce::String& name, const juce::String& codes)
+            {
+                if (safe != nullptr && safe->setCustomLookFrom (name, codes, true))
+                    safe->setLook (customLookId);
+            };
+            view.onRemoveLook = [safe]
+            {
+                if (safe == nullptr)
+                    return;
+                clearCustomLook();
+                if (safe->appSettings != nullptr)
+                {
+                    safe->appSettings->removeValue ("customLook");
+                    safe->appSettings->saveIfNeeded();
+                }
+                safe->setLook (currentLook().id);
+            };
+        });
     }
 
     void MainComponent::showLookMenu()
@@ -1269,6 +1333,8 @@ namespace ms::app
             const auto current = appSettings != nullptr ? appSettings->getValue ("look", looks().front().id) : juce::String();
             for (size_t i = 0; i < looks().size(); ++i)
                 lookMenu.addItem (item (cmdLookBase + static_cast<int> (i), looks()[i].name, {}, true, looks()[i].id == current));
+            lookMenu.addSeparator();
+            lookMenu.addItem (item (cmdLooksWindow, "Looks, your own look and icons..."));
             m.addSubMenu ("Look", lookMenu);
             juce::PopupMenu keyMenu;
             keyMenu.addItem (item (cmdKeysFl, keys::layoutName (keys::Layout::fl), {}, true, studio.keyLayout() == keys::Layout::fl));
@@ -1323,6 +1389,11 @@ namespace ms::app
         if (c >= cmdLookBase && c < cmdLookBase + static_cast<int> (looks().size()))
         {
             setLook (looks()[static_cast<size_t> (c - cmdLookBase)].id);
+            return;
+        }
+        if (c == cmdLooksWindow)
+        {
+            showLooksWindow (transport.lookButton);
             return;
         }
         if (c >= cmdHistoryBase)
@@ -1815,7 +1886,7 @@ namespace ms::app
             bassNotes->push_back (outside);
             studio.changed();
             const auto lookBefore = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 render (0.0, 0.1);
@@ -1841,7 +1912,7 @@ namespace ms::app
                 panel.setVisible (false);
             };
             const auto lookBefore = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shotName = "43-piano-roll-progression-" + look.id;
@@ -1936,7 +2007,7 @@ namespace ms::app
                 maximiseDock.setToggleState (true, juce::dontSendNotification);
                 maximiseDock.onClick();
                 const auto lookBefore = currentLook().id;
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     render (13.0, 0.5);
@@ -2028,7 +2099,7 @@ namespace ms::app
         // Every look, with the co-producer conversation still open (screenshots only; not remembered).
         const auto savedLook = currentLook().id;
         int n = 6;
-        for (const auto& look : looks())
+        for (const auto& look : shotLooks())
         {
             if (look.id == looks().front().id)
                 continue;
@@ -2059,7 +2130,7 @@ namespace ms::app
                     png.writeImageToStream (c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f), out);
                 }
             };
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 SongInfoDialog form (studio, nullptr, SongInfoDialog::Mode::newSong);
@@ -2101,7 +2172,7 @@ namespace ms::app
             }
             MidiScan scan;
             if (scanMidiFile (file, scan).ok())
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     MidiImportDialog dialog (studio, file, scan, 0.0, model::invalidId);
@@ -2341,7 +2412,7 @@ namespace ms::app
             browser.setTab (BrowserPanel::Tab::all);
 
             pluginPicker.open();
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 pluginPicker.repaint();
@@ -2483,7 +2554,7 @@ namespace ms::app
             studio.selectChord (cs.chords[3].id);
             showDock (Dock::chords);
             const auto chordsLook = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("48-chords-" + look.id);
@@ -2502,7 +2573,7 @@ namespace ms::app
                 (void) studio.saveProgression (mine);
             }
             chordsView.showPage (ChordsView::Page::next);
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("53-chords-next-" + look.id);
@@ -2531,12 +2602,12 @@ namespace ms::app
                 studio.checkpointFrom (beforeKeys);
                 studio.changed();
                 studio.selectChord (ks.chords[5].id);
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     shoot ("57-key-change-" + look.id);
                 }
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     KeyPanel panel (studio, ks.chords[5].beat);
@@ -2570,7 +2641,7 @@ namespace ms::app
                 (void) model::lyrics::placeLine (ks, 4.0 * ks.beatsPerBar(), 2.0 * ks.beatsPerBar(), "and I'm still here");
                 ks.lyricsLaneShown = true;
                 studio.changed();
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     shoot ("64-lyrics-lane-" + look.id);
@@ -2606,7 +2677,7 @@ namespace ms::app
                 arrangement.togglePicker();
             arrangement.setSelection (pair);
             const auto pickerLook = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("49-picker-groups-" + look.id);
@@ -2638,7 +2709,7 @@ namespace ms::app
             studio.changed();
             showDock (Dock::rack);
             const auto stepLook = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("60-swing-and-pattern-meter-" + look.id);
@@ -2689,7 +2760,7 @@ namespace ms::app
             shootSetup (SetupWindow::Page::files, "31-setup-files");
             shootSetup (SetupWindow::Page::localAi, "32-setup-local-ai");
             const auto savedSetupLook = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
                 if (look.id != looks().front().id)
                 {
                     setLook (look.id, false);
@@ -2741,14 +2812,14 @@ namespace ms::app
             showDock (Dock::mixer);
             runGuideAction ("addMasterEffect:eq");
             showGuide ("");
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("66-guides-" + look.id);
             }
             showGuide ("mastering");
             guides.expandStep (1);
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("67-guide-mastering-" + look.id);
@@ -2801,7 +2872,7 @@ namespace ms::app
                     ref.bandDb[b] = juce::jlimit (-36.0f, 0.0f, ref.bandDb[b] + (b == 0 ? 4.0f : b >= 5 ? 3.0f : -0.5f));
                 masterView.setMeasures (masterView.masterMeasure(), ref, "Night Drive (mine)");
             }
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("68-master-" + look.id);
@@ -2838,7 +2909,7 @@ namespace ms::app
                 mixer.selectChannel (channelNamed ("Pad"));
                 showGuide ("stage");
                 guides.expandStep (2);
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     shoot ("70-stage-" + look.id);
@@ -2883,7 +2954,7 @@ namespace ms::app
                     mixer.frequencyView().selectHandle (4);   // band 3, the dip
                     showGuide ("frequency");
                     guides.expandStep (4);
-                    for (const auto& look : looks())
+                    for (const auto& look : shotLooks())
                     {
                         setLook (look.id, false);
                         shoot ("71-frequency-" + look.id);
@@ -2914,7 +2985,7 @@ namespace ms::app
                     showGuide ("synth");
                     guides.expandStep (5);
                     const auto guideLook = currentLook().id;
-                    for (const auto& look : looks())
+                    for (const auto& look : shotLooks())
                     {
                         setLook (look.id, false);
                         SynthEditor editor (studio, inst.id);
@@ -2943,7 +3014,7 @@ namespace ms::app
                 showGuide ("beat");
                 guides.expandStep (3);
                 const auto guideLook = currentLook().id;
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     shoot ("73-beat-" + look.id);
@@ -2984,7 +3055,7 @@ namespace ms::app
             showDock (Dock::rack);
             arrangement.setSelection ({ first });
             const auto clipsLook = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 AutomationClipEditor editor (studio, curve, first);
@@ -3021,7 +3092,7 @@ namespace ms::app
             looper.showClips (true);
             studio.launchScene (0);
             const auto launcherLook = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("76-clip-launcher-" + look.id);
@@ -3088,13 +3159,13 @@ namespace ms::app
                 arrangement.showRegion (song.tracks.front().id, 0.0, 8.0 * song.beatsPerBar());
                 showDock (Dock::routing);
                 const auto fixesLook = currentLook().id;
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     render (0.0, 0.2);
                     shoot ("77-everyday-fixes-" + look.id);
                 }
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     const auto channel = song.mixer.size() > 3 ? 2 : 1;
@@ -3137,7 +3208,7 @@ namespace ms::app
                 studio.changed();
                 showDock (Dock::mixer);
                 const auto windowsLook = currentLook().id;
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     EffectEditor first (studio, comp), second (studio, eq);
@@ -3208,7 +3279,7 @@ namespace ms::app
                     mono[static_cast<size_t> (i)] = 0.5f * (audio.getSample (0, i) + audio.getSample (1, i));
                 const auto estimate = dsp::tempo::detect (mono.data(), mono.size(), rate);
                 const auto tempoLook = currentLook().id;
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     TempoImportDialog dialog (studio, clipId, estimate);
@@ -3266,7 +3337,7 @@ namespace ms::app
                 showDock (Dock::mixer);
                 arrangement.showRegion (song.trackGroups.empty() ? mics.front() : song.trackGroups.front().folder, 0.0, 24.0);
                 const auto groupsLook = currentLook().id;
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     GroupDialog dialog (studio, vocals);
@@ -3338,7 +3409,7 @@ namespace ms::app
                 setArrangementShown (2);
                 arrangement.showRegion (song.tracks.front().id, 0.0, 32.0);
                 const auto lanesLook = currentLook().id;
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     render (0.0, 0.2);
@@ -3373,7 +3444,7 @@ namespace ms::app
                 studio.changed();
                 showDock (Dock::mixer);
                 const auto fxLook = currentLook().id;
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     EffectEditor first (studio, deEss), second (studio, shaper), third (studio, clipper);
@@ -3411,7 +3482,7 @@ namespace ms::app
                 }
                 mixer.frequencyView().holdSpectrum (tone, 48000.0);
                 mixer.frequencyView().selectHandle (2 + dsp::studioEq::bandCount);   // the dynamic band
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     shoot ("84-dynamic-eq-band-" + look.id);
@@ -3447,13 +3518,13 @@ namespace ms::app
             mixer.setMode (MixerView::Mode::chains);
             mixer.chainsView().showRole ("acousticGuitar");
             const auto chainsLook = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("85-signal-chains-" + look.id);
             }
             mixer.setMode (MixerView::Mode::strips);
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 render (0.0, 0.2);
@@ -3487,7 +3558,7 @@ namespace ms::app
             mixer.setMode (MixerView::Mode::stage);
             mixer.selectChannel (1);
             const auto stageLook = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("87-stage-templates-" + look.id);
@@ -3560,7 +3631,7 @@ namespace ms::app
             browser.setTab (BrowserPanel::Tab::samples);
             render (0.0, 0.1);
             const auto lookBefore = currentLook().id;
-            for (const auto& look : looks())
+            for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);
                 shoot ("88-sample-library-" + look.id);
@@ -3575,7 +3646,7 @@ namespace ms::app
                 grooves.show ("bossaNova", model::grooves::Variation::a);
                 addAndMakeVisible (grooves);
                 grooves.setCentrePosition (getLocalBounds().getCentre());
-                for (const auto& look : looks())
+                for (const auto& look : shotLooks())
                 {
                     setLook (look.id, false);
                     shoot ("89-groove-library-" + look.id);
@@ -3593,6 +3664,68 @@ namespace ms::app
 
             studio.setSampleLibraryInMemory (samplesBefore);
             dir.deleteRecursively();
+        }
+
+        // Review 1 looks and icons (ADR-0097): the Looks window in Studio Night and the five new
+        // looks, a look made from two colours, and the instrument icons on tracks and strips.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto songBefore = studio.project();
+            {
+                LooksView view;
+                view.setDraft ("Late studio", "#1a1420 #ffb86b");
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                for (size_t i = 0; i < looks().size(); ++i)
+                    if (i == 0 || i >= 5)
+                    {
+                        setLook (looks()[i].id, false);
+                        view.lookAndFeelChanged();
+                        shoot ("91-looks-" + looks()[i].id);
+                    }
+                removeChildComponent (&view);
+            }
+
+            // Parts named the way people name them, each on its own channel, so the icons have
+            // something to match.
+            auto& song = studio.project();
+            const char* names[] { "Lead vox", "BGV", "Kick", "Snare", "Hats", "Bass", "Rhodes", "Acoustic gtr", "Strings", "Pad", "Sax" };
+            for (const auto* name : names)
+            {
+                model::MixerChannel channel;
+                channel.name = name;
+                song.mixer.push_back (channel);
+                model::Track track;
+                track.id = song.newId();
+                track.name = name;
+                track.kind = model::TrackKind::audio;
+                track.mixerChannel = static_cast<int> (song.mixer.size()) - 1;
+                song.tracks.push_back (track);
+            }
+            studio.changed();
+            showDock (Dock::mixer);
+            render (0.0, 0.1);
+            for (const auto* id : { "studio-night", "linen", "high-contrast" })
+            {
+                setLook (id, false);
+                shoot (juce::String ("92-icons-tracks-mixer-") + id);
+            }
+            showDock (Dock::routing);
+            setLook ("sea-glass", false);
+            render (0.0, 0.1);
+            shoot ("93-icons-routing-sea-glass");
+
+            if (setCustomLookFrom ("Late studio", "#1a1420 #ffb86b", false))
+            {
+                setLook (customLookId, false);
+                showDock (Dock::mixer);
+                render (0.0, 0.1);
+                shoot ("94-custom-look");
+                clearCustomLook();
+            }
+            studio.project() = songBefore;
+            studio.changed();
+            setLook (lookBefore, false);
         }
 
         if (offline)

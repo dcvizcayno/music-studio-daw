@@ -21,10 +21,22 @@ Music Studio should feel like a well made interactive web product, not a hardwar
 | `moss-signal` | Moss & Signal | Deep moss with a lime signal | dark `#0f1c15` | `#c5f03a` | 10 / 6 | serif |
 | `gallery` | Gallery | White walls, black type, one cobalt accent | light `#ffffff` | `#2b59ff` | 12 / 8 | serif |
 | `afterglow` | Afterglow | Deep ink, soft glowing outlines, one cyan signal | dark `#060a14` | `#3ee0ff` | 12 / 8 | caps label |
+| `dusk-rose` | Dusk Rose | Plum dusk with a rose signal | dark `#1e1622` | `#ff8fb1` | 8 / 5 | caps label |
+| `sea-glass` | Sea Glass | Deep teal water, one sea-glass green | dark `#11201f` | `#5fe3c0` | 8 / 5 | caps label |
+| `ember` | Ember | Charcoal and a warm ember orange | dark `#1d1410` | `#ff9a4d` | 8 / 5 | caps label |
+| `linen` | Linen | Natural linen with a forest green signal | light `#fbf9f4` | `#2f6f4f` | 8 / 5 | caps label |
+| `high-contrast` | High Contrast | Black, white and one yellow signal | dark `#0a0a0a` | `#ffd400` | 8 / 5 | caps label |
+| `custom` | the user's name | Your own colours, contrast-checked | worked out | the user's | 8 / 5 | caps label |
 
 Switch looks with the palette button in the transport bar. The choice is saved per user ("Music Studio/app.settings", key `look`) and applies live, without a restart.
 
-Screenshots: docs/screenshots/01 (Studio Night), 06 (Paper Atelier), 07 (Moss & Signal), 08 (Gallery), 65 (Afterglow).
+Screenshots: docs/screenshots/01 (Studio Night), 06 (Paper Atelier), 07 (Moss & Signal), 08 (Gallery), 65 (Afterglow), 91 (the Looks window in Studio Night and each Review 1 look), 94 (a look made from two colours).
+
+The five Review 1 looks (ADR-0097) were worked out with `model::palette::derive` from a canvas, panel, text and signal colour, then written into `Theme.cpp` as literals so `contrast.mjs` checks them like every other look. High Contrast was then tuned by hand: brighter secondary text (`#d6d6d6`) and stronger lines. Older screenshot scenes render in the first five looks only (`shotLooks()`), so the screenshot set does not double.
+
+**Make your own.** The Looks window (transport look button, or View > Look > Looks, your own look and icons) takes two hex codes (canvas, signal) or five (canvas, panel, control, text, signal). `model::palette::derive` works out every token, using Studio Night's or Paper Atelier's semantic and band colours for dark or light canvases, and moves only what cannot pass: text toward white or black, the signal toward white or black, band colours toward the text. It runs the same 17 required pairs as `contrast.mjs` and shows the result live; Save is disabled until all pass. The look is stored as its name and five codes (key `customLook`) and worked out again at start, so it gains any token added later.
+
+**Instrument icons.** The owner's 48 line icons (`resources/icons/instruments`, colour and metadata stripped, black strokes replaced at draw time) are drawn in their family's colour: vocals `band7`, drums and brass `band6`, guitars `band5`, synths and winds `band4`, bass `band3`, keys `band2`, strings `band1`. The band tokens already keep 3:1 on `panel` in every look, so the icons do too. `model::icons` picks one from a part's name first, then its role; a part with no match keeps its colour dot (track headers) or its kind icon (rack).
 
 Afterglow is the only look with `glow` on: `ui::drawCard` adds a soft shadow in the card's outline colour (35 % alpha, 14 px) behind guide cards and the open guide step. Glow is decoration only; the outline itself carries the state, so nothing depends on seeing the glow.
 
@@ -61,7 +73,7 @@ Checked by `tools/design/contrast.mjs` against every look; it exits non-zero on 
 | `onContent` on each chord degree colour | 4.5:1 |
 | `band1` to `band7` on `panel` | 3:1 (graphics; band names are always written next to the colour) |
 
-Result on 6 Dec 2026: all looks pass. Result on 12 Dec 2026 with Afterglow and the band tokens: all five looks pass. Studio Night's `onAccent` was changed from white (3.27:1, a fail) to graphite (`#0c0e12`) to pass.
+Result on 6 Dec 2026: all looks pass. Result on 12 Dec 2026 with Afterglow and the band tokens: all five looks pass. Result on 13 Dec 2026 with the five Review 1 looks: all ten pass. Studio Night's `onAccent` was changed from white (3.27:1, a fail) to graphite (`#0c0e12`) to pass.
 
 ## 5. Typography
 
