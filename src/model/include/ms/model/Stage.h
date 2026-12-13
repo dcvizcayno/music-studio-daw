@@ -60,4 +60,30 @@ namespace ms::model::stage
         snare and lead vocal share the centre on purpose. */
     struct Crowd { int a = 0, b = 0; };
     [[nodiscard]] std::vector<Crowd> crowded (const Project&);
+
+    /** A Stage template (ADR-0094): a named layout kept apart from songs, so one stage can be
+        used for many. It stores places by role, not by channel, so it fits any song whose
+        channels have roles. Several channels of one role keep their places in mixer order. */
+    struct TemplatePlace
+    {
+        std::string role;   ///< a roles::RoleInfo id
+        Placement place;
+    };
+    struct Template
+    {
+        std::string name;
+        std::vector<TemplatePlace> places;
+    };
+
+    /** The song's layout: every placed stage channel that has a role, in mixer order. */
+    [[nodiscard]] Template capture (const Project&, std::string name);
+
+    /** The roles' usual places (what Place all by role uses), as a template named "Default". */
+    [[nodiscard]] Template defaultTemplate();
+
+    /** Places every stage channel whose role the template has: the first channel of a role takes
+        the role's first place, the second its second, and so on; channels past the stored places
+        take the last one mirrored left and right. Channels without a role or a place stay. Makes
+        the Room bus when needed. Returns how many were placed (0: the song is unchanged). */
+    int applyTemplate (Project&, const Template&);
 }

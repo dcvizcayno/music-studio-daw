@@ -53,7 +53,8 @@ add_executable(ms_songfile_tests
     app/ChordLibraryTests.cpp
     app/ProjectPackagesTests.cpp
     app/GuideLibraryTests.cpp
-    app/SignalChainFileTests.cpp)
+    app/SignalChainFileTests.cpp
+    app/StageTemplatesTests.cpp)
 target_link_libraries(ms_songfile_tests PRIVATE ms_songfile ms_guides ms_chains Catch2::Catch2WithMain)
 catch_discover_tests(ms_songfile_tests)
 

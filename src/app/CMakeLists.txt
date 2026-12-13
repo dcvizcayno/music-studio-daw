@@ -61,12 +61,12 @@ target_include_directories(ms_guides PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_guides PUBLIC ms_model ms_juce PRIVATE ms_guide_data)
 ms_enable_warnings(ms_guides)
 
-# Built-in signal chains (ADR-0093): one JSON file; separate so tests can read it.
+# Signal chains (ADR-0093) and Stage templates (ADR-0094) on disk; separate so tests can use them.
 juce_add_binary_data(ms_chain_data
     HEADER_NAME ChainData.h
     NAMESPACE ChainData
     SOURCES ${PROJECT_SOURCE_DIR}/resources/chains/signal_chains.json)
-add_library(ms_chains STATIC SignalChainFile.cpp)
+add_library(ms_chains STATIC SignalChainFile.cpp StageTemplates.cpp)
 target_include_directories(ms_chains PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_chains PUBLIC ms_model ms_dsp ms_juce PRIVATE ms_chain_data)
 ms_enable_warnings(ms_chains)

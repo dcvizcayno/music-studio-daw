@@ -1152,6 +1152,22 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Older builds read the new role ids as no role.
   - Tests: `tests/model/SignalChainsTests.cpp` (inserts, pan, mono and bus on new channels; channels set up by hand untouched; audio vs MIDI instruments bus; bus reuse; send targets; preferred plugin; buses only; clip trim maths), `tests/app/SignalChainFileTests.cpp` (the built-in file parses with no problems and covers the asked roles; a broken user file keeps its valid parts; the user copy is written once and preferred), `tests/model/RolesTests.cpp` (new roles and keywords). Screenshots 85 (Chains view) and 86 (the mixer after Set up), every look.
 
+
+## ADR-0094: Stage templates
+
+- **Status:** Accepted (13 Dec 2026). Increment 5, third part, of the Review 1 plan (item 4.3).
+- **Context:** Daniel wants his Stage layout (each role's side and depth, ADR-0079) kept as named templates he can reuse in other songs.
+- **Decision:**
+  - A template stores places by role, not by channel (`model::stage::Template`: name and a list of role id plus angle and depth), so it fits any song whose channels have roles. `capture` takes every placed stage channel that has a role, in mixer order; `applyTemplate` gives the first channel of a role the role's first place, the second its second, and mirrors the last place left and right for extra channels. It places through the normal `place` (pan, fader by depth, Room send, high shelf), as one undo step; channels without a role or a place stay where they are.
+  - "Default" is built in: the roles' usual places, the same ones Place all by role uses.
+  - Files: one `.msstage` JSON per template in Music Studio/Stage templates (`app::stageTemplates`: save, list, load, duplicate under a free name such as "Live 2", delete to the trash after a confirmation). Default cannot be overwritten.
+  - UI: a Stage templates button in the Stage side column with Use in this song, Save this layout as a template..., Duplicate, Delete and Show the templates folder.
+  - The new roles from ADR-0093 get their own usual places; clap and open hi-hat sit apart from snare and closed hat so Place all by role does not crowd them.
+- **Consequences:**
+  - Renaming is done by duplicating and deleting, or in the folder.
+  - A template does not store channel names, levels beyond what depth sets, or the Room bus's own reverb settings.
+  - Tests: `tests/app/StageTemplatesTests.cpp` (capture by role, fit another song including mirrored extra channels and untouched roles, save, list, load, duplicate naming, Default refused, bad entries dropped). Screenshot 87 (a template applied by role), every look; screenshot 70 re-rendered for the new roles.
+
 ---
 
 ## Dependency and licence register

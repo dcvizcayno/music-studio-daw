@@ -3454,6 +3454,40 @@ namespace ms::app
             studio.changed();
         }
 
+        // Stage templates (ADR-0094): a "Wide band" layout applied to the demo song by role, with
+        // the Stage templates button in the side column.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            auto wide = model::stage::defaultTemplate();
+            wide.name = "Wide band";
+            for (auto& place : wide.places)
+                place.place.angle = juce::jlimit (-1.0f, 1.0f, place.place.angle * 1.4f);
+            const auto placed = model::stage::applyTemplate (song, wide);
+            studio.changed();
+            studio.setMessage ("Placed " + juce::String (placed) + " channels from the Wide band template (Ctrl+Z undoes it)");
+            showDock (Dock::mixer);
+            mixer.setMode (MixerView::Mode::stage);
+            mixer.selectChannel (1);
+            const auto stageLook = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("87-stage-templates-" + look.id);
+            }
+            mixer.setMode (MixerView::Mode::strips);
+            setLook (stageLook, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }
