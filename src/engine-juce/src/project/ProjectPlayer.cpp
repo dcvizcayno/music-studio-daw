@@ -34,7 +34,7 @@ namespace ms::engine
             return name + " is an instrument. Mixer effect slots take effects only, so it is not playing; add it in the Rack instead.";
         }
 
-        constexpr int midiBytesPerRuntime = 4096;
+        constexpr int midiBytesPerRuntime = 32768;   // dense chords, CCs and a panic fit without allocating (audit L2)
         constexpr double maxAudioFileSeconds = 30.0 * 60.0;
 
         struct StereoGain
@@ -2220,6 +2220,16 @@ namespace ms::engine
                 {
                     auto& state = snap.channels[c];
                     state.gain = panGains (hasVolume[c] ? autoVolume[c] : state.volume, hasPan[c] ? autoPan[c] : state.pan);
+                }
+            // A channel whose volume or pan lane is overridden (being written) goes back to its
+            // fader, instead of staying where the curve last put it (audit L5).
+            for (const auto& a : snap.automation)
+                if (const auto c = static_cast<size_t> (a.lane.channel);
+                    c < static_cast<size_t> (numChannels) && ! hasVolume[c] && ! hasPan[c]
+                    && (a.lane.target == model::AutomationTarget::volume || a.lane.target == model::AutomationTarget::pan))
+                {
+                    auto& state = snap.channels[c];
+                    state.gain = panGains (state.volume, state.pan);
                 }
         }
 

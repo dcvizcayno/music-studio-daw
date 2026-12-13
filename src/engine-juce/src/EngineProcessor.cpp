@@ -13,7 +13,7 @@ namespace ms::engine
         constexpr int readAheadSamples = 32768;
         constexpr int recorderFifoSamples = 1 << 16;  // about 1.4 s at 48 kHz of slack for disk stalls
         constexpr int recordingBitDepth = 24;
-        constexpr int midiBlockBytes = 8192;
+        constexpr int midiBlockBytes = 32768;   // audit L2
 
         float blockPeak (const float* data, int numSamples) noexcept
         {

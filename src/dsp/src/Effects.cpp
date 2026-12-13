@@ -1038,6 +1038,15 @@ namespace ms::dsp
                 const auto output = dbToGain (param (3));
                 const auto mix = std::clamp (param (4), 0.0f, 1.0f);
                 const auto os = oversampling();
+                if (os != wasOversampling)
+                {
+                    // Switched since the last block: start the filters and the dry delay clean, so
+                    // no audio from before the switch comes out of them (audit L3).
+                    for (auto& o : over) o.clear();
+                    for (auto& d : dry) d.fill (0.0f);
+                    dryPos = 0;
+                    wasOversampling = os;
+                }
                 float deepest = 0.0f;
                 float* io[2] = { l, r };
                 auto clip = [&] (float driven)
@@ -1081,6 +1090,7 @@ namespace ms::dsp
 
         private:
             [[nodiscard]] bool oversampling() const noexcept { return param (5) >= 0.5f; }
+            bool wasOversampling = false;   // audio thread
 
             std::array<Oversampler4, 2> over {};
             std::array<std::array<float, Oversampler4::latency>, 2> dry {};
