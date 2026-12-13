@@ -41,7 +41,22 @@ namespace ms::model
         double lengthBeats = 0.25;
         int key = 60;
         float velocity = 0.8f;
+        // Per-note detail from a MIDI 2.0 keyboard (ADR-0104); the defaults are "none", as on Note.
+        float pan = 0.5f, finePitch = 0.5f, modX = 0.5f, modY = 0.5f;
     };
+
+    /** What a MIDI 2.0 keyboard said about one finished note (ADR-0104), in the order its notes
+        ended. Values use Note's scales; a field the keyboard never sent stays at its default. */
+    struct NoteDetail
+    {
+        int key = 60;
+        float velocity = -1.0f;   ///< 16-bit note-on velocity as 0..1; below 0 = not sent
+        float pan = 0.5f, finePitch = 0.5f, modX = 0.5f, modY = 0.5f;
+    };
+
+    /** Gives recorded notes their MIDI 2.0 detail: the n-th note of a key (by start) takes the n-th
+        detail of that key. Extra notes or details on either side are left as they are. */
+    void applyNoteDetails (std::vector<RecordedNote>&, const std::vector<NoteDetail>&);
 
     /** Pairs note-ons with their note-offs (a note-on with velocity 0 is a note-off), in
         arrival order. A note still held at `endBeat` ends there. When a loop wrapped

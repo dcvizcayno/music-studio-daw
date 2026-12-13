@@ -65,6 +65,8 @@ namespace ms::app
             savedDevice = settings.getXmlValue (setup::key::audioDevice);
             userFolders = setup::loadFolders (settings);
             audio.setMidiInputPlays (settings.getBoolValue (setup::key::midiInputPlays, true));
+            if (settings.getBoolValue (setup::key::midi2Input, false))
+                (void) audio.setMidi2Input (true);
             audio.projectPlayer().setResampling (dsp::resamplingFromIndex (settings.getIntValue (setup::key::resampling, 1)));
             loggerSettings.on = settings.getBoolValue (setup::key::audioLogOn, true);
             loggerSettings.minutes = setup::validLogMinutes (settings.getIntValue (setup::key::audioLogMinutes, 2));
@@ -1518,6 +1520,7 @@ namespace ms::app
         recordStartFallback = playhead();
         recordMidiFrom = playhead();
         recordedMidi.clear();
+        { std::vector<model::NoteDetail> stale; audio.drainNoteDetails (stale); }   // MIDI 2.0 detail from before this take
         live = {};
         live.trackId = target->id;
         live.fromBeat = playhead();
@@ -1713,6 +1716,9 @@ namespace ms::app
                     e.beat = song.loopStartBeat + std::fmod (e.beat - song.loopStartBeat, song.loopEndBeat - song.loopStartBeat);
             }
             notes = model::pairNotes (recordedMidi, endBeat, loopEnd);
+            std::vector<model::NoteDetail> details;   // 16-bit velocity and per-note detail from MIDI 2.0 (ADR-0104)
+            audio.drainNoteDetails (details);
+            model::applyNoteDetails (notes, details);
             model::quantizeRecorded (notes, inputGrid);
             controls = model::controlsFrom (recordedMidi);
         }

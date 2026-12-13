@@ -2,6 +2,7 @@
 # Expected to be replaced or wrapped by the Tracktion Engine adapter (ADR-0002, spike 3).
 add_library(ms_engine_juce STATIC
     src/EngineProcessor.cpp
+    src/UmpDecoder.cpp
     src/JuceAudioEngine.cpp
     src/plugins/ClapPluginHost.cpp
     src/plugins/JucePluginHost.cpp
