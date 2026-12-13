@@ -43,6 +43,7 @@ namespace ms::engine
         [[nodiscard]] float parameterValue (int index) override;
         void setParameter (int index, float normalized) noexcept override;
         void setTransport (const HostTransport& transport) noexcept override;
+        void setSidechain (const float* left, const float* right) noexcept override;
         bool takeLatencyChanged() noexcept override { return latencyChanged.exchange (false); }
 
     private:
@@ -82,10 +83,12 @@ namespace ms::engine
         struct ParamInfo { clap_id id; void* cookie; double min, max, def; int steps; std::string name; };
         std::vector<ParamInfo> paramInfos;
         void queryParameters();
-        // Values set on the audio thread for the next process() call (audio-thread owned).
-        static constexpr std::uint32_t maxParamEvents = 64;
-        std::array<std::pair<int, double>, maxParamEvents> pendingParams {};
-        std::uint32_t pendingParamCount = 0;
+        // Values set for the next process() call, from any thread (audit M6): one slot per
+        // parameter, NaN = nothing new; the last value set before the block wins. Sized with
+        // paramInfos and never resized after that.
+        std::unique_ptr<std::atomic<float>[]> pendingParams;
+        std::atomic<bool> anyParamPending { false };
+        static constexpr std::uint32_t maxParamEvents = 256;   // per block; the rest wait a block
 
         // Activation state
         bool active = false;
@@ -95,6 +98,9 @@ namespace ms::engine
         std::int64_t steadyTime = 0;
         clap_event_transport_t transportEvent {};   // audio thread: set before each process()
         bool hasTransport = false;
+        const float* sidechainLeft = nullptr;        // audio thread: set before each process()
+        const float* sidechainRight = nullptr;
+        int sidechainPort = -1;                      // the input port that takes the key, -1 = none
 
         // Audio ports: one buffer set per port, channel_count channels each.
         struct PortBuffers

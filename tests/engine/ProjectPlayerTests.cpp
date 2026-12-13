@@ -1758,6 +1758,31 @@ TEST_CASE ("Delay compensation counts a plugin instrument's latency", "[player][
     folder.deleteRecursively();
 }
 
+TEST_CASE ("A plugin effect hears its sidechain key", "[player][mixer][plugins]")
+{
+    // Audit H6: only built-in effects got the key; plugin effects heard silence on their key input.
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-key-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto wav = writeConstantWav (folder, "dc.wav", 2.0, 0.25f).getFullPathName().toStdString();
+
+    auto song = twoClipSong (wav);
+    song.mixer[2].muted = true;                        // the key is processed but not heard
+    const auto fx = song.addEffect (1, "plugin", MS_TEST_CLAP_TRANSPORT_PROBE);   // out = in + key
+
+    engine::ProjectPlayer player;
+    const auto unkeyed = playSong (song, 1.0, &player);
+    REQUIRE (player.effectPlugin (fx) != nullptr);
+    CHECK (player.effectPlugin (fx)->info().hasSidechainInput);
+    CHECK (std::abs (unkeyed.left[static_cast<size_t> (0.75 * sr)]) == Approx (0.25).margin (0.01));
+
+    song.findEffect (fx)->sidechain = 2;
+    const auto keyed = playSong (song, 1.0);
+    CHECK (std::abs (keyed.left[static_cast<size_t> (0.75 * sr)]) == Approx (0.5).margin (0.01));
+    CHECK (std::abs (keyed.left[static_cast<size_t> (0.25 * sr)]) < 1.0e-4f);   // before either clip
+    folder.deleteRecursively();
+}
+
 TEST_CASE ("Track delay shifts a channel, and the channel EQ and stereo tools run", "[player][mixer]")
 {
     const juce::ScopedJuceInitialiser_GUI juce;
