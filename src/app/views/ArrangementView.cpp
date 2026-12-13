@@ -1,6 +1,8 @@
 #include "ArrangementView.h"
 #include "FloatingStrip.h"
+#include "GroupDialog.h"
 
+#include <ms/model/TrackGroups.h>
 #include <ms/model/Arrangements.h>
 
 #include <ms/model/Routing.h>
@@ -16,6 +18,24 @@
 
 namespace ms::app
 {
+    namespace
+    {
+        /** The six automation modes (ADR-0091) as menu items `firstId`..`firstId + 5`, in the
+            order of model::AutomationMode, plus "Reset trim" as 20 when there is one. */
+        void addModeItems (juce::PopupMenu& m, const model::AutomationLane& l, int firstId)
+        {
+            using M = model::AutomationMode;
+            m.addItem (firstId + static_cast<int> (M::off), "Off: ignore the lane", true, l.mode == M::off);
+            m.addItem (firstId + static_cast<int> (M::read), "Read: play the curve", true, l.mode == M::read);
+            m.addItem (firstId + static_cast<int> (M::touch), "Touch: write while you hold the control", true, l.mode == M::touch);
+            m.addItem (firstId + static_cast<int> (M::latch), "Latch: write from the first touch until stop", true, l.mode == M::latch);
+            m.addItem (firstId + static_cast<int> (M::write), "Write: write one pass, then Touch", true, l.mode == M::write);
+            m.addItem (firstId + static_cast<int> (M::trim), "Trim: move the whole curve, points kept", model::canTrim (l), l.mode == M::trim);
+            if (l.trim != 0.0f && firstId == 1)
+                m.addItem (20, "Reset trim");
+        }
+    }
+
     using namespace ui;
 
     namespace
@@ -717,6 +737,7 @@ namespace ms::app
                     for (auto& other : song.tracks)
                         other.solo = false;
                 t->solo = newState;
+                model::groups::copyFlags (song, trackId);
                 owner.studio.changed();
             };
             armButton.onClick = [this]
@@ -727,6 +748,7 @@ namespace ms::app
                 for (auto& t : song.tracks)
                     t.armed = false;  // one armed track at a time in this version
                 song.findTrack (trackId)->armed = newState;
+                model::groups::copyFlags (song, trackId);
                 owner.studio.changed();
             };
             refresh();
@@ -758,7 +780,7 @@ namespace ms::app
             const auto* t = owner.studio.project().findTrack (trackId);
             if (t == nullptr)
                 return;
-            const bool selected = owner.studio.selectedTrack() == trackId;
+            const bool selected = owner.studio.selectedTrack() == trackId || owner.isTrackPicked (trackId);
             auto r = getLocalBounds();
 
             g.setColour (selected ? colour::control : colour::raised);
@@ -796,7 +818,9 @@ namespace ms::app
             // Type badge first: AUDIO, MIDI, BUS or FOLDER.
             {
                 static const char* badges[] { "AUDIO", "MIDI", "BUS", "FOLDER" };
-                const juce::String badge (t->recordTrack ? "REC" : badges[static_cast<int> (t->kind)]);
+                const bool groupFolder = t->kind == model::TrackKind::folder
+                    && std::any_of (song.trackGroups.begin(), song.trackGroups.end(), [t] (const model::TrackGroup& gr) { return gr.folder == t->id; });
+                const juce::String badge (t->recordTrack ? "REC" : groupFolder ? "GROUP" : badges[static_cast<int> (t->kind)]);
                 const auto f = font (type::caption, Weight::semibold);
                 const auto w = juce::GlyphArrangement::getStringWidth (f, badge) + 10.0f;
                 auto pill = info.removeFromLeft (static_cast<int> (w)).toFloat().reduced (0.0f, 1.0f);
@@ -811,6 +835,26 @@ namespace ms::app
                 g.setColour (colour::textDim);
                 g.setFont (f);
                 g.drawText (badge, pill, juce::Justification::centred, false);
+                info.removeFromLeft (6);
+            }
+            if (const auto* group = model::groups::find (song, t->group))
+            {
+                // A member of a track group (ADR-0090): the group's name, ringed in the accent when
+                // its controls or edits are linked.
+                const auto label = juce::String::fromUTF8 (group->name.c_str());
+                const auto f = font (type::caption, Weight::semibold);
+                const auto w = juce::GlyphArrangement::getStringWidth (f, label) + 12.0f;
+                auto pill = info.removeFromLeft (static_cast<int> (std::min (w, 96.0f))).toFloat().reduced (0.0f, 1.0f);
+                g.setColour (colour::control);
+                g.fillRoundedRectangle (pill, size::radiusSmall);
+                if (group->linkControls || group->linkEdits)
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (pill.reduced (0.5f), size::radiusSmall, 1.0f);
+                }
+                g.setColour (colour::text);
+                g.setFont (f);
+                g.drawText (label, pill, juce::Justification::centred, true);
                 info.removeFromLeft (6);
             }
             g.setColour (colour::textFaint);
@@ -919,6 +963,7 @@ namespace ms::app
                 resizeCheckpointed = false;
                 return;
             }
+            owner.pickTrack (trackId, e.mods.isCommandDown() && ! e.mods.isPopupMenu());   // Ctrl-click picks several, for Ctrl+G
             owner.studio.selectTrack (trackId);
             if (e.mods.isPopupMenu())
                 showMenu();
@@ -950,6 +995,7 @@ namespace ms::app
             {
                 owner.studio.checkpoint();
                 fn (*t);
+                model::groups::copyFlags (owner.studio.project(), trackId);   // a linked group follows (ADR-0090)
                 owner.studio.changed();
             }
         }
@@ -1029,6 +1075,13 @@ namespace ms::app
             }
             if (self->kind != model::TrackKind::folder)
                 m.addItem (11, "Mixer strip on top", self->mixerChannel >= 0 && self->mixerChannel < static_cast<int> (song.mixer.size()));
+            {
+                // Automation lanes sit under the track that plays their channel (ADR-0091).
+                const auto owners = model::laneOwners (song);
+                const auto own = static_cast<int> (std::count (owners.begin(), owners.end(), index));
+                if (own > 0)
+                    m.addItem (720, "Show its automation lanes (" + juce::String (own) + ")", true, ! self->lanesHidden);
+            }
             m.addSubMenu ("Colour", colours);
             {
                 // Row height (ADR-0087). Also: drag the header's bottom edge, or Alt+wheel over it.
@@ -1068,6 +1121,28 @@ namespace ms::app
                         lockText << " (" << juce::File (juce::String::fromUTF8 (self->lockedAudio.c_str())).getFileName() << ")";
                 m.addItem (10, lockText, true, self->contentLock);
             }
+            {
+                // Track groups (ADR-0090)
+                const auto keyHint = [this] (keys::Action a)
+                {
+                    const auto k = keys::keyFor (owner.studio.keyLayout(), keys::Scope::arrangement, a);
+                    return k.isEmpty() ? juce::String() : " (" + k + ")";
+                };
+                const auto groupId = model::groups::groupOf (song, trackId);
+                const auto* group = model::groups::find (song, groupId);
+                juce::PopupMenu grouping;
+                const auto picked = owner.tracksToGroup();
+                grouping.addItem (700, "Group " + juce::String (static_cast<int> (picked.size())) + " tracks..." + keyHint (keys::Action::groupTracks),
+                                  picked.size() >= 2);
+                if (group != nullptr)
+                {
+                    grouping.addSeparator();
+                    grouping.addItem (701, "Link controls", true, group->linkControls);
+                    grouping.addItem (702, "Link edits", true, group->linkEdits);
+                    grouping.addItem (703, "Ungroup " + juce::String::fromUTF8 (group->name.c_str()) + "..." + keyHint (keys::Action::ungroupTracks));
+                }
+                m.addSubMenu (group != nullptr ? "Group: " + juce::String::fromUTF8 (group->name.c_str()) : juce::String ("Group"), grouping);
+            }
             m.addSeparator();
             m.addItem (3, "Move up", index > 0);
             m.addItem (4, "Move down", index >= 0 && index + 1 < static_cast<int> (song.tracks.size()));
@@ -1077,6 +1152,33 @@ namespace ms::app
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
             {
                 auto& s = owner.studio.project();
+                if (r == 700)
+                {
+                    owner.groupTracks();
+                    return;
+                }
+                if (r == 720)
+                {
+                    toggle ([] (model::Track& t) { t.lanesHidden = ! t.lanesHidden; });
+                    owner.resized();
+                    return;
+                }
+                if (r == 701 || r == 702)
+                {
+                    if (auto* group = model::groups::find (s, model::groups::groupOf (s, trackId)))
+                    {
+                        owner.studio.checkpoint();
+                        auto& flag = r == 701 ? group->linkControls : group->linkEdits;
+                        flag = ! flag;
+                        owner.studio.changed();
+                    }
+                    return;
+                }
+                if (r == 703)
+                {
+                    owner.ungroupTracks();
+                    return;
+                }
                 if (r == 11)
                 {
                     if (const auto* t = s.findTrack (trackId))
@@ -1216,8 +1318,9 @@ namespace ms::app
             };
             addAndMakeVisible (onButton);
 
-            modeButton.setTooltip ("Automation mode. Read plays the curve; Touch writes while you hold the control; "
-                                   "Latch writes from your first touch until you stop; Write writes the whole pass.");
+            modeButton.setTooltip ("Automation mode. Off ignores the lane; Read plays the curve; Touch writes while you hold the control; "
+                                   "Latch writes from your first touch until you stop; Write writes one pass, then Touch; "
+                                   "Trim moves the whole curve up or down without changing its points.");
             modeButton.setWantsKeyboardFocus (false);
             modeButton.onClick = [this] { showModeMenu(); };
             addAndMakeVisible (modeButton);
@@ -1229,7 +1332,7 @@ namespace ms::app
             if (const auto* l = owner.studio.project().findLane (laneId))
             {
                 onButton.setToggleState (l->enabled, juce::dontSendNotification);
-                static const char* letters[] { "R", "T", "L", "W" };
+                static const char* letters[] { "R", "T", "L", "W", "O", "Tr" };
                 modeButton.setButtonText (letters[static_cast<int> (l->mode)]);
                 modeButton.setToggleState (l->mode != model::AutomationMode::read, juce::dontSendNotification);
             }
@@ -1242,14 +1345,18 @@ namespace ms::app
             if (l == nullptr)
                 return;
             juce::PopupMenu m;
-            m.addItem (1, "Read: play the curve", true, l->mode == model::AutomationMode::read);
-            m.addItem (2, "Touch: write while you hold the control", true, l->mode == model::AutomationMode::touch);
-            m.addItem (3, "Latch: write from the first touch until stop", true, l->mode == model::AutomationMode::latch);
-            m.addItem (4, "Write: write the whole pass", true, l->mode == model::AutomationMode::write);
+            addModeItems (m, *l, 1);
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&modeButton), [&o = owner, id = laneId] (int r)
             {
-                if (r > 0)
+                if (r >= 1 && r <= 6)
                     o.studio.setLaneMode (id, static_cast<model::AutomationMode> (r - 1));
+                else if (r == 20)
+                    if (auto* lane = o.studio.project().findLane (id))
+                    {
+                        o.studio.checkpoint();
+                        lane->trim = 0.0f;
+                        o.studio.changed();
+                    }
             });
         }
 
@@ -1268,7 +1375,8 @@ namespace ms::app
             g.fillRect (r.removeFromLeft (2).reduced (0, 8));
 
             auto text = r.reduced (space::md, 0).withTrimmedRight (30);
-            g.setColour (l->mode == model::AutomationMode::read ? colour::textFaint : colour::record);
+            g.setColour (l->mode == model::AutomationMode::read || l->mode == model::AutomationMode::off ? colour::textFaint
+                         : l->mode == model::AutomationMode::trim ? colour::text : colour::record);
             g.setFont (font (type::caption, Weight::semibold));
             g.drawText (l->mode == model::AutomationMode::read ? juce::String ("AUTOMATION")
                                                                : "AUTOMATION  " + juce::String (model::automationModeName (l->mode)).toUpperCase(),
@@ -1280,8 +1388,11 @@ namespace ms::app
             const auto value = l->points.empty() ? automation::currentControlValue (song, *l) : l->valueAt (owner.studio.playhead());
             g.setColour (colour::textDim);
             g.setFont (monoFont (type::caption));
-            g.drawText (l->points.empty() ? "No points yet" : automation::valueText (song, *l, value),
-                        text.removeFromTop (16), juce::Justification::centredLeft, true);
+            juce::String shown = l->points.empty() ? juce::String ("No points yet") : automation::valueText (song, *l, model::trimmed (*l, value));
+            if (l->trim != 0.0f && model::canTrim (*l))
+                shown << "  trim " << (l->trim > 0.0f ? "+" : "") << juce::String (l->trim, l->target == model::AutomationTarget::volume ? 1 : 2)
+                      << (l->target == model::AutomationTarget::volume ? " dB" : "");
+            g.drawText (shown, text.removeFromTop (16), juce::Justification::centredLeft, true);
         }
 
         void resized() override
@@ -1750,8 +1861,8 @@ namespace ms::app
         {
             const auto rowY = owner.laneRowY (index);
             const auto rowHeight = owner.laneHeight (index);
-            if (rowY > getHeight() || rowY + rowHeight < 0)
-                return;
+            if (rowHeight <= 0 || rowY > getHeight() || rowY + rowHeight < 0)
+                return;   // folded away with its track (ADR-0091), or off screen
 
             g.setColour (colour::panel.withAlpha (0.55f));
             g.fillRect (0, rowY, getWidth(), rowHeight);
@@ -1759,7 +1870,7 @@ namespace ms::app
             g.fillRect (0, rowY + rowHeight - 1, getWidth(), 1);
 
             const auto area = laneArea (index);
-            const auto on = l.enabled && automation::isPlayable (song, l);
+            const auto on = l.enabled && l.mode != model::AutomationMode::off && automation::isPlayable (song, l);
             const auto& lineColour = on ? colour::accent : colour::textFaint;
 
             if (l.points.empty())
@@ -1929,10 +2040,7 @@ namespace ms::app
         void showLaneMenu (model::AutomationLane& l, int hit, int segment)
         {
             juce::PopupMenu modes;
-            for (const auto m : { model::AutomationMode::read, model::AutomationMode::touch, model::AutomationMode::latch, model::AutomationMode::write })
-                modes.addItem (50 + static_cast<int> (m), juce::String (model::automationModeName (m)).toUpperCase().substring (0, 1)
-                                                              + juce::String (model::automationModeName (m)).substring (1),
-                               true, l.mode == m);
+            addModeItems (modes, l, 50);
             juce::PopupMenu heights;
             for (int rows = 1; rows <= 3; ++rows)
                 heights.addItem (60 + rows, rows == 1 ? "Normal" : rows == 2 ? "Tall" : "Extra tall", true, l.rows == rows);
@@ -1960,7 +2068,7 @@ namespace ms::app
                     owner.studio.convertLaneToClip (id);
                     return;
                 }
-                if (r >= 50 && r < 54)
+                if (r >= 50 && r < 56)
                 {
                     owner.studio.setLaneMode (id, static_cast<model::AutomationMode> (r - 50));
                     return;
@@ -3115,6 +3223,8 @@ namespace ms::app
                     case A::toolSlice:  owner.setTool (Tool::razor); return true;
                     case A::toolSelect: owner.setTool (Tool::range); return true;
                     case A::toolZoom:   owner.setTool (Tool::zoom); return true;
+                    case A::groupTracks:   owner.groupTracks(); return true;
+                    case A::ungroupTracks: owner.ungroupTracks(); return true;
                     case A::groupClips:   return owner.groupSelection();
                     case A::ungroupClips: return owner.ungroupSelection();
                     case A::consolidate:          owner.consolidateSelection (false); return true;
@@ -4029,17 +4139,34 @@ namespace ms::app
         bool split = false;
         if (studio.selectedClip() != model::invalidId)
         {
-            if (const auto right = song.splitClip (studio.selectedClip(), beat); right != model::invalidId)
+            const auto selected = studio.selectedClip();
+            // Clips linked by a track group that links edits are cut at the same beat (ADR-0090).
+            const auto linked = model::groups::withLinkedEdits (song, { selected });
+            model::Id selectedRight = model::invalidId;
+            for (const auto id : linked)
+                if (const auto right = song.splitClip (id, beat); right != model::invalidId)
+                {
+                    split = true;
+                    if (id == selected)
+                        selectedRight = right;
+                }
+            if (split)
+            {
+                studio.checkpointFrom (before);
+                if (selectedRight != model::invalidId)
+                    studio.selectClip (selectedRight);
+            }
+        }
+        else if (studio.selectedTrack() != model::invalidId)
+        {
+            int cuts = 0;
+            for (const auto id : model::groups::linkedEditTracks (song, studio.selectedTrack()))
+                cuts += song.splitTrackAt (id, beat);
+            if (cuts > 0)
             {
                 split = true;
                 studio.checkpointFrom (before);
-                studio.selectClip (right);
             }
-        }
-        else if (studio.selectedTrack() != model::invalidId && song.splitTrackAt (studio.selectedTrack(), beat) > 0)
-        {
-            split = true;
-            studio.checkpointFrom (before);
         }
         if (! split)
             studio.setMessage ("Nothing to split: put the playhead inside the selected clip");
@@ -4094,6 +4221,98 @@ namespace ms::app
             at -= blockLength;
         song.moveTrackBlock (trackId, at);
         studio.changed();
+    }
+
+    void ArrangementView::pickTrack (model::Id id, bool add)
+    {
+        if (! add)
+            pickedTracks = { id };
+        else if (const auto it = std::find (pickedTracks.begin(), pickedTracks.end(), id); it != pickedTracks.end())
+            pickedTracks.erase (it);
+        else
+        {
+            // The first Ctrl-click keeps the track selected before it.
+            if (pickedTracks.empty() && studio.selectedTrack() != model::invalidId && studio.selectedTrack() != id)
+                pickedTracks.push_back (studio.selectedTrack());
+            pickedTracks.push_back (id);
+        }
+        headers->repaint();
+        for (auto* c : headers->getChildren())
+            c->repaint();
+    }
+
+    bool ArrangementView::isTrackPicked (model::Id id) const
+    {
+        return pickedTracks.size() > 1 && std::find (pickedTracks.begin(), pickedTracks.end(), id) != pickedTracks.end();
+    }
+
+    std::vector<model::Id> ArrangementView::tracksToGroup() const
+    {
+        const auto& song = studio.project();
+        std::vector<model::Id> out;
+        const auto add = [&out, &song] (model::Id id)
+        {
+            const auto* t = song.findTrack (id);
+            if (t != nullptr && (t->kind == model::TrackKind::audio || t->kind == model::TrackKind::midi)
+                && std::find (out.begin(), out.end(), id) == out.end())
+                out.push_back (id);
+        };
+        if (pickedTracks.size() > 1)
+            for (const auto id : pickedTracks)
+                add (id);
+        else
+        {
+            add (studio.selectedTrack());
+            for (const auto clip : clipSelection)
+                for (const auto& t : song.tracks)
+                    if (std::any_of (t.clips.begin(), t.clips.end(), [clip] (const model::Clip& c) { return c.id == clip; }))
+                        add (t.id);
+        }
+        return out;
+    }
+
+    void ArrangementView::groupTracks()
+    {
+        GroupDialog::show (studio, tracksToGroup());
+        pickedTracks.clear();
+        headers->repaint();
+    }
+
+    void ArrangementView::ungroupTracks()
+    {
+        const auto& song = studio.project();
+        const auto groupId = model::groups::groupOf (song, studio.selectedTrack());
+        const auto* group = model::groups::find (song, groupId);
+        if (group == nullptr)
+        {
+            studio.setMessage ("Select a track in a group to ungroup it.");
+            return;
+        }
+        const auto name = juce::String::fromUTF8 (group->name.c_str());
+        auto apply = [this, groupId, name] (bool removeBus)
+        {
+            studio.checkpoint();
+            (void) model::groups::ungroup (studio.project(), groupId, removeBus);
+            studio.changed();
+            studio.setMessage ("Ungrouped " + name + (removeBus ? ": its bus and its effects are gone, the tracks play where it played."
+                                                                : ": its bus stays as a plain bus."));
+        };
+        if (group->bus <= 0)
+        {
+            apply (false);
+            return;
+        }
+        // The bus may carry effects: ask before deleting it.
+        juce::Component::SafePointer<ArrangementView> safe (this);
+        juce::PopupMenu ask;
+        ask.addSectionHeader ("Ungroup " + name);
+        ask.addItem (1, "Ungroup and delete the bus (its effects go too)");
+        ask.addItem (2, "Ungroup and keep the bus");
+        ask.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addTrackButton), [safe, apply] (int r)
+        {
+            if (safe != nullptr && r > 0)
+                apply (r == 1);
+        });
     }
 
     void ArrangementView::addRecordTrack()
@@ -4198,25 +4417,63 @@ namespace ms::app
         return shownTrackCount() + static_cast<int> (song.automation.size());
     }
 
+    const std::vector<int>& ArrangementView::laneOwnerRows() const
+    {
+        const auto& song = studio.project();
+        if (laneOwnersDirty || laneOwnerCache.size() != song.automation.size())
+        {
+            laneOwnerCache = model::laneOwners (song);
+            for (auto& owner : laneOwnerCache)
+                if (owner >= 0)
+                {
+                    const auto& t = song.tracks[static_cast<size_t> (owner)];
+                    if (t.lanesHidden || ! song.isTrackShown (t))
+                        owner = -2;   // folded away with its track
+                }
+            laneOwnersDirty = false;
+        }
+        return laneOwnerCache;
+    }
+
+    int ArrangementView::underHeight (int trackIndex) const
+    {
+        const auto& owners = laneOwnerRows();
+        int total = 0;
+        for (size_t i = 0; i < owners.size(); ++i)
+            if (owners[i] == trackIndex)
+                total += laneHeight (static_cast<int> (i));
+        return total;
+    }
+
     int ArrangementView::laneHeight (int laneIndex) const noexcept
     {
         const auto& lanes = studio.project().automation;
         if (laneIndex < 0 || laneIndex >= static_cast<int> (lanes.size()))
             return size::trackHeight;
+        if (const auto& owners = laneOwnerRows(); laneIndex < static_cast<int> (owners.size()) && owners[static_cast<size_t> (laneIndex)] == -2)
+            return 0;
         return size::trackHeight * std::clamp (lanes[static_cast<size_t> (laneIndex)].rows, 1, 3);
     }
 
     int ArrangementView::contentHeight() const noexcept
     {
-        const auto lanes = static_cast<int> (studio.project().automation.size());
-        return laneRowY (lanes) + scrollY;
+        int y = shownTracksHeight();
+        const auto& owners = laneOwnerRows();
+        for (size_t i = 0; i < owners.size(); ++i)
+            if (owners[i] < 0)
+                y += laneHeight (static_cast<int> (i));
+        return y;
     }
 
     int ArrangementView::laneRowY (int laneIndex) const noexcept
     {
-        auto y = shownTracksHeight();
-        for (int i = 0; i < laneIndex; ++i)
-            y += laneHeight (i);
+        // Under its track (ADR-0091), after the track's earlier lanes; the rest below the tracks.
+        const auto& owners = laneOwnerRows();
+        const auto owner = laneIndex >= 0 && laneIndex < static_cast<int> (owners.size()) ? owners[static_cast<size_t> (laneIndex)] : -1;
+        int y = owner >= 0 ? trackRowY (owner) + scrollY + trackHeightAt (owner) : shownTracksHeight();
+        for (int i = 0; i < laneIndex && i < static_cast<int> (owners.size()); ++i)
+            if (owners[static_cast<size_t> (i)] == owner || (owner < 0 && owners[static_cast<size_t> (i)] < 0))
+                y += laneHeight (i);
         return y - scrollY;
     }
 
@@ -4343,7 +4600,7 @@ namespace ms::app
         const auto row = it == rows.begin() ? 0 : static_cast<int> (std::distance (rows.begin(), it)) - 1;
         int top = 0;
         for (int r = 0; r < row; ++r)
-            top += trackHeightAt (rows[static_cast<size_t> (r)]);
+            top += trackHeightAt (rows[static_cast<size_t> (r)]) + underHeight (rows[static_cast<size_t> (r)]);
         return top - scrollY;
     }
 
@@ -4358,6 +4615,10 @@ namespace ms::app
             if (at < h)
                 return index;
             at -= h;
+            const auto under = underHeight (index);   // its automation lanes (ADR-0091)
+            if (at < under)
+                return -1;
+            at -= under;
         }
         return -1;
     }
@@ -4374,7 +4635,7 @@ namespace ms::app
     {
         int total = 0;
         for (const auto index : shownTracks())
-            total += trackHeightAt (index);
+            total += trackHeightAt (index) + underHeight (index);
         return total;
     }
 
@@ -4919,6 +5180,7 @@ namespace ms::app
 
     void ArrangementView::projectChanged()
     {
+        laneOwnersDirty = true;   // routing, clips or lanes may have moved (ADR-0091)
         {
             const auto& song = studio.project();
             clipSelection.erase (std::remove_if (clipSelection.begin(), clipSelection.end(),

@@ -39,7 +39,7 @@ namespace ms::model
 
     bool AutomationWriter::tick (AutomationMode mode, bool playing, double beat, float liveValue, bool touched)
     {
-        if (mode == AutomationMode::read)
+        if (mode == AutomationMode::read || mode == AutomationMode::off || mode == AutomationMode::trim)
         {
             finish();
             latched = false;
@@ -91,6 +91,8 @@ namespace ms::model
                 }
                 break;
             case AutomationMode::read:
+            case AutomationMode::off:
+            case AutomationMode::trim:
                 break;
         }
         return finished;

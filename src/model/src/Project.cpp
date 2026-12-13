@@ -622,6 +622,8 @@ namespace ms::model
             case AutomationMode::touch: return "touch";
             case AutomationMode::latch: return "latch";
             case AutomationMode::write: return "write";
+            case AutomationMode::off:   return "off";
+            case AutomationMode::trim:  return "trim";
             case AutomationMode::read:  break;
         }
         return "read";
@@ -632,6 +634,8 @@ namespace ms::model
         if (name == "touch") return AutomationMode::touch;
         if (name == "latch") return AutomationMode::latch;
         if (name == "write") return AutomationMode::write;
+        if (name == "off") return AutomationMode::off;
+        if (name == "trim") return AutomationMode::trim;
         return AutomationMode::read;
     }
 

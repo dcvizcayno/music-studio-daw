@@ -95,6 +95,14 @@ namespace ms::app
         model::Id addInstrumentTrack (const juce::String& spec, double atBeat = 0.0);
         /** Adds an audio, MIDI, bus (with a new bus channel) or folder track after the selected one. */
         void addRecordTrack();
+        /** Track groups (ADR-0090). Ctrl-click headers to pick tracks; Ctrl+G groups the picked
+            tracks (else the tracks of the selected clips, with the selected track). */
+        void pickTrack (model::Id, bool add);
+        [[nodiscard]] bool isTrackPicked (model::Id) const;
+        [[nodiscard]] std::vector<model::Id> tracksToGroup() const;
+        void groupTracks();
+        /** Ctrl+Shift+G: ungroups the selected track's group, asking first when it has a bus. */
+        void ungroupTracks();
         void addTrackOfKind (model::TrackKind);
         /** Moves a just-added track after the selected one, into its folder. No checkpoint. */
         void placeAfterSelection (model::Id trackId);
@@ -177,6 +185,10 @@ namespace ms::app
         [[nodiscard]] int laneRowY (int laneIndex) const noexcept;
         /** A lane's row height (1 to 3 track rows, ADR-0040). */
         [[nodiscard]] int laneHeight (int laneIndex) const noexcept;
+        /** Per lane: the track index it sits under, -1 below the tracks, -2 folded away (ADR-0091). */
+        [[nodiscard]] const std::vector<int>& laneOwnerRows() const;
+        /** Height of the lanes shown under a track. */
+        [[nodiscard]] int underHeight (int trackIndex) const;
         /** Height of every shown track and lane row. */
         [[nodiscard]] int contentHeight() const noexcept;
         [[nodiscard]] double visibleBeats() const noexcept;
@@ -192,9 +204,12 @@ namespace ms::app
         Studio& studio;
         mutable std::vector<int> shownRows;   // cache for shownTracks(), checked against the song
         mutable std::vector<model::Id> shownRowsKey;
+        mutable std::vector<int> laneOwnerCache;   // cache for laneOwnerRows()
+        mutable bool laneOwnersDirty = true;
         Snap snap = Snap::bar;
         Tool tool = Tool::smart;
         bool ripple = false;
+        std::vector<model::Id> pickedTracks;   ///< Ctrl-clicked headers, for Ctrl+G (ADR-0090)
         std::vector<model::Id> clipSelection;
         model::editing::Range range;
         model::editing::Clipboard board;   ///< last Copy or Cut from this view

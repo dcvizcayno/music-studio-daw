@@ -100,7 +100,8 @@ namespace ms::model::arrangements
         clips left a group. */
     int ungroup (Project&, const std::vector<Id>& clips);
 
-    /** `clips` plus every clip in the same group as one of them, in song order. */
+    /** `clips` plus every clip in the same group as one of them, and the clips linked to them
+        by a track group that links edits (ADR-0090), in song order. */
     [[nodiscard]] std::vector<Id> withGroups (const Project&, const std::vector<Id>& clips);
 
     /** After copies were made (duplicate, paste): clips in `copies` that came from one group

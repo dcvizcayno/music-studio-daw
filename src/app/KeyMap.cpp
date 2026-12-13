@@ -184,6 +184,9 @@ namespace ms::app::keys
                 // FL playlist (ADR-0072): Shift+G groups clips, Alt+G ungroups, Ctrl+Alt+C consolidates
                 { both, ar, Action::groupClips, k ('g', shift) },
                 { both, ar, Action::ungroupClips, k ('g', alt) },
+                // Track groups (ADR-0090): Ctrl+G groups the picked tracks, Ctrl+Shift+G ungroups
+                { both, ar, Action::groupTracks, k ('g', cmd) },
+                { both, ar, Action::ungroupTracks, k ('g', cmd | shift) },
                 { both, ar, Action::consolidate, k ('c', cmd | alt) },
                 { both, ar, Action::consolidateFromStart, k ('c', cmd | alt | shift) },
 
@@ -321,6 +324,8 @@ namespace ms::app::keys
             { Scope::global, Action::pickerPanel, "picker panel (patterns and audio)" },
             { Scope::arrangement, Action::groupClips, "group clips" },
             { Scope::arrangement, Action::ungroupClips, "ungroup clips" },
+            { Scope::arrangement, Action::groupTracks, "group tracks (sum, link, fold)" },
+            { Scope::arrangement, Action::ungroupTracks, "ungroup tracks" },
             { Scope::arrangement, Action::consolidate, "consolidate to audio from the selection start" },
             { Scope::arrangement, Action::consolidateFromStart, "consolidate to audio from the song start" },
             { Scope::pianoRoll, Action::duplicate, "duplicate the selection" },

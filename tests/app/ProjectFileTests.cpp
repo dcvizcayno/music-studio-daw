@@ -3,6 +3,7 @@
 #include <ms/model/Lyrics.h>
 #include <ms/model/Takes.h>
 #include <ms/model/Routing.h>
+#include <ms/model/TrackGroups.h>
 #include <ms/model/Arrangements.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Launch.h>
@@ -1323,4 +1324,57 @@ TEST_CASE ("A record track survives a save and load (ADR-0089)", "[songfile][rec
     CHECK (loaded.tracks[1].recordTrack);
     CHECK (loaded.tracks[1].armed);
     (void) plain;
+}
+
+TEST_CASE ("Track groups survive a save and load (ADR-0090)", "[songfile][groups]")
+{
+    model::Project original;
+    original.tracks.clear();
+    const auto a = original.addTrack ("Kick in");
+    const auto b = original.addTrack ("Snare top");
+    model::groups::Options o;
+    o.name = "Drums";
+    o.linkEdits = false;
+    const auto g = model::groups::create (original, { a, b }, o);
+    REQUIRE (g != model::invalidId);
+    const auto json = app::projectToJson (original);
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.trackGroups.size() == 1);
+    CHECK (loaded.trackGroups[0] == original.trackGroups[0]);
+    CHECK (loaded.findTrack (a)->group == g);
+    CHECK (loaded.findTrack (b)->group == g);
+}
+
+TEST_CASE ("Lane trim, Off and Trim modes and folded lanes survive a save and load (ADR-0091)", "[songfile][automation]")
+{
+    model::Project original;
+    original.tracks.clear();
+    const auto t = original.addTrack ("Vocal");
+    original.findTrack (t)->lanesHidden = true;
+    model::AutomationLane l;
+    l.id = original.newId();
+    l.channel = 0;
+    l.mode = model::AutomationMode::trim;
+    l.trim = -3.5f;
+    l.setPoint ({ 0.0, 0.8f });
+    original.automation.push_back (l);
+    auto off = l;
+    off.id = original.newId();
+    off.target = model::AutomationTarget::pan;
+    off.channel = model::routing::giveTrackChannel (original, t);
+    REQUIRE (off.channel > 0);
+    off.mode = model::AutomationMode::off;
+    off.trim = 0.0f;
+    original.automation.push_back (off);
+    const auto json = app::projectToJson (original);
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.automation.size() == 2);
+    CHECK (loaded.automation[0].mode == model::AutomationMode::trim);
+    CHECK (loaded.automation[0].trim == -3.5f);
+    CHECK (loaded.automation[1].mode == model::AutomationMode::off);
+    CHECK (loaded.findTrack (t)->lanesHidden);
 }
