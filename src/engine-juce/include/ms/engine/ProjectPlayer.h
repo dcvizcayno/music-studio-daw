@@ -343,7 +343,8 @@ namespace ms::engine
         void renderPreview (float* const* outputs, int numOutputs, int numSamples) noexcept;
         void retirePreviewLocked();
 
-        void renderChunk (Snapshot&, float* const* outputs, int numOutputs, int offset, int numSamples, const juce::MidiBuffer* liveMidi) noexcept;
+        void renderChunk (Snapshot&, float* const* outputs, int numOutputs, int offset, int numSamples, const juce::MidiBuffer* liveMidi,
+                          int blockSamples) noexcept;
         void scheduleSegment (Snapshot&, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept;
         void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
         void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, double beatsPerBar,

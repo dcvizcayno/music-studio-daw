@@ -1991,3 +1991,35 @@ TEST_CASE ("Articulation maps move a plugin's notes by their timing offset (ADR-
     song.instruments.back().articulationMap = map;
     CHECK (onsetSeconds (song) == Catch::Approx (0.25).margin (0.01));
 }
+
+TEST_CASE ("A live note lands at its own sample when a tempo change cuts the block", "[player][midi]")
+{
+    // Audit M2: a block cut at a tempo change gave the live MIDI to its first part only, so a
+    // note later in the block was squeezed to the end of that part, early and off the grid.
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    model::Project song;
+    song.mixer[0].effects.clear();
+    const auto synth = song.addInstrument ("Keys", model::InstrumentKind::synth);
+    song.tempoPoints = { { 0.25, 90.0 } };   // at 120 BPM, beat 0.25 is sample 6000: block 23 is cut at 112
+    player.setProject (song);
+    player.setLiveInstrument (synth);
+    player.play();
+
+    constexpr int cutBlock = 6000 / block, noteAt = 200;
+    REQUIRE (cutBlock * block + 112 == 6000);
+    std::vector<float> l (block), r (block);
+    float* outs[2] { l.data(), r.data() };
+    int first = -1;
+    for (int b = 0; b < cutBlock + 4 && first < 0; ++b)
+    {
+        juce::MidiBuffer live;
+        if (b == cutBlock)
+            live.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 110), noteAt);
+        player.process (outs, 2, block, live);
+        for (int i = 0; i < block && first < 0; ++i)
+            if (std::fabs (l[static_cast<size_t> (i)]) > 1.0e-6f)
+                first = b * block + i;
+    }
+    CHECK (first == cutBlock * block + noteAt);
+}
