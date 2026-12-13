@@ -8,6 +8,20 @@ namespace ms::app::video
 {
     namespace
     {
+        /** FFmpeg's input arguments for a local file (audit M10): only the file protocol may be
+            opened, so a crafted path or a playlist inside the file cannot reach the network or
+            other protocols, and the "file:" prefix keeps a name such as "concat:..." a file name. */
+        juce::StringArray localInput (const juce::File& file)
+        {
+            return { "-protocol_whitelist", "file", "-i", "file:" + file.getFullPathName() };
+        }
+
+        juce::StringArray join (juce::StringArray a, const juce::StringArray& b)
+        {
+            a.addArray (b);
+            return a;
+        }
+
         /** Runs a program, collecting its standard output (binary safe). False on a start
             failure, a timeout or a non-zero exit; `error` then says which. */
         bool runForOutput (const juce::StringArray& args, int timeoutMs, juce::MemoryBlock& out, juce::String& error,
@@ -133,9 +147,9 @@ namespace ms::app::video
 
         juce::MemoryBlock out;
         juce::String error;
-        if (! runForOutput ({ tools.ffprobe.getFullPathName(), "-v", "error", "-select_streams", "v:0",
-                              "-show_entries", "stream=codec_name,width,height,avg_frame_rate,r_frame_rate,duration:format=duration",
-                              "-of", "json", file.getFullPathName() }, 15000, out, error, 1024 * 1024))
+        if (! runForOutput (join ({ tools.ffprobe.getFullPathName(), "-v", "error", "-select_streams", "v:0",
+                                    "-show_entries", "stream=codec_name,width,height,avg_frame_rate,r_frame_rate,duration:format=duration",
+                                    "-of", "json" }, localInput (file)), 15000, out, error, 1024 * 1024))
         {
             info.error = error;
             return info;
@@ -172,9 +186,10 @@ namespace ms::app::video
         width = std::clamp (width, 16, 3840) / 2 * 2;
         if (! tools.found())
             problem = "FFmpeg is not installed";
-        else if (runForOutput ({ tools.ffmpeg.getFullPathName(), "-v", "error", "-nostdin", "-ss", seconds3 (seconds),
-                                 "-i", file.getFullPathName(), "-an", "-sn", "-frames:v", "1",
-                                 "-vf", "scale=" + juce::String (width) + ":-2", "-f", "image2pipe", "-vcodec", "png", "-" },
+        else if (runForOutput (join (join ({ tools.ffmpeg.getFullPathName(), "-v", "error", "-nostdin", "-ss", seconds3 (seconds) },
+                                           localInput (file)),
+                                     { "-an", "-sn", "-frames:v", "1",
+                                       "-vf", "scale=" + juce::String (width) + ":-2", "-f", "image2pipe", "-vcodec", "png", "-" }),
                                15000, out, problem))
         {
             if (auto image = juce::ImageFileFormat::loadFrom (out.getData(), out.getSize()); image.isValid())
@@ -232,8 +247,10 @@ namespace ms::app::video
     {
         juce::ChildProcess child;
         const juce::String scale = "scale=" + juce::String (width) + ":" + juce::String (height) + ",fps=" + juce::String (fps, 3);
-        if (! child.start ({ tools.ffmpeg.getFullPathName(), "-v", "error", "-nostdin", "-ss", seconds3 (start), "-i", file.getFullPathName(),
-                             "-an", "-sn", "-vf", scale, "-pix_fmt", "bgra", "-f", "rawvideo", "-" }, juce::ChildProcess::wantStdOut))
+        if (! child.start (join (join ({ tools.ffmpeg.getFullPathName(), "-v", "error", "-nostdin", "-ss", seconds3 (start) },
+                                       localInput (file)),
+                                 { "-an", "-sn", "-vf", scale, "-pix_fmt", "bgra", "-f", "rawvideo", "-" }),
+                           juce::ChildProcess::wantStdOut))
         {
             ended.store (true);
             return;

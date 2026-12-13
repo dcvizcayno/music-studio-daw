@@ -1442,6 +1442,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - No new dependency: DPAPI is part of Windows (`crypt32`). The macOS Keychain and Linux Secret Service were not used, to avoid a new Linux library and to keep one storage path.
 - **Consequences:** A Windows settings file copied to another user or machine no longer carries a usable key; that user enters it again. On macOS and Linux the key is still plain text inside a private file, like an SSH key; anyone with the user's own account can read it.
 
+## ADR-0114: FFmpeg reads local files only, zip-bomb limits, no keys over plain http
+
+- **Status:** Accepted (13 Dec 2026). Security group from the 13 Dec audit (rest of M10).
+- **Context:** FFmpeg and FFprobe were given the video path from a song as their input, so a crafted path ("concat:", "http:", a playlist inside the file) could make them open other protocols or reach the network. `unzipProject()` checked entry names but had no limit on entries or unpacked size. A local model server on another computer could be given the API key over plain http.
+- **Decision:**
+  - Every FFmpeg and FFprobe input is passed as `-protocol_whitelist file -i file:<path>`, so only local files are opened, including anything the file itself refers to.
+  - `unzipProject()` takes `UnzipLimits` (default 50,000 entries, 32 GB unpacked, 256 MB left free on the disk) and refuses a zip over any of them before writing anything.
+  - `LocalModelSettings::checkUrl()` refuses a non-local `http://` server when a key is set: use https or remove the key.
+- **Consequences:** A project bigger than 32 GB cannot be unzipped from inside the app. A key-protected model server on another computer needs https.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

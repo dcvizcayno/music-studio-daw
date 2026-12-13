@@ -37,7 +37,16 @@ namespace ms::app
     /** Unpacks a zipped project into `folder` (made when missing, must be empty if it exists),
         turns its relative media paths into full paths inside that folder, saves the song there
         and returns it in `song`. Refuses entries that would land outside the folder. */
-    [[nodiscard]] core::Result unzipProject (const juce::File& zip, const juce::File& folder, juce::File& song);
+    /** What unzipProject() refuses before writing anything (audit M10: zip bombs). */
+    struct UnzipLimits
+    {
+        int maxEntries = 50000;
+        juce::int64 maxBytes = 32LL * 1024 * 1024 * 1024;     ///< total unpacked size
+        juce::int64 headroomBytes = 256LL * 1024 * 1024;      ///< free space left on the disk afterwards
+    };
+
+    [[nodiscard]] core::Result unzipProject (const juce::File& zip, const juce::File& folder, juce::File& song,
+                                             const UnzipLimits& limits = {});
 
     /** A new, empty folder for unpacking `zip` next to it ("Song", then "Song (2)"...). */
     [[nodiscard]] juce::File unzipFolderFor (const juce::File& zip);
