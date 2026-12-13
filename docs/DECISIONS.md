@@ -1337,6 +1337,22 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Matching the MIDI 1.0 port by name may miss a port with a very different name; the monitor shows notes arriving twice if so, and that port can be switched off by hand.
   - Tests: `tests/engine/UmpDecoderTests.cpp` (packet sizes; 16-bit velocity, per-note bend, pan and brightness on one note; MIDI 1.0 versions of note, controller, pitch bend, program with bank, pressure and a MIDI 1.0 packet; detail for another key or before the note ignored), `tests/model/RecordingTests.cpp` (details matched by key and order).
 
+## ADR-0107: Visual Studio EQ
+
+- **Status:** Accepted (13 Dec 2026). Increment E1 of the visual EQ, presets and MIDI 2.0 plan Daniel approved.
+- **Context:** Daniel mixes by eye, often with his speakers off, and asked for an EQ that looks like the large commercial EQs he uses: a big curve with colour-filled band shapes, numbered nodes, a live spectrum and a dB and Hz grid. It must be our own design, not a copy. The Studio EQ (ADR-0080) had fixed bands and a small graph inside the Frequency view.
+- **Decision:**
+  - Sound (E1a): the Studio EQ grows in place. Eight free bands are appended after the 29 existing parameters (shape, frequency, gain, width, slope, where), then Amount (0 to 200%, scales every band including the dynamic one), Match level (gain that brings the curve's average back to 0 dB) and Hear the change (plays only what the EQ adds or removes). Shapes: bell, low and high shelf, low and high cut at 12, 24 or 48 dB per octave (Butterworth), notch. Each free band works on the whole sound, the middle or the sides. Old songs read every new parameter at its default (off, 100%, off, off), so they sound the same. `maxParams` is now 96.
+  - The input of each Studio EQ is kept in a short lock-free ring (8192 samples) that the window reads on the UI thread; the audio thread never waits.
+  - Window (E1b): opening a Studio EQ from a mixer slot opens `StudioEqView` in a resizable window (1180 by 700, at least 900 by 560) instead of the parameter list. Header: Watch, Hear the change, the range (plus or minus 3, 6, 12 or 24 dB), Amount, Match level and Presets. The plot shows every band's shape filled in its frequency region's band colour, the total curve, numbered nodes (L, H and C for the earlier fixed bands when in use) with an M or S mark, and a bottom strip of band cards with "+ band (up to 8)".
+  - Editing: drag a node (Shift for gain only, Alt for frequency only), wheel for width, double-click the curve for a new bell, double-click a node to remove it, right-click for shape, where it works and slope; Tab, arrows and Delete from the keyboard. Every edit is an ordinary effect setting with one undo step.
+  - Watch mode reads the live input at 30 frames a second, with a dotted three-second peak hold. `dsp::spectrum::findHotSpots` labels at most three spots at least 5 dB above their neighbours half an octave either side, half an octave apart, named Ring when narrow and otherwise Boom, Build-up, Honk, Harsh or Fizz by region. Each label shows frequency, note name and dB above the neighbours, says when a band already dips it, and otherwise offers "+ Add a dip here", which adds a free bell there. The cursor reads out frequency, note and level. Labels never cover one another.
+  - Colours come from the band tokens and the look; nothing is hard-coded. All looks pass `node tools/design/contrast.mjs`.
+- **Consequences:**
+  - Tests: `tests/dsp/StudioEqTests.cpp` (80 parameters, free band shapes and slopes, mid and side, Amount, Match level, Hear the change, hot spots on a ring and a build-up). Screenshots `100-studio-eq-*` (Studio Night, Paper Atelier, Afterglow) show Watch mode holding what the demo chords played.
+  - Not yet (E2): Hits and Tails band modes, Linear phase, the 23 named presets and the Mid/Side presets.
+  - Not done: the Frequency view keeps its own compact graph; the hot-spot finder looks at one channel only, not at clashes between channels (that stays in the Frequency view).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

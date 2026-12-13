@@ -319,3 +319,45 @@ TEST_CASE ("Studio EQ Amount, Match level and Hear the change (ADR-0107)", "[dsp
         CHECK (sineGainDb (*fx, 1000.0) == Approx (0.0f).margin (0.3f));   // 2x - x = x at the centre
     }
 }
+
+TEST_CASE ("Spectrum hot spots: a ring and a build-up stand out, a flat spectrum has none", "[studioEq][spectrum]")
+{
+    constexpr int points = 360;
+    // Pink-like slope: -3 dB per octave from -30 dB at 20 Hz.
+    std::vector<float> levels (points);
+    for (int i = 0; i < points; ++i)
+        levels[static_cast<size_t> (i)] = -30.0f - 3.0f * static_cast<float> (std::log2 (spectrum::pointFrequency (i, points) / 20.0));
+    CHECK (spectrum::findHotSpots (levels).empty());
+
+    auto pointFor = [] (double hz)
+    {
+        int best = 0;
+        for (int i = 1; i < points; ++i)
+            if (std::abs (std::log2 (spectrum::pointFrequency (i, points) / hz)) < std::abs (std::log2 (spectrum::pointFrequency (best, points) / hz)))
+                best = i;
+        return best;
+    };
+    auto withRing = levels;
+    withRing[static_cast<size_t> (pointFor (650.0))] += 14.0f;   // one narrow spike
+    auto spots = spectrum::findHotSpots (withRing);
+    REQUIRE (spots.size() == 1);
+    CHECK (spots[0].hz == Approx (650.0).epsilon (0.03));
+    CHECK (spots[0].narrow);
+    CHECK (spots[0].name == "Ring");
+    CHECK (spots[0].excessDb > 10.0f);
+
+    // A broad hump around 250 Hz is a build-up, not a ring; both come back, low to high.
+    const auto centre = pointFor (250.0);
+    for (int k = -30; k <= 30; ++k)
+        withRing[static_cast<size_t> (centre + k)] += 13.0f * std::exp (-static_cast<float> (k * k) / 144.0f);
+    spots = spectrum::findHotSpots (withRing);
+    REQUIRE (spots.size() == 2);
+    CHECK (spots[0].hz == Approx (250.0).epsilon (0.05));
+    CHECK_FALSE (spots[0].narrow);
+    CHECK (spots[0].name == "Build-up");
+    CHECK (spots[1].name == "Ring");
+
+    // At most maxCount, the strongest kept.
+    CHECK (spectrum::findHotSpots (withRing, 1).size() == 1);
+    CHECK (spectrum::findHotSpots (withRing, 1)[0].name == "Ring");
+}

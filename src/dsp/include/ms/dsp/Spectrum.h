@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <vector>
 
 /** A frequency spectrum for display (ADR-0080): a Hann-windowed FFT of the latest samples, turned
@@ -22,4 +23,19 @@ namespace ms::dsp::spectrum
 
     /** The frequency of point i of `points` on the same axis. */
     [[nodiscard]] double pointFrequency (int i, int points, double lowHz = 20.0, double highHz = 20000.0) noexcept;
+
+    /** A spot that stands out of a spectrum (the Studio EQ's Watch mode, ADR-0107). */
+    struct HotSpot
+    {
+        double hz = 0.0;
+        float levelDb = 0.0f;
+        float excessDb = 0.0f;   ///< above the average of its neighbours half an octave either side
+        bool narrow = false;     ///< falls by half its excess within a sixth of an octave both sides
+        std::string name;        ///< "Ring" when narrow, else by region: Boom, Build-up, Honk, Harsh, Fizz
+    };
+
+    /** The spots of `levels` (on the log axis above) at least 5 dB over their neighbours, the
+        strongest first but at least half an octave apart, at most `maxCount`, returned low to high. */
+    [[nodiscard]] std::vector<HotSpot> findHotSpots (const std::vector<float>& levels, int maxCount = 3,
+                                                     double lowHz = 20.0, double highHz = 20000.0);
 }
