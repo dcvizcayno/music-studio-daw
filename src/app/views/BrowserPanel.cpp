@@ -1,4 +1,5 @@
 #include "BrowserPanel.h"
+#include "../ui/InstrumentIcons.h"
 
 #include "InstrumentPicker.h"
 
@@ -235,7 +236,11 @@ namespace ms::app
                         drawIcon (g, icons::star(), starBox, colour::textFaint, false);
                 }
 
-                drawIcon (g, item.icon, content.removeFromLeft (16).withSizeKeepingCentre (16, 16).toFloat(), item.colour);
+                {
+                    const auto box = content.removeFromLeft (16).withSizeKeepingCentre (16, 16).toFloat();
+                    if (! ui::drawInstrumentIcon (g, model::icons::find (item.instrumentIcon.toStdString()), box))
+                        drawIcon (g, item.icon, box, item.colour);
+                }
                 content.removeFromLeft (8);
 
                 const bool playing = item.type == Item::Type::audio && item.payload == owner.previewingPath && owner.studio.isPreviewing();
@@ -1179,6 +1184,7 @@ namespace ms::app
                     if (detail.isEmpty())
                         detail.add (juce::String (e.lengthSec, 1) + " s");
                     i.detail = detail.joinIntoString (", ");
+                    i.instrumentIcon = juce::String (std::string (model::icons::forSampleCategory (e.category).id));
                     collect (byCategory[e.category], i);
                 }
                 for (const auto c : model::samples::allCategories())
@@ -1187,7 +1193,11 @@ namespace ms::app
                     if (c == model::samples::Category::kick || c == model::samples::Category::snare)
                         for (const auto& b : builtinDrumStyles())
                             if (b.spec.startsWith (c == model::samples::Category::kick ? "kick:" : "snare:"))
-                                collect (section, builtinItem (b.label, b.spec, "built-in", true));
+                            {
+                                auto item = builtinItem (b.label, b.spec, "built-in", true);
+                                item.instrumentIcon = juce::String (std::string (model::icons::forSampleCategory (c).id));
+                                collect (section, item);
+                            }
                     auto& files = byCategory[c];
                     section.insert (section.end(), files.begin(), files.end());
                     if (! section.empty())

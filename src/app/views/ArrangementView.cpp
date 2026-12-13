@@ -1,4 +1,5 @@
 #include "ArrangementView.h"
+#include "../ui/InstrumentIcons.h"
 #include "FloatingStrip.h"
 #include "GroupDialog.h"
 
@@ -800,6 +801,14 @@ namespace ms::app
 
             // Output routing and clip count
             auto& song = owner.studio.project();
+
+            // The part's instrument icon (ADR-0097) before the name, or a plain dot in the track colour.
+            if (! iconArea.isEmpty()
+                && ! ui::drawInstrumentIcon (g, model::icons::forTrack (song, *t), iconArea.toFloat()))
+            {
+                g.setColour (c);
+                g.fillEllipse (iconArea.toFloat().withSizeKeepingCentre (7.0f, 7.0f));
+            }
             const auto ch = t->mixerChannel;
             const auto routing = ch > 0 && ch < static_cast<int> (song.mixer.size())
                 ? "Ch " + juce::String (ch) + "  " + juce::String::fromUTF8 (song.mixer[static_cast<size_t> (ch)].name.c_str())
@@ -942,6 +951,8 @@ namespace ms::app
             top.removeFromRight (4);
             muteButton.setBounds (top.removeFromRight (20).withHeight (18));
             top.removeFromRight (4);
+            iconArea = top.removeFromLeft (18).withHeight (18);
+            top.removeFromLeft (2);
             name.setBounds (top.withTrimmedLeft (-4));
         }
 
@@ -1296,6 +1307,7 @@ namespace ms::app
         bool resizing = false, resizeCheckpointed = false;
         int resizeStart = 0;
         int depth = 0;
+        juce::Rectangle<int> iconArea;   ///< the instrument icon before the name (ADR-0097)
         static constexpr int indentPerLevel = 12;
         bool dragging = false;
     };
