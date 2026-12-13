@@ -54,7 +54,16 @@ namespace ms::engine
             std::mutex lock;
             std::string defaultPath;
             std::map<std::string, std::weak_ptr<SoundFontBank>> banks;
-            std::map<std::string, std::string> failures;   // path -> why it did not load
+            /** Why a path did not load, and the file as it was then: a failure is only reused
+                while the file is unchanged, so a restored .sf2 or a remounted drive loads
+                without a restart (audit M7). */
+            struct Failure
+            {
+                std::string error;
+                bool existed = false;
+                juce::int64 size = 0, modified = 0;
+            };
+            std::map<std::string, Failure> failures;
         };
 
         Registry& registry()
@@ -115,17 +124,24 @@ namespace ms::engine
         if (const auto it = r.banks.find (path); it != r.banks.end())
             if (auto bank = it->second.lock())
                 return bank;
-        if (const auto it = r.failures.find (path); it != r.failures.end())
-        {
-            error = it->second;
-            return nullptr;
-        }
-
         // Read through JUCE so non-ASCII paths work everywhere, then parse from memory.
         const juce::File file (juce::String::fromUTF8 (path.c_str()));
+        const auto exists = file.existsAsFile();
+        const auto size = exists ? file.getSize() : 0;
+        const auto modified = exists ? file.getLastModificationTime().toMilliseconds() : 0;
+        if (const auto it = r.failures.find (path); it != r.failures.end())
+        {
+            if (it->second.existed == exists && it->second.size == size && it->second.modified == modified)
+            {
+                error = it->second.error;
+                return nullptr;
+            }
+            r.failures.erase (it);   // the file changed: try again
+        }
+
         juce::MemoryBlock data;
         tsf* loaded = nullptr;
-        if (! file.existsAsFile())
+        if (! exists)
             error = "the SoundFont " + file.getFileName().toStdString() + " is missing";
         else if (! file.loadFileAsData (data) || data.getSize() > static_cast<size_t> (std::numeric_limits<int>::max()))
             error = "cannot read " + file.getFileName().toStdString();
@@ -134,7 +150,7 @@ namespace ms::engine
 
         if (loaded == nullptr)
         {
-            r.failures[path] = error;
+            r.failures[path] = { error, exists, size, modified };
             return nullptr;
         }
         auto bank = std::make_shared<SoundFontBank> (loaded);

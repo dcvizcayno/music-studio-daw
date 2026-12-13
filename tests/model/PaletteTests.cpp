@@ -110,6 +110,13 @@ TEST_CASE ("Every one of the 48 icons is listed once and names find them", "[ico
     CHECK (icons::forName ("Acoustic Guitar (nylon)").id == "acoustic-guitar");
     CHECK (icons::forName ("Electric Bass (finger)").id == "bass-guitar");
     CHECK (icons::forName ("Tenor sax").id == "daw-saxophone");
+    // Audit M9: rule order.
+    CHECK (icons::forName ("Double Bass").id == "upright-bass");
+    CHECK (icons::forName ("Vox Double").id == "vocal-double");
+    CHECK (icons::forName ("Acoustic Bass Drum").id == "kick");
+    CHECK (icons::forName ("Acoustic Bass").id == "upright-bass");
+    CHECK (icons::forName ("EP").id == "electric-piano");
+    CHECK (icons::forName ("Piano Keys").id == "piano");
     CHECK (icons::forName ("Track 3").id.empty());
     CHECK (icons::forName ("").id.empty());
 

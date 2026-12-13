@@ -232,34 +232,56 @@ namespace ms::model::groups
 
     int moveLinkedVolume (Project& p, int channel, float oldGain, float newGain)
     {
-        if (channel <= 0 || oldGain <= 0.0f || newGain < 0.0f || std::abs (newGain - oldGain) < 1.0e-7f)
+        if (channel <= 0 || oldGain < 0.0f || newGain < 0.0f || std::abs (newGain - oldGain) < 1.0e-7f)
             return 0;
-        // Groups that link controls and have a member on this channel.
-        std::set<int> others;
-        for (const auto& g : p.trackGroups)
+        constexpr float maxGain = 1.25f;   // the fader's top (MixerChannel::volume)
+        std::set<int> moved;
+        for (auto& g : p.trackGroups)
         {
             if (! g.linkControls)
                 continue;
             std::vector<int> channels;
             for (const auto id : members (p, g.id))
                 for (const auto c : channelsOf (p, *p.findTrack (id)))
-                    channels.push_back (c);
+                    if (c > 0 && c < static_cast<int> (p.mixer.size()))
+                        channels.push_back (c);
             if (std::find (channels.begin(), channels.end(), channel) == channels.end())
                 continue;
-            for (const auto c : channels)
-                if (c != channel)
-                    others.insert (c);
-        }
-        const auto ratio = newGain / oldGain;
-        int moved = 0;
-        for (const auto c : others)
-            if (c < static_cast<int> (p.mixer.size()))
+            auto volumeOf = [&p] (int c) -> float& { return p.mixer[static_cast<size_t> (c)].volume; };
+
+            if (newGain <= 0.0f)
             {
-                auto& v = p.mixer[static_cast<size_t> (c)].volume;
-                v = newGain <= 0.0f ? 0.0f : std::clamp (v * ratio, 0.0f, 1.25f);
-                ++moved;
+                // Down to -inf: remember the balance, then silence every member (audit M8).
+                g.parkedLevels.clear();
+                for (const auto c : channels)
+                    g.parkedLevels[c] = (c == channel ? oldGain : volumeOf (c)) / std::max (oldGain, 1.0e-9f);
+                if (oldGain <= 0.0f)
+                    g.parkedLevels.clear();   // nothing to remember from silence
             }
-        return moved;
+            for (const auto c : channels)
+            {
+                if (c == channel || moved.count (c) > 0)
+                    continue;
+                auto& v = volumeOf (c);
+                if (newGain <= 0.0f)
+                    v = 0.0f;
+                else if (oldGain <= 0.0f)
+                {
+                    // Back from -inf: the balance from before, or nothing moves when there is none.
+                    const auto it = g.parkedLevels.find (c);
+                    const auto self = g.parkedLevels.find (channel);
+                    if (it == g.parkedLevels.end() || self == g.parkedLevels.end() || self->second <= 0.0f)
+                        continue;
+                    v = std::clamp (newGain * it->second / self->second, 0.0f, maxGain);
+                }
+                else
+                    v = std::clamp (v * (newGain / oldGain), 0.0f, maxGain);
+                moved.insert (c);
+            }
+            if (newGain > 0.0f)
+                g.parkedLevels.clear();
+        }
+        return static_cast<int> (moved.size());
     }
 
     std::vector<Id> linkedEditTracks (const Project& p, Id track)
