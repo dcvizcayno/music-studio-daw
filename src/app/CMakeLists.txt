@@ -4,10 +4,14 @@ target_include_directories(ms_songfile PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_songfile PUBLIC ms_model ms_core ms_juce)
 ms_enable_warnings(ms_songfile)
 
-# Per-user Setup settings (app.settings keys, folders), separate so tests can use them.
-add_library(ms_setup STATIC SetupSettings.cpp)
+# Per-user Setup settings (app.settings keys, folders) and stored credentials (audit H8),
+# separate so tests can use them.
+add_library(ms_setup STATIC SetupSettings.cpp Secrets.cpp)
 target_include_directories(ms_setup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_setup PUBLIC ms_juce)
+if(WIN32)
+    target_link_libraries(ms_setup PRIVATE crypt32)   # DPAPI
+endif()
 ms_enable_warnings(ms_setup)
 
 # Offline export (formats, stems, normalizing, Release Check), separate so tests can use it.

@@ -608,3 +608,12 @@ TEST_CASE ("Ollama's loaded models report how much sits in GPU memory", "[assist
     CHECK (ms::assistant::LocalModelClient::parseLoadedModels ("not json").empty());
     CHECK (ms::assistant::LocalModelClient::parseLoadedModels (R"({"models":[]})").empty());
 }
+
+TEST_CASE ("Keys sent in HTTP headers cannot add header lines of their own", "[assistant][security]")
+{
+    // Audit M10: a key pasted with a line break (or a crafted one) could inject a second header.
+    CHECK (headerValue ("  sk-abc123  ") == "sk-abc123");
+    CHECK (headerValue ("sk-abc\r\nX-Evil: 1") == "sk-abcX-Evil: 1");
+    CHECK (headerValue ("a\tb\nc\x7f" "d") == "abcd");
+    CHECK (headerValue ("\r\n").isEmpty());
+}

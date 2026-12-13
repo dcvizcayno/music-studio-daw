@@ -1431,6 +1431,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - CLAP parameter edits go through one atomic slot per parameter (last value before a block wins) and an "anything pending" flag, so `setParameter()` is safe from any thread. Up to 256 parameter events go out per block; the rest wait a block.
 - **Consequences:** Plugin-originated CLAP events (`out_events`: knob moves, gestures, MIDI out) are still dropped, so turning a plugin's own knobs is not yet recorded as automation and CLAP MIDI effects send nothing on. That needs a design for touch recording from plugin windows. The key is not delay-compensated against the keyed channel, as for built-ins.
 
+## ADR-0113: API keys protected at rest, safe header values
+
+- **Status:** Accepted (13 Dec 2026). Security group from the 13 Dec audit (H8, and the header part of M10).
+- **Context:** The co-producer keys (Anthropic `apiKey`, local server `localApiKey`) were stored as plain text in `assistant.settings`. On Windows nothing protected them. On macOS and Linux the file was saved with the default permissions and only then set to 0600, so it was briefly readable by other accounts. Keys also went into HTTP headers as typed, so a key containing a line break could add a header of its own.
+- **Decision:**
+  - New `Secrets.h` (in `ms_setup`). On Windows a key is encrypted with DPAPI for the signed-in user (with app-specific entropy) and stored as `<key>.protected`; the plain copy is removed. On macOS and Linux the settings folder is set to 0700 and the file to 0600 before and after every save, so other accounts cannot reach the file even while it is replaced.
+  - A plain key written by an earlier version still reads, and is encrypted on the first start on Windows.
+  - `assistant::headerValue()` trims a key and drops every control character before it goes into `x-api-key` or `Authorization`.
+  - No new dependency: DPAPI is part of Windows (`crypt32`). The macOS Keychain and Linux Secret Service were not used, to avoid a new Linux library and to keep one storage path.
+- **Consequences:** A Windows settings file copied to another user or machine no longer carries a usable key; that user enters it again. On macOS and Linux the key is still plain text inside a private file, like an SSH key; anyone with the user's own account can read it.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
