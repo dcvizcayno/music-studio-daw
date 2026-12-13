@@ -77,6 +77,12 @@ namespace ms::app
         matchButton.onClick = [this] { setValue (eq::matchLevelIndex, matchButton.getToggleState() ? 1.0f : 0.0f); edited (true); };
         addAndMakeVisible (matchButton);
 
+        linearButton.setTooltip ("Linear phase: the stereo bands change level without shifting timing, at the cost of about 90 ms of delay "
+                                 "(the mixer makes up for it). Mid, side, hits and tails bands stay as they are");
+        linearButton.setClickingTogglesState (true);
+        linearButton.onClick = [this] { setValue (eq::linearPhaseIndex, linearButton.getToggleState() ? 1.0f : 0.0f); edited (true); };
+        addAndMakeVisible (linearButton);
+
         std::vector<ui::Segmented::Item> items;
         for (const auto r : ranges)
             items.push_back ({ juce::String::fromUTF8 ("\xc2\xb1") + juce::String (juce::roundToInt (r)), {}, "Shows " + juce::String (juce::roundToInt (r)) + " dB above and below" });
@@ -169,6 +175,7 @@ namespace ms::app
 
         hearButton.setToggleState (settings.hearChange, juce::dontSendNotification);
         matchButton.setToggleState (settings.matchLevel, juce::dontSendNotification);
+        linearButton.setToggleState (settings.linearPhase, juce::dontSendNotification);
         if (! amountSlider.isMouseButtonDown())
             amountSlider.setValue (settings.amount * 100.0, juce::dontSendNotification);
         rebuildCurves();
@@ -543,16 +550,21 @@ namespace ms::app
     void StudioEqView::resized()
     {
         auto header = getLocalBounds().reduced (space::lg, 0).removeFromTop (headerHeight).withSizeKeepingCentre (getWidth() - 2 * space::lg, size::controlHeight);
-        header.removeFromLeft (220);   // title
+        // The title takes what the controls leave, up to 220 px; the Amount slider narrows first.
+        const auto controls = 84 + 132 + 112 + 176 + amountLabelWidth + 104 + 92 + 4 * space::sm + 2 * space::md;
+        const auto sliderWidth = std::clamp (header.getWidth() - controls - 120, 90, 150);
+        header.removeFromLeft (std::clamp (header.getWidth() - controls - sliderWidth, 0, 220));   // title
         presetsButton.setBounds (header.removeFromRight (92));
         header.removeFromRight (space::sm);
         matchButton.setBounds (header.removeFromRight (104));
         header.removeFromRight (space::sm);
-        amountSlider.setBounds (header.removeFromRight (150));
+        amountSlider.setBounds (header.removeFromRight (sliderWidth));
         header.removeFromRight (amountLabelWidth);   // "AMOUNT 100%" label
         header.removeFromRight (space::md);
         rangeBar->setBounds (header.removeFromRight (176));
         header.removeFromRight (space::md);
+        linearButton.setBounds (header.removeFromRight (112));
+        header.removeFromRight (space::sm);
         hearButton.setBounds (header.removeFromRight (132));
         header.removeFromRight (space::sm);
         watchButton.setBounds (header.removeFromRight (84));
@@ -573,7 +585,7 @@ namespace ms::app
         const auto& mixer = studio.project().mixer;
         const auto where = ch == 0 ? juce::String ("Master")
                                    : ch > 0 && ch < static_cast<int> (mixer.size()) ? juce::String::fromUTF8 (mixer[static_cast<size_t> (ch)].name.c_str()) : juce::String();
-        auto title = r.removeFromLeft (220);
+        auto title = r.withRight (std::max (r.getX(), watchButton.getX() - space::md));
         g.setColour (colour::text);
         g.setFont (font (type::title, Weight::semibold));
         g.drawText ("Studio EQ", title.removeFromLeft (84), juce::Justification::centredLeft);
@@ -829,6 +841,15 @@ namespace ms::app
                 g.setColour (place == eq::Place::stereo ? colour::textDim : c);
                 g.setFont (font (type::caption, Weight::semibold));
                 g.drawText (juce::String (eq::placeName (place)).toUpperCase(), chipArea, juce::Justification::centred);
+                if (const auto timing = settings.free[static_cast<size_t> (slot.index)].timing; timing != eq::Timing::always)
+                {
+                    top.removeFromRight (space::xs);
+                    const auto timingArea = top.removeFromRight (52).withSizeKeepingCentre (48, 16).toFloat();
+                    g.setColour (c);
+                    g.drawRoundedRectangle (timingArea, 8.0f, 1.0f);
+                    g.setFont (font (type::caption, Weight::semibold));
+                    g.drawText (juce::String (eq::timingName (timing)).toUpperCase(), timingArea, juce::Justification::centred);
+                }
             }
             g.setColour (colour::text);
             g.setFont (font (type::body, Weight::semibold));
@@ -1011,7 +1032,7 @@ namespace ms::app
         if (slot.kind == Slot::Kind::freeBand)
         {
             const auto& band = settings.free[static_cast<size_t> (slot.index)];
-            juce::PopupMenu shapes, places, slopes;
+            juce::PopupMenu shapes, places, slopes, timings;
             for (int s = 1; s <= 6; ++s)
                 shapes.addItem (100 + s, eq::shapeName (static_cast<eq::Shape> (s)), true, static_cast<int> (band.shape) == s);
             m.addSubMenu ("Shape", shapes);
@@ -1020,6 +1041,11 @@ namespace ms::app
                                              + (p == 0 ? " (the whole sound)" : p == 1 ? " (the centre)" : " (the width)"),
                                 true, static_cast<int> (band.place) == p);
             m.addSubMenu ("Works on", places);
+            for (int t = 0; t < 3; ++t)
+                timings.addItem (400 + t, juce::String (eq::timingName (static_cast<eq::Timing> (t)))
+                                              + (t == 0 ? " (every moment)" : t == 1 ? " (the start of each sound)" : " (what rings on after)"),
+                                 true, static_cast<int> (band.timing) == t);
+            m.addSubMenu ("When", timings);
             if (band.shape == eq::Shape::lowCut || band.shape == eq::Shape::highCut)
             {
                 for (int s = 0; s < 3; ++s)
@@ -1047,6 +1073,7 @@ namespace ms::app
             if (r > 100 && r <= 106) view.setValue (eq::freeShapeIndex (slot.index), static_cast<float> (r - 100));
             else if (r >= 200 && r < 203) view.setValue (eq::freePlaceIndex (slot.index), static_cast<float> (r - 200));
             else if (r >= 300 && r < 303) view.setValue (eq::freeSlopeIndex (slot.index), static_cast<float> (r - 300));
+            else if (r >= 400 && r < 403) view.setValue (eq::freeTimingIndex (slot.index), static_cast<float> (r - 400));
             view.studio.changed();
         });
     }

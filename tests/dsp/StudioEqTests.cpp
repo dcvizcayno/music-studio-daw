@@ -40,7 +40,10 @@ namespace
 TEST_CASE ("Studio EQ parameters: layout, ids and ranges", "[dsp][studioEq]")
 {
     const auto& specs = studioEq::specs();
-    REQUIRE (specs.size() == 80);
+    REQUIRE (specs.size() == 89);
+    CHECK (std::string (specs[static_cast<size_t> (studioEq::freeTimingIndex (0))].id) == "b1Timing");
+    CHECK (std::string (specs[static_cast<size_t> (studioEq::linearPhaseIndex)].id) == "linearPhase");
+    CHECK (specs[static_cast<size_t> (studioEq::linearPhaseIndex)].defaultValue == 0.0f);   // off in old songs
     REQUIRE (static_cast<int> (specs.size()) <= maxParams);
     std::set<std::string> ids;
     for (const auto& s : specs)
@@ -360,4 +363,81 @@ TEST_CASE ("Spectrum hot spots: a ring and a build-up stand out, a flat spectrum
     // At most maxCount, the strongest kept.
     CHECK (spectrum::findHotSpots (withRing, 1).size() == 1);
     CHECK (spectrum::findHotSpots (withRing, 1)[0].name == "Ring");
+}
+
+TEST_CASE ("Studio EQ linear phase: same curve, a symmetric impulse, the latency it reports", "[dsp][studioEq]")
+{
+    using studioEq::Shape;
+    auto values = withFree (0, Shape::bell, 1000.0f, 6.0f, 1.0f);
+    values[static_cast<size_t> (studioEq::freeFreqIndex (1))] = 80.0f;
+    values[static_cast<size_t> (studioEq::freeShapeIndex (1))] = static_cast<float> (Shape::lowCut);
+    values[static_cast<size_t> (studioEq::freeSlopeIndex (1))] = 1.0f;
+    auto minimum = eqWith (values);
+    CHECK (minimum->latencySamples() == 0);
+    values[static_cast<size_t> (studioEq::linearPhaseIndex)] = 1.0f;
+    auto linear = eqWith (values);
+    CHECK (linear->latencySamples() == studioEq::linearPhaseLatency);
+    const auto settings = studioEq::Settings::fromValues (values);
+    for (const double hz : { 60.0, 300.0, 1000.0, 4000.0 })
+    {
+        CHECK (sineGainDb (*linear, hz) == Approx (studioEq::responseDb (settings, hz)).margin (0.5));
+        linear->reset();
+    }
+
+    // An impulse comes out centred on the latency and mirrored around it.
+    constexpr int n = studioEq::linearPhaseLatency * 2 + 512;
+    std::vector<float> l (n, 0.0f), r (n, 0.0f);
+    l[0] = r[0] = 1.0f;
+    linear->reset();
+    linear->process (l.data(), r.data(), n, nullptr, nullptr, 120.0);
+    const auto peak = std::max_element (l.begin(), l.end(), [] (float a, float b) { return std::fabs (a) < std::fabs (b); }) - l.begin();
+    CHECK (peak == studioEq::linearPhaseLatency);
+    for (int k : { 1, 5, 40, 300 })
+        CHECK (l[static_cast<size_t> (peak + k)] == Approx (l[static_cast<size_t> (peak - k)]).margin (1.0e-4));
+    CHECK (r[static_cast<size_t> (peak)] == Approx (l[static_cast<size_t> (peak)]));
+
+    // Hear the change still nulls: dry waits as long as the filter does.
+    values[static_cast<size_t> (studioEq::hearChangeIndex)] = 1.0f;
+    values[static_cast<size_t> (studioEq::freeGainIndex (0))] = 0.0f;
+    values[static_cast<size_t> (studioEq::freeShapeIndex (1))] = 0.0f;
+    auto flat = eqWith (values);
+    CHECK (sineGainDb (*flat, 1000.0) < -40.0f);
+}
+
+TEST_CASE ("Studio EQ hits and tails: a band works on the attack or on what rings on", "[dsp][studioEq]")
+{
+    using studioEq::Shape;
+    // A 200 Hz tone that starts after 0.5 s of silence and holds for 1.5 s.
+    auto burstGains = [] (studioEq::Timing timing)
+    {
+        auto values = withFree (0, Shape::bell, 200.0f, 12.0f, 1.0f);
+        values[static_cast<size_t> (studioEq::freeTimingIndex (0))] = static_cast<float> (timing);
+        auto fx = eqWith (values);
+        constexpr int n = 96000;
+        std::vector<float> l (n, 0.0f), r (n, 0.0f), in (n, 0.0f);
+        for (int i = 24000; i < n; ++i)
+            in[static_cast<size_t> (i)] = static_cast<float> (0.1 * std::sin (2.0 * std::numbers::pi * 200.0 * i / 48000.0));
+        l = r = in;
+        for (int start = 0; start < n; start += 512)
+            fx->process (l.data() + start, r.data() + start, std::min (512, n - start), nullptr, nullptr, 120.0);
+        auto rmsDb = [&] (int from, int to)
+        {
+            double a = 0.0, b = 0.0;
+            for (int i = from; i < to; ++i)
+            {
+                a += l[static_cast<size_t> (i)] * l[static_cast<size_t> (i)];
+                b += in[static_cast<size_t> (i)] * in[static_cast<size_t> (i)];
+            }
+            return static_cast<float> (10.0 * std::log10 (a / b));
+        };
+        return std::pair { rmsDb (24000, 24000 + 480), rmsDb (72000, 96000) };   // the first 10 ms, and the held tone
+    };
+    const auto [hitAttack, hitTail] = burstGains (studioEq::Timing::hits);
+    const auto [tailAttack, tailTail] = burstGains (studioEq::Timing::tails);
+    const auto [allAttack, allTail] = burstGains (studioEq::Timing::always);
+    CHECK (allTail == Approx (12.0f).margin (0.5f));
+    CHECK (hitTail == Approx (0.0f).margin (0.5f));     // held: no boost
+    CHECK (hitAttack > 3.0f);                           // the attack is lifted
+    CHECK (tailTail == Approx (12.0f).margin (0.5f));
+    CHECK (tailAttack < hitAttack - 2.0f);
 }

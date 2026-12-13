@@ -42,6 +42,18 @@ namespace ms::dsp::studioEq
     [[nodiscard]] constexpr int freeQIndex (int b) noexcept { return freeShapeIndex (b) + 3; }
     [[nodiscard]] constexpr int freeSlopeIndex (int b) noexcept { return freeShapeIndex (b) + 4; }
     [[nodiscard]] constexpr int freePlaceIndex (int b) noexcept { return freeShapeIndex (b) + 5; }
+
+    /** When a free band works (ADR-0108): always, only on hits (the attack of each sound), or only on
+        tails (what rings on after the attack). Appended after Hear the change; defaults to always. */
+    enum class Timing : int { always, hits, tails };
+    [[nodiscard]] constexpr int freeTimingIndex (int b) noexcept { return hearChangeIndex + 1 + b; }
+    /** Linear phase (ADR-0108): the bands that are stereo and always on become one linear-phase
+        filter. Mid, side, hits, tails and the dynamic band stay as they are. Adds linearPhaseLatency. */
+    inline constexpr int linearPhaseIndex = hearChangeIndex + 1 + freeBandCount;
+    inline constexpr int linearPhaseTaps = 8192;
+    inline constexpr int linearPhaseBlock = 256;
+    inline constexpr int linearPhaseLatency = linearPhaseTaps / 2 + linearPhaseBlock;
+    [[nodiscard]] const char* timingName (Timing) noexcept;
     /** Cut slopes in dB per octave, by the slope parameter's value. */
     inline constexpr int cutSlopes[] { 12, 24, 48 };
     [[nodiscard]] const char* shapeName (Shape) noexcept;
@@ -70,6 +82,7 @@ namespace ms::dsp::studioEq
             float freq = 1000.0f, gain = 0.0f, q = 1.0f;
             int slope = 0;                ///< index into cutSlopes
             Place place = Place::stereo;
+            Timing timing = Timing::always;
             [[nodiscard]] bool active() const noexcept
             {
                 return shape == Shape::lowCut || shape == Shape::highCut || shape == Shape::notch
@@ -79,6 +92,7 @@ namespace ms::dsp::studioEq
         std::array<FreeBand, freeBandCount> free {};
         float amount = 1.0f;         ///< 0..2
         bool matchLevel = false, hearChange = false;
+        bool linearPhase = false;
 
         [[nodiscard]] static Settings fromValues (const std::vector<float>& values);
         [[nodiscard]] bool lowCutOn() const noexcept { return lowCut > cutOffLowHz + 0.5f; }

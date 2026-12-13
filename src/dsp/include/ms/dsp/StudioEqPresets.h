@@ -18,7 +18,11 @@ namespace ms::dsp::studioEq
         PresetBandKind kind = PresetBandKind::bell;
         float hz = 1000.0f;
         float db = 0.0f;       ///< gain; for the dynamic band, its range (below 0 dips when loud)
-        float q = 1.0f;        ///< bell and dynamic Q; for cuts the slope, 12 or 24 dB per octave
+        float q = 1.0f;        ///< bell and dynamic Q; for cuts the slope, 12, 24 or 48 dB per octave
+        /** Not stereo, or not always (ADR-0108): the band goes on a free band, in the order listed. */
+        Place place = Place::stereo;
+        Timing timing = Timing::always;
+        [[nodiscard]] bool needsFreeBand() const noexcept { return place != Place::stereo || timing != Timing::always; }
     };
 
     struct Preset
@@ -34,6 +38,7 @@ namespace ms::dsp::studioEq
     [[nodiscard]] const std::vector<std::string>& presetGroups();
 
     /** Parameter values in specs() order: the defaults with the preset's bands placed in. Bells take
-        bands 2 to 6 from low to high; the output level is taken from `keepOutputDb`. */
+        bands 2 to 6 from low to high; mid, side, hits and tails bands take free bands 1 to 8 in the
+        order listed; the output level is taken from `keepOutputDb`. */
     [[nodiscard]] std::vector<float> valuesFor (const Preset&, float keepOutputDb = 0.0f);
 }
