@@ -43,6 +43,12 @@ namespace ms::dsp::detail
             const auto w = 2 * std::numbers::pi * f / sr, c = std::cos (w), alpha = std::sin (w) / (2 * q);
             set (alpha, 0, -alpha, 1 + alpha, -2 * c, 1 - alpha);
         }
+        /** A notch: full cut at f, width from q. */
+        void notch (double sr, double f, double q) noexcept
+        {
+            const auto w = 2 * std::numbers::pi * f / sr, c = std::cos (w), alpha = std::sin (w) / (2 * q);
+            set (1, -2 * c, 1, 1 + alpha, -2 * c, 1 - alpha);
+        }
         void peak (double sr, double f, double q, double db) noexcept
         {
             const auto A = std::pow (10.0, db / 40.0), w = 2 * std::numbers::pi * f / sr, c = std::cos (w), alpha = std::sin (w) / (2 * q);

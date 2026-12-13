@@ -40,7 +40,7 @@ namespace
 TEST_CASE ("Studio EQ parameters: layout, ids and ranges", "[dsp][studioEq]")
 {
     const auto& specs = studioEq::specs();
-    REQUIRE (specs.size() == 29);
+    REQUIRE (specs.size() == 80);
     REQUIRE (static_cast<int> (specs.size()) <= maxParams);
     std::set<std::string> ids;
     for (const auto& s : specs)
@@ -163,4 +163,159 @@ TEST_CASE ("Studio EQ dynamic band moves only while its range is loud", "[dsp][s
     // A loud tone far from the band does not trigger it.
     auto far = make (-40.0f);
     CHECK (sineGainDb (*far, 200.0) == Approx (0.0f).margin (0.5f));
+}
+
+namespace
+{
+    std::vector<float> withFree (int band, studioEq::Shape shape, float freq, float gain, float q = 1.0f, int slope = 0,
+                                 studioEq::Place place = studioEq::Place::stereo)
+    {
+        auto v = defaults();
+        v[static_cast<size_t> (studioEq::freeShapeIndex (band))] = static_cast<float> (shape);
+        v[static_cast<size_t> (studioEq::freeFreqIndex (band))] = freq;
+        v[static_cast<size_t> (studioEq::freeGainIndex (band))] = gain;
+        v[static_cast<size_t> (studioEq::freeQIndex (band))] = q;
+        v[static_cast<size_t> (studioEq::freeSlopeIndex (band))] = static_cast<float> (slope);
+        v[static_cast<size_t> (studioEq::freePlaceIndex (band))] = static_cast<float> (place);
+        return v;
+    }
+
+    std::unique_ptr<Effect> eqWith (const std::vector<float>& values)
+    {
+        auto fx = studioEq::create();
+        fx->prepare (48000.0, 512);
+        for (size_t i = 0; i < values.size(); ++i)
+            fx->setParam (static_cast<int> (i), values[i]);
+        return fx;
+    }
+
+    /** Peak level in dB (relative to 0.25) of each side after a 1 kHz tone, left and right given as signs. */
+    std::pair<float, float> sidesDb (Effect& fx, float leftSign, float rightSign, double freq = 1000.0)
+    {
+        constexpr int n = 48000;
+        std::vector<float> l (n), r (n);
+        for (int i = 0; i < n; ++i)
+        {
+            const auto x = static_cast<float> (0.25 * std::sin (2.0 * std::numbers::pi * freq * i / 48000.0));
+            l[static_cast<size_t> (i)] = leftSign * x;
+            r[static_cast<size_t> (i)] = rightSign * x;
+        }
+        fx.process (l.data(), r.data(), n, nullptr, nullptr, 120.0);
+        double pl = 0.0, pr = 0.0;
+        for (int i = n / 2; i < n; ++i)
+        {
+            pl = std::max (pl, static_cast<double> (std::fabs (l[static_cast<size_t> (i)])));
+            pr = std::max (pr, static_cast<double> (std::fabs (r[static_cast<size_t> (i)])));
+        }
+        auto db = [] (double p) { return static_cast<float> (20.0 * std::log10 (std::max (p, 1.0e-9) / 0.25)); };
+        return { db (pl), db (pr) };
+    }
+}
+
+TEST_CASE ("Studio EQ free bands: off by default, shapes and slopes (ADR-0107)", "[dsp][studioEq]")
+{
+    using studioEq::Shape;
+    const auto& specs = studioEq::specs();
+    CHECK (std::string (specs[static_cast<size_t> (studioEq::freeShapeIndex (0))].id) == "b1Shape");
+    CHECK (std::string (specs[static_cast<size_t> (studioEq::freePlaceIndex (7))].id) == "b8Place");
+    CHECK (std::string (specs[static_cast<size_t> (studioEq::amountIndex)].id) == "amount");
+    CHECK (std::string (specs[static_cast<size_t> (studioEq::hearChangeIndex)].id) == "hearChange");
+    CHECK (choiceCount (specs[static_cast<size_t> (studioEq::freeShapeIndex (2))]) == 7);
+
+    auto bell = studioEq::Settings::fromValues (withFree (0, Shape::bell, 1000.0f, -6.0f, 2.0f));
+    CHECK (studioEq::responseDb (bell, 1000.0) == Approx (-6.0f).margin (0.05f));
+    CHECK (studioEq::freeBandResponseDb (bell, 0, 1000.0) == Approx (-6.0f).margin (0.05f));
+    CHECK (std::abs (studioEq::responseDb (bell, 100.0)) < 0.2f);
+    // A bell with no gain is off.
+    CHECK (studioEq::responseDb (studioEq::Settings::fromValues (withFree (0, Shape::bell, 1000.0f, 0.0f)), 1000.0) == Approx (0.0f).margin (0.01f));
+
+    for (int slope = 0; slope < 3; ++slope)
+    {
+        const auto cut = studioEq::Settings::fromValues (withFree (1, Shape::lowCut, 200.0f, 0.0f, 1.0f, slope));
+        CHECK (studioEq::responseDb (cut, 200.0) == Approx (-3.0f).margin (0.1f));
+        // One octave down: about 12, 24 or 48 dB lower than at the corner.
+        const auto drop = studioEq::responseDb (cut, 200.0) - studioEq::responseDb (cut, 100.0);
+        CHECK (drop == Approx (static_cast<float> (studioEq::cutSlopes[slope]) - 3.0f).margin (2.5f));
+    }
+    const auto high = studioEq::Settings::fromValues (withFree (2, Shape::highCut, 5000.0f, 0.0f, 1.0f, 1));
+    CHECK (studioEq::responseDb (high, 20000.0) < -40.0f);
+    CHECK (std::abs (studioEq::responseDb (high, 500.0)) < 0.1f);
+
+    const auto notch = studioEq::Settings::fromValues (withFree (3, Shape::notch, 3000.0f, 0.0f, 8.0f));
+    CHECK (studioEq::responseDb (notch, 3000.0) < -40.0f);
+    CHECK (std::abs (studioEq::responseDb (notch, 1500.0)) < 0.3f);
+
+    const auto shelf = studioEq::Settings::fromValues (withFree (4, Shape::highShelf, 8000.0f, 4.0f));
+    CHECK (studioEq::responseDb (shelf, 18000.0) == Approx (4.0f).margin (0.5f));
+
+    // The processor matches the drawn curve.
+    auto fx = eqWith (withFree (0, Shape::bell, 1000.0f, -6.0f, 2.0f));
+    CHECK (sineGainDb (*fx, 1000.0) == Approx (-6.0f).margin (0.2f));
+}
+
+TEST_CASE ("Studio EQ free bands can work on the middle or the sides only (ADR-0107)", "[dsp][studioEq]")
+{
+    using studioEq::Shape;
+    using studioEq::Place;
+    // A -12 dB bell on the middle: a centred tone (same on both sides) drops, a side-only tone does not.
+    {
+        auto fx = eqWith (withFree (0, Shape::bell, 1000.0f, -12.0f, 1.0f, 0, Place::mid));
+        const auto [l, r] = sidesDb (*fx, 1.0f, 1.0f);
+        CHECK (l == Approx (-12.0f).margin (0.3f));
+        CHECK (r == Approx (-12.0f).margin (0.3f));
+    }
+    {
+        auto fx = eqWith (withFree (0, Shape::bell, 1000.0f, -12.0f, 1.0f, 0, Place::mid));
+        const auto [l, r] = sidesDb (*fx, 1.0f, -1.0f);
+        CHECK (l == Approx (0.0f).margin (0.2f));
+        CHECK (r == Approx (0.0f).margin (0.2f));
+    }
+    // On the sides it is the other way round.
+    {
+        auto fx = eqWith (withFree (0, Shape::bell, 1000.0f, -12.0f, 1.0f, 0, Place::side));
+        CHECK (sidesDb (*fx, 1.0f, 1.0f).first == Approx (0.0f).margin (0.2f));
+    }
+    {
+        auto fx = eqWith (withFree (0, Shape::bell, 1000.0f, -12.0f, 1.0f, 0, Place::side));
+        CHECK (sidesDb (*fx, 1.0f, -1.0f).first == Approx (-12.0f).margin (0.3f));
+    }
+}
+
+TEST_CASE ("Studio EQ Amount, Match level and Hear the change (ADR-0107)", "[dsp][studioEq]")
+{
+    using studioEq::Shape;
+    auto values = withFree (0, Shape::bell, 1000.0f, 6.0f, 1.0f);
+    values[static_cast<size_t> (studioEq::gainIndex (3))] = 3.0f;   // and an old band, at 1 kHz too
+    values[static_cast<size_t> (studioEq::amountIndex)] = 50.0f;
+    CHECK (studioEq::responseDb (studioEq::Settings::fromValues (values), 1000.0) == Approx (4.5f).margin (0.1f));
+    values[static_cast<size_t> (studioEq::amountIndex)] = 200.0f;
+    CHECK (studioEq::responseDb (studioEq::Settings::fromValues (values), 1000.0) == Approx (18.0f).margin (0.2f));
+    values[static_cast<size_t> (studioEq::amountIndex)] = 0.0f;
+    CHECK (studioEq::responseDb (studioEq::Settings::fromValues (values), 1000.0) == Approx (0.0f).margin (0.01f));
+
+    // Match level: a broad boost comes back to about 0 dB on average.
+    auto broad = withFree (0, Shape::bell, 1000.0f, 9.0f, 0.4f);
+    auto s = studioEq::Settings::fromValues (broad);
+    CHECK (studioEq::matchGainDb (s) < -3.0f);
+    broad[static_cast<size_t> (studioEq::matchLevelIndex)] = 1.0f;
+    s = studioEq::Settings::fromValues (broad);
+    double sum = 0.0;
+    int n = 0;
+    for (double f = 50.0; f <= 10100.0; f *= std::pow (2.0, 1.0 / 3.0), ++n)
+        sum += studioEq::responseDb (s, f);
+    CHECK (sum / n == Approx (0.0).margin (0.05));
+
+    // Hear the change: a flat EQ gives silence, a 6 dB bell gives what it added (about 0.25 x (2 - 1)).
+    {
+        auto flat = defaults();
+        flat[static_cast<size_t> (studioEq::hearChangeIndex)] = 1.0f;
+        auto fx = eqWith (flat);
+        CHECK (sineGainDb (*fx, 1000.0) < -100.0f);
+    }
+    {
+        auto bell = withFree (0, Shape::bell, 1000.0f, 6.0206f, 1.0f);
+        bell[static_cast<size_t> (studioEq::hearChangeIndex)] = 1.0f;
+        auto fx = eqWith (bell);
+        CHECK (sineGainDb (*fx, 1000.0) == Approx (0.0f).margin (0.3f));   // 2x - x = x at the centre
+    }
 }
