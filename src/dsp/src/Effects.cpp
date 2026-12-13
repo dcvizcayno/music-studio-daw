@@ -122,6 +122,24 @@ namespace ms::dsp
             P { "output", "Output", "dB", -24.0f, 6.0f, -3.0f },
             P { "mix",    "Mix",    "%",  0.0f, 1.0f, 1.0f } };
 
+        const std::vector<ParamSpec> deEsserSpecs {
+            P { "freq",      "Frequency", "Hz", 2000.0f, 12000.0f, 6500.0f, true },
+            P { "threshold", "Threshold", "dB", -60.0f, 0.0f, -28.0f },
+            P { "range",     "Range",     "dB", -24.0f, 0.0f, -8.0f },   // the most it turns down
+            P { "wide",      "Whole",     "",   0.0f, 1.0f, 0.0f, false, true },   // off: only the highs go down
+            P { "listen",    "Listen",    "",   0.0f, 1.0f, 0.0f, false, true } }; // hear what is detected
+        const std::vector<ParamSpec> transientSpecs {
+            P { "attack",  "Attack",  "%",  -1.0f, 1.0f, 0.0f },     // -100% softer .. +100% punchier
+            P { "sustain", "Sustain", "%",  -1.0f, 1.0f, 0.0f },
+            P { "output",  "Output",  "dB", -12.0f, 12.0f, 0.0f },
+            P { "mix",     "Mix",     "%",  0.0f, 1.0f, 1.0f } };
+        const std::vector<ParamSpec> softClipperSpecs {
+            P { "drive",    "Drive",    "dB", 0.0f, 24.0f, 0.0f },
+            P { "ceiling",  "Ceiling",  "dB", -12.0f, 0.0f, -0.3f },
+            P { "softness", "Softness", "%",  0.0f, 1.0f, 0.5f },
+            P { "output",   "Output",   "dB", -12.0f, 6.0f, 0.0f },
+            P { "mix",      "Mix",      "%",  0.0f, 1.0f, 1.0f } };
+
         // ---------------------------------------------------------------------------------- EQ
         class Eq final : public Effect
         {
@@ -778,6 +796,173 @@ namespace ms::dsp
             double sampleRate = 48000.0, sweep = 0.0;
             std::array<DelayLine, 2> lines;
         };
+
+        // ---------------------------------------------------------------------------------- de-esser
+        /** Listens to the highs above the frequency on the left and right mix, and when they pass the
+            threshold turns them down by up to the range. Split mode lowers only the highs, split
+            from the lows by a Linkwitz-Riley crossover (the two halves stay in phase, so with no
+            reduction the level is flat at every frequency). Whole mode lowers the full signal.
+            Listen plays the split-off highs alone. */
+        class DeEsser final : public Effect
+        {
+        public:
+            DeEsser() : Effect (EffectType::deEsser) {}
+            void prepare (double sr, int) override { sampleRate = sr; reset(); }
+            void reset() noexcept override
+            {
+                for (auto& ch : lows) for (auto& b : ch) b.clear();
+                for (auto& ch : highs) for (auto& b : ch) b.clear();
+                detector.clear();
+                envelope = 0.0f;
+                gainDb = 0.0f;
+                lastFreq = -1.0f;
+                reduction.store (0.0f, std::memory_order_relaxed);
+            }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto freq = std::clamp (param (0), 2000.0f, static_cast<float> (sampleRate * 0.4));
+                if (freq != lastFreq)
+                {
+                    lastFreq = freq;
+                    for (auto& ch : lows) for (auto& b : ch) b.lowPass (sampleRate, freq, 0.7071);
+                    for (auto& ch : highs) for (auto& b : ch) b.highPass (sampleRate, freq, 0.7071);
+                    detector.highPass (sampleRate, freq, 0.7071);
+                }
+                const auto threshold = param (1);
+                const auto range = -std::clamp (param (2), -24.0f, 0.0f);
+                const bool wide = param (3) >= 0.5f, listen = param (4) >= 0.5f;
+                const auto attack = timeCoef (0.5f, sampleRate), release = timeCoef (60.0f, sampleRate);
+                const auto smooth = timeCoef (1.0f, sampleRate);
+                float deepest = 0.0f;
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto level = std::fabs (detector.run (0.5f * (l[i] + r[i])));
+                    envelope += (level - envelope) * (level > envelope ? attack : release);
+                    // 4:1 above the threshold, never more than the range.
+                    const auto over = gainToDb (envelope) - threshold;
+                    const auto target = over > 0.0f ? -std::min (range, over * 0.75f) : 0.0f;
+                    gainDb += (target - gainDb) * smooth;
+                    deepest = std::min (deepest, gainDb);
+                    const auto g = dbToGain (gainDb);
+                    if (wide && ! listen)
+                    {
+                        l[i] *= g;
+                        r[i] *= g;
+                        continue;
+                    }
+                    float* io[2] = { l + i, r + i };
+                    for (size_t c = 0; c < 2; ++c)
+                    {
+                        const auto x = *io[c];
+                        const auto lo = lows[c][1].run (lows[c][0].run (x));
+                        const auto hi = highs[c][1].run (highs[c][0].run (x));
+                        *io[c] = listen ? hi : lo + hi * g;
+                    }
+                }
+                reduction.store (deepest, std::memory_order_relaxed);
+            }
+
+        private:
+            double sampleRate = 48000.0;
+            std::array<std::array<Biquad, 2>, 2> lows {}, highs {};   // [channel][stage]: LR4 = two Butterworth stages
+            Biquad detector {};
+            float envelope = 0.0f, gainDb = 0.0f, lastFreq = -1.0f;
+        };
+
+        // ---------------------------------------------------------------------------------- transient shaper
+        /** Level-independent attack and sustain control. Two followers on the louder channel: a fast
+            one and one with a slow attack. Their gap in dB is large at a hit's start (the attack)
+            and a follower with a slow release against the fast one is large in the tail (the
+            sustain). Each gap, scaled by its percentage, becomes gain, so quiet and loud hits are
+            shaped alike. No threshold to set. */
+        class TransientShaper final : public Effect
+        {
+        public:
+            TransientShaper() : Effect (EffectType::transientShaper) {}
+            void prepare (double sr, int) override { sampleRate = sr; reset(); }
+            void reset() noexcept override { fast = slowAttack = slowRelease = 0.0f; gainDb = 0.0f; }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto attackAmount = std::clamp (param (0), -1.0f, 1.0f);
+                const auto sustainAmount = std::clamp (param (1), -1.0f, 1.0f);
+                const auto output = dbToGain (param (2));
+                const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                const auto quick = timeCoef (0.3f, sampleRate), mid = timeCoef (60.0f, sampleRate);
+                const auto slowRise = timeCoef (25.0f, sampleRate), longFall = timeCoef (400.0f, sampleRate);
+                const auto smooth = timeCoef (0.5f, sampleRate);
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto x = std::max (std::fabs (l[i]), std::fabs (r[i]));
+                    fast += (x - fast) * (x > fast ? quick : mid);
+                    slowAttack += (x - slowAttack) * (x > slowAttack ? slowRise : mid);
+                    slowRelease += (x - slowRelease) * (x > slowRelease ? quick : longFall);
+                    float target = 0.0f;
+                    if (fast > 1.0e-5f)
+                    {
+                        const auto attackGap = std::max (0.0f, gainToDb (fast) - gainToDb (std::max (slowAttack, 1.0e-6f)));
+                        const auto sustainGap = std::max (0.0f, gainToDb (slowRelease) - gainToDb (fast));
+                        target = std::clamp (attackAmount * attackGap * 1.5f + sustainAmount * std::min (sustainGap, 24.0f), -18.0f, 18.0f);
+                    }
+                    gainDb += (target - gainDb) * smooth;
+                    const auto g = dbToGain (gainDb) * output;
+                    l[i] = l[i] * (1.0f - mix) + l[i] * g * mix;
+                    r[i] = r[i] * (1.0f - mix) + r[i] * g * mix;
+                }
+            }
+
+        private:
+            double sampleRate = 48000.0;
+            float fast = 0.0f, slowAttack = 0.0f, slowRelease = 0.0f, gainDb = 0.0f;
+        };
+
+        // ---------------------------------------------------------------------------------- soft clipper
+        /** Rounds peaks off before they reach the ceiling: straight below the knee, then a tanh
+            curve that approaches the ceiling and never passes it. Softness moves the knee from the
+            ceiling (0: a hard clip) down to the middle (1). It works on samples with no
+            oversampling, so very high drive adds some aliasing; the limiter after it catches peaks
+            between samples. */
+        class SoftClipper final : public Effect
+        {
+        public:
+            SoftClipper() : Effect (EffectType::softClipper) {}
+            void prepare (double, int) override { reset(); }
+            void reset() noexcept override { reduction.store (0.0f, std::memory_order_relaxed); }
+
+            /** The curve on a level already divided by the ceiling: |result| < 1 always. */
+            static float shape (float u, float knee) noexcept
+            {
+                const auto a = std::fabs (u);
+                if (a <= knee)
+                    return u;
+                const auto room = 1.0f - knee;
+                const auto y = room <= 1.0e-4f ? 1.0f : knee + room * std::tanh ((a - knee) / room);
+                return std::copysign (std::min (y, 1.0f), u);
+            }
+
+            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
+            {
+                const auto drive = dbToGain (param (0));
+                const auto ceiling = dbToGain (std::clamp (param (1), -12.0f, 0.0f));
+                const auto knee = 1.0f - 0.5f * std::clamp (param (2), 0.0f, 1.0f);
+                const auto output = dbToGain (param (3));
+                const auto mix = std::clamp (param (4), 0.0f, 1.0f);
+                float deepest = 0.0f;
+                float* io[2] = { l, r };
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const auto x = io[c][i];
+                        const auto driven = x * drive;
+                        const auto wet = shape (driven / ceiling, knee) * ceiling;
+                        if (std::fabs (driven) > 1.0e-6f)
+                            deepest = std::min (deepest, gainToDb (std::fabs (wet) / std::fabs (driven)));
+                        io[c][i] = (x * (1.0f - mix) + wet * mix) * output;
+                    }
+                reduction.store (deepest, std::memory_order_relaxed);
+            }
+        };
     }
 
     // -------------------------------------------------------------------------------------- public
@@ -797,6 +982,9 @@ namespace ms::dsp
             case EffectType::phaser:     return "phaser";
             case EffectType::pitchShift: return "pitchShift";
             case EffectType::studioEq:   return "studioEq";
+            case EffectType::deEsser:    return "deEsser";
+            case EffectType::transientShaper: return "transientShaper";
+            case EffectType::softClipper: return "softClipper";
         }
         return "eq";
     }
@@ -817,6 +1005,9 @@ namespace ms::dsp
             case EffectType::phaser:     return "Phaser";
             case EffectType::pitchShift: return "Pitch shifter";
             case EffectType::studioEq:   return "Studio EQ";
+            case EffectType::deEsser:    return "De-esser";
+            case EffectType::transientShaper: return "Transient shaper";
+            case EffectType::softClipper: return "Soft clipper";
         }
         return "EQ";
     }
@@ -836,7 +1027,10 @@ namespace ms::dsp
             case EffectType::filter:     return "Resonant low-pass filter, 12 or 24 dB per octave, for sweeps and darkening.";
             case EffectType::phaser:     return "Sweeping notches from six all-pass stages, with feedback for resonance.";
             case EffectType::pitchShift: return "Shifts pitch by semitones and cents, keeping the timing.";
-            case EffectType::studioEq:   return "Low and high cut, low and high shelf and five bells, one in each frequency band.";
+            case EffectType::studioEq:   return "Low and high cut, low and high shelf, five bells and a dynamic band that moves only when a range gets loud.";
+            case EffectType::deEsser:    return "Turns down harsh s and t sounds above a frequency when they pass the threshold.";
+            case EffectType::transientShaper: return "Makes the start of each hit punchier or softer and its tail longer or shorter, at any level.";
+            case EffectType::softClipper: return "Rounds off peaks below a ceiling for loudness without a limiter's pumping.";
         }
         return "";
     }
@@ -867,6 +1061,9 @@ namespace ms::dsp
             case EffectType::phaser:     return phaserSpecs;
             case EffectType::pitchShift: return pitchShiftSpecs;
             case EffectType::studioEq:   return studioEq::specs();
+            case EffectType::deEsser:    return deEsserSpecs;
+            case EffectType::transientShaper: return transientSpecs;
+            case EffectType::softClipper: return softClipperSpecs;
         }
         return eqSpecs;
     }
@@ -917,6 +1114,9 @@ namespace ms::dsp
             case EffectType::phaser:     return std::make_unique<Phaser>();
             case EffectType::pitchShift: return std::make_unique<PitchShift>();
             case EffectType::studioEq:   return studioEq::create();
+            case EffectType::deEsser:    return std::make_unique<DeEsser>();
+            case EffectType::transientShaper: return std::make_unique<TransientShaper>();
+            case EffectType::softClipper: return std::make_unique<SoftClipper>();
         }
         return nullptr;
     }

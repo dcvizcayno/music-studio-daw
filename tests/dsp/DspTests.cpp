@@ -415,3 +415,109 @@ TEST_CASE ("phaser colours the sound, feedback deepens it, dry mix is the input"
     CHECK (difference (1.0f, 0.0f) > 0.02);
     CHECK (difference (1.0f, 0.9f) != Approx (difference (1.0f, 0.0f)).margin (0.005));
 }
+
+TEST_CASE ("de-esser turns down loud highs, leaves lows and quiet highs alone", "[dsp][fx]")
+{
+    auto gainAt = [] (double freq, float amplitude, bool wide = false)
+    {
+        auto fx = make (EffectType::deEsser);
+        set (*fx, "freq", 5000.0f);
+        set (*fx, "threshold", -30.0f);
+        set (*fx, "range", -10.0f);
+        set (*fx, "wide", wide ? 1.0f : 0.0f);
+        auto s = sine (48000.0, 0.5, freq, amplitude);
+        // RMS, not peak: 8 kHz at 48 kHz samples the peak at a phase the crossover moves.
+        const auto dry = rmsOf (s.l, 12000);
+        run (*fx, s);
+        return 20.0f * std::log10 (rmsOf (s.l, 12000) / dry);
+    };
+    CHECK (gainAt (8000.0, 0.5f) < -6.0f);                          // loud sibilance: down
+    CHECK (gainAt (8000.0, 0.5f) > -10.5f);                         // never past the range
+    CHECK (gainAt (8000.0, 0.005f) == Approx (0.0f).margin (0.2f)); // quiet: untouched
+    CHECK (gainAt (200.0, 0.5f) == Approx (0.0f).margin (0.2f));    // lows do not trigger it
+    // With no reduction the crossover keeps the level flat, also right at its frequency.
+    for (const double f : { 1000.0, 5000.0, 8000.0 })
+    {
+        auto fx = make (EffectType::deEsser);
+        set (*fx, "freq", 5000.0f);
+        set (*fx, "range", 0.0f);
+        auto s = sine (48000.0, 0.3, f, 0.5f);
+        const auto dry = rmsOf (s.l, 4800);
+        run (*fx, s);
+        INFO (f << " Hz");
+        CHECK (20.0f * std::log10 (rmsOf (s.l, 4800) / dry) == Approx (0.0f).margin (0.1f));
+    }
+    CHECK (gainAt (8000.0, 0.5f, true) < -6.0f);                    // whole mode also reduces
+}
+
+TEST_CASE ("transient shaper lifts or softens the start of a hit at any level", "[dsp][fx]")
+{
+    // A decaying 100 Hz hit every quarter second.
+    auto hits = [] (float level)
+    {
+        Stereo s (48000);
+        for (size_t i = 0; i < s.l.size(); ++i)
+        {
+            const auto t = static_cast<double> (i % 12000) / 48000.0;
+            s.l[i] = s.r[i] = level * static_cast<float> (std::exp (-t * 20.0) * std::sin (twoPi * 100.0 * t));
+        }
+        return s;
+    };
+    auto shape = [&] (float attack, float sustain, float level)
+    {
+        auto fx = make (EffectType::transientShaper);
+        set (*fx, "attack", attack);
+        set (*fx, "sustain", sustain);
+        auto s = hits (level);
+        const auto dry = s;
+        run (*fx, s);
+        // Start of the last hit (first 5 ms) and its tail (100 to 200 ms), relative to the input.
+        auto ratio = [&] (size_t from, size_t to)
+        {
+            double a = 0.0, b = 0.0;
+            for (size_t i = from; i < to; ++i) { a += s.l[i] * s.l[i]; b += dry.l[i] * dry.l[i]; }
+            return 10.0 * std::log10 (a / std::max (b, 1.0e-20));
+        };
+        return std::pair { ratio (36000, 36240), ratio (36000 + 4800, 36000 + 9600) };
+    };
+    const auto neutral = shape (0.0f, 0.0f, 0.5f);
+    CHECK (neutral.first == Approx (0.0).margin (0.01));
+    CHECK (neutral.second == Approx (0.0).margin (0.01));
+    const auto punch = shape (1.0f, 0.0f, 0.5f);
+    CHECK (punch.first > 2.0);
+    const auto soft = shape (-1.0f, 0.0f, 0.5f);
+    CHECK (soft.first < -2.0);
+    const auto longer = shape (0.0f, 1.0f, 0.5f);
+    CHECK (longer.second > 2.0);
+    const auto shorter = shape (0.0f, -1.0f, 0.5f);
+    CHECK (shorter.second < -2.0);
+    // Level-independent: a hit 30 dB quieter is shaped the same.
+    CHECK (shape (1.0f, 0.0f, 0.016f).first == Approx (punch.first).margin (0.5));
+}
+
+TEST_CASE ("soft clipper never passes its ceiling and leaves quiet audio alone", "[dsp][fx]")
+{
+    auto fx = make (EffectType::softClipper);
+    set (*fx, "drive", 12.0f);
+    set (*fx, "ceiling", -1.0f);
+    auto s = sine (48000.0, 0.2, 100.0, 0.9f);
+    run (*fx, s);
+    CHECK (peakDb (s.l) <= -1.0f + 1.0e-3f);
+    CHECK (fx->gainReductionDb() < -6.0f);
+
+    auto clean = make (EffectType::softClipper);
+    auto q = sine (48000.0, 0.2, 100.0, 0.1f);   // -20 dBFS, below the knee
+    const auto dry = q.l;
+    run (*clean, q);
+    float worst = 0.0f;
+    for (size_t i = 0; i < q.l.size(); ++i) worst = std::max (worst, std::fabs (q.l[i] - dry[i]));
+    CHECK (worst < 1.0e-6f);
+
+    // Softness 0 is a hard clip at the ceiling; 1 starts rounding at half the ceiling.
+    auto hard = make (EffectType::softClipper);
+    set (*hard, "softness", 0.0f);
+    set (*hard, "ceiling", 0.0f);
+    auto h = sine (48000.0, 0.1, 100.0, 0.9f);
+    run (*hard, h);
+    CHECK (peakDb (h.l) == Approx (20.0f * std::log10 (0.9f)).margin (0.01f));
+}

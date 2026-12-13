@@ -43,6 +43,12 @@ namespace ms::dsp::studioEq
                 if (! isShelf (static_cast<int> (b)))
                     s.push_back ({ qIds[b], qNames[b], "", minQ, maxQ, 1.0f, true });
             }
+            s.push_back ({ "dynFreq",      "Dynamic band",      "Hz", 20.0f, 20000.0f, 3000.0f, true });
+            s.push_back ({ "dynQ",         "Dynamic Q",         "",   minQ, maxQ, 2.0f, true });
+            s.push_back ({ "dynThreshold", "Dynamic threshold", "dB", -60.0f, 0.0f, -24.0f });
+            s.push_back ({ "dynRange",     "Dynamic range",     "dB", minGainDb, maxGainDb, 0.0f });
+            s.push_back ({ "dynAttack",    "Dynamic attack",    "ms", 0.5f, 100.0f, 5.0f, true });
+            s.push_back ({ "dynRelease",   "Dynamic release",   "ms", 10.0f, 1000.0f, 120.0f, true });
             return s;
         }
 
@@ -54,10 +60,12 @@ namespace ms::dsp::studioEq
             bool useLowCut = false, useHighCut = false;
             std::array<Biquad, bandCount> bands {};
             std::array<bool, bandCount> bandOn {};
+            Biquad dynamic {};
+            bool dynamicOn = false;
             float output = 1.0f;
         };
 
-        void design (const Settings& s, double sr, Design& d) noexcept
+        void design (const Settings& s, double sr, Design& d, float dynamicGainDb = 0.0f) noexcept
         {
             const auto nyquistSafe = sr * 0.45;
             auto clampF = [nyquistSafe] (double f) { return std::clamp (f, 10.0, nyquistSafe); };
@@ -81,6 +89,9 @@ namespace ms::dsp::studioEq
                 else if (b == bandCount - 1) d.bands[i].highShelf (sr, f, s.gain[i]);
                 else                         d.bands[i].peak (sr, f, std::clamp (s.q[i], minQ, maxQ), s.gain[i]);
             }
+            d.dynamicOn = std::abs (dynamicGainDb) > 0.01f;
+            if (d.dynamicOn)
+                d.dynamic.peak (sr, clampF (s.dynFreq), std::clamp (s.dynQ, minQ, maxQ), dynamicGainDb);
             d.output = std::pow (10.0f, s.outputDb / 20.0f);
         }
 
@@ -101,6 +112,7 @@ namespace ms::dsp::studioEq
             {
                 sampleRate = sr;
                 std::fill (cached.begin(), cached.end(), -1.0e9f);
+                settings.dynFreq = -1.0f;   // the next update designs the detector at this rate
                 reset();
             }
             void reset() noexcept override
@@ -110,35 +122,82 @@ namespace ms::dsp::studioEq
                     for (auto& f : d.lowCut) f.clear();
                     for (auto& f : d.highCut) f.clear();
                     for (auto& f : d.bands) f.clear();
+                    d.dynamic.clear();
                 }
+                detector.clear();
+                envelope = 0.0f;
             }
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
                 updateDesign();
                 float* io[2] = { l, r };
-                for (size_t c = 0; c < 2; ++c)
+                // The dynamic band works in 32-sample steps: the detector follows the level of its
+                // own range on the left and right mix, then the bell's gain is set for the step.
+                for (int start = 0; start < n; start += 32)
                 {
-                    auto& d = channels[c];
-                    auto* x = io[c];
-                    for (int i = 0; i < n; ++i)
+                    const auto count = std::min (32, n - start);
+                    if (settings.dynamicOn())
+                        followDynamic (l + start, r + start, count);
+                    else if (dynamicGain != 0.0f)
+                        setDynamicGain (0.0f);
+                    for (size_t c = 0; c < 2; ++c)
                     {
-                        float s = x[i];
-                        if (d.useLowCut)
-                            for (int k = 0; k < d.cutSections; ++k)
-                                s = d.lowCut[static_cast<size_t> (k)].run (s);
-                        for (size_t b = 0; b < static_cast<size_t> (bandCount); ++b)
-                            if (d.bandOn[b])
-                                s = d.bands[b].run (s);
-                        if (d.useHighCut)
-                            for (int k = 0; k < d.cutSections; ++k)
-                                s = d.highCut[static_cast<size_t> (k)].run (s);
-                        x[i] = s * d.output;
+                        auto& d = channels[c];
+                        auto* x = io[c] + start;
+                        for (int i = 0; i < count; ++i)
+                        {
+                            float s = x[i];
+                            if (d.useLowCut)
+                                for (int k = 0; k < d.cutSections; ++k)
+                                    s = d.lowCut[static_cast<size_t> (k)].run (s);
+                            for (size_t b = 0; b < static_cast<size_t> (bandCount); ++b)
+                                if (d.bandOn[b])
+                                    s = d.bands[b].run (s);
+                            if (d.dynamicOn)
+                                s = d.dynamic.run (s);
+                            if (d.useHighCut)
+                                for (int k = 0; k < d.cutSections; ++k)
+                                    s = d.highCut[static_cast<size_t> (k)].run (s);
+                            x[i] = s * d.output;
+                        }
                     }
                 }
+                reduction.store (dynamicGain, std::memory_order_relaxed);
             }
 
         private:
+            void followDynamic (const float* l, const float* r, int count) noexcept
+            {
+                const auto attack = 1.0f - std::exp (-1.0f / std::max (1.0f, settings.dynAttack * 0.001f * static_cast<float> (sampleRate)));
+                const auto release = 1.0f - std::exp (-1.0f / std::max (1.0f, settings.dynRelease * 0.001f * static_cast<float> (sampleRate)));
+                for (int i = 0; i < count; ++i)
+                {
+                    const auto level = std::fabs (detector.run (0.5f * (l[i] + r[i])));
+                    envelope += (level - envelope) * (level > envelope ? attack : release);
+                }
+                const auto levelDb = envelope > 1.0e-6f ? 20.0f * std::log10 (envelope) : -120.0f;
+                const auto target = dynamicGainFor (settings, levelDb);
+                if (std::abs (target - dynamicGain) > 0.01f)
+                    setDynamicGain (target);
+            }
+
+            void setDynamicGain (float db) noexcept
+            {
+                const bool wasOn = std::abs (dynamicGain) > 0.01f;
+                dynamicGain = db;
+                const bool on = std::abs (db) > 0.01f;
+                for (auto& d : channels)
+                {
+                    if (on && ! wasOn)
+                        d.dynamic.clear();
+                    d.dynamicOn = on;
+                    if (on)
+                        d.dynamic.peak (sampleRate, std::clamp (static_cast<double> (settings.dynFreq), 10.0, sampleRate * 0.45),
+                                        std::clamp (settings.dynQ, minQ, maxQ), db);
+                }
+            }
+
             void updateDesign() noexcept
             {
                 bool changed = false;
@@ -154,6 +213,10 @@ namespace ms::dsp::studioEq
                 if (! changed)
                     return;
                 const auto s = Settings::fromValues (cached);
+                if (s.dynFreq != settings.dynFreq || s.dynQ != settings.dynQ)
+                    detector.bandPass (sampleRate, std::clamp (static_cast<double> (s.dynFreq), 10.0, sampleRate * 0.45),
+                                       std::clamp (s.dynQ, minQ, maxQ));
+                settings = s;
                 for (auto& d : channels)
                 {
                     // Keep the filter state so a moving handle does not click; only the coefficients change.
@@ -182,11 +245,15 @@ namespace ms::dsp::studioEq
                     d.bandOn = fresh.bandOn;
                     d.output = fresh.output;
                 }
+                setDynamicGain (settings.dynamicOn() ? dynamicGain : 0.0f);
             }
 
             double sampleRate = 48000.0;
             std::array<Design, 2> channels {};
             std::vector<float> cached;   // sized in the constructor, never resized on the audio thread
+            Settings settings {};
+            Biquad detector {};
+            float envelope = 0.0f, dynamicGain = 0.0f;
         };
     }
 
@@ -212,6 +279,8 @@ namespace ms::dsp::studioEq
         return list;
     }
 
+    static_assert (dynFreqIndex == 4 + 2 * 2 + 3 * (bandCount - 2), "the dynamic band follows the seven bands");
+
     Settings Settings::fromValues (const std::vector<float>& values)
     {
         const auto& sp = specs();
@@ -232,13 +301,28 @@ namespace ms::dsp::studioEq
             s.gain[i] = value (gainIndex (b));
             s.q[i] = isShelf (b) ? 1.0f : value (qIndex (b));
         }
+        s.dynFreq = value (dynFreqIndex);
+        s.dynQ = value (dynQIndex);
+        s.dynThreshold = value (dynThresholdIndex);
+        s.dynRange = value (dynRangeIndex);
+        s.dynAttack = value (dynAttackIndex);
+        s.dynRelease = value (dynReleaseIndex);
         return s;
     }
 
-    float responseDb (const Settings& s, double frequencyHz, double sampleRate)
+    float dynamicGainFor (const Settings& s, float levelDb) noexcept
+    {
+        // About 2:1 above the threshold, never past the range.
+        const auto over = levelDb - s.dynThreshold;
+        if (! s.dynamicOn() || over <= 0.0f)
+            return 0.0f;
+        return std::copysign (std::min (std::abs (s.dynRange), over * 0.5f), s.dynRange);
+    }
+
+    float responseDb (const Settings& s, double frequencyHz, double sampleRate, float dynamicGainDb)
     {
         Design d;
-        design (s, sampleRate, d);
+        design (s, sampleRate, d, dynamicGainDb);
         const auto w = 2.0 * std::numbers::pi * std::clamp (frequencyHz, 1.0, sampleRate * 0.499) / sampleRate;
         double mag = d.output;
         for (int k = 0; k < d.cutSections; ++k)
@@ -249,6 +333,8 @@ namespace ms::dsp::studioEq
         for (size_t b = 0; b < static_cast<size_t> (bandCount); ++b)
             if (d.bandOn[b])
                 mag *= magnitude (d.bands[b], w);
+        if (d.dynamicOn)
+            mag *= magnitude (d.dynamic, w);
         return static_cast<float> (20.0 * std::log10 (std::max (mag, 1.0e-9)));
     }
 

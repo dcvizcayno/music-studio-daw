@@ -11,11 +11,12 @@
 namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
-    enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq };
+    enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq,
+                            deEsser, transientShaper, softClipper };
 
-    inline constexpr std::array<EffectType, 12> allEffectTypes {
+    inline constexpr std::array<EffectType, 15> allEffectTypes {
         EffectType::eq, EffectType::studioEq, EffectType::filter, EffectType::compressor, EffectType::gate, EffectType::limiter,
-        EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::phaser, EffectType::saturator,
+        EffectType::deEsser, EffectType::transientShaper, EffectType::softClipper, EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::phaser, EffectType::saturator,
         EffectType::pitchShift };
 
     [[nodiscard]] const char* toString (EffectType) noexcept;            ///< stable id, e.g. "compressor"
@@ -37,7 +38,7 @@ namespace ms::dsp
     [[nodiscard]] const std::vector<ParamSpec>& paramSpecs (EffectType);
     [[nodiscard]] int paramIndex (EffectType, std::string_view id) noexcept;  ///< -1 if unknown
 
-    inline constexpr int maxParams = 32;   ///< the Studio EQ has the most (23)
+    inline constexpr int maxParams = 32;   ///< the Studio EQ has the most (29 with its dynamic band)
 
     /** One built-in effect instance.
         Threading: prepare() and reset() on a non-audio thread while the effect is not processing.
@@ -64,7 +65,8 @@ namespace ms::dsp
         void setParam (int index, float value) noexcept;
         [[nodiscard]] float param (int index) const noexcept;
 
-        /** Gain reduction in dB (0 or negative) for meters; dynamics effects only. */
+        /** Gain reduction in dB (0 or negative) for meters; dynamics effects only. The Studio EQ reports
+            where its dynamic band sits now, which is positive while it lifts. */
         [[nodiscard]] float gainReductionDb() const noexcept { return reduction.load (std::memory_order_relaxed); }
 
     protected:

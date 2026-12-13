@@ -61,6 +61,16 @@ target_include_directories(ms_guides PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_guides PUBLIC ms_model ms_juce PRIVATE ms_guide_data)
 ms_enable_warnings(ms_guides)
 
+# Signal chains (ADR-0093) and Stage templates (ADR-0094) on disk; separate so tests can use them.
+juce_add_binary_data(ms_chain_data
+    HEADER_NAME ChainData.h
+    NAMESPACE ChainData
+    SOURCES ${PROJECT_SOURCE_DIR}/resources/chains/signal_chains.json)
+add_library(ms_chains STATIC SignalChainFile.cpp StageTemplates.cpp)
+target_include_directories(ms_chains PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_chains PUBLIC ms_model ms_dsp ms_juce PRIVATE ms_chain_data)
+ms_enable_warnings(ms_chains)
+
 juce_add_binary_data(ms_app_fonts
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData
@@ -89,6 +99,7 @@ target_sources(MusicStudio PRIVATE
     StudioWorkflows.cpp
     StudioLaunch.cpp
     StudioProject.cpp
+    StudioChains.cpp
     Theme.cpp
     ui/LookAndFeel.cpp
     ui/Widgets.cpp
@@ -125,6 +136,7 @@ target_sources(MusicStudio PRIVATE
     views/MasterView.cpp
     views/StageView.cpp
     views/FrequencyView.cpp
+    views/ChainsView.cpp
     views/SynthEditor.cpp
     views/ChordsView.cpp
     views/RoutingView.cpp
@@ -135,7 +147,7 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_model ms_juce ms_app_fonts)
+target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts)
 
 # Build identity shown in About, the log and --version, so a tester can tell which build a
 # package holds. CI passes the commit; a local build asks git, or says "local".

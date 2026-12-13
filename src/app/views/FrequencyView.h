@@ -44,7 +44,7 @@ namespace ms::app
         void waitForClashes();
         /** Shows clashes found elsewhere for a channel (screenshots and tests). */
         void showClashes (int forChannel, std::vector<model::frequency::Clash> list);
-        /** The selected Studio EQ handle: -1 none, 0 low cut, 1 high cut, 2.. 8 bands 1 to 7. */
+        /** The selected Studio EQ handle: -1 none, 0 low cut, 1 high cut, 2.. 8 bands 1 to 7, 9 the dynamic band. */
         void selectHandle (int h) { selected = h; repaint(); }
 
         /** Plot axes. */
@@ -91,6 +91,7 @@ namespace ms::app
         bool clashesStale = false;
 
         int dragging = -1, selected = -1, hover = -1;
+        float liveDynamicDb = 0.0f;        ///< where the dynamic band sits now, while playing
         bool moved = false;
         double lastWheel = 0.0;
 

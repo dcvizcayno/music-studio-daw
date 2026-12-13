@@ -1921,6 +1921,7 @@ namespace ms::app
     core::Result Studio::importMidi (const juce::File& file, double atBeat, MidiImportOptions options)
     {
         auto before = song;
+        const auto mixerBefore = song.mixer.size();
         MidiImportResult info;
         options.generalMidi = generalMidiAvailable();
         auto result = importMidiFile (file, song, atBeat, info, options);
@@ -1933,6 +1934,7 @@ namespace ms::app
             return result;
         }
         checkpointFrom (std::move (before));
+        autoChainNewChannels (mixerBefore);   // inside the import's undo step
         juce::String text = "Imported " + file.getFileName() + ": " + juce::String (info.tracks) + (info.tracks == 1 ? " track, " : " tracks, ")
                           + juce::String (info.patterns) + (info.patterns == 1 ? " pattern, " : " patterns, ")
                           + juce::String (info.notes) + " notes";

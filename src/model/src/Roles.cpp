@@ -8,18 +8,23 @@ namespace ms::model::roles
 {
     namespace
     {
-        constexpr std::array<RoleInfo, 24> table { {
+        constexpr std::array<RoleInfo, 29> table { {
             { Role::leadVocal, "leadVocal", "Lead vocal" },
             { Role::backingVocal, "backingVocal", "Backing vocal" },
             { Role::kick, "kick", "Kick" },
-            { Role::snare, "snare", "Snare or clap" },
+            { Role::snare, "snare", "Snare" },
+            { Role::clap, "clap", "Clap or snap" },
             { Role::hiHat, "hiHat", "Hi-hat" },
+            { Role::openHat, "openHat", "Open hi-hat" },
             { Role::toms, "toms", "Toms" },
+            { Role::ride, "ride", "Ride" },
             { Role::cymbals, "cymbals", "Cymbals and overheads" },
             { Role::percussion, "percussion", "Percussion" },
+            { Role::room, "room", "Room mics" },
             { Role::drumBus, "drumBus", "Drum bus" },
             { Role::bass, "bass", "Bass" },
             { Role::sub, "sub", "Sub or 808" },
+            { Role::synthBass, "synthBass", "Synth bass" },
             { Role::piano, "piano", "Piano" },
             { Role::keys, "keys", "Keys" },
             { Role::organ, "organ", "Organ" },
@@ -99,30 +104,40 @@ namespace ms::model::roles
             return Role::leadVocal;
         if (hasAny (t, { "808", "sub" }))
             return Role::sub;
+        if ((hasAny (t, { "synth", "reese", "moog" }) && hasAny (t, { "bass" })) || hasAny (t, { "synthbass", "reese" }))
+            return Role::synthBass;
         if (hasAny (t, { "kick", "kik", "bd", "bassdrum" }) || t.find ("bass drum") != std::string::npos)
             return Role::kick;
-        if (hasAny (t, { "snare", "snr", "sd", "clap", "rim", "rimshot" }))
+        if (hasAny (t, { "clap", "claps", "snap", "snaps" }))
+            return Role::clap;
+        if (hasAny (t, { "snare", "snr", "sd", "rim", "rimshot" }))
             return Role::snare;
+        if (hasAny (t, { "ohh", "openhat" }) || (hasAny (t, { "open" }) && hasAny (t, { "hat", "hats", "hh", "hihat", "hi-hat" })))
+            return Role::openHat;
         if (hasAny (t, { "hat", "hats", "hihat", "hh", "hi-hat" }) || t.find ("hi hat") != std::string::npos || t.find ("hi-hat") != std::string::npos)
             return Role::hiHat;
         if (hasAny (t, { "tom", "toms", "floor" }))
             return Role::toms;
-        if (hasAny (t, { "oh", "overhead", "overheads", "cymbal", "cymbals", "crash", "ride", "china", "splash" }))
+        if (hasAny (t, { "ride" }))
+            return Role::ride;
+        if (hasAny (t, { "oh", "overhead", "overheads", "cymbal", "cymbals", "crash", "china", "splash" }))
             return Role::cymbals;
+        if (hasAny (t, { "room", "rooms", "amb", "ambience" }) && ! hasAny (t, { "vox", "vocal", "verb", "reverb" }))
+            return Role::room;
         if (hasAny (t, { "drums", "drum", "kit", "drumbus", "beat" }))
             return Role::drumBus;
         if (hasAny (t, { "perc", "percussion", "shaker", "tamb", "tambourine", "conga", "congas", "bongo", "bongos", "cowbell", "clave" }))
             return Role::percussion;
-        if (hasAny (t, { "bass", "bassline" }))
+        if (hasAny (t, { "bass", "bassline", "pbass", "jbass" }))
             return Role::bass;
         // Before the guitars: "Acoustic Grand Piano" and "Electric Piano" are pianos.
         if (hasAny (t, { "piano", "pno", "grand", "rhodes", "wurli", "ep" }))
             return Role::piano;
         if (hasAny (t, { "lead guitar", "solo guitar", "gtr solo", "lead gtr" }) || (hasAny (t, { "lead", "solo" }) && hasAny (t, { "gtr", "guitar" })))
             return Role::leadGuitar;
-        if (hasAny (t, { "acoustic", "ac", "nylon", "ukulele", "uke" }))
+        if (hasAny (t, { "acoustic", "ac", "acg", "nylon", "ukulele", "uke", "strum" }) || t.find ("ac gtr") != std::string::npos || t.find ("ac_gtr") != std::string::npos)
             return Role::acousticGuitar;
-        if (hasAny (t, { "gtr", "guitar", "guitars", "elec", "electric", "rhythm" }))
+        if (hasAny (t, { "gtr", "guitar", "guitars", "elec", "electric", "rhythm", "egtr", "strat", "tele" }))
             return Role::electricGuitar;
         if (hasAny (t, { "organ", "b3", "hammond" }))
             return Role::organ;
@@ -130,9 +145,9 @@ namespace ms::model::roles
             return Role::pad;
         if (hasAny (t, { "pluck", "plucks", "arp", "arps", "harp", "bell", "bells" }))
             return Role::pluck;
-        if (hasAny (t, { "lead", "synth lead" }))
+        if (hasAny (t, { "lead", "synth lead", "saw", "supersaw" }))
             return Role::synthLead;
-        if (hasAny (t, { "keys", "key", "synth", "synths", "keyboard" }))
+        if (hasAny (t, { "keys", "key", "synth", "synths", "keyboard", "poly" }))
             return Role::keys;
         if (hasAny (t, { "strings", "string", "violin", "violins", "viola", "cello", "celli" }))
             return Role::strings;
@@ -150,13 +165,13 @@ namespace ms::model::roles
         switch (inst.kind)
         {
             case InstrumentKind::kick:    return Role::kick;
-            case InstrumentKind::snare:
-            case InstrumentKind::clap:    return Role::snare;
-            case InstrumentKind::hat:
-            case InstrumentKind::openHat: return Role::hiHat;
+            case InstrumentKind::snare:   return Role::snare;
+            case InstrumentKind::clap:    return Role::clap;
+            case InstrumentKind::hat:     return Role::hiHat;
+            case InstrumentKind::openHat: return Role::openHat;
             case InstrumentKind::tom:     return Role::toms;
             case InstrumentKind::synth:
-                if (inst.preset == "bass") return Role::bass;
+                if (inst.preset == "bass") return Role::synthBass;
                 if (inst.preset == "pad")  return Role::pad;
                 if (inst.preset == "lead") return Role::synthLead;
                 return Role::keys;
@@ -170,7 +185,8 @@ namespace ms::model::roles
                 if (p < 26)  return Role::acousticGuitar;
                 if (p < 30)  return Role::electricGuitar;
                 if (p < 32)  return Role::leadGuitar;       // overdriven and distortion
-                if (p < 40)  return Role::bass;
+                if (p < 38)  return Role::bass;
+                if (p < 40)  return Role::synthBass;
                 if (p < 56)  return Role::strings;          // strings and ensembles (voices 52-54 too)
                 if (p < 64)  return Role::brass;
                 if (p < 80)  return Role::woodwind;

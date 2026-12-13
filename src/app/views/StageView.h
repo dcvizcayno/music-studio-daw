@@ -47,7 +47,12 @@ namespace ms::app
         void paintSide (juce::Graphics&, juce::Rectangle<int>);
 
         Studio& studio;
-        juce::TextButton placeAllButton { "Place all by role" }, suggestButton { "Suggest" }, resetButton { "Front centre" };
+        juce::TextButton placeAllButton { "Place all by role" }, suggestButton { "Suggest" }, resetButton { "Front centre" },
+                         templatesButton { "Stage templates" };
+        void showTemplatesMenu();
+        void applyTemplate (const model::stage::Template&);
+        void saveTemplateAs();
+        [[nodiscard]] juce::File templatesFolder() const;
         int dragging = -1, hover = -1;
         bool moved = false;
         model::Project dragStart;

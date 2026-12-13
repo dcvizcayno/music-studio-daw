@@ -1118,6 +1118,56 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Not done: a segmented Off/R/T/L/W/Trim control in the lane header (the mode button opens a menu with all six), a trim drag in the header, and lanes under bus tracks.
   - Tests: `tests/model/AutomationTests.cpp` (Off and Trim never write, trim maths and clamps, engine lanes carry the trim, Off drops the lane, lane owners), `tests/app/ProjectFileTests.cpp` (round trip). Screenshot 82 (a Trim lane and an Off lane under their track, the master lane below, every look).
 
+
+## ADR-0092: De-esser, transient shaper, soft clipper and a dynamic Studio EQ band
+
+- **Status:** Accepted (13 Dec 2026). Increment 5, first part, of the Review 1 plan.
+- **Context:** The signal chains Daniel asked for (vocal, drum and master chains built per instrument) need four processors the built-in set lacked: a de-esser, a transient shaper, a soft clipper and a dynamic EQ band. Plug-ins are not always installed, so the chains must work with built-ins alone.
+- **Decision:**
+  - Three new `dsp::EffectType` values with stable ids `deEsser`, `transientShaper`, `softClipper`, listed after the limiter in the picker. The generic effect editor, the co-producer catalogue and song files pick them up from their `ParamSpec` tables; nothing else changes.
+  - **De-esser:** a detector (2nd-order high-pass at the frequency, 0.5 ms attack, 60 ms release, 4:1 above the threshold) limited by the range (0 to -24 dB). Split mode lowers only the highs, split by a Linkwitz-Riley (LR4) crossover so the level stays flat with no reduction; Whole mode lowers the full signal; Listen plays the highs alone. It reports gain reduction to the editor's meter.
+  - **Transient shaper:** level-independent, no threshold. The gap in dB between a fast follower and one with a 25 ms attack drives the attack gain; the gap between a 400 ms release follower and the fast one drives the sustain gain. Attack and sustain go from -100% to +100%; the gain is held within plus or minus 18 dB and smoothed over 0.5 ms.
+  - **Soft clipper:** linear up to a knee, then a tanh curve that approaches the ceiling and never passes it on samples. Softness moves the knee from the ceiling (a hard clip) down to half of it.
+  - **Dynamic band** in the Studio EQ: six parameters appended after the seven bands (indexes 23 to 28, ids `dynFreq`, `dynQ`, `dynThreshold`, `dynRange`, `dynAttack`, `dynRelease`), so older songs load unchanged and the band starts off (range 0). A band-pass detector at the band's frequency follows the level; above the threshold the bell moves at about 2:1, never past the range (below 0 dips, above 0 lifts). The bell is redesigned every 32 samples. The Frequency view draws it as a diamond at its full range with a dashed stem, and a dot where it sits while playing (read from the engine through `gainReductionDb`); drag sets frequency and range, wheel the width, Ctrl+wheel the threshold, double-click turns it off.
+- **Consequences:**
+  - The soft clipper does not oversample, so heavy drive adds some aliasing, and peaks between samples can pass the ceiling; a limiter after it catches them.
+  - The Studio EQ's generic editor window grows to eight rows; the Frequency view stays its main editor.
+  - The dynamic band reacts to the mixed left and right signal; there is no external key or mid/side mode yet (planned with the EQ presets work).
+  - Tests: `tests/dsp/DspTests.cpp` (de-esser reduces loud highs only, stays flat with no reduction; transient shaper lifts and softens attack and sustain alike at -30 dB; soft clipper ceiling, clean below the knee, hard clip at softness 0; every effect finite at 44.1, 48 and 96 kHz), `tests/dsp/StudioEqTests.cpp` (dynamic band layout, gain law, dips only a loud tone in its range). Screenshots 83 (the three editors) and 84 (the dynamic band in the Frequency view), every look.
+
+
+## ADR-0093: Signal chains, instrument detection and default buses
+
+- **Status:** Accepted (13 Dec 2026). Increment 5, second part, of the Review 1 plan.
+- **Context:** Daniel's review (items 5.2 to 5.5) asked that a new part be recognised (vocal, kick, snare, toms, closed and open hi-hat, cymbals, ride, percussion, piano, guitars, bass, synth lead, pad and bass) and get its own channel, a starting effect chain in strict order, its pan, a group bus and sends, all from one editable JSON file, never overwriting a channel he set up, with plugin fallbacks and undo. He chose four default buses: Vocals, Drums (kick, snare, toms, hats, ride, cymbals, percussion), Instruments (audio) and Instruments (MIDI); other buses he makes himself.
+- **Decision:**
+  - **Detection** extends the track roles (ADR-0077) with five ids appended to the saved list: `openHat`, `ride`, `clap`, `room`, `synthBass`, plus more name keywords (acg, strum, egtr, strat, pbass, reese, saw, poly and others). The order stays: a role set by hand, then the channel's name, then its instruments (built-in drum voices, synth presets, General MIDI program, so GM 39 to 40 is synth bass), then its tracks' names. Stage, Frequency and the beat tools know the new roles.
+  - **Data:** `resources/chains/signal_chains.json` (embedded as `ms_chain_data`), our own starting values. Per role: bus id (`instruments` resolves to audio or MIDI by what feeds the channel), pan, mono, average level for imported audio (`trimTargetDb`, -18 dBFS), inserts in order (built-in effect id, label, settings, optional preferred `plugin` name, optional `bypassed`) and sends (by channel name). Buses carry their own inserts (the Drums bus: glue compressor, broad EQ, tape saturation, soft clipper last). `app::signalChains::parse` keeps every valid entry and lists the rest (unknown role, effect or setting, value out of range), so a typo never stops the file. The user's copy lives in Music Studio/Signal chains and is used when present; the built-in file is copied there on Edit.
+  - **Applying** (`model::chains`, pure C++): only `untouched` channels (something plays through it; no effects, sends, bus or direct output; not itself fed by another channel). Pan is set only on a centred channel. A default bus is reused by name or made once. Sends go only to channels that already exist (Reverb bus, Delay bus), so no return bus is created behind Daniel's back; a missing one is a notice. A preferred plugin is used when the catalog has a usable effect of that exact name, otherwise the built-in effect, with a notice in the status bar and the log.
+  - **When:** with "Load on new channels" on (default, saved in app settings), an imported audio file on its own new channel (Import, browser, drop), a new instrument from the instrument picker and an imported MIDI file's new channels get their chain inside the same undo step; imported audio also gets its clip gain set so its average (first 30 s) sits at the target, within plus or minus 24 dB. "Set up the song now" and "Buses only" do every untouched channel as one undo step.
+  - **UI:** a Chains mode of the mixer (next to Frequency and Stage): the role list, the picked chain's inserts as cards with their settings, bus, pan, level and sends (a send to a bus that does not exist yet is marked), the default buses with how many channels feed each, the switch, Set up / Buses only, Edit the chains file / Reload, and what the selected channel is taken for with a "Load on this channel" button. The mixer's Channel menu has the same commands.
+- **Consequences:**
+  - Not done: recognising unlabelled audio by its sound (the plan's third step with a confidence floor), so a clip named "Audio 3" gets no chain; editing chains inside the app (Duplicate, Reset to built-in, Save, + step) instead of in the file; channel colours from the file; a parallel crush bus; sidechain keys in chains (bass from kick).
+  - A plugin step loads with the plugin's own defaults; the file's settings apply to built-in effects only.
+  - Older builds read the new role ids as no role.
+  - Tests: `tests/model/SignalChainsTests.cpp` (inserts, pan, mono and bus on new channels; channels set up by hand untouched; audio vs MIDI instruments bus; bus reuse; send targets; preferred plugin; buses only; clip trim maths), `tests/app/SignalChainFileTests.cpp` (the built-in file parses with no problems and covers the asked roles; a broken user file keeps its valid parts; the user copy is written once and preferred), `tests/model/RolesTests.cpp` (new roles and keywords). Screenshots 85 (Chains view) and 86 (the mixer after Set up), every look.
+
+
+## ADR-0094: Stage templates
+
+- **Status:** Accepted (13 Dec 2026). Increment 5, third part, of the Review 1 plan (item 4.3).
+- **Context:** Daniel wants his Stage layout (each role's side and depth, ADR-0079) kept as named templates he can reuse in other songs.
+- **Decision:**
+  - A template stores places by role, not by channel (`model::stage::Template`: name and a list of role id plus angle and depth), so it fits any song whose channels have roles. `capture` takes every placed stage channel that has a role, in mixer order; `applyTemplate` gives the first channel of a role the role's first place, the second its second, and mirrors the last place left and right for extra channels. It places through the normal `place` (pan, fader by depth, Room send, high shelf), as one undo step; channels without a role or a place stay where they are.
+  - "Default" is built in: the roles' usual places, the same ones Place all by role uses.
+  - Files: one `.msstage` JSON per template in Music Studio/Stage templates (`app::stageTemplates`: save, list, load, duplicate under a free name such as "Live 2", delete to the trash after a confirmation). Default cannot be overwritten.
+  - UI: a Stage templates button in the Stage side column with Use in this song, Save this layout as a template..., Duplicate, Delete and Show the templates folder.
+  - The new roles from ADR-0093 get their own usual places; clap and open hi-hat sit apart from snare and closed hat so Place all by role does not crowd them.
+- **Consequences:**
+  - Renaming is done by duplicating and deleting, or in the folder.
+  - A template does not store channel names, levels beyond what depth sets, or the Room bus's own reverb settings.
+  - Tests: `tests/app/StageTemplatesTests.cpp` (capture by role, fit another song including mirrored extra channels and untouched roles, save, list, load, duplicate naming, Default refused, bad entries dropped). Screenshot 87 (a template applied by role), every look; screenshot 70 re-rendered for the new roles.
+
 ---
 
 ## Dependency and licence register

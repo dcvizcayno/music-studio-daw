@@ -37,6 +37,12 @@ namespace ms::dsp::detail
             const auto w = 2 * std::numbers::pi * f / sr, c = std::cos (w), alpha = std::sin (w) / (2 * q);
             set ((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + alpha, -2 * c, 1 - alpha);
         }
+        /** Band-pass with 0 dB at the centre (constant peak gain). */
+        void bandPass (double sr, double f, double q) noexcept
+        {
+            const auto w = 2 * std::numbers::pi * f / sr, c = std::cos (w), alpha = std::sin (w) / (2 * q);
+            set (alpha, 0, -alpha, 1 + alpha, -2 * c, 1 - alpha);
+        }
         void peak (double sr, double f, double q, double db) noexcept
         {
             const auto A = std::pow (10.0, db / 40.0), w = 2 * std::numbers::pi * f / sr, c = std::cos (w), alpha = std::sin (w) / (2 * q);
