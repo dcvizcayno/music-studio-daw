@@ -14,7 +14,7 @@ namespace ms::engine
             static const auto manager = []
             {
                 auto m = std::make_unique<juce::AudioPluginFormatManager>();
-                m->addDefaultFormats();
+                juce::addDefaultFormatsToManager (*m);
                 return m;
             }();
             return *manager;
@@ -196,7 +196,7 @@ namespace ms::engine
     {
         if (! instance->hasEditor())
             return nullptr;
-        return std::unique_ptr<juce::Component> (instance->createEditorIfNeeded());
+        return std::unique_ptr<juce::Component> (instance->createEditorAndMakeActive());
     }
 
     bool JucePluginHost::saveState (std::vector<std::uint8_t>& out)

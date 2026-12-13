@@ -5114,7 +5114,7 @@ namespace ms::app
         bar.removeFromLeft (120);
         pickerButton.setBounds (bar.removeFromLeft (28));
         bar.removeFromLeft (space::xs);
-        arrangementButton.setBounds (bar.removeFromLeft (juce::jlimit (96, 180, 40 + font (type::label).getStringWidth (arrangementLabel))));
+        arrangementButton.setBounds (bar.removeFromLeft (juce::jlimit (96, 180, 40 + juce::GlyphArrangement::getStringWidthInt (font (type::label), arrangementLabel))));
         snapBox.setBounds (bar.removeFromRight (118));
         bar.removeFromRight (space::sm);
         zoomInButton.setBounds (bar.removeFromRight (28));
