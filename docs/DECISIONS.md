@@ -1226,6 +1226,22 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0098: Studio EQ presets and a preset browser for built-in effects
+
+- **Status:** Accepted (13 Dec 2026). Item 15 of the 13 Dec re-baseline: the part of the presets plan (E2b) that today's Studio EQ can play.
+- **Context:** Daniel asked for 23 EQ presets, with a visual list (name, description, curve) like the one in a commercial EQ he uses, but our own design and our own curves. Seven of the 23 need Mid/Side or Hits/Tails band modes that the Studio EQ does not have yet (plan increments E1 and E2). Built-in effects had no presets at all; only plugins could save their state.
+- **Decision:**
+  - `dsp::studioEq` presets (`StudioEqPresets.h`): 16 built-in presets with stable ids, a group and a description, written as the bands they move (cuts, shelves, bells, the dynamic band) from the values in the presets plan. `valuesFor` starts from the defaults, so a preset always sounds the same; bells take bands 2 to 6 from low to high; the output level stays the user's.
+  - User presets for every built-in effect (`app::effectPresets`, in `ms_chains`): one `.mseffect` JSON file per preset in `<library>/Presets/<effect name>/` (`{ "format": "mseffect", "version": 1, "effect", "name", "description", "params": { id: value } }`). Unknown parameters are dropped and values clamped on read; missing ones take defaults. Built-in presets are code, never files. Plugin presets keep their own `.mspreset` files (ADR-0066).
+  - The preset browser (`EffectPresetView`, a call-out) opens from a Presets button in every built-in effect window and next to EQ on in the Frequency view. Groups (All, Low end, Midrange, High end, Character, Instrument, Yours), search, cards with the curve for the Studio EQ (a triangle marks the dynamic band) or the changed settings for other effects, and an In use mark. Hear on hover plays the card's settings on the effect and puts the user's back when the pointer moves off; a click applies them as one undo step. Save as preset writes the current settings; right-click deletes one of yours (to the trash).
+  - Not done here: the seven Mid/Side and Hits/Tails presets (they come with E1 and E2, so none is faked with stereo bands), and built-in presets for the compressor, reverb and delay (they come with the new effects, D1 and D2, on this file format).
+- **Consequences:**
+  - Shelf presets use the Studio EQ's fixed shelf slope; the plan's shelf Q values are ignored.
+  - Hear on hover changes the song while the pointer rests on a card; the song is put back when it moves off, the browser closes, or the song changes elsewhere (then the browser forgets the settings it held).
+  - Tests: `tests/dsp/StudioEqPresetsTests.cpp` (16 presets, unique ids, every band lands in range, curves match their descriptions, output kept), `tests/app/EffectPresetsTests.cpp` (round trip, broken files, clamping, save and replace, list by name). Screenshot 95 (the browser with Lead Vocal in use and Sheen hovered) in five looks.
+
+---
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

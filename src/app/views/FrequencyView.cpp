@@ -1,4 +1,5 @@
 #include "FrequencyView.h"
+#include "EffectPresetView.h"
 
 #include "../FrequencyAnalysis.h"
 
@@ -100,7 +101,13 @@ namespace ms::app
         };
         dipButton.setTooltip ("Puts the top clash's advice into the Studio EQ of the part that gives way: a 3 dB dip, about an octave wide");
         dipButton.onClick = [this] { applyClashDip(); };
-        for (auto* b : { &addButton, &bypassButton, &lowCutButton, &clashButton, &dipButton })
+        presetsButton.setTooltip ("Browse Studio EQ presets: rest on one to hear it, click to use it, or save your own");
+        presetsButton.onClick = [this]
+        {
+            if (const auto* e = studioEq())
+                EffectPresetView::open (studio, e->id, presetsButton);
+        };
+        for (auto* b : { &addButton, &bypassButton, &lowCutButton, &clashButton, &dipButton, &presetsButton })
             addAndMakeVisible (b);
         studio.addListener (this);
     }
@@ -241,6 +248,8 @@ namespace ms::app
         auto rowA = side.removeFromTop (size::controlHeight);
         addButton.setBounds (rowA);
         bypassButton.setBounds (rowA.removeFromLeft (84));
+        rowA.removeFromLeft (space::sm);
+        presetsButton.setBounds (rowA.removeFromLeft (84));
         side.removeFromTop (6 + 18 + 10 + 16 + 44);
         lowCutButton.setBounds (side.removeFromTop (size::controlHeight));
         side.removeFromTop (10);
@@ -256,6 +265,7 @@ namespace ms::app
         const auto onChannel = c > 0;
         addButton.setVisible (onChannel && e == nullptr);
         bypassButton.setVisible (onChannel && e != nullptr);
+        presetsButton.setVisible (onChannel && e != nullptr);
         if (e != nullptr)
         {
             bypassButton.setButtonText (e->bypassed ? "EQ off" : "EQ on");

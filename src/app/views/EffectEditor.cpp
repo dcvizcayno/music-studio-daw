@@ -1,4 +1,5 @@
 #include "EffectEditor.h"
+#include "EffectPresetView.h"
 
 #include <map>
 
@@ -101,6 +102,10 @@ namespace ms::app
         onButton.setClickingTogglesState (false);
         onButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
         addAndMakeVisible (onButton);
+        presetsButton.setTooltip (EffectPresetView::hasBuiltInPresets (fxType) ? "Browse presets, hear them, and save your own"
+                                                                               : "Your saved presets for this effect, and Save as preset");
+        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
+        addAndMakeVisible (presetsButton);
 
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
                     || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper;
@@ -363,7 +368,7 @@ namespace ms::app
         auto header = r.removeFromTop (headerHeight - 12);
         g.setColour (colour::text);
         g.setFont (displayFont (22.0f));
-        g.drawText (dsp::displayName (fxType), header.removeFromTop (26).withTrimmedRight (70), juce::Justification::centredLeft, true);
+        g.drawFittedText (dsp::displayName (fxType), header.removeFromTop (26).withTrimmedRight (150), juce::Justification::centredLeft, 1, 0.7f);
         g.setColour (colour::textDim);
         g.setFont (font (type::caption));
         g.drawText (dsp::describe (fxType), header, juce::Justification::centredLeft, true);
@@ -388,6 +393,7 @@ namespace ms::app
     void EffectEditor::resized()
     {
         onButton.setBounds (getWidth() - pad - 56, 14, 56, 24);
+        presetsButton.setBounds (onButton.getX() - 76, 14, 70, 24);
         auto grid = getLocalBounds().reduced (pad, 0).withTrimmedTop (headerHeight);
         for (int i = 0; i < cells.size(); ++i)
             cells[i]->setBounds (grid.getX() + (i % columns) * cellWidth, grid.getY() + (i / columns) * cellHeight, cellWidth, cellHeight);

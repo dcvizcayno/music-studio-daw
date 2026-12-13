@@ -77,7 +77,8 @@ namespace ms::app
 
         Studio& studio;
         juce::TextButton addButton { "Add Studio EQ" }, bypassButton { "EQ on" }, lowCutButton { "Use low cut" },
-                         clashButton { "Find clashes" }, dipButton { "Apply dip" };
+                         clashButton { "Find clashes" }, dipButton { "Apply dip" },
+                         presetsButton { "Presets" };
 
         std::vector<float> spectrumDb;     ///< one level per plot point, smoothed
         double spectrumRate = 48000.0;
