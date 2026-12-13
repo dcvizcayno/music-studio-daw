@@ -33,6 +33,19 @@ namespace ms::model::chains
         std::string bus;                       ///< an existing channel's name ("Reverb bus")
         float levelDb = -18.0f;
         bool preFader = false;
+        std::string returnId;                  ///< or a ReturnSpec id: that return is made when first needed (ADR-0103)
+        bool isThrow = false;                  ///< made at zero level, for automating on chosen words or hits
+    };
+
+    /** A return bus made from a built-in Space or Echo preset (ADR-0103): a bus channel named
+        `name` holding `insert` at 100% wet. A delay return may send on into a reverb return. */
+    struct ReturnSpec
+    {
+        std::string id;                        ///< the preset id ("vocalLeadPlate")
+        std::string name;                      ///< channel name ("Lead vocal plate")
+        Step insert;
+        std::string feedsInto;                 ///< another ReturnSpec id, or empty
+        float feedsIntoDb = -18.0f;
     };
 
     struct Chain
@@ -57,9 +70,11 @@ namespace ms::model::chains
     {
         std::vector<BusSpec> buses;
         std::vector<Chain> chains;
+        std::vector<ReturnSpec> returns;
 
         [[nodiscard]] const Chain* chainFor (const std::string& roleId) const;
         [[nodiscard]] const BusSpec* bus (const std::string& id) const;
+        [[nodiscard]] const ReturnSpec* returnSpec (const std::string& id) const;
     };
 
     inline constexpr const char* instrumentsBus = "instruments";
@@ -85,7 +100,7 @@ namespace ms::model::chains
     {
         std::vector<int> chained;           ///< channels that got a chain
         std::vector<int> routed;            ///< channels now feeding a default bus
-        std::vector<int> busesMade;         ///< new bus channels
+        std::vector<int> busesMade;         ///< new bus channels, return buses included
         std::vector<std::string> notices;   ///< plugin fallbacks, missing send targets, full mixer
         [[nodiscard]] bool changedSomething() const noexcept { return ! chained.empty() || ! routed.empty() || ! busesMade.empty(); }
     };

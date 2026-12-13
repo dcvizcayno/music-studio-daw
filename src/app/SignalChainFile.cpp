@@ -2,6 +2,7 @@
 
 #include "ChainData.h"
 
+#include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
 #include <ms/model/Roles.h>
 
@@ -34,6 +35,20 @@ namespace ms::app::signalChains
             const auto type = dsp::effectTypeFromString (step.effect);
             if (! type)
                 return "unknown effect \"" + juce::String (step.effect) + "\"";
+            // "preset": a built-in preset of this effect (ADR-0103) fills every setting; "params" may then change some.
+            if (const auto presetId = str (v["preset"]).toStdString(); ! presetId.empty())
+            {
+                dsp::EffectType presetType {};
+                const auto* preset = dsp::findBuiltInPreset (presetId, &presetType);
+                if (preset == nullptr || presetType != *type)
+                    return juce::String (step.effect) + " has no preset \"" + juce::String (presetId) + "\"";
+                const auto values = dsp::valuesFor (*type, *preset);
+                const auto& specs = dsp::paramSpecs (*type);
+                for (size_t i = 0; i < specs.size(); ++i)
+                    step.params[specs[i].id] = values[i];
+                if (step.label.empty())
+                    step.label = preset->name;
+            }
             if (auto* params = v["params"].getDynamicObject())
                 for (const auto& p : params->getProperties())
                 {
@@ -81,6 +96,24 @@ namespace ms::app::signalChains
             return problems;
         }
 
+        // Every Space reverb and Echo delay preset can be a return bus (ADR-0103); sends name them by id.
+        for (auto type : { dsp::EffectType::spaceReverb, dsp::EffectType::echoDelay })
+            for (const auto& preset : dsp::builtInPresets (type))
+            {
+                model::chains::ReturnSpec ret;
+                ret.id = preset.id;
+                ret.name = preset.name;
+                ret.insert.effect = dsp::toString (type);
+                ret.insert.label = preset.name;
+                const auto values = dsp::valuesFor (type, preset);
+                const auto& specs = dsp::paramSpecs (type);
+                for (size_t i = 0; i < specs.size(); ++i)
+                    ret.insert.params[specs[i].id] = values[i];
+                ret.feedsInto = preset.feedsInto;
+                ret.feedsIntoDb = preset.feedsIntoDb;
+                out.returns.push_back (std::move (ret));
+            }
+
         if (auto* buses = root["buses"].getArray())
             for (const auto& b : *buses)
             {
@@ -126,9 +159,25 @@ namespace ms::app::signalChains
                     {
                         model::chains::ChainSend send;
                         send.bus = str (s["bus"]).trim().toStdString();
-                        send.levelDb = juce::jlimit (-60.0f, model::Send::maxLevelDb, number (s["levelDb"], -18.0f));
+                        send.returnId = str (s["return"]).trim().toStdString();
+                        send.isThrow = static_cast<bool> (s["throw"]);
+                        const auto* ret = out.returnSpec (send.returnId);
+                        float fallbackDb = -18.0f;
+                        if (! send.returnId.empty())
+                        {
+                            if (ret == nullptr)
+                            {
+                                problems.add (juce::String (chain.role) + ": no return \"" + juce::String (send.returnId) + "\", send left out");
+                                continue;
+                            }
+                            if (const auto* preset = dsp::findBuiltInPreset (send.returnId); preset != nullptr && preset->sendDb)
+                                fallbackDb = *preset->sendDb;
+                            else if (! s.hasProperty ("levelDb"))
+                                send.isThrow = true;   // the preset is a throw: no send level of its own
+                        }
+                        send.levelDb = juce::jlimit (-60.0f, model::Send::maxLevelDb, number (s["levelDb"], fallbackDb));
                         send.preFader = static_cast<bool> (s["preFader"]);
-                        if (send.bus.empty())
+                        if (send.bus.empty() && send.returnId.empty())
                             problems.add (juce::String (chain.role) + ": a send without a bus was left out");
                         else
                             chain.sends.push_back (std::move (send));
@@ -200,7 +249,12 @@ namespace ms::app::signalChains
             for (const auto& snd : c.sends)
             {
                 auto* so = new juce::DynamicObject();
-                so->setProperty ("bus", juce::String::fromUTF8 (snd.bus.c_str()));
+                if (! snd.bus.empty())
+                    so->setProperty ("bus", juce::String::fromUTF8 (snd.bus.c_str()));
+                if (! snd.returnId.empty())
+                    so->setProperty ("return", juce::String::fromUTF8 (snd.returnId.c_str()));   // ADR-0103
+                if (snd.isThrow)
+                    so->setProperty ("throw", true);
                 so->setProperty ("levelDb", std::round (static_cast<double> (snd.levelDb) * 10.0) / 10.0);
                 if (snd.preFader)
                     so->setProperty ("preFader", true);

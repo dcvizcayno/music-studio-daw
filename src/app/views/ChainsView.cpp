@@ -47,6 +47,12 @@ namespace ms::app
                 const auto it = step.params.find (spec.id);
                 if (it == step.params.end())
                     continue;
+                if (spec.toggle)
+                {
+                    if (it->second >= 0.5f)
+                        items.add (spec.name);   // a switch reads as its name when on, and is left out when off
+                    continue;
+                }
                 items.add (juce::String (spec.name) + " " + EffectEditor::formatValue (spec, it->second));
                 if (items.size() >= maxItems)
                     break;
@@ -466,13 +472,20 @@ namespace ms::app
         r.removeFromTop (space::md);
         sectionLabel (g, r.removeFromTop (16), "Inserts, in order. Click one to move, switch or remove it");
         r.removeFromTop (space::xs);
-        const auto cardHeight = 84;
         const auto gap = space::sm;
         const auto count = static_cast<int> (chain->inserts.size());
-        const auto perRow = std::max (1, std::min (count, (r.getWidth() + gap) / (170 + gap)));
+        // Long chains (ADR-0103 pairs make up to seven inserts) fit by narrower, then shorter cards,
+        // keeping room for the sends row below.
+        const auto room = r.getHeight() - (space::sm + 16 + 24);
+        auto perRow = std::max (1, std::min (count, (r.getWidth() + gap) / (170 + gap)));
+        auto rows = count > 0 ? (count + perRow - 1) / perRow : 0;
+        if (rows > 1 && rows * (84 + gap) > room)
+        {
+            perRow = std::max (1, std::min (count, (r.getWidth() + gap) / (124 + gap)));
+            rows = (count + perRow - 1) / perRow;
+        }
+        const auto cardHeight = rows > 0 ? juce::jlimit (56, 84, (room - rows * gap) / rows) : 84;
         const auto cardWidth = count > 0 ? (r.getWidth() - (perRow - 1) * gap) / perRow : 0;
-        const auto rows = count > 0 ? (count + perRow - 1) / perRow : 0;
-        insertCards.clear();
         if (count == 0)
         {
             g.setColour (colour::textFaint);
@@ -496,9 +509,11 @@ namespace ms::app
                         inner.removeFromTop (20), juce::Justification::centredLeft, true);
             g.setColour (colour::textDim);
             g.setFont (font (type::caption));
-            g.drawFittedText (summary (step), inner.removeFromTop (28), juce::Justification::topLeft, 2);
+            const auto compact = cardHeight < 84;
+            g.drawFittedText (summary (step), inner.removeFromTop (compact ? 14 : 28), juce::Justification::topLeft, compact ? 1 : 2);
             g.setColour (colour::textFaint);
-            g.drawText (step.plugin.empty() ? juce::String ("Built-in") : "Uses " + utf8 (step.plugin) + " when installed", inner, juce::Justification::bottomLeft, true);
+            if (! compact || ! step.plugin.empty())
+                g.drawText (step.plugin.empty() ? juce::String ("Built-in") : "Uses " + utf8 (step.plugin) + " when installed", inner, juce::Justification::bottomLeft, true);
         }
         r.removeFromTop (rows * (cardHeight + gap) + space::sm);
 
@@ -512,10 +527,14 @@ namespace ms::app
         }
         for (const auto& s : chain->sends)
         {
-            bool exists = false;
+            // A return (ADR-0103) is made when first needed, so it never asks to be made first.
+            const auto* ret = set.returnSpec (s.returnId);
+            const auto name = ret != nullptr ? ret->name : s.bus;
+            bool exists = ret != nullptr;
             for (const auto& m : studio.project().mixer)
                 exists = exists || m.name == s.bus;
-            chip (g, sends, utf8 (s.bus) + "  " + juce::String (s.levelDb, 0) + " dB" + (s.preFader ? " pre" : "") + (exists ? "" : "  (make this bus first)"),
+            const auto level = s.isThrow ? juce::String ("throw") : juce::String (s.levelDb, 0) + " dB";
+            chip (g, sends, utf8 (name) + "  " + level + (s.preFader ? " pre" : "") + (exists ? "" : "  (make this bus first)"),
                   exists ? colour::lineStrong : colour::line, exists ? colour::text : colour::textFaint);
         }
     }

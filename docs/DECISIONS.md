@@ -1305,6 +1305,21 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Building return buses from these presets, with sends at `sendDb` and delay returns sent into their reverb, is D3. Listing them in the preset browser follows once that browser (ADR-0098) is merged.
   - Tests: `tests/dsp/SpaceTests.cpp` (choice names; ids and specs; RT60 within 45% of 1 s and 3 s for every type; stable at 12 s decay with full movement; mix, pre-delay, width 0, duck; echo times for sync, offset and free; mono timing and feedback, ping-pong sides, doubler has no repeats, every mode and character bounded at full feedback and drive; presets in range, 100% wet, links resolve, two throws). Screenshot 98 (the plate and the eighth-note groove, Studio Night and Paper Atelier).
 
+## ADR-0103: Return kits: chains use the new presets and make return buses on demand
+
+- **Status:** Accepted (13 Dec 2026). Increment D3 of the visual EQ, presets and MIDI 2.0 plan Daniel approved.
+- **Context:** Signal chains (ADR-0093) could only send to a channel that already existed by name ("Reverb bus", "Delay bus"), so new songs got no reverb or delay sends until the user made those buses. Daniel's presets say which reverb or delay each part uses, at what send level, and which delay returns feed which reverb. The FET and Opto pairs (ADR-0101) and the Space and Echo presets (ADR-0102) now exist to fill that in.
+- **Decision:**
+  - A chain insert may name `"preset"`: a built-in preset of that effect fills every setting, and `"params"` may still change some. A preset of a different effect is reported and the insert left out.
+  - A chain send may name `"return"`: a Space reverb or Echo delay preset id. `ChainSet::returns` lists one `ReturnSpec` per such preset (filled from `dsp::builtInPresets`, so the JSON does not repeat them). The first time a send needs it, a bus channel with the preset's name and effect at 100% wet is made; a delay return then sends on into its reverb return at the preset's level, made the same way. Its send level defaults to the preset's `sendDb`; `"throw": true`, or a throw preset with no level, starts the send at zero for automating. Channels and sends are never made twice.
+  - The built-in chains now use them: lead vocal FET then Opto, with the plate, the eighth-note groove (which feeds the plate) and the quarter-note throw; backing vocal Opto and the chamber; snare plate and dub throw; clap plate; toms room; bass, piano and acoustic guitar FET and Opto pairs; keys Opto and ping-pong; electric guitar spring (its optional compressor is now an off FET); lead guitar dotted eighth; synth lead and pluck ping-pong; pad wide hall; strings concert hall. Kick, hats, cymbals and the default buses are unchanged.
+  - The Chains view shows a return send by its name, its level or "throw", and never asks to make it first. Insert cards narrow, then shorten, when a chain is long, so the sends row always shows; a switch reads as its name when on.
+- **Consequences:**
+  - Only new, untouched channels get chains (as before), so existing songs are unchanged.
+  - A song set up with the chains may now get several return buses; each is made only when a part that uses it is present.
+  - Tests: `tests/model/SignalChainsTests.cpp` (returns made once, insert at 100% wet, onward send to the reverb, throw at zero, unknown return skipped), `tests/app/SignalChainFileTests.cpp` (19 returns from the presets, preset inserts filled and overridable, send levels from presets, throws, wrong preset and unknown return reported). Screenshots 85 and 86 refreshed.
+  - Chain editing in the app (ADR-0099) writes returns and throws back to the file, so an edited chain keeps its return sends.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
