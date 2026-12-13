@@ -1170,6 +1170,25 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0095: Sample library, and kick and snare styles
+
+- **Status:** Accepted (13 Dec 2026). Increment 6, first part, of the Review 1 plan (items 10 and 11).
+- **Context:** Daniel wants his own samples scanned and saved as a sample library sorted into kicks, snares, hats and so on, and kick and snare sounds in common styles (808, 909, tight, fat, rim, brush, clap layer). Everything stays on his computer.
+- **Decision:**
+  - `model::samples` (pure C++) sorts a file by its name first: the file name, then up to three folders above it, word by word ("BD_808", "OpenHat", "Funk break 96bpm"), so "Bottom.wav" is not a tom. With no name match it measures the sound (`analyse`: length, attack to half the peak, decay to 30 dB down, energy below 150 Hz and above 5 kHz, a click share in the first 10 ms, zero-crossing brightness, pitch by autocorrelation 80 ms after the peak, quick bursts in the first 60 ms for claps, and hits for loops) and applies simple, tested rules (`categoryFromSound`). Categories: kicks, snares, claps, closed and open hats, toms, cymbals, rides, cowbells, percussion, loops, unsorted.
+  - Kicks get style tags (808 sub, 909 electronic, tight, vintage, clicky) and snares (tight, fat, rim, brush, clap layer) from words in the name and from the sound; tuned kicks and toms get a root key.
+  - `app::sampleLibrary` keeps the library as `sample-library.json` beside the app settings, so the browser lists it at once. A background thread (`Scanner`) walks Music/Music Studio and the Setup > Files sample folders a few seconds after start, and again when those folders change or the user clicks Sort new samples. Unchanged files (same size and date) keep their entry; new and changed ones are read (first 6 s, mixed to mono) and sorted. A file that is gone is dropped, unless its whole folder is missing (an unplugged drive), so corrections are not lost.
+  - Right-click > Sort into sets the user's category. It is saved at once, survives every rescan and wins over a scan that was running. Stars and tags stay in the browser library as before.
+  - Browser: a Samples tab with one section per category, each file's styles and root key, and the scan's progress line. Search in every tab finds samples by category and style ("kick 808"). Text-only segmented controls now give long labels more room when equal widths would cut them.
+  - Built-in kick and snare styles: the drum voice reads its numbers from `model::drums` (`KickVoice`, `SnareVoice`) by the instrument's `preset`. "standard", and any other id such as the "keys" older songs store, is the original sound sample for sample (tested against a copy of the old code). New sounds: Drums (built-in) > Kick styles and Snare styles, the Samples tab, search, and the rack's Style menu on a kick or snare.
+- **Consequences:**
+  - Sorting by sound is a best guess from simple measurements; the name wins, and the user's correction wins over both. No machine learning, nothing leaves the computer.
+  - At most 20,000 files per scan; MIDI files are not in the sample library.
+  - Older builds play a styled kick or snare as the standard one.
+  - Tests: `tests/model/SampleLibraryTests.cpp` (styles, names, sound rules on synthesised kicks, hats, snares, claps, cowbell and a loop, styles and root keys, corrections), `tests/app/SampleLibraryFileTests.cpp` (a real scan of WAV files, rescan with a correction and a deleted file, save and load, unplugged folder), `tests/engine/DrumStyleTests.cpp` (standard kick equals the old voice, styles change length and sound). Screenshot 88 (the Samples tab), every look.
+
+---
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

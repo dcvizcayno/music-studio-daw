@@ -16,6 +16,8 @@ namespace ms::app
     /** The sounds shown without a search: built-in drums and synths, nine General MIDI
         favourites and the standard drum kit. */
     [[nodiscard]] const std::vector<BuiltinSound>& builtinSounds();
+    /** The built-in kick and snare styles other than standard ("kick:808" ...), ADR-0095. */
+    [[nodiscard]] const std::vector<BuiltinSound>& builtinDrumStyles();
     /** The label of a built-in or General MIDI spec ("kick", "gm:0:4"), or empty. */
     [[nodiscard]] juce::String builtinLabel (const juce::String& spec);
 
@@ -40,7 +42,7 @@ namespace ms::app
                                private juce::Timer
     {
     public:
-        enum class Tab { all, song, plugins, starred };
+        enum class Tab { all, song, samples, plugins, starred };
 
         explicit BrowserPanel (Studio&);
         ~BrowserPanel() override;
@@ -103,6 +105,7 @@ namespace ms::app
         std::set<juce::String> collapsed;   // section names
         juce::String previewingPath;        // the audio file the last preview started
         bool wasPreviewing = false;
+        int scanTicks = 0;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BrowserPanel)
     };
