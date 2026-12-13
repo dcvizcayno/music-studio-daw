@@ -60,6 +60,17 @@ namespace ms::assistant
         juce::String error;        ///< transport or API error, shown to the user
     };
 
+    /** A credential or other user text made safe for one HTTP header line: trimmed, with every
+        control character (CR and LF included) removed, so it cannot start a header of its own. */
+    inline juce::String headerValue (const juce::String& text)
+    {
+        juce::String out;
+        for (const auto c : text.trim())
+            if (c >= 0x20 && c != 0x7f)
+                out += c;
+        return out;
+    }
+
     /** A language model that can call tools. Implementations may block (network);
         AssistantSession calls them off the message thread. */
     class ModelClient
