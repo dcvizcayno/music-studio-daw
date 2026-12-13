@@ -1,0 +1,95 @@
+#include "EffectPresets.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace ms::app::effectPresets
+{
+    juce::File folderFor (const juce::File& libraryFolder, dsp::EffectType type)
+    {
+        return libraryFolder.getChildFile ("Presets").getChildFile (dsp::displayName (type));
+    }
+
+    juce::String toJson (const UserPreset& p)
+    {
+        auto* root = new juce::DynamicObject();
+        root->setProperty ("format", "mseffect");
+        root->setProperty ("version", 1);
+        root->setProperty ("effect", dsp::toString (p.type));
+        root->setProperty ("name", p.name.trim());
+        if (p.description.isNotEmpty())
+            root->setProperty ("description", p.description);
+        auto* params = new juce::DynamicObject();
+        for (const auto& spec : dsp::paramSpecs (p.type))
+            if (const auto it = p.params.find (spec.id); it != p.params.end() && std::isfinite (it->second))
+                params->setProperty (spec.id, std::round (static_cast<double> (it->second) * 10000.0) / 10000.0);
+        root->setProperty ("params", juce::var (params));
+        return juce::JSON::toString (juce::var (root));
+    }
+
+    std::optional<UserPreset> fromJson (const juce::String& text)
+    {
+        juce::var root;
+        if (juce::JSON::parse (text, root).failed() || ! root.isObject() || root["format"].toString() != "mseffect")
+            return std::nullopt;
+        const auto type = dsp::effectTypeFromString (root["effect"].toString().toStdString());
+        if (! type)
+            return std::nullopt;
+        UserPreset p;
+        p.type = *type;
+        p.name = root["name"].toString().trim();
+        p.description = root["description"].toString();
+        if (p.name.isEmpty())
+            return std::nullopt;
+        if (const auto* params = root["params"].getDynamicObject())
+            for (const auto& spec : dsp::paramSpecs (p.type))
+                if (params->hasProperty (spec.id))
+                {
+                    const auto v = static_cast<float> (static_cast<double> (params->getProperty (spec.id)));
+                    if (std::isfinite (v))
+                        p.params[spec.id] = std::clamp (v, spec.min, spec.max);
+                }
+        return p;
+    }
+
+    std::vector<UserPreset> list (const juce::File& folder)
+    {
+        std::vector<UserPreset> out;
+        for (const auto& f : folder.findChildFiles (juce::File::findFiles, false, juce::String ("*") + extension))
+            if (auto p = fromJson (f.loadFileAsString()))
+            {
+                p->file = f;
+                out.push_back (std::move (*p));
+            }
+        std::sort (out.begin(), out.end(), [] (const UserPreset& a, const UserPreset& b) { return a.name.compareNatural (b.name) < 0; });
+        return out;
+    }
+
+    juce::File fileFor (const juce::File& folder, const juce::String& name)
+    {
+        return folder.getChildFile (juce::File::createLegalFileName (name.trim()) + extension);
+    }
+
+    juce::Result save (const juce::File& folder, const UserPreset& p)
+    {
+        if (p.name.trim().isEmpty())
+            return juce::Result::fail ("Give the preset a name");
+        if (! folder.createDirectory())
+            return juce::Result::fail ("Cannot make the folder " + folder.getFullPathName());
+        const auto file = fileFor (folder, p.name);
+        if (! file.replaceWithText (toJson (p)))
+            return juce::Result::fail ("Cannot write " + file.getFullPathName());
+        return juce::Result::ok();
+    }
+
+    std::vector<float> valuesFor (const UserPreset& p)
+    {
+        std::vector<float> v;
+        for (const auto& spec : dsp::paramSpecs (p.type))
+        {
+            const auto it = p.params.find (spec.id);
+            v.push_back (it != p.params.end() ? std::clamp (it->second, spec.min, spec.max) : spec.defaultValue);
+        }
+        return v;
+    }
+}

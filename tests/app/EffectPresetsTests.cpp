@@ -1,0 +1,69 @@
+#include "EffectPresets.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+using namespace ms;
+using Catch::Approx;
+
+TEST_CASE ("Effect presets round-trip through JSON and keep only known parameters", "[effectPresets]")
+{
+    app::effectPresets::UserPreset p;
+    p.type = dsp::EffectType::studioEq;
+    p.name = "My vocal";
+    p.description = "Warm and close";
+    p.params = { { "lowCut", 90.0f }, { "g7", 1.5f }, { "notAParam", 3.0f } };
+    const auto json = app::effectPresets::toJson (p);
+    CHECK_FALSE (json.contains ("notAParam"));
+
+    const auto back = app::effectPresets::fromJson (json);
+    REQUIRE (back.has_value());
+    CHECK (back->type == dsp::EffectType::studioEq);
+    CHECK (back->name == "My vocal");
+    CHECK (back->description == "Warm and close");
+    CHECK (back->params.size() == 2);
+    CHECK (back->params.at ("lowCut") == Approx (90.0f));
+
+    const auto values = app::effectPresets::valuesFor (*back);
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::studioEq);
+    REQUIRE (values.size() == specs.size());
+    CHECK (values[static_cast<size_t> (dsp::paramIndex (dsp::EffectType::studioEq, "lowCut"))] == Approx (90.0f));
+    CHECK (values[static_cast<size_t> (dsp::paramIndex (dsp::EffectType::studioEq, "g1"))] == Approx (0.0f));
+}
+
+TEST_CASE ("Effect presets refuse broken files and clamp values", "[effectPresets]")
+{
+    CHECK_FALSE (app::effectPresets::fromJson ("not json").has_value());
+    CHECK_FALSE (app::effectPresets::fromJson (R"({"format":"msstage","name":"x"})").has_value());
+    CHECK_FALSE (app::effectPresets::fromJson (R"({"format":"mseffect","effect":"nope","name":"x"})").has_value());
+    CHECK_FALSE (app::effectPresets::fromJson (R"({"format":"mseffect","effect":"studioEq","name":"  "})").has_value());
+    const auto p = app::effectPresets::fromJson (R"({"format":"mseffect","effect":"studioEq","name":"Loud","params":{"g1":99}})");
+    REQUIRE (p.has_value());
+    CHECK (p->params.at ("g1") == Approx (18.0f));
+}
+
+TEST_CASE ("Effect presets save, list by name and replace a preset of the same name", "[effectPresets]")
+{
+    const auto root = juce::File::createTempFile ("ms-effect-presets");
+    const auto folder = app::effectPresets::folderFor (root, dsp::EffectType::studioEq);
+    CHECK (folder.getFileName() == "Studio EQ");
+    app::effectPresets::UserPreset a;
+    a.name = "Bright";
+    a.params = { { "g7", 2.0f } };
+    REQUIRE (app::effectPresets::save (folder, a).wasOk());
+    a.params = { { "g7", 3.0f } };
+    REQUIRE (app::effectPresets::save (folder, a).wasOk());
+    app::effectPresets::UserPreset b;
+    b.name = "Air 2";
+    REQUIRE (app::effectPresets::save (folder, b).wasOk());
+    folder.getChildFile ("broken.mseffect").replaceWithText ("{");
+
+    const auto list = app::effectPresets::list (folder);
+    REQUIRE (list.size() == 2);
+    CHECK (list[0].name == "Air 2");
+    CHECK (list[1].name == "Bright");
+    CHECK (list[1].params.at ("g7") == Approx (3.0f));
+    CHECK (list[1].file.existsAsFile());
+    CHECK (app::effectPresets::save (folder, {}).failed());
+    root.deleteRecursively();
+}
