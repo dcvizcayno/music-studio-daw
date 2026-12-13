@@ -457,6 +457,7 @@ namespace ms::app
             set (o, "muted", t.muted);
             if (t.solo) set (o, "solo", true);
             set (o, "armed", t.armed);
+            if (t.recordTrack) set (o, "record", true);
             if (t.monitor != model::InputMonitor::off)
                 set (o, "monitor", t.monitor == model::InputMonitor::always ? "always" : "armed");
             if (t.input != model::TrackInput {})
@@ -1052,6 +1053,7 @@ namespace ms::app
                 t.muted = flag (v["muted"], false);
                 t.solo = flag (v["solo"], false);
                 t.armed = flag (v["armed"], false);
+                t.recordTrack = t.kind == model::TrackKind::audio && flag (v["record"], false);
                 {
                     const auto monitor = v["monitor"].toString();
                     t.monitor = monitor == "always" ? model::InputMonitor::always

@@ -306,6 +306,9 @@ namespace ms::model
         bool muted = false;
         bool solo = false;          ///< while any track is soloed, only soloed tracks play
         bool armed = false;         ///< record input onto this track
+        /** A record track (ADR-0089): recordings go here before any other track, so takes stay
+            on it whichever track is selected. Made armed, hearing its input while armed. */
+        bool recordTrack = false;
         InputMonitor monitor = InputMonitor::off;   ///< hear the audio input through this track's channel
         TrackInput input;           ///< which device inputs it records and monitors
         int mixerChannel = 1;

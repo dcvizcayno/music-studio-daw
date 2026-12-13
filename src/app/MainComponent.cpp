@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "views/FloatingStrip.h"
+#include "views/TempoImportDialog.h"
 #include "views/AutomationClipEditor.h"
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Editing.h>
@@ -213,8 +214,10 @@ namespace ms::app
                 return;
             studio.checkpoint();
             (void) model::routing::nameTrackAfterFile (song, studio.selectedTrack(), file.getFileNameWithoutExtension().toStdString());
-            studio.selectClip (song.addAudioClip (studio.selectedTrack(), file.getFullPathName().toStdString(),
-                                                  std::floor (studio.playhead()), song.beatsForSeconds (std::floor (studio.playhead()), asset->lengthSeconds())));
+            const auto clip = song.addAudioClip (studio.selectedTrack(), file.getFullPathName().toStdString(),
+                                                 std::floor (studio.playhead()), song.beatsForSeconds (std::floor (studio.playhead()), asset->lengthSeconds()));
+            studio.selectClip (clip);
+            studio.audioImported (clip, asset);
         };
 
         browser.onShowInstrument = [this] (model::Id) { showDock (Dock::rack); };
@@ -249,6 +252,11 @@ namespace ms::app
         };
 
         appSettings = std::make_unique<juce::PropertiesFile> (setup::appSettingsOptions());
+        TempoImportDialog::setSettings (appSettings.get());
+        studio.onAudioImported = [this] (model::Id clip, std::shared_ptr<const engine::AudioAsset> asset)
+        {
+            TempoImportDialog::detectAndOffer (studio, clip, std::move (asset));
+        };
         // Keep the audio and MIDI device choices (made here or in the driver's own panel), and
         // switch on MIDI inputs the first time they appear.
         deviceWatcher.onChange = [this] { saveDeviceState(); };
@@ -319,6 +327,8 @@ namespace ms::app
         studio.removeListener (this);
         videoPlayer.reset();
         FloatingStrip::onShowInMixer = nullptr;
+        studio.onAudioImported = nullptr;
+        TempoImportDialog::setSettings (nullptr);
         FloatingStrip::closeAll();
         closeAllPluginEditors();
         EffectEditor::closeAll();
@@ -3129,6 +3139,74 @@ namespace ms::app
             }
             studio.project() = before;
             studio.changed();
+        }
+
+        // Tempo on import (ADR-0089): a drum loop at 92 BPM dropped into a 120 BPM song, its tempo
+        // detected for real and the dialog asking what to do, over the arrangement with a record
+        // track, in every look.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+                song.automation.clear();
+                song.automationClips.clear();
+            }
+            const auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Drum loop.wav");
+            constexpr double rate = 44100.0, loopBpm = 92.0;
+            juce::AudioBuffer<float> audio (2, static_cast<int> (rate * 8.0));
+            audio.clear();
+            juce::Random noise (7);
+            const auto beat = 60.0 / loopBpm;
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+            {
+                const auto t = i / rate;
+                const auto inBeat = std::fmod (t, beat);
+                const auto index = static_cast<int> (t / beat);
+                auto v = (index % 2 == 0 ? 0.8 : 0.0) * std::exp (-inBeat * 18.0) * std::sin (juce::MathConstants<double>::twoPi * 55.0 * inBeat)
+                       + (index % 2 == 1 ? 0.5 : 0.0) * std::exp (-inBeat * 25.0) * (noise.nextFloat() * 2.0 - 1.0)
+                       + 0.15 * std::exp (-std::fmod (t, beat / 2.0) * 60.0) * (noise.nextFloat() * 2.0 - 1.0);
+                audio.setSample (0, i, static_cast<float> (v));
+                audio.setSample (1, i, static_cast<float> (v * 0.95));
+            }
+            if (writeFloatWav (wav, audio, rate).ok())
+            {
+                song.setTempo (120.0);
+                const auto loopTrack = song.addTrack ("Drum loop");
+                (void) model::routing::giveTrackChannel (song, loopTrack);
+                const auto clipId = song.addAudioClip (loopTrack, wav.getFullPathName().toStdString(), 0.0, song.beatsForSeconds (0.0, 8.0));
+                for (auto& t : song.tracks)
+                    t.armed = false;
+                (void) model::routing::addRecordTrack (song);
+                studio.changed();
+                studio.selectTrack (loopTrack);
+                showDock (Dock::mixer);
+                arrangement.showRegion (loopTrack, 0.0, 16.0);
+
+                std::vector<float> mono (static_cast<size_t> (audio.getNumSamples()));
+                for (int i = 0; i < audio.getNumSamples(); ++i)
+                    mono[static_cast<size_t> (i)] = 0.5f * (audio.getSample (0, i) + audio.getSample (1, i));
+                const auto estimate = dsp::tempo::detect (mono.data(), mono.size(), rate);
+                const auto tempoLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    TempoImportDialog dialog (studio, clipId, estimate);
+                    addAndMakeVisible (dialog);
+                    dialog.setCentrePosition (getLocalBounds().getCentre().translated (0, -80));
+                    render (0.0, 0.2);
+                    shoot ("80-tempo-import-" + look.id);
+                    removeChildComponent (&dialog);
+                }
+                setLook (tempoLook, false);
+            }
+            studio.project() = before;
+            studio.changed();
+            wav.deleteFile();
         }
 
         if (offline)

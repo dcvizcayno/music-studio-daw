@@ -2,6 +2,7 @@
 #include <ms/model/Harmony.h>
 #include <ms/model/Lyrics.h>
 #include <ms/model/Takes.h>
+#include <ms/model/Routing.h>
 #include <ms/model/Arrangements.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Launch.h>
@@ -1305,4 +1306,21 @@ TEST_CASE ("Effect editor window positions survive a save and load (ADR-0088)", 
     CHECK (reverb.windowY == 120);
     CHECK (delay.windowX == -1);
     (void) other;
+}
+
+TEST_CASE ("A record track survives a save and load (ADR-0089)", "[songfile][record]")
+{
+    model::Project original;
+    original.tracks.clear();
+    const auto plain = original.addTrack ("Vocal", model::TrackKind::audio);
+    (void) model::routing::addRecordTrack (original);
+    const auto json = app::projectToJson (original);
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.tracks.size() == 2);
+    CHECK_FALSE (loaded.tracks[0].recordTrack);
+    CHECK (loaded.tracks[1].recordTrack);
+    CHECK (loaded.tracks[1].armed);
+    (void) plain;
 }

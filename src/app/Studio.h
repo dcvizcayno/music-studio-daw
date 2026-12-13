@@ -186,6 +186,19 @@ namespace ms::app
         /** Tempo matching: the clip's file is at `sourceBpm`; it is stretched to the song tempo
             (pitch kept) and again whenever the tempo changes. 0 turns it off. */
         core::Result setClipSourceTempo (model::Id clipId, double sourceBpm);
+        /** What an imported audio clip does with its detected tempo (ADR-0089): fit plays it at
+            the song tempo (tempo match, pitch kept), adopt sets the song tempo to the clip's,
+            leave changes nothing. */
+        enum class ImportTempo { fit, adopt, leave };
+        core::Result applyImportTempo (model::Id clipId, double clipBpm, ImportTempo);
+        /** Called after the user imports an audio file as a clip (browser, drop, Import audio), so
+            the app can detect its tempo and ask what to do (ADR-0089). */
+        std::function<void (model::Id clip, std::shared_ptr<const engine::AudioAsset>)> onAudioImported;
+        void audioImported (model::Id clipId, std::shared_ptr<const engine::AudioAsset> asset)
+        {
+            if (onAudioImported && asset != nullptr)
+                onAudioImported (clipId, std::move (asset));
+        }
         /** Copies a range (seconds of the clip's file) to the audio clipboard. */
         core::Result copyAudio (model::Id clipId, double fromSeconds, double toSeconds);
         /** Copy, then delete the range. */

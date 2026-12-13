@@ -12,7 +12,8 @@ namespace ms::app
     /** Asks how a MIDI file comes in before it is imported (ADR-0061): the sound each part
         plays (the file's own General MIDI sound, a built-in synth, any General MIDI sound or
         kit, an instrument already in the rack, or an instrument plugin), and whether parts
-        are split into 16-bar patterns (off: one pattern per part). A file with one part
+        are split into 16-bar patterns (off: one pattern per part), and whether the song takes the
+        file's tempo (ADR-0089). A file with one part
         dropped on a MIDI track goes on that track. */
     class MidiImportDialog final : public juce::Component
     {
@@ -52,6 +53,7 @@ namespace ms::app
         juce::Component list;
         juce::Viewport viewport;
         ui::PillToggle splitToggle { "Split into 16-bar patterns", ui::colour::accent };
+        juce::ComboBox tempoBox;   ///< the file's tempo or the song's (ADR-0089); hidden when the file has none
         ui::IconButton importButton { "Import", ui::icons::plus() };
         ui::IconButton cancelButton { "Cancel", ui::icons::stop() };
 

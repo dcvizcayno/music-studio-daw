@@ -112,6 +112,19 @@ namespace ms::app
         splitToggle.setTooltip ("Off: each part becomes one pattern as long as the part. On: patterns of 16 bars, and silent stretches get none.");
         addAndMakeVisible (splitToggle);
 
+        // Tempo: the file's (taken by default only into an empty arrangement) or the song's.
+        if (scan.fileBpm >= 20.0 && scan.fileBpm <= 999.0)
+        {
+            const auto& song = studio.project();
+            const bool empty = std::all_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.clips.empty(); });
+            tempoBox.addItem ("Tempo: the file's (" + juce::String (scan.fileBpm, 1) + " BPM)", 1);
+            tempoBox.addItem ("Tempo: keep the song's (" + juce::String (song.bpm, 1) + " BPM)", 2);
+            tempoBox.setSelectedId (empty ? 1 : 2, juce::dontSendNotification);
+            tempoBox.setTitle ("Song tempo");
+            tempoBox.setTooltip ("The file's tempo changes the song tempo (and takes its tempo changes). Keep the song's: the notes keep their beats and play at the song's tempo.");
+            addAndMakeVisible (tempoBox);
+        }
+
         importButton.setLabel ("Import");
         importButton.onClick = [this] { (void) confirm(); };
         addAndMakeVisible (importButton);
@@ -207,6 +220,8 @@ namespace ms::app
         options.generalMidi = generalMidi;
         options.splitBars = splitToggle.getToggleState() ? 16 : 0;
         options.targetTrack = targetTrack;
+        if (tempoBox.getNumItems() > 0)
+            options.tempo = tempoBox.getSelectedId() == 1 ? MidiImportOptions::Tempo::useFile : MidiImportOptions::Tempo::keepSong;
         for (const auto& row : rows)
         {
             const auto it = specs.find (row->sound.getSelectedId());
@@ -274,7 +289,9 @@ namespace ms::app
         for (size_t i = 0; i < rows.size(); ++i)
             rows[i]->setBounds (0, static_cast<int> (i) * rowHeight, width, rowHeight);
 
-        splitToggle.setBounds (options.withSizeKeepingCentre (options.getWidth(), size::controlHeight).removeFromLeft (240));
+        auto optionRow = options.withSizeKeepingCentre (options.getWidth(), size::controlHeight);
+        splitToggle.setBounds (optionRow.removeFromLeft (240));
+        tempoBox.setBounds (optionRow.removeFromRight (soundWidth));
 
         footer = footer.reduced (0, space::lg);
         importButton.setBounds (footer.removeFromRight (120));

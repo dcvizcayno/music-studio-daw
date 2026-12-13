@@ -110,6 +110,15 @@ namespace ms::model::routing
         or takes, and on a channel of its own that still carries its name. invalidId when none. */
     [[nodiscard]] Id emptyTemplateTrack (const Project&);
 
+    /** Adds a record track (ADR-0089): an audio track named "Record N", armed, hearing its input
+        while armed, on a mixer channel of its own when there is room. Returns its id. */
+    Id addRecordTrack (Project&);
+
+    /** The track a recording goes to (ADR-0089): the selected track when it is an armed record
+        track, else the first armed record track, else the first record track, else the first
+        armed track, else the selected track. invalidId when there is none. */
+    [[nodiscard]] Id recordTarget (const Project&, Id selectedTrack);
+
     /** giveTrackChannel() for every audio track that plays to the master. Returns how many got one. */
     int giveEveryTrackAChannel (Project&);
 
