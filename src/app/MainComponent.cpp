@@ -3336,6 +3336,78 @@ namespace ms::app
             studio.changed();
         }
 
+        // New effects (ADR-0092): the de-esser, transient shaper and soft clipper editors over the
+        // mixer, then the Frequency view with a Studio EQ dynamic band dipping 3 kHz when it gets loud.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            if (song.mixer.size() > 2)
+            {
+                const auto deEss = song.addEffect (1, "deEsser");
+                const auto shaper = song.addEffect (2, "transientShaper");
+                const auto clipper = song.addEffect (0, "softClipper");
+                if (auto* e = song.findEffect (shaper)) { e->params["attack"] = 0.45f; e->params["sustain"] = -0.2f; }
+                if (auto* e = song.findEffect (clipper)) { e->params["drive"] = 4.0f; e->params["ceiling"] = -0.5f; }
+                studio.changed();
+                showDock (Dock::mixer);
+                const auto fxLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    EffectEditor first (studio, deEss), second (studio, shaper), third (studio, clipper);
+                    for (auto* ed : { &first, &second, &third })
+                        addAndMakeVisible (ed);
+                    const auto origin = mixer.getScreenPosition() - getScreenPosition();
+                    first.setTopLeftPosition (origin.x + 120, origin.y - 220);
+                    second.setTopLeftPosition (first.getRight() + 16, origin.y - 220);
+                    third.setTopLeftPosition (second.getRight() + 16, origin.y - 220);
+                    render (0.0, 0.2);
+                    shoot ("83-new-effects-" + look.id);
+                    for (auto* ed : { &first, &second, &third })
+                        removeChildComponent (ed);
+                }
+
+                const auto eqId = song.addEffect (1, "studioEq");
+                if (auto* e = song.findEffect (eqId))
+                {
+                    e->params["lowCut"] = 80.0f;
+                    e->params["f3"] = 300.0f; e->params["g3"] = -2.5f;
+                    e->params["dynFreq"] = 3200.0f; e->params["dynQ"] = 2.5f;
+                    e->params["dynThreshold"] = -30.0f; e->params["dynRange"] = -6.0f;
+                }
+                studio.changed();
+                showGuideView ("frequency");
+                mixer.selectChannel (1);
+                std::vector<float> tone (4096);
+                for (size_t i = 0; i < tone.size(); ++i)
+                {
+                    double v = 0.0;
+                    for (int h = 1; h <= 50; ++h)
+                        v += (1.0 + 2.0 * std::exp (-std::pow (std::log2 (220.0 * h / 3200.0), 2.0) * 5.0)) / h
+                             * std::sin (juce::MathConstants<double>::twoPi * 220.0 * h * static_cast<double> (i) / 48000.0 + h);
+                    tone[i] = static_cast<float> (0.08 * v);
+                }
+                mixer.frequencyView().holdSpectrum (tone, 48000.0);
+                mixer.frequencyView().selectHandle (2 + dsp::studioEq::bandCount);   // the dynamic band
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    shoot ("84-dynamic-eq-band-" + look.id);
+                }
+                mixer.setStageMode (false);
+                setLook (fxLook, false);
+            }
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }

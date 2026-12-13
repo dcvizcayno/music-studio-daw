@@ -102,7 +102,8 @@ namespace ms::app
         onButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
         addAndMakeVisible (onButton);
 
-        hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter;
+        hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
+                    || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper;
         if (dsp::supportsSidechain (fxType))
         {
             keyBox.setTooltip ("Sidechain: the channel whose level drives this effect");

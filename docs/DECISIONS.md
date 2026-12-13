@@ -1118,6 +1118,23 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Not done: a segmented Off/R/T/L/W/Trim control in the lane header (the mode button opens a menu with all six), a trim drag in the header, and lanes under bus tracks.
   - Tests: `tests/model/AutomationTests.cpp` (Off and Trim never write, trim maths and clamps, engine lanes carry the trim, Off drops the lane, lane owners), `tests/app/ProjectFileTests.cpp` (round trip). Screenshot 82 (a Trim lane and an Off lane under their track, the master lane below, every look).
 
+
+## ADR-0092: De-esser, transient shaper, soft clipper and a dynamic Studio EQ band
+
+- **Status:** Accepted (13 Dec 2026). Increment 5, first part, of the Review 1 plan.
+- **Context:** The signal chains Daniel asked for (vocal, drum and master chains built per instrument) need four processors the built-in set lacked: a de-esser, a transient shaper, a soft clipper and a dynamic EQ band. Plug-ins are not always installed, so the chains must work with built-ins alone.
+- **Decision:**
+  - Three new `dsp::EffectType` values with stable ids `deEsser`, `transientShaper`, `softClipper`, listed after the limiter in the picker. The generic effect editor, the co-producer catalogue and song files pick them up from their `ParamSpec` tables; nothing else changes.
+  - **De-esser:** a detector (2nd-order high-pass at the frequency, 0.5 ms attack, 60 ms release, 4:1 above the threshold) limited by the range (0 to -24 dB). Split mode lowers only the highs, split by a Linkwitz-Riley (LR4) crossover so the level stays flat with no reduction; Whole mode lowers the full signal; Listen plays the highs alone. It reports gain reduction to the editor's meter.
+  - **Transient shaper:** level-independent, no threshold. The gap in dB between a fast follower and one with a 25 ms attack drives the attack gain; the gap between a 400 ms release follower and the fast one drives the sustain gain. Attack and sustain go from -100% to +100%; the gain is held within plus or minus 18 dB and smoothed over 0.5 ms.
+  - **Soft clipper:** linear up to a knee, then a tanh curve that approaches the ceiling and never passes it on samples. Softness moves the knee from the ceiling (a hard clip) down to half of it.
+  - **Dynamic band** in the Studio EQ: six parameters appended after the seven bands (indexes 23 to 28, ids `dynFreq`, `dynQ`, `dynThreshold`, `dynRange`, `dynAttack`, `dynRelease`), so older songs load unchanged and the band starts off (range 0). A band-pass detector at the band's frequency follows the level; above the threshold the bell moves at about 2:1, never past the range (below 0 dips, above 0 lifts). The bell is redesigned every 32 samples. The Frequency view draws it as a diamond at its full range with a dashed stem, and a dot where it sits while playing (read from the engine through `gainReductionDb`); drag sets frequency and range, wheel the width, Ctrl+wheel the threshold, double-click turns it off.
+- **Consequences:**
+  - The soft clipper does not oversample, so heavy drive adds some aliasing, and peaks between samples can pass the ceiling; a limiter after it catches them.
+  - The Studio EQ's generic editor window grows to eight rows; the Frequency view stays its main editor.
+  - The dynamic band reacts to the mixed left and right signal; there is no external key or mid/side mode yet (planned with the EQ presets work).
+  - Tests: `tests/dsp/DspTests.cpp` (de-esser reduces loud highs only, stays flat with no reduction; transient shaper lifts and softens attack and sustain alike at -30 dB; soft clipper ceiling, clean below the knee, hard clip at softness 0; every effect finite at 44.1, 48 and 96 kHz), `tests/dsp/StudioEqTests.cpp` (dynamic band layout, gain law, dips only a loud tone in its range). Screenshots 83 (the three editors) and 84 (the dynamic band in the Frequency view), every look.
+
 ---
 
 ## Dependency and licence register
