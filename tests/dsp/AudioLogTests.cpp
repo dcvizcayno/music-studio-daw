@@ -2,7 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
 #include <numeric>
+#include <thread>
 #include <vector>
 
 using namespace ms::dsp;
@@ -79,6 +81,32 @@ TEST_CASE ("AudioLog resizing keeps the newest audio and clear forgets it", "[au
     CHECK (log.capacity() == 0);
     log.write (b.data(), b.data(), 2);
     CHECK (log.held() == 0);
+}
+
+TEST_CASE ("AudioLog survives its memory being turned off while the audio thread writes", "[audiolog][threads]")
+{
+    // Audit C2: write() checked the capacity before taking the lock, so setCapacity (0) in between
+    // left it dividing by zero. Hammer both sides; a regression crashes (SIGFPE) or trips ASan/TSan.
+    AudioLog log;
+    log.setCapacity (64);
+    std::atomic<bool> stop { false };
+    std::thread audio ([&]
+    {
+        const auto block = ramp (0, 37);
+        while (! stop.load())
+            log.write (block.data(), block.data(), static_cast<int> (block.size()));
+    });
+    std::vector<float> l, r;
+    for (int i = 0; i < 4000; ++i)
+    {
+        log.setCapacity (i % 2 == 0 ? 0 : 16 + i % 97);
+        log.copyLast (50, l, r);
+        CHECK (l.size() == r.size());
+        CHECK (static_cast<std::int64_t> (l.size()) <= log.capacity());
+    }
+    stop.store (true);
+    audio.join();
+    CHECK (log.held() <= log.capacity());
 }
 
 TEST_CASE ("audibleSpan drops the quiet edges and keeps some padding", "[audiolog]")

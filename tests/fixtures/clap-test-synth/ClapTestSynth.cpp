@@ -23,6 +23,7 @@ namespace
         double phase = 0.0;
         double frequency = 0.0;
         int activeKey = -1;
+        int activeChannel = -1;
         float amplitude = 0.0f;
         float level = 0.5f;
         double gain = 1.0;
@@ -59,16 +60,18 @@ namespace
 
     Synth& self (const clap_plugin_t* p) { return *static_cast<Synth*> (p->plugin_data); }
 
-    void noteOn (Synth& s, int key)
+    void noteOn (Synth& s, int key, int channel)
     {
         s.activeKey = key;
+        s.activeChannel = channel;
         s.frequency = 440.0 * std::pow (2.0, (key - 69) / 12.0);
         s.amplitude = s.level;
     }
 
-    void noteOff (Synth& s, int key)
+    /** Like a real multitimbral synth, a note-off only ends the note on its own MIDI channel. */
+    void noteOff (Synth& s, int key, int channel)
     {
-        if (key == s.activeKey || key < 0)
+        if ((key == s.activeKey && (channel < 0 || channel == s.activeChannel)) || key < 0)
         {
             s.activeKey = -1;
             s.amplitude = 0.0f;
@@ -87,15 +90,15 @@ namespace
                 s.gain = pv->value < 0.0 ? 0.0 : pv->value > 2.0 ? 2.0 : pv->value;
         }
         else if (e->type == CLAP_EVENT_NOTE_ON)
-            noteOn (s, reinterpret_cast<const clap_event_note_t*> (e)->key);
+            noteOn (s, reinterpret_cast<const clap_event_note_t*> (e)->key, reinterpret_cast<const clap_event_note_t*> (e)->channel);
         else if (e->type == CLAP_EVENT_NOTE_OFF)
-            noteOff (s, reinterpret_cast<const clap_event_note_t*> (e)->key);
+            noteOff (s, reinterpret_cast<const clap_event_note_t*> (e)->key, reinterpret_cast<const clap_event_note_t*> (e)->channel);
         else if (e->type == CLAP_EVENT_MIDI)
         {
             const auto* m = reinterpret_cast<const clap_event_midi_t*> (e);
             const int status = m->data[0] & 0xf0;
-            if (status == 0x90 && m->data[2] > 0) noteOn (s, m->data[1]);
-            else if (status == 0x80 || status == 0x90) noteOff (s, m->data[1]);
+            if (status == 0x90 && m->data[2] > 0) noteOn (s, m->data[1], m->data[0] & 0x0f);
+            else if (status == 0x80 || status == 0x90) noteOff (s, m->data[1], m->data[0] & 0x0f);
         }
     }
 

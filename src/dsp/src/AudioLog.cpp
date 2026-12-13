@@ -33,7 +33,7 @@ namespace ms::dsp
         std::vector<float> newLeft (static_cast<size_t> (frames)), newRight (static_cast<size_t> (frames));
         Hold hold (busy);
         const auto oldCap = cap.load (std::memory_order_relaxed);
-        const auto keep = std::min (total.load (std::memory_order_relaxed), frames);
+        const auto keep = oldCap > 0 ? std::min ({ total.load (std::memory_order_relaxed), frames, oldCap }) : std::int64_t { 0 };
         for (std::int64_t i = 0; i < keep; ++i)
         {
             const auto from = ((writePos - keep + i) % oldCap + oldCap) % oldCap;
@@ -56,7 +56,14 @@ namespace ms::dsp
             skipped.fetch_add (1, std::memory_order_relaxed);
             return;
         }
+        // Read the capacity again under the lock: setCapacity (0) may have run since the check above,
+        // and a zero capacity here would divide by zero on the audio thread (audit C2).
         const auto c = cap.load (std::memory_order_relaxed);
+        if (c <= 0 || static_cast<std::int64_t> (left.size()) < c || static_cast<std::int64_t> (right.size()) < c)
+        {
+            busy.clear (std::memory_order_release);
+            return;
+        }
         if (rightCh == nullptr)
             rightCh = leftCh;
         // Only the newest `c` frames of a very long block matter.
@@ -81,19 +88,29 @@ namespace ms::dsp
 
     std::int64_t AudioLog::copyLast (std::int64_t frames, std::vector<float>& leftOut, std::vector<float>& rightOut)
     {
+        // Size the output before taking the lock, so the audio thread never skips a block while this
+        // thread allocates (audit M5). The capacity can only change on this thread.
+        const auto wanted = std::clamp<std::int64_t> (frames, 0, cap.load (std::memory_order_acquire));
+        leftOut.resize (static_cast<size_t> (wanted));
+        rightOut.resize (static_cast<size_t> (wanted));
+
         Hold hold (busy);
         const auto c = cap.load (std::memory_order_relaxed);
-        const auto n = std::clamp<std::int64_t> (frames, 0, std::min (total.load (std::memory_order_relaxed), c));
-        leftOut.resize (static_cast<size_t> (n));
-        rightOut.resize (static_cast<size_t> (n));
+        const auto n = std::clamp<std::int64_t> (wanted, 0, std::min (total.load (std::memory_order_relaxed), c));
         if (n == 0)
+        {
+            leftOut.clear();
+            rightOut.clear();
             return 0;
+        }
         const auto start = ((writePos - n) % c + c) % c;
         const auto firstRun = std::min (n, c - start);
         std::copy (left.begin() + start, left.begin() + start + firstRun, leftOut.begin());
         std::copy (right.begin() + start, right.begin() + start + firstRun, rightOut.begin());
         std::copy (left.begin(), left.begin() + (n - firstRun), leftOut.begin() + firstRun);
         std::copy (right.begin(), right.begin() + (n - firstRun), rightOut.begin() + firstRun);
+        leftOut.resize (static_cast<size_t> (n));    // shrinking never allocates
+        rightOut.resize (static_cast<size_t> (n));
         return n;
     }
 

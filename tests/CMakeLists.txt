@@ -76,6 +76,7 @@ add_executable(ms_engine_tests
     engine/PluginCatalogTests.cpp
     engine/PluginHostingTests.cpp
     engine/ProjectPlayerTests.cpp
+    engine/RealTimeSafetyTests.cpp
     engine/SoundFontTests.cpp
     engine/StudioSynthTests.cpp
     engine/DrumStyleTests.cpp

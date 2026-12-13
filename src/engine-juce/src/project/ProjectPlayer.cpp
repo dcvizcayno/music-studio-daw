@@ -113,7 +113,34 @@ namespace ms::engine
         juce::MidiBuffer midi;
         juce::MidiBuffer channelScratch;   // audio thread: midi moved to the plugin's MIDI channel
         juce::AudioBuffer<float> buffer;
-        std::bitset<128> held;  // audio thread: notes started by the song and not yet ended
+        /** Audio thread: notes started by the song and not yet ended, per MIDI channel, since note
+            groups (ADR-0068) and articulation switches play on channels other than the first. A single
+            set sent every note-off on channel 1, so notes on other channels hung (audit H7). */
+        struct HeldNotes
+        {
+            std::array<std::bitset<128>, 16> byChannel {};
+            [[nodiscard]] bool any() const noexcept
+            {
+                return std::any_of (byChannel.begin(), byChannel.end(), [] (const auto& b) { return b.any(); });
+            }
+            [[nodiscard]] bool none() const noexcept { return ! any(); }
+            void reset() noexcept { for (auto& b : byChannel) b.reset(); }
+            /** Adds a note-off for every held note, on its own channel, and forgets them. */
+            void releaseAll (juce::MidiBuffer& midi, int samplePosition)
+            {
+                for (int ch = 0; ch < 16; ++ch)
+                {
+                    auto& keys = byChannel[static_cast<size_t> (ch)];
+                    for (int key = 0; key < 128 && keys.any(); ++key)
+                        if (keys.test (static_cast<size_t> (key)))
+                        {
+                            midi.addEvent (juce::MidiMessage::noteOff (ch + 1, key), samplePosition);
+                            keys.reset (static_cast<size_t> (key));
+                        }
+                }
+            }
+        };
+        HeldNotes held;
         std::array<std::int16_t, model::lastControlLane + 1> chase {};   // audio thread: controller scratch for chasing
         int awakeSamples = 0;   // audio thread: an idle instrument keeps running this long after MIDI
 
@@ -341,14 +368,16 @@ namespace ms::engine
     {
         int pad = 0;
         bool overdub = false;
-        double lengthBeats = 0.0;
+        // lengthBeats, lengthSamples and startBeat are set by the audio thread (an open recording gets its
+        // length when it closes) and read by the message thread for progress: atomics (audit H4).
+        std::atomic<double> lengthBeats { 0.0 };
         int latency = 0;             // samples read before the loop's first sample
-        int lengthSamples = 0;
+        std::atomic<int> lengthSamples { 0 };
         double rate = 44100.0;
         juce::AudioBuffer<float> buffer;   // latency + lengthSamples frames, stereo
         std::atomic<int> phase { static_cast<int> (LoopRecordPhase::armed) };
         std::atomic<int> written { 0 };
-        double startBeat = 0.0;      // looper clock beat the recording started on (audio thread)
+        std::atomic<double> startBeat { 0.0 };   // looper clock beat the recording started on (audio thread)
         double bpm = 120.0;          // the tempo it was armed at
         bool open = false;           // length decided when it is closed
         bool atOnce = false;         // starts on the next block (a free loop)
@@ -358,7 +387,7 @@ namespace ms::engine
         double capacityBeats = 0.0;
         std::atomic<bool> closeRequested { false };
 
-        [[nodiscard]] int total() const noexcept { return latency + (open && lengthSamples == 0 ? capacity : lengthSamples); }
+        [[nodiscard]] int total() const noexcept { return latency + (open && lengthSamples.load() == 0 ? capacity : lengthSamples.load()); }
         [[nodiscard]] LoopRecordPhase state() const noexcept { return static_cast<LoopRecordPhase> (phase.load()); }
         bool advance (LoopRecordPhase from, LoopRecordPhase to) noexcept
         {
@@ -1475,10 +1504,13 @@ namespace ms::engine
         next->asset = std::move (asset);
 
         const std::lock_guard lock (runtimeMutex);
+        // Publish first, then retire the old one with the block count after the swap: retiring first
+        // stamped it too early, so a stall between the two lines let it be freed while the audio
+        // thread still played it (audit H3). Same order as setProject().
+        preview.store (next.get(), std::memory_order_release);
+        previewSounding.store (true);
         retirePreviewLocked();
         ownedPreview = std::move (next);
-        previewSounding.store (true);
-        preview.store (ownedPreview.get(), std::memory_order_release);
     }
 
     void ProjectPlayer::stopPreviewAudio()
@@ -1538,6 +1570,10 @@ namespace ms::engine
     void ProjectPlayer::process (float* const* outputs, int numOutputs, int numSamples, const juce::MidiBuffer& liveMidi,
                                  const float* const* inputs, int numInputs) noexcept
     {
+        // Flush denormals to zero for the whole block: filter, reverb and envelope tails decaying
+        // towards silence otherwise cost many times the CPU on x86 (audit H1). Offline renders
+        // (export, freeze, bounce) come through here too.
+        const juce::ScopedNoDenormals noDenormals;
         auto* snap = current.load (std::memory_order_acquire);
         deviceOutputs.store (numOutputs, std::memory_order_relaxed);
         blockInputs = inputs;
@@ -1548,8 +1584,11 @@ namespace ms::engine
         {
             // Releasing held notes when the schedule changed avoids notes that hang
             // because their note-off was edited away. Mixer-only edits keep notes ringing.
-            const bool scheduleChanged = lastSeen != nullptr && lastSeen != snap && lastSeen->eventsHash != snap->eventsHash;
-            lastSeen = snap;
+            // Only the hash is kept between blocks: the snapshot it came from may be freed once this
+            // thread moves on, so it must never be read again (audit C1).
+            const bool scheduleChanged = haveLastEventsHash && lastEventsHash != snap->eventsHash;
+            lastEventsHash = snap->eventsHash;
+            haveLastEventsHash = true;
 
             for (int offset = 0, n = 0; offset < numSamples; offset += n)
             {
@@ -1690,7 +1729,7 @@ namespace ms::engine
     double ProjectPlayer::looperRecordStartBeat() const noexcept
     {
         const auto* rec = ownedRecording.get();
-        return rec != nullptr ? rec->startBeat : 0.0;
+        return rec != nullptr ? rec->startBeat.load() : 0.0;
     }
 
     void ProjectPlayer::takeLooperEvents (std::vector<LooperEvent>& out)
@@ -1881,12 +1920,8 @@ namespace ms::engine
         for (auto& slot : snap.instruments)
         {
             auto& rt = *slot.runtime;
-            if (rt.held.none())
-                continue;
-            for (int key = 0; key < 128; ++key)
-                if (rt.held.test (static_cast<size_t> (key)))
-                    rt.midi.addEvent (juce::MidiMessage::noteOff (1, key), 0);
-            rt.held.reset();
+            if (rt.held.any())
+                rt.held.releaseAll (rt.midi, 0);
         }
     }
 
@@ -2155,7 +2190,7 @@ namespace ms::engine
             {
                 const auto countInSamples = std::clamp (static_cast<int> (std::ceil (left / beatsPerSample - 1.0e-9)), 0, n);
                 const auto clickFrom = from - left;
-                renderMetronome (clickFrom, clickFrom + countInSamples * beatsPerSample, 0, beatsPerSample, true);
+                renderMetronome (clickFrom, clickFrom + countInSamples * beatsPerSample, 0, beatsPerSample, snap.beatsPerBar, true);
                 countIn.store (countInSamples < n ? 0.0 : std::max (0.0, left - n * beatsPerSample));
                 start = countInSamples < n ? countInSamples : n;
             }
@@ -2176,18 +2211,14 @@ namespace ms::engine
                 const auto firstSamples = std::clamp (static_cast<int> (std::ceil ((snap.loopEnd - from) / beatsPerSample)), 0, songSamples);
                 scheduleSegment (snap, from, snap.loopEnd, start, beatsPerSample);
                 renderAudioClips (snap, from, start, firstSamples, beatsPerSample);
-                renderMetronome (from, snap.loopEnd, start, beatsPerSample);
+                renderMetronome (from, snap.loopEnd, start, beatsPerSample, snap.beatsPerBar);
 
                 // Notes still sounding at the loop end stop exactly there.
                 for (auto& slot : snap.instruments)
                 {
                     auto& rt = *slot.runtime;
-                    for (int key = 0; key < 128 && rt.held.any(); ++key)
-                        if (rt.held.test (static_cast<size_t> (key)))
-                        {
-                            rt.midi.addEvent (juce::MidiMessage::noteOff (1, key), std::min (start + firstSamples, n - 1));
-                            rt.held.reset (static_cast<size_t> (key));
-                        }
+                    if (rt.held.any())
+                        rt.held.releaseAll (rt.midi, std::min (start + firstSamples, n - 1));
                 }
 
                 loopWraps.fetch_add (1, std::memory_order_relaxed);
@@ -2196,14 +2227,14 @@ namespace ms::engine
                 const auto restEnd = snap.loopStart + rest * beatsPerSample;
                 scheduleSegment (snap, snap.loopStart, restEnd, start + firstSamples, beatsPerSample);
                 renderAudioClips (snap, snap.loopStart, start + firstSamples, rest, beatsPerSample);
-                renderMetronome (snap.loopStart, restEnd, start + firstSamples, beatsPerSample);
+                renderMetronome (snap.loopStart, restEnd, start + firstSamples, beatsPerSample, snap.beatsPerBar);
                 from = restEnd;
             }
             else
             {
                 scheduleSegment (snap, from, to, start, beatsPerSample);
                 renderAudioClips (snap, from, start, songSamples, beatsPerSample);
-                renderMetronome (from, to, start, beatsPerSample);
+                renderMetronome (from, to, start, beatsPerSample, snap.beatsPerBar);
                 from = to;
             }
 
@@ -2487,17 +2518,18 @@ namespace ms::engine
                 rt.midi.addEvent (data, 2, pos);
                 continue;
             }
+            auto& held = rt.held.byChannel[static_cast<size_t> (it->channel & 0x0f)];
             if (it->status == 0x90)
             {
-                if (rt.held.test (it->key))  // retrigger: end the old note first
+                if (held.test (it->key))  // retrigger: end the old note first
                     rt.midi.addEvent (juce::MidiMessage::noteOff (1 + (it->channel & 0x0f), it->key), pos);
-                rt.held.set (it->key);
+                held.set (it->key);
             }
             else
             {
-                if (! rt.held.test (it->key))
+                if (! held.test (it->key))
                     continue;  // its note-on was before the start position
-                rt.held.reset (it->key);
+                held.reset (it->key);
             }
             rt.midi.addEvent (data, 3, pos);
         }
@@ -2570,7 +2602,7 @@ namespace ms::engine
         {
             if (rec != nullptr && static_cast<size_t> (rec->pad) == i
                 && (rec->state() == LoopRecordPhase::tail || rec->state() == LoopRecordPhase::done))
-                return rec->lengthBeats;
+                return rec->lengthBeats.load();
             return snap.pads[i].lengthBeats;
         };
 
@@ -2588,7 +2620,7 @@ namespace ms::engine
                         pushLooperEvent (static_cast<int> (i), true, padAnchor[i], padAnchor[i]);
                     }
                 if (rec != nullptr && (rec->state() == LoopRecordPhase::tail || rec->state() == LoopRecordPhase::done))
-                    rec->lengthBeats *= ratio;
+                    rec->lengthBeats.store (rec->lengthBeats.load() * ratio);
                 lastLaunchBeat = -1.0e300;
             }
             lastLooperBpm = snap.bpm;
@@ -2919,13 +2951,12 @@ namespace ms::engine
         }
     }
 
-    void ProjectPlayer::renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, bool force) noexcept
+    void ProjectPlayer::renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, double beatsPerBar,
+                                         bool force) noexcept
     {
         if ((! force && ! metronomeOn.load()) || sampleRate <= 0.0)
             return;
 
-        auto* lastSnap = lastSeen;
-        const auto beatsPerBar = lastSnap != nullptr ? lastSnap->beatsPerBar : 4.0;
         auto& master = buses[0];
         auto* l = master.getWritePointer (0);
         auto* r = master.getWritePointer (1);

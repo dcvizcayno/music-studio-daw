@@ -341,7 +341,8 @@ namespace ms::engine
         void renderChunk (Snapshot&, float* const* outputs, int numOutputs, int offset, int numSamples, const juce::MidiBuffer* liveMidi) noexcept;
         void scheduleSegment (Snapshot&, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept;
         void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
-        void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, bool force = false) noexcept;
+        void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, double beatsPerBar,
+                              bool force = false) noexcept;
         void releaseHeldNotes (Snapshot&) noexcept;
         void renderLooper (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample, int inputOffset) noexcept;
         void renderPads (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
@@ -429,7 +430,8 @@ namespace ms::engine
             block starts at the fader's value instead of fading in from silence, so an offline
             render (export, freeze, bounce) keeps the attack at the start of its range. */
         std::array<bool, numChannels> gainPrimed {};
-        Snapshot* lastSeen = nullptr;
+        std::uint64_t lastEventsHash = 0;      // audio thread: the schedule hash of the last block played
+        bool haveLastEventsHash = false;
         const float* const* blockInputs = nullptr;   // the current process() call's audio input
         int blockNumInputs = 0;
         double clickPhase = 0.0, clickEnv = 0.0, clickFreq = 1000.0;
