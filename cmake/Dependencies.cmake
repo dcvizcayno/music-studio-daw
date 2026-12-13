@@ -4,11 +4,11 @@
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
 
-# JUCE: dual AGPLv3 / commercial. Pinned to 8.0.9, the 8.x line that the
-# Tracktion Engine release we plan to evaluate was built against (see ADR-0002).
+# JUCE: dual AGPLv3 / commercial. Pinned to 8.0.15, the last 8.x release: it keeps the 8.x
+# line of ADR-0002 and adds MIDI 2.0 (UMP) device input and output (ADR-0100).
 FetchContent_Declare(JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG        8.0.9
+    GIT_TAG        8.0.15
     GIT_SHALLOW    TRUE)
 
 FetchContent_MakeAvailable(JUCE)
