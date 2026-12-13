@@ -1,5 +1,6 @@
 #include "ClapPluginHost.h"
 #include "PluginTransport.h"
+#include "../project/NoteExpression.h"
 
 #include <ms/core/Paths.h>
 
@@ -672,6 +673,22 @@ namespace ms::engine
         {
             if (eventCount >= maxEvents)
                 break;
+            if (meta.numBytes == expression::messageBytes)
+            {
+                // The player's per-note properties (ADR-0068) for the next note on a key: CLAP note expressions.
+                const auto* x = meta.data;
+                if (sendClapNotes && x[0] == 0xf0 && x[1] == expression::manufacturer && x[2] == expression::tag && x[4] < 128)
+                {
+                    const auto type = static_cast<int> (x[3]);
+                    if (type >= static_cast<int> (expression::Type::pan) && type <= static_cast<int> (expression::Type::modY))
+                    {
+                        auto& p = pendingExpressions[x[4]];
+                        p.value[static_cast<size_t> (type - 1)] = static_cast<float> ((x[6] << 7) | x[7]) / 16383.0f;
+                        p.mask = static_cast<std::uint8_t> (p.mask | (1u << (type - 1)));
+                    }
+                }
+                continue;
+            }
             if (meta.numBytes < 1 || meta.numBytes > 3)
                 continue;
 
@@ -693,6 +710,29 @@ namespace ms::engine
                 e.note.channel = static_cast<std::int16_t> (d[0] & 0x0f);
                 e.note.key = static_cast<std::int16_t> (d[1]);
                 e.note.velocity = d[2] / 127.0;
+                if (noteOn && pendingExpressions[d[1] & 0x7f].mask != 0)
+                {
+                    // Right after its note-on, addressed by key and channel (note id -1 matches them).
+                    auto& pending = pendingExpressions[d[1] & 0x7f];
+                    static constexpr clap_note_expression ids[4] { CLAP_NOTE_EXPRESSION_PAN, CLAP_NOTE_EXPRESSION_TUNING,
+                                                                   CLAP_NOTE_EXPRESSION_BRIGHTNESS, CLAP_NOTE_EXPRESSION_PRESSURE };
+                    for (size_t k = 0; k < 4 && eventCount + 1 < maxEvents; ++k)
+                    {
+                        if ((pending.mask & (1u << k)) == 0)
+                            continue;
+                        auto& x = events[++eventCount];
+                        x.expression = {};
+                        x.expression.header = { sizeof (clap_event_note_expression_t), time, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_EXPRESSION, 0 };
+                        x.expression.expression_id = ids[k];
+                        x.expression.note_id = -1;
+                        x.expression.port_index = 0;
+                        x.expression.channel = e.note.channel;
+                        x.expression.key = e.note.key;
+                        // Tuning is in semitones (our fine pitch spans one each way); the others are 0..1.
+                        x.expression.value = k == 1 ? (pending.value[k] - 0.5) * 2.0 : static_cast<double> (pending.value[k]);
+                    }
+                    pending = {};
+                }
             }
             else
             {

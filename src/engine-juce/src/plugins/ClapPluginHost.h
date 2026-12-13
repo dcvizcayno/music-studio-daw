@@ -45,6 +45,7 @@ namespace ms::engine
         void setTransport (const HostTransport& transport) noexcept override;
         void setSidechain (const float* left, const float* right) noexcept override;
         bool takeLatencyChanged() noexcept override { return latencyChanged.exchange (false); }
+        [[nodiscard]] bool takesNoteExpressions() const noexcept override { return sendClapNotes; }
 
     private:
         struct Module;
@@ -122,7 +123,11 @@ namespace ms::engine
             clap_event_note_t note;
             clap_event_midi_t midi;
             clap_event_param_value_t param;
+            clap_event_note_expression_t expression;
         };
+        // Note expressions waiting for the next note-on of their key (ADR-0105): pan, fine pitch, mod X, mod Y.
+        struct PendingExpression { std::array<float, 4> value {}; std::uint8_t mask = 0; };
+        std::array<PendingExpression, 128> pendingExpressions {};
         static constexpr std::uint32_t maxEvents = 512;
         std::array<EventStorage, maxEvents> events {};
         std::uint32_t eventCount = 0;

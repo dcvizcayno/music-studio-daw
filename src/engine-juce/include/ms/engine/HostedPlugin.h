@@ -100,6 +100,9 @@ namespace ms::engine
         /** Any thread (the player calls it on the audio thread): sets a parameter (normalized) for
             the next block. The last value set before a block wins. */
         virtual void setParameter (int /*index*/, float /*normalized*/) noexcept {}
+        /** True when the plugin takes per-note pan, tuning and modulation as note expressions
+            (CLAP plugins that use CLAP notes, ADR-0105). The player then sends them. */
+        [[nodiscard]] virtual bool takesNoteExpressions() const noexcept { return false; }
     };
 
     /** Which plugin to pick when one file holds several (a VST3 or CLAP bundle can carry
