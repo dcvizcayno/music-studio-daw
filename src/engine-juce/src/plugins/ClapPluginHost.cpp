@@ -380,7 +380,7 @@ namespace ms::engine
         self->host.name = "Music Studio";
         self->host.vendor = "Music Studio";
         self->host.url = "";
-        self->host.version = "0.0.1";
+        self->host.version = MS_HOST_VERSION;   // the app version, from CMakeLists.txt
         self->host.get_extension = HostCallbacks::getExtension;
         self->host.request_restart = HostCallbacks::requestRestart;
         self->host.request_process = HostCallbacks::requestProcess;
