@@ -198,4 +198,27 @@ namespace ms::model::chains
             return 1.0f;
         return std::pow (10.0f, std::clamp (targetDb - rmsDb, -24.0f, 24.0f) / 20.0f);
     }
+
+    std::vector<Step> stepsFrom (const Project& p, int channel, int* pluginsLeftOut)
+    {
+        std::vector<Step> steps;
+        int plugins = 0;
+        if (channel >= 0 && channel < static_cast<int> (p.mixer.size()))
+            for (const auto& e : p.mixer[static_cast<size_t> (channel)].effects)
+            {
+                if (! e.pluginPath.empty() || e.type.empty() || e.type == "plugin")
+                {
+                    ++plugins;
+                    continue;
+                }
+                Step s;
+                s.effect = e.type;
+                s.params = e.params;
+                s.bypassed = e.bypassed;
+                steps.push_back (std::move (s));
+            }
+        if (pluginsLeftOut != nullptr)
+            *pluginsLeftOut = plugins;
+        return steps;
+    }
 }

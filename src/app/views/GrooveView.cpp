@@ -1,5 +1,9 @@
 #include "GrooveView.h"
 
+#include "../Export.h"
+
+#include <cmath>
+
 namespace ms::app
 {
     using namespace ui;
@@ -31,9 +35,20 @@ namespace ms::app
         useSamples.onClick = [this] { refresh(); };
         putButton.setTooltip ("Writes the groove into the selected pattern (Ctrl+Z undoes it)");
         putButton.onClick = [this] { studio.setMessage (putInPattern()); };
+        listenButton.setTooltip ("Plays this groove twice with these settings and your sounds, without changing the song");
+        listenButton.onClick = [this]
+        {
+            if (studio.isPreviewing())
+            {
+                studio.stopPreview();
+                listenButton.setButtonText ("Listen");
+            }
+            else
+                studio.setMessage (listen());
+        };
         for (auto* c : { static_cast<juce::Component*> (&variation), static_cast<juce::Component*> (&feel),
                          static_cast<juce::Component*> (&humanise), static_cast<juce::Component*> (&useSamples),
-                         static_cast<juce::Component*> (&putButton) })
+                         static_cast<juce::Component*> (&putButton), static_cast<juce::Component*> (&listenButton) })
             addAndMakeVisible (c);
         setSize (width, height);
         refresh();
@@ -100,6 +115,60 @@ namespace ms::app
         return line + ". Ctrl+Z undoes it.";
     }
 
+    GrooveView::~GrooveView()
+    {
+        if (auditioning && studio.isPreviewing())
+            studio.stopPreview();
+    }
+
+    juce::AudioBuffer<float> GrooveView::renderAudition (double sampleRate)
+    {
+        auto copy = studio.project();
+        const auto beats = gr::makeAudition (copy, picked(), options(), 2);
+        juce::AudioBuffer<float> out;
+        if (beats <= 0.0)
+            return out;
+        constexpr double tail = 0.6;
+        const auto total = static_cast<int> (std::ceil ((copy.secondsAt (beats) + tail) * sampleRate)) + 4096;
+        out.setSize (2, total);
+        out.clear();
+        int written = 0;
+        (void) renderSong (copy, 0.0, beats, tail, sampleRate, [&] (juce::AudioBuffer<float>& b, int n)
+        {
+            const auto take = std::min (n, total - written);
+            for (int ch = 0; ch < 2; ++ch)
+                out.copyFrom (ch, written, b, std::min (ch, b.getNumChannels() - 1), 0, take);
+            written += take;
+            return written < total;
+        });
+        out.setSize (2, written, true);
+        return out;
+    }
+
+    juce::String GrooveView::listen()
+    {
+        constexpr double rate = 48000.0;
+        const auto audio = renderAudition (rate);
+        if (audio.getNumSamples() == 0)
+            return "Could not make this groove to play.";
+        studio.previewBuffer (audio, rate, 0.0, -3.0f);
+        auditioning = true;
+        listenButton.setButtonText ("Stop");
+        startTimer (200);
+        return "Playing " + juce::String::fromUTF8 (picked().name) + " (" + gr::variationName (options().variation)
+               + ") twice. The song is not changed.";
+    }
+
+    void GrooveView::timerCallback()
+    {
+        if (! studio.isPreviewing())
+        {
+            stopTimer();
+            auditioning = false;
+            listenButton.setButtonText ("Listen");
+        }
+    }
+
     juce::String GrooveView::soundsLine() const
     {
         if (! useSamples.getToggleState())
@@ -140,6 +209,8 @@ namespace ms::app
         r.removeFromTop (space::sm);
         auto bottom = r.removeFromBottom (size::controlHeight);
         putButton.setBounds (bottom.removeFromRight (150));
+        bottom.removeFromRight (space::sm);
+        listenButton.setBounds (bottom.removeFromRight (100));
         useSamples.setBounds (bottom.removeFromLeft (150));
         r.removeFromBottom (space::md);
         soundsArea = r.removeFromBottom (40);

@@ -1,4 +1,5 @@
 #include "ms/engine/ProjectPlayer.h"
+#include "ms/engine/ParamRanges.h"
 
 #include "BuiltInInstruments.h"
 #include "NoteExpression.h"
@@ -895,7 +896,7 @@ namespace ms::engine
         // Automation lanes that point at something playable: volume, pan, built-in effect
         // parameters and plugin parameters ("plugin:<id>", values normalized 0..1).
         // Lanes come with the shown arrangement's automation clips written in (ADR-0085).
-        for (const auto& lane : model::autoclips::effectiveLanes (project))
+        for (const auto& lane : model::autoclips::effectiveLanes (project, [&project] (const model::AutomationLane& l) { return builtInRange (project, l); }))
         {
             if (! lane.enabled || lane.points.empty() || lane.channel < 0 || lane.channel >= numMixer)
                 continue;
