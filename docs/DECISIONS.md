@@ -1400,6 +1400,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Tests: `tests/dsp/DynamicsTests.cpp` (colour bounded at full drive), `tests/dsp/AudioLogTests.cpp` (memory turned off while writing), `tests/engine/RealTimeSafetyTests.cpp` (C1, H3, H4), `tests/engine/ProjectPlayerTests.cpp` (denormals flushed, note group releases). The CLAP test synth now ends a note only on its own channel, like a multitimbral synth.
   - Not changed: with Colour at 0 the FET passes its Input gain straight through (up to +48 dB), as a gain knob does. There is still no output guard on the device output.
 
+## ADR-0110: Version releases, version number and checksums
+
+- **Status:** Accepted (13 Dec 2026). Release fixes from the 13 Dec audit.
+- **Context:** A `v*` tag built the apps but never published them (only pushes to main did). Every build said version 0.0.1 ("Phase 0"), the Windows setup said "All rights reserved" although the app is AGPL-3.0-only (ADR-0054), and only the Mac disk image had a checksum.
+- **Decision:**
+  - The version is 0.1.0 in `CMakeLists.txt`, the single source: the app, the Windows setup and the CLAP host version read it.
+  - A `v*` tag runs `publish-version`: it fails unless the tag equals `v` plus the CMake version, then publishes a release named after the version with every app, a `.sha256` next to each, and notes generated from the pull requests since the previous tag. It is marked Latest, so the Mac installer picks it up.
+  - Main builds also get a `.sha256` for every download.
+  - The setup's copyright line names the AGPL-3.0-only licence.
+- **Consequences:** To release: bump `VERSION`, merge, then push the tag `vX.Y.Z` on that commit. Build releases keep being pruned to the newest five; version releases are never pruned.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
