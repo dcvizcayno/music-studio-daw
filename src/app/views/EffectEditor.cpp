@@ -12,7 +12,20 @@ namespace ms::app
         Cell (EffectEditor& o, int idx, const dsp::ParamSpec& s)
             : owner (o), index (idx), spec (s), knob (s.min, s.max, s.defaultValue), toggle (s.name, colour::accent)
         {
-            if (spec.toggle)
+            if (dsp::choiceCount (spec) > 0)
+            {
+                for (int i = 0; i < dsp::choiceCount (spec); ++i)
+                    choice.addItem (juce::String::fromUTF8 (dsp::choiceName (spec, static_cast<float> (i)).c_str()), i + 1);
+                choice.setTooltip (spec.name);
+                choice.onChange = [this]
+                {
+                    const auto next = static_cast<float> (choice.getSelectedId() - 1);
+                    if (next >= 0.0f)
+                        owner.edit ([this, next] (model::Effect& e) { e.params[spec.id] = next; }, true);
+                };
+                addAndMakeVisible (choice);
+            }
+            else if (spec.toggle)
             {
                 toggle.setClickingTogglesState (false);
                 toggle.onClick = [this]
@@ -48,7 +61,9 @@ namespace ms::app
 
         void setValue (float v)
         {
-            if (spec.toggle)
+            if (dsp::choiceCount (spec) > 0)
+                choice.setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification);
+            else if (spec.toggle)
                 toggle.setToggleState (v >= 0.5f, juce::dontSendNotification);
             else if (! knob.isMouseButtonDown())
                 knob.setValue (v, juce::dontSendNotification);
@@ -61,7 +76,7 @@ namespace ms::app
             g.setColour (colour::textDim);
             g.setFont (font (type::caption, Weight::medium));
             g.drawText (spec.name, r.removeFromTop (16), juce::Justification::centred, true);
-            if (! spec.toggle)
+            if (! spec.toggle && dsp::choiceCount (spec) == 0)
             {
                 g.setColour (colour::text);
                 g.setFont (monoFont (type::caption));
@@ -74,7 +89,9 @@ namespace ms::app
             auto r = getLocalBounds();
             r.removeFromTop (18);
             r.removeFromBottom (18);
-            if (spec.toggle)
+            if (dsp::choiceCount (spec) > 0)
+                choice.setBounds (r.withSizeKeepingCentre (std::min (r.getWidth() - 8, 104), 26));
+            else if (spec.toggle)
                 toggle.setBounds (r.withSizeKeepingCentre (56, 24));
             else
                 knob.setBounds (r.withSizeKeepingCentre (52, 52));
@@ -85,6 +102,7 @@ namespace ms::app
         dsp::ParamSpec spec;
         Knob knob;
         PillToggle toggle;
+        juce::ComboBox choice;
     };
 
     // ---------------------------------------------------------------------------------
@@ -109,7 +127,8 @@ namespace ms::app
 
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
                     || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper
-                    || fxType == dsp::EffectType::fetCompressor || fxType == dsp::EffectType::optoLeveler;
+                    || fxType == dsp::EffectType::fetCompressor || fxType == dsp::EffectType::optoLeveler
+                    || fxType == dsp::EffectType::spaceReverb || fxType == dsp::EffectType::echoDelay;   // duck depth
         if (dsp::supportsSidechain (fxType))
         {
             keyBox.setTooltip ("Sidechain: the channel whose level drives this effect");
@@ -327,7 +346,11 @@ namespace ms::app
 
     juce::String EffectEditor::formatValue (const dsp::ParamSpec& s, double v)
     {
+        if (dsp::choiceCount (s) > 0)
+            return juce::String::fromUTF8 (dsp::choiceName (s, static_cast<float> (v)).c_str());
         const juce::String unit (s.unit);
+        if (unit == "s")
+            return juce::String (v, v < 10.0 ? 2 : 1) + " s";
         if (unit == "%")
             return juce::String (juce::roundToInt (v * 100.0)) + "%";
         if (unit == "Hz")

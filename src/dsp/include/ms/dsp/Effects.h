@@ -12,19 +12,19 @@ namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
     enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq,
-                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler };
+                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay };
 
-    inline constexpr std::array<EffectType, 17> allEffectTypes {
+    inline constexpr std::array<EffectType, 19> allEffectTypes {
         EffectType::eq, EffectType::studioEq, EffectType::filter, EffectType::compressor, EffectType::fetCompressor,
         EffectType::optoLeveler, EffectType::gate, EffectType::limiter,
-        EffectType::deEsser, EffectType::transientShaper, EffectType::softClipper, EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::phaser, EffectType::saturator,
+        EffectType::deEsser, EffectType::transientShaper, EffectType::softClipper, EffectType::spaceReverb, EffectType::echoDelay, EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::phaser, EffectType::saturator,
         EffectType::pitchShift };
 
     [[nodiscard]] const char* toString (EffectType) noexcept;            ///< stable id, e.g. "compressor"
     [[nodiscard]] const char* displayName (EffectType) noexcept;         ///< UI name, e.g. "Compressor"
     [[nodiscard]] const char* describe (EffectType) noexcept;            ///< one line for tooltips and the co-producer
     [[nodiscard]] std::optional<EffectType> effectTypeFromString (std::string_view) noexcept;
-    [[nodiscard]] bool supportsSidechain (EffectType) noexcept;          ///< the compressors and the gate
+    [[nodiscard]] bool supportsSidechain (EffectType) noexcept;          ///< the compressors, the gate, and Space and Echo (ducking key)
 
     struct ParamSpec
     {
@@ -34,7 +34,13 @@ namespace ms::dsp
         float min, max, defaultValue;
         bool logarithmic = false;  ///< knob travel is logarithmic (frequencies, times)
         bool toggle = false;       ///< 0 or 1
+        const char* choices = nullptr;  ///< "Room|Hall|..": a stepped list, the value is the index (ADR-0102)
     };
+
+    /** Number of entries in a choice parameter, 0 for any other kind. */
+    [[nodiscard]] int choiceCount (const ParamSpec&) noexcept;
+    /** The name of entry `index` (rounded, clamped) of a choice parameter, or empty. */
+    [[nodiscard]] std::string choiceName (const ParamSpec&, float index);
 
     [[nodiscard]] const std::vector<ParamSpec>& paramSpecs (EffectType);
     [[nodiscard]] int paramIndex (EffectType, std::string_view id) noexcept;  ///< -1 if unknown

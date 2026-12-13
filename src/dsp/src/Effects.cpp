@@ -1,6 +1,7 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Dynamics.h>
 #include <ms/dsp/StudioEq.h>
+#include <ms/dsp/Space.h>
 
 #include "Biquad.h"
 
@@ -988,6 +989,8 @@ namespace ms::dsp
             case EffectType::softClipper: return "softClipper";
             case EffectType::fetCompressor: return "fetCompressor";
             case EffectType::optoLeveler: return "optoLeveler";
+            case EffectType::spaceReverb: return "spaceReverb";
+            case EffectType::echoDelay: return "echoDelay";
         }
         return "eq";
     }
@@ -1013,6 +1016,8 @@ namespace ms::dsp
             case EffectType::softClipper: return "Soft clipper";
             case EffectType::fetCompressor: return "FET compressor";
             case EffectType::optoLeveler: return "Opto leveler";
+            case EffectType::spaceReverb: return "Space reverb";
+            case EffectType::echoDelay: return "Echo delay";
         }
         return "EQ";
     }
@@ -1038,6 +1043,8 @@ namespace ms::dsp
             case EffectType::softClipper: return "Rounds off peaks below a ceiling for loudness without a limiter's pumping.";
             case EffectType::fetCompressor: return "Fast peak catcher with bite: drive the input into it, attack and release 1 to 7 (7 fastest), ratios up to All.";
             case EffectType::optoLeveler: return "Slow, smooth leveler for whole phrases: peak reduction and gain, a release that follows the music.";
+            case EffectType::spaceReverb: return "Reverb for a return bus: room, chamber, plate, hall, spring or ambience, with return filters and ducking.";
+            case EffectType::echoDelay: return "Delay for a return bus: mono, stereo, ping-pong or doubler, in digital, analog, tape or lo-fi character, with ducking.";
         }
         return "";
     }
@@ -1052,7 +1059,8 @@ namespace ms::dsp
 
     bool supportsSidechain (EffectType t) noexcept
     {
-        return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler;
+        return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler
+            || t == EffectType::spaceReverb || t == EffectType::echoDelay;
     }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
@@ -1076,6 +1084,8 @@ namespace ms::dsp
             case EffectType::softClipper: return softClipperSpecs;
             case EffectType::fetCompressor: return fet::specs();
             case EffectType::optoLeveler: return opto::specs();
+            case EffectType::spaceReverb: return space::specs();
+            case EffectType::echoDelay: return echo::specs();
         }
         return eqSpecs;
     }
@@ -1087,6 +1097,25 @@ namespace ms::dsp
             if (id == specs[i].id)
                 return static_cast<int> (i);
         return -1;
+    }
+
+    int choiceCount (const ParamSpec& spec) noexcept
+    {
+        if (spec.choices == nullptr || *spec.choices == '\0')
+            return 0;
+        return 1 + static_cast<int> (std::count (spec.choices, spec.choices + std::char_traits<char>::length (spec.choices), '|'));
+    }
+
+    std::string choiceName (const ParamSpec& spec, float index)
+    {
+        const auto count = choiceCount (spec);
+        if (count == 0)
+            return {};
+        auto wanted = std::clamp (static_cast<int> (std::lround (index)), 0, count - 1);
+        std::string_view all (spec.choices);
+        while (wanted-- > 0)
+            all.remove_prefix (all.find ('|') + 1);
+        return std::string (all.substr (0, all.find ('|')));
     }
 
     Effect::Effect (EffectType t) : effectType (t)
@@ -1131,6 +1160,8 @@ namespace ms::dsp
             case EffectType::softClipper: return std::make_unique<SoftClipper>();
             case EffectType::fetCompressor: return fet::create();
             case EffectType::optoLeveler: return opto::create();
+            case EffectType::spaceReverb: return space::create();
+            case EffectType::echoDelay: return echo::create();
         }
         return nullptr;
     }

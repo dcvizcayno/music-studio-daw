@@ -226,7 +226,8 @@ namespace ms::assistant
                 juce::StringArray params;
                 for (const auto& sp : dsp::paramSpecs (t))
                     params.add (juce::String (sp.id) + " (" + (juce::String (sp.unit).isEmpty() ? juce::String() : juce::String (sp.unit) + " ")
-                                + juce::String (sp.min) + ".." + juce::String (sp.max) + ", default " + juce::String (sp.defaultValue) + ")");
+                                + juce::String (sp.min) + ".." + juce::String (sp.max) + ", default " + juce::String (sp.defaultValue)
+                                + (sp.choices != nullptr ? ", index of " + juce::String (sp.choices) : juce::String()) + ")");
                 lines.add (juce::String (dsp::toString (t)) + ": " + dsp::describe (t) + " Params: " + params.joinIntoString (", ") + ".");
             }
             return lines.joinIntoString ("\n");
