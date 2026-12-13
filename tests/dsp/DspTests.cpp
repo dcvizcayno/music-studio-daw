@@ -580,3 +580,24 @@ TEST_CASE ("soft clipper oversampling folds back far less, keeps the ceiling and
         worst = std::max (worst, std::fabs (q.l[i] - dry[i - 16]));
     CHECK (worst < 2.0e-3f);
 }
+
+TEST_CASE ("Switching the soft clipper's oversampling back on lets no old audio out", "[dsp][fx]")
+{
+    // Audit L3: the oversampling filters and the dry delay kept audio from before the switch,
+    // so turning Oversample on again played a short burst of it (a click).
+    auto fx = make (EffectType::softClipper);
+    set (*fx, "mix", 0.5f);
+    set (*fx, "oversample", 1.0f);
+    auto loud = sine (48000.0, 0.05, 440.0, 0.8f);
+    run (*fx, loud);
+    set (*fx, "oversample", 0.0f);
+    auto quiet = sine (48000.0, 0.01, 440.0, 0.0f);
+    run (*fx, quiet);
+    set (*fx, "oversample", 1.0f);
+    auto silence = sine (48000.0, 0.01, 440.0, 0.0f);
+    run (*fx, silence);
+    float peak = 0.0f;
+    for (const auto v : silence.l)
+        peak = std::max (peak, std::fabs (v));
+    CHECK (peak < 1.0e-6f);
+}

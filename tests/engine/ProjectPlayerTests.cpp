@@ -428,6 +428,33 @@ TEST_CASE ("Volume automation drives a channel's level over the song", "[player]
     player.collectGarbage();
 }
 
+TEST_CASE ("A volume lane being written hands the channel back to its fader", "[player][automation]")
+{
+    // Audit L5: the automated gain was written into the snapshot, so when the lane was taken over
+    // for writing the channel stayed where the curve last put it instead of following its fader.
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto project = model::Project::createDemo();
+    project.loopEnabled = false;
+    project.automation.clear();
+    const auto lane = project.addAutomationLane (model::AutomationTarget::volume, 0);   // the master
+    project.findLane (lane)->setPoint ({ 0.0, 0.0f });
+    project.findLane (lane)->setPoint ({ 64.0, 0.0f });    // silent all song
+    player.setProject (project);
+    player.setPlayheadBeat (0.0);
+    player.play();
+
+    const auto oneBeat = static_cast<int> (sr * 60.0 / project.bpm / block);
+    CHECK (render (player, oneBeat).peak() == 0.0f);
+    player.setAutomationOverride (lane, true);             // the user grabbed the fader to write
+    render (player, 8);                                    // the fader ramp settles
+    CHECK (render (player, oneBeat).peak() > 0.01f);       // the fader's own level, not the curve's
+    player.setAutomationOverride (lane, false);
+    render (player, 8);
+    CHECK (render (player, oneBeat).peak() == 0.0f);       // the curve again
+    player.collectGarbage();
+}
+
 TEST_CASE ("Effect automation sets the effect's parameter at the playhead", "[player][automation]")
 {
     engine::ProjectPlayer player;

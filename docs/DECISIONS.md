@@ -1463,6 +1463,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Role matching keeps letters-only word breaks (so "Kick2" is a kick); the comment now says so. Two-letter tokens such as "oh" and "sd" stay, as stem names use them.
 - **Consequences:** A song saved with a group at -inf comes back without the remembered balance; moving the fader up then moves only that fader, as before. `groups::tidy` still leaves a dissolved group's folder and bus in place, since the bus may hold effects the user set up.
 
+## ADR-0116: Small audio fixes from the audit (L2, L3, L5)
+
+- **Status:** Accepted (13 Dec 2026). Low findings from the 13 Dec audit.
+- **Decision:**
+  - L3: the Soft Clipper clears its oversampling filters and dry delay when Oversample is switched, so no audio from before the switch comes out (no click).
+  - L5: a channel whose volume or pan lane is being written follows its fader again, instead of staying at the curve's last value.
+  - L2: MIDI buffers are preallocated at 32 KB per instrument and per engine block (were 4 KB and 8 KB), so dense chords, CCs and a panic do not allocate on the audio thread.
+- **Consequences:** About 28 KB more memory per instrument. L1 (icon file names), L4 (parameter smoothing), L6 (repository size, old branches) and L7 (auto-created send buses) are not done.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
