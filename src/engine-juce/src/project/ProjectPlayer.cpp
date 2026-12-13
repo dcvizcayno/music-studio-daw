@@ -2414,6 +2414,9 @@ namespace ms::engine
                 else
                 {
                     fx.plugin->setTransport (blockTransport);
+                    if (slot.sidechain > 0)   // audit H6: plugin effects hear their key too
+                        fx.plugin->setSidechain (taps[static_cast<size_t> (slot.sidechain)].getReadPointer (0),
+                                                 taps[static_cast<size_t> (slot.sidechain)].getReadPointer (1));
                     fx.plugin->process (bus.getArrayOfWritePointers(), 2, n, noMidi);
                 }
             }

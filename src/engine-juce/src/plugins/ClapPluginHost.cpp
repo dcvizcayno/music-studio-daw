@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <system_error>
 
 #if JUCE_LINUX || JUCE_BSD
@@ -473,6 +474,7 @@ namespace ms::engine
         i.isInstrument = hasFeature (descriptor, CLAP_PLUGIN_FEATURE_INSTRUMENT);
         i.hasEditor = guiExt != nullptr && guiExt->is_api_supported (plugin, platformWindowApi(), false);
         i.latencySamples = active && latencyExt != nullptr ? static_cast<int> (latencyExt->get (plugin)) : 0;
+        i.hasSidechainInput = audioPortsExt != nullptr && audioPortsExt->count (plugin, true) > 1;
         return i;
     }
 
@@ -508,6 +510,9 @@ namespace ms::engine
 
         setup (true, inputPorts, clapInputs);
         setup (false, outputPorts, clapOutputs);
+
+        // The key (sidechain) goes to the first input after the main one (audit H6).
+        sidechainPort = inputPorts.size() > 1 && ! inputPorts[1].channelPointers.empty() ? 1 : -1;
 
         sendClapNotes = false;
         sendMidi = false;
@@ -584,6 +589,9 @@ namespace ms::engine
             paramInfos.push_back ({ info.id, info.cookie, info.min_value, info.max_value, info.default_value, steps,
                                     std::string (info.name, strnlen (info.name, CLAP_NAME_SIZE)) });
         }
+        pendingParams = std::make_unique<std::atomic<float>[]> (paramInfos.size());
+        for (size_t i = 0; i < paramInfos.size(); ++i)
+            pendingParams[i].store (std::numeric_limits<float>::quiet_NaN());
     }
 
     std::vector<PluginParameter> ClapPluginHost::parameters()
@@ -611,18 +619,18 @@ namespace ms::engine
         hasTransport = true;
     }
 
+    void ClapPluginHost::setSidechain (const float* left, const float* right) noexcept
+    {
+        sidechainLeft = left;
+        sidechainRight = right != nullptr ? right : left;
+    }
+
     void ClapPluginHost::setParameter (int index, float normalized) noexcept
     {
-        if (index < 0 || index >= static_cast<int> (paramInfos.size()))
+        if (index < 0 || index >= static_cast<int> (paramInfos.size()) || std::isnan (normalized))
             return;
-        for (std::uint32_t i = 0; i < pendingParamCount; ++i)
-            if (pendingParams[i].first == index)
-            {
-                pendingParams[i].second = normalized;
-                return;
-            }
-        if (pendingParamCount < maxParamEvents)
-            pendingParams[pendingParamCount++] = { index, normalized };
+        pendingParams[static_cast<size_t> (index)].store (std::clamp (normalized, 0.0f, 1.0f), std::memory_order_relaxed);
+        anyParamPending.store (true, std::memory_order_release);
     }
 
     bool ClapPluginHost::buildEvents (const juce::MidiBuffer& midi, int numSamples) noexcept
@@ -630,24 +638,32 @@ namespace ms::engine
         eventCount = 0;
 
         // Parameter changes first, at the start of the block (events must be in time order).
-        for (std::uint32_t i = 0; i < pendingParamCount && eventCount < maxEvents; ++i)
-        {
-            const auto& info = paramInfos[static_cast<size_t> (pendingParams[i].first)];
-            auto value = info.min + std::clamp (pendingParams[i].second, 0.0, 1.0) * (info.max - info.min);
-            if (info.steps > 0)
-                value = std::round (value);
-            auto& e = events[eventCount++];
-            e.param = {};
-            e.param.header = { sizeof (clap_event_param_value_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0 };
-            e.param.param_id = info.id;
-            e.param.cookie = info.cookie;
-            e.param.note_id = -1;
-            e.param.port_index = -1;
-            e.param.channel = -1;
-            e.param.key = -1;
-            e.param.value = value;
-        }
-        pendingParamCount = 0;
+        if (anyParamPending.exchange (false, std::memory_order_acquire))
+            for (size_t i = 0; i < paramInfos.size(); ++i)
+            {
+                if (eventCount >= maxParamEvents)
+                {
+                    anyParamPending.store (true, std::memory_order_relaxed);   // the rest go next block
+                    break;
+                }
+                const auto normalized = pendingParams[i].exchange (std::numeric_limits<float>::quiet_NaN(), std::memory_order_relaxed);
+                if (std::isnan (normalized))
+                    continue;
+                const auto& info = paramInfos[i];
+                auto value = info.min + static_cast<double> (normalized) * (info.max - info.min);
+                if (info.steps > 0)
+                    value = std::round (value);
+                auto& e = events[eventCount++];
+                e.param = {};
+                e.param.header = { sizeof (clap_event_param_value_t), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0 };
+                e.param.param_id = info.id;
+                e.param.cookie = info.cookie;
+                e.param.note_id = -1;
+                e.param.port_index = -1;
+                e.param.channel = -1;
+                e.param.key = -1;
+                e.param.value = value;
+            }
 
         if (! sendClapNotes && ! sendMidi)
             return eventCount > 0;
@@ -716,9 +732,19 @@ namespace ms::engine
                 auto* dest = inputPorts[p].channelPointers[ch];
                 if (p == 0 && static_cast<int> (ch) < numChannels)
                     std::copy (channels[ch], channels[ch] + n, dest);
+                else if (static_cast<int> (p) == sidechainPort && sidechainLeft != nullptr)
+                {
+                    const auto channelCount = inputPorts[p].channelPointers.size();
+                    if (channelCount == 1)      // mono key: the average of left and right
+                        for (size_t i = 0; i < n; ++i)
+                            dest[i] = 0.5f * (sidechainLeft[i] + sidechainRight[i]);
+                    else
+                        std::copy_n (ch % 2 == 0 ? sidechainLeft : sidechainRight, n, dest);
+                }
                 else
                     std::fill (dest, dest + n, 0.0f);
             }
+        sidechainLeft = sidechainRight = nullptr;   // one block only
 
         for (auto& port : outputPorts)
             for (auto* ch : port.channelPointers)

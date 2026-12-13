@@ -98,6 +98,7 @@ namespace ms::engine
         i.isInstrument = d.isInstrument;
         i.hasEditor = instance->hasEditor();
         i.latencySamples = instance->getLatencySamples();
+        i.hasSidechainInput = instance->getBusCount (true) > 1;
         return i;
     }
 
@@ -113,8 +114,20 @@ namespace ms::engine
             layout.inputBuses.getReference (0) = juce::AudioChannelSet::stereo();
         if (instance->checkBusesLayoutSupported (layout))
             instance->setBusesLayout (layout);
+        // A second input bus is the key (sidechain): stereo if it takes it, else what it has (audit H6).
+        if (layout.inputBuses.size() > 1)
+        {
+            auto keyed = instance->getBusesLayout();
+            keyed.inputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+            if (instance->checkBusesLayoutSupported (keyed))
+                instance->setBusesLayout (keyed);
+        }
 
         instance->enableAllBuses();
+        sidechainChannels = { -1, -1 };
+        if (auto* key = instance->getBus (true, 1); key != nullptr && key->isEnabled())
+            for (int ch = 0; ch < std::min (2, key->getNumberOfChannels()); ++ch)
+                sidechainChannels[static_cast<size_t> (ch)] = key->getChannelIndexInProcessBlockBuffer (ch);
         instance->setRateAndBufferSizeDetails (sampleRate, maximumBlockSize);
         instance->prepareToPlay (sampleRate, maximumBlockSize);
 
@@ -156,6 +169,23 @@ namespace ms::engine
             else
                 block.clear (ch, 0, numSamples);
         }
+        // The key goes over whatever the main input wrote into those channels.
+        if (sidechainLeft != nullptr)
+        {
+            const auto mono = sidechainChannels[1] < 0;
+            for (size_t k = 0; k < 2; ++k)
+                if (const auto ch = sidechainChannels[k]; ch >= 0 && ch < block.getNumChannels() && ch < ins)
+                {
+                    if (mono)
+                    {
+                        block.copyFrom (ch, 0, sidechainLeft, numSamples, 0.5f);
+                        block.addFrom (ch, 0, sidechainRight, numSamples, 0.5f);
+                    }
+                    else
+                        block.copyFrom (ch, 0, k == 0 ? sidechainLeft : sidechainRight, numSamples);
+                }
+        }
+        sidechainLeft = sidechainRight = nullptr;   // one block only
 
         midiScratch.clear();
         midiScratch.addEvents (midi, 0, numSamples, 0);

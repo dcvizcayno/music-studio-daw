@@ -43,6 +43,7 @@ namespace ms::engine
         bool isInstrument = false;
         bool hasEditor = false;
         int latencySamples = 0;
+        bool hasSidechainInput = false;   ///< an effect with a second (key) audio input
     };
 
     /** Phase 0 engine surface: device, single-file playback, input recording, latency.

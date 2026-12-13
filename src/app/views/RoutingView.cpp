@@ -104,20 +104,31 @@ namespace ms::app
             return model::routing::canOutputTo (p, from, to) ? juce::String() : juce::String ("That would make a loop");
         }
 
-        /** Built-in effects on a channel that can be keyed (compressor, gate). */
-        std::vector<const model::Effect*> keyableEffects (const model::Project& p, int channel)
+        /** Effects on a channel that can be keyed: built-in compressors and gates, and loaded plugin
+            effects with a sidechain input (audit H6). */
+        std::vector<const model::Effect*> keyableEffects (Studio& studio, int channel)
         {
+            const auto& p = studio.project();
             std::vector<const model::Effect*> out;
             if (channel <= 0 || channel >= static_cast<int> (p.mixer.size()))
                 return out;
             for (const auto& e : p.mixer[static_cast<size_t> (channel)].effects)
-                if (const auto t = dsp::effectTypeFromString (e.type); t && dsp::supportsSidechain (*t))
+            {
+                if (e.isPlugin())
+                {
+                    if (const auto* plugin = studio.player().effectPlugin (e.id); plugin != nullptr && plugin->info().hasSidechainInput)
+                        out.push_back (&e);
+                }
+                else if (const auto t = dsp::effectTypeFromString (e.type); t && dsp::supportsSidechain (*t))
                     out.push_back (&e);
+            }
             return out;
         }
 
         juce::String effectName (const model::Effect& e)
         {
+            if (e.isPlugin())
+                return juce::File (juce::String::fromUTF8 (e.pluginPath.c_str())).getFileNameWithoutExtension();
             if (const auto t = dsp::effectTypeFromString (e.type))
                 return dsp::displayName (*t);
             return juce::String::fromUTF8 (e.type.c_str());
@@ -380,7 +391,7 @@ namespace ms::app
                 {
                     case JackKind::out:  return "Drag to a node to choose where " + name + " goes (drop on empty space for a new bus)";
                     case JackKind::send: return "Drag to a bus to add a send from " + name;
-                    case JackKind::key:  return "Drag to the channel that should drive " + name + "'s compressor or gate (sidechain)";
+                    case JackKind::key:  return "Drag to the channel that should drive " + name + "'s compressor, gate or plugin (sidechain)";
                     case JackKind::in:   return "Input of " + name;
                 }
             }
@@ -801,7 +812,7 @@ namespace ms::app
             if (node == 0)
                 return kind == JackKind::in;
             if (kind == JackKind::key)
-                return ! keyableEffects (studio.project(), node).empty();
+                return ! keyableEffects (studio, node).empty();
             return true;
         }
 
@@ -1233,7 +1244,7 @@ namespace ms::app
                 then (known);
                 return;
             }
-            const auto effects = keyableEffects (studio.project(), channel);
+            const auto effects = keyableEffects (studio, channel);
             if (effects.size() == 1)
             {
                 then (effects.front()->id);

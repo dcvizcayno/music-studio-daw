@@ -76,6 +76,11 @@ namespace ms::engine
             never receives this sees a stopped transport at 120 BPM in 4/4. */
         virtual void setTransport (const HostTransport& /*transport*/) noexcept {}
 
+        /** Audio thread, before each process() of an effect: the key (sidechain) signal for that
+            block, numSamples long, or nullptrs for none. It reaches the plugin's second audio input
+            when it has one (audit H6). The pointers are only valid for the next process(). */
+        virtual void setSidechain (const float* /*left*/, const float* /*right*/) noexcept {}
+
         /** Returns nullptr if the plugin has no editor or it cannot be embedded.
             The editor must be destroyed before the plugin. */
         [[nodiscard]] virtual std::unique_ptr<juce::Component> createEditor() = 0;
@@ -92,7 +97,8 @@ namespace ms::engine
         [[nodiscard]] virtual std::vector<PluginParameter> parameters() { return {}; }
         /** Message thread. A parameter's current value, normalized. */
         [[nodiscard]] virtual float parameterValue (int /*index*/) { return 0.0f; }
-        /** Audio thread, before process(): sets a parameter (normalized) for the next block. */
+        /** Any thread (the player calls it on the audio thread): sets a parameter (normalized) for
+            the next block. The last value set before a block wins. */
         virtual void setParameter (int /*index*/, float /*normalized*/) noexcept {}
     };
 

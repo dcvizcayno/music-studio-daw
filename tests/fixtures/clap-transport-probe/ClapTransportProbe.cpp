@@ -1,5 +1,6 @@
 // Minimal CLAP audio effect used only by the host tests (audit H2). Not shipped.
 // Passes stereo audio through and remembers the transport of the last block it processed.
+// It has a second stereo input, "Key" (audit H6): the output is the main input plus the key.
 // Its state (clap.state) is that record, so a test can read what the host sent:
 //   "MSTP", then uint32 flags (0xffffffff = no transport given), double tempo,
 //   double song position in beats, double bar start in beats, int32 bar number,
@@ -34,14 +35,14 @@ namespace
         "", "", "", "1.0.0", "Test fixture", features
     };
 
-    uint32_t portsCount (const clap_plugin_t*, bool) { return 1; }
+    uint32_t portsCount (const clap_plugin_t*, bool isInput) { return isInput ? 2 : 1; }
     bool portsGet (const clap_plugin_t*, uint32_t index, bool isInput, clap_audio_port_info_t* info)
     {
-        if (index != 0)
+        if (index > (isInput ? 1u : 0u))
             return false;
-        info->id = 0;
-        std::strncpy (info->name, isInput ? "In" : "Out", CLAP_NAME_SIZE);
-        info->flags = CLAP_AUDIO_PORT_IS_MAIN;
+        info->id = index;
+        std::strncpy (info->name, index == 1 ? "Key" : isInput ? "In" : "Out", CLAP_NAME_SIZE);
+        info->flags = index == 0 ? CLAP_AUDIO_PORT_IS_MAIN : 0;
         info->channel_count = 2;
         info->port_type = CLAP_PORT_STEREO;
         info->in_place_pair = CLAP_INVALID_ID;
@@ -95,9 +96,11 @@ namespace
             s.flags = 0xffffffffu;
 
         const bool hasInput = proc->audio_inputs_count > 0 && proc->audio_inputs[0].channel_count >= 2;
+        const bool hasKey = proc->audio_inputs_count > 1 && proc->audio_inputs[1].channel_count >= 2;
         for (uint32_t c = 0; c < 2; ++c)
             for (uint32_t i = 0; i < proc->frames_count; ++i)
-                proc->audio_outputs[0].data32[c][i] = hasInput ? proc->audio_inputs[0].data32[c][i] : 0.0f;
+                proc->audio_outputs[0].data32[c][i] = (hasInput ? proc->audio_inputs[0].data32[c][i] : 0.0f)
+                                                    + (hasKey ? proc->audio_inputs[1].data32[c][i] : 0.0f);
         return CLAP_PROCESS_CONTINUE;
     }
 
