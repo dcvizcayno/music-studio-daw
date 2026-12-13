@@ -1,7 +1,104 @@
 #include "ms/engine/JuceAudioEngine.h"
 
+#include <optional>
+
 namespace ms::engine
 {
+    /** The UMP session, one input per MIDI 2.0 endpoint, and the decoder they share (ADR-0104). */
+    struct JuceAudioEngine::Midi2 final : public juce::ump::Consumer
+    {
+        explicit Midi2 (JuceAudioEngine& e) : engine (e) {}
+        ~Midi2() override
+        {
+            for (auto& in : inputs)
+                in.removeConsumer (*this);
+        }
+
+        void consume (juce::ump::Iterator b, juce::ump::Iterator e, double) override
+        {
+            const std::scoped_lock lock (decodeLock);   // inputs may call from their own threads
+            for (auto it = b; it != e; ++it)
+            {
+                const auto view = *it;
+                decoder.feed (view.data(), view.size(),
+                              [this] (const std::uint8_t* bytes, int size)
+                              {
+                                  engine.midiForwarder.handleIncomingMidiMessage (nullptr, juce::MidiMessage (bytes, size));
+                              },
+                              [this] (const model::NoteDetail& d)
+                              {
+                                  const std::scoped_lock detailLock (engine.detailLock);
+                                  if (engine.noteDetails.size() < 100000)
+                                      engine.noteDetails.push_back (d);
+                              });
+            }
+        }
+
+        JuceAudioEngine& engine;
+        std::mutex decodeLock;
+        UmpDecoder decoder;
+        std::optional<juce::ump::Session> session;
+        std::vector<juce::ump::Input> inputs;
+    };
+
+    juce::StringArray JuceAudioEngine::midi2Endpoints()
+    {
+        juce::StringArray names;
+        auto* endpoints = juce::ump::Endpoints::getInstance();
+        if (endpoints == nullptr)
+            return names;
+        for (const auto& id : endpoints->getEndpoints())
+            if (const auto ep = endpoints->getEndpoint (id); ep && ep->hasMidi2Support())
+                names.add (ep->getName());
+        return names;
+    }
+
+    juce::StringArray JuceAudioEngine::setMidi2Input (bool on)
+    {
+        midi2.reset();
+        for (const auto& id : midi1TurnedOff)   // give back the MIDI 1.0 ports turned off for MIDI 2.0
+            devices.setMidiInputDeviceEnabled (id, true);
+        midi1TurnedOff.clear();
+        juce::StringArray opened;
+        if (! on)
+            return opened;
+        auto* endpoints = juce::ump::Endpoints::getInstance();
+        if (endpoints == nullptr)
+            return opened;
+        auto next = std::make_unique<Midi2> (*this);
+        next->session.emplace (endpoints->makeSession ("Music Studio"));
+        for (const auto& id : endpoints->getEndpoints())
+        {
+            const auto ep = endpoints->getEndpoint (id);
+            if (! ep || ! ep->hasMidi2Support())
+                continue;
+            auto input = next->session->connectInput (id, juce::ump::PacketProtocol::MIDI_2_0);
+            if (! input.isAlive())
+                continue;
+            input.addConsumer (*next);
+            next->inputs.push_back (std::move (input));
+            opened.add (ep->getName());
+            // The same keyboard's MIDI 1.0 port would deliver every note a second time.
+            for (const auto& info : juce::MidiInput::getAvailableDevices())
+                if ((info.name.containsIgnoreCase (ep->getName()) || ep->getName().containsIgnoreCase (info.name))
+                    && devices.isMidiInputDeviceEnabled (info.identifier))
+                {
+                    devices.setMidiInputDeviceEnabled (info.identifier, false);
+                    midi1TurnedOff.add (info.identifier);
+                }
+        }
+        if (! next->inputs.empty())
+            midi2 = std::move (next);
+        return opened;
+    }
+
+    void JuceAudioEngine::drainNoteDetails (std::vector<model::NoteDetail>& out)
+    {
+        const std::scoped_lock lock (detailLock);
+        out.insert (out.end(), noteDetails.begin(), noteDetails.end());
+        noteDetails.clear();
+    }
+
     JuceAudioEngine::JuceAudioEngine()
     {
         diskThread.startThread (juce::Thread::Priority::high);
@@ -11,6 +108,7 @@ namespace ms::engine
 
     JuceAudioEngine::~JuceAudioEngine()
     {
+        midi2.reset();   // stop MIDI 2.0 input before the forwarder it feeds goes away
         devices.removeMidiInputDeviceCallback ({}, &midiForwarder);
         devices.removeAudioCallback (&callback);
         devices.closeAudioDevice();

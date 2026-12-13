@@ -3,6 +3,11 @@
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/EngineProcessor.h>
 #include <ms/engine/MidiMonitor.h>
+#include <ms/engine/UmpDecoder.h>
+
+#include <memory>
+#include <mutex>
+#include <vector>
 
 #include <juce_audio_devices/juce_audio_devices.h>
 
@@ -37,6 +42,18 @@ namespace ms::engine
         void setMidiInputPlays (bool on) noexcept                               { midiForwarder.plays.store (on); }
         [[nodiscard]] bool midiInputPlays() const noexcept                      { return midiForwarder.plays.load(); }
         [[nodiscard]] const MidiMonitor& midiMonitor() const noexcept           { return midiForwarder.monitor; }
+
+        /** MIDI 2.0 input (ADR-0104). On: every endpoint that speaks MIDI 2.0 is opened through
+            JUCE's UMP session in the MIDI 2.0 protocol, and the MIDI 1.0 input of the same name is
+            turned off so notes do not arrive twice. Messages then play and record as before, and
+            each finished note's MIDI 2.0 detail waits for drainNoteDetails(). Message thread.
+            Returns the names of the endpoints opened. */
+        juce::StringArray setMidi2Input (bool on);
+        [[nodiscard]] bool midi2InputOn() const noexcept                        { return midi2 != nullptr; }
+        /** The MIDI 2.0 endpoints this system lists now (empty where the OS offers none). */
+        [[nodiscard]] static juce::StringArray midi2Endpoints();
+        /** Moves the note details gathered since the last call into `out` (any thread). */
+        void drainNoteDetails (std::vector<model::NoteDetail>& out);
 
         /** Buffer underruns the driver reported since the device opened, or -1 when it does
             not count them. */
@@ -116,6 +133,12 @@ namespace ms::engine
         private:
             EngineProcessor& processor;
         };
+
+        struct Midi2;   // the UMP session and its inputs (JuceAudioEngine.cpp)
+        std::unique_ptr<Midi2> midi2;
+        juce::StringArray midi1TurnedOff;
+        std::mutex detailLock;
+        std::vector<model::NoteDetail> noteDetails;
 
         juce::TimeSliceThread diskThread { "Music Studio disk I/O" };
         juce::AudioDeviceManager devices;
