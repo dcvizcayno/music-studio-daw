@@ -1353,6 +1353,20 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Not yet (E2): Hits and Tails band modes, Linear phase, the 23 named presets and the Mid/Side presets.
   - Not done: the Frequency view keeps its own compact graph; the hot-spot finder looks at one channel only, not at clashes between channels (that stays in the Frequency view).
 
+## ADR-0108: Hits and tails, Linear phase, the 23 EQ presets
+
+- **Status:** Accepted (13 Dec 2026). Increment E2 of the visual EQ, presets and MIDI 2.0 plan Daniel approved.
+- **Context:** Seven of Daniel's 23 EQ preset ideas need bands that work only on the middle or the sides, or only on the attack or the sustain of a sound. Mastering-style work also asks for an EQ that changes level without shifting timing.
+- **Decision:**
+  - Each free band gets a "When" setting (`b1Timing` to `b8Timing`, appended after Hear the change): Always, Hits or Tails. A follower compares the power of the last 5 ms with the last 60 ms. From 1.5 dB above it counts as a hit, fully at 7.5 dB, smoothed over 2 ms. A Hits band works in proportion to that weight and a Tails band in proportion to the rest: the output is the input plus the weight times what the band changes. Held and fading sounds are tails.
+  - Linear phase (`linearPhase`, appended last, off by default): the cuts, the classic bands and the free bands that are stereo and Always become one 8192-tap linear-phase filter (Blackman window, centred). It runs as partitioned overlap-save convolution in blocks of 256, with left and right sharing one complex FFT. Mid, side, Hits, Tails and the dynamic band still run as before, after it. Latency is 4352 samples (about 91 ms at 48 kHz). The effect reports it, so the mixer's delay compensation (ADR-0069) lines up the other channels. Hear the change delays its dry copy by the same amount. A new design is built at most every 30 ms while a band moves and fades in over one block, so dragging does not click. Each Studio EQ keeps about 0.4 MB for this, allocated when it is prepared, never on the audio thread.
+  - Presets: `PresetBand` gains `place` and `timing`. Bands that are not stereo, or not Always, go onto free bands in the order listed. The seven new presets (Enhance Focus, Rich Midrange, Richness and Depth, Tight Bass, Kick Thump, Sustained Highs, Transient Smile) bring the built-in list to all 23 of Daniel's names, in two new groups: "Mid and side" and "Hits and tails".
+  - Window: a Linear phase toggle in the header, a "When" submenu on the band menu, and a HITS or TAILS chip on the band card. The window is now at least 1040 px wide so the header fits.
+- **Consequences:**
+  - Tests: `tests/dsp/StudioEqTests.cpp` (89 parameters; under linear phase the measured gain matches the curve within 0.5 dB, the impulse peaks at the reported latency and is mirrored around it, and Hear the change still nulls; a Hits band lifts the first 10 ms of a tone but leaves the held tone alone, and a Tails band does the opposite) and `tests/dsp/StudioEqPresetsTests.cpp` (23 presets, free-band placement). Screenshots `101-hits-and-linear-phase-*` and `101-eq-presets-*`.
+  - The drawn total curve and the preset thumbnails add mid and side bands as if they were stereo. Each band's own filled shape is right.
+  - Not done: Hits and Tails on the classic bands, a choice of filter length, and showing the latency in the window.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

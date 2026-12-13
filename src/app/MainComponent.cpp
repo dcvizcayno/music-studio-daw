@@ -3885,7 +3885,7 @@ namespace ms::app
                         const auto& specs = eq::specs();
                         auto set = [&specs, e] (int index, float v) { e->params[specs[static_cast<size_t> (index)].id] = v; };
                         struct Band { int shape; float hz, db, q; int slope, place; };
-                        const Band bands[] { { 4, 90.0f, 0.0f, 0.7f, 1, 0 },     // low cut, 24 dB per octave
+                        const Band bands[] { { 4, 40.0f, 0.0f, 0.7f, 1, 0 },     // low cut, 24 dB per octave
                                              { 1, 280.0f, -1.5f, 2.5f, 0, 0 },   // a bell under the boxy part
                                              { 1, 2400.0f, 1.5f, 1.2f, 0, 1 },   // presence on the middle only
                                              { 3, 9000.0f, 2.5f, 0.7f, 0, 2 } }; // air on the sides
@@ -3900,8 +3900,8 @@ namespace ms::app
                             set (eq::freePlaceIndex (b), static_cast<float> (band.place));
                         }
                         studio.changed();
-                        render (0.0, 3.0);
                         std::vector<float> input (8192, 0.0f);
+                        render (0.0, 3.0);
                         if (const auto* fx = player.builtInEffect (eqId); fx != nullptr)
                             input.resize (static_cast<size_t> (std::max (0, eq::readInput (*fx, input.data(), static_cast<int> (input.size())))));
                         for (const auto* id : { "studio-night", "paper-atelier", "afterglow" })
@@ -3918,6 +3918,43 @@ namespace ms::app
                             view.setHover ({ static_cast<float> (view.getWidth()) * 0.66f, static_cast<float> (view.getHeight()) * 0.42f });
                             shoot (juce::String ("100-studio-eq-") + id);
                             removeChildComponent (&view);
+                        }
+
+                        // Hits and tails, and Linear phase (ADR-0108): a fifth band lifts the low thump
+                        // on hits only, and the stereo bands run in linear phase.
+                        set (eq::freeShapeIndex (4), static_cast<float> (eq::Shape::bell));
+                        set (eq::freeFreqIndex (4), 70.0f);
+                        set (eq::freeGainIndex (4), 4.0f);
+                        set (eq::freeQIndex (4), 1.4f);
+                        set (eq::freeTimingIndex (4), static_cast<float> (eq::Timing::hits));
+                        set (eq::linearPhaseIndex, 1.0f);
+                        studio.changed();
+                        for (const auto* id : { "studio-night", "paper-atelier" })
+                        {
+                            setLook (id, false);
+                            StudioEqView view (studio, eqId);
+                            view.setSize (StudioEqView::defaultWidth, StudioEqView::defaultHeight);
+                            addAndMakeVisible (view);
+                            view.setCentrePosition (getLocalBounds().getCentre());
+                            view.selectBand (4);
+                            shoot (juce::String ("101-hits-and-linear-phase-") + id);
+                            removeChildComponent (&view);
+                        }
+                        // The preset browser on the new groups.
+                        for (const auto* id : { "studio-night", "paper-atelier" })
+                        {
+                            setLook (id, false);
+                            EffectPresetView presets (studio, eqId);
+                            for (int i = 0; i < presets.shownCount(); ++i)
+                                if (presets.shownName (i) == "Tight Bass")
+                                {
+                                    presets.scrollToShow (i);
+                                    presets.setHovered (i);
+                                }
+                            addAndMakeVisible (presets);
+                            presets.setCentrePosition (getLocalBounds().getCentre());
+                            shoot (juce::String ("101-eq-presets-") + id);
+                            removeChildComponent (&presets);
                         }
                     }
                 }

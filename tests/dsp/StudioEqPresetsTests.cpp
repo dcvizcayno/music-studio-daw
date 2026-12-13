@@ -19,10 +19,10 @@ namespace
     }
 }
 
-TEST_CASE ("Studio EQ presets: sixteen, unique ids, known groups, every band fits", "[dsp][studioEq][presets]")
+TEST_CASE ("Studio EQ presets: twenty-three, unique ids, known groups, every band fits", "[dsp][studioEq][presets]")
 {
     const auto& list = studioEq::presets();
-    REQUIRE (list.size() == 16);
+    REQUIRE (list.size() == 23);
     std::set<std::string> ids, names;
     const auto& groups = studioEq::presetGroups();
     for (const auto& p : list)
@@ -36,9 +36,23 @@ TEST_CASE ("Studio EQ presets: sixteen, unique ids, known groups, every band fit
 
         int bells = 0;
         const auto s = settingsOf (p);
+        int freeUsed = 0;
         for (const auto& b : p.bands)
         {
             using K = studioEq::PresetBandKind;
+            if (b.needsFreeBand())
+            {
+                // Mid, side, hits and tails go on free bands in order (ADR-0108).
+                REQUIRE (freeUsed < studioEq::freeBandCount);
+                const auto& f = s.free[static_cast<size_t> (freeUsed++)];
+                CHECK (f.freq == Approx (b.hz));
+                CHECK (f.place == b.place);
+                CHECK (f.timing == b.timing);
+                CHECK (f.active());
+                if (b.kind == K::bell || b.kind == K::lowShelf || b.kind == K::highShelf)
+                    CHECK (f.gain == Approx (b.db));
+                continue;
+            }
             switch (b.kind)
             {
                 case K::bell: ++bells; break;
@@ -52,7 +66,7 @@ TEST_CASE ("Studio EQ presets: sixteen, unique ids, known groups, every band fit
         CHECK (bells <= studioEq::bandCount - 2);
         // Every bell lands on a band with its own frequency, gain and Q, untouched by range clamps.
         for (const auto& b : p.bands)
-            if (b.kind == studioEq::PresetBandKind::bell)
+            if (b.kind == studioEq::PresetBandKind::bell && ! b.needsFreeBand())
             {
                 bool found = false;
                 for (int band = 1; band < studioEq::bandCount - 1; ++band)
@@ -101,4 +115,25 @@ TEST_CASE ("Studio EQ presets draw the curves they describe", "[dsp][studioEq][p
     CHECK (subtle.dynRange == Approx (-2.0f));
     CHECK (studioEq::responseDb (subtle, 800.0) == Approx (0.8f).margin (0.1f));
     CHECK (studioEq::dynamicGainFor (subtle, -6.0f) < 0.0f);
+}
+
+TEST_CASE ("Studio EQ presets: mid and side, hits and tails", "[dsp][studioEq][presets]")
+{
+    const auto* tight = studioEq::findPreset ("tight-bass");
+    REQUIRE (tight != nullptr);
+    const auto s = settingsOf (*tight);
+    CHECK (s.free[2].shape == studioEq::Shape::lowCut);
+    CHECK (s.free[2].place == studioEq::Place::side);
+    CHECK (studioEq::cutSlopes[s.free[2].slope] == 24);
+    CHECK (s.lowCut == Approx (studioEq::cutOffLowHz));   // the stereo low cut stays off
+
+    const auto* kick = studioEq::findPreset ("kick-thump");
+    REQUIRE (kick != nullptr);
+    const auto k = settingsOf (*kick);
+    CHECK (k.free[0].timing == studioEq::Timing::hits);
+    CHECK (k.free[0].gain == Approx (5.0f));
+    for (int b = 0; b < studioEq::bandCount; ++b)
+        CHECK (k.gain[static_cast<size_t> (b)] == 0.0f);
+    const auto groups = studioEq::presetGroups();
+    CHECK (std::find (groups.begin(), groups.end(), "Hits and tails") != groups.end());
 }
