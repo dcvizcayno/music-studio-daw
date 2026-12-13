@@ -40,6 +40,7 @@
 #include "ui/LookAndFeel.h"
 #include "views/EffectEditor.h"
 #include "views/FrequencyView.h"
+#include "views/StudioEqView.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -3851,6 +3852,76 @@ namespace ms::app
                 }
                 setLook (lookBefore, false);
             }
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // The Studio EQ window (ADR-0107) on the demo song's chords.
+        {
+            const auto before = studio.project();
+            const auto lookBefore = currentLook().id;
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            model::Pattern* chords = nullptr;
+            for (auto& p : song.patterns)
+                if (p.name == "Chords")
+                    chords = &p;
+
+            // The Studio EQ window (ADR-0107): free bands on the chords, Watch mode holding what the
+            // channel played, its hot spots labelled, and the cursor reading out a frequency.
+            if (chords != nullptr && ! chords->notes.empty())
+                if (const auto* inst = song.findInstrument (chords->notes.begin()->first); inst != nullptr && inst->mixerChannel > 0)
+                {
+                    namespace eq = dsp::studioEq;
+                    const auto eqId = song.addEffect (inst->mixerChannel, dsp::toString (dsp::EffectType::studioEq));
+                    if (auto* e = song.findEffect (eqId); e != nullptr)
+                    {
+                        const auto& specs = eq::specs();
+                        auto set = [&specs, e] (int index, float v) { e->params[specs[static_cast<size_t> (index)].id] = v; };
+                        struct Band { int shape; float hz, db, q; int slope, place; };
+                        const Band bands[] { { 4, 90.0f, 0.0f, 0.7f, 1, 0 },     // low cut, 24 dB per octave
+                                             { 1, 280.0f, -1.5f, 2.5f, 0, 0 },   // a bell under the boxy part
+                                             { 1, 2400.0f, 1.5f, 1.2f, 0, 1 },   // presence on the middle only
+                                             { 3, 9000.0f, 2.5f, 0.7f, 0, 2 } }; // air on the sides
+                        for (int b = 0; b < static_cast<int> (std::size (bands)); ++b)
+                        {
+                            const auto& band = bands[b];
+                            set (eq::freeShapeIndex (b), static_cast<float> (band.shape));
+                            set (eq::freeFreqIndex (b), band.hz);
+                            set (eq::freeGainIndex (b), band.db);
+                            set (eq::freeQIndex (b), band.q);
+                            set (eq::freeSlopeIndex (b), static_cast<float> (band.slope));
+                            set (eq::freePlaceIndex (b), static_cast<float> (band.place));
+                        }
+                        studio.changed();
+                        render (0.0, 3.0);
+                        std::vector<float> input (8192, 0.0f);
+                        if (const auto* fx = player.builtInEffect (eqId); fx != nullptr)
+                            input.resize (static_cast<size_t> (std::max (0, eq::readInput (*fx, input.data(), static_cast<int> (input.size())))));
+                        for (const auto* id : { "studio-night", "paper-atelier", "afterglow" })
+                        {
+                            setLook (id, false);
+                            StudioEqView view (studio, eqId);
+                            view.setSize (StudioEqView::defaultWidth, StudioEqView::defaultHeight);
+                            addAndMakeVisible (view);
+                            view.setCentrePosition (getLocalBounds().getCentre());
+                            view.setWatching (true);
+                            if (! input.empty())
+                                view.holdSpectrum (input, 48000.0);
+                            view.selectBand (1);
+                            view.setHover ({ static_cast<float> (view.getWidth()) * 0.66f, static_cast<float> (view.getHeight()) * 0.42f });
+                            shoot (juce::String ("100-studio-eq-") + id);
+                            removeChildComponent (&view);
+                        }
+                    }
+                }
+            setLook (lookBefore, false);
             studio.project() = before;
             studio.changed();
         }

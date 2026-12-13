@@ -3,6 +3,7 @@
 #include <ms/dsp/Effects.h>
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -24,6 +25,28 @@ namespace ms::dsp::studioEq
         level in its own range passes the threshold. Range below 0 dips, above 0 lifts, 0 is off. */
     inline constexpr int dynFreqIndex = 23, dynQIndex = 24, dynThresholdIndex = 25, dynRangeIndex = 26,
                          dynAttackIndex = 27, dynReleaseIndex = 28;
+    /** Eight free bands (ADR-0107), after the dynamic band: each picks a shape and whether it works on
+        the whole stereo sound, the middle (what both sides share) or the sides (the width). Every
+        one is off by default, so songs saved before sound the same. */
+    inline constexpr int freeBandCount = 8;
+    enum class Shape : int { off, bell, lowShelf, highShelf, lowCut, highCut, notch };
+    enum class Place : int { stereo, mid, side };
+    inline constexpr int freeParamsPerBand = 6;     ///< shape, freq, gain, q, slope, place
+    inline constexpr int freeBaseIndex = 29;
+    inline constexpr int amountIndex = freeBaseIndex + freeBandCount * freeParamsPerBand;   ///< 0..200 %: scales every band's gain
+    inline constexpr int matchLevelIndex = amountIndex + 1;   ///< keeps loudness about the same while boosting or cutting
+    inline constexpr int hearChangeIndex = amountIndex + 2;   ///< plays only what the EQ adds or removes
+    [[nodiscard]] constexpr int freeShapeIndex (int b) noexcept { return freeBaseIndex + b * freeParamsPerBand; }
+    [[nodiscard]] constexpr int freeFreqIndex (int b) noexcept { return freeShapeIndex (b) + 1; }
+    [[nodiscard]] constexpr int freeGainIndex (int b) noexcept { return freeShapeIndex (b) + 2; }
+    [[nodiscard]] constexpr int freeQIndex (int b) noexcept { return freeShapeIndex (b) + 3; }
+    [[nodiscard]] constexpr int freeSlopeIndex (int b) noexcept { return freeShapeIndex (b) + 4; }
+    [[nodiscard]] constexpr int freePlaceIndex (int b) noexcept { return freeShapeIndex (b) + 5; }
+    /** Cut slopes in dB per octave, by the slope parameter's value. */
+    inline constexpr int cutSlopes[] { 12, 24, 48 };
+    [[nodiscard]] const char* shapeName (Shape) noexcept;
+    [[nodiscard]] const char* placeName (Place) noexcept;
+
     [[nodiscard]] int freqIndex (int band) noexcept;   ///< band 0..6
     [[nodiscard]] int gainIndex (int band) noexcept;
     [[nodiscard]] int qIndex (int band) noexcept;      ///< -1 for the two shelves
@@ -41,6 +64,21 @@ namespace ms::dsp::studioEq
         float outputDb = 0.0f;
         std::array<float, bandCount> freq {}, gain {}, q {};
         float dynFreq = 3000.0f, dynQ = 2.0f, dynThreshold = -24.0f, dynRange = 0.0f, dynAttack = 5.0f, dynRelease = 120.0f;
+        struct FreeBand
+        {
+            Shape shape = Shape::off;
+            float freq = 1000.0f, gain = 0.0f, q = 1.0f;
+            int slope = 0;                ///< index into cutSlopes
+            Place place = Place::stereo;
+            [[nodiscard]] bool active() const noexcept
+            {
+                return shape == Shape::lowCut || shape == Shape::highCut || shape == Shape::notch
+                       || (shape != Shape::off && std::abs (gain) > 0.01f);
+            }
+        };
+        std::array<FreeBand, freeBandCount> free {};
+        float amount = 1.0f;         ///< 0..2
+        bool matchLevel = false, hearChange = false;
 
         [[nodiscard]] static Settings fromValues (const std::vector<float>& values);
         [[nodiscard]] bool lowCutOn() const noexcept { return lowCut > cutOffLowHz + 0.5f; }
@@ -52,8 +90,19 @@ namespace ms::dsp::studioEq
         dynamicGainDb is where the dynamic band sits now (0: at rest, as drawn when stopped). */
     [[nodiscard]] float responseDb (const Settings&, double frequencyHz, double sampleRate = 48000.0, float dynamicGainDb = 0.0f);
 
+    /** One free band's own curve in dB (its gain scaled by Amount), for drawing its shape. 0 when off. */
+    [[nodiscard]] float freeBandResponseDb (const Settings&, int band, double frequencyHz, double sampleRate = 48000.0);
+
+    /** The output change Match level makes: minus the curve's average over 50 Hz to 10 kHz, in dB. */
+    [[nodiscard]] float matchGainDb (const Settings&, double sampleRate = 48000.0);
+
     /** The gain the dynamic band asks for at a detected level (dBFS), before attack and release. */
     [[nodiscard]] float dynamicGainFor (const Settings&, float levelDb) noexcept;
 
     [[nodiscard]] std::unique_ptr<Effect> create();
+
+    /** The newest `count` samples (left and right mixed) that went into a running Studio EQ, oldest
+        first, for its Watch mode. Lock-free; returns how many were copied (0 for another effect). */
+    int readInput (const Effect&, float* dest, int count) noexcept;
+    inline constexpr int inputHistory = 8192;
 }

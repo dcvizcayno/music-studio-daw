@@ -100,4 +100,77 @@ namespace ms::dsp::spectrum
         }
         return out;
     }
+
+    namespace
+    {
+        const char* spotName (double hz, bool narrow)
+        {
+            if (narrow)
+                return "Ring";
+            if (hz < 150.0)  return "Boom";
+            if (hz < 600.0)  return "Build-up";
+            if (hz < 1800.0) return "Honk";
+            if (hz < 6000.0) return "Harsh";
+            return "Fizz";
+        }
+    }
+
+    std::vector<HotSpot> findHotSpots (const std::vector<float>& levels, int maxCount, double lowHz, double highHz)
+    {
+        std::vector<HotSpot> found;
+        const auto n = static_cast<int> (levels.size());
+        if (n < 16)
+            return found;
+        const auto perOctave = (n - 1) / std::log2 (highHz / lowHz);
+        const auto near = std::max (1, static_cast<int> (std::round (perOctave / 12.0)));    // a twelfth of an octave: the peak itself
+        const auto wide = std::max (near + 2, static_cast<int> (std::round (perOctave * 0.5)));   // half an octave each way: its neighbours
+        std::vector<std::pair<float, int>> candidates;
+        for (int i = wide; i < n - wide; ++i)
+        {
+            const auto level = levels[static_cast<size_t> (i)];
+            if (level < -72.0f)
+                continue;
+            bool peak = true;
+            for (int k = i - near; k <= i + near && peak; ++k)
+                peak = k == i || levels[static_cast<size_t> (k)] <= level;
+            if (! peak)
+                continue;
+            double sum = 0.0;
+            int count = 0;
+            for (int k = i - wide; k <= i + wide; ++k)
+                if (std::abs (k - i) > near)
+                {
+                    sum += levels[static_cast<size_t> (k)];
+                    ++count;
+                }
+            const auto excess = level - static_cast<float> (sum / std::max (1, count));
+            if (excess >= 5.0f)
+                candidates.push_back ({ excess, i });
+        }
+        std::sort (candidates.begin(), candidates.end(), [] (const auto& a, const auto& b) { return a.first > b.first; });
+        for (const auto& [excess, i] : candidates)
+        {
+            const auto hz = pointFrequency (i, n, lowHz, highHz);
+            bool clear = true;
+            for (const auto& f : found)
+                clear = clear && std::abs (std::log2 (f.hz / hz)) >= 0.5;
+            if (! clear)
+                continue;
+            // Narrow when it falls by half its excess within a sixth of an octave on both sides.
+            const auto sixth = std::max (1, static_cast<int> (std::round (perOctave / 6.0)));
+            const auto half = levels[static_cast<size_t> (i)] - excess * 0.5f;
+            const bool narrow = levels[static_cast<size_t> (std::max (0, i - sixth))] < half && levels[static_cast<size_t> (std::min (n - 1, i + sixth))] < half;
+            HotSpot s;
+            s.hz = hz;
+            s.levelDb = levels[static_cast<size_t> (i)];
+            s.excessDb = excess;
+            s.narrow = narrow;
+            s.name = spotName (hz, narrow);
+            found.push_back (s);
+            if (static_cast<int> (found.size()) >= maxCount)
+                break;
+        }
+        std::sort (found.begin(), found.end(), [] (const HotSpot& a, const HotSpot& b) { return a.hz < b.hz; });
+        return found;
+    }
 }

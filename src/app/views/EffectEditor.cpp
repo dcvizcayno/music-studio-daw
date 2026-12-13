@@ -1,5 +1,6 @@
 #include "EffectEditor.h"
 #include "EffectPresetView.h"
+#include "StudioEqView.h"
 
 #include <map>
 
@@ -162,12 +163,14 @@ namespace ms::app
         class EffectWindow final : public juce::DocumentWindow
         {
         public:
-            EffectWindow (Studio& s, model::Id id, const juce::String& title, std::unique_ptr<EffectEditor> editor)
+            EffectWindow (Studio& s, model::Id id, const juce::String& title, std::unique_ptr<juce::Component> content, bool resizable)
                 : juce::DocumentWindow (title, colour::panel, juce::DocumentWindow::closeButton), studio (s), effectId (id)
             {
                 setUsingNativeTitleBar (true);
-                setContentOwned (editor.release(), true);
-                setResizable (false, false);
+                setContentOwned (content.release(), true);
+                setResizable (resizable, false);
+                if (resizable)
+                    setResizeLimits (StudioEqView::minWidth, StudioEqView::minHeight, 4096, 4096);
                 setAlwaysOnTop (true);
             }
 
@@ -235,8 +238,18 @@ namespace ms::app
                                    : "Ch " + juce::String (ch) + (ch > 0 && ch < static_cast<int> (mixer.size())
                                                                       ? "  " + juce::String::fromUTF8 (mixer[static_cast<size_t> (ch)].name.c_str()) : juce::String());
         const auto wx = e->windowX, wy = e->windowY;
+        // The Studio EQ opens its large window (ADR-0107); every other effect its parameter list.
+        const bool bigEq = *type == dsp::EffectType::studioEq;
+        std::unique_ptr<juce::Component> content;
+        if (bigEq)
+        {
+            content = std::make_unique<StudioEqView> (studio, effectId);
+            content->setSize (StudioEqView::defaultWidth, StudioEqView::defaultHeight);
+        }
+        else
+            content = std::make_unique<EffectEditor> (studio, effectId);
         auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  ·  " + where,
-                                                      std::make_unique<EffectEditor> (studio, effectId));
+                                                      std::move (content), bigEq);
         const auto area = juce::Desktop::getInstance().getDisplays().getTotalBounds (true);
         juce::Point<int> at;
         if (wx >= 0 && wy >= 0 && area.contains (wx + 40, wy + 20))
