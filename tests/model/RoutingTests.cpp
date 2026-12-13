@@ -611,3 +611,32 @@ TEST_CASE ("Alt-drag copies an effect to another slot with a new id (ADR-0088)",
         (void) p.addEffect (ch, "gate");
     CHECK (routing::copyEffect (p, ch, 0, 0) == invalidId);    // full
 }
+
+TEST_CASE ("A record track takes the recording whichever track is selected (ADR-0089)", "[routing][record]")
+{
+    Project p;
+    p.tracks.clear();
+    const auto vocal = p.addTrack ("Vocal", TrackKind::audio);
+    const auto keys = p.addTrack ("Keys", TrackKind::midi);
+    CHECK (routing::recordTarget (p, keys) == keys);          // nothing armed: the selected track
+    p.findTrack (vocal)->armed = true;
+    CHECK (routing::recordTarget (p, keys) == vocal);         // the armed track
+
+    const auto rec = routing::addRecordTrack (p);
+    const auto* t = p.findTrack (rec);
+    REQUIRE (t != nullptr);
+    CHECK (t->recordTrack);
+    CHECK (t->armed);
+    CHECK (t->monitor == InputMonitor::armed);
+    CHECK (t->kind == TrackKind::audio);
+    CHECK (t->name == "Record 1");
+    CHECK (t->mixerChannel > 0);                              // a strip of its own
+    CHECK (routing::recordTarget (p, keys) == rec);           // before the armed vocal
+
+    p.findTrack (rec)->armed = false;
+    CHECK (routing::recordTarget (p, vocal) == rec);          // even unarmed, a record track wins
+
+    const auto rec2 = routing::addRecordTrack (p);
+    CHECK (p.findTrack (rec2)->name == "Record 2");
+    CHECK (routing::recordTarget (p, rec2) == rec2);          // the selected armed record track
+}

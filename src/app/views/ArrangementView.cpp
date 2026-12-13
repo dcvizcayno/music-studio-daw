@@ -796,12 +796,18 @@ namespace ms::app
             // Type badge first: AUDIO, MIDI, BUS or FOLDER.
             {
                 static const char* badges[] { "AUDIO", "MIDI", "BUS", "FOLDER" };
-                const juce::String badge (badges[static_cast<int> (t->kind)]);
+                const juce::String badge (t->recordTrack ? "REC" : badges[static_cast<int> (t->kind)]);
                 const auto f = font (type::caption, Weight::semibold);
                 const auto w = juce::GlyphArrangement::getStringWidth (f, badge) + 10.0f;
                 auto pill = info.removeFromLeft (static_cast<int> (w)).toFloat().reduced (0.0f, 1.0f);
                 g.setColour (colour::control);
                 g.fillRoundedRectangle (pill, size::radiusSmall);
+                if (t->recordTrack)
+                {
+                    // A record track (ADR-0089): the record colour rings the badge (a graphic, 3:1).
+                    g.setColour (colour::record);
+                    g.drawRoundedRectangle (pill.reduced (0.5f), size::radiusSmall, 1.0f);
+                }
                 g.setColour (colour::textDim);
                 g.setFont (f);
                 g.drawText (badge, pill, juce::Justification::centred, false);
@@ -3926,6 +3932,7 @@ namespace ms::app
         instrumentpicker::addItems (instruments, studio, firstId + 100, true);
         m.addItem (firstId + 0, "Audio track");
         m.addSubMenu ("Instrument track", instruments);
+        m.addItem (firstId + 4, "Record track (armed, takes always land here)");
         m.addSeparator();
         m.addItem (firstId + 1, "Empty MIDI track");
         m.addItem (firstId + 2, "Bus");
@@ -3937,6 +3944,11 @@ namespace ms::app
         if (r >= firstId && r <= firstId + 3)
         {
             addTrackOfKind (static_cast<model::TrackKind> (r - firstId));
+            return true;
+        }
+        if (r == firstId + 4)
+        {
+            addRecordTrack();
             return true;
         }
         const auto spec = instrumentpicker::specFor (r, studio, firstId + 100, true);
@@ -4082,6 +4094,19 @@ namespace ms::app
             at -= blockLength;
         song.moveTrackBlock (trackId, at);
         studio.changed();
+    }
+
+    void ArrangementView::addRecordTrack()
+    {
+        auto& song = studio.project();
+        studio.checkpoint();
+        for (auto& t : song.tracks)
+            t.armed = false;   // one armed track at a time
+        const auto id = model::routing::addRecordTrack (song);
+        placeAfterSelection (id);
+        studio.changed();
+        studio.selectTrack (id);
+        studio.setMessage ("Record track added, armed and hearing its input while armed. Recordings land on it whichever track is selected.");
     }
 
     void ArrangementView::addTrackOfKind (model::TrackKind kind)
@@ -5110,6 +5135,7 @@ namespace ms::app
                 clip->loop = true;
             studio.selectClip (clipId);
             studio.setMessage ("Added " + juce::File (payload).getFileName() + " (" + juce::String (asset->lengthSeconds(), 1) + " s)");
+            studio.audioImported (clipId, asset);
         }
         studio.selectTrack (trackId);
     }

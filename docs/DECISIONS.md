@@ -1070,6 +1070,22 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0089: Tempo on import and the record track
+
+- **Status:** Accepted (13 Dec 2026). Increment 3 of the Review 1 plan.
+- **Context:** Daniel's review asked for the tempo of imported audio to be found and for a choice between fitting the clip to the song and changing the song, also for MIDI; and for a record track, so recorded audio always lands on the record track. Tempo match by WSOLA already existed (ADR-0039) but needed the clip's tempo typed in or guessed from its length; MIDI imports took the file's tempo only into an empty arrangement; a recording went to the first armed track, else the selected one.
+- **Decision:**
+  - **Detection:** `dsp::tempo::detect` (our own method, pure C++, no dependency): an onset-strength envelope (rise in log energy of the low and high bands per 5.8 ms hop, minus a 0.5 s moving average), its autocorrelation over 60 to 200 BPM, a mild preference for 80 to 160 BPM, a half/double check and a confidence from the peak over the mean. It needs about 4 s of rhythm and reads at most 60 s, on a background thread.
+  - **Audio imports** (browser, drop on the arrangement, Import audio) detect the clip's tempo. When it, its half and its double are all more than 0.5 BPM from the song tempo, a dialog shows the detected tempo (with half, double and Tap to correct it) and offers: **Fit the clip to the song** (tempo match, pitch kept, follows tempo changes), **Change the song** to the clip's tempo (clips already there keep their length in seconds), or **Leave it**. Several imports queue one dialog each. A clip already near the song tempo gets a status line only. The app setting `importTempo` (ask, fit, nothing), set from the dialog, decides what every import does; the audio editor's clip menu has **Detect tempo...** for any clip, whatever the setting.
+  - **MIDI imports:** the import dialog has a tempo choice, the file's tempo or the song's (`MidiImportOptions::tempo`); its default is the old rule (the file's tempo only into an empty arrangement).
+  - **Record track:** "+ Track" has **Record track**: an audio track named "Record N", armed, hearing its input while armed, on a mixer channel of its own, with a REC badge. `routing::recordTarget` picks where a recording goes: the selected armed record track, else the first armed record track, else the first record track, else the first armed track, else the selected track. Saved as `record: true` on the track.
+- **Consequences:**
+  - Detection suits music with a beat; rubato, ambient or very short clips get no tempo (nothing is asked). Accuracy on the screenshot loop: 91.8 BPM for a 92 BPM loop; tests hold drum loops at 85 to 150 BPM within 1 BPM, and 174 BPM as full or half with the other offered.
+  - Not done: recording several record tracks at once (one armed track at a time, as before), tempo maps detected inside a clip (one tempo per clip), and detecting the tempo of MIDI files without a tempo event.
+  - Tests: `tests/dsp/TempoDetectTests.cpp`, `tests/app/MidiImportTests.cpp` (keep or take the file tempo), `tests/model/RoutingTests.cpp` (record target), `tests/app/ProjectFileTests.cpp` (record track round trip). Screenshot 80 (the tempo dialog over a record track, every look).
+
+---
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

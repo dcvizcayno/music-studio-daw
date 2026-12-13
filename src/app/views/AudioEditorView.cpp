@@ -1,4 +1,5 @@
 #include "AudioEditorView.h"
+#include "TempoImportDialog.h"
 
 namespace ms::app
 {
@@ -745,6 +746,7 @@ namespace ms::app
         m.addItem (4, "Bake fades", c->fadeInBeats > 0.0 || c->fadeOutBeats > 0.0);
         m.addItem (5, "Reverse the whole clip");
         m.addSectionHeader ("Tempo");
+        m.addItem (8, "Detect tempo...");
         if (c->sourceBpm > 0.0)
         {
             m.addItem (6, "Match song tempo (recording at " + juce::String (c->sourceBpm, 2) + " BPM)", true, true);
@@ -791,6 +793,11 @@ namespace ms::app
                 (void) v.studio.setClipSourceTempo (v.clipId, 0.0);
             else if (r == 7)
                 v.askSourceTempo();
+            else if (r == 8)
+            {
+                const auto source = cl->sourceBpm > 0.0 && ! cl->tempoSourceFile.empty() ? cl->tempoSourceFile : cl->audioFile;
+                TempoImportDialog::detectAndOffer (v.studio, v.clipId, v.studio.player().loadAudio (source), true);
+            }
             else if (r > 400 && r <= 416 && v.fileSeconds > 0.0)
                 (void) v.studio.setClipSourceTempo (v.clipId, (r - 400) * v.studio.project().beatsPerBar() * 60.0 / v.fileSeconds);
         });

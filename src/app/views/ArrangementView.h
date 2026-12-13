@@ -94,6 +94,7 @@ namespace ms::app
             and an instrument track for it after the selected track. One undo step. */
         model::Id addInstrumentTrack (const juce::String& spec, double atBeat = 0.0);
         /** Adds an audio, MIDI, bus (with a new bus channel) or folder track after the selected one. */
+        void addRecordTrack();
         void addTrackOfKind (model::TrackKind);
         /** Moves a just-added track after the selected one, into its folder. No checkpoint. */
         void placeAfterSelection (model::Id trackId);

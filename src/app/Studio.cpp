@@ -991,6 +991,28 @@ namespace ms::app
         return core::Result::success();
     }
 
+    core::Result Studio::applyImportTempo (model::Id clipId, double clipBpm, ImportTempo choice)
+    {
+        const auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return core::Result::failure ("The imported clip is gone.");
+        if (choice == ImportTempo::leave)
+        {
+            setMessage ("The clip plays at its own speed (" + juce::String (clipBpm, 1) + " BPM); the song stays at "
+                        + juce::String (song.bpm, 1) + " BPM.");
+            return core::Result::success();
+        }
+        if (clipBpm < 20.0 || clipBpm > 999.0)
+            return core::Result::failure ("Enter a tempo between 20 and 999 BPM.");
+        if (choice == ImportTempo::fit)
+            return setClipSourceTempo (clipId, clipBpm);
+        checkpoint();
+        song.setTempo (clipBpm);   // audio clips keep their length in seconds
+        changed();
+        setMessage ("The song tempo is now " + juce::String (song.bpm, 1) + " BPM, the clip's tempo.");
+        return core::Result::success();
+    }
+
     core::Result Studio::copyAudio (model::Id clipId, double fromSeconds, double toSeconds)
     {
         const auto* clip = song.findClip (clipId);
@@ -1347,12 +1369,8 @@ namespace ms::app
             return;
         }
 
-        // Record onto the armed track, or arm the selected one.
-        model::Track* target = nullptr;
-        for (auto& t : song.tracks)
-            if (t.armed) { target = &t; break; }
-        if (target == nullptr)
-            target = song.findTrack (trackSel);
+        // Record onto a record track first, then the armed track, or arm the selected one (ADR-0089).
+        model::Track* target = song.findTrack (model::routing::recordTarget (song, trackSel));
         if (target == nullptr)
         {
             setMessage ("Add a track to record onto.");
@@ -1838,6 +1856,7 @@ namespace ms::app
         changed();
         selectTrack (trackId);
         selectClip (clip);
+        audioImported (clip, asset);
         if (onMaster)
             setMessage ("Added " + file.getFileName() + " on the master: the mixer is full (" + juce::String (model::Project::maxMixerChannels - 1)
                         + " channels), so it has no channel of its own. Remove unused tracks or instruments to free one.");

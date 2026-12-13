@@ -53,6 +53,11 @@ namespace ms::app
         /** With exactly one part, its clips go on this track (one that holds clips and no
             audio clips) instead of a new one. A track with a default name takes the part's. */
         model::Id targetTrack = model::invalidId;
+        /** The song tempo (ADR-0089). automatic: the file's tempo (and tempo changes) is taken only
+            when the arrangement is empty. useFile: always taken. keepSong: never; the notes keep
+            their beats and play at the song's tempo. */
+        enum class Tempo { automatic, useFile, keepSong };
+        Tempo tempo = Tempo::automatic;
     };
 
     /** Imports a Standard MIDI File (type 0 or 1) at `atBeat`. Each MIDI track and channel
