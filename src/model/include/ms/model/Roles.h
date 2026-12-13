@@ -22,7 +22,9 @@ namespace ms::model::roles
         piano, keys, organ, pad, synthLead, pluck,
         acousticGuitar, electricGuitar, leadGuitar,
         strings, brass, woodwind,
-        fx
+        fx,
+        // Added in ADR-0093 (Review 1 signal chains): more drum pieces and a synth bass.
+        openHat, ride, clap, room, synthBass
     };
 
     struct RoleInfo

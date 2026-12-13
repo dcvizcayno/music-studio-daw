@@ -37,6 +37,9 @@ namespace ms::model::stage
             { roles::Role::electricGuitar, 0.75f, 0.35f }, { roles::Role::leadGuitar, -0.25f, 0.2f },
             { roles::Role::strings, -0.6f, 0.75f },        { roles::Role::brass, 0.5f, 0.7f },
             { roles::Role::woodwind, 0.15f, 0.68f },       { roles::Role::fx, 0.85f, 0.85f },
+            { roles::Role::openHat, 0.4f, 0.32f },         { roles::Role::ride, -0.45f, 0.45f },
+            { roles::Role::clap, 0.05f, 0.25f },           { roles::Role::room, 0.0f, 0.9f },
+            { roles::Role::synthBass, 0.0f, 0.12f },
         };
 
         bool crowds (Placement a, Placement b) noexcept

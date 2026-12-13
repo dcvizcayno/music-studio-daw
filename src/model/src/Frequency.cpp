@@ -15,7 +15,7 @@ namespace ms::model::frequency
 
         struct Entry { Role role; RoleAdvice advice; int priority; };
         // Our own starting points, from common mixing practice. Ranges in Hz.
-        const std::array<Entry, 25> table { {
+        const std::array<Entry, 30> table { {
             { Role::none,           { 0,   {},              {},             "" }, 0 },
             { Role::leadVocal,      { 90,  { 150, 1000 },   { 2000, 5000 },  "The words live between 2 and 5 kHz; clear room for them there before boosting anything." }, 10 },
             { Role::backingVocal,   { 150, { 200, 1500 },   { 3000, 8000 },  "Keep backing vocals thinner than the lead: a higher low cut and a little less around 3 kHz." }, 6 },
@@ -40,6 +40,11 @@ namespace ms::model::frequency
             { Role::strings,        { 100, { 200, 6000 },   { 2000, 6000 },  "Strings fill the middle and the top; cut their lows under a busy mix." }, 4 },
             { Role::brass,          { 100, { 200, 5000 },   { 1000, 3000 },  "Brass is loud at 1 to 3 kHz; watch it against the vocal." }, 4 },
             { Role::woodwind,       { 120, { 250, 6000 },   { 1500, 4000 },  "Woodwinds sit with the vocal; give one of them the space at a time." }, 4 },
+            { Role::openHat,        { 250, { 5000, 14000 }, { 6000, 10000 }, "An open hat's wash covers the vocal at 2.5 to 5 kHz; a dynamic dip at 6 to 10 kHz tames the sizzle." }, 3 },
+            { Role::ride,           { 300, { 3000, 14000 }, { 4000, 6000 },  "The bell pokes out at 1 to 3 kHz; the stick ping sits around 5 kHz." }, 3 },
+            { Role::clap,           { 150, { 800, 8000 },   { 1500, 4000 },  "A clap is mostly attack above 1 kHz; soften it a little when it doubles the snare." }, 6 },
+            { Role::room,           { 80,  { 100, 8000 },   { 200, 2000 },   "Room mics give the kit size; keep them dark so the cymbal wash stays away from the vocal." }, 3 },
+            { Role::synthBass,      { 30,  { 35, 300 },     { 600, 2000 },   "A synth bass carries its notes in its harmonics around 1 kHz; the weight sits below 120 Hz." }, 9 },
             { Role::fx,             { 200, { 300, 10000 },  {},              "Effects and risers rarely need lows; cut them so they never cloud the beat." }, 1 },
         } };
 
@@ -154,8 +159,8 @@ namespace ms::model::frequency
         const auto& nb = p.mixer[static_cast<size_t> (clash.b)].name;
         const auto centre = std::sqrt (std::max (1.0, clash.band.lowHz) * std::max (1.0, clash.band.highHz));
         const auto lowEnd = clash.band.highHz <= 160.0;
-        const auto kickAndBass = (ra == Role::kick && (rb == Role::bass || rb == Role::sub))
-                              || (rb == Role::kick && (ra == Role::bass || ra == Role::sub));
+        const auto kickAndBass = (ra == Role::kick && (rb == Role::bass || rb == Role::sub || rb == Role::synthBass))
+                              || (rb == Role::kick && (ra == Role::bass || ra == Role::sub || ra == Role::synthBass));
         if (kickAndBass && lowEnd)
             return na + " and " + nb + " share the lowest octave. Let one own it (often the kick around 60 Hz, the bass just above), "
                    "or duck the bass from the kick with a sidechain compressor.";

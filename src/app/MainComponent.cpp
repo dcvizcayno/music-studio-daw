@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "views/ChainsView.h"
 #include "views/FloatingStrip.h"
 #include "views/TempoImportDialog.h"
 #include "views/GroupDialog.h"
@@ -254,6 +255,9 @@ namespace ms::app
 
         appSettings = std::make_unique<juce::PropertiesFile> (setup::appSettingsOptions());
         TempoImportDialog::setSettings (appSettings.get());
+        studio.reloadSignalChains();
+        studio.setAutoChains (appSettings->getBoolValue ("autoChains", true));
+        mixer.onAutoChainsChanged = [this] (bool on) { appSettings->setValue ("autoChains", on); };
         studio.onAudioImported = [this] (model::Id clip, std::shared_ptr<const engine::AudioAsset> asset)
         {
             TempoImportDialog::detectAndOffer (studio, clip, std::move (asset));
@@ -1716,6 +1720,7 @@ namespace ms::app
     void MainComponent::saveScreenshots (const juce::File& folder)
     {
         folder.createDirectory();
+        studio.setAutoChains (false);   // scenes stay as built; the chains scene turns it on
         auto& player = studio.player();
 
         // Without an audio device (headless CI), render the song offline so meters show real levels.
@@ -3404,6 +3409,47 @@ namespace ms::app
                 mixer.setStageMode (false);
                 setLook (fxLook, false);
             }
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // Signal chains (ADR-0093): the demo song plus a lead vocal and an acoustic guitar, set up
+        // with chains and default buses, then the Chains view on the guitar and the mixer strips.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            const auto vox = song.addTrack ("Lead vox");
+            (void) model::routing::giveTrackChannel (song, vox);
+            const auto gtr = song.addTrack ("acg_strum_88");
+            const auto gtrChannel = model::routing::giveTrackChannel (song, gtr);
+            (void) model::routing::addEffectsBus (song, "reverb", "Reverb");
+            studio.changed();
+            studio.setUpSignalChains();
+            showDock (Dock::mixer);
+            mixer.selectChannel (gtrChannel);
+            mixer.setMode (MixerView::Mode::chains);
+            mixer.chainsView().showRole ("acousticGuitar");
+            const auto chainsLook = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("85-signal-chains-" + look.id);
+            }
+            mixer.setMode (MixerView::Mode::strips);
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                render (0.0, 0.2);
+                shoot ("86-chains-in-mixer-" + look.id);
+            }
+            setLook (chainsLook, false);
             studio.project() = before;
             studio.changed();
         }

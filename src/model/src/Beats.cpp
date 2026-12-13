@@ -44,7 +44,7 @@ namespace ms::model::beats
             if (isDrum (i.kind))
                 return false;
             const auto r = roleOf (song, i);
-            return r == Role::bass || r == Role::sub;
+            return r == Role::bass || r == Role::sub || r == Role::synthBass;
         }
 
         void markBass (Project& song, Id id)
@@ -69,8 +69,8 @@ namespace ms::model::beats
                 return Group::bass;
             switch (roleOf (song, i))
             {
-                case Role::hiHat: case Role::cymbals: return Group::hats;
-                case Role::kick: case Role::snare: case Role::toms: case Role::percussion: case Role::drumBus: return Group::drums;
+                case Role::hiHat: case Role::openHat: case Role::ride: case Role::cymbals: return Group::hats;
+                case Role::kick: case Role::snare: case Role::clap: case Role::toms: case Role::percussion: case Role::room: case Role::drumBus: return Group::drums;
                 default: return Group::melody;
             }
         }

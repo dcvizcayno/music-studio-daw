@@ -1,6 +1,7 @@
 #include <ms/model/Roles.h>
 #include "MixerView.h"
 #include "FloatingStrip.h"
+#include "ChainsView.h"
 #include "FrequencyView.h"
 #include "StageView.h"
 
@@ -1505,6 +1506,15 @@ namespace ms::app
         frequencyButton.onClick = [this] { setMode (viewMode == Mode::frequency ? Mode::strips : Mode::frequency); };
         addAndMakeVisible (frequencyButton);
 
+        chains = std::make_unique<ChainsView> (studio);
+        chains->currentChannel = [this] { return current; };
+        chains->onAutoChainsChanged = [this] (bool on) { if (onAutoChainsChanged) onAutoChainsChanged (on); };
+        addChildComponent (*chains);
+        chainsButton.setLabel ("Chains");
+        chainsButton.setFlat (true);
+        chainsButton.onClick = [this] { setMode (viewMode == Mode::chains ? Mode::strips : Mode::chains); };
+        addAndMakeVisible (chainsButton);
+
         panelButton.setLabel ("Panel");
         panelButton.setFlat (true);
         panelButton.setClickingTogglesState (false);
@@ -1545,9 +1555,48 @@ namespace ms::app
         m.addItem (3, unused.isEmpty() ? juce::String ("Remove unused channels (none)")
                                        : "Remove unused channels: " + unused.joinIntoString (", "),
                    ! unused.isEmpty());
+        // Signal chains and default buses (ADR-0093).
+        m.addSectionHeader ("Signal chains");
+        m.addItem (10, "Set up chains and buses for the whole song");
+        m.addItem (11, "Default buses only (no effects)");
+        m.addItem (12, "Load chains on new channels", true, studio.autoChainsOn());
+        m.addItem (13, "Edit the signal chains file...");
+        m.addItem (14, "Reload the signal chains file");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addChannelButton), [this] (int r)
         {
             auto& p = studio.project();
+            if (r == 10 || r == 11)
+            {
+                model::chains::Options options;
+                options.loadChains = r == 10;
+                studio.setUpSignalChains (options);
+                return;
+            }
+            if (r == 12)
+            {
+                studio.setAutoChains (! studio.autoChainsOn());
+                if (onAutoChainsChanged)
+                    onAutoChainsChanged (studio.autoChainsOn());
+                studio.setMessage (studio.autoChainsOn() ? "New channels get their role's signal chain and default bus"
+                                                         : "New channels stay empty; use Set up chains and buses when you want them");
+                return;
+            }
+            if (r == 13)
+            {
+                const auto file = signalChains::ensureUserFile (studio.signalChainsFolder());
+                file.revealToUser();
+                studio.setMessage ("Your copy: " + file.getFullPathName() + ". Edit it, then choose Reload the signal chains file.");
+                return;
+            }
+            if (r == 14)
+            {
+                studio.reloadSignalChains();
+                if (! signalChains::userFile (studio.signalChainsFolder()).existsAsFile())
+                    studio.setMessage ("No file of your own yet: the built-in signal chains are in use");
+                else if (studio.lastMessage().isEmpty() || ! studio.lastMessage().startsWith ("Your signal chains file has"))
+                    studio.setMessage ("Signal chains reloaded: " + juce::String (studio.signalChains().chains.size()) + " chains");
+                return;
+            }
             if (r == 1)
             {
                 if (static_cast<int> (p.mixer.size()) >= model::Project::maxMixerChannels)
@@ -1653,6 +1702,8 @@ namespace ms::app
             frequency->resized();
             frequency->repaint();
         }
+        if (chains != nullptr)
+            chains->repaint();
     }
 
     void MixerView::moveCurrent (int direction)
@@ -1783,6 +1834,8 @@ namespace ms::app
         stage->setVisible (viewMode == Mode::stage);
         frequency->setBounds (r);
         frequency->setVisible (viewMode == Mode::frequency);
+        chains->setBounds (r);
+        chains->setVisible (viewMode == Mode::chains);
         for (juce::Component* c : { static_cast<juce::Component*> (leftRow.get()), static_cast<juce::Component*> (rightRow.get()),
                                     static_cast<juce::Component*> (&viewport) })
             c->setVisible (strips);
@@ -1796,6 +1849,7 @@ namespace ms::app
         viewMode = m;
         stageButton.setToggleState (m == Mode::stage, juce::dontSendNotification);
         frequencyButton.setToggleState (m == Mode::frequency, juce::dontSendNotification);
+        chainsButton.setToggleState (m == Mode::chains, juce::dontSendNotification);
         panelButton.setEnabled (m == Mode::strips);   // the modes' own side columns replace the channel panel
         layoutRows();
         repaint();
@@ -1812,6 +1866,8 @@ namespace ms::app
         stageButton.setBounds (bar.removeFromRight (80));
         bar.removeFromRight (space::xs);
         frequencyButton.setBounds (bar.removeFromRight (108));
+        bar.removeFromRight (space::xs);
+        chainsButton.setBounds (bar.removeFromRight (88));
         layoutRows();
         rebuild();
     }

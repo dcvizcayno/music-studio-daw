@@ -8,6 +8,7 @@
 #include "ProjectPackages.h"
 #include "SessionRecovery.h"
 #include "SetupSettings.h"
+#include "SignalChainFile.h"
 
 #include <ms/engine/JuceAudioEngine.h>
 #include <ms/engine/PluginCatalog.h>
@@ -194,11 +195,9 @@ namespace ms::app
         /** Called after the user imports an audio file as a clip (browser, drop, Import audio), so
             the app can detect its tempo and ask what to do (ADR-0089). */
         std::function<void (model::Id clip, std::shared_ptr<const engine::AudioAsset>)> onAudioImported;
-        void audioImported (model::Id clipId, std::shared_ptr<const engine::AudioAsset> asset)
-        {
-            if (onAudioImported && asset != nullptr)
-                onAudioImported (clipId, std::move (asset));
-        }
+        /** Also loads the signal chain on the clip's new channel and sets its clip gain to the
+            chain's level (ADR-0093), when chains load automatically. */
+        void audioImported (model::Id clipId, std::shared_ptr<const engine::AudioAsset> asset);
         /** Copies a range (seconds of the clip's file) to the audio clipboard. */
         core::Result copyAudio (model::Id clipId, double fromSeconds, double toSeconds);
         /** Copy, then delete the range. */
@@ -558,6 +557,23 @@ namespace ms::app
         void addListener (Listener* l)    { listeners.add (l); }
         void removeListener (Listener* l) { listeners.remove (l); }
 
+        // Signal chains and default buses (ADR-0093)
+        [[nodiscard]] juce::File signalChainsFolder() const { return userLibraryFolder().getChildFile ("Signal chains"); }
+        /** Reads the user's chains file (or the built-in one); problems go to the log and status bar. */
+        void reloadSignalChains();
+        [[nodiscard]] const model::chains::ChainSet& signalChains() const noexcept { return chainSet; }
+        /** On: new channels (an imported audio file, a new instrument, an imported MIDI file) get
+            their role's chain and default bus. Off: only "Set up chains and buses" does. */
+        void setAutoChains (bool on) noexcept { autoChains = on; }
+        [[nodiscard]] bool autoChainsOn() const noexcept { return autoChains; }
+        /** Loads chains and buses on these channels, inside the current undo step; untouched
+            channels only (SignalChains.h). Says what it did in the status bar when it did something. */
+        model::chains::Report applySignalChains (const std::vector<int>& channels, model::chains::Options = {});
+        /** When chains load automatically: applySignalChains() on channels from `mixerSizeBefore` up. */
+        void autoChainNewChannels (size_t mixerSizeBefore);
+        /** The whole song as one undo step (the mixer's Signal chains menu). */
+        void setUpSignalChains (model::chains::Options = {});
+
         // Library
         [[nodiscard]] juce::File userLibraryFolder() const;
         /** The General MIDI SoundFont: $MS_SOUNDFONT, the copy bundled with the app, or the
@@ -565,6 +581,10 @@ namespace ms::app
         [[nodiscard]] static juce::File findGeneralMidiSoundFont();
 
     private:
+        model::chains::ChainSet chainSet;
+        bool autoChains = true;
+        [[nodiscard]] juce::String describe (const model::chains::Report&) const;
+
         void timerCallback() override;
         /** Sizes the logger for the device's rate (on start, on a rate change, on a settings change). */
         void applyAudioLogger();
