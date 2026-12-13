@@ -24,7 +24,7 @@ namespace ms::model::icons
             { "choir", F::vocals, "Choir" },
             { "ad-libs", F::vocals, "Ad-libs" },
             { "spoken-word", F::vocals, "Spoken word" },
-            { "daw-rap-vocal", F::vocals, "Rap vocal" },
+            { "rap-vocal", F::vocals, "Rap vocal" },
             { "drum-kit", F::drums, "Drum kit" },
             { "kick", F::drums, "Kick" },
             { "snare", F::drums, "Snare" },
@@ -32,11 +32,11 @@ namespace ms::model::icons
             { "closed-hi-hat", F::drums, "Closed hi-hat" },
             { "open-hi-hat", F::drums, "Open hi-hat" },
             { "rack-tom", F::drums, "Rack tom" },
-            { "daw-floor-tom", F::drums, "Floor tom" },
+            { "floor-tom", F::drums, "Floor tom" },
             { "crash", F::drums, "Crash" },
             { "ride", F::drums, "Ride" },
             { "tambourine", F::drums, "Tambourine" },
-            { "daw-shaker", F::drums, "Shaker" },
+            { "shaker", F::drums, "Shaker" },
             { "acoustic-guitar", F::guitars, "Acoustic guitar" },
             { "electric-guitar", F::guitars, "Electric guitar" },
             { "banjo", F::guitars, "Banjo" },
@@ -49,18 +49,18 @@ namespace ms::model::icons
             { "electric-piano", F::keys, "Electric piano" },
             { "organ", F::keys, "Organ" },
             { "synth-lead", F::synths, "Synth lead" },
-            { "daw-synth-pad", F::synths, "Synth pad" },
+            { "synth-pad", F::synths, "Synth pad" },
             { "bass-guitar", F::bass, "Bass guitar" },
             { "upright-bass", F::bass, "Upright bass" },
             { "strings", F::strings, "Strings" },
-            { "daw-violin", F::strings, "Violin" },
+            { "violin", F::strings, "Violin" },
             { "cello", F::strings, "Cello" },
             { "trumpet", F::brass, "Trumpet" },
             { "trombone", F::brass, "Trombone" },
             { "french-horn", F::brass, "French horn" },
             { "flute", F::winds, "Flute" },
             { "clarinet", F::winds, "Clarinet" },
-            { "daw-saxophone", F::winds, "Saxophone" },
+            { "saxophone", F::winds, "Saxophone" },
         } };
 
         /** Lower case with separators turned into spaces, so "Hi-Hat_2" reads "hi hat 2". */
@@ -101,7 +101,7 @@ namespace ms::model::icons
         // "double" (audit M9).
         const Rule rules[] {
             { { "double bass", "contrabass" }, "upright-bass" },
-            { { "rap", "rapper", "mc", "verse rap" }, "daw-rap-vocal" },
+            { { "rap", "rapper", "mc", "verse rap" }, "rap-vocal" },
             { { "ad lib", "ad libs", "adlib", "adlibs" }, "ad-libs" },
             { { "spoken", "spoken word", "narration", "voiceover", "voice over", "talk" }, "spoken-word" },
             { { "high harmony", "harmony high", "harm hi", "hi harm" }, "high-harmony" },
@@ -113,14 +113,14 @@ namespace ms::model::icons
             { { "choir", "chorus vox", "gospel" }, "choir" },
             { { "bgv", "bgvs", "backing", "backings", "backing vocal", "backing vocals", "bvs", "oohs", "aahs" }, "backing-vocals" },
             { { "vox", "vocal", "vocals", "voice", "lead vox", "lead vocal", "singer", "vln vox" }, "lead-vocal" },
-            { { "floor tom", "floor" }, "daw-floor-tom" },
+            { { "floor tom", "floor" }, "floor-tom" },
             { { "tom", "toms", "rack tom", "hi tom", "mid tom" }, "rack-tom" },
             { { "open hat", "open hh", "ohh", "open hi hat", "open hihat", "hat open", "hi hat open", "hh open" }, "open-hi-hat" },
             { { "hat", "hats", "hh", "hi hat", "hihat", "hihats", "chh", "closed hat" }, "closed-hi-hat" },
             { { "crash", "cymbal", "cymbals", "overhead", "overheads", "oh", "china", "splash" }, "crash" },
             { { "ride" }, "ride" },
             { { "tambourine", "tamb", "tambo" }, "tambourine" },
-            { { "shaker", "shakers", "maraca", "maracas", "cabasa" }, "daw-shaker" },
+            { { "shaker", "shakers", "maraca", "maracas", "cabasa" }, "shaker" },
             { { "clap", "claps", "snap", "snaps" }, "clap" },
             { { "snare", "snr", "sd", "rim", "rimshot" }, "snare" },
             { { "kick", "kik", "bd", "bass drum", "808 kick" }, "kick" },
@@ -139,9 +139,9 @@ namespace ms::model::icons
             { { "guitar", "guitars", "gtr", "acoustic", "ac gtr", "nylon", "steel" }, "acoustic-guitar" },
             { { "ep", "keys" }, "electric-piano" },   // after "piano": "Piano Keys" is a piano
             { { "organ", "hammond", "b3" }, "organ" },
-            { { "pad", "pads", "atmos", "ambient", "texture" }, "daw-synth-pad" },
+            { { "pad", "pads", "atmos", "ambient", "texture" }, "synth-pad" },
             { { "synth", "lead", "pluck", "arp", "saw", "synths" }, "synth-lead" },
-            { { "violin", "violins", "vln", "fiddle", "viola" }, "daw-violin" },
+            { { "violin", "violins", "vln", "fiddle", "viola" }, "violin" },
             { { "cello", "cellos", "vc" }, "cello" },
             { { "strings", "string", "orchestra", "ensemble", "str" }, "strings" },
             { { "trumpet", "trumpets", "tpt", "flugelhorn" }, "trumpet" },
@@ -149,7 +149,7 @@ namespace ms::model::icons
             { { "horn", "horns", "french horn", "brass" }, "french-horn" },
             { { "flute", "flutes", "fl", "piccolo", "whistle" }, "flute" },
             { { "clarinet", "clarinets", "cl" }, "clarinet" },
-            { { "sax", "saxophone", "alto", "tenor", "bari" }, "daw-saxophone" },
+            { { "sax", "saxophone", "alto", "tenor", "bari" }, "saxophone" },
         };
     }
 
@@ -157,6 +157,9 @@ namespace ms::model::icons
 
     Icon find (std::string_view id) noexcept
     {
+        // Six icons were first named with a "daw-" prefix; the old ids still resolve.
+        if (id.starts_with ("daw-"))
+            id.remove_prefix (4);
         for (const auto& icon : table)
             if (icon.id == id)
                 return icon;
@@ -212,7 +215,7 @@ namespace ms::model::icons
             case R::piano: return find ("piano");
             case R::keys: return find ("electric-piano");
             case R::organ: return find ("organ");
-            case R::pad: return find ("daw-synth-pad");
+            case R::pad: return find ("synth-pad");
             case R::synthLead: case R::pluck: return find ("synth-lead");
             case R::acousticGuitar: return find ("acoustic-guitar");
             case R::electricGuitar: case R::leadGuitar: return find ("electric-guitar");

@@ -1,6 +1,7 @@
 #include <ms/dsp/Dynamics.h>
 
 #include "Biquad.h"
+#include "Glide.h"
 
 #include <algorithm>
 #include <array>
@@ -11,6 +12,7 @@ namespace ms::dsp
     namespace
     {
         using detail::Biquad;
+        using detail::Glide;
 
         float dbToGain (float db) noexcept { return std::pow (10.0f, db / 20.0f); }
         float gainToDb (float g) noexcept { return g > 1.0e-6f ? 20.0f * std::log10 (g) : -120.0f; }
@@ -98,25 +100,32 @@ namespace ms::dsp
         public:
             Fet() : Effect (EffectType::fetCompressor) {}
 
-            void prepare (double sr, int) override { sampleRate = sr; cachedKeyCut = -1.0f; reset(); }
+            void prepare (double sr, int) override
+            {
+                sampleRate = sr;
+                cachedKeyCut = -1.0f;
+                for (auto* g : { &inGlide, &outGlide, &mixGlide }) g->prepare (sr);
+                reset();
+            }
             void reset() noexcept override
             {
                 envelope = 0.0f;
                 grDb = 0.0f;
                 for (auto& b : key) b.clear();
                 for (auto& c : colour) c.clear();
+                for (auto* g : { &inGlide, &outGlide, &mixGlide }) g->reset();
             }
 
             void process (float* l, float* r, int n, const float* scL, const float* scR, double) noexcept override
             {
-                const auto in = dbToGain (param (fet::inputIndex)), out = dbToGain (param (fet::outputIndex));
+                const auto inTarget = dbToGain (param (fet::inputIndex)), outTarget = dbToGain (param (fet::outputIndex));
                 const auto attack = timeCoef (fet::attackMs (param (fet::attackIndex)), sampleRate);
                 const auto release = timeCoef (fet::releaseMs (param (fet::releaseIndex)), sampleRate);
                 const bool all = param (fet::allIndex) >= 0.5f;
                 const auto ratio = all ? 20.0f : std::max (1.0f, param (fet::ratioIndex));
                 const auto knee = all ? 0.0f : 3.0f;
                 const auto amount = std::clamp (param (fet::colourIndex), 0.0f, 1.0f) * (all ? 1.5f : 1.0f);
-                const auto mix = std::clamp (param (fet::mixIndex), 0.0f, 1.0f);
+                const auto mixTarget = std::clamp (param (fet::mixIndex), 0.0f, 1.0f);
                 const bool compress = param (fet::compressIndex) >= 0.5f;
                 const auto keyCut = param (fet::keyCutIndex);
                 if (keyCut != cachedKeyCut)
@@ -131,6 +140,7 @@ namespace ms::dsp
                 for (int i = 0; i < n; ++i)
                 {
                     const auto dryL = l[i], dryR = r[i];
+                    const auto in = inGlide.next (inTarget), out = outGlide.next (outTarget), mix = mixGlide.next (mixTarget);
                     auto kl = (scL != nullptr ? scL[i] : dryL) * in, kr = (scR != nullptr ? scR[i] : dryR) * in;
                     if (filterKey) { kl = key[0].run (kl); kr = key[1].run (kr); }
 
@@ -168,6 +178,7 @@ namespace ms::dsp
         private:
             double sampleRate = 48000.0;
             float envelope = 0.0f, grDb = 0.0f, cachedKeyCut = -1.0f;
+            Glide inGlide, outGlide, mixGlide;
             std::array<Biquad, 2> key {};
             std::array<Colour, 2> colour {};
         };
@@ -190,7 +201,14 @@ namespace ms::dsp
         public:
             Opto() : Effect (EffectType::optoLeveler) {}
 
-            void prepare (double sr, int) override { sampleRate = sr; cachedKeyCut = cachedEmphasis = -1.0f; reset(); }
+            void prepare (double sr, int) override
+            {
+                sampleRate = sr;
+                cachedKeyCut = cachedEmphasis = -1.0f;
+                makeupGlide.prepare (sr);
+                mixGlide.prepare (sr);
+                reset();
+            }
             void reset() noexcept override
             {
                 power = 0.0f;
@@ -199,16 +217,18 @@ namespace ms::dsp
                 for (auto& b : key) b.clear();
                 for (auto& b : shelf) b.clear();
                 for (auto& c : colour) c.clear();
+                makeupGlide.reset();
+                mixGlide.reset();
             }
 
             void process (float* l, float* r, int n, const float* scL, const float* scR, double) noexcept override
             {
                 const auto threshold = opto::thresholdDb (param (opto::peakReductionIndex));
-                const auto makeup = dbToGain (opto::makeupDb (param (opto::gainIndex)));
+                const auto makeupTarget = dbToGain (opto::makeupDb (param (opto::gainIndex)));
                 const bool limit = param (opto::limitIndex) >= 0.5f;
                 const auto ratio = limit ? 10.0f : 3.0f, knee = limit ? 4.0f : 10.0f;
                 const auto amount = std::clamp (param (opto::colourIndex), 0.0f, 1.0f) * 0.6f;
-                const auto mix = std::clamp (param (opto::mixIndex), 0.0f, 1.0f);
+                const auto mixTarget = std::clamp (param (opto::mixIndex), 0.0f, 1.0f);
                 const auto keyCut = param (opto::keyCutIndex), emphasis = param (opto::emphasisIndex);
                 if (keyCut != cachedKeyCut)
                 {
@@ -255,7 +275,8 @@ namespace ms::dsp
                     else
                         grDb += (target - grDb) * (fast + (slow - fast) * memory);
 
-                    const auto g = dbToGain (grDb) * makeup;
+                    const auto mix = mixGlide.next (mixTarget);
+                    const auto g = dbToGain (grDb) * makeupGlide.next (makeupTarget);
                     const auto wetL = colour[0].run (dryL * g, amount, dcCoef);
                     const auto wetR = colour[1].run (dryR * g, amount, dcCoef);
                     l[i] = wetL * mix + dryL * (1.0f - mix);
@@ -268,6 +289,7 @@ namespace ms::dsp
         private:
             double sampleRate = 48000.0;
             float power = 0.0f, grDb = 0.0f, memory = 0.0f, cachedKeyCut = -1.0f, cachedEmphasis = -1.0f;
+            Glide makeupGlide, mixGlide;
             std::array<Biquad, 2> key {}, shelf {};
             std::array<Colour, 2> colour {};
         };

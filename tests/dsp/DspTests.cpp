@@ -601,3 +601,51 @@ TEST_CASE ("Switching the soft clipper's oversampling back on lets no old audio 
         peak = std::max (peak, std::fabs (v));
     CHECK (peak < 1.0e-6f);
 }
+
+TEST_CASE ("Level and mix changes glide instead of stepping", "[dsp][fx]")
+{
+    // Audit L4: output, gain and mix changed in one step per block, so fast automation zippered.
+    struct Case { EffectType type; const char* id; float from, to; const char* off = nullptr; };
+    const Case cases[] {
+        { EffectType::saturator, "output", 0.0f, -12.0f, "drive" },
+        { EffectType::softClipper, "output", 0.0f, -12.0f },
+        { EffectType::fetCompressor, "output", 0.0f, -12.0f, "compress" },
+        { EffectType::optoLeveler, "gain", 40.0f, 16.0f },   // makeup 0 dB to -12 dB
+        { EffectType::studioEq, "output", 0.0f, -12.0f },
+    };
+    constexpr double sr = 48000.0;
+    constexpr int before = 480 * 10 + 120;   // ends on a peak of the 100 Hz sine: a step would show most
+    constexpr int after = 4800;
+    for (const auto& c : cases)
+    {
+        INFO (toString (c.type));
+        auto fx = make (c.type, sr);
+        if (c.off != nullptr)
+            set (*fx, c.off, 0.0f);
+        set (*fx, c.id, c.from);
+        auto s = sine (sr, (before + after) / sr + 0.001, 100.0, 0.05f);
+        auto process = [&] (int from, int count) {
+            for (int at = from; at < from + count; at += 512)
+                fx->process (s.l.data() + at, s.r.data() + at, std::min (512, from + count - at), nullptr, nullptr, 120.0);
+        };
+        process (0, before);
+        set (*fx, c.id, c.to);
+        process (before, after);
+
+        auto biggestJump = [&] (int from, int to) {
+            float j = 0.0f;
+            for (int i = from + 1; i < to; ++i)
+                j = std::max (j, std::fabs (s.l[static_cast<size_t> (i)] - s.l[static_cast<size_t> (i - 1)]));
+            return j;
+        };
+        const auto steady = biggestJump (before - 960, before);
+        CHECK (biggestJump (before - 1, before + 240) <= steady * 1.5f);
+        // And it gets there: the last 20 ms are 12 dB below the 20 ms before the change.
+        const auto peak = [&] (int from, int to) {
+            float p = 0.0f;
+            for (int i = from; i < to; ++i) p = std::max (p, std::fabs (s.l[static_cast<size_t> (i)]));
+            return 20.0f * std::log10 (std::max (p, 1.0e-9f));
+        };
+        CHECK (peak (before + after - 960, before + after) - peak (before - 960, before) == Catch::Approx (-12.0f).margin (0.5f));
+    }
+}

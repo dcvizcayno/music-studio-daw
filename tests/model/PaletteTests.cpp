@@ -93,13 +93,13 @@ TEST_CASE ("Every one of the 48 icons is listed once and names find them", "[ico
         ids.insert (std::string (icon.id));
     CHECK (ids.size() == 48);
 
-    CHECK (icons::forName ("Rap vox").id == "daw-rap-vocal");
+    CHECK (icons::forName ("Rap vox").id == "rap-vocal");
     CHECK (icons::forName ("Lead Vox").id == "lead-vocal");
     CHECK (icons::forName ("BGV 2").id == "backing-vocals");
     CHECK (icons::forName ("Hi-Hat_open").id == "open-hi-hat");
     CHECK (icons::forName ("HH closed").id == "closed-hi-hat");
     CHECK (icons::forName ("Open hat").id == "open-hi-hat");
-    CHECK (icons::forName ("Floor tom").id == "daw-floor-tom");
+    CHECK (icons::forName ("Floor tom").id == "floor-tom");
     CHECK (icons::forName ("Uke").id == "ukulele");
     CHECK (icons::forName ("Upright bass").id == "upright-bass");
     CHECK (icons::forName ("Bass").id == "bass-guitar");
@@ -109,7 +109,7 @@ TEST_CASE ("Every one of the 48 icons is listed once and names find them", "[ico
     CHECK (icons::forName ("Electric Piano 1").id == "electric-piano");
     CHECK (icons::forName ("Acoustic Guitar (nylon)").id == "acoustic-guitar");
     CHECK (icons::forName ("Electric Bass (finger)").id == "bass-guitar");
-    CHECK (icons::forName ("Tenor sax").id == "daw-saxophone");
+    CHECK (icons::forName ("Tenor sax").id == "saxophone");
     // Audit M9: rule order.
     CHECK (icons::forName ("Double Bass").id == "upright-bass");
     CHECK (icons::forName ("Vox Double").id == "vocal-double");
@@ -123,8 +123,17 @@ TEST_CASE ("Every one of the 48 icons is listed once and names find them", "[ico
     CHECK (icons::forRole (roles::Role::kick).id == "kick");
     CHECK (icons::forRole (roles::Role::fx).id.empty());
     CHECK (icons::forPart ("Ukulele", roles::Role::acousticGuitar).id == "ukulele");
-    CHECK (icons::forPart ("Track 3", roles::Role::pad).id == "daw-synth-pad");
+    CHECK (icons::forPart ("Track 3", roles::Role::pad).id == "synth-pad");
     CHECK (icons::forSampleCategory (samples::Category::ride).id == "ride");
     CHECK (icons::forSampleCategory (samples::Category::other).id.empty());
     CHECK (icons::find ("harp").family == icons::Family::guitars);
+}
+
+TEST_CASE ("Icon ids have no daw- prefix and the old ids still resolve", "[icons]")
+{
+    for (const auto& icon : icons::all())
+        CHECK_FALSE (icon.id.starts_with ("daw-"));
+    CHECK (icons::find ("daw-violin").id == "violin");
+    CHECK (icons::find ("daw-synth-pad").id == "synth-pad");
+    CHECK_FALSE (icons::find ("daw-").valid());
 }
