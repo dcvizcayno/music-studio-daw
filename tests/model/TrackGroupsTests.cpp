@@ -108,6 +108,42 @@ TEST_CASE ("Linked controls move mute, solo, arm and volume with offsets (ADR-00
     CHECK (groups::linkedTracks (p, kit.kick).empty());
 }
 
+TEST_CASE ("A linked fader pulled to -inf and back restores the group's balance", "[groups]")
+{
+    // Audit M8: once a linked fader reached -inf the others followed, but moving it back up did
+    // nothing (the ratio from zero is undefined), so the group stayed silent.
+    Kit kit;
+    auto& p = kit.p;
+    groups::Options o;
+    o.sum = o.fold = false;
+    (void) groups::create (p, { kit.kick, kit.snare }, o);
+    const auto kickCh = p.findTrack (kit.kick)->mixerChannel;
+    const auto snareCh = p.findTrack (kit.snare)->mixerChannel;
+    auto& kick = p.mixer[static_cast<size_t> (kickCh)].volume;
+    auto& snare = p.mixer[static_cast<size_t> (snareCh)].volume;
+    kick = 1.0f;
+    snare = 0.5f;
+
+    kick = 0.0f;
+    CHECK (groups::moveLinkedVolume (p, kickCh, 1.0f, 0.0f) == 1);
+    CHECK (snare == 0.0f);
+
+    kick = 0.8f;
+    CHECK (groups::moveLinkedVolume (p, kickCh, 0.0f, 0.8f) == 1);
+    CHECK_THAT (snare, WithinAbs (0.4, 1e-6));   // half the kick, as before
+
+    // Bringing back the other member works the same way.
+    kick = 0.0f;
+    (void) groups::moveLinkedVolume (p, kickCh, 0.8f, 0.0f);
+    snare = 0.25f;
+    CHECK (groups::moveLinkedVolume (p, snareCh, 0.0f, 0.25f) == 1);
+    CHECK_THAT (kick, WithinAbs (0.5, 1e-6));
+
+    // The fader's top is 1.25; a member already there stays there.
+    CHECK (groups::moveLinkedVolume (p, snareCh, 0.25f, 1.0f) == 1);
+    CHECK_THAT (kick, WithinAbs (1.25, 1e-6));
+}
+
 TEST_CASE ("Linked edits take the overlapping clips of the other tracks (ADR-0090)", "[groups]")
 {
     Kit kit;

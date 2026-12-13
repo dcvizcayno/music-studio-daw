@@ -97,8 +97,10 @@ namespace ms::model::icons
         };
 
         // Most specific first: "rap vox" before "vox", "floor tom" before "tom", "bass guitar"
-        // before "guitar", "upright bass" before "bass".
+        // before "guitar", "upright bass" before "bass". "double bass" comes before the vocal
+        // "double" (audit M9).
         const Rule rules[] {
+            { { "double bass", "contrabass" }, "upright-bass" },
             { { "rap", "rapper", "mc", "verse rap" }, "daw-rap-vocal" },
             { { "ad lib", "ad libs", "adlib", "adlibs" }, "ad-libs" },
             { { "spoken", "spoken word", "narration", "voiceover", "voice over", "talk" }, "spoken-word" },
@@ -123,7 +125,7 @@ namespace ms::model::icons
             { { "snare", "snr", "sd", "rim", "rimshot" }, "snare" },
             { { "kick", "kik", "bd", "bass drum", "808 kick" }, "kick" },
             { { "drums", "drum", "kit", "drum kit", "beat", "breakbeat", "loop" }, "drum-kit" },
-            { { "upright bass", "double bass", "contrabass", "acoustic bass" }, "upright-bass" },
+            { { "upright bass", "acoustic bass" }, "upright-bass" },   // after "bass drum": "Acoustic Bass Drum" is a kick
             { { "bass", "bass guitar", "sub", "808", "synth bass", "bassline" }, "bass-guitar" },
             { { "grand", "grand piano", "concert piano" }, "grand-piano" },
             { { "electric piano", "e piano", "epiano", "rhodes", "wurli", "wurlitzer" }, "electric-piano" },
@@ -135,7 +137,7 @@ namespace ms::model::icons
             { { "harp" }, "harp" },
             { { "electric guitar", "elec guitar", "e guitar", "egtr", "lead guitar", "rhythm guitar", "dist guitar", "strat", "tele" }, "electric-guitar" },
             { { "guitar", "guitars", "gtr", "acoustic", "ac gtr", "nylon", "steel" }, "acoustic-guitar" },
-            { { "electric piano", "e piano", "epiano", "ep", "rhodes", "wurli", "wurlitzer", "keys" }, "electric-piano" },
+            { { "ep", "keys" }, "electric-piano" },   // after "piano": "Piano Keys" is a piano
             { { "organ", "hammond", "b3" }, "organ" },
             { { "pad", "pads", "atmos", "ambient", "texture" }, "daw-synth-pad" },
             { { "synth", "lead", "pluck", "arp", "saw", "synths" }, "synth-lead" },

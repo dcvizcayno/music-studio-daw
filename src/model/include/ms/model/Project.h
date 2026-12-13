@@ -789,6 +789,9 @@ namespace ms::model
         Id folder = invalidId;
         bool linkControls = true;
         bool linkEdits = true;
+        /** While a linked fader is at -inf: each member channel's level relative to it, so
+            bringing it back restores the balance (audit M8). Not saved in the song file. */
+        std::map<int, float> parkedLevels;
     };
 
     /** How the mixer channels connect, after cycles are removed. */

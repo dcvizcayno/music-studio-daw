@@ -1452,6 +1452,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - `LocalModelSettings::checkUrl()` refuses a non-local `http://` server when a key is set: use https or remove the key.
 - **Consequences:** A project bigger than 32 GB cannot be unzipped from inside the app. A key-protected model server on another computer needs https.
 
+## ADR-0115: Linked faders back from -inf, SoundFont retry, icon rule order
+
+- **Status:** Accepted (13 Dec 2026). Mixer and model group from the 13 Dec audit (M7, M8, M9).
+- **Context:** In a group that links controls, pulling a fader to -inf silenced the others, but bringing it back moved nothing (the ratio from zero is undefined), so the group stayed silent. A SoundFont that failed to load was remembered as failed until restart, even after the file came back. "Double Bass" got the vocal-double icon because the vocal "double" rule came first, and "electric piano" was listed twice.
+- **Decision:**
+  - `TrackGroup::parkedLevels` (not saved) remembers each member's level relative to the fader that went to -inf; bringing any member back restores the balance. The 1.25 ceiling stays, as it is the fader's real top (the audit's 2.0 was not right for this model).
+  - A SoundFont failure is reused only while the file's existence, size and modification time are unchanged.
+  - Icon rules: "double bass"/"contrabass" come first, "upright bass"/"acoustic bass" stay after "bass drum" (so "Acoustic Bass Drum" is a kick), and the second electric piano rule keeps only "ep" and "keys" (after "piano").
+  - Role matching keeps letters-only word breaks (so "Kick2" is a kick); the comment now says so. Two-letter tokens such as "oh" and "sd" stay, as stem names use them.
+- **Consequences:** A song saved with a group at -inf comes back without the remembered balance; moving the fader up then moves only that fader, as before. `groups::tidy` still leaves a dissolved group's folder and bus in place, since the bus may hold effects the user set up.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

@@ -50,8 +50,9 @@ namespace ms::model::roles
             return out;
         }
 
-        /** True when `word` appears in `text` as a whole word (letters and digits around it
-            break it), so "bass" matches "Bass 2" but not "Bassoon" and "pad" not "padding". */
+        /** True when `word` appears in `text` as a whole word: letters around it break it,
+            digits do not, so "bass" matches "Bass 2" but not "Bassoon", "pad" not "padding",
+            and "kick" matches "Kick2" (numbered stems are common). */
         bool hasWord (const std::string& text, std::string_view word)
         {
             for (size_t at = text.find (word); at != std::string::npos; at = text.find (word, at + 1))
