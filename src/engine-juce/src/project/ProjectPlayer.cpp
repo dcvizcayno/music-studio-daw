@@ -9,6 +9,7 @@
 #include <ms/core/Paths.h>
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Interpolation.h>
+#include <ms/model/Articulations.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Controls.h>
 #include <ms/model/Editing.h>
@@ -17,6 +18,7 @@
 #include <ms/model/Groove.h>
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <cmath>
 #include <cstring>
@@ -200,6 +202,14 @@ namespace ms::engine
             std::uint8_t aux = 0;       // status 0xf0 (note expression): velocity = type, aux and value its data
             std::uint16_t value = 0;
         };
+
+        /** Key switches in force from each articulation change, for chasing (ADR-0106). */
+        struct KeySwitchChase
+        {
+            InstrumentRuntime* instrument = nullptr;
+            std::vector<std::pair<double, std::vector<std::array<std::uint8_t, 3>>>> points;   // sorted by beat: status|channel, key, velocity
+        };
+        std::vector<KeySwitchChase> keySwitchChases;
 
         struct AudioClipPlay
         {
@@ -1050,6 +1060,17 @@ namespace ms::engine
         };
 
         std::set<model::Id> frozenOnly;   // instruments played by frozen tracks
+        // Articulation maps (ADR-0106): plugin instruments with a map get their notes through the map
+        // once every clip is gathered, so switches follow the order of the whole song.
+        struct Articulated
+        {
+            InstrumentRuntime* runtime = nullptr;
+            const model::articulation::Map* map = nullptr;
+            std::vector<model::articulation::NoteIn> notes;
+            struct Expression { int tag; expression::Type type; int key, aux, value; };
+            std::vector<Expression> expressions;
+        };
+        std::map<model::Id, Articulated> articulated;
         for (const auto& track : project.tracks)
         {
             if (! project.isTrackAudible (track))   // mute and track solo
@@ -1179,8 +1200,25 @@ namespace ms::engine
                         const int shift = project.transpose != 0 && model::scale::isPitched (project, instrumentId)
                                               ? std::clamp (project.transpose, -model::Project::maxTranspose, model::Project::maxTranspose) : 0;
                         const auto tk = [shift] (int key) { return std::clamp (key + shift, 0, 127); };
+                        Articulated* mapped = nullptr;
+                        if (rt->plugin != nullptr)
+                            if (const auto* owner = project.findInstrument (instrumentId); owner != nullptr && owner->articulationMap
+                                && ! owner->articulationMap->articulations.empty())
+                            {
+                                mapped = &articulated[instrumentId];
+                                mapped->runtime = rt;
+                                mapped->map = &*owner->articulationMap;
+                            }
                         for (const auto& note : notes)
                         {
+                            const int tag = mapped != nullptr ? static_cast<int> (mapped->notes.size()) : -1;
+                            auto express = [&] (double at, expression::Type type, int key, int aux, int value)
+                            {
+                                if (mapped != nullptr)
+                                    mapped->expressions.push_back ({ tag, type, key, aux, value });
+                                else
+                                    addExpression (rt, at, type, key, aux, value);
+                            };
                             if (note.startBeat >= patternLength || note.muted)
                                 continue;
                             const auto on = repeat + note.startBeat;
@@ -1210,10 +1248,10 @@ namespace ms::engine
                             }
                             if (richVoices && hasNoteExpression (note))
                             {
-                                if (note.pan != 0.5f)        addExpression (rt, on, expression::Type::pan, tk (note.key), 64, expression::toValue (note.pan));          // NOLINT
-                                if (note.finePitch != 0.5f)  addExpression (rt, on, expression::Type::fine, tk (note.key), 64, expression::toValue (note.finePitch));   // NOLINT
-                                if (note.modX != 0.5f)       addExpression (rt, on, expression::Type::modX, tk (note.key), 64, expression::toValue (note.modX));        // NOLINT
-                                if (note.modY != 0.5f)       addExpression (rt, on, expression::Type::modY, tk (note.key), 64, expression::toValue (note.modY));        // NOLINT
+                                if (note.pan != 0.5f)        express (on, expression::Type::pan, tk (note.key), 64, expression::toValue (note.pan));          // NOLINT
+                                if (note.finePitch != 0.5f)  express (on, expression::Type::fine, tk (note.key), 64, expression::toValue (note.finePitch));   // NOLINT
+                                if (note.modX != 0.5f)       express (on, expression::Type::modX, tk (note.key), 64, expression::toValue (note.modX));        // NOLINT
+                                if (note.modY != 0.5f)       express (on, expression::Type::modY, tk (note.key), 64, expression::toValue (note.modY));        // NOLINT
                                 if (note.porta)
                                 {
                                     // Glides in from the previous note of its group (the latest that starts before it).
@@ -1225,9 +1263,23 @@ namespace ms::engine
                                     if (previous != nullptr && previous->key != note.key)
                                     {
                                         const auto ms = static_cast<int> (std::lround (project.secondsBetween (on - 0.125, on) * 1000.0));
-                                        addExpression (rt, on, expression::Type::porta, tk (note.key), 64 + std::clamp (tk (previous->key) - tk (note.key), -64, 63), std::max (1, ms));
+                                        express (on, expression::Type::porta, tk (note.key), 64 + std::clamp (tk (previous->key) - tk (note.key), -64, 63), std::max (1, ms));
                                     }
                                 }
+                            }
+                            if (mapped != nullptr)
+                            {
+                                model::articulation::NoteIn in;
+                                in.on = on;
+                                in.off = off;
+                                in.key = tk (note.key);
+                                in.velocity = note.velocity;
+                                in.releaseVelocity = releaseVelocity;
+                                in.channel = static_cast<std::uint8_t> (note.group % model::noteGroups);
+                                in.wanted = { note.articulation, note.articulationAddOns };
+                                in.tag = tag;
+                                mapped->notes.push_back (std::move (in));
+                                continue;
                             }
                             addNote (rt, on, off, tk (note.key), note.velocity, releaseVelocity,
                                      rt->plugin != nullptr ? static_cast<std::uint8_t> (note.group % model::noteGroups) : std::uint8_t (0));
@@ -1264,6 +1316,36 @@ namespace ms::engine
                     }
                 }
             }
+        }
+
+        // Articulated notes: switches ahead of their notes, timing offsets, channels (ADR-0106).
+        snap->keySwitchChases.clear();
+        for (auto& [id, a] : articulated)
+        {
+            const auto rendered = model::articulation::render (*a.map, std::move (a.notes), project.articulationFallbacks,
+                                                               [&project] (double beat) { return 1.0 / std::max (1.0e-6, project.secondsBetween (beat, beat + 1.0)); });
+            for (const auto& e : rendered.events)
+            {
+                const auto kind = static_cast<std::uint8_t> (e.status & 0xf0);
+                snap->events.push_back ({ e.beat, a.runtime, kind, e.data1, e.data2, static_cast<std::uint8_t> (e.status & 0x0f) });
+            }
+            std::map<int, double> starts (rendered.starts.begin(), rendered.starts.end());
+            for (const auto& x : a.expressions)
+                if (const auto it = starts.find (x.tag); it != starts.end())
+                    addExpression (a.runtime, it->second, x.type, x.key, x.aux, x.value);
+            // Key switches are notes, which controller chasing does not resend: keep each state's
+            // key switches so starting mid-song sends the ones in force there (ART-01).
+            Snapshot::KeySwitchChase chase { a.runtime, {} };
+            for (const auto& [beat, state] : rendered.checkpoints)
+            {
+                std::vector<std::array<std::uint8_t, 3>> keys;
+                for (const auto& e : model::articulation::stateEvents (*a.map, state, beat, 0, project.articulationFallbacks))
+                    if ((e.status & 0xf0) == 0x90)
+                        keys.push_back ({ e.status, e.data1, e.data2 });
+                chase.points.emplace_back (beat, std::move (keys));
+            }
+            if (! chase.points.empty())
+                snap->keySwitchChases.push_back (std::move (chase));
         }
 
         // Instruments that only frozen tracks play have nothing to do: they sleep (saving
@@ -1810,6 +1892,25 @@ namespace ms::engine
 
     void ProjectPlayer::chaseControllers (Snapshot& snap, double beat, int sampleOffset, bool defaultsOnly) noexcept
     {
+        if (! defaultsOnly)
+        {
+            // Articulation key switches in force at `beat`: the last change at or before it, or the
+            // first one when playback starts before any (ART-01). Sent as a short on and off.
+            const auto pos = std::clamp (sampleOffset, 0, std::max (0, blockSize - 1));
+            for (const auto& chase : snap.keySwitchChases)
+            {
+                const auto* point = &chase.points.front();
+                for (const auto& p : chase.points)
+                    if (p.first <= beat + 1.0e-9)
+                        point = &p;
+                for (const auto& k : point->second)
+                {
+                    const std::uint8_t on[3] { k[0], k[1], k[2] }, off[3] { static_cast<std::uint8_t> (0x80 | (k[0] & 0x0f)), k[1], 0 };
+                    chase.instrument->midi.addEvent (on, 3, pos);
+                    chase.instrument->midi.addEvent (off, 3, pos);
+                }
+            }
+        }
         if (snap.controlEvents.empty())
             return;
         for (auto& slot : snap.instruments)
@@ -2372,7 +2473,8 @@ namespace ms::engine
                 continue;
             }
             // Note groups (ADR-0068) go out on their MIDI channel (plugins only; the player sets channel 0 for others).
-            const std::uint8_t data[3] { static_cast<std::uint8_t> (it->status | ((it->status == 0x80 || it->status == 0x90) ? (it->channel & 0x0f) : 0)),
+            // Articulation switches (ADR-0106) may set a channel on controllers and programs too; others leave it 0.
+            const std::uint8_t data[3] { static_cast<std::uint8_t> (it->status | (it->channel & 0x0f)),
                                          it->key, it->velocity };
 
             if (it->status == 0xb0 || it->status == 0xe0)

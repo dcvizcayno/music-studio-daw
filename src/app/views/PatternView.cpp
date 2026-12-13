@@ -3,6 +3,7 @@
 #include "GrooveView.h"
 #include "../ui/InstrumentIcons.h"
 #include "SynthEditor.h"
+#include "../ArticulationMapFile.h"
 
 #include <ms/model/DrumStyles.h>
 #include <ms/model/Groove.h>
@@ -446,7 +447,8 @@ namespace ms::app
             }
         }
 
-        static constexpr int synthPresetItem = 10, maxSynthPresetItems = 20, synthEditItem = 32, drumStyleItem = 950;
+        static constexpr int synthPresetItem = 10, maxSynthPresetItems = 20, synthEditItem = 32, drumStyleItem = 950,
+                             articulationLoadItem = 33, articulationRemoveItem = 34;
 
         void showMenu()
         {
@@ -501,6 +503,12 @@ namespace ms::app
                 for (int ch = 1; ch <= 16; ++ch)
                     channels.addItem (60 + ch, "Channel " + juce::String (ch), true, inst->midiChannel == ch);
                 m.addSubMenu ("MIDI channel to the plugin", channels);
+                // Articulation maps (ADR-0106): how the plugin's library switches playing techniques.
+                juce::PopupMenu articulations;
+                articulations.addItem (articulationLoadItem, inst->articulationMap ? "Replace map file..." : "Load map file...");
+                articulations.addItem (articulationRemoveItem, "Remove map", inst->articulationMap.has_value());
+                m.addSubMenu (inst->articulationMap ? "Articulation map: " + juce::String::fromUTF8 (inst->articulationMap->name.c_str())
+                                                    : juce::String ("Articulation map"), articulations);
             }
             if (inst->kind == model::InstrumentKind::sampler)
                 m.addSubMenu ("Sample", samplerMenu (*inst));
@@ -624,6 +632,38 @@ namespace ms::app
                 }
                 else if (r == 31)
                     edit ([] (model::Instrument& target) { target.soundFont.clear(); });
+                else if (r == articulationLoadItem)
+                {
+                    auto chooser = std::make_shared<juce::FileChooser> ("Choose an articulation map", juce::File(), "*.json");
+                    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                          [safe = juce::Component::SafePointer<Row> (this), chooser] (const juce::FileChooser& fc)
+                                          {
+                                              const auto file = fc.getResult();
+                                              if (safe == nullptr || file == juce::File())
+                                                  return;
+                                              auto& row = *safe;
+                                              juce::StringArray problems;
+                                              auto map = app::articulationMaps::parse (file.loadFileAsString(), problems);
+                                              if (! map)
+                                              {
+                                                  row.owner.studio.setMessage ("Cannot use " + file.getFileName() + ": " + problems.joinIntoString (" "));
+                                                  return;
+                                              }
+                                              if (map->name.empty())
+                                                  map->name = file.getFileNameWithoutExtension().toStdString();
+                                              auto& song = row.owner.studio.project();
+                                              row.edit ([&map, &song] (model::Instrument& target)
+                                              {
+                                                  app::articulationMaps::learnFallbacks (*map, song.articulationFallbacks);
+                                                  target.articulationMap = std::move (*map);
+                                              });
+                                              row.owner.studio.setMessage (problems.isEmpty()
+                                                  ? "Articulation map loaded: " + file.getFileName()
+                                                  : "Articulation map loaded; " + juce::String (problems.size()) + " step(s) left out: " + problems[0]);
+                                          });
+                }
+                else if (r == articulationRemoveItem)
+                    edit ([] (model::Instrument& target) { target.articulationMap.reset(); });
                 else if (r >= synthPresetItem && r < synthPresetItem + maxSynthPresetItems)
                 {
                     const auto all = model::synth::presets();

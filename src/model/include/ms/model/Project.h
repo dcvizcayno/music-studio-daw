@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "Articulations.h"
 #include "SongInfo.h"
 #include "Synth.h"
 
@@ -58,6 +59,11 @@ namespace ms::model
         std::uint8_t group = 0;           ///< note colour 0..15; plugins hear group n on MIDI channel n+1 (offset by the instrument's channel)
         bool slide = false;               ///< glides the overlapping note of its group to this pitch and makes no sound itself
         bool porta = false;               ///< starts at the previous note's pitch and glides into its own
+        /** Articulation maps (ADR-0106): the technique this note asks for ("" keeps the one before)
+            and the add-on colours that should be on for it (none = keep the ones before). Only
+            instruments with an articulation map act on these; the ids are canonical, "strings.legato". */
+        std::string articulation {};
+        std::optional<std::vector<std::string>> articulationAddOns {};
     };
 
     /** The number of note colours (groups); each is a MIDI channel for plugins (ADR-0068). */
@@ -127,6 +133,8 @@ namespace ms::model
         SamplerSettings sampler;    ///< InstrumentKind::sampler only
         bool solo = false;          ///< while any instrument is soloed, only soloed ones play (the rack's solo, ADR-0065)
         float swingMix = 1.0f;      ///< how much of the song's main swing its rack steps get, 0..1 (FL's channel swing, ADR-0075)
+        /** How its sound library switches playing techniques (ADR-0106); none = notes play as they are. */
+        std::optional<articulation::Map> articulationMap;
     };
 
     /** The Studio Synth sound an instrument plays: its edited patch, or its preset as it ships. */
@@ -819,6 +827,9 @@ namespace ms::model
         std::vector<AutomationLane> automation;
         std::vector<AutomationClip> automationClips;   ///< curves placed by automation clips (ADR-0085)
         std::vector<TrackGroup> trackGroups;           ///< Ctrl+G groups (ADR-0090)
+        /** Articulation fallbacks learnt from the maps this song has used (ADR-0106 ART-07):
+            canonical id -> the one to try instead when a newer map lacks it. */
+        std::map<std::string, std::string> articulationFallbacks;
         Looper looper;
         std::vector<Marker> markers;   ///< sorted by beat
         std::vector<TempoPoint> tempoPoints;   ///< sorted by beat, all after beat 0

@@ -1,5 +1,7 @@
 #include "ProjectFile.h"
 
+#include "ArticulationMapFile.h"
+
 #include <ms/model/TrackGroups.h>
 
 #include <ms/model/Arrangements.h>
@@ -355,6 +357,8 @@ namespace ms::app
                 set (o, "solo", true);
             if (i.swingMix != 1.0f)   // NOLINT: exact default
                 set (o, "swingMix", static_cast<double> (i.swingMix));
+            if (i.articulationMap)
+                set (o, "articulationMap", ms::app::articulationMaps::toVar (*i.articulationMap));
             set (o, "colour", colourText (i.colour));
             set (o, "volume", i.volume);
             set (o, "pan", i.pan);
@@ -412,6 +416,15 @@ namespace ms::app
                     if (n.group != 0)          set (nv, "group", static_cast<int> (n.group));
                     if (n.slide)               set (nv, "slide", true);
                     if (n.porta)               set (nv, "porta", true);
+                    // Articulations (ADR-0106).
+                    if (! n.articulation.empty()) set (nv, "art", utf8 (n.articulation));
+                    if (n.articulationAddOns)
+                    {
+                        juce::Array<var> addOns;
+                        for (const auto& a : *n.articulationAddOns)
+                            addOns.add (utf8 (a));
+                        set (nv, "artAdd", addOns);
+                    }
                     values.add (nv);
                 }
                 set (notes, idText (inst).toRawUTF8(), values);
@@ -845,6 +858,13 @@ namespace ms::app
             }
             set (root, "guideTicks", guides);
         }
+        if (! p.articulationFallbacks.empty())
+        {
+            auto fallbacks = obj();
+            for (const auto& [from, to] : p.articulationFallbacks)
+                set (fallbacks, from.c_str(), utf8 (to));
+            set (root, "articulationFallbacks", fallbacks);
+        }
         if (! p.trackGroups.empty())
         {
             juce::Array<var> list;
@@ -971,6 +991,11 @@ namespace ms::app
                 i.midiChannel = std::clamp (static_cast<int> (num (v["midiChannel"], 1)), 1, 16);
                 i.solo = flag (v["solo"], false);
                 i.swingMix = static_cast<float> (juce::jlimit (0.0, 1.0, num (v["swingMix"], 1.0)));
+                if (const auto& am = v["articulationMap"]; am.isObject())
+                {
+                    juce::StringArray ignored;   // a song only holds maps this app wrote
+                    i.articulationMap = ms::app::articulationMaps::fromVar (am, ignored);
+                }
                 if (const auto& so = v["sampler"]; so.isObject())
                 {
                     auto& sm = i.sampler;
@@ -1040,6 +1065,14 @@ namespace ms::app
                                 n.group = static_cast<std::uint8_t> (juce::jlimit (0, model::noteGroups - 1, static_cast<int> (num (nv["group"], 0))));
                                 n.slide = flag (nv["slide"], false);
                                 n.porta = flag (nv["porta"], false);
+                                n.articulation = str (nv["art"]);
+                                if (const auto* addOns = nv["artAdd"].getArray())
+                                {
+                                    n.articulationAddOns.emplace();
+                                    for (const auto& a : *addOns)
+                                        if (a.isString() && n.articulationAddOns->size() < 16)
+                                            n.articulationAddOns->push_back (a.toString().toStdString());
+                                }
                                 list.push_back (n);
                             }
                     }
@@ -1583,6 +1616,10 @@ namespace ms::app
             p.launchSync = sync == "beat" ? model::LaunchQuantize::beat : sync == "off" ? model::LaunchQuantize::off : model::LaunchQuantize::bar;
             p.keepPerformance = flag (root["keepPerformance"], true);
         }
+        if (auto* fallbacks = root["articulationFallbacks"].getDynamicObject())
+            for (const auto& prop : fallbacks->getProperties())
+                if (prop.value.isString() && p.articulationFallbacks.size() < 4096)
+                    p.articulationFallbacks[prop.name.toString().toStdString()] = prop.value.toString().toStdString();
         if (const auto* arr = root["trackGroups"].getArray())
             for (const auto& v : *arr)
             {
