@@ -582,3 +582,32 @@ TEST_CASE ("Channel EQ values are kept in range", "[routing][mixer]")
     CHECK (mixerDockFromName (mixerDockName (MixerDock::right)) == MixerDock::right);
     CHECK (mixerDockFromName ("sideways") == MixerDock::middle);
 }
+
+TEST_CASE ("Alt-drag copies an effect to another slot with a new id (ADR-0088)", "[routing]")
+{
+    Project p;
+    const auto ch = routing::addBus (p);
+    REQUIRE (ch > 0);
+    const auto eq = p.addEffect (ch, "eq");
+    const auto comp = p.addEffect (ch, "compressor");
+    p.findEffect (comp)->params["ratio"] = 5.0f;
+    p.findEffect (comp)->bypassed = true;
+
+    const auto copy = routing::copyEffect (p, ch, 1, 0);   // the compressor, copied before the EQ
+    REQUIRE (copy != invalidId);
+    const auto& fx = p.mixer[static_cast<size_t> (ch)].effects;
+    REQUIRE (fx.size() == 3);
+    CHECK (fx[0].id == copy);
+    CHECK (fx[0].type == "compressor");
+    CHECK (fx[0].params.at ("ratio") == 5.0f);
+    CHECK (fx[0].bypassed);
+    CHECK (fx[1].id == eq);
+    CHECK (fx[2].id == comp);
+
+    CHECK (routing::copyEffect (p, ch, 5, 0) == invalidId);    // no such slot
+    CHECK (routing::copyEffect (p, ch, 0, 9) == invalidId);    // past the end
+    CHECK (routing::copyEffect (p, 99, 0, 0) == invalidId);    // no such channel
+    while (static_cast<int> (p.mixer[static_cast<size_t> (ch)].effects.size()) < MixerChannel::maxEffects)
+        (void) p.addEffect (ch, "gate");
+    CHECK (routing::copyEffect (p, ch, 0, 0) == invalidId);    // full
+}
