@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "Project.h"
 
 #include <optional>
@@ -65,7 +67,10 @@ namespace ms::model::autoclips
 
     /** Every lane the engine plays: effectiveLane() for each lane and each control that only
         clips drive. Disabled lanes keep their clips playing but not their own points. */
-    [[nodiscard]] std::vector<AutomationLane> effectiveLanes (const Project&);
+    /** Looks up a built-in effect parameter's range for a lane (nothing for other lanes). */
+    using ParamRangeFor = std::function<std::optional<ParamRange> (const AutomationLane&)>;
+    /** With `rangeFor`, built-in effect parameter lanes in Trim mode are trimmed too (ADR-0099). */
+    [[nodiscard]] std::vector<AutomationLane> effectiveLanes (const Project&, const ParamRangeFor& rangeFor = {});
 
     /** The step used to make a jump between a clip and what comes before or after it. */
     inline constexpr double edge = 1.0e-4;

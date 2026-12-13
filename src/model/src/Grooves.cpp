@@ -429,4 +429,21 @@ namespace ms::model::grooves
         song.changed();
         return result;
     }
+
+    double makeAudition (Project& song, const Groove& g, const Options& options, int repeats)
+    {
+        for (auto& track : song.tracks)
+            for (auto& clip : track.clips)
+                clip.muted = true;
+        const auto pattern = song.addPattern ("Groove audition");
+        (void) apply (song, pattern, g, options);
+        const auto* p = song.findPattern (pattern);
+        const auto track = song.addTrack ("Groove audition", TrackKind::midi);
+        if (p == nullptr || song.findTrack (track) == nullptr)
+            return 0.0;
+        const auto length = p->lengthBeats();
+        for (int i = 0; i < std::max (1, repeats); ++i)
+            (void) song.addPatternClip (track, pattern, length * i);
+        return length * std::max (1, repeats);
+    }
 }

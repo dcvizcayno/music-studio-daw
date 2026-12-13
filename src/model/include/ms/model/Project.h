@@ -523,12 +523,23 @@ namespace ms::model
         static constexpr float maxTrimDb = 24.0f;
     };
 
-    /** True when a lane's trim applies to its target: volume, pan and plugin parameters. */
-    [[nodiscard]] bool canTrim (const AutomationLane&) noexcept;
-    /** A curve value with the lane's trim applied (clamped to the target's range). */
-    [[nodiscard]] float trimmed (const AutomationLane&, float value) noexcept;
+    /** A built-in effect parameter's range (ADR-0099), which the model does not know: the
+        caller looks it up in the effect's parameter list. Logarithmic ranges (frequencies, times)
+        trim by a share of their octaves, so a trim moves the whole curve by the same musical step. */
+    struct ParamRange
+    {
+        float min = 0.0f, max = 1.0f;
+        bool logarithmic = false;
+    };
+
+    /** True when a lane's trim applies to its target: volume, pan, plugin parameters, and
+        built-in effect parameters when their range is given. */
+    [[nodiscard]] bool canTrim (const AutomationLane&, const ParamRange* builtInRange = nullptr) noexcept;
+    /** A curve value with the lane's trim applied (clamped to the target's range). Built-in
+        effect parameters keep their trim as a share of the range, -1 to 1. */
+    [[nodiscard]] float trimmed (const AutomationLane&, float value, const ParamRange* builtInRange = nullptr) noexcept;
     /** The trim that makes the curve's `curveValue` play as `wanted` (volume in dB). */
-    [[nodiscard]] float trimFor (const AutomationLane&, float curveValue, float wanted) noexcept;
+    [[nodiscard]] float trimFor (const AutomationLane&, float curveValue, float wanted, const ParamRange* builtInRange = nullptr) noexcept;
 
     class Project;
 

@@ -1,4 +1,6 @@
 #include "ArrangementView.h"
+
+#include <ms/engine/ParamRanges.h>
 #include "../ui/InstrumentIcons.h"
 #include "FloatingStrip.h"
 #include "GroupDialog.h"
@@ -23,15 +25,16 @@ namespace ms::app
     {
         /** The six automation modes (ADR-0091) as menu items `firstId`..`firstId + 5`, in the
             order of model::AutomationMode, plus "Reset trim" as 20 when there is one. */
-        void addModeItems (juce::PopupMenu& m, const model::AutomationLane& l, int firstId)
+        void addModeItems (juce::PopupMenu& m, const model::Project& song, const model::AutomationLane& l, int firstId)
         {
+            const auto range = engine::builtInRange (song, l);   // built-in effect settings trim too (ADR-0099)
             using M = model::AutomationMode;
             m.addItem (firstId + static_cast<int> (M::off), "Off: ignore the lane", true, l.mode == M::off);
             m.addItem (firstId + static_cast<int> (M::read), "Read: play the curve", true, l.mode == M::read);
             m.addItem (firstId + static_cast<int> (M::touch), "Touch: write while you hold the control", true, l.mode == M::touch);
             m.addItem (firstId + static_cast<int> (M::latch), "Latch: write from the first touch until stop", true, l.mode == M::latch);
             m.addItem (firstId + static_cast<int> (M::write), "Write: write one pass, then Touch", true, l.mode == M::write);
-            m.addItem (firstId + static_cast<int> (M::trim), "Trim: move the whole curve, points kept", model::canTrim (l), l.mode == M::trim);
+            m.addItem (firstId + static_cast<int> (M::trim), "Trim: move the whole curve, points kept", model::canTrim (l, range ? &*range : nullptr), l.mode == M::trim);
             if (l.trim != 0.0f && firstId == 1)
                 m.addItem (20, "Reset trim");
         }
@@ -1357,7 +1360,7 @@ namespace ms::app
             if (l == nullptr)
                 return;
             juce::PopupMenu m;
-            addModeItems (m, *l, 1);
+            addModeItems (m, owner.studio.project(), *l, 1);
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&modeButton), [&o = owner, id = laneId] (int r)
             {
                 if (r >= 1 && r <= 6)
@@ -1400,10 +1403,17 @@ namespace ms::app
             const auto value = l->points.empty() ? automation::currentControlValue (song, *l) : l->valueAt (owner.studio.playhead());
             g.setColour (colour::textDim);
             g.setFont (monoFont (type::caption));
-            juce::String shown = l->points.empty() ? juce::String ("No points yet") : automation::valueText (song, *l, model::trimmed (*l, value));
-            if (l->trim != 0.0f && model::canTrim (*l))
-                shown << "  trim " << (l->trim > 0.0f ? "+" : "") << juce::String (l->trim, l->target == model::AutomationTarget::volume ? 1 : 2)
-                      << (l->target == model::AutomationTarget::volume ? " dB" : "");
+            const auto range = engine::builtInRange (song, *l);
+            const auto* pr = range ? &*range : nullptr;
+            juce::String shown = l->points.empty() ? juce::String ("No points yet") : automation::valueText (song, *l, model::trimmed (*l, value, pr));
+            if (l->trim != 0.0f && model::canTrim (*l, pr))
+            {
+                if (pr != nullptr)   // built-in settings keep their trim as a share of the range
+                    shown << "  trim " << (l->trim > 0.0f ? "+" : "") << juce::roundToInt (l->trim * 100.0f) << "%";
+                else
+                    shown << "  trim " << (l->trim > 0.0f ? "+" : "") << juce::String (l->trim, l->target == model::AutomationTarget::volume ? 1 : 2)
+                          << (l->target == model::AutomationTarget::volume ? " dB" : "");
+            }
             g.drawText (shown, text.removeFromTop (16), juce::Justification::centredLeft, true);
         }
 
@@ -2052,7 +2062,7 @@ namespace ms::app
         void showLaneMenu (model::AutomationLane& l, int hit, int segment)
         {
             juce::PopupMenu modes;
-            addModeItems (modes, l, 50);
+            addModeItems (modes, owner.studio.project(), l, 50);
             juce::PopupMenu heights;
             for (int rows = 1; rows <= 3; ++rows)
                 heights.addItem (60 + rows, rows == 1 ? "Normal" : rows == 2 ? "Tall" : "Extra tall", true, l.rows == rows);

@@ -615,3 +615,34 @@ TEST_CASE ("Export tail: leave rings out, cut stops at the end, wrap folds the r
     for (int i = static_cast<int> (o.sampleRate); i < body; i += 997)
         CHECK_THAT (wrap.audio.getSample (0, i), WithinAbs (leave.audio.getSample (0, i), 1.0e-6));
 }
+
+#include <ms/model/Grooves.h>
+
+TEST_CASE ("A groove audition renders sound while the song's own clips stay silent", "[export][grooves]")
+{
+    auto song = model::Project::createDemo();
+    song.loopEnabled = false;
+    auto copy = song;
+    const auto* g = model::grooves::findGroove ("money");
+    REQUIRE (g != nullptr);
+    const auto beats = model::grooves::makeAudition (copy, *g, {}, 2);
+    REQUIRE (beats > 0.0);
+
+    auto peakOf = [] (const model::Project& p, double toBeat)
+    {
+        float peak = 0.0f;
+        (void) app::renderSong (p, 0.0, toBeat, 0.2, 48000.0, [&] (juce::AudioBuffer<float>& b, int n)
+        {
+            for (int ch = 0; ch < b.getNumChannels(); ++ch)
+                peak = std::max (peak, b.getMagnitude (ch, 0, n));
+            return true;
+        });
+        return peak;
+    };
+    CHECK (peakOf (copy, beats) > 0.01f);
+
+    // With the groove's track removed, the muted demo clips play nothing.
+    auto silent = copy;
+    silent.tracks.pop_back();
+    CHECK (peakOf (silent, beats) < 1.0e-4f);
+}

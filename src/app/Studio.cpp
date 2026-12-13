@@ -1,5 +1,7 @@
 #include "Studio.h"
 
+#include <ms/engine/ParamRanges.h>
+
 #include <ms/model/AutomationClips.h>
 #include "views/AutomationUi.h"
 #include "AppLog.h"
@@ -918,7 +920,8 @@ namespace ms::app
         if (! played || played->points.empty() || audio.projectPlayer().isAutomationOverridden (played->id))
             return std::nullopt;
         const auto value = played->valueAt (audio.projectPlayer().playheadBeat());
-        return hasLane && control.mode != model::AutomationMode::off ? model::trimmed (control, value) : value;
+        const auto range = engine::builtInRange (song, control);
+        return hasLane && control.mode != model::AutomationMode::off ? model::trimmed (control, value, range ? &*range : nullptr) : value;
     }
 
     void Studio::pollAutomation()
@@ -944,10 +947,12 @@ namespace ms::app
         for (auto& lane : song.automation)
         {
             // Trim (ADR-0091): moving the control offsets the whole curve; no points are written.
-            if (lane.mode == model::AutomationMode::trim && lane.enabled && ! lane.points.empty() && model::canTrim (lane)
+            const auto range = engine::builtInRange (song, lane);
+            const auto* r = range ? &*range : nullptr;
+            if (lane.mode == model::AutomationMode::trim && lane.enabled && ! lane.points.empty() && model::canTrim (lane, r)
                 && touchedLanes.count (lane.id) > 0)
             {
-                const auto trim = model::trimFor (lane, lane.valueAt (beat), automation::currentControlValue (song, lane));
+                const auto trim = model::trimFor (lane, lane.valueAt (beat), automation::currentControlValue (song, lane), r);
                 if (std::abs (trim - lane.trim) > 1.0e-3f)
                 {
                     lane.trim = trim;

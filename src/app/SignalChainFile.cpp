@@ -5,6 +5,8 @@
 #include <ms/dsp/Effects.h>
 #include <ms/model/Roles.h>
 
+#include <cmath>
+
 namespace ms::app::signalChains
 {
     namespace
@@ -134,6 +136,92 @@ namespace ms::app::signalChains
                 out.chains.push_back (std::move (chain));
             }
         return problems;
+    }
+
+    namespace
+    {
+        juce::var stepsJson (const std::vector<model::chains::Step>& steps)
+        {
+            juce::Array<juce::var> list;
+            for (const auto& step : steps)
+            {
+                auto* o = new juce::DynamicObject();
+                o->setProperty ("effect", juce::String::fromUTF8 (step.effect.c_str()));
+                if (! step.label.empty())
+                    o->setProperty ("label", juce::String::fromUTF8 (step.label.c_str()));
+                if (! step.plugin.empty())
+                    o->setProperty ("plugin", juce::String::fromUTF8 (step.plugin.c_str()));
+                if (step.bypassed)
+                    o->setProperty ("bypassed", true);
+                auto* params = new juce::DynamicObject();
+                // In the effect's own parameter order, so the file reads like the editor.
+                if (const auto type = dsp::effectTypeFromString (step.effect))
+                    for (const auto& spec : dsp::paramSpecs (*type))
+                        if (const auto it = step.params.find (spec.id); it != step.params.end())
+                            params->setProperty (spec.id, std::round (static_cast<double> (it->second) * 1000.0) / 1000.0);
+                o->setProperty ("params", juce::var (params));
+                list.add (juce::var (o));
+            }
+            return list;
+        }
+    }
+
+    juce::String toJson (const model::chains::ChainSet& set)
+    {
+        auto* root = new juce::DynamicObject();
+        juce::var builtInRoot;
+        if (juce::JSON::parse (builtInText(), builtInRoot).wasOk())
+            root->setProperty ("about", builtInRoot["about"]);
+        root->setProperty ("version", 1);
+        juce::Array<juce::var> buses;
+        for (const auto& b : set.buses)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("id", juce::String::fromUTF8 (b.id.c_str()));
+            o->setProperty ("name", juce::String::fromUTF8 (b.name.c_str()));
+            o->setProperty ("inserts", stepsJson (b.inserts));
+            buses.add (juce::var (o));
+        }
+        root->setProperty ("buses", buses);
+        juce::Array<juce::var> chains;
+        for (const auto& c : set.chains)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("role", juce::String::fromUTF8 (c.role.c_str()));
+            if (! c.bus.empty())
+                o->setProperty ("bus", juce::String::fromUTF8 (c.bus.c_str()));
+            if (std::abs (c.pan) > 0.0001f)
+                o->setProperty ("pan", std::round (static_cast<double> (c.pan) * 1000.0) / 1000.0);
+            if (c.mono)
+                o->setProperty ("mono", true);
+            o->setProperty ("trimTargetDb", std::round (static_cast<double> (c.trimTargetDb) * 10.0) / 10.0);
+            o->setProperty ("inserts", stepsJson (c.inserts));
+            juce::Array<juce::var> sends;
+            for (const auto& snd : c.sends)
+            {
+                auto* so = new juce::DynamicObject();
+                so->setProperty ("bus", juce::String::fromUTF8 (snd.bus.c_str()));
+                so->setProperty ("levelDb", std::round (static_cast<double> (snd.levelDb) * 10.0) / 10.0);
+                if (snd.preFader)
+                    so->setProperty ("preFader", true);
+                sends.add (juce::var (so));
+            }
+            if (! sends.isEmpty())
+                o->setProperty ("sends", sends);
+            chains.add (juce::var (o));
+        }
+        root->setProperty ("chains", chains);
+        return juce::JSON::toString (juce::var (root));
+    }
+
+    juce::Result saveUserFile (const juce::File& folder, const model::chains::ChainSet& set)
+    {
+        if (! folder.createDirectory())
+            return juce::Result::fail ("Cannot make the folder " + folder.getFullPathName());
+        const auto file = userFile (folder);
+        if (! file.replaceWithText (toJson (set)))
+            return juce::Result::fail ("Cannot write " + file.getFullPathName());
+        return juce::Result::ok();
     }
 
     juce::String builtInText()

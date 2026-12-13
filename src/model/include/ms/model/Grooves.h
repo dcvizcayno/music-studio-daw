@@ -86,4 +86,10 @@ namespace ms::model::grooves
         signature for 12/8, 9/8 and 6/8 grooves), and turns on the song swing when asked. Other rows
         keep their steps. Calls changed(). Nothing happens when the pattern is missing. */
     Result apply (Project&, Id patternId, const Groove&, const Options&);
+
+    /** Turns a copy of the song into one that plays only the groove (ADR-0099), for listening
+        before putting it in: every existing clip is muted, the groove goes into a new pattern on a
+        new track, `repeats` times from beat 0, with the song's instruments, mixer and swing.
+        Returns the beats to play (0 when nothing could be made). Never use it on the real song. */
+    double makeAudition (Project& copy, const Groove&, const Options&, int repeats = 2);
 }

@@ -156,3 +156,24 @@ TEST_CASE ("Signal chains use an installed preferred plugin and can skip parts",
     CHECK (chains::trimGain (-200.0f, -18.0f) == 1.0f);
     CHECK (chains::trimGain (-60.0f, -18.0f) == Approx (15.85f).margin (0.05f));   // capped at +24 dB
 }
+
+TEST_CASE ("A channel's built-in effects become chain steps; plugins are counted and left out", "[chains]")
+{
+    Project p;
+    p.mixer.resize (2);
+    const auto eq = p.addEffect (1, "studioEq");
+    REQUIRE (eq != invalidId);
+    p.mixer[1].effects.back().params["lowCut"] = 90.0f;
+    p.mixer[1].effects.back().bypassed = true;
+    (void) p.addEffect (1, "plugin", "/plugins/Some.vst3");
+    (void) p.addEffect (1, "compressor");
+    int plugins = -1;
+    const auto steps = chains::stepsFrom (p, 1, &plugins);
+    CHECK (plugins == 1);
+    REQUIRE (steps.size() == 2);
+    CHECK (steps[0].effect == "studioEq");
+    CHECK (steps[0].bypassed);
+    CHECK (steps[0].params.at ("lowCut") == 90.0f);
+    CHECK (steps[1].effect == "compressor");
+    CHECK (chains::stepsFrom (p, 9).empty());
+}

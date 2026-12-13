@@ -302,7 +302,7 @@ namespace ms::model::autoclips
         return out;
     }
 
-    std::vector<AutomationLane> effectiveLanes (const Project& p)
+    std::vector<AutomationLane> effectiveLanes (const Project& p, const ParamRangeFor& rangeFor)
     {
         std::vector<AutomationLane> out;
         std::vector<AutomationLane> seen;
@@ -311,9 +311,11 @@ namespace ms::model::autoclips
             seen.push_back (lane);
             if (auto l = effectiveLane (p, lane, true))
             {
-                if (lane.trim != 0.0f && lane.mode != AutomationMode::off && canTrim (lane))
+                const auto range = rangeFor ? rangeFor (lane) : std::nullopt;
+                const auto* r = range ? &*range : nullptr;
+                if (lane.trim != 0.0f && lane.mode != AutomationMode::off && canTrim (lane, r))
                     for (auto& pt : l->points)
-                        pt.value = trimmed (lane, pt.value);   // Trim (ADR-0091): the whole curve, points untouched
+                        pt.value = trimmed (lane, pt.value, r);   // Trim (ADR-0091): the whole curve, points untouched
                 out.push_back (std::move (*l));
             }
         }
@@ -343,31 +345,61 @@ namespace ms::model
         }
     }
 
-    bool canTrim (const AutomationLane& l) noexcept
+    namespace
     {
-        return l.target == AutomationTarget::volume || l.target == AutomationTarget::pan || isPluginParam (l);
+        bool isBuiltInParam (const AutomationLane& l) noexcept
+        {
+            return l.target == AutomationTarget::effectParam && ! l.param.empty() && ! isPluginParam (l);
+        }
+
+        bool usableRange (const ParamRange* r) noexcept
+        {
+            return r != nullptr && r->max > r->min && (! r->logarithmic || r->min > 0.0f);
+        }
     }
 
-    float trimmed (const AutomationLane& l, float v) noexcept
+    bool canTrim (const AutomationLane& l, const ParamRange* range) noexcept
     {
-        if (l.trim == 0.0f || ! canTrim (l))
+        return l.target == AutomationTarget::volume || l.target == AutomationTarget::pan || isPluginParam (l)
+            || (isBuiltInParam (l) && usableRange (range));
+    }
+
+    float trimmed (const AutomationLane& l, float v, const ParamRange* range) noexcept
+    {
+        if (l.trim == 0.0f || ! canTrim (l, range))
             return v;
         if (l.target == AutomationTarget::volume)
             return std::clamp (v * std::pow (10.0f, std::clamp (l.trim, -AutomationLane::maxTrimDb, AutomationLane::maxTrimDb) / 20.0f), 0.0f, 1.25f);
         if (l.target == AutomationTarget::pan)
             return std::clamp (v + l.trim, -1.0f, 1.0f);
+        if (isBuiltInParam (l))
+        {
+            const auto share = std::clamp (l.trim, -1.0f, 1.0f);
+            if (range->logarithmic)
+                return std::clamp (std::max (v, range->min) * std::pow (range->max / range->min, share), range->min, range->max);
+            return std::clamp (v + share * (range->max - range->min), range->min, range->max);
+        }
         return std::clamp (v + l.trim, 0.0f, 1.0f);
     }
 
-    float trimFor (const AutomationLane& l, float curveValue, float wanted) noexcept
+    float trimFor (const AutomationLane& l, float curveValue, float wanted, const ParamRange* range) noexcept
     {
-        if (! canTrim (l))
+        if (! canTrim (l, range))
             return 0.0f;
         if (l.target == AutomationTarget::volume)
         {
             if (curveValue <= 1.0e-6f || wanted <= 1.0e-6f)
                 return wanted <= 1.0e-6f ? -AutomationLane::maxTrimDb : l.trim;
             return std::clamp (20.0f * std::log10 (wanted / curveValue), -AutomationLane::maxTrimDb, AutomationLane::maxTrimDb);
+        }
+        if (isBuiltInParam (l))
+        {
+            if (range->logarithmic)
+            {
+                const auto from = std::max (curveValue, range->min), to = std::max (wanted, range->min);
+                return std::clamp (std::log (to / from) / std::log (range->max / range->min), -1.0f, 1.0f);
+            }
+            return std::clamp ((wanted - curveValue) / (range->max - range->min), -1.0f, 1.0f);
         }
         const auto limit = l.target == AutomationTarget::pan ? 2.0f : 1.0f;
         return std::clamp (wanted - curveValue, -limit, limit);
