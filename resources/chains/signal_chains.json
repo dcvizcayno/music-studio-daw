@@ -1,0 +1,1259 @@
+{
+  "about": "Music Studio signal chains (ADR-0093). Per role: the bus it feeds, its pan and mono switch, the average level imported audio is set to (trimTargetDb), its inserts in order and its sends. Each insert is a built-in effect with its settings; add \"plugin\": \"Name\" to use an installed plugin of that name instead. Sends only go to channels that already exist by that name. Edit your copy in Music Studio/Signal chains; the app reads it on start and when you choose Reload.",
+  "version": 1,
+  "buses": [
+    {
+      "id": "vocals",
+      "name": "Vocals bus",
+      "inserts": [
+        {
+          "effect": "compressor",
+          "label": "Vocal glue",
+          "params": {
+            "threshold": -18,
+            "ratio": 2,
+            "attack": 20,
+            "release": 200,
+            "knee": 8,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "drums",
+      "name": "Drums bus",
+      "inserts": [
+        {
+          "effect": "compressor",
+          "label": "Glue compressor",
+          "params": {
+            "threshold": -16,
+            "ratio": 2.5,
+            "attack": 20,
+            "release": 120,
+            "knee": 6,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Broad tone EQ",
+          "params": {
+            "lowCut": 25,
+            "f1": 80,
+            "g1": 1.0,
+            "f7": 10000,
+            "g7": 1.0
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Tape saturation",
+          "params": {
+            "drive": 3,
+            "tone": 12000,
+            "output": -2,
+            "mix": 0.6
+          }
+        },
+        {
+          "effect": "softClipper",
+          "label": "Soft clipper (last)",
+          "params": {
+            "drive": 1.5,
+            "ceiling": -1.0,
+            "softness": 0.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "instrumentsAudio",
+      "name": "Instruments (audio) bus",
+      "inserts": []
+    },
+    {
+      "id": "instrumentsMidi",
+      "name": "Instruments (MIDI) bus",
+      "inserts": []
+    }
+  ],
+  "chains": [
+    {
+      "role": "leadVocal",
+      "bus": "vocals",
+      "mono": true,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 90,
+            "f3": 300,
+            "g3": -2.5,
+            "q3": 1.6,
+            "f5": 2500,
+            "g5": -1.5,
+            "q5": 2.0
+          }
+        },
+        {
+          "effect": "deEsser",
+          "label": "De-esser (first pass)",
+          "params": {
+            "freq": 6500,
+            "threshold": -30,
+            "range": -3,
+            "wide": 0
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Fast peak catcher",
+          "params": {
+            "threshold": -20,
+            "ratio": 4,
+            "attack": 2,
+            "release": 60,
+            "knee": 3,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Smooth leveller",
+          "params": {
+            "threshold": -24,
+            "ratio": 2,
+            "attack": 30,
+            "release": 250,
+            "knee": 10,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Tone EQ",
+          "params": {
+            "f5": 4000,
+            "g5": 1.5,
+            "q5": 0.9,
+            "f1": 180,
+            "g1": 1.0,
+            "f7": 11000,
+            "g7": 2.0
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Warmth",
+          "params": {
+            "drive": 4,
+            "tone": 12000,
+            "output": -2.5,
+            "mix": 0.5
+          }
+        },
+        {
+          "effect": "deEsser",
+          "label": "De-esser (polish)",
+          "params": {
+            "freq": 7500,
+            "threshold": -32,
+            "range": -2,
+            "wide": 0
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Reverb bus",
+          "levelDb": -18
+        },
+        {
+          "bus": "Delay bus",
+          "levelDb": -22
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "backingVocal",
+      "bus": "vocals",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 150,
+            "f3": 300,
+            "g3": -3,
+            "q3": 1.4,
+            "f5": 3000,
+            "g5": -1.5,
+            "q5": 1.5
+          }
+        },
+        {
+          "effect": "deEsser",
+          "label": "De-esser",
+          "params": {
+            "freq": 6500,
+            "threshold": -32,
+            "range": -4,
+            "wide": 0
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Leveller",
+          "params": {
+            "threshold": -22,
+            "ratio": 3,
+            "attack": 10,
+            "release": 150,
+            "knee": 6,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Tone EQ",
+          "params": {
+            "f7": 10000,
+            "g7": 1.0
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Reverb bus",
+          "levelDb": -14
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "kick",
+      "bus": "drums",
+      "mono": true,
+      "inserts": [
+        {
+          "effect": "transientShaper",
+          "label": "Transient shaper",
+          "params": {
+            "attack": 0.2,
+            "sustain": 0.0
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 30,
+            "f3": 350,
+            "g3": -3,
+            "q3": 1.4
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Punch compressor",
+          "params": {
+            "threshold": -18,
+            "ratio": 4,
+            "attack": 25,
+            "release": 65,
+            "knee": 6,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Tone EQ",
+          "params": {
+            "f2": 60,
+            "g2": 2,
+            "q2": 1.0,
+            "f5": 3500,
+            "g5": 2,
+            "q5": 1.2
+          }
+        },
+        {
+          "effect": "softClipper",
+          "label": "Peak shaver",
+          "params": {
+            "drive": 1.5,
+            "ceiling": -1.0,
+            "softness": 0.6
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "snare",
+      "bus": "drums",
+      "mono": true,
+      "inserts": [
+        {
+          "effect": "gate",
+          "label": "Gate",
+          "params": {
+            "threshold": -40,
+            "range": -24,
+            "attack": 0.5,
+            "hold": 40,
+            "release": 80
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 90,
+            "f3": 450,
+            "g3": -3,
+            "q3": 4.0
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Snap compressor",
+          "params": {
+            "threshold": -20,
+            "ratio": 4,
+            "attack": 20,
+            "release": 80,
+            "knee": 6,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Tone EQ",
+          "params": {
+            "f2": 200,
+            "g2": 2,
+            "q2": 1.2,
+            "f5": 4000,
+            "g5": 2,
+            "q5": 1.2,
+            "f7": 9000,
+            "g7": 1.5
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Saturation",
+          "params": {
+            "drive": 4,
+            "tone": 12000,
+            "output": -2.5,
+            "mix": 0.6
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Reverb bus",
+          "levelDb": -16
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "clap",
+      "bus": "drums",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 200
+          }
+        },
+        {
+          "effect": "transientShaper",
+          "label": "Softer attack",
+          "params": {
+            "attack": -0.25,
+            "sustain": 0.0
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Saturation",
+          "params": {
+            "drive": 3,
+            "tone": 12000,
+            "output": -2,
+            "mix": 0.5
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Reverb bus",
+          "levelDb": -14
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "toms",
+      "bus": "drums",
+      "inserts": [
+        {
+          "effect": "gate",
+          "label": "Gate",
+          "params": {
+            "threshold": -38,
+            "range": -30,
+            "attack": 0.5,
+            "hold": 40,
+            "release": 80
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 60,
+            "f3": 450,
+            "g3": -3,
+            "q3": 1.2
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Bloom compressor",
+          "params": {
+            "threshold": -20,
+            "ratio": 4,
+            "attack": 25,
+            "release": 125,
+            "knee": 6,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Tone EQ",
+          "params": {
+            "f2": 110,
+            "g2": 2,
+            "q2": 1.0,
+            "f5": 4000,
+            "g5": 1.5,
+            "q5": 1.2
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Reverb bus",
+          "levelDb": -18
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "hiHat",
+      "bus": "drums",
+      "pan": 0.3,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 400,
+            "f5": 4000,
+            "g5": -2,
+            "q5": 1.5
+          }
+        },
+        {
+          "effect": "deEsser",
+          "label": "Sizzle control",
+          "params": {
+            "freq": 8000,
+            "threshold": -30,
+            "range": -3,
+            "wide": 1
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Leveller",
+          "params": {
+            "threshold": -24,
+            "ratio": 2.5,
+            "attack": 3,
+            "release": 80,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Smoothing",
+          "params": {
+            "drive": 2,
+            "tone": 14000,
+            "output": -1,
+            "mix": 0.5
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "openHat",
+      "bus": "drums",
+      "pan": 0.3,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 300,
+            "f5": 3500,
+            "g5": -2,
+            "q5": 1.2,
+            "dynFreq": 8000,
+            "dynQ": 2.0,
+            "dynThreshold": -30,
+            "dynRange": -4
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Wash control",
+          "params": {
+            "threshold": -24,
+            "ratio": 3,
+            "attack": 7,
+            "release": 150,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "ride",
+      "bus": "drums",
+      "pan": -0.35,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 350,
+            "f4": 2000,
+            "g4": -2,
+            "q4": 3.0
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Bell catcher",
+          "params": {
+            "threshold": -22,
+            "ratio": 2.5,
+            "attack": 5,
+            "release": 100,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "cymbals",
+      "bus": "drums",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 300,
+            "dynFreq": 3000,
+            "dynQ": 1.5,
+            "dynThreshold": -30,
+            "dynRange": -3
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Gentle leveller",
+          "params": {
+            "threshold": -20,
+            "ratio": 2,
+            "attack": 15,
+            "release": 150,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Tape smoothing",
+          "params": {
+            "drive": 2,
+            "tone": 14000,
+            "output": -1,
+            "mix": 0.5
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "percussion",
+      "bus": "drums",
+      "pan": 0.45,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 500
+          }
+        },
+        {
+          "effect": "deEsser",
+          "label": "Harshness control",
+          "params": {
+            "freq": 6500,
+            "threshold": -30,
+            "range": -3,
+            "wide": 1
+          }
+        },
+        {
+          "effect": "softClipper",
+          "label": "Peak shaver",
+          "params": {
+            "drive": 3,
+            "ceiling": -1.0,
+            "softness": 0.6
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "room",
+      "bus": "drums",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Dark band-pass EQ",
+          "params": {
+            "lowCut": 100,
+            "highCut": 8000
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Crush",
+          "params": {
+            "threshold": -30,
+            "ratio": 8,
+            "attack": 2,
+            "release": 80,
+            "knee": 6,
+            "makeup": 6,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Saturation",
+          "params": {
+            "drive": 4,
+            "tone": 12000,
+            "output": -2.5,
+            "mix": 1.0
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "bass",
+      "bus": "instruments",
+      "mono": true,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 32,
+            "highCut": 5000,
+            "f3": 300,
+            "g3": -2,
+            "q3": 1.4
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Subtle saturation",
+          "params": {
+            "drive": 4,
+            "tone": 6000,
+            "output": -2.5,
+            "mix": 0.6
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Leveller",
+          "params": {
+            "threshold": -20,
+            "ratio": 5,
+            "attack": 20,
+            "release": 80,
+            "knee": 6,
+            "makeup": 3,
+            "mix": 1.0
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "synthBass",
+      "bus": "instruments",
+      "mono": true,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 30,
+            "f3": 300,
+            "g3": -2,
+            "q3": 1.4
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Leveller",
+          "params": {
+            "threshold": -20,
+            "ratio": 4,
+            "attack": 15,
+            "release": 80,
+            "knee": 6,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Harmonics",
+          "params": {
+            "drive": 3,
+            "tone": 8000,
+            "output": -2,
+            "mix": 0.5
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "sub",
+      "bus": "instruments",
+      "mono": true,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 25
+          }
+        },
+        {
+          "effect": "softClipper",
+          "label": "Peak shaver",
+          "params": {
+            "drive": 1.5,
+            "ceiling": -1.0,
+            "softness": 0.7
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "piano",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 70,
+            "f3": 300,
+            "g3": -2,
+            "q3": 1.4
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Gentle compressor",
+          "params": {
+            "threshold": -22,
+            "ratio": 2,
+            "attack": 25,
+            "release": 150,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Tone EQ",
+          "params": {
+            "f7": 10000,
+            "g7": 1.5
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "keys",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 100,
+            "f3": 300,
+            "g3": -2,
+            "q3": 1.2
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Gentle compressor",
+          "params": {
+            "threshold": -22,
+            "ratio": 2,
+            "attack": 20,
+            "release": 150,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "organ",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 80,
+            "f3": 300,
+            "g3": -2.5,
+            "q3": 1.2
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Gentle compressor",
+          "params": {
+            "threshold": -22,
+            "ratio": 2,
+            "attack": 20,
+            "release": 150,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "acousticGuitar",
+      "bus": "instruments",
+      "pan": -0.4,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 100,
+            "f2": 220,
+            "g2": -2.5,
+            "q2": 1.4
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Compressor",
+          "params": {
+            "threshold": -20,
+            "ratio": 3.5,
+            "attack": 12,
+            "release": 60,
+            "knee": 6,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Tone EQ",
+          "params": {
+            "f7": 10000,
+            "g7": 2.0
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Tape saturation",
+          "params": {
+            "drive": 3,
+            "tone": 12000,
+            "output": -2,
+            "mix": 0.5
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "electricGuitar",
+      "bus": "instruments",
+      "pan": 0.4,
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 100,
+            "highCut": 7500,
+            "dynFreq": 250,
+            "dynQ": 1.4,
+            "dynThreshold": -26,
+            "dynRange": -2
+          }
+        },
+        {
+          "effect": "studioEq",
+          "label": "Presence dip",
+          "params": {
+            "dynFreq": 3000,
+            "dynQ": 1.6,
+            "dynThreshold": -26,
+            "dynRange": -1.5
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Optional compressor",
+          "params": {
+            "threshold": -20,
+            "ratio": 3,
+            "attack": 10,
+            "release": 100,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          },
+          "bypassed": true
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "leadGuitar",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 100,
+            "highCut": 8000,
+            "f3": 300,
+            "g3": -2,
+            "q3": 1.2
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Leveller",
+          "params": {
+            "threshold": -20,
+            "ratio": 3,
+            "attack": 10,
+            "release": 120,
+            "knee": 6,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Delay bus",
+          "levelDb": -20
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "synthLead",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 120,
+            "f4": 2000,
+            "g4": -2,
+            "q4": 1.2
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Gentle compressor",
+          "params": {
+            "threshold": -22,
+            "ratio": 2.5,
+            "attack": 15,
+            "release": 120,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        },
+        {
+          "effect": "saturator",
+          "label": "Saturation",
+          "params": {
+            "drive": 3,
+            "tone": 12000,
+            "output": -2,
+            "mix": 0.5
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Delay bus",
+          "levelDb": -22
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "pad",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 150,
+            "f4": 2000,
+            "g4": -2,
+            "q4": 1.0
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Gentle compressor",
+          "params": {
+            "threshold": -24,
+            "ratio": 2,
+            "attack": 30,
+            "release": 250,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Reverb bus",
+          "levelDb": -16
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "pluck",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 150
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Gentle compressor",
+          "params": {
+            "threshold": -22,
+            "ratio": 2.5,
+            "attack": 10,
+            "release": 100,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Delay bus",
+          "levelDb": -20
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "strings",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 100,
+            "f3": 300,
+            "g3": -1.5,
+            "q3": 1.0
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Gentle compressor",
+          "params": {
+            "threshold": -24,
+            "ratio": 2,
+            "attack": 30,
+            "release": 250,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        }
+      ],
+      "sends": [
+        {
+          "bus": "Reverb bus",
+          "levelDb": -16
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "brass",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 100,
+            "f4": 1800,
+            "g4": -1.5,
+            "q4": 1.2
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Compressor",
+          "params": {
+            "threshold": -20,
+            "ratio": 3,
+            "attack": 10,
+            "release": 120,
+            "knee": 6,
+            "makeup": 2,
+            "mix": 1.0
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "woodwind",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 120
+          }
+        },
+        {
+          "effect": "compressor",
+          "label": "Gentle compressor",
+          "params": {
+            "threshold": -22,
+            "ratio": 2,
+            "attack": 15,
+            "release": 150,
+            "knee": 6,
+            "makeup": 1,
+            "mix": 1.0
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    },
+    {
+      "role": "fx",
+      "bus": "instruments",
+      "inserts": [
+        {
+          "effect": "studioEq",
+          "label": "Clean-up EQ",
+          "params": {
+            "lowCut": 200
+          }
+        }
+      ],
+      "trimTargetDb": -18.0
+    }
+  ]
+}

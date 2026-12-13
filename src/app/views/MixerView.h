@@ -45,13 +45,17 @@ namespace ms::app
         void openMasterLoudness();
         /** Shows or hides the channel panel. */
         void setPanelVisible (bool);
-        /** What the mixer shows: the strips, the Stage (ADR-0079) or the Frequency view (ADR-0080). */
-        enum class Mode { strips, stage, frequency };
+        /** What the mixer shows: the strips, the Stage (ADR-0079), the Frequency view (ADR-0080) or the signal chains (ADR-0093). */
+        enum class Mode { strips, stage, frequency, chains };
         void setMode (Mode);
         [[nodiscard]] Mode mode() const noexcept { return viewMode; }
         void setStageMode (bool on) { setMode (on ? Mode::stage : Mode::strips); }
         [[nodiscard]] bool isStageMode() const noexcept { return viewMode == Mode::stage; }
         [[nodiscard]] class FrequencyView& frequencyView() noexcept { return *frequency; }
+        [[nodiscard]] class ChainsView& chainsView() noexcept { return *chains; }
+
+        /** The "Load chains on new channels" switch changed (ADR-0093), to save it. */
+        std::function<void (bool)> onAutoChainsChanged;
 
     private:
         class Strip;
@@ -77,6 +81,7 @@ namespace ms::app
         std::unique_ptr<class ChannelPanel> panel;
         std::unique_ptr<class StageView> stage;
         std::unique_ptr<class FrequencyView> frequency;
+        std::unique_ptr<class ChainsView> chains;
         Mode viewMode = Mode::strips;
         juce::Viewport viewport;
         std::set<int> selection;
@@ -85,7 +90,8 @@ namespace ms::app
         ui::IconButton panelButton { "Channel panel: EQ, stereo, delay, dock and states of the selected channel", ui::icons::gear() };
         ui::IconButton stageButton { "Stage: place each channel left to right and front to back", ui::icons::stage() };
         ui::IconButton frequencyButton { "Frequency: the selected channel's live spectrum, its Studio EQ and the parts it clashes with", ui::icons::eqCurve() };
-        ui::IconButton addChannelButton { "Channels: add one, give each audio track its own, or remove unused ones", ui::icons::plus() };
+        ui::IconButton chainsButton { "Signal chains: the starting effects and default bus for each role", ui::icons::sections() };
+        ui::IconButton addChannelButton { "Channels: add one, give each audio track its own, remove unused ones, or set up signal chains and buses", ui::icons::plus() };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerView)
     };

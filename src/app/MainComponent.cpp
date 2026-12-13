@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "views/ChainsView.h"
 #include "views/FloatingStrip.h"
 #include "views/TempoImportDialog.h"
 #include "views/GroupDialog.h"
@@ -254,6 +255,9 @@ namespace ms::app
 
         appSettings = std::make_unique<juce::PropertiesFile> (setup::appSettingsOptions());
         TempoImportDialog::setSettings (appSettings.get());
+        studio.reloadSignalChains();
+        studio.setAutoChains (appSettings->getBoolValue ("autoChains", true));
+        mixer.onAutoChainsChanged = [this] (bool on) { appSettings->setValue ("autoChains", on); };
         studio.onAudioImported = [this] (model::Id clip, std::shared_ptr<const engine::AudioAsset> asset)
         {
             TempoImportDialog::detectAndOffer (studio, clip, std::move (asset));
@@ -1716,6 +1720,7 @@ namespace ms::app
     void MainComponent::saveScreenshots (const juce::File& folder)
     {
         folder.createDirectory();
+        studio.setAutoChains (false);   // scenes stay as built; the chains scene turns it on
         auto& player = studio.player();
 
         // Without an audio device (headless CI), render the song offline so meters show real levels.
@@ -3332,6 +3337,153 @@ namespace ms::app
                 setLook (lanesLook, false);
                 setArrangementShown (1);
             }
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // New effects (ADR-0092): the de-esser, transient shaper and soft clipper editors over the
+        // mixer, then the Frequency view with a Studio EQ dynamic band dipping 3 kHz when it gets loud.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            if (song.mixer.size() > 2)
+            {
+                const auto deEss = song.addEffect (1, "deEsser");
+                const auto shaper = song.addEffect (2, "transientShaper");
+                const auto clipper = song.addEffect (0, "softClipper");
+                if (auto* e = song.findEffect (shaper)) { e->params["attack"] = 0.45f; e->params["sustain"] = -0.2f; }
+                if (auto* e = song.findEffect (clipper)) { e->params["drive"] = 4.0f; e->params["ceiling"] = -0.5f; }
+                studio.changed();
+                showDock (Dock::mixer);
+                const auto fxLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    EffectEditor first (studio, deEss), second (studio, shaper), third (studio, clipper);
+                    for (auto* ed : { &first, &second, &third })
+                        addAndMakeVisible (ed);
+                    const auto origin = mixer.getScreenPosition() - getScreenPosition();
+                    first.setTopLeftPosition (origin.x + 120, origin.y - 220);
+                    second.setTopLeftPosition (first.getRight() + 16, origin.y - 220);
+                    third.setTopLeftPosition (second.getRight() + 16, origin.y - 220);
+                    render (0.0, 0.2);
+                    shoot ("83-new-effects-" + look.id);
+                    for (auto* ed : { &first, &second, &third })
+                        removeChildComponent (ed);
+                }
+
+                const auto eqId = song.addEffect (1, "studioEq");
+                if (auto* e = song.findEffect (eqId))
+                {
+                    e->params["lowCut"] = 80.0f;
+                    e->params["f3"] = 300.0f; e->params["g3"] = -2.5f;
+                    e->params["dynFreq"] = 3200.0f; e->params["dynQ"] = 2.5f;
+                    e->params["dynThreshold"] = -30.0f; e->params["dynRange"] = -6.0f;
+                }
+                studio.changed();
+                showGuideView ("frequency");
+                mixer.selectChannel (1);
+                std::vector<float> tone (4096);
+                for (size_t i = 0; i < tone.size(); ++i)
+                {
+                    double v = 0.0;
+                    for (int h = 1; h <= 50; ++h)
+                        v += (1.0 + 2.0 * std::exp (-std::pow (std::log2 (220.0 * h / 3200.0), 2.0) * 5.0)) / h
+                             * std::sin (juce::MathConstants<double>::twoPi * 220.0 * h * static_cast<double> (i) / 48000.0 + h);
+                    tone[i] = static_cast<float> (0.08 * v);
+                }
+                mixer.frequencyView().holdSpectrum (tone, 48000.0);
+                mixer.frequencyView().selectHandle (2 + dsp::studioEq::bandCount);   // the dynamic band
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    shoot ("84-dynamic-eq-band-" + look.id);
+                }
+                mixer.setStageMode (false);
+                setLook (fxLook, false);
+            }
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // Signal chains (ADR-0093): the demo song plus a lead vocal and an acoustic guitar, set up
+        // with chains and default buses, then the Chains view on the guitar and the mixer strips.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            const auto vox = song.addTrack ("Lead vox");
+            (void) model::routing::giveTrackChannel (song, vox);
+            const auto gtr = song.addTrack ("acg_strum_88");
+            const auto gtrChannel = model::routing::giveTrackChannel (song, gtr);
+            (void) model::routing::addEffectsBus (song, "reverb", "Reverb");
+            studio.changed();
+            studio.setUpSignalChains();
+            showDock (Dock::mixer);
+            mixer.selectChannel (gtrChannel);
+            mixer.setMode (MixerView::Mode::chains);
+            mixer.chainsView().showRole ("acousticGuitar");
+            const auto chainsLook = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("85-signal-chains-" + look.id);
+            }
+            mixer.setMode (MixerView::Mode::strips);
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                render (0.0, 0.2);
+                shoot ("86-chains-in-mixer-" + look.id);
+            }
+            setLook (chainsLook, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // Stage templates (ADR-0094): a "Wide band" layout applied to the demo song by role, with
+        // the Stage templates button in the side column.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            auto wide = model::stage::defaultTemplate();
+            wide.name = "Wide band";
+            for (auto& place : wide.places)
+                place.place.angle = juce::jlimit (-1.0f, 1.0f, place.place.angle * 1.4f);
+            const auto placed = model::stage::applyTemplate (song, wide);
+            studio.changed();
+            studio.setMessage ("Placed " + juce::String (placed) + " channels from the Wide band template (Ctrl+Z undoes it)");
+            showDock (Dock::mixer);
+            mixer.setMode (MixerView::Mode::stage);
+            mixer.selectChannel (1);
+            const auto stageLook = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("87-stage-templates-" + look.id);
+            }
+            mixer.setMode (MixerView::Mode::strips);
+            setLook (stageLook, false);
             studio.project() = before;
             studio.changed();
         }

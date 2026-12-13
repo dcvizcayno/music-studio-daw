@@ -1,5 +1,7 @@
 #include "StageView.h"
 
+#include "../StageTemplates.h"
+
 #include <ms/model/Roles.h>
 
 #include <algorithm>
@@ -69,7 +71,9 @@ namespace ms::app
                 studio.changed();
             }
         };
-        for (auto* b : { &placeAllButton, &suggestButton, &resetButton })
+        templatesButton.setTooltip ("Stage templates: use a saved layout in this song, save this one, duplicate or delete them");
+        templatesButton.onClick = [this] { showTemplatesMenu(); };
+        for (auto* b : { &placeAllButton, &suggestButton, &resetButton, &templatesButton })
             addAndMakeVisible (b);
         studio.addListener (this);
     }
@@ -77,6 +81,98 @@ namespace ms::app
     StageView::~StageView()
     {
         studio.removeListener (this);
+    }
+
+    juce::File StageView::templatesFolder() const { return studio.userLibraryFolder().getChildFile ("Stage templates"); }
+
+    void StageView::applyTemplate (const st::Template& t)
+    {
+        auto before = studio.project();
+        const auto n = st::applyTemplate (studio.project(), t);
+        const auto name = juce::String::fromUTF8 (t.name.c_str());
+        if (n == 0)
+        {
+            studio.setMessage ("The " + name + " template has no place for the roles in this song (set roles in the mixer strip menu > Role)");
+            return;
+        }
+        studio.checkpointFrom (std::move (before));
+        studio.changed();
+        studio.setMessage ("Placed " + juce::String (n) + (n == 1 ? " channel" : " channels") + " from the " + name + " template (Ctrl+Z undoes it)");
+    }
+
+    void StageView::saveTemplateAs()
+    {
+        const auto layout = st::capture (studio.project(), {});
+        if (layout.places.empty())
+        {
+            studio.setMessage ("Nothing to save yet: place channels that have a role on the stage first");
+            return;
+        }
+        auto* w = new juce::AlertWindow ("Save Stage template", "Keeps each role's side and depth, for any song.", juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor ("name", stageTemplates::freeName (templatesFolder(), "My stage"));
+        w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<StageView> (this), w, captured = layout] (int result)
+        {
+            auto layout = captured;
+            if (safe == nullptr || result != 1)
+                return;
+            const auto name = w->getTextEditorContents ("name").trim();
+            layout.name = name.toStdString();
+            const auto existed = stageTemplates::fileFor (safe->templatesFolder(), name).existsAsFile();
+            const auto saved = stageTemplates::save (safe->templatesFolder(), layout);
+            safe->studio.setMessage (saved.failed() ? saved.getErrorMessage()
+                                                    : (existed ? "Replaced the Stage template " : "Saved the Stage template ") + name
+                                                      + " (" + juce::String (layout.places.size()) + " places)");
+        }), true);
+    }
+
+    void StageView::showTemplatesMenu()
+    {
+        const auto folder = templatesFolder();
+        const auto files = stageTemplates::list (folder);
+        juce::PopupMenu use, copy, remove;
+        use.addItem ("Default (each role's usual place)", [this] { applyTemplate (st::defaultTemplate()); });
+        for (const auto& f : files)
+        {
+            const auto name = f.getFileNameWithoutExtension();
+            use.addItem (name, [this, f]
+            {
+                st::Template t;
+                if (stageTemplates::load (f, t))
+                    applyTemplate (t);
+                else
+                    studio.setMessage ("Cannot read " + f.getFullPathName());
+            });
+            copy.addItem (name, [this, folder, f]
+            {
+                const auto made = stageTemplates::duplicate (folder, f);
+                studio.setMessage (made.existsAsFile() ? "Made " + made.getFileNameWithoutExtension() : "Could not duplicate " + f.getFileNameWithoutExtension());
+            });
+            remove.addItem (name, [this, f]
+            {
+                const auto name = f.getFileNameWithoutExtension();
+                juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Delete Stage template",
+                    "Delete " + name + "? Songs are not changed; the file goes to the trash where the system has one.", "Delete", "Cancel", nullptr,
+                    juce::ModalCallbackFunction::create ([this, f, name] (int ok)
+                    {
+                        if (ok == 1)
+                            studio.setMessage ((f.moveToTrash() || f.deleteFile()) ? "Deleted the Stage template " + name : "Could not delete " + name);
+                    }));
+            });
+        }
+        juce::PopupMenu m;
+        m.addSubMenu ("Use in this song", use);
+        m.addItem ("Save this layout as a template...", [this] { saveTemplateAs(); });
+        m.addSeparator();
+        m.addSubMenu ("Duplicate", copy, ! files.isEmpty());
+        m.addSubMenu ("Delete", remove, ! files.isEmpty());
+        m.addItem ("Show the templates folder", [folder]
+        {
+            (void) folder.createDirectory();
+            folder.revealToUser();
+        });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&templatesButton));
     }
 
     void StageView::refreshButtons()
@@ -153,6 +249,8 @@ namespace ms::app
         suggestButton.setBounds (row.removeFromLeft (row.getWidth() / 2 - space::xs / 2));
         row.removeFromLeft (space::xs);
         resetButton.setBounds (row);
+        side.removeFromBottom (space::sm);
+        templatesButton.setBounds (side.removeFromBottom (size::controlHeight));
         refreshButtons();
     }
 
@@ -355,7 +453,7 @@ namespace ms::app
     {
         const auto& song = studio.project();
         const auto c = currentChannel ? currentChannel() : -1;
-        r.removeFromBottom (size::controlHeight * 2 + space::sm * 2);
+        r.removeFromBottom (size::controlHeight * 3 + space::sm * 3);
 
         auto line = [&g, &r] (const juce::String& label, const juce::String& value)
         {

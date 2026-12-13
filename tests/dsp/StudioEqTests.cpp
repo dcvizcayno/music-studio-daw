@@ -40,7 +40,7 @@ namespace
 TEST_CASE ("Studio EQ parameters: layout, ids and ranges", "[dsp][studioEq]")
 {
     const auto& specs = studioEq::specs();
-    REQUIRE (specs.size() == 23);
+    REQUIRE (specs.size() == 29);
     REQUIRE (static_cast<int> (specs.size()) <= maxParams);
     std::set<std::string> ids;
     for (const auto& s : specs)
@@ -53,6 +53,9 @@ TEST_CASE ("Studio EQ parameters: layout, ids and ranges", "[dsp][studioEq]")
     CHECK (studioEq::qIndex (6) == -1);
     CHECK (effectTypeFromString ("studioEq") == EffectType::studioEq);
     CHECK (paramIndex (EffectType::studioEq, "g4") == studioEq::gainIndex (3));
+    CHECK (paramIndex (EffectType::studioEq, "dynFreq") == studioEq::dynFreqIndex);
+    CHECK (paramIndex (EffectType::studioEq, "dynRelease") == studioEq::dynReleaseIndex);
+    CHECK (specs[static_cast<size_t> (studioEq::dynRangeIndex)].defaultValue == 0.0f);   // off in old songs
 }
 
 TEST_CASE ("Studio EQ response follows its settings", "[dsp][studioEq]")
@@ -124,4 +127,40 @@ TEST_CASE ("Spectrum finds a sine at its frequency and level", "[dsp][spectrum]"
     CHECK (points[10] < -60.0f);   // nothing near 25 Hz
 
     CHECK (spectrum::binLevels ({}).front() < -100.0f);   // silence, no crash
+}
+
+TEST_CASE ("Studio EQ dynamic band moves only while its range is loud", "[dsp][studioEq]")
+{
+    auto settings = studioEq::Settings::fromValues (defaults());
+    CHECK_FALSE (settings.dynamicOn());
+    settings.dynFreq = 3000.0f;
+    settings.dynThreshold = -30.0f;
+    settings.dynRange = -9.0f;
+    CHECK (studioEq::dynamicGainFor (settings, -40.0f) == 0.0f);
+    CHECK (studioEq::dynamicGainFor (settings, -24.0f) == Approx (-3.0f));
+    CHECK (studioEq::dynamicGainFor (settings, 0.0f) == Approx (-9.0f));   // never past the range
+    settings.dynRange = 6.0f;
+    CHECK (studioEq::dynamicGainFor (settings, -10.0f) == Approx (6.0f));  // lifts when positive
+    CHECK (studioEq::responseDb (settings, 3000.0, 48000.0, 6.0f) == Approx (6.0f).margin (0.05f));
+    CHECK (studioEq::responseDb (settings, 3000.0) == Approx (0.0f).margin (0.01f));   // at rest
+
+    auto make = [] (float threshold)
+    {
+        auto fx = studioEq::create();
+        fx->prepare (48000.0, 512);
+        fx->setParam (studioEq::dynFreqIndex, 3000.0f);
+        fx->setParam (studioEq::dynQIndex, 2.0f);
+        fx->setParam (studioEq::dynThresholdIndex, threshold);
+        fx->setParam (studioEq::dynRangeIndex, -9.0f);
+        return fx;
+    };
+    // A loud 3 kHz tone (-12 dBFS) is dipped; the same tone below the threshold passes untouched.
+    auto loud = make (-40.0f);
+    CHECK (sineGainDb (*loud, 3000.0) == Approx (-9.0f).margin (0.6f));
+    CHECK (loud->gainReductionDb() == Approx (-9.0f).margin (0.1f));
+    auto quiet = make (-6.0f);
+    CHECK (sineGainDb (*quiet, 3000.0) == Approx (0.0f).margin (0.1f));
+    // A loud tone far from the band does not trigger it.
+    auto far = make (-40.0f);
+    CHECK (sineGainDb (*far, 200.0) == Approx (0.0f).margin (0.5f));
 }

@@ -26,6 +26,9 @@ namespace ms::app
         /** Effects whose window is open. */
         [[nodiscard]] static std::vector<model::Id> openEffects();
 
+        /** A setting as the editor shows it ("90 Hz", "-2.5 dB", "45%"). */
+        static juce::String formatValue (const dsp::ParamSpec&, double);
+
         void paint (juce::Graphics&) override;
         void resized() override;
 
@@ -38,7 +41,6 @@ namespace ms::app
         model::Effect* effect();
         int channel() const;
         void edit (const std::function<void (model::Effect&)>&, bool checkpoint);
-        static juce::String formatValue (const dsp::ParamSpec&, double);
 
         Studio& studio;
         model::Id effectId;

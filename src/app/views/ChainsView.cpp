@@ -1,0 +1,401 @@
+#include "ChainsView.h"
+
+#include "EffectEditor.h"
+
+#include <ms/dsp/Effects.h>
+#include <ms/model/Roles.h>
+
+namespace ms::app
+{
+    using namespace ui;
+    namespace ch = model::chains;
+
+    namespace
+    {
+        juce::String utf8 (const std::string& s) { return juce::String::fromUTF8 (s.c_str()); }
+
+        juce::String roleName (const std::string& id)
+        {
+            if (const auto r = model::roles::fromId (id))
+                return model::roles::info (*r).name;
+            return utf8 (id);
+        }
+
+        juce::String busName (const ch::ChainSet& set, const ch::Chain& chain)
+        {
+            if (chain.bus.empty())
+                return "Master";
+            if (chain.bus == ch::instrumentsBus)
+                return "Instruments (audio or MIDI) bus";
+            const auto* b = set.bus (chain.bus);
+            return b != nullptr ? utf8 (b->name) : utf8 (chain.bus);
+        }
+
+        /** "Low cut 90 Hz, Band 3 -2.5 dB" from the step's settings, in the effect's own order. */
+        juce::String summary (const ch::Step& step, int maxItems = 3)
+        {
+            const auto type = dsp::effectTypeFromString (step.effect);
+            if (! type)
+                return {};
+            juce::StringArray items;
+            for (const auto& spec : dsp::paramSpecs (*type))
+            {
+                const auto it = step.params.find (spec.id);
+                if (it == step.params.end())
+                    continue;
+                items.add (juce::String (spec.name) + " " + EffectEditor::formatValue (spec, it->second));
+                if (items.size() >= maxItems)
+                    break;
+            }
+            return items.isEmpty() ? juce::String ("Default settings") : items.joinIntoString (", ");
+        }
+
+        juce::String panText (float pan)
+        {
+            if (std::abs (pan) < 0.005f)
+                return "centre";
+            return juce::String (juce::roundToInt (std::abs (pan) * 100.0f)) + (pan < 0.0f ? "% left" : "% right");
+        }
+
+        /** A rounded chip with text; returns its width. */
+        int chip (juce::Graphics& g, juce::Rectangle<int>& row, const juce::String& text, juce::Colour outline, juce::Colour textColour)
+        {
+            const auto f = font (type::caption, Weight::medium);
+            const auto w = juce::GlyphArrangement::getStringWidthInt (f, text) + 18;
+            const auto box = row.removeFromLeft (w).toFloat().reduced (0.0f, 2.0f);
+            g.setColour (outline);
+            g.drawRoundedRectangle (box.reduced (0.5f), box.getHeight() * 0.5f, 1.0f);
+            g.setColour (textColour);
+            g.setFont (f);
+            g.drawText (text, box.toNearestInt(), juce::Justification::centred, true);
+            row.removeFromLeft (space::sm);
+            return w;
+        }
+
+        void sectionLabel (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& text)
+        {
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption, Weight::semibold));
+            g.drawText (text.toUpperCase(), r, juce::Justification::centredLeft, true);
+        }
+    }
+
+    ChainsView::ChainsView (Studio& s) : studio (s)
+    {
+        autoToggle.setClickingTogglesState (false);
+        autoToggle.setTooltip ("On: an imported audio file, a new instrument or an imported MIDI file gets its role's chain and default bus");
+        autoToggle.onClick = [this]
+        {
+            studio.setAutoChains (! studio.autoChainsOn());
+            if (onAutoChainsChanged)
+                onAutoChainsChanged (studio.autoChainsOn());
+            refresh();
+        };
+        setUpButton.setTooltip ("Every channel with a role and nothing of its own yet gets its chain and default bus (one undo step)");
+        setUpButton.onClick = [this] { studio.setUpSignalChains(); };
+        busesOnlyButton.setTooltip ("Route untouched channels to the default buses without loading effects");
+        busesOnlyButton.onClick = [this]
+        {
+            ch::Options o;
+            o.loadChains = false;
+            studio.setUpSignalChains (o);
+        };
+        editButton.setTooltip ("Opens the folder with your copy of signal_chains.json (made from the built-in file the first time)");
+        editButton.onClick = [this]
+        {
+            const auto file = signalChains::ensureUserFile (studio.signalChainsFolder());
+            file.revealToUser();
+            studio.setMessage ("Your copy: " + file.getFullPathName() + ". Edit it, then press Reload.");
+        };
+        reloadButton.setTooltip ("Reads your signal chains file again");
+        reloadButton.onClick = [this]
+        {
+            studio.reloadSignalChains();
+            pickedIndex = std::clamp (pickedIndex, 0, std::max (0, static_cast<int> (studio.signalChains().chains.size()) - 1));
+            refresh();
+        };
+        thisChannelButton.setTooltip ("Loads the chain and bus on the selected channel (only while it has no effects, sends or bus of its own)");
+        thisChannelButton.onClick = [this]
+        {
+            const auto c = currentChannel ? currentChannel() : -1;
+            auto before = studio.project();
+            const auto report = studio.applySignalChains ({ c });
+            if (report.changedSomething())
+                studio.checkpointFrom (std::move (before));
+        };
+        for (auto* b : { static_cast<juce::Component*> (&autoToggle), static_cast<juce::Component*> (&setUpButton),
+                         static_cast<juce::Component*> (&busesOnlyButton), static_cast<juce::Component*> (&editButton),
+                         static_cast<juce::Component*> (&reloadButton), static_cast<juce::Component*> (&thisChannelButton) })
+            addAndMakeVisible (b);
+        studio.addListener (this);
+        refresh();
+    }
+
+    ChainsView::~ChainsView() { studio.removeListener (this); }
+
+    void ChainsView::projectChanged() { if (isShowing()) refresh(); }
+    void ChainsView::selectionChanged() { if (isShowing()) refresh(); }
+    void ChainsView::visibilityChanged() { if (isVisible()) refresh(); }
+
+    void ChainsView::refresh()
+    {
+        autoToggle.setToggleState (studio.autoChainsOn(), juce::dontSendNotification);
+        const auto c = currentChannel ? currentChannel() : -1;
+        thisChannelButton.setEnabled (ch::untouched (studio.project(), c));
+        resized();
+        repaint();
+    }
+
+    void ChainsView::showRole (const std::string& roleId)
+    {
+        const auto& chains = studio.signalChains().chains;
+        for (size_t i = 0; i < chains.size(); ++i)
+            if (chains[i].role == roleId)
+                pickedIndex = static_cast<int> (i);
+        const auto rowsShown = std::max (1, listArea().getHeight() / rowHeight);
+        if (pickedIndex < firstRow || pickedIndex >= firstRow + rowsShown)
+            firstRow = std::max (0, pickedIndex - rowsShown / 2);
+        repaint();
+    }
+
+    const ch::Chain* ChainsView::picked() const
+    {
+        const auto& chains = studio.signalChains().chains;
+        return pickedIndex >= 0 && pickedIndex < static_cast<int> (chains.size()) ? &chains[static_cast<size_t> (pickedIndex)] : nullptr;
+    }
+
+    juce::Rectangle<int> ChainsView::listArea() const
+    {
+        // Under the heading, above the Edit file and Reload buttons.
+        return getLocalBounds().removeFromLeft (listWidth).reduced (space::md).withTrimmedTop (44)
+                               .withTrimmedBottom (size::controlHeight + space::sm);
+    }
+
+    void ChainsView::resized()
+    {
+        auto r = getLocalBounds().withTrimmedLeft (listWidth).reduced (space::md);
+        // The chain on top, then the buses card and the channel card side by side at the bottom.
+        auto bottom = r.removeFromBottom (juce::jmin (150, r.getHeight() / 2));
+        channelCard = bottom.removeFromRight (juce::jmin (380, bottom.getWidth() / 2));
+        bottom.removeFromRight (space::md);
+        busesCard = bottom;
+
+        auto buttons = busesCard.reduced (space::md).removeFromBottom (size::controlHeight);
+        autoToggle.setBounds (buttons.removeFromLeft (160));
+        buttons.removeFromLeft (space::sm);
+        setUpButton.setBounds (buttons.removeFromLeft (150));
+        buttons.removeFromLeft (space::xs);
+        busesOnlyButton.setBounds (buttons.removeFromLeft (92));
+        auto fileRow = getLocalBounds().removeFromLeft (listWidth).reduced (space::md).removeFromBottom (size::controlHeight);
+        reloadButton.setBounds (fileRow.removeFromRight (80));
+        fileRow.removeFromRight (space::xs);
+        editButton.setBounds (fileRow);
+        thisChannelButton.setBounds (channelCard.reduced (space::md).removeFromBottom (size::controlHeight).removeFromLeft (170));
+    }
+
+    void ChainsView::mouseDown (const juce::MouseEvent& e)
+    {
+        const auto list = listArea();
+        if (! list.contains (e.getPosition()))
+            return;
+        const auto row = firstRow + (e.y - list.getY()) / rowHeight;
+        if (row >= 0 && row < static_cast<int> (studio.signalChains().chains.size()))
+        {
+            pickedIndex = row;
+            repaint();
+        }
+    }
+
+    void ChainsView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+    {
+        if (! listArea().contains (e.getPosition()) || wheel.deltaY == 0.0f)
+            return;
+        const auto rowsShown = listArea().getHeight() / rowHeight;
+        const auto maxFirst = std::max (0, static_cast<int> (studio.signalChains().chains.size()) - rowsShown);
+        firstRow = std::clamp (firstRow + (wheel.deltaY > 0.0f ? -1 : 1), 0, maxFirst);
+        repaint();
+    }
+
+    void ChainsView::paint (juce::Graphics& g)
+    {
+        g.fillAll (colour::canvas);
+        auto side = getLocalBounds().removeFromLeft (listWidth);
+        g.setColour (colour::panel);
+        g.fillRect (side);
+        g.setColour (colour::hairline);
+        g.fillRect (side.removeFromRight (1));
+        paintList (g, getLocalBounds().removeFromLeft (listWidth).reduced (space::md));
+        auto main = getLocalBounds().withTrimmedLeft (listWidth).reduced (space::md);
+        main.removeFromBottom (juce::jmin (150, main.getHeight() / 2) + space::md);
+        paintChain (g, main);
+        paintBuses (g, busesCard);
+        paintChannel (g, channelCard);
+    }
+
+    void ChainsView::paintList (juce::Graphics& g, juce::Rectangle<int> r)
+    {
+        sectionLabel (g, r.removeFromTop (16), "Signal chains");
+        g.setColour (colour::textDim);
+        g.setFont (font (type::caption));
+        g.drawFittedText ("Starting chains for new channels, by role.", r.removeFromTop (28), juce::Justification::topLeft, 2);
+        const auto list = listArea();
+        const auto& chains = studio.signalChains().chains;
+        if (chains.empty())
+        {
+            g.setColour (colour::textFaint);
+            g.drawFittedText ("No chains loaded. Press Reload, or Edit file to make your copy.", list.withHeight (60), juce::Justification::topLeft, 3);
+            return;
+        }
+        g.saveState();
+        g.reduceClipRegion (list);
+        for (size_t i = 0; i < chains.size(); ++i)
+        {
+            const auto row = juce::Rectangle<int> (list.getX(), list.getY() + (static_cast<int> (i) - firstRow) * rowHeight, list.getWidth(), rowHeight - 2);
+            const bool on = static_cast<int> (i) == pickedIndex;
+            if (on)
+            {
+                g.setColour (colour::accentSoft);
+                g.fillRoundedRectangle (row.toFloat(), size::radiusSmall);
+                g.setColour (colour::accent);
+                g.drawRoundedRectangle (row.toFloat().reduced (0.5f), size::radiusSmall, 1.0f);
+            }
+            g.setColour (on ? colour::text : colour::textDim);
+            g.setFont (font (type::label, on ? Weight::medium : Weight::regular));
+            g.drawText (roleName (chains[i].role), row.reduced (space::sm, 0), juce::Justification::centredLeft, true);
+            g.setColour (colour::textFaint);
+            g.setFont (monoFont (type::caption));
+            g.drawText (juce::String (chains[i].inserts.size()), row.reduced (space::sm, 0), juce::Justification::centredRight);
+        }
+        g.restoreState();
+    }
+
+    void ChainsView::paintChain (juce::Graphics& g, juce::Rectangle<int> r)
+    {
+        const auto* chain = picked();
+        if (chain == nullptr)
+            return;
+        const auto& set = studio.signalChains();
+        auto title = r.removeFromTop (size::controlHeight);
+        g.setColour (colour::text);
+        g.setFont (font (type::title, Weight::semibold));
+        const auto name = roleName (chain->role);
+        const auto nameWidth = juce::GlyphArrangement::getStringWidthInt (font (type::title, Weight::semibold), name) + space::md;
+        g.drawText (name, title.removeFromLeft (nameWidth), juce::Justification::centredLeft);
+        chip (g, title, "To " + busName (set, *chain), colour::accent, colour::accent);
+        chip (g, title, "Pan " + panText (chain->pan) + (chain->mono ? ", mono" : ", stereo"), colour::line, colour::textDim);
+        chip (g, title, "Audio clips set to " + juce::String (juce::roundToInt (chain->trimTargetDb)) + " dBFS average", colour::line, colour::textDim);
+
+        r.removeFromTop (space::md);
+        sectionLabel (g, r.removeFromTop (16), "Inserts, in order");
+        r.removeFromTop (space::xs);
+        const auto cardHeight = 84;
+        const auto gap = space::sm;
+        const auto count = static_cast<int> (chain->inserts.size());
+        const auto perRow = std::max (1, std::min (count, (r.getWidth() + gap) / (170 + gap)));
+        const auto cardWidth = count > 0 ? (r.getWidth() - (perRow - 1) * gap) / perRow : 0;
+        const auto rows = count > 0 ? (count + perRow - 1) / perRow : 0;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& step = chain->inserts[static_cast<size_t> (i)];
+            const auto card = juce::Rectangle<int> (r.getX() + (i % perRow) * (cardWidth + gap), r.getY() + (i / perRow) * (cardHeight + gap), cardWidth, cardHeight);
+            drawCard (g, card.toFloat(), colour::line, size::radius);
+            auto inner = card.reduced (space::md, space::sm);
+            const auto type = dsp::effectTypeFromString (step.effect);
+            g.setColour (step.bypassed ? colour::textFaint : colour::accent);
+            g.setFont (font (type::caption, Weight::semibold));
+            g.drawText (juce::String (i + 1) + "  " + (step.label.empty() ? juce::String ("Step") : utf8 (step.label)).toUpperCase(), inner.removeFromTop (16), juce::Justification::centredLeft, true);
+            g.setColour (step.bypassed ? colour::textDim : colour::text);
+            g.setFont (font (type::body, Weight::medium));
+            g.drawText (juce::String (type ? dsp::displayName (*type) : step.effect.c_str()) + (step.bypassed ? " (off until you need it)" : ""),
+                        inner.removeFromTop (20), juce::Justification::centredLeft, true);
+            g.setColour (colour::textDim);
+            g.setFont (font (type::caption));
+            g.drawFittedText (summary (step), inner.removeFromTop (28), juce::Justification::topLeft, 2);
+            g.setColour (colour::textFaint);
+            g.drawText (step.plugin.empty() ? juce::String ("Built-in") : "Uses " + utf8 (step.plugin) + " when installed", inner, juce::Justification::bottomLeft, true);
+        }
+        r.removeFromTop (rows * (cardHeight + gap) + space::sm);
+
+        sectionLabel (g, r.removeFromTop (16), "Sends");
+        auto sends = r.removeFromTop (24);
+        if (chain->sends.empty())
+        {
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption));
+            g.drawText ("None", sends, juce::Justification::centredLeft);
+        }
+        for (const auto& s : chain->sends)
+        {
+            bool exists = false;
+            for (const auto& m : studio.project().mixer)
+                exists = exists || m.name == s.bus;
+            chip (g, sends, utf8 (s.bus) + "  " + juce::String (s.levelDb, 0) + " dB" + (s.preFader ? " pre" : "") + (exists ? "" : "  (make this bus first)"),
+                  exists ? colour::lineStrong : colour::line, exists ? colour::text : colour::textFaint);
+        }
+    }
+
+    void ChainsView::paintBuses (juce::Graphics& g, juce::Rectangle<int> card)
+    {
+        drawCard (g, card.toFloat(), colour::line, size::radius);
+        auto r = card.reduced (space::md);
+        sectionLabel (g, r.removeFromTop (16), "Default buses for new parts");
+        r.removeFromTop (space::xs);
+        const auto& song = studio.project();
+        auto chips = r.removeFromTop (26);
+        for (const auto& bus : studio.signalChains().buses)
+        {
+            int index = -1, feeding = 0;
+            for (int c = 1; c < static_cast<int> (song.mixer.size()); ++c)
+                if (song.mixer[static_cast<size_t> (c)].name == bus.name)
+                    index = c;
+            if (index > 0)
+                for (const auto& m : song.mixer)
+                    feeding += m.output == index ? 1 : 0;
+            chip (g, chips, utf8 (bus.name) + (index > 0 ? "  " + juce::String (feeding) : juce::String ("  (not yet)")),
+                  index > 0 ? colour::accent : colour::line, index > 0 ? colour::text : colour::textFaint);
+        }
+        g.setColour (colour::textDim);
+        g.setFont (font (type::caption));
+        g.drawFittedText ("Drums takes kick, snare, clap, toms, hi-hats, ride, cymbals, percussion and room mics. Other audio parts go to "
+                          "Instruments (audio), other MIDI parts to Instruments (MIDI). Channels with effects, sends or a bus of their own are never changed.",
+                          r.removeFromTop (44), juce::Justification::topLeft, 3);
+    }
+
+    void ChainsView::paintChannel (juce::Graphics& g, juce::Rectangle<int> card)
+    {
+        drawCard (g, card.toFloat(), colour::line, size::radius);
+        auto r = card.reduced (space::md);
+        sectionLabel (g, r.removeFromTop (16), "The selected channel");
+        r.removeFromTop (space::xs);
+        const auto& song = studio.project();
+        const auto c = currentChannel ? currentChannel() : -1;
+        if (c <= 0 || c >= static_cast<int> (song.mixer.size()))
+        {
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption));
+            g.drawText ("Pick a channel in the mixer.", r.removeFromTop (20), juce::Justification::centredLeft);
+            return;
+        }
+        const auto role = model::roles::channelRole (song, c);
+        g.setColour (colour::text);
+        g.setFont (font (type::body, Weight::medium));
+        g.drawText (utf8 (song.mixer[static_cast<size_t> (c)].name), r.removeFromTop (20), juce::Justification::centredLeft, true);
+        juce::String how;
+        if (role.role == model::roles::Role::none)
+            how = "No role found from its name, instrument or tracks. Pick one in the mixer's Role menu.";
+        else
+        {
+            how = juce::String (model::roles::info (role.role).name) + (role.guessed ? " (from its name, instrument or tracks)" : " (set by you)") + ". ";
+            const auto* chain = studio.signalChains().chainFor (model::roles::info (role.role).id);
+            if (chain == nullptr)
+                how << "No chain for this role.";
+            else if (ch::untouched (song, c))
+                how << "It gets the " << roleName (chain->role) << " chain: " << juce::String (chain->inserts.size()) << " effects, to " << busName (studio.signalChains(), *chain) << ".";
+            else
+                how << "It has effects, sends or a bus of its own, so chains leave it alone.";
+        }
+        g.setColour (colour::textDim);
+        g.setFont (font (type::caption));
+        g.drawFittedText (how, r.removeFromTop (44), juce::Justification::topLeft, 3);
+    }
+}

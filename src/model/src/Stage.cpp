@@ -1,9 +1,11 @@
 #include <ms/model/Stage.h>
+
 #include <ms/model/Roles.h>
 #include <ms/model/Routing.h>
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace ms::model::stage
 {
@@ -37,6 +39,9 @@ namespace ms::model::stage
             { roles::Role::electricGuitar, 0.75f, 0.35f }, { roles::Role::leadGuitar, -0.25f, 0.2f },
             { roles::Role::strings, -0.6f, 0.75f },        { roles::Role::brass, 0.5f, 0.7f },
             { roles::Role::woodwind, 0.15f, 0.68f },       { roles::Role::fx, 0.85f, 0.85f },
+            { roles::Role::openHat, 0.5f, 0.4f },          { roles::Role::ride, -0.45f, 0.45f },
+            { roles::Role::clap, -0.15f, 0.25f },          { roles::Role::room, 0.0f, 0.9f },
+            { roles::Role::synthBass, 0.0f, 0.12f },
         };
 
         bool crowds (Placement a, Placement b) noexcept
@@ -190,5 +195,59 @@ namespace ms::model::stage
                     out.push_back ({ list[i], list[j] });
             }
         return out;
+    }
+
+    Template capture (const Project& p, std::string name)
+    {
+        Template t;
+        t.name = std::move (name);
+        for (const auto c : stageChannels (p))
+        {
+            if (! isPlaced (p, c))
+                continue;
+            const auto role = roles::channelRole (p, c).role;
+            if (role != roles::Role::none)
+                t.places.push_back ({ roles::info (role).id, placementOf (p, c) });
+        }
+        return t;
+    }
+
+    Template defaultTemplate()
+    {
+        Template t;
+        t.name = "Default";
+        for (const auto& entry : typical)
+            t.places.push_back ({ roles::info (entry.role).id, { entry.angle, entry.depth } });
+        return t;
+    }
+
+    int applyTemplate (Project& p, const Template& t)
+    {
+        auto copy = p;
+        std::map<std::string, int> used;
+        int placed = 0;
+        for (const auto c : stageChannels (copy))
+        {
+            const auto role = roles::channelRole (copy, c).role;
+            if (role == roles::Role::none)
+                continue;
+            const std::string id = roles::info (role).id;
+            std::vector<Placement> spots;
+            for (const auto& tp : t.places)
+                if (tp.role == id)
+                    spots.push_back (tp.place);
+            if (spots.empty())
+                continue;
+            const auto k = used[id]++;
+            auto where = spots[static_cast<size_t> (std::min<int> (k, static_cast<int> (spots.size()) - 1))];
+            if (k >= static_cast<int> (spots.size()) && (k - static_cast<int> (spots.size())) % 2 == 0)
+                where.angle = -where.angle;   // extra channels of a role: mirrored, then the same side again
+            if (! place (copy, c, { std::clamp (where.angle, -1.0f, 1.0f), std::clamp (where.depth, 0.0f, 1.0f) }))
+                return 0;
+            ++placed;
+        }
+        if (placed > 0)
+            p = std::move (copy);
+        return placed;
     }
 }

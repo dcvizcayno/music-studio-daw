@@ -36,6 +36,8 @@ namespace ms::app
         juce::String dbText (float db) { return (db > 0.04f ? "+" : "") + juce::String (db, 1) + " dB"; }
 
         int bandOfHandle (int handle) noexcept { return handle - 2; }
+        constexpr int dynamicHandle = 2 + eq::bandCount;   // the dynamic band (ADR-0092)
+        constexpr int handleCount = dynamicHandle + 1;
     }
 
     // =================================================================================
@@ -195,6 +197,8 @@ namespace ms::app
             const auto f = handle == 0 ? s.lowCut : s.highCut;
             return { xForFrequency (f), yForGain (eq::responseDb (s, f)) };
         }
+        if (handle == dynamicHandle)
+            return { xForFrequency (s.dynFreq), yForGain (s.dynRange) };
         const auto b = static_cast<size_t> (bandOfHandle (handle));
         return { xForFrequency (s.freq[b]), yForGain (s.gain[b]) };
     }
@@ -206,7 +210,7 @@ namespace ms::app
         const auto s = settings();
         int best = -1;
         float bestDist = handleRadius + 5.0f;
-        for (int h = 0; h < 2 + eq::bandCount; ++h)
+        for (int h = 0; h < handleCount; ++h)
         {
             const auto d = handlePoint (h, s).getDistanceFrom (pos);
             if (d < bestDist)
@@ -222,6 +226,7 @@ namespace ms::app
     {
         if (handle == 0) return "Low cut";
         if (handle == 1) return "High cut";
+        if (handle == dynamicHandle) return "Dynamic band";
         const auto b = bandOfHandle (handle);
         if (b == 0) return "Low shelf";
         if (b == eq::bandCount - 1) return "High shelf";
@@ -367,6 +372,17 @@ namespace ms::app
             return;
         }
         updateSpectrumSource();
+        {
+            float live = 0.0f;
+            if (const auto* fx = studioEq(); fx != nullptr && studio.isPlaying())
+                if (const auto* engineFx = studio.player().builtInEffect (fx->id))
+                    live = engineFx->gainReductionDb();
+            if (std::abs (live - liveDynamicDb) > 0.05f)
+            {
+                liveDynamicDb = live;
+                repaint (plotArea().expanded (2.0f).toNearestInt());
+            }
+        }
         if (studio.isPlaying() && spectrumFor >= 0)
         {
             std::vector<float> mono (static_cast<size_t> (dsp::spectrum::fftSize));
@@ -477,6 +493,11 @@ namespace ms::app
             setParam (eq::lowCutIndex, f);
         else if (dragging == 1)
             setParam (eq::highCutIndex, f);
+        else if (dragging == dynamicHandle)
+        {
+            setParam (eq::dynFreqIndex, f);
+            setParam (eq::dynRangeIndex, e.mods.isShiftDown() ? 0.0f : gainForY (e.position.y));
+        }
         else
         {
             const auto b = bandOfHandle (dragging);
@@ -501,6 +522,8 @@ namespace ms::app
             setParam (eq::lowCutIndex, eq::cutOffLowHz);
         else if (h == 1)
             setParam (eq::highCutIndex, eq::cutOffHighHz);
+        else if (h == dynamicHandle)
+            setParam (eq::dynRangeIndex, 0.0f);
         else
             setParam (eq::gainIndex (bandOfHandle (h)), 0.0f);
         studio.changed();
@@ -531,7 +554,8 @@ namespace ms::app
         auto h = handleAt (e.position);
         if (h < 0)
             h = selected;
-        if (h < 2 || eq::qIndex (bandOfHandle (h)) < 0 || wheel.deltaY == 0.0f)
+        const bool dynamic = h == dynamicHandle;
+        if (h < 2 || (! dynamic && eq::qIndex (bandOfHandle (h)) < 0) || wheel.deltaY == 0.0f)
         {
             Component::mouseWheelMove (e, wheel);
             return;
@@ -541,6 +565,18 @@ namespace ms::app
         if (now - lastWheel > 600.0)
             studio.checkpoint();
         lastWheel = now;
+        if (dynamic)
+        {
+            // Wheel: width. Ctrl (Cmd) + wheel: threshold, 1 dB a notch.
+            const auto st = settings();
+            if (e.mods.isCommandDown())
+                setParam (eq::dynThresholdIndex, st.dynThreshold + (wheel.deltaY > 0.0f ? 1.0f : -1.0f));
+            else
+                setParam (eq::dynQIndex, st.dynQ * std::pow (1.15f, wheel.deltaY > 0.0f ? 1.0f : -1.0f));
+            selected = h;
+            studio.changed();
+            return;
+        }
         const auto b = bandOfHandle (h);
         const auto q = settings().q[static_cast<size_t> (b)];
         setParam (eq::qIndex (b), q * std::pow (1.15f, wheel.deltaY > 0.0f ? 1.0f : -1.0f));
@@ -561,6 +597,11 @@ namespace ms::app
                 return handleName (h) + ": " + (on ? hzText (f) + (s.steep ? ", 24 dB per octave" : ", 12 dB per octave") : juce::String ("off"))
                      + ". Drag left or right; double-click turns it off.";
             }
+            if (h == dynamicHandle)
+                return "Dynamic band: " + hzText (s.dynFreq) + ", Q " + juce::String (s.dynQ, 1)
+                     + (s.dynamicOn() ? ", moves up to " + dbText (s.dynRange) + " when this range passes " + juce::String (juce::roundToInt (s.dynThreshold)) + " dB"
+                                      : juce::String (", off (drag up or down to give it a range)"))
+                     + ". Drag to move, wheel for width, Ctrl+wheel for the threshold, double-click turns it off.";
             const auto b = static_cast<size_t> (bandOfHandle (h));
             return handleName (h) + ": " + hzText (s.freq[b]) + ", " + dbText (s.gain[b])
                  + (eq::isShelf (bandOfHandle (h)) ? juce::String() : ", Q " + juce::String (s.q[b], 1))
@@ -689,7 +730,7 @@ namespace ms::app
             area0.startNewSubPath (plot.getX(), zero);
             for (float x = plot.getX(); x <= plot.getRight(); x += 2.0f)
             {
-                const auto y = juce::jlimit (plot.getY() + 1.0f, plot.getBottom() - 1.0f, yForGain (eq::responseDb (s, frequencyForX (x))));
+                const auto y = juce::jlimit (plot.getY() + 1.0f, plot.getBottom() - 1.0f, yForGain (eq::responseDb (s, frequencyForX (x), 48000.0, liveDynamicDb)));
                 if (x == plot.getX()) curve.startNewSubPath (x, y); else curve.lineTo (x, y);
                 area0.lineTo (x, y);
             }
@@ -701,11 +742,34 @@ namespace ms::app
             g.setColour (curveColour);
             g.strokePath (curve, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-            for (int h = 0; h < 2 + eq::bandCount; ++h)
+            for (int h = 0; h < handleCount; ++h)
             {
                 const auto at = handlePoint (h, s);
                 const auto box = juce::Rectangle<float> (handleRadius * 2.0f, handleRadius * 2.0f).withCentre (at);
-                if (h < 2)
+                if (h == dynamicHandle)
+                {
+                    // A diamond at the most it may move; a dashed stem from 0 dB, and a dot where it is now.
+                    const auto on = s.dynamicOn();
+                    const auto col = on ? colour::text : colour::textFaint;
+                    if (on)
+                    {
+                        const float dashes[] { 3.0f, 3.0f };
+                        g.setColour (col.withAlpha (0.6f));
+                        g.drawDashedLine ({ at.x, zero, at.x, at.y }, dashes, 2, 1.0f);
+                        if (std::abs (liveDynamicDb) > 0.05f)
+                        {
+                            g.setColour (colour::accent);
+                            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ at.x, yForGain (liveDynamicDb) }));
+                        }
+                    }
+                    juce::Path diamond;
+                    diamond.addQuadrilateral (at.x, box.getY(), box.getRight(), at.y, at.x, box.getBottom(), box.getX(), at.y);
+                    g.setColour (colour::panel);
+                    g.fillPath (diamond);
+                    g.setColour (col);
+                    g.strokePath (diamond, juce::PathStrokeType (1.5f));
+                }
+                else if (h < 2)
                 {
                     const auto on = h == 0 ? s.lowCutOn() : s.highCutOn();
                     g.setColour (colour::panel);
@@ -818,6 +882,10 @@ namespace ms::app
                 const auto on = selected == 0 ? s.lowCutOn() : s.highCutOn();
                 text = on ? hzText (selected == 0 ? s.lowCut : s.highCut) + (s.steep ? "  24 dB/oct" : "  12 dB/oct") : juce::String ("off");
             }
+            else if (selected == dynamicHandle)
+                text = hzText (s.dynFreq) + "  Q " + juce::String (s.dynQ, 1) + "  "
+                     + (s.dynamicOn() ? "up to " + dbText (s.dynRange) + " over " + juce::String (juce::roundToInt (s.dynThreshold)) + " dB"
+                                      : juce::String ("off"));
             else if (selected >= 2)
             {
                 const auto b = static_cast<size_t> (bandOfHandle (selected));

@@ -160,6 +160,7 @@ namespace ms::app::instrumentpicker
             return song.findInstrument (id) != nullptr ? id : model::invalidId;
         }
 
+        const auto mixerBefore = song.mixer.size();
         if (static_cast<int> (song.mixer.size()) >= model::Project::maxMixerChannels)
             studio.setMessage ("All " + juce::String (model::Project::maxMixerChannels - 1) + " mixer channels are used; the new instrument goes to the master.");
 
@@ -222,6 +223,8 @@ namespace ms::app::instrumentpicker
             const auto it = names.find (*kind);
             id = song.addInstrument (it != names.end() ? it->second : "Drum", *kind);
         }
+        if (id != model::invalidId)
+            studio.autoChainNewChannels (mixerBefore);   // its role's chain and bus (ADR-0093)
         return id;
     }
 }
