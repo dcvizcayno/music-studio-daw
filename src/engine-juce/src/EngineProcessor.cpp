@@ -110,6 +110,7 @@ namespace ms::engine
         if (numSamples <= 0)
             return;
 
+        const juce::ScopedNoDenormals noDenormals;   // the whole device callback (audit H1)
         insideProcess.store (true);  // seq_cst: pairs with setInstrument()
         const juce::ScopeGuard leave { [this] { insideProcess.store (false); } };
 

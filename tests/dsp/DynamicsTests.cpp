@@ -150,6 +150,32 @@ TEST_CASE ("FET colour adds harmonics but stays bounded and centred", "[dsp][dyn
     CHECK (peak > 0.3f);
 }
 
+TEST_CASE ("FET colour stays bounded at full Input drive (speaker safety)", "[dsp][dynamics][safety]")
+{
+    // Audit C3: the even-harmonic term squared the raw driven signal, so +48 dB of Input with
+    // Compress off reached about +65 dBFS. The colour stage must stay bounded for any finite input.
+    struct Case { float compress, all; };
+    for (const auto c : { Case { 0.0f, 0.0f }, Case { 1.0f, 0.0f }, Case { 1.0f, 1.0f }, Case { 0.0f, 1.0f } })
+        for (const double freq : { 40.0, 1000.0 })
+        {
+            auto fx = make (EffectType::fetCompressor, { { fet::inputIndex, 48.0f }, { fet::colourIndex, 1.0f },
+                                                         { fet::compressIndex, c.compress }, { fet::allIndex, c.all } });
+            const auto peak = outputPeakDb (*fx, 1.0f, freq);
+            INFO ("compress " << c.compress << " all " << c.all << " freq " << freq);
+            REQUIRE (std::isfinite (peak));
+            CHECK (peak < 6.0f);
+        }
+}
+
+TEST_CASE ("Opto colour stays bounded at full gain", "[dsp][dynamics][safety]")
+{
+    auto fx = make (EffectType::optoLeveler, { { opto::gainIndex, 100.0f }, { opto::colourIndex, 1.0f },
+                                               { opto::peakReductionIndex, 0.0f } });
+    const auto peak = outputPeakDb (*fx, 1.0f, 60.0);
+    REQUIRE (std::isfinite (peak));
+    CHECK (peak < 6.0f);
+}
+
 TEST_CASE ("Opto levels slowly and its release slows after long compression", "[dsp][dynamics]")
 {
     SECTION ("peak reduction sets how much it levels")

@@ -1383,6 +1383,23 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Not yet: picking articulations by their remote trigger keys while recording, and sending the MIDI 2.0 attribute.
   - Not done: per-note articulation in MIDI export, maps for built-in instruments, reading a plugin's own articulation list.
 
+## ADR-0109: Real-time safety fixes from the 13 Dec audit, and sanitizer CI
+
+- **Status:** Accepted (13 Dec 2026). Phase A P0 of the third-party audit Daniel asked to attend to; each finding was checked against main at b487466 before fixing.
+- **Context:** A read-only audit (at cf3dbe5) reported memory and thread bugs on the audio thread, a speaker-safety blowup in the FET colour stage, no denormal protection and stuck notes on note groups. None had a test that would catch it, and CI ran no sanitizer.
+- **Decision:**
+  - C3, FET (and Opto) colour: the even-harmonic term squares the soft-clipped signal, not the raw driven one, so the stage is bounded for any input (it reached about +65 dBFS at +48 dB Input with Compress off). Small signals sound the same.
+  - C1, the player kept a raw pointer to the last snapshot between blocks and read it; a song set while the device was released freed it at once. It now keeps only the last schedule hash, and the metronome takes the bar length from the block's own snapshot.
+  - C2, `AudioLog::write()` reads the capacity again under its lock (a zero capacity divided by zero); `setCapacity()` copies nothing from an empty log; `copyLast()` sizes its output before taking the lock, so the audio thread never skips a block for an allocation (M5).
+  - H3, a new browser preview is published before the old one is retired, the order `setProject()` already used.
+  - H4, an open loop recording's start beat, length in beats and length in samples are atomics: the audio thread sets them and the message thread reads them for progress.
+  - H7, held song notes are tracked per MIDI channel, and stop, seek, schedule edits and the loop end send each note-off on its own channel. Notes in groups 1 to 15 no longer hang in synths that honour channels.
+  - H1, `juce::ScopedNoDenormals` around `ProjectPlayer::process()` (so offline export, freeze and bounce too) and `EngineProcessor::process()`.
+  - CI: a `sanitizers` job builds the core, model, DSP and engine tests with GCC under AddressSanitizer plus UndefinedBehaviorSanitizer (all tests), and under ThreadSanitizer (the cross-thread tests).
+- **Consequences:**
+  - Tests: `tests/dsp/DynamicsTests.cpp` (colour bounded at full drive), `tests/dsp/AudioLogTests.cpp` (memory turned off while writing), `tests/engine/RealTimeSafetyTests.cpp` (C1, H3, H4), `tests/engine/ProjectPlayerTests.cpp` (denormals flushed, note group releases). The CLAP test synth now ends a note only on its own channel, like a multitimbral synth.
+  - Not changed: with Colour at 0 the FET passes its Input gain straight through (up to +48 dB), as a gain knob does. There is still no output guard on the device output.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

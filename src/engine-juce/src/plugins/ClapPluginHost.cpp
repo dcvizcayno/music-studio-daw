@@ -777,7 +777,8 @@ namespace ms::engine
         {
             auto& r = *static_cast<Reader*> (st->ctx);
             const auto n = static_cast<std::size_t> (std::min<std::uint64_t> (size, r.bytes->size() - r.pos));
-            std::memcpy (buffer, r.bytes->data() + r.pos, n);  // n == 0 means end of stream
+            if (n > 0)   // n == 0 means end of stream (and an empty state has no data pointer to copy from)
+                std::memcpy (buffer, r.bytes->data() + r.pos, n);
             r.pos += n;
             return static_cast<std::int64_t> (n);
         };

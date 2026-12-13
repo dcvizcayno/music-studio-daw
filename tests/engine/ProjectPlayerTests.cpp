@@ -519,6 +519,68 @@ namespace
     }
 }
 
+TEST_CASE ("Stop, seek and loop end release plugin notes on their note group's channel", "[player][plugins][groups]")
+{
+    // Audit H7: held notes were tracked per key only and released on MIDI channel 1, so a note in
+    // group 1..15 (channel 2..16) hung in any synth that honours channels.
+    const juce::ScopedJuceInitialiser_GUI juce;
+
+    auto song = pluginSong ({});
+    song.loopEnabled = false;
+    auto& note = song.patterns.back().notes.begin()->second.front();
+    note.lengthBeats = 16.0;   // still sounding when we stop or seek
+    note.group = 3;
+
+    const int quarterSecond = static_cast<int> (0.25 * sr / block);
+    auto lastBlockPeak = [] (const Render& r)
+    {
+        float p = 0.0f;
+        for (size_t i = r.left.size() - block; i < r.left.size(); ++i)
+            p = std::max (p, std::fabs (r.left[i]));
+        return p;
+    };
+
+    SECTION ("stop")
+    {
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+        REQUIRE (lastBlockPeak (render (player, quarterSecond)) > 0.01f);
+        player.stop();
+        CHECK (lastBlockPeak (render (player, quarterSecond)) == 0.0f);
+    }
+    SECTION ("seek past the note's end")
+    {
+        song.patterns.back().notes.begin()->second.front().lengthBeats = 2.0;
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+        REQUIRE (lastBlockPeak (render (player, quarterSecond)) > 0.01f);
+        player.setPlayheadBeat (8.0);
+        CHECK (lastBlockPeak (render (player, quarterSecond)) == 0.0f);
+    }
+    SECTION ("loop end")
+    {
+        // Loop beats 0..2 at 120 BPM; the note starts on beat 1 and runs past the loop end. After the
+        // wrap, beats 0..1 hold no note, so 1.25 s in (beat 0.5 of the second pass) must be silent.
+        auto& n = song.patterns.back().notes.begin()->second.front();
+        n.startBeat = 1.0;
+        n.lengthBeats = 4.0;
+        song.loopEnabled = true;
+        song.loopStartBeat = 0.0;
+        song.loopEndBeat = 2.0;
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+        REQUIRE (lastBlockPeak (render (player, static_cast<int> (0.75 * sr / block))) > 0.01f);
+        CHECK (lastBlockPeak (render (player, static_cast<int> (0.5 * sr / block))) == 0.0f);
+        CHECK (player.loopCount() == 1);
+    }
+}
+
 TEST_CASE ("ProjectPlayer restores plugin state from the song and captures it back", "[player][plugins][state]")
 {
     const juce::ScopedJuceInitialiser_GUI juce;
@@ -807,6 +869,43 @@ TEST_CASE ("Input monitoring plays the input through the track's channel", "[pla
     CHECK (peakWith (model::InputMonitor::armed, true) > 0.01f);
     CHECK (peakWith (model::InputMonitor::always, false) > 0.01f);
 }
+
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+TEST_CASE ("The player flushes denormals to zero while it renders, and only then", "[player][denormals]")
+{
+    // Audit H1: decaying tails reach subnormal floats, which cost many times the CPU on x86.
+    // A subnormal input monitored through a channel must come out as exact zero.
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    auto song = model::Project::createDemo();
+    REQUIRE (song.mixer.size() > 1);
+    const auto track = song.addTrack ("Mic");
+    song.findTrack (track)->mixerChannel = 1;
+    song.findTrack (track)->monitor = model::InputMonitor::always;
+    player.setProject (song);
+
+    volatile float tiny = 1.0e-39f;   // below FLT_MIN: subnormal
+    REQUIRE (std::fpclassify (static_cast<float> (tiny)) == FP_SUBNORMAL);
+    std::vector<float> in (block, static_cast<float> (tiny)), l (block), r (block);
+    const float* ins[1] { in.data() };
+    float* outs[2] { l.data(), r.data() };
+    const juce::MidiBuffer none;
+    for (int b = 0; b < 8; ++b)
+    {
+        std::fill (l.begin(), l.end(), 0.0f);
+        std::fill (r.begin(), r.end(), 0.0f);
+        player.process (outs, 2, block, none, ins, 1);
+    }
+    for (int i = 0; i < block; ++i)
+    {
+        CHECK (std::fpclassify (l[static_cast<size_t> (i)]) != FP_SUBNORMAL);
+        CHECK (std::fpclassify (r[static_cast<size_t> (i)]) != FP_SUBNORMAL);
+    }
+    // The caller's floating-point mode is restored afterwards.
+    volatile float half = 0.5f;
+    CHECK (std::fpclassify (static_cast<float> (tiny * half)) == FP_SUBNORMAL);
+}
+#endif
 
 namespace
 {

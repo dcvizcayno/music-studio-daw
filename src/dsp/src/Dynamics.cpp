@@ -58,7 +58,11 @@ namespace ms::dsp
                 // Drive grows with the amount; the curve keeps 6 dB of headroom so a hot signal rounds off
                 // instead of losing level.
                 const auto k = 1.0f + 2.0f * amount;
-                const auto shaped = 2.0f * std::tanh (k * x * 0.5f) / k + 0.12f * amount * x * x;
+                const auto soft = 2.0f * std::tanh (k * x * 0.5f) / k;   // |soft| <= 2/k for any input
+                // The even-harmonic asymmetry squares the already rounded signal, never the raw input:
+                // squaring x itself let +48 dB of Input drive reach +65 dBFS (speaker safety). Small
+                // signals sound the same as before, since soft ~ x there.
+                const auto shaped = soft + 0.12f * amount * soft * soft;
                 // Remove the DC the asymmetric term adds (one-pole high-pass near 5 Hz).
                 const auto y = shaped - dcIn + dc * (1.0f - dcCoef);
                 dcIn = shaped;
