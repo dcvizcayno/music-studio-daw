@@ -128,8 +128,8 @@ add_executable(ms_video_tests app/VideoTests.cpp)
 target_link_libraries(ms_video_tests PRIVATE ms_video ms_songfile Catch2::Catch2WithMain)
 catch_discover_tests(ms_video_tests)
 
-# Setup settings: folders, buffer readouts, wireless device warning.
-add_executable(ms_setup_tests app/SetupSettingsTests.cpp)
+# Setup settings: folders, buffer readouts, wireless device warning; stored credentials (audit H8).
+add_executable(ms_setup_tests app/SetupSettingsTests.cpp app/SecretsTests.cpp)
 target_link_libraries(ms_setup_tests PRIVATE ms_setup Catch2::Catch2WithMain)
 catch_discover_tests(ms_setup_tests)
 

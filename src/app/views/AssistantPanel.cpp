@@ -1,12 +1,9 @@
 #include "AssistantPanel.h"
 
 #include "../AnalysisTools.h"
+#include "../Secrets.h"
 
 #include <algorithm>
-
-#if JUCE_MAC || JUCE_LINUX || JUCE_BSD
- #include <sys/stat.h>
-#endif
 
 namespace ms::app
 {
@@ -23,13 +20,24 @@ namespace ms::app
         o.osxLibrarySubFolder = "Application Support";
         o.storageFormat = juce::PropertiesFile::storeAsXML;
         props = std::make_unique<juce::PropertiesFile> (o);
+
+        // Keys an earlier version wrote as plain text are encrypted on first start (audit H8).
+        bool moved = false;
+        for (const auto* key : { "apiKey", "localApiKey" })
+            if (secrets::needsMigration (*props, key))
+            {
+                secrets::write (*props, key, props->getValue (key));
+                moved = true;
+            }
+        if (moved)
+            secrets::save (*props);
     }
 
     juce::File AssistantSettingsStore::file() const { return props->getFile(); }
 
     bool AssistantSettingsStore::keyFromEnvironment() const
     {
-        return props->getValue ("apiKey").isEmpty()
+        return secrets::read (*props, "apiKey").isEmpty()
             && juce::SystemStats::getEnvironmentVariable ("ANTHROPIC_API_KEY", {}).isNotEmpty();
     }
 
@@ -61,7 +69,7 @@ namespace ms::app
         all.provider = props->getValue ("provider") == "local" ? AssistantSettings::Provider::local : AssistantSettings::Provider::claude;
 
         auto& s = all.claude;
-        s.apiKey = props->getValue ("apiKey");
+        s.apiKey = secrets::read (*props, "apiKey");
         if (s.apiKey.isEmpty())
             s.apiKey = juce::SystemStats::getEnvironmentVariable ("ANTHROPIC_API_KEY", {});
         const auto model = props->getValue ("model", s.model);
@@ -72,7 +80,7 @@ namespace ms::app
         auto& l = all.local;
         l.baseUrl = props->getValue ("localBaseUrl", l.baseUrl);
         l.model = props->getValue ("localModel", l.model);
-        l.apiKey = props->getValue ("localApiKey");
+        l.apiKey = secrets::read (*props, "localApiKey");
         l.allowRemote = props->getBoolValue ("localAllowRemote", false);
         return all;
     }
@@ -81,18 +89,14 @@ namespace ms::app
     {
         const auto& s = all.claude;
         props->setValue ("provider", all.provider == AssistantSettings::Provider::local ? "local" : "claude");
-        props->setValue ("apiKey", s.apiKey.trim());
+        secrets::write (*props, "apiKey", s.apiKey.trim());
         props->setValue ("model", s.model);
         props->setValue ("effort", s.effort);
         props->setValue ("localBaseUrl", all.local.baseUrl.trim());
         props->setValue ("localModel", all.local.model.trim());
-        props->setValue ("localApiKey", all.local.apiKey.trim());
+        secrets::write (*props, "localApiKey", all.local.apiKey.trim());
         props->setValue ("localAllowRemote", all.local.allowRemote);
-        props->saveIfNeeded();
-       #if JUCE_MAC || JUCE_LINUX || JUCE_BSD
-        // The keys are credentials: owner read/write only.
-        ::chmod (props->getFile().getFullPathName().toRawUTF8(), 0600);
-       #endif
+        secrets::save (*props);   // the keys are credentials: see Secrets.h
     }
 
     bool AssistantSettingsStore::option (const juce::String& key, bool fallback) const
@@ -103,10 +107,7 @@ namespace ms::app
     void AssistantSettingsStore::setOption (const juce::String& key, bool value)
     {
         props->setValue (key, value);
-        props->saveIfNeeded();
-       #if JUCE_MAC || JUCE_LINUX || JUCE_BSD
-        ::chmod (props->getFile().getFullPathName().toRawUTF8(), 0600);
-       #endif
+        secrets::save (*props);
     }
 
     // ------------------------------------------------------------------------- log

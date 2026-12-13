@@ -369,14 +369,14 @@ namespace ms::assistant
 
     ModelResponse AnthropicClient::complete (const ModelRequest& request, const std::atomic<bool>& cancel)
     {
-        if (settings.apiKey.trim().isEmpty())
+        if (headerValue (settings.apiKey).isEmpty())
             return { {}, false, false, "Add your Anthropic API key in Assistant settings first." };
 
         const auto body = buildRequestBody (request, settings);
 
         juce::String headers;
         headers << "Content-Type: application/json\r\n"
-                << "x-api-key: " << settings.apiKey.trim() << "\r\n"
+                << "x-api-key: " << headerValue (settings.apiKey) << "\r\n"
                 << "anthropic-version: " << apiVersion;
         if (usesServerFallback (settings.model))
             headers << "\r\nanthropic-beta: " << fallbackBeta;

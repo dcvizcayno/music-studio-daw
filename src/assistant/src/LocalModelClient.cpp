@@ -745,8 +745,8 @@ namespace ms::assistant
         if (const auto problem = s.checkUrl(); problem.isNotEmpty())
             return problem;
         juce::String headers;
-        if (s.apiKey.trim().isNotEmpty())
-            headers << "Authorization: Bearer " << s.apiKey.trim();
+        if (headerValue (s.apiKey).isNotEmpty())
+            headers << "Authorization: Bearer " << headerValue (s.apiKey);
         int status = 0;
         auto stream = juce::URL (s.modelsUrl()).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
                                                                         .withExtraHeaders (headers)
@@ -783,8 +783,8 @@ namespace ms::assistant
 
         const auto body = buildRequestBody (request, settings);
         juce::String headers = "Content-Type: application/json";
-        if (settings.apiKey.trim().isNotEmpty())
-            headers << "\r\nAuthorization: Bearer " << settings.apiKey.trim();
+        if (headerValue (settings.apiKey).isNotEmpty())
+            headers << "\r\nAuthorization: Bearer " << headerValue (settings.apiKey);
 
         juce::WebInputStream stream (juce::URL (settings.chatUrl()).withPOSTData (body), true);
         stream.withExtraHeaders (headers).withConnectionTimeout (requestTimeoutMs);
