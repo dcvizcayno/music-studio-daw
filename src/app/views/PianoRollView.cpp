@@ -24,6 +24,15 @@ namespace ms::app
         constexpr int controllerIdBase = 1000;   // laneBox id = base + CC number (or pitch bend lane)
         constexpr int resizeHandle = 6;
 
+        /** An articulation's colour from its map ("#5EB1F6"), adjusted for the look; `fallback` when it has none. */
+        juce::Colour articulationColour (const model::articulation::Articulation& a, juce::Colour fallback)
+        {
+            const auto text = juce::String::fromUTF8 (a.colour.c_str()).trim().trimCharactersAtStart ("#");
+            if (text.length() != 6 || ! text.containsOnly ("0123456789abcdefABCDEF"))
+                return fallback.brighter (0.6f);
+            return contentColour (0xff000000u | static_cast<std::uint32_t> (text.getHexValue32()));
+        }
+
         bool isBlackKey (int key)
         {
             const auto n = key % 12;
@@ -269,6 +278,7 @@ namespace ms::app
             // Notes
             const auto* inst = song.findInstrument (owner.studio.selectedInstrument());
             const auto c = inst != nullptr ? contentColour (inst->colour) : colour::accent;
+            const auto* map = inst != nullptr && inst->articulationMap ? &*inst->articulationMap : nullptr;
             if (const auto* list = owner.notes())
                 for (const auto& n : *list)
                 {
@@ -312,11 +322,42 @@ namespace ms::app
                         g.setColour (colour::warning);
                         g.fillRoundedRectangle (r.withWidth (std::min (4.0f, r.getWidth())), 1.5f);
                     }
+                    const auto* technique = map != nullptr && ! n.articulation.empty() ? map->find (n.articulation) : nullptr;
                     if (r.getWidth() > 28.0f && owner.rowHeight >= 12)
                     {
                         g.setColour (colour::canvas.withAlpha (0.85f));
                         g.setFont (font (type::caption - 1.0f, Weight::semibold));
-                        g.drawText (keyLabel (inst, n.key), r.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
+                        auto text = keyLabel (inst, n.key);
+                        if (technique != nullptr)
+                            text << "  " << juce::String::fromUTF8 (technique->label.c_str());
+                        g.drawText (text, r.reduced (4.0f, 0.0f), juce::Justification::centredLeft, true);
+                    }
+                    if (map != nullptr)
+                    {
+                        // Articulations (ADR-0106): a bar in the technique's colour along the top, and a dot
+                        // per colour (add-on) at the end. A technique the map lacks shows as a warning bar.
+                        if (! n.articulation.empty())
+                        {
+                            const auto bar = technique != nullptr ? articulationColour (*technique, c) : colour::warning;
+                            const auto h = std::min (3.0f, r.getHeight() * 0.3f);
+                            g.setColour (colour::canvas.withAlpha (0.7f));   // keeps the bar apart from a note of a like colour
+                            g.fillRect (r.getX() + 1.0f, r.getY() + h, r.getWidth() - 2.0f, 1.0f);
+                            g.setColour (bar);
+                            g.fillRoundedRectangle (r.withHeight (h), 1.5f);
+                        }
+                        if (n.articulationAddOns)
+                        {
+                            auto x = r.getRight() - 5.0f;
+                            for (const auto& id : *n.articulationAddOns)
+                            {
+                                if (x < r.getX() + 4.0f)
+                                    break;
+                                const auto* a = map->find (id);
+                                g.setColour (a != nullptr ? articulationColour (*a, c) : colour::warning);
+                                g.fillEllipse (x - 2.0f, r.getBottom() - 6.0f, 4.0f, 4.0f);
+                                x -= 6.0f;
+                            }
+                        }
                     }
                 }
 
@@ -1693,7 +1734,9 @@ namespace ms::app
             humanizeLight = 40, humanizeMore, fitToKey,
             addNoteHere = 50, pasteHere, selectAll, deleteNote, duplicateNotes, copyNotes, cutNotes,
             showAllGhosts = 70, hideAllGhosts, ghostBase = 100,  // + instrument index
-            triadBase = 5000, seventhBase = 5010                 // + scale degree
+            triadBase = 5000, seventhBase = 5010,                // + scale degree
+            articulationKeep = 6000, articulationBase = 6001,    // + technique index (ADR-0106)
+            colourKeep = 6400, colourNone = 6401, colourBase = 6500   // + add-on index
         };
         constexpr int swingPercents[] { 55, 60, 67, 75 };
     }
@@ -1853,6 +1896,9 @@ namespace ms::app
             m.addItem (deleteNote, selection.size() > 1 ? "Delete selected notes" : "Delete note");
         }
         m.addItem (selectAll, "Select all");
+        if (const auto* inst = song.findInstrument (studio.selectedInstrument());
+            inst != nullptr && inst->articulationMap && ! selection.empty())
+            m.addSubMenu ("Articulation", articulationMenu (*inst->articulationMap));
         m.addSeparator();
         addEditItems (m);
 
@@ -1949,8 +1995,129 @@ namespace ms::app
                     v.grid->repaint();
                 }
             }
+            else if (r >= articulationKeep && r < colourBase + 256)
+                v.applyArticulation (r);
             else
                 v.performEdit (r);
+        });
+    }
+
+    juce::PopupMenu PianoRollView::articulationMenu (const model::articulation::Map& map)
+    {
+        // Ticks show what every selected note asks for.
+        std::optional<std::string> technique;
+        std::optional<std::optional<std::vector<std::string>>> addOns;
+        bool sameTechnique = true, sameAddOns = true;
+        if (const auto* list = notes())
+            for (const auto& n : *list)
+                if (selection.count (n.id) > 0)
+                {
+                    if (! technique) technique = n.articulation;
+                    else sameTechnique = sameTechnique && *technique == n.articulation;
+                    if (! addOns) addOns = n.articulationAddOns;
+                    else sameAddOns = sameAddOns && *addOns == n.articulationAddOns;
+                }
+        juce::PopupMenu m;
+        m.addSectionHeader ("Technique (one at a time)");
+        m.addItem (articulationKeep, "Keep the one before", true, sameTechnique && technique && technique->empty());
+        struct ColourItem { int id; juce::String label; bool on; };
+        std::vector<ColourItem> colours;
+        for (size_t i = 0; i < map.articulations.size(); ++i)
+        {
+            const auto& a = map.articulations[i];
+            const auto label = juce::String::fromUTF8 (a.label.c_str())
+                               + (a.remoteTrigger.empty() ? juce::String() : "   (" + juce::String::fromUTF8 (a.remoteTrigger.c_str()) + ")");
+            if (map.isAddOn (a.id))
+            {
+                const bool on = sameAddOns && addOns && *addOns && std::find ((*addOns)->begin(), (*addOns)->end(), a.id) != (*addOns)->end();
+                colours.push_back ({ colourBase + static_cast<int> (i), label, on });
+            }
+            else
+            {
+                m.addItem (articulationBase + static_cast<int> (i), label, true, sameTechnique && technique && *technique == a.id);
+            }
+        }
+        if (! colours.empty())
+        {
+            m.addSeparator();
+            m.addSectionHeader ("Colours (they stack)");
+            m.addItem (colourKeep, "Keep the ones before", true, sameAddOns && addOns && ! *addOns);
+            m.addItem (colourNone, "None", true, sameAddOns && addOns && *addOns && (*addOns)->empty());
+            for (const auto& item : colours)
+                m.addItem (item.id, item.label, true, item.on);
+        }
+        return m;
+    }
+
+    void PianoRollView::applyArticulation (int r)
+    {
+        const auto* inst = studio.project().findInstrument (studio.selectedInstrument());
+        if (inst == nullptr || ! inst->articulationMap || selection.empty())
+            return;
+        const auto& map = *inst->articulationMap;
+        auto index = [&map] (int base, int item) -> const model::articulation::Articulation*
+        {
+            const auto i = static_cast<size_t> (item - base);
+            return i < map.articulations.size() ? &map.articulations[i] : nullptr;
+        };
+        std::function<void (model::Note&)> change;
+        juce::String what;
+        if (r == articulationKeep)
+        {
+            change = [] (model::Note& n) { n.articulation.clear(); };
+            what = "Technique: keep the one before on";
+        }
+        else if (r >= articulationBase && r < colourKeep)
+        {
+            const auto* a = index (articulationBase, r);
+            if (a == nullptr)
+                return;
+            change = [id = a->id] (model::Note& n) { n.articulation = id; };
+            what = juce::String::fromUTF8 (a->label.c_str()) + " on";
+        }
+        else if (r == colourKeep)
+        {
+            change = [] (model::Note& n) { n.articulationAddOns.reset(); };
+            what = "Colours: keep the ones before on";
+        }
+        else if (r == colourNone)
+        {
+            change = [] (model::Note& n) { n.articulationAddOns = std::vector<std::string> {}; };
+            what = "No colours on";
+        }
+        else
+        {
+            const auto* a = index (colourBase, r);
+            if (a == nullptr)
+                return;
+            // Toggles the colour on every selected note: on unless all of them already have it.
+            bool allHave = true;
+            if (const auto* list = notes())
+                for (const auto& n : *list)
+                    if (selection.count (n.id) > 0)
+                        allHave = allHave && n.articulationAddOns
+                                  && std::find (n.articulationAddOns->begin(), n.articulationAddOns->end(), a->id) != n.articulationAddOns->end();
+            change = [id = a->id, allHave] (model::Note& n)
+            {
+                auto list = n.articulationAddOns.value_or (std::vector<std::string> {});
+                list.erase (std::remove (list.begin(), list.end(), id), list.end());
+                if (! allHave)
+                    list.push_back (id);
+                n.articulationAddOns = std::move (list);
+            };
+            what = juce::String::fromUTF8 (a->label.c_str()) + (allHave ? " off on" : " on");
+        }
+        transform (what, [&change] (auto& l, const auto& ids)
+        {
+            int changed = 0;
+            for (auto& n : l)
+                if (ids.count (n.id) > 0)
+                {
+                    const auto before = n;
+                    change (n);
+                    changed += n == before ? 0 : 1;
+                }
+            return changed;
         });
     }
 
