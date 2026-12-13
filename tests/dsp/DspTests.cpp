@@ -506,6 +506,7 @@ TEST_CASE ("soft clipper never passes its ceiling and leaves quiet audio alone",
     CHECK (fx->gainReductionDb() < -6.0f);
 
     auto clean = make (EffectType::softClipper);
+    set (*clean, "oversample", 0.0f);   // sample for sample; the oversampled path is tested below
     auto q = sine (48000.0, 0.2, 100.0, 0.1f);   // -20 dBFS, below the knee
     const auto dry = q.l;
     run (*clean, q);
@@ -515,9 +516,67 @@ TEST_CASE ("soft clipper never passes its ceiling and leaves quiet audio alone",
 
     // Softness 0 is a hard clip at the ceiling; 1 starts rounding at half the ceiling.
     auto hard = make (EffectType::softClipper);
+    set (*hard, "oversample", 0.0f);
     set (*hard, "softness", 0.0f);
     set (*hard, "ceiling", 0.0f);
     auto h = sine (48000.0, 0.1, 100.0, 0.9f);
     run (*hard, h);
     CHECK (peakDb (h.l) == Approx (20.0f * std::log10 (0.9f)).margin (0.01f));
+}
+
+
+namespace
+{
+    /** Level in dB of one frequency in the second half of x (a single-bin DFT). */
+    double toneDb (const std::vector<float>& x, double freq, double sr = 48000.0)
+    {
+        double re = 0.0, im = 0.0;
+        const auto start = x.size() / 2;
+        for (size_t i = start; i < x.size(); ++i)
+        {
+            const auto w = 2.0 * std::numbers::pi * freq * static_cast<double> (i) / sr;
+            re += x[i] * std::cos (w);
+            im -= x[i] * std::sin (w);
+        }
+        const auto n = static_cast<double> (x.size() - start);
+        return 20.0 * std::log10 (std::max (1.0e-12, 2.0 * std::sqrt (re * re + im * im) / n));
+    }
+}
+
+TEST_CASE ("soft clipper oversampling folds back far less, keeps the ceiling and reports its delay", "[dsp][fx]")
+{
+    // A 7 kHz tone driven hard: its 5th harmonic (35 kHz) folds back to 13 kHz without oversampling.
+    auto run7k = [] (bool oversample, float& peak, int& latency)
+    {
+        auto fx = make (EffectType::softClipper);
+        set (*fx, "drive", 18.0f);
+        set (*fx, "ceiling", -1.0f);
+        set (*fx, "oversample", oversample ? 1.0f : 0.0f);
+        latency = fx->latencySamples();
+        auto s = sine (48000.0, 0.25, 7000.0, 0.5f);
+        run (*fx, s);
+        peak = peakDb (s.l);
+        return toneDb (s.l, 13000.0) - toneDb (s.l, 7000.0);
+    };
+    float peakPlain = 0.0f, peakOver = 0.0f;
+    int latencyPlain = -1, latencyOver = -1;
+    const auto aliasPlain = run7k (false, peakPlain, latencyPlain);
+    const auto aliasOver = run7k (true, peakOver, latencyOver);
+    INFO ("fold-back plain " << aliasPlain << " dB, oversampled " << aliasOver << " dB");
+    CHECK (aliasPlain > -40.0);
+    CHECK (aliasOver < aliasPlain - 15.0);
+    CHECK (peakOver <= -1.0f + 1.0e-3f);
+    CHECK (latencyPlain == 0);
+    CHECK (latencyOver == 16);
+
+    // New soft clippers oversample; quiet audio comes through unchanged, 16 samples later.
+    auto fx = make (EffectType::softClipper);
+    CHECK (fx->latencySamples() == 16);
+    auto q = sine (48000.0, 0.1, 440.0, 0.1f);
+    const auto dry = q.l;
+    run (*fx, q);
+    float worst = 0.0f;
+    for (size_t i = 200; i < q.l.size(); ++i)
+        worst = std::max (worst, std::fabs (q.l[i] - dry[i - 16]));
+    CHECK (worst < 2.0e-3f);
 }

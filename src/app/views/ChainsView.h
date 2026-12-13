@@ -9,8 +9,9 @@ namespace ms::app
     /** Signal chains (ADR-0093): a mode of the mixer, like Stage and Frequency. A list of the roles
         that have a starting chain; the picked one's inserts in order, its bus, pan, level and
         sends; the four default buses with how many channels feed each and the switch that loads
-        chains on new channels; and what the selected mixer channel is taken for. Chains are edited
-        in the signal chains file (the Edit file button), not here. */
+        chains on new channels; and what the selected mixer channel is taken for. The picked chain's
+        inserts can be added, moved, switched and removed here, or taken from the selected channel
+        (ADR-0099); every edit is saved to the user's signal chains file at once. */
     class ChainsView final : public juce::Component,
                              private Studio::Listener
     {
@@ -32,6 +33,13 @@ namespace ms::app
         /** Picks a role in the list by its id ("leadVocal"); for screenshots and tests. */
         void showRole (const std::string& roleId);
 
+        // Editing the picked chain (ADR-0099). Each saves the user's file and returns the status line.
+        juce::String addStep (const std::string& effectId);
+        juce::String moveStep (int index, int delta);
+        juce::String toggleStep (int index);
+        juce::String removeStep (int index);
+        juce::String takeFromChannel (int channel);
+
     private:
         void projectChanged() override;
         void selectionChanged() override;
@@ -42,14 +50,19 @@ namespace ms::app
         void paintChain (juce::Graphics&, juce::Rectangle<int>);
         void paintBuses (juce::Graphics&, juce::Rectangle<int>);
         void paintChannel (juce::Graphics&, juce::Rectangle<int>);
+        juce::String editPicked (const std::function<bool (model::chains::Chain&)>&, const juce::String& done);
+        void showStepMenu (int index);
+        void showAddMenu();
 
         Studio& studio;
         int pickedIndex = 0;
         int firstRow = 0;   ///< the list scrolls by whole rows
         juce::Rectangle<int> busesCard, channelCard;
+        std::vector<juce::Rectangle<int>> insertCards;   ///< where each insert of the picked chain was drawn
         ui::PillToggle autoToggle { "Load on new channels", ui::colour::accent };
         juce::TextButton setUpButton { "Set up the song now" }, busesOnlyButton { "Buses only" },
-                         editButton { "Edit the chains file..." }, reloadButton { "Reload" }, thisChannelButton { "Load on this channel" };
+                         editButton { "Edit the chains file..." }, reloadButton { "Reload" }, thisChannelButton { "Load on this channel" },
+                         addStepButton { "+ Add effect" }, takeButton { "Take from this channel" };
 
         static constexpr int listWidth = 220, rowHeight = 28;
 

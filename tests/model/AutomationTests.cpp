@@ -171,7 +171,7 @@ TEST_CASE ("Trim offsets the whole curve without touching its points (ADR-0091)"
 
     AutomationLane fx;
     fx.target = AutomationTarget::effectParam;
-    fx.param = "mix";   // a built-in parameter: no trim
+    fx.param = "mix";   // a built-in parameter: no trim without its range (ADR-0099)
     fx.trim = 0.5f;
     CHECK_FALSE (canTrim (fx));
     CHECK (trimmed (fx, 0.2f) == 0.2f);
@@ -214,4 +214,49 @@ TEST_CASE ("Lanes sit under the first track that plays their channel (ADR-0091)"
     CHECK (owners[1] == -1);   // a bus no track plays: below the tracks
     CHECK (owners[2] == -1);   // the master
     (void) b;
+}
+
+TEST_CASE ("Trim works on built-in effect settings as a share of their range", "[automation][trim]")
+{
+    AutomationLane mix;
+    mix.target = AutomationTarget::effectParam;
+    mix.param = "mix";
+    const ParamRange percent { 0.0f, 1.0f, false };
+    CHECK (canTrim (mix, &percent));
+    mix.trim = trimFor (mix, 0.4f, 0.6f, &percent);
+    CHECK_THAT (mix.trim, WithinAbs (0.2, 1.0e-5));
+    CHECK_THAT (trimmed (mix, 0.4f, &percent), WithinAbs (0.6, 1.0e-5));
+    CHECK_THAT (trimmed (mix, 0.95f, &percent), WithinAbs (1.0, 1.0e-6));   // clamped to the range
+
+    // A frequency moves by octaves: one octave up is one octave up wherever the curve is.
+    AutomationLane cutoff = mix;
+    cutoff.param = "lowCut";
+    cutoff.trim = 0.0f;
+    const ParamRange hz { 20.0f, 20480.0f, true };   // ten octaves
+    cutoff.trim = trimFor (cutoff, 200.0f, 400.0f, &hz);
+    CHECK_THAT (cutoff.trim, WithinAbs (0.1, 1.0e-4));
+    CHECK_THAT (trimmed (cutoff, 1000.0f, &hz), WithinAbs (2000.0, 0.5));
+    CHECK_THAT (trimmed (cutoff, 15000.0f, &hz), WithinAbs (20480.0, 0.5));
+
+    // A broken range is no range.
+    const ParamRange bad { 0.0f, 1.0f, true };
+    CHECK_FALSE (canTrim (cutoff, &bad));
+
+    // The engine's lanes take the trim when it is given the range.
+    Project p;
+    p.mixer.resize (2);
+    AutomationLane lane = mix;
+    lane.id = p.newId();
+    lane.channel = 1;
+    lane.mode = AutomationMode::trim;
+    lane.trim = 0.1f;
+    lane.points = { { 0.0, 0.5f }, { 4.0, 0.7f } };
+    p.automation.push_back (lane);
+    const auto plain = autoclips::effectiveLanes (p);
+    REQUIRE (plain.size() == 1);
+    CHECK_THAT (plain[0].points[0].value, WithinAbs (0.5, 1.0e-6));
+    const auto withRange = autoclips::effectiveLanes (p, [] (const AutomationLane&) { return std::optional<ParamRange> (ParamRange { 0.0f, 1.0f, false }); });
+    REQUIRE (withRange.size() == 1);
+    CHECK_THAT (withRange[0].points[0].value, WithinAbs (0.6, 1.0e-6));
+    CHECK_THAT (withRange[0].points[1].value, WithinAbs (0.8, 1.0e-6));
 }

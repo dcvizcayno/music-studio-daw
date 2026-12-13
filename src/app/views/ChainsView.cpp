@@ -6,6 +6,9 @@
 #include <ms/dsp/Effects.h>
 #include <ms/model/Roles.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace ms::app
 {
     using namespace ui;
@@ -124,7 +127,26 @@ namespace ms::app
             if (report.changedSomething())
                 studio.checkpointFrom (std::move (before));
         };
-        for (auto* b : { static_cast<juce::Component*> (&autoToggle), static_cast<juce::Component*> (&setUpButton),
+        addStepButton.setTooltip ("Adds a built-in effect at the end of this chain (saved in your signal chains file)");
+        addStepButton.onClick = [this] { showAddMenu(); };
+        takeButton.setTooltip ("Makes this chain the selected channel's built-in effects, in order, with their settings");
+        takeButton.onClick = [this]
+        {
+            const auto c = currentChannel ? currentChannel() : -1;
+            const auto* chain = picked();
+            if (chain == nullptr)
+                return;
+            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Take the chain from this channel",
+                "Replace the " + roleName (chain->role) + " chain's inserts with this channel's built-in effects? Bus, pan and sends stay.",
+                "Replace", "Cancel", nullptr,
+                juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<ChainsView> (this), c] (int ok)
+                {
+                    if (ok == 1 && safe != nullptr)
+                        safe->studio.setMessage (safe->takeFromChannel (c));
+                }));
+        };
+        for (auto* b : { static_cast<juce::Component*> (&addStepButton), static_cast<juce::Component*> (&takeButton),
+                         static_cast<juce::Component*> (&autoToggle), static_cast<juce::Component*> (&setUpButton),
                          static_cast<juce::Component*> (&busesOnlyButton), static_cast<juce::Component*> (&editButton),
                          static_cast<juce::Component*> (&reloadButton), static_cast<juce::Component*> (&thisChannelButton) })
             addAndMakeVisible (b);
@@ -143,6 +165,10 @@ namespace ms::app
         autoToggle.setToggleState (studio.autoChainsOn(), juce::dontSendNotification);
         const auto c = currentChannel ? currentChannel() : -1;
         thisChannelButton.setEnabled (ch::untouched (studio.project(), c));
+        addStepButton.setVisible (picked() != nullptr);
+        takeButton.setVisible (picked() != nullptr);
+        takeButton.setEnabled (c > 0 && c < static_cast<int> (studio.project().mixer.size())
+                               && ! studio.project().mixer[static_cast<size_t> (c)].effects.empty());
         resized();
         repaint();
     }
@@ -192,10 +218,152 @@ namespace ms::app
         fileRow.removeFromRight (space::xs);
         editButton.setBounds (fileRow);
         thisChannelButton.setBounds (channelCard.reduced (space::md).removeFromBottom (size::controlHeight).removeFromLeft (170));
+
+        // On the "Inserts, in order" line, at the right.
+        auto main = getLocalBounds().withTrimmedLeft (listWidth).reduced (space::md);
+        auto insertsRow = main.withTrimmedTop (size::controlHeight + space::md).removeFromTop (16).withSizeKeepingCentre (main.getWidth(), 24);
+        takeButton.setBounds (insertsRow.removeFromRight (170));
+        insertsRow.removeFromRight (space::sm);
+        addStepButton.setBounds (insertsRow.removeFromRight (110));
+    }
+
+    juce::String ChainsView::editPicked (const std::function<bool (ch::Chain&)>& fn, const juce::String& done)
+    {
+        const auto* chain = picked();
+        if (chain == nullptr)
+            return "Pick a chain first.";
+        const auto role = chain->role;
+        auto set = studio.signalChains();
+        ch::Chain* target = nullptr;
+        for (auto& c : set.chains)
+            if (c.role == role)
+                target = &c;
+        if (target == nullptr || ! fn (*target))
+            return {};
+        const auto saved = signalChains::saveUserFile (studio.signalChainsFolder(), set);
+        if (saved.failed())
+            return saved.getErrorMessage();
+        studio.reloadSignalChains();
+        showRole (role);
+        refresh();
+        return done + ". Saved in your signal chains file.";
+    }
+
+    juce::String ChainsView::addStep (const std::string& effectId)
+    {
+        const auto type = dsp::effectTypeFromString (effectId);
+        if (! type)
+            return {};
+        return editPicked ([&] (ch::Chain& c)
+        {
+            if (static_cast<int> (c.inserts.size()) >= model::MixerChannel::maxEffects)
+                return false;
+            ch::Step step;
+            step.effect = effectId;
+            step.label = dsp::displayName (*type);
+            c.inserts.push_back (std::move (step));
+            return true;
+        }, "Added " + juce::String (dsp::displayName (*type)));
+    }
+
+    juce::String ChainsView::moveStep (int index, int delta)
+    {
+        return editPicked ([&] (ch::Chain& c)
+        {
+            const auto to = index + delta;
+            if (index < 0 || to < 0 || index >= static_cast<int> (c.inserts.size()) || to >= static_cast<int> (c.inserts.size()))
+                return false;
+            std::swap (c.inserts[static_cast<size_t> (index)], c.inserts[static_cast<size_t> (to)]);
+            return true;
+        }, "Moved the insert");
+    }
+
+    juce::String ChainsView::toggleStep (int index)
+    {
+        bool nowOff = false;
+        const auto line = editPicked ([&] (ch::Chain& c)
+        {
+            if (index < 0 || index >= static_cast<int> (c.inserts.size()))
+                return false;
+            auto& step = c.inserts[static_cast<size_t> (index)];
+            step.bypassed = ! step.bypassed;
+            nowOff = step.bypassed;
+            return true;
+        }, "Switched the insert");
+        return line.isEmpty() ? line : (nowOff ? "The insert now loads switched off" : "The insert now loads switched on") + line.fromFirstOccurrenceOf (".", true, false);
+    }
+
+    juce::String ChainsView::removeStep (int index)
+    {
+        return editPicked ([&] (ch::Chain& c)
+        {
+            if (index < 0 || index >= static_cast<int> (c.inserts.size()))
+                return false;
+            c.inserts.erase (c.inserts.begin() + index);
+            return true;
+        }, "Removed the insert");
+    }
+
+    juce::String ChainsView::takeFromChannel (int channel)
+    {
+        int plugins = 0;
+        auto steps = ch::stepsFrom (studio.project(), channel, &plugins);
+        if (steps.empty())
+            return plugins > 0 ? juce::String ("This channel has only plugin effects, which a chain file cannot hold.")
+                               : juce::String ("This channel has no effects to take.");
+        if (static_cast<int> (steps.size()) > model::MixerChannel::maxEffects)
+            steps.resize (static_cast<size_t> (model::MixerChannel::maxEffects));
+        for (auto& step : steps)
+            if (const auto type = dsp::effectTypeFromString (step.effect))
+            {
+                step.label = dsp::displayName (*type);
+                // Keep only what the file can read back: known settings inside their range.
+                std::map<std::string, float> kept;
+                for (const auto& spec : dsp::paramSpecs (*type))
+                    if (const auto it = step.params.find (spec.id); it != step.params.end() && std::isfinite (it->second))
+                        kept[spec.id] = std::clamp (it->second, spec.min, spec.max);
+                step.params = std::move (kept);
+            }
+        const auto count = static_cast<int> (steps.size());
+        auto line = editPicked ([&] (ch::Chain& c) { c.inserts = steps; return true; },
+                                "The chain is now this channel's " + juce::String (count) + (count == 1 ? " effect" : " effects"));
+        if (plugins > 0 && line.isNotEmpty())
+            line << " " << plugins << (plugins == 1 ? " plugin was" : " plugins were") << " left out.";
+        return line;
+    }
+
+    void ChainsView::showAddMenu()
+    {
+        juce::PopupMenu m;
+        for (const auto t : dsp::allEffectTypes)
+            m.addItem (dsp::displayName (t), [this, t] { studio.setMessage (addStep (dsp::toString (t))); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addStepButton));
+    }
+
+    void ChainsView::showStepMenu (int index)
+    {
+        const auto* chain = picked();
+        if (chain == nullptr || index < 0 || index >= static_cast<int> (chain->inserts.size()))
+            return;
+        const auto count = static_cast<int> (chain->inserts.size());
+        const auto off = chain->inserts[static_cast<size_t> (index)].bypassed;
+        juce::PopupMenu m;
+        m.addItem ("Move earlier", index > 0, false, [this, index] { studio.setMessage (moveStep (index, -1)); });
+        m.addItem ("Move later", index < count - 1, false, [this, index] { studio.setMessage (moveStep (index, 1)); });
+        m.addItem (off ? "Load switched on" : "Load switched off (until you need it)", [this, index] { studio.setMessage (toggleStep (index)); });
+        m.addSeparator();
+        m.addItem ("Remove from the chain", [this, index] { studio.setMessage (removeStep (index)); });
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
     }
 
     void ChainsView::mouseDown (const juce::MouseEvent& e)
     {
+        for (size_t i = 0; i < insertCards.size(); ++i)
+            if (insertCards[i].contains (e.getPosition()))
+            {
+                showStepMenu (static_cast<int> (i));
+                return;
+            }
         const auto list = listArea();
         if (! list.contains (e.getPosition()))
             return;
@@ -203,7 +371,7 @@ namespace ms::app
         if (row >= 0 && row < static_cast<int> (studio.signalChains().chains.size()))
         {
             pickedIndex = row;
-            repaint();
+            refresh();
         }
     }
 
@@ -281,6 +449,7 @@ namespace ms::app
     void ChainsView::paintChain (juce::Graphics& g, juce::Rectangle<int> r)
     {
         const auto* chain = picked();
+        insertCards.clear();
         if (chain == nullptr)
             return;
         const auto& set = studio.signalChains();
@@ -295,7 +464,7 @@ namespace ms::app
         chip (g, title, "Audio clips set to " + juce::String (juce::roundToInt (chain->trimTargetDb)) + " dBFS average", colour::line, colour::textDim);
 
         r.removeFromTop (space::md);
-        sectionLabel (g, r.removeFromTop (16), "Inserts, in order");
+        sectionLabel (g, r.removeFromTop (16), "Inserts, in order. Click one to move, switch or remove it");
         r.removeFromTop (space::xs);
         const auto cardHeight = 84;
         const auto gap = space::sm;
@@ -303,10 +472,18 @@ namespace ms::app
         const auto perRow = std::max (1, std::min (count, (r.getWidth() + gap) / (170 + gap)));
         const auto cardWidth = count > 0 ? (r.getWidth() - (perRow - 1) * gap) / perRow : 0;
         const auto rows = count > 0 ? (count + perRow - 1) / perRow : 0;
+        insertCards.clear();
+        if (count == 0)
+        {
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption));
+            g.drawText ("No inserts. Add an effect, or take them from a channel you set up by hand.", r.removeFromTop (24), juce::Justification::centredLeft);
+        }
         for (int i = 0; i < count; ++i)
         {
             const auto& step = chain->inserts[static_cast<size_t> (i)];
             const auto card = juce::Rectangle<int> (r.getX() + (i % perRow) * (cardWidth + gap), r.getY() + (i / perRow) * (cardHeight + gap), cardWidth, cardHeight);
+            insertCards.push_back (card);
             drawCard (g, card.toFloat(), colour::line, size::radius);
             auto inner = card.reduced (space::md, space::sm);
             const auto type = dsp::effectTypeFromString (step.effect);

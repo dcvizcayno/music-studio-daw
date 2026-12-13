@@ -151,3 +151,32 @@ TEST_CASE ("Grooves: triplet grooves set the pattern's time signature; samples a
     (void) grooves::apply (p, pattern, *funk, h);
     CHECK (p.findPattern (pattern)->steps == first);
 }
+
+TEST_CASE ("Grooves: an audition copy plays only the groove, twice from the start", "[grooves]")
+{
+    Project song;
+    const auto existing = song.addPattern ("Verse");
+    const auto track = song.addTrack ("Drums", TrackKind::midi);
+    (void) song.addPatternClip (track, existing, 8.0);
+    const auto tracksBefore = song.tracks.size();
+
+    auto copy = song;
+    const auto* money = grooves::findGroove ("money");
+    REQUIRE (money != nullptr);
+    const auto beats = grooves::makeAudition (copy, *money, {}, 2);
+    CHECK (beats == 8.0);   // one 4/4 bar, twice
+    REQUIRE (copy.tracks.size() == tracksBefore + 1);
+    for (const auto& c : copy.findTrack (track)->clips)
+        CHECK (c.muted);
+    const auto& added = copy.tracks.back();
+    REQUIRE (added.clips.size() == 2);
+    CHECK (added.clips[0].startBeat == 0.0);
+    CHECK (added.clips[1].startBeat == 4.0);
+    CHECK_FALSE (added.clips[0].muted);
+    const auto* pattern = copy.findPattern (added.clips[0].patternId);
+    REQUIRE (pattern != nullptr);
+    CHECK_FALSE (pattern->steps.empty());
+    // The real song is untouched.
+    CHECK (song.tracks.size() == tracksBefore);
+    CHECK_FALSE (song.findTrack (track)->clips.front().muted);
+}

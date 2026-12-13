@@ -1242,6 +1242,23 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0099: Review 1 gaps: groove audition, chain editing in the app, oversampled soft clipper, Trim for built-in settings
+
+- **Status:** Accepted (13 Dec 2026). Item 16 of the 13 Dec re-baseline: four gaps left open by increments 5, 6 and 4 of the Review 1 plan.
+- **Context:** The groove library could only write a groove into the pattern to hear it (ADR-0096). Signal chains could only be changed by editing the JSON file (ADR-0093). The soft clipper ran at the song's rate, so hard driving folded harmonics back as harsh tones (ADR-0092). Trim mode worked on volume, pan and plugin parameters but not on built-in effect settings, whose values are in their own units (ADR-0091).
+- **Decision:**
+  - Groove audition: `model::grooves::makeAudition` turns a copy of the song into one that plays only the groove (all clips muted, the groove twice on a new track), with the song's instruments, mixer and swing. The Groove library's Listen button renders it offline (`renderSong`) and plays it through the preview, so the song is never changed. Stop ends it.
+  - Chain editing: the Chains view's picked chain gets + Add effect, Take from this channel (`model::chains::stepsFrom`: the channel's built-in effects with settings and on/off; plugins are left out and counted), and a menu on each insert: move earlier or later, load switched on or off, remove. Every edit writes the user's `signal_chains.json` at once (`signalChains::toJson` and `saveUserFile`; `parse (toJson (set))` gives the same set) and reloads it.
+  - Soft clipper: a new `oversample` setting (on by default, so songs from before get it too). Four times oversampled with a 65-tap Blackman windowed-sinc low-pass up and down; exactly 16 samples of delay, reported through `latencySamples()` so the mixer's delay compensation covers it; the dry path waits the same 16 samples so Mix stays in phase. A plain clip at the ceiling after the down filter keeps the ceiling exact.
+  - Trim for built-in settings: `model::ParamRange` (min, max, logarithmic) passed to `canTrim`, `trimmed` and `trimFor`, and a range lookup passed to `effectiveLanes`. The trim is a share of the range, -1 to 1; logarithmic settings (frequencies, times) move by a share of their octaves, so one trim moves the whole curve by the same musical step. `engine::builtInRange` (header only, `ms/engine/ParamRanges.h`) knows both the model and the effects; switches cannot be trimmed. The lane shows the trim as a percentage.
+- **Consequences:**
+  - Chain edits are not part of the song's undo; they change a file shared by every song. Take from this channel asks first.
+  - Turning the soft clipper's oversampling on or off by automation changes its delay only when the mixer is next rebuilt (any song edit).
+  - The audition renders on the message thread: about a second of work for a two-bar groove with samples.
+  - Tests: `GroovesTests` (audition copy), `ExportTests` (audition renders sound, the muted song does not), `SignalChainFileTests` (edited set round trip and save), `SignalChainsTests` (steps from a channel), `DspTests` (fold-back at 13 kHz from a driven 7 kHz tone about 16 dB lower, ceiling kept, 16 samples of delay, quiet audio unchanged), `AutomationTests` (trim as a share of the range, octaves, broken ranges, engine lanes). Screenshots 85 (chain editing buttons) and 89 (Listen) taken again.
+
+---
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

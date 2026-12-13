@@ -22,6 +22,12 @@ namespace ms::app::signalChains
     /** Writes the built-in file to `folder` unless a copy is already there. Returns the file. */
     juce::File ensureUserFile (const juce::File& folder);
 
+    /** The set as JSON in the file's own layout (ADR-0099), for saving edits made in the app.
+        parse (toJson (set)) gives the same set back. */
+    [[nodiscard]] juce::String toJson (const model::chains::ChainSet&);
+    /** Writes the set as the user's copy in `folder`, replacing it. The result says why it failed. */
+    [[nodiscard]] juce::Result saveUserFile (const juce::File& folder, const model::chains::ChainSet&);
+
     /** The set to use: the user's copy when it exists and parses, otherwise the built-in one.
         `problems` gets what was left out of the user's copy. */
     [[nodiscard]] model::chains::ChainSet load (const juce::File& folder, juce::StringArray& problems);

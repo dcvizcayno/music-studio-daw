@@ -138,7 +138,10 @@ namespace ms::dsp
             P { "ceiling",  "Ceiling",  "dB", -12.0f, 0.0f, -0.3f },
             P { "softness", "Softness", "%",  0.0f, 1.0f, 0.5f },
             P { "output",   "Output",   "dB", -12.0f, 6.0f, 0.0f },
-            P { "mix",      "Mix",      "%",  0.0f, 1.0f, 1.0f } };
+            P { "mix",      "Mix",      "%",  0.0f, 1.0f, 1.0f },
+            // Four times oversampled (ADR-0099): fewer harsh fold-back tones when driven hard,
+            // 16 samples of delay that the mixer compensates. Songs from before it get it on too.
+            P { "oversample", "4x oversampling", "", 0.0f, 1.0f, 1.0f, false, true } };
 
         // ---------------------------------------------------------------------------------- EQ
         class Eq final : public Effect
@@ -923,12 +926,96 @@ namespace ms::dsp
             ceiling (0: a hard clip) down to the middle (1). It works on samples with no
             oversampling, so very high drive adds some aliasing; the limiter after it catches peaks
             between samples. */
+        /** Four times oversampling for the soft clipper (ADR-0099): a 65-tap windowed-sinc low-pass
+            (Blackman, cut at 90% of the original Nyquist) to go up and the same one to come down.
+            Linear phase, so the delay is exactly 32 + 32 samples at 4x = 16 at the song's rate. */
+        struct Oversampler4
+        {
+            static constexpr int factor = 4, taps = 65, latency = (taps - 1) / factor;   // 16
+            static constexpr int phaseTaps = (taps + factor - 1) / factor;               // 17
+
+            static const std::array<float, taps>& kernel() noexcept
+            {
+                static const auto k = []
+                {
+                    std::array<float, taps> h {};
+                    constexpr double fc = 0.9 * 0.5 / factor;   // cycles per sample at the 4x rate
+                    double sum = 0.0;
+                    for (int n = 0; n < taps; ++n)
+                    {
+                        const double m = n - (taps - 1) / 2.0;
+                        const double sinc = m == 0.0 ? 2.0 * fc : std::sin (2.0 * std::numbers::pi * fc * m) / (std::numbers::pi * m);
+                        const double w = 0.42 - 0.5 * std::cos (2.0 * std::numbers::pi * n / (taps - 1))
+                                       + 0.08 * std::cos (4.0 * std::numbers::pi * n / (taps - 1));
+                        h[static_cast<size_t> (n)] = static_cast<float> (sinc * w);
+                        sum += sinc * w;
+                    }
+                    for (auto& v : h)
+                        v = static_cast<float> (v / sum);
+                    return h;
+                }();
+                return k;
+            }
+
+            std::array<float, phaseTaps * 2> up {};   ///< recent input, doubled for contiguous reads
+            int upPos = 0;
+            std::array<float, taps * 2> down {};      ///< recent 4x samples, doubled
+            int downPos = 0;
+
+            void clear() noexcept { up.fill (0.0f); down.fill (0.0f); upPos = downPos = 0; }
+
+            /** One input sample in, four at the 4x rate out. */
+            void upsample (float x, float* out) noexcept
+            {
+                upPos = (upPos + phaseTaps - 1) % phaseTaps;
+                up[static_cast<size_t> (upPos)] = up[static_cast<size_t> (upPos + phaseTaps)] = x;
+                const auto& h = kernel();
+                const float* recent = up.data() + upPos;   // recent[i] = x[m - i]
+                for (int p = 0; p < factor; ++p)
+                {
+                    float acc = 0.0f;
+                    for (int i = 0; factor * i + p < taps; ++i)
+                        acc += h[static_cast<size_t> (factor * i + p)] * recent[i];
+                    out[p] = acc * static_cast<float> (factor);
+                }
+            }
+
+            /** Four samples at the 4x rate in, one at the song's rate out. */
+            float downsample (const float* in) noexcept
+            {
+                // The output is taken on the first of the four, the one that lines up with an
+                // input sample, so the delay is a whole 16 samples.
+                const auto& h = kernel();
+                float acc = 0.0f;
+                for (int p = 0; p < factor; ++p)
+                {
+                    downPos = (downPos + taps - 1) % taps;
+                    down[static_cast<size_t> (downPos)] = down[static_cast<size_t> (downPos + taps)] = in[p];
+                    if (p == 0)
+                    {
+                        const float* recent = down.data() + downPos;   // recent[j] = s[k - j]
+                        for (int j = 0; j < taps; ++j)
+                            acc += h[static_cast<size_t> (j)] * recent[j];
+                    }
+                }
+                return acc;
+            }
+        };
+
         class SoftClipper final : public Effect
         {
         public:
             SoftClipper() : Effect (EffectType::softClipper) {}
             void prepare (double, int) override { reset(); }
-            void reset() noexcept override { reduction.store (0.0f, std::memory_order_relaxed); }
+            void reset() noexcept override
+            {
+                reduction.store (0.0f, std::memory_order_relaxed);
+                for (auto& o : over) o.clear();
+                for (auto& d : dry) d.fill (0.0f);
+                dryPos = 0;
+            }
+
+            int latencySamples() const noexcept override { return oversampling() ? Oversampler4::latency : 0; }
 
             /** The curve on a level already divided by the ceiling: |result| < 1 always. */
             static float shape (float u, float knee) noexcept
@@ -948,20 +1035,54 @@ namespace ms::dsp
                 const auto knee = 1.0f - 0.5f * std::clamp (param (2), 0.0f, 1.0f);
                 const auto output = dbToGain (param (3));
                 const auto mix = std::clamp (param (4), 0.0f, 1.0f);
+                const auto os = oversampling();
                 float deepest = 0.0f;
                 float* io[2] = { l, r };
+                auto clip = [&] (float driven)
+                {
+                    const auto wet = shape (driven / ceiling, knee) * ceiling;
+                    if (std::fabs (driven) > 1.0e-6f)
+                        deepest = std::min (deepest, gainToDb (std::fabs (wet) / std::fabs (driven)));
+                    return wet;
+                };
                 for (int c = 0; c < 2; ++c)
+                {
+                    auto& o = over[static_cast<size_t> (c)];
+                    auto& d = dry[static_cast<size_t> (c)];
+                    auto pos = dryPos;
                     for (int i = 0; i < n; ++i)
                     {
                         const auto x = io[c][i];
-                        const auto driven = x * drive;
-                        const auto wet = shape (driven / ceiling, knee) * ceiling;
-                        if (std::fabs (driven) > 1.0e-6f)
-                            deepest = std::min (deepest, gainToDb (std::fabs (wet) / std::fabs (driven)));
-                        io[c][i] = (x * (1.0f - mix) + wet * mix) * output;
+                        float wet = 0.0f, original = x;
+                        if (os)
+                        {
+                            float fast[Oversampler4::factor];
+                            o.upsample (x * drive, fast);
+                            for (auto& v : fast)
+                                v = clip (v);
+                            // The filter can ring a hair past the ceiling; a plain clip keeps the promise.
+                            wet = std::clamp (o.downsample (fast), -ceiling, ceiling);
+                            // The dry signal waits as long as the filters take.
+                            original = d[static_cast<size_t> (pos)];
+                            d[static_cast<size_t> (pos)] = x;
+                            pos = (pos + 1) % Oversampler4::latency;
+                        }
+                        else
+                            wet = clip (x * drive);
+                        io[c][i] = (original * (1.0f - mix) + wet * mix) * output;
                     }
+                    if (c == 1)
+                        dryPos = pos;
+                }
                 reduction.store (deepest, std::memory_order_relaxed);
             }
+
+        private:
+            [[nodiscard]] bool oversampling() const noexcept { return param (5) >= 0.5f; }
+
+            std::array<Oversampler4, 2> over {};
+            std::array<std::array<float, Oversampler4::latency>, 2> dry {};
+            int dryPos = 0;
         };
     }
 

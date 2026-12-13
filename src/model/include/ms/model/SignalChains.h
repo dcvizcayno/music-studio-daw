@@ -101,6 +101,11 @@ namespace ms::model::chains
     /** apply() on every channel of the song. */
     Report applyAll (Project&, const ChainSet&, Options = {}, const PluginFinder& = {});
 
+    /** A channel's built-in effects as chain steps, in order, with their settings and on/off
+        state (ADR-0099), to keep a chain made by hand. Plugin effects cannot go in a chain file
+        as settings, so they are left out and counted in `pluginsLeftOut`. */
+    [[nodiscard]] std::vector<Step> stepsFrom (const Project&, int channel, int* pluginsLeftOut = nullptr);
+
     /** The clip gain (linear) that brings an audio clip whose average (RMS) level is `rmsDb`
         dBFS to `targetDb`, limited to plus or minus 24 dB. 1 for silence. */
     [[nodiscard]] float trimGain (float rmsDb, float targetDb) noexcept;
