@@ -199,7 +199,7 @@ set(_ms_licence_copies
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/LICENSE" "${_ms_licences_dir}/LICENSE.txt"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" "${_ms_licences_dir}/THIRD_PARTY_NOTICES.md"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${juce_SOURCE_DIR}/LICENSE.md" "${_ms_licences_dir}/JUCE-LICENSE.md"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${juce_SOURCE_DIR}/modules/juce_audio_processors/format_types/VST3_SDK/LICENSE.txt" "${_ms_licences_dir}/VST3-SDK-LICENSE.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${juce_SOURCE_DIR}/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt" "${_ms_licences_dir}/VST3-SDK-LICENSE.txt"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${clap_SOURCE_DIR}/LICENSE" "${_ms_licences_dir}/CLAP-LICENSE.txt")
 if(MS_ASIO_LICENSE_FILE)
     list(APPEND _ms_licence_copies

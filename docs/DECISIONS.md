@@ -1226,17 +1226,32 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0100: JUCE 8.0.15 (MIDI 2.0 groundwork)
+
+- **Status:** Accepted (13 Dec 2026). First step of the visual EQ, presets and MIDI 2.0 plan Daniel approved (increment M3 starts here, moved first so the dependency change lands before the feature work).
+- **Context:** ADR-0002 pinned JUCE 8.0.9 to stay on the 8.x line. MIDI 2.0 device input and output (Universal MIDI Packets, `ump::Input`/`ump::Output`, sessions and endpoints) arrived in JUCE 8.0.11 (2 Dec 2025). 8.0.15 (21 Jul 2026) is the last 8.x release.
+- **Decision:** Pin JUCE **8.0.15**, still the 8.x line, so ADR-0002's reasoning holds. Breaking changes between 8.0.9 and 8.0.15 were checked against our code:
+  - `AudioPluginFormatManager::addDefaultFormats()` was removed: we call `juce::addDefaultFormatsToManager()`.
+  - `AudioProcessor::createEditor()` became private and `createEditorIfNeeded()` is deprecated: we call `createEditorAndMakeActive()`, which also keeps `getActiveEditor()` right.
+  - `Font::getStringWidth()` was removed: the one remaining call uses `GlyphArrangement::getStringWidthInt()` like the rest of the UI.
+  - MSVC debug builds now use `/Zi` instead of `/Z7`. CI and the release builds are Release, which this does not touch, so the Windows compiler cache keeps working.
+  - `AlertWindow` result codes are now the same for native and non-native boxes (button X returns (X + 1) % N): every `showAsync` call site already uses that mapping.
+  - `var` compares DynamicObjects deeply; we do not rely on pointer equality of vars.
+  - JUCE now bundles ASIO headers. We keep fetching the Steinberg ASIO SDK (ADR-0057) and set `JUCE_ASIO_USE_EXTERNAL_SDK=1`, so the Windows build and the licence file it ships are unchanged.
+  - The VST3 SDK moved to `juce_audio_processors_headless` and is now **3.8 under MIT**; the licence copy step follows the new path, and the register and notices are updated (the GPLv3 note of ADR-0054 no longer applies to VST3).
+- **Consequences:** No feature change on its own. MIDI 2.0 controller input (rest of M3) builds on `juce::ump` later. Plugins are still hosted with MIDI 1.0 (JUCE has no UMP plugin path); CLAP note expressions come in M2.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
 | --- | --- | --- | --- | --- |
-| JUCE | 8.0.9 | AGPLv3 or commercial JUCE licence; used under AGPLv3 (ADR-0054) | Audio I/O, file formats, UI | Yes (compiled in) |
+| JUCE | 8.0.15 | AGPLv3 or commercial JUCE licence; used under AGPLv3 (ADR-0054) | Audio I/O, file formats, UI | Yes (compiled in) |
 | Catch2 | 3.8.1 | BSL-1.0 | Tests only | No |
 | Tracktion Engine | not yet added | GPLv3 or commercial | Planned (spike 3) | n/a |
 | CLAP headers | 1.2.11 | MIT | CLAP hosting | Yes (compiled in) |
 | Steinberg ASIO SDK | 2.3.4 (2025-10-15), Windows only | GPLv3 or proprietary Steinberg licence; used under GPLv3 (ADR-0057) | ASIO driver support | Yes, Windows builds (headers compiled in) |
-| VST3 SDK | 3.7.x, bundled with JUCE 8.0.9 | GPLv3 or proprietary Steinberg licence (MIT only from 3.8, which JUCE 8.0.9 does not bundle); used under GPLv3 (ADR-0054) | VST3 hosting | Yes (compiled in) |
-| LV2 / lilv (bundled with JUCE) | bundled with JUCE 8.0.9 | ISC | LV2 hosting | Yes (compiled in) |
+| VST3 SDK | 3.8.x, bundled with JUCE 8.0.15 | MIT (from 3.8; ADR-0100) | VST3 hosting | Yes (compiled in) |
+| LV2 / lilv (bundled with JUCE) | bundled with JUCE 8.0.15 | ISC | LV2 hosting | Yes (compiled in) |
 | Inter typeface | 4.1 | SIL OFL 1.1 | UI font, embedded | Yes (OFL allows bundling) |
 | JetBrains Mono typeface | 2.304 | SIL OFL 1.1 | Numbers and time, embedded | Yes (OFL allows bundling) |
 | TinySoundFont | 0.9 (a3621a1) | MIT | Plays SoundFont 2 banks for the General MIDI sounds | Yes (compiled in) |

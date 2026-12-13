@@ -41,6 +41,8 @@ target_compile_definitions(ms_juce
         JUCE_DISPLAY_SPLASH_SCREEN=0
         # ASIO on Windows when the Steinberg SDK was fetched (ADR-0057); WASAPI and DirectSound always.
         $<IF:$<BOOL:${MS_ASIO_INCLUDE_DIR}>,JUCE_ASIO=1,JUCE_ASIO=0>
+        # JUCE 8.0.11+ bundles ASIO headers; keep using the SDK we fetched (ADR-0100).
+        $<$<BOOL:${MS_ASIO_INCLUDE_DIR}>:JUCE_ASIO_USE_EXTERNAL_SDK=1>
         # Plugin hosting (spike 2). CLAP is hosted by our own adapter, not JUCE.
         JUCE_PLUGINHOST_VST3=1
         JUCE_PLUGINHOST_LV2=1
