@@ -1,4 +1,5 @@
 #include "RoutingView.h"
+#include "FloatingStrip.h"
 
 #include <ms/dsp/Effects.h>
 #include <ms/model/Routing.h>
@@ -587,8 +588,10 @@ namespace ms::app
                 typer.open (cb.label.toNearestInt(), s.level, [this, cb] (float gain) { setSendLevel (studio, cb.from, cb.sendIndex, gain); });
                 return;
             }
-            if (const auto n = nodeAt (pos); n > 0 && ! isDevice (n))
-                rename (n);
+            // Double-click a channel: its strip opens on top, to change level and effects
+            // without leaving Routing (ADR-0087). Rename is in the node's menu.
+            if (const auto n = nodeAt (pos); n >= 0 && ! isDevice (n))
+                FloatingStrip::show (studio, n);
             else if (n < 0 && cableAt (pos) < 0)
                 showCanvasMenu (pos);
         }
@@ -923,10 +926,12 @@ namespace ms::app
         {
             const bool fromSelected = std::find (selection.begin(), selection.end(), cb.from) != selection.end()
                                    || std::find (selection.begin(), selection.end(), cb.to) != selection.end();
-            auto c = cb.kind == CableKind::key ? colour::solo : (highlighted || fromSelected) ? colour::accent : colour::textDim;
+            // Cables take the colour of the part they carry (ADR-0087), like the tracks; the
+            // highlighted or selected ones are drawn thicker rather than recoloured.
+            auto c = cb.kind == CableKind::key ? colour::solo : partColour (studio.project(), cb.from, colour::textDim);
             if (! cb.live && ! highlighted)
                 c = colour::textFaint;
-            const auto width = (highlighted ? 2.6f : 1.8f) * std::max (0.75f, zoom);
+            const auto width = (highlighted ? 2.8f : fromSelected ? 2.4f : 1.8f) * std::max (0.75f, zoom);
             g.setColour (c);
             if (cb.kind == CableKind::output)
                 g.strokePath (cb.path, juce::PathStrokeType (width, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
@@ -973,6 +978,17 @@ namespace ms::app
 
             g.setColour (n.id == 0 || device ? colour::raised.brighter (0.04f) : colour::raised);
             g.fillRoundedRectangle (r, size::radius);
+            const auto part = device ? colour::textDim : partColour (song, n.id, n.id == 0 ? colour::accent : colour::textFaint);
+            if (! device)
+            {
+                // The part colour along the left edge, as on the track headers (ADR-0087).
+                juce::Graphics::ScopedSaveState clip (g);
+                juce::Path shape;
+                shape.addRoundedRectangle (r, size::radius);
+                g.reduceClipRegion (shape);
+                g.setColour (part);
+                g.fillRect (r.withWidth (4.0f * std::max (0.75f, zoom)));
+            }
 
             juce::Colour border = selected ? colour::accent : colour::line;
             float borderWidth = selected ? 1.6f : 1.0f;
@@ -993,9 +1009,9 @@ namespace ms::app
             g.setFont (monoFont (type::caption * scale));
             const auto badgeWidth = std::max (18.0f * scale, juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), badgeText) + 8.0f);
             auto badge = top.removeFromLeft (badgeWidth);
-            g.setColour (n.id == 0 ? colour::accent : colour::control);
+            g.setColour (n.id == 0 ? colour::accent : device ? colour::control : colour::control.interpolatedWith (part, 0.35f));
             g.fillRoundedRectangle (badge, size::radiusSmall);
-            g.setColour (n.id == 0 ? colour::onAccent : colour::textDim);
+            g.setColour (n.id == 0 ? colour::onAccent : device ? colour::textDim : colour::text);
             g.drawText (badgeText, badge, juce::Justification::centred, false);
             top.removeFromLeft (6.0f);
 
@@ -1049,7 +1065,8 @@ namespace ms::app
                 auto dot = juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (p);
                 g.setColour (colour::panel);
                 g.fillEllipse (dot);
-                const auto c = kind == JackKind::key ? colour::solo : kind == JackKind::send ? colour::accent : colour::textDim;
+                const auto c = kind == JackKind::key ? colour::solo : kind == JackKind::send ? colour::accent
+                             : kind == JackKind::out && ! device ? part : colour::textDim;
                 g.setColour (c);
                 if (kind == JackKind::out || kind == JackKind::in)
                     g.fillEllipse (dot.reduced (1.5f));
@@ -1480,6 +1497,7 @@ namespace ms::app
                     apply (studio, [id] (model::Project& p) { auto& mc = p.mixer[static_cast<size_t> (id)]; mc.solo = ! mc.solo; return true; });
                 });
             }
+            menu.addItem ("Mixer strip on top (double-click)", [this, id] { FloatingStrip::show (studio, id); });
             menu.addItem ("Show in the mixer", [this, id] { if (owner.onShowInMixer) owner.onShowInMixer (id); });
             if (id > 0)
             {

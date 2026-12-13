@@ -174,4 +174,13 @@ namespace ms::app
     void closeAllPluginEditors();
     /** Closes windows whose plugin is no longer part of the song. */
     void closePluginEditorsExcept (const std::vector<engine::HostedPlugin*>& alive);
+
+    /** A mixer channel's part colour (ADR-0087): the colour of the first instrument, then the
+        first track, that plays through it, so the mixer and Routing match the tracks. The
+        master and channels nothing plays through give `fallback`. */
+    [[nodiscard]] juce::Colour partColour (const model::Project&, int channel, juce::Colour fallback);
+
+    /** Asks for a new name for a pattern and applies it as one undo step (ADR-0087). Used by
+        the rack's pattern box, the pattern clip menu and the picker panel. */
+    void askToRenamePattern (Studio& studio, model::Id patternId);
 }

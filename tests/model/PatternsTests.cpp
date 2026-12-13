@@ -82,3 +82,38 @@ TEST_CASE ("Pattern mode plays only the selected pattern, looped from the start"
 
     CHECK (patterns::playOnly (song, invalidId).tracks.empty());
 }
+
+TEST_CASE ("A rack click finds the track that plays the pattern (ADR-0087)", "[patterns]")
+{
+    Project p;
+    p.tracks.clear();
+    const auto pat = p.addPattern ("Verse drums");
+    const auto other = p.addPattern ("Unused");
+    const auto a = p.addTrack ("Keys", TrackKind::midi);
+    const auto b = p.addTrack ("Drums", TrackKind::midi);
+    const auto c = p.addTrack ("Drums 2", TrackKind::midi);
+    p.addPatternClip (b, pat, 0.0);
+    p.addPatternClip (c, pat, 16.0);
+
+    CHECK (patterns::trackPlaying (p, pat) == b);             // first in song order
+    CHECK (patterns::trackPlaying (p, pat, c) == c);          // the selected track when it plays it
+    CHECK (patterns::trackPlaying (p, pat, a) == b);          // a track that doesn't play it is skipped
+    CHECK (patterns::trackPlaying (p, other) == invalidId);   // nothing plays it
+    CHECK (patterns::trackPlaying (p, invalidId) == invalidId);
+}
+
+TEST_CASE ("The piano roll opens on an instrument that has notes in the pattern (ADR-0087)", "[patterns]")
+{
+    Project p;
+    const auto kick = p.addInstrument ("Kick", InstrumentKind::kick);
+    const auto bass = p.addInstrument ("Bass", InstrumentKind::synth);
+    const auto lead = p.addInstrument ("Lead", InstrumentKind::synth);
+    const auto pat = p.addPattern ("A");
+    p.toggleStep (pat, kick, 0);
+    CHECK (patterns::instrumentWithNotes (p, pat) == invalidId);   // steps only
+    p.findPattern (pat)->notes[lead].push_back ({});
+    p.findPattern (pat)->notes[bass].push_back ({});
+    CHECK (patterns::instrumentWithNotes (p, pat) == bass);         // rack order
+    CHECK (patterns::instrumentWithNotes (p, pat, lead) == lead);   // the selected one first
+    CHECK (patterns::instrumentWithNotes (p, pat, kick) == bass);   // kick has no notes
+}

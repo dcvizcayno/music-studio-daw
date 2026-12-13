@@ -160,6 +160,12 @@ namespace ms::app
             report the row of the folder that hides them. */
         [[nodiscard]] int trackRowY (int trackIndex) const noexcept;
         [[nodiscard]] bool isTrackRowShown (int trackIndex) const noexcept;
+        /** A track row's height (ADR-0087): the track's own, or the normal height. */
+        [[nodiscard]] int trackHeightAt (int trackIndex) const noexcept;
+        /** Height of every shown track row together. */
+        [[nodiscard]] int shownTracksHeight() const noexcept;
+        /** Sets a track's row height (clamped; 0 = normal) as one undo step. */
+        void setTrackHeight (int trackIndex, int height, bool checkpoint = true);
         [[nodiscard]] int shownTrackCount() const noexcept;
         /** The shown track rows, top to bottom (indices into project().tracks). */
         [[nodiscard]] const std::vector<int>& shownTracks() const noexcept;

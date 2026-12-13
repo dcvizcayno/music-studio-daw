@@ -777,6 +777,10 @@ namespace ms::app
             return result;
         }
         keepTempoMatchAfterEdit (edited);
+        // The step joins the clip's processing list (ADR-0087), shown as a chip on the clip.
+        const auto clipSeconds = song.secondsAt (clip->startBeat + clip->lengthBeats) - song.secondsAt (clip->startBeat);
+        const auto step = processingLabel (request, clip->audioOffsetSeconds, clipSeconds);
+        edited.noteProcessing (step);
         checkpoint();
         *song.findClip (clipId) = edited;
         int others = 0;
@@ -786,6 +790,7 @@ namespace ms::app
                     if (c.id != clipId && c.kind == model::ClipKind::audio && c.takeGroup == model::invalidId && c.audioFile == oldFile)
                     {
                         c.audioFile = edited.audioFile;
+                        c.noteProcessing (step);
                         keepTempoMatchAfterEdit (c);
                         ++others;
                     }
@@ -809,6 +814,13 @@ namespace ms::app
             return result;
         }
         keepTempoMatchAfterEdit (edited);
+        if (what == BakeWhat::gain)
+        {
+            const auto db = juce::Decibels::gainToDecibels (clip->gain, -100.0f);
+            edited.noteProcessing ("Gain " + juce::String (db > 0.0f ? "+" : "").toStdString() + juce::String (db, 1).toStdString() + " dB (baked)");
+        }
+        else
+            edited.noteProcessing ("Fades (baked)");
         checkpoint();
         *song.findClip (clipId) = edited;
         changed();

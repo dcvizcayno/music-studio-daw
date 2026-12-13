@@ -114,6 +114,38 @@ namespace ms::ui
         bool flat = false;
     };
 
+    /** The draggable bar between the arrangement and the dock (ADR-0087): a grip in the middle
+        shows it can be dragged; double-click and the end of a drag are reported. */
+    class SplitBar final : public juce::StretchableLayoutResizerBar, public juce::SettableTooltipClient
+    {
+    public:
+        SplitBar (juce::StretchableLayoutManager* layout, int itemIndex)
+            : juce::StretchableLayoutResizerBar (layout, itemIndex, false)
+        {
+            setTooltip ("Drag to resize the dock. Double-click: the dock fills the room, or goes back");
+        }
+
+        std::function<void()> onDoubleClick, onMoved;
+
+        void paint (juce::Graphics&) override;
+        void hasBeenMoved() override
+        {
+            juce::StretchableLayoutResizerBar::hasBeenMoved();
+            moved = true;
+        }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            juce::StretchableLayoutResizerBar::mouseUp (e);
+            if (moved && onMoved)
+                onMoved();
+            moved = false;
+        }
+        void mouseDoubleClick (const juce::MouseEvent&) override { if (onDoubleClick) onDoubleClick(); }
+
+    private:
+        bool moved = false;
+    };
+
     /** Small text toggle, for M / S / R buttons on tracks and strips. */
     class PillToggle final : public juce::Button
     {
