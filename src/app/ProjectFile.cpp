@@ -1,5 +1,7 @@
 #include "ProjectFile.h"
 
+#include <ms/model/TrackGroups.h>
+
 #include <ms/model/Arrangements.h>
 #include <ms/model/Launch.h>
 #include <ms/model/Roles.h>
@@ -452,6 +454,7 @@ namespace ms::app
             set (o, "name", utf8 (t.name));
             set (o, "kind", model::trackKindName (t.kind));
             if (t.folder != model::invalidId) set (o, "folder", idText (t.folder));
+            if (t.group != model::invalidId) set (o, "group", idText (t.group));
             if (t.collapsed) set (o, "collapsed", true);
             set (o, "colour", colourText (t.colour));
             set (o, "muted", t.muted);
@@ -839,6 +842,22 @@ namespace ms::app
             }
             set (root, "guideTicks", guides);
         }
+        if (! p.trackGroups.empty())
+        {
+            juce::Array<var> list;
+            for (const auto& g : p.trackGroups)
+            {
+                auto o = obj();
+                set (o, "id", idText (g.id));
+                set (o, "name", utf8 (g.name));
+                if (g.bus > 0) set (o, "bus", g.bus);
+                if (g.folder != model::invalidId) set (o, "folder", idText (g.folder));
+                set (o, "linkControls", g.linkControls);
+                set (o, "linkEdits", g.linkEdits);
+                list.add (o);
+            }
+            set (root, "trackGroups", list);
+        }
         if (p.launchSync != model::LaunchQuantize::bar)
             set (root, "launchSync", p.launchSync == model::LaunchQuantize::beat ? "beat" : "off");
         if (! p.keepPerformance)
@@ -1048,6 +1067,7 @@ namespace ms::app
                 t.name = str (v["name"]);
                 t.kind = model::trackKindFromName (str (v["kind"]), model::TrackKind::audio);
                 t.folder = v.hasProperty ("folder") ? idFrom (v["folder"]) : model::invalidId;
+                t.group = v.hasProperty ("group") ? idFrom (v["group"]) : model::invalidId;
                 t.collapsed = flag (v["collapsed"], false);
                 t.colour = colourFrom (v["colour"], t.colour);
                 t.muted = flag (v["muted"], false);
@@ -1557,6 +1577,25 @@ namespace ms::app
             p.launchSync = sync == "beat" ? model::LaunchQuantize::beat : sync == "off" ? model::LaunchQuantize::off : model::LaunchQuantize::bar;
             p.keepPerformance = flag (root["keepPerformance"], true);
         }
+        if (const auto* arr = root["trackGroups"].getArray())
+            for (const auto& v : *arr)
+            {
+                if (p.trackGroups.size() >= 256)
+                    break;
+                model::TrackGroup g;
+                g.id = track (idFrom (v["id"]));
+                if (g.id == model::invalidId)
+                    continue;
+                g.name = str (v["name"]);
+                const auto bus = static_cast<int> (num (v["bus"], -1.0));
+                g.bus = bus > 0 && bus < static_cast<int> (p.mixer.size()) ? bus : -1;
+                g.folder = v.hasProperty ("folder") ? idFrom (v["folder"]) : model::invalidId;
+                g.linkControls = flag (v["linkControls"], true);
+                g.linkEdits = flag (v["linkEdits"], true);
+                p.trackGroups.push_back (std::move (g));
+            }
+        (void) model::groups::tidy (p);   // members that name no group, groups under two tracks
+
         if (const auto* guides = root["guideTicks"].getDynamicObject())
             for (const auto& prop : guides->getProperties())
                 if (const auto* ids = prop.value.getArray(); ids != nullptr && p.guideTicks.size() < 256)

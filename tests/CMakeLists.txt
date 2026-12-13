@@ -23,6 +23,7 @@ add_executable(ms_model_tests
     model/AutomationClipsTests.cpp
     model/LaunchTests.cpp
     model/RoutingTests.cpp
+    model/TrackGroupsTests.cpp
     model/SongInfoTests.cpp
     model/ScalesTests.cpp
     model/PatternsTests.cpp

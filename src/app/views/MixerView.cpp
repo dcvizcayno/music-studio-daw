@@ -9,6 +9,7 @@
 #include "ChannelPanel.h"
 
 #include <ms/model/Routing.h>
+#include <ms/model/TrackGroups.h>
 #include "LoudnessPanel.h"
 
 #include <algorithm>
@@ -73,8 +74,14 @@ namespace ms::app
             {
                 if (auto* m = mixerChannel())
                 {
+                    const auto old = m->volume;
                     m->volume = dbToGain (fader.getValue());
-                    if (const auto own = groupStart.find (channel); own != groupStart.end())
+                    if (groupStart.size() <= 1
+                        && model::groups::moveLinkedVolume (owner.studio.project(), channel, old, m->volume) > 0)   // linked group (ADR-0090)
+                        for (int ch = 1; ch < static_cast<int> (owner.studio.project().mixer.size()); ++ch)
+                            if (auto* other = owner.stripFor (ch); other != nullptr && other != this)
+                                other->refresh();
+                    if (const auto own = groupStart.find (channel); own != groupStart.end() && groupStart.size() > 1)
                     {
                         // Each selected fader keeps its distance in dB; one at -inf stays there.
                         const auto delta = fader.getValue() - own->second;

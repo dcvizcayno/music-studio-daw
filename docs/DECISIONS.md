@@ -1086,6 +1086,24 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0090: Track groups (Ctrl+G)
+
+- **Status:** Accepted (13 Dec 2026). Increment 4, first part, of the Review 1 plan.
+- **Context:** Daniel asked for groups like the big DAWs have: sum tracks to a bus, link controls and edits so multi-mic recordings (drums, stereo guitars) move together and stay in phase, and fold them. Folders (ADR-0032), route-to-new-group (ADR-0043) and clip groups (ADR-0072) existed as separate tools.
+- **Decision:**
+  - `model::TrackGroup` (song level, saved as `trackGroups`) with `Track::group`. A group has four optional parts: a **bus** (the members' channels play into a new bus named after the group; an audio track on the master first gets a channel of its own), **link controls** (mute, solo and arm copy to the other members; a fader move moves the other members' channels by the same dB, offsets kept), **link edits** (`arrangements::withGroups` also takes clips on other members that overlap a selected clip in time, so selecting, moving and deleting follow; Cut at playhead cuts them at the same beat) and a **folder** (a folder track named after the group, where the first member was, holding the members).
+  - **Ctrl+G** in the arrangement opens a dialog with the four parts (all on) and a name. It groups the Ctrl-clicked track headers, else the tracks of the selected clips with the selected track. Buses and folders are never members. A track joins one group at a time.
+  - **Ctrl+Shift+G** (or the track menu's Group submenu) ungroups: the folder goes (its tracks stay, one level up); when the group has a bus, a menu asks whether to delete it (its effects go, its inputs play where it played) or keep it as a plain bus. Link controls and link edits can be switched per group in the same submenu.
+  - A group left with fewer than two tracks (a member deleted) dissolves; its bus and folder stay. Moving or deleting mixer channels keeps the group's bus number in step.
+  - Headers show the group's name on each member (ringed in the accent while anything is linked) and GROUP on its folder.
+- **Consequences:**
+  - A MIDI track's channels are those of the instruments its patterns play; an instrument shared with a track outside the group moves to the bus too.
+  - Linked faders clamp at the fader's range, so an offset can be lost at the top; a channel at minus infinity stops following.
+  - Not done: linking pan, sends or plug-in settings; nesting groups; a group VCA without a bus.
+  - Tests: `tests/model/TrackGroupsTests.cpp` (sum, fold, links, cuts, ungroup, dissolve, bus renumbering), `tests/app/ProjectFileTests.cpp` (round trip). Screenshot 81 (a Drums group and the Ctrl+G dialog, every look).
+
+---
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

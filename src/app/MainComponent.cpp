@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "views/FloatingStrip.h"
 #include "views/TempoImportDialog.h"
+#include "views/GroupDialog.h"
 #include "views/AutomationClipEditor.h"
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Editing.h>
@@ -3203,6 +3204,64 @@ namespace ms::app
                     removeChildComponent (&dialog);
                 }
                 setLook (tempoLook, false);
+            }
+            studio.project() = before;
+            studio.changed();
+            wav.deleteFile();
+        }
+
+        // Track groups (ADR-0090): three drum mics grouped as "Drums" (bus, links, folder), and
+        // the Ctrl+G dialog for two vocal tracks, in every look.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+                song.automation.clear();
+                song.automationClips.clear();
+                song.trackGroups.clear();
+            }
+            const auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio screenshot mics.wav");
+            constexpr double rate = 44100.0;
+            juce::AudioBuffer<float> audio (1, static_cast<int> (rate * 8.0));
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+            {
+                const auto t = i / rate;
+                audio.setSample (0, i, static_cast<float> (0.7 * std::exp (-std::fmod (t, 0.5) * 14.0) * std::sin (juce::MathConstants<double>::twoPi * 70.0 * t)));
+            }
+            if (writeFloatWav (wav, audio, rate).ok())
+            {
+                std::vector<model::Id> mics, vocals;
+                for (const auto* name : { "Kick in", "Snare top", "Overheads", "Lead vocal", "Double" })
+                {
+                    const auto id = song.addTrack (name);
+                    (void) model::routing::giveTrackChannel (song, id);
+                    (void) song.addAudioClip (id, wav.getFullPathName().toStdString(), 4.0, song.beatsForSeconds (4.0, 8.0));
+                    (std::string (name) == "Lead vocal" || std::string (name) == "Double" ? vocals : mics).push_back (id);
+                }
+                model::groups::Options o;
+                o.name = "Drums";
+                (void) model::groups::create (song, mics, o);
+                studio.changed();
+                studio.selectTrack (mics.front());
+                showDock (Dock::mixer);
+                arrangement.showRegion (song.trackGroups.empty() ? mics.front() : song.trackGroups.front().folder, 0.0, 24.0);
+                const auto groupsLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    GroupDialog dialog (studio, vocals);
+                    addAndMakeVisible (dialog);
+                    dialog.setTopRightPosition (getWidth() - 40, 150);
+                    render (0.0, 0.2);
+                    shoot ("81-track-groups-" + look.id);
+                    removeChildComponent (&dialog);
+                }
+                setLook (groupsLook, false);
             }
             studio.project() = before;
             studio.changed();

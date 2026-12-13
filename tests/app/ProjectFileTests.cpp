@@ -3,6 +3,7 @@
 #include <ms/model/Lyrics.h>
 #include <ms/model/Takes.h>
 #include <ms/model/Routing.h>
+#include <ms/model/TrackGroups.h>
 #include <ms/model/Arrangements.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Launch.h>
@@ -1323,4 +1324,25 @@ TEST_CASE ("A record track survives a save and load (ADR-0089)", "[songfile][rec
     CHECK (loaded.tracks[1].recordTrack);
     CHECK (loaded.tracks[1].armed);
     (void) plain;
+}
+
+TEST_CASE ("Track groups survive a save and load (ADR-0090)", "[songfile][groups]")
+{
+    model::Project original;
+    original.tracks.clear();
+    const auto a = original.addTrack ("Kick in");
+    const auto b = original.addTrack ("Snare top");
+    model::groups::Options o;
+    o.name = "Drums";
+    o.linkEdits = false;
+    const auto g = model::groups::create (original, { a, b }, o);
+    REQUIRE (g != model::invalidId);
+    const auto json = app::projectToJson (original);
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.trackGroups.size() == 1);
+    CHECK (loaded.trackGroups[0] == original.trackGroups[0]);
+    CHECK (loaded.findTrack (a)->group == g);
+    CHECK (loaded.findTrack (b)->group == g);
 }

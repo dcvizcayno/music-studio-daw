@@ -95,6 +95,14 @@ namespace ms::app
         model::Id addInstrumentTrack (const juce::String& spec, double atBeat = 0.0);
         /** Adds an audio, MIDI, bus (with a new bus channel) or folder track after the selected one. */
         void addRecordTrack();
+        /** Track groups (ADR-0090). Ctrl-click headers to pick tracks; Ctrl+G groups the picked
+            tracks (else the tracks of the selected clips, with the selected track). */
+        void pickTrack (model::Id, bool add);
+        [[nodiscard]] bool isTrackPicked (model::Id) const;
+        [[nodiscard]] std::vector<model::Id> tracksToGroup() const;
+        void groupTracks();
+        /** Ctrl+Shift+G: ungroups the selected track's group, asking first when it has a bus. */
+        void ungroupTracks();
         void addTrackOfKind (model::TrackKind);
         /** Moves a just-added track after the selected one, into its folder. No checkpoint. */
         void placeAfterSelection (model::Id trackId);
@@ -195,6 +203,7 @@ namespace ms::app
         Snap snap = Snap::bar;
         Tool tool = Tool::smart;
         bool ripple = false;
+        std::vector<model::Id> pickedTracks;   ///< Ctrl-clicked headers, for Ctrl+G (ADR-0090)
         std::vector<model::Id> clipSelection;
         model::editing::Range range;
         model::editing::Clipboard board;   ///< last Copy or Cut from this view

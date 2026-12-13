@@ -1,6 +1,8 @@
 #include "ArrangementView.h"
 #include "FloatingStrip.h"
+#include "GroupDialog.h"
 
+#include <ms/model/TrackGroups.h>
 #include <ms/model/Arrangements.h>
 
 #include <ms/model/Routing.h>
@@ -717,6 +719,7 @@ namespace ms::app
                     for (auto& other : song.tracks)
                         other.solo = false;
                 t->solo = newState;
+                model::groups::copyFlags (song, trackId);
                 owner.studio.changed();
             };
             armButton.onClick = [this]
@@ -727,6 +730,7 @@ namespace ms::app
                 for (auto& t : song.tracks)
                     t.armed = false;  // one armed track at a time in this version
                 song.findTrack (trackId)->armed = newState;
+                model::groups::copyFlags (song, trackId);
                 owner.studio.changed();
             };
             refresh();
@@ -758,7 +762,7 @@ namespace ms::app
             const auto* t = owner.studio.project().findTrack (trackId);
             if (t == nullptr)
                 return;
-            const bool selected = owner.studio.selectedTrack() == trackId;
+            const bool selected = owner.studio.selectedTrack() == trackId || owner.isTrackPicked (trackId);
             auto r = getLocalBounds();
 
             g.setColour (selected ? colour::control : colour::raised);
@@ -796,7 +800,9 @@ namespace ms::app
             // Type badge first: AUDIO, MIDI, BUS or FOLDER.
             {
                 static const char* badges[] { "AUDIO", "MIDI", "BUS", "FOLDER" };
-                const juce::String badge (t->recordTrack ? "REC" : badges[static_cast<int> (t->kind)]);
+                const bool groupFolder = t->kind == model::TrackKind::folder
+                    && std::any_of (song.trackGroups.begin(), song.trackGroups.end(), [t] (const model::TrackGroup& gr) { return gr.folder == t->id; });
+                const juce::String badge (t->recordTrack ? "REC" : groupFolder ? "GROUP" : badges[static_cast<int> (t->kind)]);
                 const auto f = font (type::caption, Weight::semibold);
                 const auto w = juce::GlyphArrangement::getStringWidth (f, badge) + 10.0f;
                 auto pill = info.removeFromLeft (static_cast<int> (w)).toFloat().reduced (0.0f, 1.0f);
@@ -811,6 +817,26 @@ namespace ms::app
                 g.setColour (colour::textDim);
                 g.setFont (f);
                 g.drawText (badge, pill, juce::Justification::centred, false);
+                info.removeFromLeft (6);
+            }
+            if (const auto* group = model::groups::find (song, t->group))
+            {
+                // A member of a track group (ADR-0090): the group's name, ringed in the accent when
+                // its controls or edits are linked.
+                const auto label = juce::String::fromUTF8 (group->name.c_str());
+                const auto f = font (type::caption, Weight::semibold);
+                const auto w = juce::GlyphArrangement::getStringWidth (f, label) + 12.0f;
+                auto pill = info.removeFromLeft (static_cast<int> (std::min (w, 96.0f))).toFloat().reduced (0.0f, 1.0f);
+                g.setColour (colour::control);
+                g.fillRoundedRectangle (pill, size::radiusSmall);
+                if (group->linkControls || group->linkEdits)
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (pill.reduced (0.5f), size::radiusSmall, 1.0f);
+                }
+                g.setColour (colour::text);
+                g.setFont (f);
+                g.drawText (label, pill, juce::Justification::centred, true);
                 info.removeFromLeft (6);
             }
             g.setColour (colour::textFaint);
@@ -919,6 +945,7 @@ namespace ms::app
                 resizeCheckpointed = false;
                 return;
             }
+            owner.pickTrack (trackId, e.mods.isCommandDown() && ! e.mods.isPopupMenu());   // Ctrl-click picks several, for Ctrl+G
             owner.studio.selectTrack (trackId);
             if (e.mods.isPopupMenu())
                 showMenu();
@@ -950,6 +977,7 @@ namespace ms::app
             {
                 owner.studio.checkpoint();
                 fn (*t);
+                model::groups::copyFlags (owner.studio.project(), trackId);   // a linked group follows (ADR-0090)
                 owner.studio.changed();
             }
         }
@@ -1068,6 +1096,28 @@ namespace ms::app
                         lockText << " (" << juce::File (juce::String::fromUTF8 (self->lockedAudio.c_str())).getFileName() << ")";
                 m.addItem (10, lockText, true, self->contentLock);
             }
+            {
+                // Track groups (ADR-0090)
+                const auto keyHint = [this] (keys::Action a)
+                {
+                    const auto k = keys::keyFor (owner.studio.keyLayout(), keys::Scope::arrangement, a);
+                    return k.isEmpty() ? juce::String() : " (" + k + ")";
+                };
+                const auto groupId = model::groups::groupOf (song, trackId);
+                const auto* group = model::groups::find (song, groupId);
+                juce::PopupMenu grouping;
+                const auto picked = owner.tracksToGroup();
+                grouping.addItem (700, "Group " + juce::String (static_cast<int> (picked.size())) + " tracks..." + keyHint (keys::Action::groupTracks),
+                                  picked.size() >= 2);
+                if (group != nullptr)
+                {
+                    grouping.addSeparator();
+                    grouping.addItem (701, "Link controls", true, group->linkControls);
+                    grouping.addItem (702, "Link edits", true, group->linkEdits);
+                    grouping.addItem (703, "Ungroup " + juce::String::fromUTF8 (group->name.c_str()) + "..." + keyHint (keys::Action::ungroupTracks));
+                }
+                m.addSubMenu (group != nullptr ? "Group: " + juce::String::fromUTF8 (group->name.c_str()) : juce::String ("Group"), grouping);
+            }
             m.addSeparator();
             m.addItem (3, "Move up", index > 0);
             m.addItem (4, "Move down", index >= 0 && index + 1 < static_cast<int> (song.tracks.size()));
@@ -1077,6 +1127,27 @@ namespace ms::app
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
             {
                 auto& s = owner.studio.project();
+                if (r == 700)
+                {
+                    owner.groupTracks();
+                    return;
+                }
+                if (r == 701 || r == 702)
+                {
+                    if (auto* group = model::groups::find (s, model::groups::groupOf (s, trackId)))
+                    {
+                        owner.studio.checkpoint();
+                        auto& flag = r == 701 ? group->linkControls : group->linkEdits;
+                        flag = ! flag;
+                        owner.studio.changed();
+                    }
+                    return;
+                }
+                if (r == 703)
+                {
+                    owner.ungroupTracks();
+                    return;
+                }
                 if (r == 11)
                 {
                     if (const auto* t = s.findTrack (trackId))
@@ -3115,6 +3186,8 @@ namespace ms::app
                     case A::toolSlice:  owner.setTool (Tool::razor); return true;
                     case A::toolSelect: owner.setTool (Tool::range); return true;
                     case A::toolZoom:   owner.setTool (Tool::zoom); return true;
+                    case A::groupTracks:   owner.groupTracks(); return true;
+                    case A::ungroupTracks: owner.ungroupTracks(); return true;
                     case A::groupClips:   return owner.groupSelection();
                     case A::ungroupClips: return owner.ungroupSelection();
                     case A::consolidate:          owner.consolidateSelection (false); return true;
@@ -4029,17 +4102,34 @@ namespace ms::app
         bool split = false;
         if (studio.selectedClip() != model::invalidId)
         {
-            if (const auto right = song.splitClip (studio.selectedClip(), beat); right != model::invalidId)
+            const auto selected = studio.selectedClip();
+            // Clips linked by a track group that links edits are cut at the same beat (ADR-0090).
+            const auto linked = model::groups::withLinkedEdits (song, { selected });
+            model::Id selectedRight = model::invalidId;
+            for (const auto id : linked)
+                if (const auto right = song.splitClip (id, beat); right != model::invalidId)
+                {
+                    split = true;
+                    if (id == selected)
+                        selectedRight = right;
+                }
+            if (split)
+            {
+                studio.checkpointFrom (before);
+                if (selectedRight != model::invalidId)
+                    studio.selectClip (selectedRight);
+            }
+        }
+        else if (studio.selectedTrack() != model::invalidId)
+        {
+            int cuts = 0;
+            for (const auto id : model::groups::linkedEditTracks (song, studio.selectedTrack()))
+                cuts += song.splitTrackAt (id, beat);
+            if (cuts > 0)
             {
                 split = true;
                 studio.checkpointFrom (before);
-                studio.selectClip (right);
             }
-        }
-        else if (studio.selectedTrack() != model::invalidId && song.splitTrackAt (studio.selectedTrack(), beat) > 0)
-        {
-            split = true;
-            studio.checkpointFrom (before);
         }
         if (! split)
             studio.setMessage ("Nothing to split: put the playhead inside the selected clip");
@@ -4094,6 +4184,98 @@ namespace ms::app
             at -= blockLength;
         song.moveTrackBlock (trackId, at);
         studio.changed();
+    }
+
+    void ArrangementView::pickTrack (model::Id id, bool add)
+    {
+        if (! add)
+            pickedTracks = { id };
+        else if (const auto it = std::find (pickedTracks.begin(), pickedTracks.end(), id); it != pickedTracks.end())
+            pickedTracks.erase (it);
+        else
+        {
+            // The first Ctrl-click keeps the track selected before it.
+            if (pickedTracks.empty() && studio.selectedTrack() != model::invalidId && studio.selectedTrack() != id)
+                pickedTracks.push_back (studio.selectedTrack());
+            pickedTracks.push_back (id);
+        }
+        headers->repaint();
+        for (auto* c : headers->getChildren())
+            c->repaint();
+    }
+
+    bool ArrangementView::isTrackPicked (model::Id id) const
+    {
+        return pickedTracks.size() > 1 && std::find (pickedTracks.begin(), pickedTracks.end(), id) != pickedTracks.end();
+    }
+
+    std::vector<model::Id> ArrangementView::tracksToGroup() const
+    {
+        const auto& song = studio.project();
+        std::vector<model::Id> out;
+        const auto add = [&out, &song] (model::Id id)
+        {
+            const auto* t = song.findTrack (id);
+            if (t != nullptr && (t->kind == model::TrackKind::audio || t->kind == model::TrackKind::midi)
+                && std::find (out.begin(), out.end(), id) == out.end())
+                out.push_back (id);
+        };
+        if (pickedTracks.size() > 1)
+            for (const auto id : pickedTracks)
+                add (id);
+        else
+        {
+            add (studio.selectedTrack());
+            for (const auto clip : clipSelection)
+                for (const auto& t : song.tracks)
+                    if (std::any_of (t.clips.begin(), t.clips.end(), [clip] (const model::Clip& c) { return c.id == clip; }))
+                        add (t.id);
+        }
+        return out;
+    }
+
+    void ArrangementView::groupTracks()
+    {
+        GroupDialog::show (studio, tracksToGroup());
+        pickedTracks.clear();
+        headers->repaint();
+    }
+
+    void ArrangementView::ungroupTracks()
+    {
+        const auto& song = studio.project();
+        const auto groupId = model::groups::groupOf (song, studio.selectedTrack());
+        const auto* group = model::groups::find (song, groupId);
+        if (group == nullptr)
+        {
+            studio.setMessage ("Select a track in a group to ungroup it.");
+            return;
+        }
+        const auto name = juce::String::fromUTF8 (group->name.c_str());
+        auto apply = [this, groupId, name] (bool removeBus)
+        {
+            studio.checkpoint();
+            (void) model::groups::ungroup (studio.project(), groupId, removeBus);
+            studio.changed();
+            studio.setMessage ("Ungrouped " + name + (removeBus ? ": its bus and its effects are gone, the tracks play where it played."
+                                                                : ": its bus stays as a plain bus."));
+        };
+        if (group->bus <= 0)
+        {
+            apply (false);
+            return;
+        }
+        // The bus may carry effects: ask before deleting it.
+        juce::Component::SafePointer<ArrangementView> safe (this);
+        juce::PopupMenu ask;
+        ask.addSectionHeader ("Ungroup " + name);
+        ask.addItem (1, "Ungroup and delete the bus (its effects go too)");
+        ask.addItem (2, "Ungroup and keep the bus");
+        ask.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addTrackButton), [safe, apply] (int r)
+        {
+            if (safe != nullptr && r > 0)
+                apply (r == 1);
+        });
     }
 
     void ArrangementView::addRecordTrack()

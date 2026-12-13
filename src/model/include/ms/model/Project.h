@@ -309,6 +309,7 @@ namespace ms::model
         /** A record track (ADR-0089): recordings go here before any other track, so takes stay
             on it whichever track is selected. Made armed, hearing its input while armed. */
         bool recordTrack = false;
+        Id group = invalidId;       ///< the track group it belongs to (ADR-0090), see TrackGroups.h
         InputMonitor monitor = InputMonitor::off;   ///< hear the audio input through this track's channel
         TrackInput input;           ///< which device inputs it records and monitors
         int mixerChannel = 1;
@@ -734,6 +735,22 @@ namespace ms::model
         double loopStartBeat = 0.0, loopEndBeat = 16.0;
     };
 
+    /** Tracks grouped with Ctrl+G (ADR-0090). Members name it as their Track::group. Each part
+        is optional: `bus` is the mixer channel they sum to (-1 none), `folder` the folder track
+        they fold under (invalidId none); `linkControls` moves volume (offsets kept), mute, solo
+        and arm together; `linkEdits` selects, moves, cuts and deletes their overlapping clips
+        together so multi-mic takes stay in phase. */
+    struct TrackGroup
+    {
+        [[nodiscard]] bool operator== (const TrackGroup&) const = default;
+        Id id = invalidId;
+        std::string name;
+        int bus = -1;
+        Id folder = invalidId;
+        bool linkControls = true;
+        bool linkEdits = true;
+    };
+
     /** How the mixer channels connect, after cycles are removed. */
     struct MixGraph
     {
@@ -769,6 +786,7 @@ namespace ms::model
         std::vector<MixerChannel> mixer;   ///< [0] is master
         std::vector<AutomationLane> automation;
         std::vector<AutomationClip> automationClips;   ///< curves placed by automation clips (ADR-0085)
+        std::vector<TrackGroup> trackGroups;           ///< Ctrl+G groups (ADR-0090)
         Looper looper;
         std::vector<Marker> markers;   ///< sorted by beat
         std::vector<TempoPoint> tempoPoints;   ///< sorted by beat, all after beat 0
