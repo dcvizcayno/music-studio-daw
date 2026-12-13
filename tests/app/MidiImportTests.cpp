@@ -345,3 +345,28 @@ TEST_CASE ("A one-part MIDI file dropped on a MIDI track goes on that track", "[
     CHECK (song.tracks.size() == 3);
     CHECK (song.findTrack (audio)->name == "Vocals");
 }
+
+TEST_CASE ("The MIDI import can take or keep the tempo whatever the song holds (ADR-0089)", "[midi][import][tempo]")
+{
+    const auto bytes = makeMidiFile();
+    app::MidiImportResult info;
+
+    // Keep the song's tempo even in an empty arrangement.
+    model::Project empty;
+    empty.bpm = 120.0;
+    app::MidiImportOptions keep;
+    keep.tempo = app::MidiImportOptions::Tempo::keepSong;
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "Song", empty, 0.0, info, keep).ok());
+    CHECK_FALSE (info.tempoAdopted);
+    CHECK (empty.bpm == 120.0);
+    CHECK (empty.tempoPoints.empty());
+
+    // Take the file's tempo into a song that already has clips.
+    app::MidiImportOptions take;
+    take.tempo = app::MidiImportOptions::Tempo::useFile;
+    REQUIRE (app::importMidiData (bytes.getData(), bytes.getSize(), "Song", empty, 0.0, info, take).ok());
+    CHECK (info.tempoAdopted);
+    CHECK_THAT (empty.bpm, WithinAbs (100.0, 1e-6));
+    REQUIRE (empty.tempoPoints.size() == 1);
+    CHECK_THAT (empty.tempoPoints[0].bpm, WithinAbs (75.0, 1e-6));
+}

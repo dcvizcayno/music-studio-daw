@@ -716,4 +716,38 @@ namespace ms::model::routing
             removeChannelsIfUnused (p, { ch }, removed);
         return removed > 0;
     }
+
+    Id addRecordTrack (Project& p)
+    {
+        int count = 1;
+        for (const auto& t : p.tracks)
+            count += t.recordTrack ? 1 : 0;
+        const auto id = p.addTrack ("Record " + std::to_string (count), TrackKind::audio);
+        if (auto* t = p.findTrack (id))
+        {
+            t->recordTrack = true;
+            t->armed = true;
+            t->monitor = InputMonitor::armed;
+            t->colour = 0xffe5484du;   // the record colour; the user can change it like any track's
+        }
+        (void) giveTrackChannel (p, id);
+        return id;
+    }
+
+    Id recordTarget (const Project& p, Id selected)
+    {
+        if (const auto* s = p.findTrack (selected); s != nullptr && s->recordTrack && s->armed)
+            return selected;
+        const auto first = [&p] (auto&& wanted)
+        {
+            const auto it = std::find_if (p.tracks.begin(), p.tracks.end(), wanted);
+            return it != p.tracks.end() ? it->id : invalidId;
+        };
+        for (const auto id : { first ([] (const Track& t) { return t.recordTrack && t.armed; }),
+                               first ([] (const Track& t) { return t.recordTrack; }),
+                               first ([] (const Track& t) { return t.armed; }) })
+            if (id != invalidId)
+                return id;
+        return p.findTrack (selected) != nullptr ? selected : invalidId;
+    }
 }

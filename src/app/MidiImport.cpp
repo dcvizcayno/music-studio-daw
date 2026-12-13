@@ -249,7 +249,9 @@ namespace ms::app
         if (out.fileBpm >= 20.0 && out.fileBpm <= 999.0)
         {
             const bool empty = std::all_of (song.tracks.begin(), song.tracks.end(), [] (const auto& t) { return t.clips.empty(); });
-            if (empty)
+            const bool adopt = options.tempo == MidiImportOptions::Tempo::useFile
+                            || (options.tempo == MidiImportOptions::Tempo::automatic && empty);
+            if (adopt)
             {
                 song.bpm = std::round (out.fileBpm * 100.0) / 100.0;
                 out.tempoAdopted = true;

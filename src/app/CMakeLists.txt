@@ -94,6 +94,7 @@ target_sources(MusicStudio PRIVATE
     ui/Widgets.cpp
     views/ViewUtils.cpp
     views/FloatingStrip.cpp
+    views/TempoImportDialog.cpp
     views/ArrangementView.cpp
     views/AssistantPanel.cpp
     views/AudioEditorView.cpp
