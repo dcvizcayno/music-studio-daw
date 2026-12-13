@@ -2,7 +2,11 @@
 
 #include "InstrumentPicker.h"
 
+#include <ms/model/DrumStyles.h>
 #include <ms/model/GeneralMidi.h>
+#include <ms/model/SampleLibrary.h>
+
+#include <map>
 
 namespace ms::app
 {
@@ -46,9 +50,30 @@ namespace ms::app
         return sounds;
     }
 
+    const std::vector<BuiltinSound>& builtinDrumStyles()
+    {
+        static const std::vector<BuiltinSound> sounds = []
+        {
+            std::vector<BuiltinSound> s;
+            for (const auto kind : { model::InstrumentKind::kick, model::InstrumentKind::snare })
+                for (const auto& style : model::drums::stylesFor (kind))
+                    if (juce::String (style.id) != "standard")
+                    {
+                        const juce::String base = kind == model::InstrumentKind::kick ? "Kick" : "Snare";
+                        s.push_back ({ base + " " + juce::String (style.name).toLowerCase(),
+                                       juce::String (model::toString (kind)) + ":" + style.id, style.description, true });
+                    }
+            return s;
+        }();
+        return sounds;
+    }
+
     juce::String builtinLabel (const juce::String& spec)
     {
         for (const auto& b : builtinSounds())
+            if (b.spec == spec)
+                return b.label;
+        for (const auto& b : builtinDrumStyles())
             if (b.spec == spec)
                 return b.label;
         if (spec.startsWith ("gm:"))
@@ -525,6 +550,21 @@ namespace ms::app
                 owner.rescan();
                 return;
             }
+            if (item.payload == "samplesScanning")
+            {
+                if (e.mods.isPopupMenu())
+                {
+                    juce::PopupMenu menu;
+                    menu.addItem ("Stop sorting", [this] { owner.studio.stopSampleScan(); });
+                    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+                }
+                return;
+            }
+            if (item.payload == "samples")
+            {
+                owner.studio.scanSamples();
+                return;
+            }
             if (e.mods.isPopupMenu())
             {
                 juce::PopupMenu menu;
@@ -578,6 +618,7 @@ namespace ms::app
         : studio (s),
           tabs ({ { "All", {}, "Everything: sounds, patterns, plugins, presets and your files" },
                   { "Song", {}, "This song: its patterns, instruments and audio files" },
+                  { "Samples", {}, "Your drum samples and loops, sorted into kicks, snares, hats and more (right-click a file to move it)" },
                   { "Plugins", {}, "Plugin instruments, effects and saved presets" },
                   { "Starred", {}, "What you starred" } })
     {
@@ -616,6 +657,9 @@ namespace ms::app
         if (now != wasPreviewing)
             list->repaint();
         wasPreviewing = now;
+        // The sample sort's progress line, about once a second.
+        if (studio.isScanningSamples() && currentTab == Tab::samples && ++scanTicks % 4 == 0)
+            rebuildItems();
     }
 
     void BrowserPanel::setTab (Tab t)
@@ -694,6 +738,15 @@ namespace ms::app
             fields.add (f.getFileName());
             fields.add (f.getParentDirectory().getFileName());
         }
+        if (item.type == Item::Type::audio)
+            if (const auto* e = studio.sampleLibrary().find (item.payload))
+            {
+                // Search finds samples by category and style: "kick 808", "snare brush".
+                fields.add (model::samples::displayName (e->category));
+                fields.add (model::samples::toString (e->category));
+                for (const auto& st : e->styles)
+                    fields.add (juce::String (model::samples::styleName (st)));
+            }
         return fields;
     }
 
@@ -785,6 +838,21 @@ namespace ms::app
                 menu.addItem (keys::withKey ("Send to the selected instrument", studio.keyLayout(), keys::Scope::browser, keys::Action::nextSampleToChannel),
                               [safe, item] { if (safe != nullptr) safe->studio.sendSampleToSelected (juce::File (item.payload), true); });
                 menu.addItem ("Add to the arrangement", [safe, item] { if (safe != nullptr && safe->onAddAudio) safe->onAddAudio (juce::File (item.payload)); });
+                {
+                    // Sample library (ADR-0095): the user's word wins and stays through rescans.
+                    juce::PopupMenu sortInto;
+                    const auto* entry = studio.sampleLibrary().find (item.payload);
+                    for (const auto c : model::samples::allCategories())
+                        sortInto.addItem (model::samples::displayName (c), true, entry != nullptr && entry->category == c,
+                                          [safe, item, c]
+                                          {
+                                              if (safe == nullptr) return;
+                                              safe->studio.correctSample (item.payload, c);
+                                              safe->studio.setMessage ("Moved " + item.label + " to " + model::samples::displayName (c)
+                                                                       + ". The sample library keeps this.");
+                                          });
+                    menu.addSubMenu ("Sort into", sortInto);
+                }
                 break;
             case Item::Type::midi:
                 menu.addItem ("Import", [safe, item] { if (safe != nullptr && safe->onImportMidi) safe->onImportMidi (juce::File (item.payload)); });
@@ -924,6 +992,8 @@ namespace ms::app
                 for (const auto& b : builtinSounds())
                     if (! b.spec.startsWith ("gm:"))
                         collect (section, builtinItem (b.label, b.spec, b.detail, b.drum));
+                for (const auto& b : builtinDrumStyles())
+                    collect (section, builtinItem (b.label, b.spec, "drum", true));
                 for (int p = 0; p < 128; ++p)
                 {
                     auto i = builtinItem (juce::String (model::gm::soundName (0, p)), "gm:0:" + juce::String (p), "GM", false);
@@ -1072,6 +1142,57 @@ namespace ms::app
                 for (const auto& f : used)
                     collect (files, fileItem (f));
                 addSection ("Audio in this song", files);
+                break;
+            }
+
+            case Tab::samples:
+            {
+                // The sample library (ADR-0095), one section per category; built-in kick and
+                // snare styles head their sections.
+                const auto& samples = studio.sampleLibrary();
+                Item status;
+                status.type = Item::Type::folderAction;
+                status.icon = icons::search();
+                status.colour = colour::textFaint;
+                if (studio.isScanningSamples())
+                {
+                    status.label = studio.sampleScanStatus();
+                    status.payload = "samplesScanning";
+                }
+                else
+                {
+                    status.label = samples.empty() ? juce::String ("No samples yet. Put them in Music/Music Studio or add folders in Setup > Files, then click to sort")
+                                                   : "Sort new samples";
+                    status.payload = "samples";
+                }
+                items.push_back (status);
+
+                std::map<model::samples::Category, std::vector<Item>> byCategory;
+                for (const auto& [path, e] : samples.entries())
+                {
+                    auto i = fileItem (juce::File (juce::String::fromUTF8 (path.c_str())));
+                    juce::StringArray detail;
+                    for (const auto& st : e.styles)
+                        detail.add (juce::String (model::samples::styleName (st)));
+                    if (e.rootKey >= 0)
+                        detail.add (juce::MidiMessage::getMidiNoteName (e.rootKey, true, true, 4));
+                    if (detail.isEmpty())
+                        detail.add (juce::String (e.lengthSec, 1) + " s");
+                    i.detail = detail.joinIntoString (", ");
+                    collect (byCategory[e.category], i);
+                }
+                for (const auto c : model::samples::allCategories())
+                {
+                    std::vector<Item> section;
+                    if (c == model::samples::Category::kick || c == model::samples::Category::snare)
+                        for (const auto& b : builtinDrumStyles())
+                            if (b.spec.startsWith (c == model::samples::Category::kick ? "kick:" : "snare:"))
+                                collect (section, builtinItem (b.label, b.spec, "built-in", true));
+                    auto& files = byCategory[c];
+                    section.insert (section.end(), files.begin(), files.end());
+                    if (! section.empty())
+                        addSection (model::samples::displayName (c), section);
+                }
                 break;
             }
 

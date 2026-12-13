@@ -78,6 +78,7 @@ namespace ms::app
         if (const auto r = plugins.load (engine::PluginCatalog::defaultCacheFile()); r.failed())
             applog::write ("Plugin cache: " + r.getErrorMessage());
         library = browser::Library::load (browserLibraryFile());
+        samples = sampleLibrary::Library::load (sampleLibraryFile());
         previewFormats.registerBasicFormats();
 
         song = model::Project::createDemo();
@@ -242,6 +243,7 @@ namespace ms::app
         chordJob.reset();
         stopTimer();
         scanner.reset();
+        sampleScanner.reset();
         if (isRecording())
             audio.stopRecording();
         audio.closeDevice();
@@ -1298,6 +1300,82 @@ namespace ms::app
         listeners.call ([] (Listener& l) { l.libraryChanged(); });
     }
 
+    // Sample library (ADR-0095) ------------------------------------------------------------
+    juce::File Studio::sampleLibraryFile()
+    {
+        return setup::appSettingsOptions().getDefaultFile().getSiblingFile ("sample-library.json");
+    }
+
+    juce::Array<juce::File> Studio::sampleFolders() const
+    {
+        juce::Array<juce::File> roots { userLibraryFolder() };
+        for (const auto& extra : userFolders.samples)
+            roots.addIfNotAlreadyThere (juce::File (extra));
+        return roots;
+    }
+
+    void Studio::scanSamples()
+    {
+        if (sampleScanner != nullptr || samplesInMemory)
+            return;
+        sampleScanner = std::make_unique<sampleLibrary::Scanner> (sampleFolders(), samples);
+        sampleScanner->begin();
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    void Studio::stopSampleScan()
+    {
+        if (sampleScanner == nullptr)
+            return;
+        sampleScanner->cancel();
+        sampleScanner.reset();   // waits for the thread; files it reached are dropped
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    juce::String Studio::sampleScanStatus() const
+    {
+        return sampleScanner != nullptr ? sampleScanner->status() : juce::String();
+    }
+
+    void Studio::pollSampleScan()
+    {
+        if (sampleScanner == nullptr || ! sampleScanner->finished())
+            return;
+        auto scanned = sampleScanner->take();
+        sampleScanner.reset();
+        // Corrections made while the scan ran win over what it found.
+        for (const auto& [path, e] : samples.entries())
+            if (e.source == model::samples::Source::user)
+                if (const auto* now = scanned.find (juce::String::fromUTF8 (path.c_str())); now != nullptr && now->source != model::samples::Source::user)
+                    (void) scanned.correct (juce::String::fromUTF8 (path.c_str()), e.category);
+        samples = std::move (scanned);
+        if (! samplesInMemory && ! samples.save (sampleLibraryFile()))
+            setMessage ("Could not save the sample library to " + sampleLibraryFile().getFullPathName());
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    void Studio::correctSample (const juce::String& path, model::samples::Category c)
+    {
+        if (! samples.correct (path, c))
+        {
+            model::samples::Entry e;
+            e.path = path.toStdString();
+            model::samples::correct (e, c);
+            samples.put (e);
+        }
+        if (! samplesInMemory && ! samples.save (sampleLibraryFile()))
+            setMessage ("Could not save the sample library to " + sampleLibraryFile().getFullPathName());
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    void Studio::setSampleLibraryInMemory (sampleLibrary::Library lib)
+    {
+        stopSampleScan();
+        samplesInMemory = true;
+        samples = std::move (lib);
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
     juce::String Studio::previewAudioFile (const juce::File& file, bool wholeFile)
     {
         std::unique_ptr<juce::AudioFormatReader> reader (previewFormats.createReaderFor (file));
@@ -2242,6 +2320,7 @@ namespace ms::app
             applyAudioLogger();
         pollLooper();
         pollAutomation();
+        pollSampleScan();
         drainScoreLog();
         (void) liftTypedKeys();
         if (isRecording())
