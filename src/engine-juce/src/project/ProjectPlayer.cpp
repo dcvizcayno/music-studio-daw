@@ -1661,7 +1661,8 @@ namespace ms::engine
                 if (offset == 0 && scheduleChanged)
                     releaseHeldNotes (*snap);
 
-                renderChunk (*snap, outputs, numOutputs, offset, n, offset == 0 ? &liveMidi : nullptr);
+                // Every chunk gets the live MIDI; each takes the events that fall inside it (audit M2).
+                renderChunk (*snap, outputs, numOutputs, offset, n, &liveMidi, numSamples);
             }
         }
 
@@ -2039,8 +2040,15 @@ namespace ms::engine
     }
 
     void ProjectPlayer::renderChunk (Snapshot& snap, float* const* outputs, int numOutputs, int offset, int n,
-                                     const juce::MidiBuffer* liveMidi) noexcept
+                                     const juce::MidiBuffer* liveMidi, int blockSamples) noexcept
     {
+        // Where a live MIDI event lands in this chunk, or -1 when it belongs to another chunk of the
+        // block. Events outside the block are kept at its first or last sample.
+        const auto liveAt = [offset, n, blockSamples] (const juce::MidiMessageMetadata& meta) noexcept
+        {
+            const auto at = std::clamp (meta.samplePosition, 0, std::max (0, std::max (blockSamples, offset + n) - 1)) - offset;
+            return at >= 0 && at < n ? at : -1;
+        };
         // 1. Transport requests
         if (pendingStopRelease.exchange (false))
         {
@@ -2088,7 +2096,8 @@ namespace ms::engine
         {
             if (auto* slot = snap.findInstrument (liveInstrument.load()))
                 for (const auto meta : *liveMidi)
-                    slot->runtime->midi.addEvent (meta.data, meta.numBytes, std::min (meta.samplePosition, n - 1));
+                    if (const auto at = liveAt (meta); at >= 0)
+                        slot->runtime->midi.addEvent (meta.data, meta.numBytes, at);
 
             // The score log: every note-on and note-off, playing or not (ADR-0072).
             {
@@ -2097,13 +2106,14 @@ namespace ms::engine
                 for (const auto meta : *liveMidi)
                 {
                     const auto type = meta.numBytes == 3 ? (meta.data[0] & 0xf0) : 0;
-                    if (type != 0x90 && type != 0x80)
+                    const auto at = liveAt (meta);
+                    if ((type != 0x90 && type != 0x80) || at < 0)
                         continue;
                     const auto scope = logFifo.write (1);
                     if (scope.blockSize1 + scope.blockSize2 != 1)
                         break;
                     auto& e = logged[static_cast<size_t> (scope.blockSize1 == 1 ? scope.startIndex1 : scope.startIndex2)];
-                    e.sample = base + static_cast<std::uint64_t> (std::max (0, offset + meta.samplePosition));
+                    e.sample = base + static_cast<std::uint64_t> (offset + at);
                     e.instrument = instrument;
                     e.data[0] = meta.data[0];
                     e.data[1] = meta.data[1];
@@ -2114,7 +2124,7 @@ namespace ms::engine
             // Step recording: keep note-ons, playing or not (dropped if the FIFO is full).
             if (tapping.load (std::memory_order_relaxed))
                 for (const auto meta : *liveMidi)
-                    if (meta.numBytes == 3 && (meta.data[0] & 0xf0) == 0x90 && meta.data[2] > 0)
+                    if (meta.numBytes == 3 && (meta.data[0] & 0xf0) == 0x90 && meta.data[2] > 0 && liveAt (meta) >= 0)
                     {
                         const auto scope = tapFifo.write (1);
                         if (scope.blockSize1 + scope.blockSize2 != 1)
@@ -2130,14 +2140,15 @@ namespace ms::engine
                 const auto beatsPerSample = snap.tempoAt (playhead.load()) / 60.0 / sampleRate;
                 for (const auto meta : *liveMidi)
                 {
-                    if (meta.numBytes < 2 || meta.numBytes > 3 || (meta.data[0] & 0xf0) < 0x80 || (meta.data[0] & 0xf0) == 0xf0)
+                    const auto at = liveAt (meta);
+                    if (meta.numBytes < 2 || meta.numBytes > 3 || (meta.data[0] & 0xf0) < 0x80 || (meta.data[0] & 0xf0) == 0xf0 || at < 0)
                         continue;
                     const auto scope = captureFifo.write (1);
                     if (scope.blockSize1 + scope.blockSize2 != 1)
                         break;
                     auto& e = captured[static_cast<size_t> (scope.blockSize1 == 1 ? scope.startIndex1 : scope.startIndex2)];
                     // During a count-in the playhead waits, so the true position is earlier.
-                    e.beat = playhead.load() - countIn.load() + std::clamp (meta.samplePosition, 0, n - 1) * beatsPerSample;
+                    e.beat = playhead.load() - countIn.load() + at * beatsPerSample;
                     e.data[0] = meta.data[0];
                     e.data[1] = meta.data[1];
                     e.data[2] = meta.numBytes == 3 ? meta.data[2] : 0;
@@ -2302,11 +2313,13 @@ namespace ms::engine
 
                 loopWraps.fetch_add (1, std::memory_order_relaxed);
                 chaseControllers (snap, snap.loopStart, std::min (start + firstSamples, n - 1));
+                // After the wrap the song runs at the loop start's tempo, not the loop end's (audit M2).
                 const auto rest = songSamples - firstSamples;
-                const auto restEnd = snap.loopStart + rest * beatsPerSample;
-                scheduleSegment (snap, snap.loopStart, restEnd, start + firstSamples, beatsPerSample);
-                renderAudioClips (snap, snap.loopStart, start + firstSamples, rest, beatsPerSample);
-                renderMetronome (snap.loopStart, restEnd, start + firstSamples, beatsPerSample, snap.beatsPerBar);
+                const auto wrapBeatsPerSample = snap.tempoAt (snap.loopStart) / 60.0 / sampleRate;
+                const auto restEnd = snap.loopStart + rest * wrapBeatsPerSample;
+                scheduleSegment (snap, snap.loopStart, restEnd, start + firstSamples, wrapBeatsPerSample);
+                renderAudioClips (snap, snap.loopStart, start + firstSamples, rest, wrapBeatsPerSample);
+                renderMetronome (snap.loopStart, restEnd, start + firstSamples, wrapBeatsPerSample, snap.beatsPerBar);
                 from = restEnd;
             }
             else
@@ -3028,9 +3041,10 @@ namespace ms::engine
                     gain *= model::crossfadeCurve ((clip.endBeat - beat) / clip.crossfadeOutBeats);
                 gain = std::max (0.0f, gain);
                 // A loop reads its last samples into its first; a one-shot reads silence past its ends.
-                outL[i] += gain * dsp::readAt (srcL, srcFrames, pos, clip.loop, quality);
-                outR[i] += gain * (srcR == srcL ? dsp::readAt (srcL, srcFrames, pos, clip.loop, quality)
-                                                : dsp::readAt (srcR, srcFrames, pos, clip.loop, quality));
+                // A mono file is read once for both sides (audit M3).
+                const auto left = gain * dsp::readAt (srcL, srcFrames, pos, clip.loop, quality);
+                outL[i] += left;
+                outR[i] += srcR == srcL ? left : gain * dsp::readAt (srcR, srcFrames, pos, clip.loop, quality);
             }
         }
     }
