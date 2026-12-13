@@ -8,6 +8,7 @@
 #include "ProjectPackages.h"
 #include "SessionRecovery.h"
 #include "SetupSettings.h"
+#include "SampleLibraryFile.h"
 #include "SignalChainFile.h"
 
 #include <ms/engine/JuceAudioEngine.h>
@@ -557,6 +558,23 @@ namespace ms::app
         void addListener (Listener* l)    { listeners.add (l); }
         void removeListener (Listener* l) { listeners.remove (l); }
 
+        // Sample library (ADR-0095)
+        /** Every drum sample and loop in the sample folders, sorted, with the user's corrections. */
+        [[nodiscard]] const sampleLibrary::Library& sampleLibrary() const noexcept { return samples; }
+        /** Scans Music/Music Studio and the Setup > Files sample folders in the background; only new
+            and changed files are measured. Listeners hear libraryChanged() when it is done. */
+        void scanSamples();
+        void stopSampleScan();
+        [[nodiscard]] bool isScanningSamples() const noexcept { return sampleScanner != nullptr; }
+        /** "Sorting samples: 12 of 300", or empty. */
+        [[nodiscard]] juce::String sampleScanStatus() const;
+        /** The user's category for a file; saved at once and kept on every rescan. */
+        void correctSample (const juce::String& path, model::samples::Category);
+        /** Replaces the library without saving it (screenshots and tests). */
+        void setSampleLibraryInMemory (sampleLibrary::Library lib);
+        /** The folders the sample scan looks in. */
+        [[nodiscard]] juce::Array<juce::File> sampleFolders() const;
+
         // Signal chains and default buses (ADR-0093)
         [[nodiscard]] juce::File signalChainsFolder() const { return userLibraryFolder().getChildFile ("Signal chains"); }
         /** Reads the user's chains file (or the built-in one); problems go to the log and status bar. */
@@ -581,6 +599,12 @@ namespace ms::app
         [[nodiscard]] static juce::File findGeneralMidiSoundFont();
 
     private:
+        [[nodiscard]] static juce::File sampleLibraryFile();
+        void pollSampleScan();
+        sampleLibrary::Library samples;
+        std::unique_ptr<sampleLibrary::Scanner> sampleScanner;
+        bool samplesInMemory = false;
+
         model::chains::ChainSet chainSet;
         bool autoChains = true;
         [[nodiscard]] juce::String describe (const model::chains::Report&) const;

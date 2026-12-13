@@ -1,16 +1,18 @@
 #include "InstrumentPicker.h"
 
 #include <ms/engine/SoundFonts.h>
+#include <ms/model/DrumStyles.h>
 #include <ms/model/GeneralMidi.h>
 
 #include <map>
+#include <tuple>
 
 namespace ms::app::instrumentpicker
 {
     namespace
     {
         // Offsets from firstId.
-        constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, sampleAt = 21, pluginsAt = 100, rackAt = 600, gmAt = 1000;
+        constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, sampleAt = 21, kickStylesAt = 30, snareStylesAt = 40, pluginsAt = 100, rackAt = 600, gmAt = 1000;
         constexpr int maxListed = 400;   // scanned plugins and rack instruments each
 
         const std::map<int, const char*>& builtInSpecs()
@@ -55,6 +57,17 @@ namespace ms::app::instrumentpicker
         drums.addItem (firstId + drumsAt + 3, "Closed hat");
         drums.addItem (firstId + drumsAt + 4, "Open hat");
         drums.addItem (firstId + drumsAt + 5, "Tom");
+        // Kick and snare styles (ADR-0095).
+        drums.addSeparator();
+        for (const auto [kind, at, title] : { std::tuple { model::InstrumentKind::kick, kickStylesAt, "Kick styles" },
+                                              std::tuple { model::InstrumentKind::snare, snareStylesAt, "Snare styles" } })
+        {
+            juce::PopupMenu styles;
+            int i = 0;
+            for (const auto& style : model::drums::stylesFor (kind))
+                styles.addItem (firstId + at + i++, style.name);
+            drums.addSubMenu (title, styles);
+        }
         juce::PopupMenu synths;
         synths.addItem (firstId + synthsAt + 0, "Bass synth");
         synths.addItem (firstId + synthsAt + 1, "Keys");
@@ -88,6 +101,12 @@ namespace ms::app::instrumentpicker
             return "gm:" + juce::String (gm->first) + ":" + juce::String (gm->second);
         if (const auto it = builtInSpecs().find (offset); it != builtInSpecs().end())
             return it->second;
+        for (const auto [kind, at] : { std::pair { model::InstrumentKind::kick, kickStylesAt }, std::pair { model::InstrumentKind::snare, snareStylesAt } })
+        {
+            const auto& styles = model::drums::stylesFor (kind);
+            if (offset >= at && offset < at + static_cast<int> (styles.size()))
+                return juce::String (model::toString (kind)) + ":" + styles[static_cast<size_t> (offset - at)].id;
+        }
         if (offset == browseAt)
             return "browse";
         if (offset == sampleAt)
@@ -212,6 +231,18 @@ namespace ms::app::instrumentpicker
             const juce::String name = preset == "bass" ? juce::String ("Bass synth") : known != nullptr ? juce::String (known->name) : juce::String ("Keys");
             id = song.addInstrument (name.toStdString(), model::InstrumentKind::synth);
             song.findInstrument (id)->preset = preset.toStdString();
+            song.changed();
+        }
+        else if (const auto styled = model::instrumentKindFromString (spec.upToFirstOccurrenceOf (":", false, false).toStdString());
+                 styled && model::drums::hasStyles (*styled) && spec.containsChar (':'))
+        {
+            // "kick:808": a built-in drum in a style (ADR-0095).
+            const auto styleId = spec.fromFirstOccurrenceOf (":", false, false).toStdString();
+            const auto* style = model::drums::findStyle (*styled, styleId);
+            const std::string base = *styled == model::InstrumentKind::kick ? "Kick" : "Snare";
+            const std::string name = style == nullptr || styleId == "standard" ? base : base + " (" + style->name + ")";
+            id = song.addInstrument (name, *styled);
+            song.findInstrument (id)->preset = style != nullptr ? styleId : "standard";
             song.changed();
         }
         else if (const auto kind = model::instrumentKindFromString (spec.toStdString()))

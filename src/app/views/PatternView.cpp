@@ -2,6 +2,7 @@
 #include "InstrumentPicker.h"
 #include "SynthEditor.h"
 
+#include <ms/model/DrumStyles.h>
 #include <ms/model/Groove.h>
 #include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
@@ -438,7 +439,7 @@ namespace ms::app
             }
         }
 
-        static constexpr int synthPresetItem = 10, maxSynthPresetItems = 20, synthEditItem = 32;
+        static constexpr int synthPresetItem = 10, maxSynthPresetItems = 20, synthEditItem = 32, drumStyleItem = 950;
 
         void showMenu()
         {
@@ -462,6 +463,17 @@ namespace ms::app
                 }
                 m.addSubMenu ("Sound", sounds);
                 m.addItem (synthEditItem, inst->synth.has_value() ? "Edit sound (changed)..." : "Edit sound...");
+            }
+            if (model::drums::hasStyles (inst->kind))
+            {
+                // Kick and snare styles (ADR-0095).
+                juce::PopupMenu styles;
+                const auto& all = model::drums::stylesFor (inst->kind);
+                const auto* current = model::drums::findStyle (inst->kind, inst->preset);
+                for (size_t n = 0; n < all.size(); ++n)
+                    styles.addItem (drumStyleItem + static_cast<int> (n), all[n].name, true,
+                                    current == &all[n] || (current == nullptr && n == 0));
+                m.addSubMenu ("Style", styles);
             }
             if (inst->kind == model::InstrumentKind::soundfont)
             {
@@ -615,6 +627,13 @@ namespace ms::app
                             target.preset = p;
                             target.synth.reset();   // a preset choice starts from the preset as it ships
                         });
+                }
+                else if (r >= drumStyleItem && r < drumStyleItem + 16)
+                {
+                    const auto& all = model::drums::stylesFor (i->kind);
+                    const auto n = static_cast<size_t> (r - drumStyleItem);
+                    if (n < all.size())
+                        edit ([p = std::string (all[n].id)] (model::Instrument& target) { target.preset = p; });
                 }
                 else if (r == synthEditItem)
                     SynthEditor::open (owner.studio, instrumentId, *this);

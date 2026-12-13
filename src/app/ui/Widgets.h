@@ -244,6 +244,8 @@ namespace ms::ui
 
     private:
         int indexAt (juce::Point<int>) const;
+        /** Segment i's area: equal widths, or widths that follow the labels when a text-only label would not fit. */
+        [[nodiscard]] juce::Rectangle<float> cellArea (int i) const;
         std::vector<Item> items;
         int selected = 0, hover = -1;
         bool compact = false;

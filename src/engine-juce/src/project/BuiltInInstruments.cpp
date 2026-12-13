@@ -1,6 +1,8 @@
 #include "BuiltInInstruments.h"
 #include "NoteExpression.h"
 
+#include <ms/model/DrumStyles.h>
+
 #include <atomic>
 #include <cmath>
 #include <mutex>
@@ -46,7 +48,8 @@ namespace ms::engine
         class DrumInstrument final : public BuiltInInstrument
         {
         public:
-            explicit DrumInstrument (model::InstrumentKind k) : kind (k) {}
+            DrumInstrument (model::InstrumentKind k, const std::string& style)
+                : kind (k), kick (model::drums::kickVoice (style)), snare (model::drums::snareVoice (style)) {}
 
             void prepare (double sr) override
             {
@@ -111,7 +114,10 @@ namespace ms::engine
 
                 switch (kind)
                 {
-                    case model::InstrumentKind::snare:   target->filterA.set (1800.0f, 0.7f, sampleRate); break;
+                    case model::InstrumentKind::snare:   target->filterA.set (snare.noiseHz, snare.noiseQ, sampleRate);
+                                                         if (snare.clapLayer > 0.0f)
+                                                             target->filterB.set (1300.0f, 2.2f, sampleRate);
+                                                         break;
                     case model::InstrumentKind::hat:
                     case model::InstrumentKind::openHat: target->filterA.set (7500.0f, 0.8f, sampleRate);
                                                          target->filterB.set (11000.0f, 0.7f, sampleRate); break;
@@ -131,22 +137,38 @@ namespace ms::engine
                 {
                     case model::InstrumentKind::kick:
                     {
-                        const float freq = 48.0f + 120.0f * std::exp (-t * 32.0f);
+                        // Style numbers (ADR-0095); "standard" is the original kick, sample for sample.
+                        const float freq = kick.baseHz + kick.sweepHz * std::exp (-t * kick.sweepRate);
                         v.phase += twoPi * freq * dt;
-                        const float body = std::sin (v.phase) * std::exp (-t * 6.5f);
-                        const float click = noise.next() * std::exp (-t * 400.0f) * 0.3f;
-                        s = std::tanh ((body + click) * 1.6f) * 0.9f;
-                        decayEnd = 0.9f;
+                        const float body = std::sin (v.phase) * std::exp (-t * kick.decay);
+                        const float click = noise.next() * std::exp (-t * kick.clickRate) * kick.click;
+                        s = std::tanh ((body + click) * kick.drive) * kick.level;
+                        decayEnd = kick.length;
                         break;
                     }
                     case model::InstrumentKind::snare:
                     {
-                        v.phase += twoPi * 190.0f * dt;
+                        v.phase += twoPi * snare.toneHz * dt;
                         float band = 0.0f, high = 0.0f;
                         v.filterA.process (noise.next(), &band, &high);
-                        s = std::sin (v.phase) * std::exp (-t * 22.0f) * 0.45f
-                          + (high * 0.6f + band * 0.5f) * std::exp (-t * 13.0f) * 0.9f;
-                        decayEnd = 0.5f;
+                        float noiseEnv = std::exp (-t * snare.noiseDecay);
+                        if (snare.noiseAttack > 0.0f)
+                            noiseEnv *= std::min (1.0f, t / snare.noiseAttack);
+                        s = std::sin (v.phase) * std::exp (-t * snare.toneDecay) * snare.toneLevel
+                          + (high * snare.highMix + band * snare.bandMix) * noiseEnv * snare.noiseLevel;
+                        if (snare.clapLayer > 0.0f)
+                        {
+                            float clapBand = 0.0f;
+                            v.filterB.process (noise.next(), &clapBand);
+                            float env = 0.0f;
+                            for (float burst : { 0.0f, 0.011f, 0.022f })
+                                if (t >= burst)
+                                    env = std::max (env, std::exp (-(t - burst) * 140.0f));
+                            if (t >= 0.022f)
+                                env = std::max (env, 0.6f * std::exp (-(t - 0.022f) * 16.0f));
+                            s += clapBand * env * 1.6f * snare.clapLayer;
+                        }
+                        decayEnd = snare.length;
                         break;
                     }
                     case model::InstrumentKind::hat:
@@ -194,6 +216,8 @@ namespace ms::engine
             }
 
             model::InstrumentKind kind;
+            model::drums::KickVoice kick;
+            model::drums::SnareVoice snare;
             float sampleRate = 48000.0f;
             std::array<Voice, 6> voices {};
             NoiseSource noise;
@@ -676,6 +700,6 @@ namespace ms::engine
             return std::make_unique<StudioSynth> (model::synth::presetPatch (preset));
         if (kind == model::InstrumentKind::plugin || kind == model::InstrumentKind::soundfont || kind == model::InstrumentKind::sampler)
             return nullptr;   // hosted plugins, SoundFonts and samplers are created by the player
-        return std::make_unique<DrumInstrument> (kind);
+        return std::make_unique<DrumInstrument> (kind, preset);
     }
 }

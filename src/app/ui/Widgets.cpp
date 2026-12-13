@@ -1046,7 +1046,38 @@ namespace ms::ui
     {
         if (items.empty() || ! getLocalBounds().contains (p))
             return -1;
-        return juce::jlimit (0, static_cast<int> (items.size()) - 1, p.x * static_cast<int> (items.size()) / std::max (1, getWidth()));
+        for (int i = 0; i < static_cast<int> (items.size()); ++i)
+            if (cellArea (i).getRight() > static_cast<float> (p.x))
+                return i;
+        return static_cast<int> (items.size()) - 1;
+    }
+
+    juce::Rectangle<float> Segmented::cellArea (int index) const
+    {
+        const auto r = getLocalBounds().toFloat();
+        const auto n = static_cast<int> (items.size());
+        if (n == 0)
+            return r;
+        const auto equal = r.getWidth() / static_cast<float> (n);
+        const auto f = font (type::label, Weight::medium);
+        std::vector<float> want;
+        bool overflow = false;
+        for (const auto& item : items)
+        {
+            const bool textOnly = item.icon.isEmpty();
+            const auto w = textOnly ? juce::GlyphArrangement::getStringWidth (f, item.label) + 12.0f : equal;
+            overflow = overflow || (textOnly && w > equal);
+            want.push_back (w);
+        }
+        if (! overflow)
+            return { r.getX() + equal * static_cast<float> (index), r.getY(), equal, r.getHeight() };
+        float total = 0.0f;
+        for (auto w : want) total += w;
+        const auto scale = r.getWidth() / std::max (1.0f, total);
+        float x = r.getX();
+        for (int i = 0; i < index; ++i)
+            x += want[static_cast<size_t> (i)] * scale;
+        return { x, r.getY(), want[static_cast<size_t> (index)] * scale, r.getHeight() };
     }
 
     void Segmented::mouseDown (const juce::MouseEvent& e)
@@ -1079,11 +1110,10 @@ namespace ms::ui
         drawSunkenField (g, r);
 
         const auto n = static_cast<int> (items.size());
-        const auto w = r.getWidth() / static_cast<float> (n);
         for (int i = 0; i < n; ++i)
         {
             const auto& item = items[static_cast<size_t> (i)];
-            auto cell = juce::Rectangle<float> (r.getX() + w * static_cast<float> (i), r.getY(), w, r.getHeight()).reduced (3.0f);
+            auto cell = cellArea (i).reduced (3.0f);
             const bool on = i == selected;
 
             if (on)

@@ -258,6 +258,13 @@ namespace ms::app
         studio.reloadSignalChains();
         studio.setAutoChains (appSettings->getBoolValue ("autoChains", true));
         mixer.onAutoChainsChanged = [this] (bool on) { appSettings->setValue ("autoChains", on); };
+        // The sample library (ADR-0095) opens from its saved file at once; new and changed samples
+        // are sorted in the background a few seconds after start, when the window is up.
+        juce::Timer::callAfterDelay (4000, [safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe != nullptr)
+                safe->studio.scanSamples();
+        });
         studio.onAudioImported = [this] (model::Id clip, std::shared_ptr<const engine::AudioAsset> asset)
         {
             TempoImportDialog::detectAndOffer (studio, clip, std::move (asset));
@@ -1670,7 +1677,7 @@ namespace ms::app
         if (setupWindow == nullptr)
         {
             SetupWindow::Hooks hooks;
-            hooks.foldersChanged = [this] { browser.rescan(); };
+            hooks.foldersChanged = [this] { browser.rescan(); studio.stopSampleScan(); studio.scanSamples(); };
             hooks.openCoProducerSettings = [this]
             {
                 if (! assistantVisible)
@@ -1721,6 +1728,8 @@ namespace ms::app
     {
         folder.createDirectory();
         studio.setAutoChains (false);   // scenes stay as built; the chains scene turns it on
+        const auto samplesBefore = studio.sampleLibrary();
+        studio.setSampleLibraryInMemory (samplesBefore);   // no background sort, nothing saved
         auto& player = studio.player();
 
         // Without an audio device (headless CI), render the song offline so meters show real levels.
@@ -3486,6 +3495,79 @@ namespace ms::app
             setLook (stageLook, false);
             studio.project() = before;
             studio.changed();
+        }
+
+        // Sample library (ADR-0095): a sample folder sorted by names and sound, with style tags,
+        // root keys and the built-in kick and snare styles, in every look.
+        {
+            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio screenshot sample library");
+            dir.deleteRecursively();
+            constexpr double rate = 48000.0;
+            juce::Random rng (7);
+            auto make = [&] (const juce::String& path, double seconds, auto&& fn)
+            {
+                juce::AudioBuffer<float> b (1, static_cast<int> (rate * seconds));
+                double phase = 0.0;
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    b.setSample (0, i, static_cast<float> (fn (i / rate, phase)));
+                (void) writeFloatWav (dir.getChildFile (path), b, rate);
+            };
+            auto kick = [&] (double base, double decay, double click)
+            {
+                return [&rng, base, decay, click] (double t, double& phase)
+                {
+                    phase += juce::MathConstants<double>::twoPi * (base + 110.0 * std::exp (-t * 40.0)) / rate;
+                    return 0.9 * std::sin (phase) * std::exp (-t * decay) + click * (rng.nextDouble() * 2.0 - 1.0) * std::exp (-t * 500.0);
+                };
+            };
+            auto noise = [&] (double decay, double tone, double toneLevel)
+            {
+                return [&rng, decay, tone, toneLevel] (double t, double& phase)
+                {
+                    phase += juce::MathConstants<double>::twoPi * tone / rate;
+                    return (0.6 * (rng.nextDouble() * 2.0 - 1.0) + toneLevel * std::sin (phase)) * std::exp (-t * decay);
+                };
+            };
+            make ("Kicks/808 Boom.wav", 1.6, kick (49.0, 1.8, 0.02));
+            make ("Kicks/Kick Punch.wav", 0.6, kick (55.0, 8.0, 0.4));
+            make ("Kicks/Tight Kick 2.wav", 0.3, kick (62.0, 25.0, 0.3));
+            make ("One shots/hit 07.wav", 0.7, kick (52.0, 7.0, 0.1));
+            make ("Snares/Snare Fat.wav", 0.8, noise (8.0, 170.0, 0.4));
+            make ("Snares/Rimshot.wav", 0.2, noise (40.0, 420.0, 0.6));
+            make ("Snares/Brush Snare.wav", 0.6, noise (6.0, 0.0, 0.0));
+            make ("Hats/HH Closed.wav", 0.2, noise (40.0, 0.0, 0.0));
+            make ("Hats/OpenHat.wav", 0.9, noise (6.0, 0.0, 0.0));
+            make ("Claps/Clap Wide.wav", 0.4, noise (16.0, 0.0, 0.0));
+            make ("Percussion/Shaker 1.wav", 0.3, noise (20.0, 0.0, 0.0));
+            make ("Percussion/Cowbell.wav", 0.4, noise (12.0, 560.0, 0.8));
+            make ("Cymbals/Crash 18in.wav", 2.0, noise (2.0, 0.0, 0.0));
+            make ("Loops/Funk break 96bpm.wav", 2.5, [&] (double t, double& phase)
+            {
+                const double beat = std::fmod (t, 0.625);
+                phase += juce::MathConstants<double>::twoPi * (52.0 + 110.0 * std::exp (-beat * 40.0)) / rate;
+                return 0.9 * std::sin (phase) * std::exp (-beat * 9.0);
+            });
+
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            sampleLibrary::Library lib;
+            for (const auto& entry : juce::RangedDirectoryIterator (dir, true, sampleLibrary::wildcard()))
+                lib.put (sampleLibrary::refresh (formats, entry.getFile(), nullptr));
+            studio.setSampleLibraryInMemory (lib);
+
+            showDock (Dock::rack);
+            browser.setTab (BrowserPanel::Tab::samples);
+            render (0.0, 0.1);
+            const auto lookBefore = currentLook().id;
+            for (const auto& look : looks())
+            {
+                setLook (look.id, false);
+                shoot ("88-sample-library-" + look.id);
+            }
+            setLook (lookBefore, false);
+            browser.setTab (BrowserPanel::Tab::all);
+            studio.setSampleLibraryInMemory (samplesBefore);
+            dir.deleteRecursively();
         }
 
         if (offline)
