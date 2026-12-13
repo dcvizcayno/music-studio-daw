@@ -617,3 +617,20 @@ TEST_CASE ("Keys sent in HTTP headers cannot add header lines of their own", "[a
     CHECK (headerValue ("a\tb\nc\x7f" "d") == "abcd");
     CHECK (headerValue ("\r\n").isEmpty());
 }
+
+TEST_CASE ("A key is never sent over plain http to another computer", "[assistant][local][security]")
+{
+    LocalModelSettings s;
+    s.model = "m";
+    s.allowRemote = true;
+    s.apiKey = "secret";
+    s.baseUrl = "http://192.168.1.20:11434/v1";
+    CHECK (s.checkUrl().contains ("unencrypted"));
+    s.baseUrl = "https://models.example.com/v1";
+    CHECK (s.checkUrl().isEmpty());
+    s.baseUrl = "http://localhost:11434/v1";   // stays on this computer
+    CHECK (s.checkUrl().isEmpty());
+    s.baseUrl = "http://192.168.1.20:11434/v1";
+    s.apiKey = {};                              // nothing secret to send
+    CHECK (s.checkUrl().isEmpty());
+}

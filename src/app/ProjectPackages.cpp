@@ -133,11 +133,25 @@ namespace ms::app
         return folder;
     }
 
-    core::Result unzipProject (const juce::File& zipFile, const juce::File& folder, juce::File& songOut)
+    core::Result unzipProject (const juce::File& zipFile, const juce::File& folder, juce::File& songOut, const UnzipLimits& limits)
     {
         juce::ZipFile zip (zipFile);
         if (zip.getNumEntries() == 0)
             return core::Result::failure ("This is not a zipped project, or it is empty.");
+
+        // A zip that unpacks far larger than it is (a "zip bomb") is refused before anything is
+        // written (audit M10): limits on entries and total size, and room left on the disk.
+        if (zip.getNumEntries() > limits.maxEntries)
+            return core::Result::failure ("The zip holds more than " + std::to_string (limits.maxEntries) + " files; it is not a zipped project.");
+        juce::int64 total = 0;
+        for (int i = 0; i < zip.getNumEntries(); ++i)
+            total += std::max<juce::int64> (0, zip.getEntry (i)->uncompressedSize);
+        if (total > limits.maxBytes)
+            return core::Result::failure ("The zip would unpack to more than "
+                                          + std::to_string (limits.maxBytes / (1024LL * 1024)) + " MB; it is not a zipped project.");
+        if (const auto free = folder.getParentDirectory().getBytesFreeOnVolume(); free > 0 && total + limits.headroomBytes > free)
+            return core::Result::failure ("There is not enough free disk space to unpack this project ("
+                                          + std::to_string ((total + limits.headroomBytes) / (1024 * 1024)) + " MB needed).");
 
         int songIndex = -1;
         for (int i = 0; i < zip.getNumEntries(); ++i)
