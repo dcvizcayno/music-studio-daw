@@ -399,6 +399,16 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Checksums for every download
+        run: |
+          # macOS makes its own while packaging; the others get one here, in the same format.
+          cd dist
+          for f in *; do
+            [[ "$f" == *.sha256 || -e "$f.sha256" ]] && continue
+            sha256sum "$f" > "$f.sha256"
+          done
+          sha256sum -c *.sha256
+
       - name: Publish the build as the latest release
         run: |
           ls -la dist
@@ -428,6 +438,60 @@ jobs:
           if gh release view latest-build >/dev/null 2>&1; then
             gh release delete latest-build --yes || echo "::warning::could not remove the empty latest-build release"
           fi
+
+  # A version tag (v1.2.3) publishes a named release with every app, its checksums and notes
+  # generated from the pull requests since the previous version. The tag must match the version in
+  # CMakeLists.txt, so the app, its installer and the release all say the same number.
+  publish-version:
+    name: Publish version release
+    needs: build-and-test
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Tag matches the project version
+        run: |
+          version="$(sed -nE 's/^ *VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt | head -n 1)"
+          echo "CMakeLists.txt: $version, tag: $GITHUB_REF_NAME"
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "::error::tag $GITHUB_REF_NAME does not match VERSION $version"; exit 1; }
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: MusicStudio-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums for every download
+        run: |
+          cd dist
+          for f in *; do
+            [[ "$f" == *.sha256 || -e "$f.sha256" ]] && continue
+            sha256sum "$f" > "$f.sha256"
+          done
+          sha256sum -c *.sha256
+
+      - name: Publish the version release
+        run: |
+          ls -la dist
+          test -s dist/MusicStudio-macOS.dmg
+          test -s dist/MusicStudio-Linux-x86_64.AppImage
+          test -s dist/MusicStudio-Windows-Setup.exe
+          test -s dist/MusicStudio-Windows-Portable.zip
+          tag="$GITHUB_REF_NAME"
+          notes="Music Studio ${tag#v}. Checksums: each download has a .sha256 file next to it.
+
+          Mac: install or update with one Terminal command, no Open Anyway needed:
+          \`curl -fsSL https://raw.githubusercontent.com/${GH_REPO}/main/packaging/macos/install.sh | bash\`"
+          gh release create "$tag" --draft --verify-tag --title "Music Studio ${tag#v}" --notes "$notes" --generate-notes
+          gh release upload "$tag" dist/*
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json assets --jq '.assets[].name'
 
   # The published Mac app, installed exactly as the user will: one curl command.
   verify-latest-mac:

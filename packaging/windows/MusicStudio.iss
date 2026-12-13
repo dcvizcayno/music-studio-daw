@@ -1,5 +1,5 @@
 ; Music Studio Windows setup (Inno Setup 6). Built by CI (ADR-0052):
-;   iscc /DAppVersion=0.0.1 /DBuildId=abc1234 /DSourceDir=<folder with Music Studio.exe, Sounds and Licences> /DOutputDir=<out> MusicStudio.iss
+;   iscc /DAppVersion=0.1.0 /DBuildId=abc1234 /DSourceDir=<folder with Music Studio.exe, Sounds and Licences> /DOutputDir=<out> MusicStudio.iss
 ; Installs for all users under Program Files, adds a Start menu entry, and uninstalls only the
 ; app itself: songs, settings, logs and autosaves in the user's folders are never removed.
 
@@ -22,7 +22,7 @@ AppName=Music Studio
 AppVersion={#AppVersion}
 AppVerName=Music Studio {#AppVersion} (build {#BuildId})
 AppPublisher=Danyel OZ
-AppCopyright=Copyright (c) 2026 Daniel Vizcayno. All rights reserved.
+AppCopyright=Copyright (c) 2026 Daniel Vizcayno. Free software under the GNU AGPL-3.0-only.
 DefaultDirName={autopf}\Music Studio
 DefaultGroupName=Music Studio
 DisableProgramGroupPage=yes
