@@ -98,6 +98,26 @@ namespace ms::app
         return "Edit";
     }
 
+    std::string processingLabel (const AudioEditRequest& r, double clipFromSeconds, double clipSeconds)
+    {
+        auto dbText = [] (float db)
+        {
+            const auto rounded = std::round (db * 10.0f) / 10.0f;
+            auto text = juce::String (rounded, std::abs (rounded - std::round (rounded)) < 0.05f ? 0 : 1);
+            return (rounded > 0.0f ? "+" : "") + text + " dB";
+        };
+        juce::String label = editName (r.op);
+        if (r.op == AudioEdit::normalize)
+            label << " " << dbText (r.normalizeDb);
+        else if (r.op == AudioEdit::gain)
+            label << " " << dbText (r.gainDb);
+        const auto from = std::min (r.fromSeconds, r.toSeconds), to = std::max (r.fromSeconds, r.toSeconds);
+        const bool whole = isPointEdit (r.op) || (from <= clipFromSeconds + 1.0e-3 && to >= clipFromSeconds + clipSeconds - 1.0e-3);
+        if (! whole)
+            label << " (part)";
+        return label.toStdString();
+    }
+
     float fadeGain (FadeCurve curve, float t) noexcept
     {
         t = juce::jlimit (0.0f, 1.0f, t);

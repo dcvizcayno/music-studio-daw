@@ -119,4 +119,7 @@ namespace ms::app
 
     /** "Delete", "Fade in" and so on, for undo and status messages. */
     [[nodiscard]] const char* editName (AudioEdit) noexcept;
+    /** The step an edit adds to the clip's processing list (ADR-0087): "Normalize -1 dB",
+        "Gain +6 dB", "Reverse"; " (part)" when it covered only part of a `clipSeconds` clip. */
+    [[nodiscard]] std::string processingLabel (const AudioEditRequest&, double clipFromSeconds, double clipSeconds);
 }

@@ -457,6 +457,8 @@ namespace ms::app
                 set (o, "input", io);
             }
             set (o, "mixerChannel", t.mixerChannel);
+            if (t.height > 0)
+                set (o, "height", model::trackRowHeight (t));   // ADR-0087
             if (t.contentLock)
             {
                 auto lo = obj();   // lock to content (ADR-0072)
@@ -500,6 +502,13 @@ namespace ms::app
                     if (c.fadeOutShape != model::FadeShape::linear) set (cv, "fadeOutShape", model::fadeShapeName (c.fadeOutShape));
                     if (c.loop) set (cv, "loop", true);
                     if (! c.crossfade) set (cv, "crossfade", false);
+                    if (! c.processing.empty())
+                    {
+                        juce::Array<var> steps;   // ADR-0087
+                        for (const auto& step : c.processing)
+                            steps.add (utf8 (step));
+                        set (cv, "processing", steps);
+                    }
                     if (c.sourceBpm > 0.0 && ! c.tempoSourceFile.empty())
                     {
                         set (cv, "sourceBpm", c.sourceBpm);
@@ -1045,6 +1054,8 @@ namespace ms::app
                     if (t.input.none()) t.input.first = 0;
                 }
                 t.mixerChannel = static_cast<int> (num (v["mixerChannel"], 0));
+                if (v.hasProperty ("height"))
+                    t.height = std::clamp (static_cast<int> (num (v["height"], 0.0)), model::trackHeightMin, model::trackHeightMax);
                 if (const auto& lo = v["lock"]; lo.isObject())
                 {
                     t.contentLock = true;
@@ -1087,6 +1098,10 @@ namespace ms::app
                     c.loop = c.kind == model::ClipKind::audio && flag (cv["loop"], false);
                     c.crossfade = flag (cv["crossfade"], true);
                     c.muted = flag (cv["muted"], false);
+                    if (const auto* steps = cv["processing"].getArray(); steps != nullptr && c.kind == model::ClipKind::audio)
+                        for (const auto& step : *steps)
+                            if (const auto text = str (step); ! text.empty())
+                                c.noteProcessing (text.substr (0, 64));
                     if (c.kind == model::ClipKind::audio && cv.hasProperty ("tempoSource"))
                     {
                         c.sourceBpm = juce::jlimit (0.0, 999.0, num (cv["sourceBpm"], 0.0));

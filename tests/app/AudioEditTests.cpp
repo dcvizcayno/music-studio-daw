@@ -473,3 +473,35 @@ TEST_CASE ("Clip edits reject channel tools on mono and a crossfade at the very 
     REQUIRE (app::editAudioClip (clip, 120.0, r, temp.dir).ok());
     CHECK_THAT (clip.lengthBeats, WithinAbs (5.0, 1.0e-9));   // 2.5 s at 120 bpm
 }
+
+TEST_CASE ("Audio edits name the step they add to the clip's processing list (ADR-0087)", "[audioedit]")
+{
+    app::AudioEditRequest r;
+    r.op = app::AudioEdit::normalize;
+    r.normalizeDb = -1.0f;
+    r.fromSeconds = 2.0;
+    r.toSeconds = 6.0;
+    CHECK (app::processingLabel (r, 2.0, 4.0) == "Normalize -1 dB");
+    CHECK (app::processingLabel (r, 0.0, 10.0) == "Normalize -1 dB (part)");
+
+    r.op = app::AudioEdit::gain;
+    r.gainDb = 6.0f;
+    CHECK (app::processingLabel (r, 2.0, 4.0) == "Gain +6 dB");
+    r.gainDb = -2.5f;
+    CHECK (app::processingLabel (r, 2.0, 4.0) == "Gain -2.5 dB");
+
+    r.op = app::AudioEdit::reverse;
+    CHECK (app::processingLabel (r, 2.0, 4.0) == "Reverse");
+    r.op = app::AudioEdit::insertSilence;   // a point edit is never "part"
+    CHECK (app::processingLabel (r, 0.0, 30.0) == "Insert silence");
+}
+
+TEST_CASE ("A clip keeps its newest processing steps (ADR-0087)", "[audioedit]")
+{
+    ms::model::Clip c;
+    for (int i = 0; i < 20; ++i)
+        c.noteProcessing ("Step " + std::to_string (i));
+    REQUIRE (c.processing.size() == ms::model::Clip::maxProcessing);
+    CHECK (c.processing.front() == "Step 4");
+    CHECK (c.processing.back() == "Step 19");
+}

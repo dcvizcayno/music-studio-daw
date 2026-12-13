@@ -1119,4 +1119,17 @@ namespace ms::ui
             }
         }
     }
+
+    void SplitBar::paint (juce::Graphics& g)
+    {
+        const bool active = isMouseOverOrDragging();
+        g.fillAll (colour::canvas);
+        g.setColour (colour::hairline);
+        g.fillRect (getLocalBounds().withHeight (1).withY (getHeight() / 2));
+        // Grip: three dots in the middle, brighter while hovered or dragged.
+        g.setColour (active ? colour::accent : colour::textFaint);
+        const auto c = getLocalBounds().getCentre().toFloat();
+        for (int i = -1; i <= 1; ++i)
+            g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre (c.translated (static_cast<float> (i) * 9.0f, 0.0f)));
+    }
 }

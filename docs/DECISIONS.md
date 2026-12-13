@@ -1034,6 +1034,27 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ---
 
+## ADR-0087: Everyday fixes from test review 1
+
+- **Status:** Accepted (13 Dec 2026). Increment 1 of the Review 1 plan (Daniel's test review of 12 Dec).
+- **Context:** Daniel's first full test found eight small frictions: patterns could only be renamed in the picker panel, track rows had one fixed height, Routing drew every node and cable in the accent colour, the short mixer hid effects behind "+N more", changing a channel's level or effects from Routing meant switching to the mixer, a rack click did not lead to the track or the piano roll, the dock split was hard to find and forgot its size, and audio edits left no trace on the clip.
+- **Decision:**
+  - **Rename pattern:** a pattern menu button beside the rack's pattern box (also on right-click of the box) and **Rename pattern...** in a pattern clip's menu. One shared dialog (`askToRenamePattern`), one undo step.
+  - **Rack click:** picking a pattern in the box selects the track that plays it (`patterns::trackPlaying`, the selected track first) and, when the pattern has notes, opens the piano roll on the instrument that has them (`patterns::instrumentWithNotes`). A click on a channel's steps selects the track that plays the pattern. Step patterns stay in the rack, and a step click does not open the piano roll, because that would stop step entry.
+  - **Track height:** `Track::height` (0 = normal 64 px, else 32 to 256 px, saved only when set). Drag the bottom edge of a track header (one undo step per drag), Alt+wheel over it (8 px steps), or **Height** in the track menu (Small 40, Normal 64, Large 96, Huge 144, or apply to every track). Rows below 50 px show the name line only. Every row position in the arrangement now comes from `trackRowY`/`trackAtY`/`trackHeightAt`.
+  - **Routing colours:** `partColour` (the first instrument, then track, playing through a channel) is shared by the mixer and Routing. Nodes get a part-colour edge and badge, out jacks and cables take the colour of the channel they come from; selection draws cables thicker instead of recolouring them.
+  - **Dock split:** the bar between the arrangement and the dock has a visible grip, smaller minimums (arrangement 60 px, dock 120 px), double-click to fill and back, and each dock tab keeps its own share, saved in the app settings (`dockShares`). The Larger dock button resets the current tab's share to its preset.
+  - **Short mixer shows every effect:** strip slots shrink (22, 18, 14, then 12 px) until every used slot and the add slot fit; the fader gives up room only when even 12 px rows do not fit. "+N more" no longer appears.
+  - **Mixer strip on top:** `FloatingStrip` is one channel in a small window that stays above the app (Pin turns that off): fader and meter, pan, mute, solo, level readout, every effect (dot bypasses, double-click edits, right-click for more, "+ Effect" adds), every send with a level slider and a menu. Opened by double-clicking a node in Routing (rename moved to the node's menu only), from a node's menu, a mixer strip's menu or a track's menu. Several can be open, one per channel.
+  - **Clip processing chips:** `Clip::processing` keeps the edits made to an audio clip's file ("Normalize -1 dB", "Gain +6 dB", "Reverse", "(part)" when only part of the clip), newest 16, saved with the clip and restored by Undo with the file. Baking gain or fades adds a step too. The arrangement shows them as chips along the clip's bottom edge, newest first, with "+N" when they do not fit.
+- **Consequences:**
+  - The floating strip reads channel peaks from the same meter source as the mixer, so with both showing the same channel each meter sees part of the peaks.
+  - Older builds ignore track heights and processing lists, and drop them on save.
+  - Not done: F2 for renaming a pattern (F2 opens Routing in both key layouts), and pinning a strip to a position per song.
+  - Tests: `tests/model/PatternsTests.cpp` (track that plays a pattern, instrument with notes), `tests/app/ProjectFileTests.cpp` (track heights and processing lists round trip, height range), `tests/app/AudioEditTests.cpp` (processing labels, list limit). Screenshots 77 (all looks: heights, chips, Routing colours) and 78 (strip on top, all looks).
+
+---
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
