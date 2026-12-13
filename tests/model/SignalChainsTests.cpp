@@ -122,10 +122,12 @@ TEST_CASE ("Signal chains pick the audio or MIDI instruments bus, reuse buses, h
     CHECK (a.effects[0].bypassed);   // an optional step loads switched off
     CHECK (report.busesMade.size() == 2);
 
-    // A second keys channel reuses the bus that is there.
+    // A second keys channel reuses the bus that is there. (Adding a channel can move the mixer's
+    // storage, so keep the bus index, not a reference.)
+    const auto audioBus = a.output;
     const auto more = audioTrackWithChannel (p, "Keys 3");
     (void) chains::apply (p, set, { more });
-    CHECK (p.mixer[static_cast<size_t> (more)].output == a.output);
+    CHECK (p.mixer[static_cast<size_t> (more)].output == audioBus);
 }
 
 TEST_CASE ("Signal chains use an installed preferred plugin and can skip parts", "[chains]")
