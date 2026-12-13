@@ -234,6 +234,11 @@ namespace ms::engine
         /** Frees snapshots the audio thread no longer uses. Call from a UI timer. */
         void collectGarbage();
 
+        /** Message thread. True when a plugin reported a new latency, or a built-in effect's
+            latency moved (Linear phase, Oversample) since the song was last set: set the song
+            again to redo delay compensation (audit H5). */
+        [[nodiscard]] bool latencyChanged();
+
         // Looper (ADR-0023). Pads play in time with a looper clock that starts with the
         // transport and runs on through arrangement loops and seeks.
 
@@ -359,6 +364,7 @@ namespace ms::engine
         mutable std::mutex runtimeMutex;
         std::map<model::Id, std::shared_ptr<InstrumentRuntime>> instrumentCache;
         std::map<model::Id, std::shared_ptr<EffectRuntime>> effectCache;
+        std::vector<std::pair<const EffectRuntime*, int>> latencyBasis;   // built-in latencies at the last setProject()
         /** Inserts whose plugin is an instrument, by effect id, with the path that was
             checked: not played, and not loaded again while the path stays the same. */
         std::map<model::Id, std::string> instrumentInserts;
@@ -432,6 +438,7 @@ namespace ms::engine
         std::array<bool, numChannels> gainPrimed {};
         std::uint64_t lastEventsHash = 0;      // audio thread: the schedule hash of the last block played
         bool haveLastEventsHash = false;
+        HostTransport blockTransport;            // audio thread: the song position plugins see this chunk
         const float* const* blockInputs = nullptr;   // the current process() call's audio input
         int blockNumInputs = 0;
         double clickPhase = 0.0, clickEnv = 0.0, clickFreq = 1000.0;

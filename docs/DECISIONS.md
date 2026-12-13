@@ -1411,6 +1411,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - The setup's copyright line names the AGPL-3.0-only licence.
 - **Consequences:** To release: bump `VERSION`, merge, then push the tag `vX.Y.Z` on that commit. Build releases keep being pruned to the newest five; version releases are never pruned.
 
+## ADR-0111: Plugin hosting: transport, safe instrument swaps, instrument latency
+
+- **Status:** Accepted (13 Dec 2026). Plugin hosting group from the 13 Dec audit (H2, H9, H5).
+- **Context:** Plugins never heard the song's tempo, position or play state (CLAP got no `transport`, VST3/AU/LV2 had no play head), so tempo-synced delays, LFOs and arpeggiators ran free. Swapping a live instrument freed the old one even when the audio thread had not let go of it within the timeout. A CLAP editor still open when its plugin was destroyed could call into freed memory. Plugin instruments that report latency were left out of delay compensation.
+- **Decision:**
+  - `HostedPlugin::setTransport` gets one `HostTransport` per block from the player (tempo, beat and seconds, bar start and number, time signature, loop, play and record state). CLAP plugins receive it as `clap_event_transport_t`; JUCE-hosted plugins read it through an `AudioPlayHead`. The song now carries its time signature into the player snapshot.
+  - An instrument swapped out while the audio thread is still in a stalled callback is kept ("stranded") and freed only after a later wait succeeds. A CLAP editor outliving its plugin is detached and stops calling it.
+  - Delay compensation counts the slowest plugin instrument on each mixer channel like an effect on that channel. When a plugin reports a new latency (JUCE latency change, CLAP `latency.changed`) or a built-in effect's latency moves (Linear phase, Oversample), the Studio timer sets the song again so compensation is redone.
+- **Consequences:** CLAP plugins that change latency while active ask for a restart, which the host still does not do (`request_restart` is ignored), so their new latency counts from the next load. Other sources on the same channel as a late instrument are not shifted against it. Tests use a new fixture, `MSTransportProbe.clap`, holding a transport-recording effect and a 480-sample latency synth.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

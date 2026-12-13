@@ -1,4 +1,5 @@
 #include "JucePluginHost.h"
+#include "PluginTransport.h"
 
 #include <algorithm>
 
@@ -70,6 +71,8 @@ namespace ms::engine
     JucePluginHost::JucePluginHost (std::unique_ptr<juce::AudioPluginInstance> p, juce::String format)
         : instance (std::move (p)), formatName (std::move (format))
     {
+        instance->setPlayHead (&playHead);   // tempo, position and play state (audit H2)
+        instance->addListener (this);         // latency changes (audit H5)
         for (auto* param : instance->getParameters())
             if (param != nullptr && param->isAutomatable())
                 automatable.push_back (param);
@@ -78,6 +81,8 @@ namespace ms::engine
     JucePluginHost::~JucePluginHost()
     {
         release();
+        instance->setPlayHead (nullptr);
+        instance->removeListener (this);
         // Any editor must already have been destroyed by its owner (see HostedPlugin).
         jassert (instance->getActiveEditor() == nullptr);
     }
@@ -160,6 +165,11 @@ namespace ms::engine
         const auto outs = instance->getTotalNumOutputChannels();
         for (int ch = 0; ch < numChannels; ++ch)
             juce::FloatVectorOperations::copy (channels[ch], block.getReadPointer (std::min (ch, outs - 1)), numSamples);
+    }
+
+    juce::Optional<juce::AudioPlayHead::PositionInfo> JucePluginHost::PlayHead::getPosition() const
+    {
+        return transport::toJuce (transport);
     }
 
     std::vector<PluginParameter> JucePluginHost::parameters()

@@ -29,6 +29,26 @@ namespace ms::engine
         int steps = 0;               ///< 0 = continuous, otherwise the number of discrete values
     };
 
+    /** Where the song is, for plugins that follow the host: tempo-synced delays and LFOs,
+        arpeggiators, step sequencers. Positions are in beats (quarter notes) and seconds from
+        the song start, at the first sample of the block. Audit H2. */
+    struct HostTransport
+    {
+        bool playing = false;
+        bool recording = false;
+        bool looping = false;
+        double bpm = 120.0;
+        double beat = 0.0;            ///< song position in quarter notes (negative during a count-in)
+        double seconds = 0.0;         ///< the same position in seconds
+        std::int64_t samples = 0;     ///< the same position in samples at the device rate
+        double barStartBeat = 0.0;    ///< where the current bar began
+        int barNumber = 0;            ///< 0 for the first bar
+        int timeSigNumerator = 4;
+        int timeSigDenominator = 4;
+        double loopStartBeat = 0.0, loopEndBeat = 0.0;
+        double loopStartSeconds = 0.0, loopEndSeconds = 0.0;
+    };
+
     class HostedPlugin
     {
     public:
@@ -47,6 +67,14 @@ namespace ms::engine
             stereo output. numSamples is never larger than the prepared maximum. */
         virtual void process (float* const* channels, int numChannels, int numSamples,
                               const juce::MidiBuffer& midi) noexcept = 0;
+
+        /** Message thread. True once after the plugin reported that its latency changed, so the
+            player can redo delay compensation (audit H5). */
+        virtual bool takeLatencyChanged() noexcept { return false; }
+
+        /** Audio thread, before each process(): where the song is for that block. A plugin that
+            never receives this sees a stopped transport at 120 BPM in 4/4. */
+        virtual void setTransport (const HostTransport& /*transport*/) noexcept {}
 
         /** Returns nullptr if the plugin has no editor or it cannot be embedded.
             The editor must be destroyed before the plugin. */

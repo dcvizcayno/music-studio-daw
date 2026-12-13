@@ -315,6 +315,7 @@ namespace ms::engine
         [[nodiscard]] double tempoAt (double beat) const noexcept { return model::tempo::at (bpm, tempoPoints, beat); }
         [[nodiscard]] double secondsAt (double beat) const noexcept { return model::tempo::secondsAt (bpm, tempoPoints, beat); }
         double beatsPerBar = 4.0;
+        int timeSigNumerator = 4, timeSigDenominator = 4;
         bool loop = false;
         double loopStart = 0.0, loopEnd = 0.0;
 
@@ -700,6 +701,8 @@ namespace ms::engine
         snap->bpm = std::clamp (project.bpm, 20.0, 999.0);
         snap->tempoPoints = project.tempoPoints;
         snap->beatsPerBar = project.beatsPerBar();
+        snap->timeSigNumerator = std::clamp (project.timeSigNumerator, 1, 64);
+        snap->timeSigDenominator = std::clamp (project.timeSigDenominator, 1, 64);
         snap->loop = project.loopEnabled && project.loopEndBeat > project.loopStartBeat + 1.0e-6;
         snap->loopStart = std::max (0.0, project.loopStartBeat);
         snap->loopEnd = project.loopEndBeat;
@@ -868,70 +871,6 @@ namespace ms::engine
         effectCache = std::move (newEffects);
         instrumentInserts = std::move (newInstrumentInserts);
 
-        // Delay compensation (ADR-0069): each channel's latency is what its running effects add;
-        // every feed into a channel waits for the slowest one. Track delay comes on top.
-        {
-            std::vector<int> latency (static_cast<size_t> (numMixer), 0);
-            for (int c = 0; c < numMixer; ++c)
-                for (const auto& slot : snap->channels[static_cast<size_t> (c)].effects)
-                {
-                    const auto& fx = *slot.runtime;
-                    const auto l = fx.builtIn != nullptr ? fx.builtIn->latencySamples()
-                                 : fx.plugin != nullptr && fx.prepared ? fx.plugin->info().latencySamples : 0;
-                    latency[static_cast<size_t> (c)] += std::clamp (l, 0, maxCompensation);
-                }
-            const auto dc = model::routing::delayCompensation (routed, graph, latency);
-            latencyReport.fill (0);
-            for (int c = 0; c < numMixer; ++c)
-                latencyReport[static_cast<size_t> (c)] = latency[static_cast<size_t> (c)];
-            masterLatency = std::min (dc.masterLatency, maxCompensation);
-
-            std::map<std::array<int, 3>, std::shared_ptr<dsp::StereoDelay>> newDelays;
-            auto lineFor = [&] (int c, int kind, int target, int needed) -> dsp::StereoDelay*
-            {
-                const std::array<int, 3> key { c, kind, target };
-                auto found = delayCache.find (key);
-                std::shared_ptr<dsp::StereoDelay> line;
-                if (found != delayCache.end() && found->second->capacity() >= needed)
-                    line = found->second;
-                else
-                {
-                    line = std::make_shared<dsp::StereoDelay>();
-                    int capacity = 64;
-                    while (capacity < needed) capacity *= 2;
-                    line->allocate (capacity);
-                }
-                newDelays[key] = line;
-                snap->keepDelays.push_back (line);
-                return line.get();
-            };
-
-            for (int c = 1; c < numMixer; ++c)
-            {
-                auto& state = snap->channels[static_cast<size_t> (c)];
-                if (state.delayMs > 0.0f)
-                    state.trackDelay = lineFor (c, 0, 0, static_cast<int> (std::ceil (model::MixerChannel::maxDelayMs * 0.001 * maxDelayRate)));
-                const auto out = std::min (dc.outputDelay[static_cast<size_t> (c)], maxCompensation);
-                if (out > 0 && state.directOut == 0)
-                {
-                    state.outputDelay = out;
-                    state.outputLine = lineFor (c, 1, state.output, out);
-                }
-                // Sends: the snapshot kept only playing sends, so match them to the song's by target.
-                const auto& songSends = project.mixer[static_cast<size_t> (c)].sends;
-                const auto& delays = dc.sendDelay[static_cast<size_t> (c)];
-                for (auto& sd : state.sends)
-                    for (size_t i = 0; i < songSends.size() && i < delays.size(); ++i)
-                        if (songSends[i].target == sd.target && delays[i] > 0)
-                        {
-                            sd.delay = std::min (delays[i], maxCompensation);
-                            sd.line = lineFor (c, 2, sd.target, sd.delay);
-                            break;
-                        }
-            }
-            delayCache = std::move (newDelays);
-        }
-
         // Automation lanes that point at something playable: volume, pan, built-in effect
         // parameters and plugin parameters ("plugin:<id>", values normalized 0..1).
         // Lanes come with the shown arrangement's automation clips written in (ADR-0085).
@@ -1054,6 +993,96 @@ namespace ms::engine
                                            std::clamp (inst.midiChannel, 1, 16), {} });
         }
         instrumentCache = std::move (newInstruments);
+
+        // Delay compensation (ADR-0069): each channel's latency is what its running effects add;
+        // every feed into a channel waits for the slowest one. Track delay comes on top.
+        {
+            // Latency is read fresh below, so a change a plugin reported before now is already in it.
+            for (const auto& [id, fx] : effectCache)
+                if (fx->plugin != nullptr)
+                    (void) fx->plugin->takeLatencyChanged();
+            for (const auto& [id, rt] : instrumentCache)
+                if (rt->plugin != nullptr)
+                    (void) rt->plugin->takeLatencyChanged();
+
+            std::vector<int> latency (static_cast<size_t> (numMixer), 0);
+            for (int c = 0; c < numMixer; ++c)
+                for (const auto& slot : snap->channels[static_cast<size_t> (c)].effects)
+                {
+                    const auto& fx = *slot.runtime;
+                    const auto l = fx.builtIn != nullptr ? fx.builtIn->latencySamples()
+                                 : fx.plugin != nullptr && fx.prepared ? fx.plugin->info().latencySamples : 0;
+                    latency[static_cast<size_t> (c)] += std::clamp (l, 0, maxCompensation);
+                }
+            // Plugin instruments that report latency play late: count the slowest one on each channel
+            // like an effect on that channel, so everything meeting it later waits for it (audit H5).
+            // Other sources on the same channel are not shifted against it.
+            std::vector<int> instrumentLatency (static_cast<size_t> (numMixer), 0);
+            for (const auto& slot : snap->instruments)
+                if (slot.runtime->plugin != nullptr && slot.runtime->pluginPrepared && slot.channel >= 0 && slot.channel < numMixer)
+                {
+                    auto& most = instrumentLatency[static_cast<size_t> (slot.channel)];
+                    most = std::max (most, std::clamp (slot.runtime->plugin->info().latencySamples, 0, maxCompensation));
+                }
+            for (int c = 0; c < numMixer; ++c)
+                latency[static_cast<size_t> (c)] = std::min (latency[static_cast<size_t> (c)] + instrumentLatency[static_cast<size_t> (c)],
+                                                             maxCompensation);
+            // What the latencies were, so latencyChanged() can tell when to redo this.
+            latencyBasis.clear();
+            for (const auto& [id, fx] : effectCache)
+                if (fx->builtIn != nullptr)
+                    latencyBasis.emplace_back (fx.get(), fx->builtIn->latencySamples());
+            const auto dc = model::routing::delayCompensation (routed, graph, latency);
+            latencyReport.fill (0);
+            for (int c = 0; c < numMixer; ++c)
+                latencyReport[static_cast<size_t> (c)] = latency[static_cast<size_t> (c)];
+            masterLatency = std::min (dc.masterLatency, maxCompensation);
+
+            std::map<std::array<int, 3>, std::shared_ptr<dsp::StereoDelay>> newDelays;
+            auto lineFor = [&] (int c, int kind, int target, int needed) -> dsp::StereoDelay*
+            {
+                const std::array<int, 3> key { c, kind, target };
+                auto found = delayCache.find (key);
+                std::shared_ptr<dsp::StereoDelay> line;
+                if (found != delayCache.end() && found->second->capacity() >= needed)
+                    line = found->second;
+                else
+                {
+                    line = std::make_shared<dsp::StereoDelay>();
+                    int capacity = 64;
+                    while (capacity < needed) capacity *= 2;
+                    line->allocate (capacity);
+                }
+                newDelays[key] = line;
+                snap->keepDelays.push_back (line);
+                return line.get();
+            };
+
+            for (int c = 1; c < numMixer; ++c)
+            {
+                auto& state = snap->channels[static_cast<size_t> (c)];
+                if (state.delayMs > 0.0f)
+                    state.trackDelay = lineFor (c, 0, 0, static_cast<int> (std::ceil (model::MixerChannel::maxDelayMs * 0.001 * maxDelayRate)));
+                const auto out = std::min (dc.outputDelay[static_cast<size_t> (c)], maxCompensation);
+                if (out > 0 && state.directOut == 0)
+                {
+                    state.outputDelay = out;
+                    state.outputLine = lineFor (c, 1, state.output, out);
+                }
+                // Sends: the snapshot kept only playing sends, so match them to the song's by target.
+                const auto& songSends = project.mixer[static_cast<size_t> (c)].sends;
+                const auto& delays = dc.sendDelay[static_cast<size_t> (c)];
+                for (auto& sd : state.sends)
+                    for (size_t i = 0; i < songSends.size() && i < delays.size(); ++i)
+                        if (songSends[i].target == sd.target && delays[i] > 0)
+                        {
+                            sd.delay = std::min (delays[i], maxCompensation);
+                            sd.line = lineFor (c, 2, sd.target, sd.delay);
+                            break;
+                        }
+            }
+            delayCache = std::move (newDelays);
+        }
 
         // Events and audio clips
         auto runtimeFor = [&] (model::Id id) -> InstrumentRuntime*
@@ -1463,6 +1492,22 @@ namespace ms::engine
         retired.erase (std::remove_if (retired.begin(), retired.end(), [&] (const auto& r)
                        { return ! deviceRunning || done >= r.second + 2; }),
                        retired.end());
+    }
+
+    bool ProjectPlayer::latencyChanged()
+    {
+        const std::lock_guard lock (runtimeMutex);
+        bool changed = false;
+        for (const auto& [id, fx] : effectCache)
+            if (fx->plugin != nullptr && fx->plugin->takeLatencyChanged())
+                changed = true;
+        for (const auto& [id, rt] : instrumentCache)
+            if (rt->plugin != nullptr && rt->plugin->takeLatencyChanged())
+                changed = true;
+        for (const auto& [fx, latency] : latencyBasis)
+            if (fx->builtIn != nullptr && fx->builtIn->latencySamples() != latency)
+                changed = true;
+        return changed;
     }
 
     void ProjectPlayer::collectGarbage()
@@ -2178,6 +2223,30 @@ namespace ms::engine
                 }
         }
 
+        // Where the song is at the start of this chunk, for plugins that follow the host (audit H2).
+        // Taken before the position advances below; the chunk holds one tempo.
+        {
+            auto& t = blockTransport;
+            const bool isPlaying = playing.load();
+            const auto at = playhead.load() - (isPlaying ? countIn.load() : 0.0);
+            t.playing = isPlaying;
+            t.recording = isPlaying && capturing.load (std::memory_order_relaxed);
+            t.looping = snap.loop;
+            t.bpm = snap.tempoAt (std::max (0.0, at));
+            t.beat = at;
+            t.seconds = at >= 0.0 ? snap.secondsAt (at) : at * 60.0 / t.bpm;
+            t.samples = static_cast<std::int64_t> (std::llround (t.seconds * sampleRate));
+            t.timeSigNumerator = snap.timeSigNumerator;
+            t.timeSigDenominator = snap.timeSigDenominator;
+            const auto bar = snap.beatsPerBar > 0.0 ? std::floor (at / snap.beatsPerBar) : 0.0;
+            t.barNumber = static_cast<int> (bar);
+            t.barStartBeat = bar * snap.beatsPerBar;
+            t.loopStartBeat = snap.loopStart;
+            t.loopEndBeat = snap.loopEnd;
+            t.loopStartSeconds = snap.secondsAt (snap.loopStart);
+            t.loopEndSeconds = snap.secondsAt (snap.loopEnd);
+        }
+
         // 5. Song position: count-in clicks, then schedule notes, play audio clips, click
         if (playing.load())
         {
@@ -2304,6 +2373,7 @@ namespace ms::engine
                     }
                     rt.midi.swapWith (rt.channelScratch);
                 }
+                rt.plugin->setTransport (blockTransport);
                 rt.plugin->process (rt.buffer.getArrayOfWritePointers(), 2, n, rt.midi);
             }
 
@@ -2343,6 +2413,7 @@ namespace ms::engine
                 }
                 else
                 {
+                    fx.plugin->setTransport (blockTransport);
                     fx.plugin->process (bus.getArrayOfWritePointers(), 2, n, noMidi);
                 }
             }
