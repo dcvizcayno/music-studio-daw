@@ -4,6 +4,7 @@
 #include "views/EffectPresetView.h"
 #include "views/LooksView.h"
 #include <ms/model/Palette.h>
+#include <ms/dsp/BuiltInPresets.h>
 #include "views/FloatingStrip.h"
 #include "views/TempoImportDialog.h"
 #include "views/GroupDialog.h"
@@ -3763,6 +3764,76 @@ namespace ms::app
             studio.project() = songBefore;
             studio.changed();
             setLook (lookBefore, false);
+        }
+
+        // FET compressor and Opto leveler (ADR-0101): the lead vocal pair loaded from the built-in
+        // presets, FET first, over the mixer.
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+            }
+            if (song.mixer.size() > 1)
+            {
+                int vocalChannel = 1;
+                for (const auto& track : song.tracks)
+                    if (track.kind == model::TrackKind::audio && track.mixerChannel > 0)
+                        vocalChannel = track.mixerChannel;
+                auto addPreset = [&song, vocalChannel] (const char* presetId)
+                {
+                    dsp::EffectType type {};
+                    const auto* preset = dsp::findBuiltInPreset (presetId, &type);
+                    const auto id = song.addEffect (vocalChannel, dsp::toString (type));
+                    if (auto* e = song.findEffect (id); e != nullptr && preset != nullptr)
+                    {
+                        const auto values = dsp::valuesFor (type, *preset);
+                        const auto& specs = dsp::paramSpecs (type);
+                        for (size_t i = 0; i < specs.size(); ++i)
+                            e->params[specs[i].id] = values[i];
+                    }
+                    return id;
+                };
+                const auto fetId = addPreset ("vocalLeadCatch");
+                const auto optoId = addPreset ("vocalLeadLevel");
+                studio.changed();
+                showDock (Dock::mixer);
+                const auto lookBefore = currentLook().id;
+                for (const auto* id : { "studio-night", "paper-atelier" })
+                {
+                    setLook (id, false);
+                    EffectEditor first (studio, fetId), second (studio, optoId);
+                    for (auto* ed : { &first, &second })
+                        addAndMakeVisible (ed);
+                    const auto origin = mixer.getScreenPosition() - getScreenPosition();
+                    first.setTopLeftPosition (origin.x + 120, origin.y - 220);
+                    second.setTopLeftPosition (first.getRight() + 16, origin.y - 220);
+                    render (0.0, 0.2);
+                    shoot (juce::String ("97-fet-and-opto-") + id);
+                    for (auto* ed : { &first, &second })
+                        removeChildComponent (ed);
+                }
+                // The same presets in the browser (ADR-0098's view), the FET's vocal group shown.
+                for (const auto* id : { "studio-night", "paper-atelier" })
+                {
+                    setLook (id, false);
+                    EffectPresetView view (studio, fetId);
+                    addAndMakeVisible (view);
+                    view.setCentrePosition (getLocalBounds().getCentre());
+                    for (int i = 0; i < view.shownCount(); ++i)
+                        if (view.shownName (i) == "Rap vocal bite")
+                            view.setHovered (i);
+                    shoot (juce::String ("97-fet-presets-") + id);
+                    removeChildComponent (&view);
+                }
+                setLook (lookBefore, false);
+            }
+            studio.project() = before;
+            studio.changed();
         }
 
         if (offline)

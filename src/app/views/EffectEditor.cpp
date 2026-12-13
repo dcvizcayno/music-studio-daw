@@ -108,7 +108,8 @@ namespace ms::app
         addAndMakeVisible (presetsButton);
 
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
-                    || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper;
+                    || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper
+                    || fxType == dsp::EffectType::fetCompressor || fxType == dsp::EffectType::optoLeveler;
         if (dsp::supportsSidechain (fxType))
         {
             keyBox.setTooltip ("Sidechain: the channel whose level drives this effect");

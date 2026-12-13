@@ -1,4 +1,5 @@
 #include <ms/dsp/Effects.h>
+#include <ms/dsp/Dynamics.h>
 #include <ms/dsp/StudioEq.h>
 
 #include "Biquad.h"
@@ -985,6 +986,8 @@ namespace ms::dsp
             case EffectType::deEsser:    return "deEsser";
             case EffectType::transientShaper: return "transientShaper";
             case EffectType::softClipper: return "softClipper";
+            case EffectType::fetCompressor: return "fetCompressor";
+            case EffectType::optoLeveler: return "optoLeveler";
         }
         return "eq";
     }
@@ -1008,6 +1011,8 @@ namespace ms::dsp
             case EffectType::deEsser:    return "De-esser";
             case EffectType::transientShaper: return "Transient shaper";
             case EffectType::softClipper: return "Soft clipper";
+            case EffectType::fetCompressor: return "FET compressor";
+            case EffectType::optoLeveler: return "Opto leveler";
         }
         return "EQ";
     }
@@ -1031,6 +1036,8 @@ namespace ms::dsp
             case EffectType::deEsser:    return "Turns down harsh s and t sounds above a frequency when they pass the threshold.";
             case EffectType::transientShaper: return "Makes the start of each hit punchier or softer and its tail longer or shorter, at any level.";
             case EffectType::softClipper: return "Rounds off peaks below a ceiling for loudness without a limiter's pumping.";
+            case EffectType::fetCompressor: return "Fast peak catcher with bite: drive the input into it, attack and release 1 to 7 (7 fastest), ratios up to All.";
+            case EffectType::optoLeveler: return "Slow, smooth leveler for whole phrases: peak reduction and gain, a release that follows the music.";
         }
         return "";
     }
@@ -1043,7 +1050,10 @@ namespace ms::dsp
         return std::nullopt;
     }
 
-    bool supportsSidechain (EffectType t) noexcept { return t == EffectType::compressor || t == EffectType::gate; }
+    bool supportsSidechain (EffectType t) noexcept
+    {
+        return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler;
+    }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
     {
@@ -1064,6 +1074,8 @@ namespace ms::dsp
             case EffectType::deEsser:    return deEsserSpecs;
             case EffectType::transientShaper: return transientSpecs;
             case EffectType::softClipper: return softClipperSpecs;
+            case EffectType::fetCompressor: return fet::specs();
+            case EffectType::optoLeveler: return opto::specs();
         }
         return eqSpecs;
     }
@@ -1117,6 +1129,8 @@ namespace ms::dsp
             case EffectType::deEsser:    return std::make_unique<DeEsser>();
             case EffectType::transientShaper: return std::make_unique<TransientShaper>();
             case EffectType::softClipper: return std::make_unique<SoftClipper>();
+            case EffectType::fetCompressor: return fet::create();
+            case EffectType::optoLeveler: return opto::create();
         }
         return nullptr;
     }
