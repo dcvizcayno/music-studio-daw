@@ -1247,3 +1247,41 @@ TEST_CASE ("Clip launcher slots and settings survive a save and load", "[songfil
     CHECK (plain.launchSync == model::LaunchQuantize::bar);
     CHECK (plain.keepPerformance);
 }
+
+TEST_CASE ("Track heights survive a save and load and stay in range (ADR-0087)", "[songfile][tracks]")
+{
+    auto original = model::Project::createDemo();
+    REQUIRE (original.tracks.size() >= 2);
+    original.tracks[0].height = model::trackHeightLarge;
+    original.tracks[1].height = 0;   // normal: not written
+    const auto json = app::projectToJson (original);
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    CHECK (loaded.tracks[0].height == model::trackHeightLarge);
+    CHECK (loaded.tracks[1].height == 0);
+    CHECK (model::trackRowHeight (loaded.tracks[1]) == model::trackHeightNormal);
+
+    model::Track t;
+    t.height = 5;
+    CHECK (model::trackRowHeight (t) == model::trackHeightMin);
+    t.height = 9000;
+    CHECK (model::trackRowHeight (t) == model::trackHeightMax);
+}
+
+TEST_CASE ("An audio clip's processing list survives a save and load (ADR-0087)", "[songfile][audioedit]")
+{
+    model::Project original;
+    original.tracks.clear();
+    const auto track = original.addTrack ("Vocal", model::TrackKind::audio);
+    const auto clip = original.addAudioClip (track, "/audio/vocal.wav", 0.0, 8.0);
+    original.findClip (clip)->noteProcessing ("Normalize -1 dB");
+    original.findClip (clip)->noteProcessing ("Gain +6 dB");
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+    REQUIRE (loaded.tracks.size() == 1);
+    REQUIRE (loaded.tracks[0].clips.size() == 1);
+    const auto* c = &loaded.tracks[0].clips[0];
+    CHECK (c->processing == std::vector<std::string> { "Normalize -1 dB", "Gain +6 dB" });
+}

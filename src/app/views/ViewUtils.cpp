@@ -352,4 +352,40 @@ namespace ms::app
             g.fillRect (x, mid - std::min (1.0f, hi) * halfH, 1.0f, std::max (1.0f, (std::min (1.0f, hi) - std::max (-1.0f, lo)) * halfH));
         }
     }
+
+    juce::Colour partColour (const model::Project& song, int channel, juce::Colour fallback)
+    {
+        if (channel <= 0)
+            return fallback;
+        for (const auto& i : song.instruments)
+            if (i.mixerChannel == channel)
+                return ui::contentColour (i.colour);
+        for (const auto& t : song.tracks)
+            if (t.mixerChannel == channel && t.kind != model::TrackKind::folder)
+                return ui::contentColour (t.colour);
+        return fallback;
+    }
+
+    void askToRenamePattern (Studio& studio, model::Id patternId)
+    {
+        const auto* p = studio.project().findPattern (patternId);
+        if (p == nullptr)
+            return;
+        auto* box = new juce::AlertWindow ("Rename pattern", {}, juce::MessageBoxIconType::NoIcon);
+        box->addTextEditor ("name", juce::String::fromUTF8 (p->name.c_str()));
+        box->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        box->enterModalState (true, juce::ModalCallbackFunction::create ([&studio, box, patternId] (int r)
+        {
+            const auto name = box->getTextEditorContents ("name").trim();
+            if (r != 1 || name.isEmpty())
+                return;
+            if (auto* pattern = studio.project().findPattern (patternId); pattern != nullptr && pattern->name != name.toStdString())
+            {
+                studio.checkpoint();
+                pattern->name = name.toStdString();
+                studio.changed();
+            }
+        }), true);
+    }
 }

@@ -93,6 +93,7 @@ target_sources(MusicStudio PRIVATE
     ui/LookAndFeel.cpp
     ui/Widgets.cpp
     views/ViewUtils.cpp
+    views/FloatingStrip.cpp
     views/ArrangementView.cpp
     views/AssistantPanel.cpp
     views/AudioEditorView.cpp

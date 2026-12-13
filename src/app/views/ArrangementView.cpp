@@ -1,4 +1,5 @@
 #include "ArrangementView.h"
+#include "FloatingStrip.h"
 
 #include <ms/model/Arrangements.h>
 
@@ -782,6 +783,15 @@ namespace ms::app
                 ? "Ch " + juce::String (ch) + "  " + juce::String::fromUTF8 (song.mixer[static_cast<size_t> (ch)].name.c_str())
                 : juce::String ("Master");
             auto info = r.reduced (space::md, 0).withTrimmedTop (30).withHeight (16);
+            if (getHeight() < 50)   // a small row (ADR-0087) has room for the name line only
+            {
+                if (! song.isTrackAudible (*t))
+                {
+                    g.setColour (colour::canvas.withAlpha (0.35f));
+                    g.fillRect (getLocalBounds());
+                }
+                return;
+            }
 
             // Type badge first: AUDIO, MIDI, BUS or FOLDER.
             {
@@ -885,15 +895,42 @@ namespace ms::app
             name.setBounds (top.withTrimmedLeft (-4));
         }
 
+        /** The strip along the bottom edge that resizes the row (ADR-0087). */
+        [[nodiscard]] bool onResizeEdge (juce::Point<int> p) const noexcept { return p.y >= getHeight() - resizeEdge; }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            setMouseCursor (onResizeEdge (e.getPosition()) ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+        }
+
         void mouseDown (const juce::MouseEvent& e) override
         {
             dragging = false;
+            resizing = ! e.mods.isPopupMenu() && onResizeEdge (e.getPosition());
+            if (resizing)
+            {
+                resizeStart = getHeight();
+                resizeCheckpointed = false;
+                return;
+            }
             owner.studio.selectTrack (trackId);
             if (e.mods.isPopupMenu())
                 showMenu();
         }
 
-        // Drag a header up or down to reorder tracks (defined after Headers).
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            if (! e.mods.isAltDown() || w.deltaY == 0.0f)
+            {
+                HeaderRow::mouseWheelMove (e, w);   // scrolls the header column
+                return;
+            }
+            const auto index = owner.studio.project().trackIndex (trackId);
+            owner.setTrackHeight (index, owner.trackHeightAt (index) + (w.deltaY > 0 ? 8 : -8));
+        }
+
+        // Drag a header up or down to reorder tracks (defined after Headers), or its bottom
+        // edge to resize the row.
         void mouseDrag (const juce::MouseEvent& e) override;
         void mouseUp (const juce::MouseEvent& e) override;
 
@@ -984,7 +1021,22 @@ namespace ms::app
                 m.addSubMenu ("Input  (" + juce::String (self->input.name()) + ")", inputs);
                 m.addSubMenu ("Input monitoring", monitor);
             }
+            if (self->kind != model::TrackKind::folder)
+                m.addItem (11, "Mixer strip on top", self->mixerChannel >= 0 && self->mixerChannel < static_cast<int> (song.mixer.size()));
             m.addSubMenu ("Colour", colours);
+            {
+                // Row height (ADR-0087). Also: drag the header's bottom edge, or Alt+wheel over it.
+                juce::PopupMenu heights;
+                const auto h = model::trackRowHeight (*self);
+                const std::array<std::pair<int, const char*>, 4> presets { { { model::trackHeightSmall, "Small" }, { model::trackHeightNormal, "Normal" },
+                                                                             { model::trackHeightLarge, "Large" }, { model::trackHeightHuge, "Huge" } } };
+                for (size_t n = 0; n < presets.size(); ++n)
+                    heights.addItem (600 + static_cast<int> (n), presets[n].second, true, h == presets[n].first);
+                heights.addSeparator();
+                heights.addItem (610, "Apply this height to every track");
+                heights.addSectionHeader ("Or drag the bottom edge, or Alt+wheel");
+                m.addSubMenu ("Height", heights);
+            }
             m.addSubMenu ("Move to folder", folders);
             if (self->kind == model::TrackKind::folder)
                 m.addItem (7, self->collapsed ? "Expand folder" : "Collapse folder");
@@ -1019,6 +1071,29 @@ namespace ms::app
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
             {
                 auto& s = owner.studio.project();
+                if (r == 11)
+                {
+                    if (const auto* t = s.findTrack (trackId))
+                        FloatingStrip::show (owner.studio, t->mixerChannel);
+                    return;
+                }
+                if (r >= 600 && r <= 603)
+                {
+                    constexpr std::array sizes { model::trackHeightSmall, model::trackHeightNormal, model::trackHeightLarge, model::trackHeightHuge };
+                    owner.setTrackHeight (s.trackIndex (trackId), sizes[static_cast<size_t> (r - 600)]);
+                    return;
+                }
+                if (r == 610)
+                {
+                    const auto* t = s.findTrack (trackId);
+                    if (t == nullptr)
+                        return;
+                    owner.studio.checkpoint();
+                    for (auto& other : s.tracks)
+                        other.height = t->height;
+                    owner.studio.changed();
+                    return;
+                }
                 if (r == 8)
                 {
                     auto& studio = owner.studio;
@@ -1109,6 +1184,9 @@ namespace ms::app
         juce::Label name;
         PillToggle muteButton { "M", colour::mute }, soloButton { "S", colour::solo }, armButton { "R", colour::record };
         ui::IconButton disclosure { "Folder", ui::icons::minus() };
+        static constexpr int resizeEdge = 5;
+        bool resizing = false, resizeCheckpointed = false;
+        int resizeStart = 0;
         int depth = 0;
         static constexpr int indentPerLevel = 12;
         bool dragging = false;
@@ -1287,7 +1365,7 @@ namespace ms::app
                     const auto shown = owner.isTrackRowShown (static_cast<int> (i));
                     rows[i]->setVisible (shown);
                     if (shown)
-                        rows[i]->setBounds (0, owner.trackRowY (static_cast<int> (i)), getWidth(), size::trackHeight);
+                        rows[i]->setBounds (0, owner.trackRowY (static_cast<int> (i)), getWidth(), owner.trackHeightAt (static_cast<int> (i)));
                 }
                 else
                 {
@@ -1326,8 +1404,15 @@ namespace ms::app
         /** Row index a track dropped at `y` moves to (a gap between rows, 0..N). */
         [[nodiscard]] int gapAt (int y) const noexcept
         {
-            const auto gap = juce::roundToInt (static_cast<double> (y + owner.scrollY) / size::trackHeight);
-            return std::clamp (gap, 0, owner.shownTrackCount());
+            // The gap whose line is nearest: before a row while above its middle.
+            const auto& shown = owner.shownTracks();
+            for (int r = 0; r < static_cast<int> (shown.size()); ++r)
+            {
+                const auto index = shown[static_cast<size_t> (r)];
+                if (y < owner.trackRowY (index) + owner.trackHeightAt (index) / 2)
+                    return r;
+            }
+            return owner.shownTrackCount();
         }
 
         void showDropGap (int gap)
@@ -1343,7 +1428,9 @@ namespace ms::app
         {
             if (dropGap < 0)
                 return;
-            const auto y = dropGap * size::trackHeight - owner.scrollY;
+            const auto& shown = owner.shownTracks();
+            const auto y = dropGap < static_cast<int> (shown.size()) ? owner.trackRowY (shown[static_cast<size_t> (dropGap)])
+                                                                    : owner.shownTracksHeight() - owner.scrollY;
             g.setColour (colour::accent);
             g.fillRect (0, std::clamp (y - 1, 0, getHeight() - 2), getWidth(), 2);
         }
@@ -1365,6 +1452,19 @@ namespace ms::app
 
     void ArrangementView::TrackHeader::mouseDrag (const juce::MouseEvent& e)
     {
+        if (resizing)
+        {
+            const auto index = owner.studio.project().trackIndex (trackId);
+            const auto wanted = resizeStart + e.getDistanceFromDragStartY();
+            if (! resizeCheckpointed && wanted != resizeStart)
+            {
+                owner.studio.checkpoint();   // the whole drag is one undo step
+                resizeCheckpointed = true;
+            }
+            if (resizeCheckpointed)
+                owner.setTrackHeight (index, wanted, false);   // re-lays out this header
+            return;
+        }
         if (e.mods.isPopupMenu() || (! dragging && std::abs (e.getDistanceFromDragStartY()) < 6))
             return;
         dragging = true;
@@ -1374,6 +1474,11 @@ namespace ms::app
 
     void ArrangementView::TrackHeader::mouseUp (const juce::MouseEvent& e)
     {
+        if (resizing)
+        {
+            resizing = false;
+            return;
+        }
         if (! dragging)
             return;
         dragging = false;
@@ -1396,24 +1501,27 @@ namespace ms::app
             g.fillAll (colour::canvas);
 
             // Rows
+            int rowCounter = 0;
             for (const auto index : owner.shownTracks())
             {
                 const auto i = static_cast<size_t> (index);
+                const auto shownRow = rowCounter++;
                 const auto y = owner.trackRowY (index);
-                if (y > getHeight() || y + size::trackHeight < 0)
+                const auto h = owner.trackHeightAt (index);
+                if (y > getHeight() || y + h < 0)
                     continue;
                 const bool selected = song.tracks[i].id == owner.studio.selectedTrack();
                 const bool group = song.tracks[i].kind == model::TrackKind::folder || song.tracks[i].kind == model::TrackKind::bus;
                 g.setColour (selected ? colour::panel.brighter (0.04f)
                              : group ? colour::panel.withAlpha (0.55f)
-                                     : ((y + owner.scrollY) / size::trackHeight % 2 == 0 ? colour::canvas : colour::canvas.brighter (0.015f)));
-                g.fillRect (0, y, getWidth(), size::trackHeight);
+                                     : (shownRow % 2 == 0 ? colour::canvas : colour::canvas.brighter (0.015f)));
+                g.fillRect (0, y, getWidth(), h);
                 g.setColour (colour::hairline);
-                g.fillRect (0, y + size::trackHeight - 1, getWidth(), 1);
+                g.fillRect (0, y + h - 1, getWidth(), 1);
                 if (static_cast<int> (i) == owner.dropHighlightTrack)
                 {
                     g.setColour (colour::accentSoft);
-                    g.fillRect (0, y, getWidth(), size::trackHeight);
+                    g.fillRect (0, y, getWidth(), h);
                 }
             }
 
@@ -1460,7 +1568,8 @@ namespace ms::app
             {
                 const auto& track = song.tracks[static_cast<size_t> (index)];
                 const auto y = owner.trackRowY (index);
-                if (y > getHeight() || y + size::trackHeight < 0)
+                const auto h = owner.trackHeightAt (index);
+                if (y > getHeight() || y + h < 0)
                     continue;
                 if (track.kind == model::TrackKind::folder)
                     drawFolderSummary (g, song, track, y);
@@ -1471,7 +1580,7 @@ namespace ms::app
                     const auto ch = track.mixerChannel;
                     const auto name = ch > 0 && ch < static_cast<int> (song.mixer.size())
                         ? juce::String::fromUTF8 (song.mixer[static_cast<size_t> (ch)].name.c_str()) : juce::String ("Master");
-                    g.drawText ("Bus track: automation and routing for " + name, juce::Rectangle<int> (12, y, getWidth() - 24, size::trackHeight),
+                    g.drawText ("Bus track: automation and routing for " + name, juce::Rectangle<int> (12, y, getWidth() - 24, h),
                                 juce::Justification::centredLeft, true);
                 }
                 for (const auto& clip : track.clips)
@@ -1508,7 +1617,7 @@ namespace ms::app
                     if (row < 0)
                         continue;
                     const auto y = static_cast<float> (owner.trackRowY (row));
-                    const juce::Rectangle<float> band (x0, y, std::max (1.0f, x1 - x0), static_cast<float> (size::trackHeight - 1));
+                    const juce::Rectangle<float> band (x0, y, std::max (1.0f, x1 - x0), static_cast<float> (owner.trackHeightAt (row) - 1));
                     g.setColour (colour::accentSoft);
                     g.fillRect (band);
                     g.setColour (colour::accent);
@@ -1521,7 +1630,7 @@ namespace ms::app
                 const auto x0 = static_cast<float> (owner.beatToX (toolDrag.anchorBeat));
                 const auto x1 = static_cast<float> (owner.beatToX (toolDrag.currentBeat));
                 const auto y = static_cast<float> (owner.trackRowY (toolDrag.anchorRow)) + 2.0f;
-                const juce::Rectangle<float> ghost (x0, y, x1 - x0, static_cast<float> (size::trackHeight) - 5.0f);
+                const juce::Rectangle<float> ghost (x0, y, x1 - x0, static_cast<float> (owner.trackHeightAt (toolDrag.anchorRow)) - 5.0f);
                 g.setColour (colour::accentSoft);
                 g.fillRoundedRectangle (ghost, size::radiusSmall);
                 g.setColour (colour::accent);
@@ -1547,7 +1656,7 @@ namespace ms::app
             if (row < 0 || ! owner.isTrackRowShown (row))
                 return;
             const auto area = juce::Rectangle<float> (0.0f, static_cast<float> (owner.trackRowY (row)) + 2.0f,
-                                                      static_cast<float> (getWidth()), static_cast<float> (size::trackHeight) - 5.0f);
+                                                      static_cast<float> (getWidth()), static_cast<float> (owner.trackHeightAt (row)) - 5.0f);
             const auto mid = area.getCentreY();
             const auto half = area.getHeight() * 0.42f;
 
@@ -2196,7 +2305,8 @@ namespace ms::app
         void drawFolderSummary (juce::Graphics& g, const model::Project& song, const model::Track& folder, int y)
         {
             const auto top = static_cast<float> (y) + 10.0f;
-            const auto bottom = static_cast<float> (y + size::trackHeight) - 10.0f;
+            const auto rowHeight = owner.trackHeightAt (song.trackIndex (folder.id));
+            const auto bottom = static_cast<float> (y + rowHeight) - 10.0f;
             std::vector<const model::Track*> members;
             for (const auto& t : song.tracks)
                 if (song.isInside (t, folder.id) && t.holdsClips())
@@ -2205,7 +2315,7 @@ namespace ms::app
             {
                 g.setColour (colour::textFaint);
                 g.setFont (font (type::caption));
-                g.drawText ("Empty folder: drag tracks under it, or use a track's menu", juce::Rectangle<int> (12, y, getWidth() - 24, size::trackHeight),
+                g.drawText ("Empty folder: drag tracks under it, or use a track's menu", juce::Rectangle<int> (12, y, getWidth() - 24, rowHeight),
                             juce::Justification::centredLeft, true);
                 return;
             }
@@ -2288,7 +2398,7 @@ namespace ms::app
             const auto x0 = owner.beatToX (clip.startBeat);
             const auto x1 = owner.beatToX (clip.startBeat + clip.lengthBeats);
             return { static_cast<float> (x0) + 0.5f, static_cast<float> (owner.trackRowY (row)) + 2.0f,
-                     static_cast<float> (x1 - x0) - 1.0f, static_cast<float> (size::trackHeight) - 5.0f };
+                     static_cast<float> (x1 - x0) - 1.0f, static_cast<float> (owner.trackHeightAt (row)) - 5.0f };
         }
 
         /** An automation clip's curve across its body (ADR-0085), on the control's own scale. */
@@ -2431,6 +2541,47 @@ namespace ms::app
                 juce::Graphics::ScopedSaveState s (g);
                 g.reduceClipRegion (r.toNearestInt());
                 drawFades (g, clip, r, c);
+                drawProcessingChips (g, clip, body, c);
+            }
+        }
+
+        /** What was done to an audio clip's file (ADR-0087), as chips along the bottom of the
+            clip, newest first; "+N" when they do not all fit. Only on rows tall enough. */
+        void drawProcessingChips (juce::Graphics& g, const model::Clip& clip, juce::Rectangle<float> body, juce::Colour c) const
+        {
+            if (clip.processing.empty() || body.getHeight() < 30.0f || body.getWidth() < 40.0f)
+                return;
+            const auto f = font (type::caption * 0.92f, Weight::medium);
+            g.setFont (f);
+            auto row = body.removeFromBottom (15.0f).reduced (2.0f, 0.0f);
+            const auto total = static_cast<int> (clip.processing.size());
+            for (int i = total - 1; i >= 0; --i)
+            {
+                const auto text = juce::String::fromUTF8 (clip.processing[static_cast<size_t> (i)].c_str());
+                const auto w = juce::GlyphArrangement::getStringWidth (f, text) + 12.0f;
+                const auto more = juce::String ("+") + juce::String (i + 1);
+                const auto moreWidth = juce::GlyphArrangement::getStringWidth (f, more) + 12.0f;
+                if (w > row.getWidth() - (i > 0 ? moreWidth + 3.0f : 0.0f))
+                {
+                    // The rest as a count.
+                    if (moreWidth <= row.getWidth())
+                    {
+                        const auto chip = row.removeFromLeft (moreWidth);
+                        g.setColour (colour::canvas.withAlpha (0.82f));
+                        g.fillRoundedRectangle (chip, chip.getHeight() * 0.5f);
+                        g.setColour (colour::textDim);
+                        g.drawText (more, chip, juce::Justification::centred, false);
+                    }
+                    return;
+                }
+                const auto chip = row.removeFromLeft (w);
+                row.removeFromLeft (3.0f);
+                g.setColour (colour::canvas.withAlpha (0.82f));
+                g.fillRoundedRectangle (chip, chip.getHeight() * 0.5f);
+                g.setColour (c.withAlpha (0.9f));
+                g.drawRoundedRectangle (chip.reduced (0.5f), chip.getHeight() * 0.5f, 1.0f);
+                g.setColour (colour::text);
+                g.drawText (text, chip, juce::Justification::centred, false);
             }
         }
 
@@ -3134,6 +3285,7 @@ namespace ms::app
             if (clip->kind == model::ClipKind::pattern)
             {
                 m.addItem (1, "Open pattern");
+                m.addItem (16, "Rename pattern...");
                 m.addItem (4, "Make unique (copy pattern)");
             }
             if (clip->kind == model::ClipKind::pattern && clip->takeGroup == model::invalidId)
@@ -3226,6 +3378,8 @@ namespace ms::app
                     owner.studio.putClipInSlot (clipId, r - 40);
                 else if (r == 11)
                     owner.studio.splitPatternByChannel (c->patternId);
+                else if (r == 16)
+                    askToRenamePattern (owner.studio, c->patternId);
                 else if (r == 12)
                     owner.groupSelection();
                 else if (r == 13)
@@ -3646,28 +3800,7 @@ namespace ms::app
             });
         }
 
-        void rename (model::Id patternId)
-        {
-            const auto* p = owner.studio.project().findPattern (patternId);
-            if (p == nullptr)
-                return;
-            auto* box = new juce::AlertWindow ("Rename pattern", {}, juce::MessageBoxIconType::NoIcon);
-            box->addTextEditor ("name", juce::String::fromUTF8 (p->name.c_str()));
-            box->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
-            box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-            box->enterModalState (true, juce::ModalCallbackFunction::create ([this, box, patternId] (int r)
-            {
-                const auto name = box->getTextEditorContents ("name").trim();
-                if (r != 1 || name.isEmpty())
-                    return;
-                if (auto* pattern = owner.studio.project().findPattern (patternId))
-                {
-                    owner.studio.checkpoint();
-                    pattern->name = name.toStdString();
-                    owner.studio.changed();
-                }
-            }), true);
-        }
+        void rename (model::Id patternId) { askToRenamePattern (owner.studio, patternId); }
 
         ArrangementView& owner;
         ui::Segmented filter { { { "All", {}, "Patterns and audio" }, { "Patterns", {}, "Patterns only" }, { "Audio", {}, "Audio clips only" } } };
@@ -4056,7 +4189,7 @@ namespace ms::app
 
     int ArrangementView::laneRowY (int laneIndex) const noexcept
     {
-        auto y = shownTrackCount() * size::trackHeight;
+        auto y = shownTracksHeight();
         for (int i = 0; i < laneIndex; ++i)
             y += laneHeight (i);
         return y - scrollY;
@@ -4183,14 +4316,56 @@ namespace ms::app
         // The last shown row at or before the track: itself, or the folder that hides it.
         const auto it = std::upper_bound (rows.begin(), rows.end(), trackIndex);
         const auto row = it == rows.begin() ? 0 : static_cast<int> (std::distance (rows.begin(), it)) - 1;
-        return row * size::trackHeight - scrollY;
+        int top = 0;
+        for (int r = 0; r < row; ++r)
+            top += trackHeightAt (rows[static_cast<size_t> (r)]);
+        return top - scrollY;
     }
 
     int ArrangementView::trackAtY (int y) const noexcept
     {
-        const auto row = (y + scrollY) / size::trackHeight;
-        const auto& rows = shownTracks();
-        return y + scrollY >= 0 && row < static_cast<int> (rows.size()) ? rows[static_cast<size_t> (row)] : -1;
+        auto at = y + scrollY;
+        if (at < 0)
+            return -1;
+        for (const auto index : shownTracks())
+        {
+            const auto h = trackHeightAt (index);
+            if (at < h)
+                return index;
+            at -= h;
+        }
+        return -1;
+    }
+
+    int ArrangementView::trackHeightAt (int trackIndex) const noexcept
+    {
+        const auto& tracks = studio.project().tracks;
+        if (trackIndex < 0 || trackIndex >= static_cast<int> (tracks.size()))
+            return model::trackHeightNormal;
+        return model::trackRowHeight (tracks[static_cast<size_t> (trackIndex)]);
+    }
+
+    int ArrangementView::shownTracksHeight() const noexcept
+    {
+        int total = 0;
+        for (const auto index : shownTracks())
+            total += trackHeightAt (index);
+        return total;
+    }
+
+    void ArrangementView::setTrackHeight (int trackIndex, int height, bool checkpoint)
+    {
+        auto& tracks = studio.project().tracks;
+        if (trackIndex < 0 || trackIndex >= static_cast<int> (tracks.size()))
+            return;
+        const auto value = height <= 0 || height == model::trackHeightNormal
+                               ? 0 : std::clamp (height, model::trackHeightMin, model::trackHeightMax);
+        if (tracks[static_cast<size_t> (trackIndex)].height == value)
+            return;
+        if (checkpoint)
+            studio.checkpoint();
+        tracks[static_cast<size_t> (trackIndex)].height = value;
+        studio.changed();
     }
 
     bool ArrangementView::groupSelection()
@@ -4797,7 +4972,7 @@ namespace ms::app
         {
             const auto row = studio.project().trackIndex (studio.livePreview().trackId);
             if (row >= 0 && isTrackRowShown (row))
-                lanes->repaint (0, trackRowY (row), lanes->getWidth(), size::trackHeight);
+                lanes->repaint (0, trackRowY (row), lanes->getWidth(), trackHeightAt (row));
         }
 
         const auto x = beatToX (beat);

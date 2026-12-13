@@ -82,4 +82,41 @@ namespace ms::model::patterns
         out.loopEndBeat = pattern->lengthBeats();
         return out;
     }
+
+    Id trackPlaying (const Project& song, Id patternId, Id preferred) noexcept
+    {
+        const auto plays = [patternId] (const Track& t)
+        {
+            return std::any_of (t.clips.begin(), t.clips.end(), [patternId] (const Clip& c)
+            {
+                return c.kind == ClipKind::pattern && c.patternId == patternId;
+            });
+        };
+        if (patternId == invalidId)
+            return invalidId;
+        if (const auto* t = song.findTrack (preferred); t != nullptr && plays (*t))
+            return preferred;
+        for (const auto& t : song.tracks)
+            if (plays (t))
+                return t.id;
+        return invalidId;
+    }
+
+    Id instrumentWithNotes (const Project& song, Id patternId, Id preferred) noexcept
+    {
+        const auto* p = song.findPattern (patternId);
+        if (p == nullptr)
+            return invalidId;
+        const auto hasNotes = [p] (Id instrument)
+        {
+            const auto it = p->notes.find (instrument);
+            return it != p->notes.end() && ! it->second.empty();
+        };
+        if (preferred != invalidId && hasNotes (preferred))
+            return preferred;
+        for (const auto& i : song.instruments)
+            if (hasNotes (i.id))
+                return i.id;
+        return invalidId;
+    }
 }

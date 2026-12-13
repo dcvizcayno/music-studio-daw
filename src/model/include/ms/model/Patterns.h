@@ -20,4 +20,14 @@ namespace ms::model::patterns
         the arrangement's clips, automation, tempo changes and video are left out, as Pattern
         mode plays the pattern and not the song. A missing pattern gives a song with no clips. */
     [[nodiscard]] Project playOnly (const Project&, Id patternId);
+
+    /** The track that plays `patternId` (ADR-0087, a click in the rack selects it): `preferred`
+        when one of its clips plays the pattern, otherwise the first track in song order with
+        such a clip. invalidId when no clip plays it. */
+    [[nodiscard]] Id trackPlaying (const Project&, Id patternId, Id preferred = invalidId) noexcept;
+
+    /** The instrument whose notes the piano roll should show for `patternId`: `preferred` when it
+        has notes there, otherwise the first instrument in rack order that has. invalidId when
+        the pattern has no notes (it is steps only). */
+    [[nodiscard]] Id instrumentWithNotes (const Project&, Id patternId, Id preferred = invalidId) noexcept;
 }

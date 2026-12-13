@@ -309,6 +309,7 @@ namespace ms::app
             }
 
             owner.selectOnly (instrumentId);
+            owner.selectPlayingTrack();   // a click on a channel's steps selects the track that plays them (ADR-0087)
 
             if (hasNotesInPattern())
             {
@@ -836,16 +837,32 @@ namespace ms::app
         viewport.setScrollBarThickness (10);
         addAndMakeVisible (viewport);
 
-        patternBox.setTooltip ("Pattern being edited");
         patternBox.onChange = [this]
         {
             if (updatingHeader)
                 return;
             const auto index = patternBox.getSelectedItemIndex();
-            if (index >= 0 && index < static_cast<int> (studio.project().patterns.size()))
-                studio.selectPattern (studio.project().patterns[static_cast<size_t> (index)].id);
+            auto& song = studio.project();
+            if (index < 0 || index >= static_cast<int> (song.patterns.size()))
+                return;
+            // Picking a pattern selects the track that plays it and, when it has notes, opens the
+            // piano roll on them (ADR-0087). A steps-only pattern stays here, where its steps are.
+            const auto id = song.patterns[static_cast<size_t> (index)].id;
+            studio.selectPattern (id);
+            selectPlayingTrack();
+            if (const auto inst = model::patterns::instrumentWithNotes (song, id, studio.selectedInstrument());
+                inst != model::invalidId && onOpenPianoRoll)
+            {
+                studio.selectInstrument (inst);
+                onOpenPianoRoll (inst);
+            }
         };
+        patternBox.setTooltip ("Pattern being edited. Right-click to rename it");
+        patternBox.addMouseListener (this, false);   // right-click opens the pattern menu (ADR-0087)
         addAndMakeVisible (patternBox);
+        patternMenuButton.setFlat (true);
+        patternMenuButton.onClick = [this] { showPatternMenu(); };
+        addAndMakeVisible (patternMenuButton);
 
         fillLengthBox (16);
         lengthBox.setTooltip ("Pattern length");
@@ -921,6 +938,7 @@ namespace ms::app
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         patternBox.setBounds (bar.removeFromLeft (136));
+        patternMenuButton.setBounds (bar.removeFromLeft (24));
         bar.removeFromLeft (space::xs);
         lengthBox.setBounds (bar.removeFromLeft (90));
         bar.removeFromLeft (space::xs);
@@ -1214,6 +1232,51 @@ namespace ms::app
         inst->solo = on;
         studio.changed();
         studio.setMessage (on ? "Solo: " + juce::String::fromUTF8 (inst->name.c_str()) : juce::String ("Solo off"));
+    }
+
+    void PatternView::showPatternMenu()
+    {
+        const auto id = studio.selectedPattern();
+        const auto* pattern = studio.project().findPattern (id);
+        if (pattern == nullptr)
+            return;
+        const auto withNotes = model::patterns::instrumentWithNotes (studio.project(), id, studio.selectedInstrument());
+        juce::PopupMenu m;
+        m.addSectionHeader (juce::String::fromUTF8 (pattern->name.c_str()));
+        m.addItem (1, "Rename pattern...");
+        m.addItem (2, "Open in the piano roll", withNotes != model::invalidId || studio.selectedInstrument() != model::invalidId);
+        m.addItem (3, "Select the track that plays it", model::patterns::trackPlaying (studio.project(), id) != model::invalidId);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&patternBox),
+                         [safe = juce::Component::SafePointer<PatternView> (this), id, withNotes] (int r)
+        {
+            if (safe == nullptr || r == 0)
+                return;
+            auto& view = *safe;
+            if (r == 1)
+                askToRenamePattern (view.studio, id);
+            else if (r == 2)
+            {
+                const auto inst = withNotes != model::invalidId ? withNotes : view.studio.selectedInstrument();
+                view.studio.selectInstrument (inst);
+                if (view.onOpenPianoRoll)
+                    view.onOpenPianoRoll (inst);
+            }
+            else if (r == 3)
+                view.selectPlayingTrack();
+        });
+    }
+
+    void PatternView::selectPlayingTrack()
+    {
+        const auto track = model::patterns::trackPlaying (studio.project(), studio.selectedPattern(), studio.selectedTrack());
+        if (track != model::invalidId)
+            studio.selectTrack (track);
+    }
+
+    void PatternView::mouseDown (const juce::MouseEvent& e)
+    {
+        if (e.eventComponent == &patternBox && e.mods.isPopupMenu())
+            showPatternMenu();
     }
 
     bool PatternView::keyPressed (const juce::KeyPress& key)

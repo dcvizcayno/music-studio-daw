@@ -1,5 +1,6 @@
 #include <ms/model/Roles.h>
 #include "MixerView.h"
+#include "FloatingStrip.h"
 #include "FrequencyView.h"
 #include "StageView.h"
 
@@ -22,6 +23,7 @@ namespace ms::app
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int slotHeight = 22;
         constexpr int compactSlotHeight = 18;   // the send row height, used when ten full slots do not fit
+        constexpr int tightSlotHeight = 12;     // the smallest slot, so a short mixer still lists every effect (ADR-0087)
         constexpr int minFxRows = 3;
         constexpr int minFaderHeight = 96;
         constexpr int controlsHeight = 28 + 4 + 20 + 8;   // pan/mute/solo row, gap, mono/arm row, gap
@@ -262,14 +264,7 @@ namespace ms::app
         {
             if (channel == 0)
                 return colour::accent;
-            auto& song = owner.studio.project();
-            for (const auto& i : song.instruments)
-                if (i.mixerChannel == channel)
-                    return contentColour (i.colour);
-            for (const auto& t : song.tracks)
-                if (t.mixerChannel == channel)
-                    return contentColour (t.colour);
-            return colour::textFaint;
+            return partColour (owner.studio.project(), channel, colour::textFaint);
         }
 
         bool isHighlighted() const
@@ -298,23 +293,38 @@ namespace ms::app
         }
 
         // ------------------------------------------------------------------ layout
-        /** Insert slot rows that fit: all ten on a tall mixer, at least three on a short one,
-            keeping room for a usable fader. Effects past the last row sit behind "+N more". */
+        /** Room for insert slot rows: all ten on a tall mixer; a short one lists every used slot
+            and the add slot in compact rows (ADR-0087), taking room from the fader if it must. */
         int fxSpace() const
         {
             const int sends = sendRows() > 0 ? 6 + sendRows() * (sendHeight + 2) - 2 : 0;
             const int fixed = nameBounds().getBottom() + 4 + sends + 8 + controlsHeight + bottomReserve() + minFaderHeight;
             return getHeight() - fixed + 2;
         }
-        /** Full-height slots when all ten fit, otherwise the compact height so more rows show. */
+        int effectCount() const
+        {
+            const auto& mixer = owner.studio.project().mixer;
+            return channel < static_cast<int> (mixer.size()) ? static_cast<int> (mixer[static_cast<size_t> (channel)].effects.size()) : 0;
+        }
+        /** Rows every used slot and the add slot need (ADR-0087: a short mixer shows every effect). */
+        int fxRowsNeeded() const { return std::clamp (effectCount() + 1, minFxRows, model::MixerChannel::maxEffects); }
+        /** Full-height slots when all ten fit; otherwise the tallest compact height at which every
+            used slot shows, down to the tightest one (the fader then gives up the rest). */
         int fxSlotHeight() const
         {
-            return fxSpace() >= model::MixerChannel::maxEffects * (slotHeight + 2) ? slotHeight : compactSlotHeight;
+            const auto space = fxSpace();
+            if (space >= model::MixerChannel::maxEffects * (slotHeight + 2))
+                return slotHeight;
+            const auto needed = fxRowsNeeded();
+            for (const auto h : { compactSlotHeight, tightSlotHeight + 2 })
+                if (space >= needed * (h + 2))
+                    return h;
+            return tightSlotHeight;
         }
         int fxRows() const
         {
             const int fit = fxSpace() / (fxSlotHeight() + 2);
-            return std::clamp (fit, minFxRows, model::MixerChannel::maxEffects);
+            return std::clamp (std::max (fit, fxRowsNeeded()), minFxRows, model::MixerChannel::maxEffects);
         }
         /** True when the last row stands for the effects that do not fit (and for adding more). */
         bool fxOverflow (int count) const
@@ -1255,6 +1265,7 @@ namespace ms::app
             };
             const auto last = static_cast<int> (owner.studio.project().mixer.size()) - 1;
             juce::PopupMenu menu;
+            menu.addItem ("Strip on top (stays over every view)", [this] { FloatingStrip::show (owner.studio, channel); });
             if (channel > 0)
             {
                 menu.addItem (label ("Rename...", keys::Action::renameMixerChannel), [this] { rename(); });

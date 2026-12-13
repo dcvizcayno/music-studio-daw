@@ -204,8 +204,20 @@ namespace ms::model
             made for `fittedBpm`). */
         double sourceBpm = 0.0, fittedBpm = 0.0;
         std::string tempoSourceFile;
+        /** Audio clips (ADR-0087): what was done to the file, oldest first ("Normalize -1 dB",
+            "Gain +6 dB", "Reverse"), shown as chips on the clip. Edits write new files, so this
+            is the only record of them; Undo restores the list with the file. */
+        std::vector<std::string> processing;
+        static constexpr size_t maxProcessing = 16;   ///< older steps drop off the front
 
         [[nodiscard]] double endBeat() const noexcept { return startBeat + lengthBeats; }
+        /** Adds a step to `processing`, dropping the oldest past maxProcessing. */
+        void noteProcessing (std::string step)
+        {
+            processing.push_back (std::move (step));
+            if (processing.size() > maxProcessing)
+                processing.erase (processing.begin(), processing.begin() + static_cast<long> (processing.size() - maxProcessing));
+        }
         /** Keeps fades inside the clip and from overlapping each other. */
         void clampFades() noexcept;
     };
@@ -314,10 +326,23 @@ namespace ms::model
         /** Clip launcher slots (ADR-0086): slot index (0..launch::slotCount-1) -> a pattern or
             audio clip (start 0) that a launch repeats into the arrangement. See Launch.h. */
         std::map<int, Clip> launchSlots;
+        /** Row height in the arrangement in pixels (ADR-0087); 0 = the normal height. Saved only
+            when set. Use trackRowHeight() to read it. */
+        int height = 0;
 
         [[nodiscard]] bool hasPatternClips() const noexcept;
         [[nodiscard]] bool holdsClips() const noexcept { return kind == TrackKind::audio || kind == TrackKind::midi; }
     };
+
+    /** Arrangement row heights (ADR-0087): the presets of the track menu, and the range a drag
+        of a track's bottom edge or Alt+wheel stays in. */
+    inline constexpr int trackHeightSmall = 40, trackHeightNormal = 64, trackHeightLarge = 96, trackHeightHuge = 144;
+    inline constexpr int trackHeightMin = 32, trackHeightMax = 256;
+    /** The row height a track is drawn at: its own, kept in range, or the normal height. */
+    [[nodiscard]] inline int trackRowHeight (const Track& t) noexcept
+    {
+        return t.height <= 0 ? trackHeightNormal : (t.height < trackHeightMin ? trackHeightMin : t.height > trackHeightMax ? trackHeightMax : t.height);
+    }
 
     /** One insert effect: a built-in effect (type = its id, e.g. "compressor") or a hosted
         plugin (type = "plugin", pluginPath set). Parameters are stored by id so songs stay

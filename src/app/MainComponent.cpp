@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "views/FloatingStrip.h"
 #include "views/AutomationClipEditor.h"
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Editing.h>
@@ -113,6 +114,11 @@ namespace ms::app
         dockHolder.addChildComponent (score);
         dockHolder.addChildComponent (routing);
         routing.onShowInMixer = [this] (int) { showDock (Dock::mixer); };
+        FloatingStrip::onShowInMixer = [this] (int channel)
+        {
+            showDock (Dock::mixer);
+            mixer.selectChannel (channel);
+        };
         dockHolder.addChildComponent (masterView);
         masterView.onOpenStep = [this] (const std::string& step)
         {
@@ -144,14 +150,37 @@ namespace ms::app
         maximiseDock.onClick = [this]
         {
             dockLarge = maximiseDock.getToggleState();
-            splitLayout.setItemLayout (0, 120, -1.0, dockLarge ? -0.3 : -0.5);
-            splitLayout.setItemLayout (2, 220, -1.0, dockLarge ? -0.7 : -0.5);
-            resized();
+            dockShare[static_cast<size_t> (currentDock)] = 0.0;   // the button's size replaces a dragged one
+            applyDockSplit();
+            rememberDockSplit();
         };
 
-        splitLayout.setItemLayout (0, 120, -1.0, -0.5);
-        splitLayout.setItemLayout (1, 6, 6, 6);
-        splitLayout.setItemLayout (2, 220, -1.0, -0.5);
+        // The arrangement/dock split (ADR-0087): drag it, double-click to fill; each dock tab
+        // keeps its own size.
+        splitLayout.setItemLayout (0, 60, -1.0, -0.5);
+        splitLayout.setItemLayout (1, 8, 8, 8);
+        splitLayout.setItemLayout (2, 120, -1.0, -0.5);
+        splitBar.onMoved = [this]
+        {
+            const auto room = arrangement.getHeight() + splitBar.getHeight() + dockHolder.getHeight();
+            if (room > 0)
+                dockShare[static_cast<size_t> (currentDock)] = juce::jlimit (0.05, 0.98, static_cast<double> (dockHolder.getHeight()) / room);
+            rememberDockSplit();
+        };
+        splitBar.onDoubleClick = [this]
+        {
+            auto& share = dockShare[static_cast<size_t> (currentDock)];
+            const auto now = share > 0.0 ? share : (dockLarge ? 0.7 : 0.5);
+            if (now < 0.9)
+            {
+                shareBeforeFill = now;
+                share = 0.98;   // the arrangement keeps its smallest height
+            }
+            else
+                share = shareBeforeFill > 0.0 && shareBeforeFill < 0.9 ? shareBeforeFill : 0.0;
+            applyDockSplit();
+            rememberDockSplit();
+        };
 
         transport.onNew = [this] { newSong(); };
         transport.onSongInfo = [this] { perform (cmdSongInfo); };
@@ -260,6 +289,15 @@ namespace ms::app
             appSettings->setValue ("recordOffsetMs", studio.recordOffsetMs());
             appSettings->saveIfNeeded();
         };
+        {
+            juce::StringArray shares;
+            shares.addTokens (appSettings->getValue ("dockShares"), ",", {});
+            for (int i = 0; i < shares.size() && i < dockCount; ++i)
+            {
+                const auto v = shares[i].getDoubleValue();
+                dockShare[static_cast<size_t> (i)] = v >= 0.05 && v <= 0.98 ? v : 0.0;
+            }
+        }
         setLook (appSettings->getValue ("look", looks().front().id));
         recentSongs.addLines (appSettings->getValue ("recentSongs"));
         recentSongs.removeEmptyStrings();
@@ -280,6 +318,8 @@ namespace ms::app
        #endif
         studio.removeListener (this);
         videoPlayer.reset();
+        FloatingStrip::onShowInMixer = nullptr;
+        FloatingStrip::closeAll();
         closeAllPluginEditors();
     }
 
@@ -290,7 +330,10 @@ namespace ms::app
             arrangementFull = false;   // asking for a dock view brings the dock back
             resized();
         }
+        const bool newTab = currentDock != d;
         currentDock = d;
+        if (newTab)
+            applyDockSplit();   // each tab keeps its own size (ADR-0087)
         dockTabs.setSelected (static_cast<int> (d));
         rack.setVisible (d == Dock::rack);
         pianoRoll.setVisible (d == Dock::pianoRoll);
@@ -304,6 +347,26 @@ namespace ms::app
         masterView.setVisible (d == Dock::master);
         dockTabs.toFront (false);
         maximiseDock.toFront (false);
+    }
+
+    void MainComponent::applyDockSplit()
+    {
+        const auto stored = dockShare[static_cast<size_t> (currentDock)];
+        const auto share = stored > 0.0 ? stored : (dockLarge ? 0.7 : 0.5);
+        splitLayout.setItemLayout (0, 60, -1.0, -(1.0 - share));
+        splitLayout.setItemLayout (2, 120, -1.0, -share);
+        resized();
+    }
+
+    void MainComponent::rememberDockSplit()
+    {
+        if (appSettings == nullptr)
+            return;
+        juce::StringArray parts;
+        for (const auto share : dockShare)
+            parts.add (juce::String (share, 3));
+        appSettings->setValue ("dockShares", parts.joinIntoString (","));
+        appSettings->saveIfNeeded();
     }
 
     void MainComponent::searchBrowser()
@@ -2939,6 +3002,90 @@ namespace ms::app
             looper.showClips (false);
             studio.project() = before;
             studio.changed();
+        }
+
+        // Review 1 everyday fixes (ADR-0087): tracks at different heights, an audio clip with its
+        // processing chips, Routing in the tracks' colours under it, in every look (77); the
+        // mixer strip that stays on top, in every look (78).
+        {
+            auto before = studio.project();
+            auto& song = studio.project();
+            {
+                const auto demo = model::Project::createDemo();   // a full song, as in 76
+                song.instruments = demo.instruments;
+                song.patterns = demo.patterns;
+                song.tracks = demo.tracks;
+                song.mixer = demo.mixer;
+                song.automation.clear();
+                song.automationClips.clear();
+            }
+            const auto wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio screenshot chips.wav");
+            constexpr double rate = 48000.0;
+            juce::AudioBuffer<float> audio (2, static_cast<int> (rate * 4.0));
+            for (int i = 0; i < audio.getNumSamples(); ++i)
+            {
+                const auto t = i / rate;
+                const auto v = static_cast<float> (0.5 * std::exp (-std::fmod (t, 0.5) * 6.0) * std::sin (juce::MathConstants<double>::twoPi * 220.0 * t));
+                audio.setSample (0, i, v);
+                audio.setSample (1, i, v * 0.9f);
+            }
+            if (writeFloatWav (wav, audio, rate).ok())
+            {
+                const auto trackId = song.addTrack ("Vocal take");
+                const auto clipId = song.addAudioClip (trackId, wav.getFullPathName().toStdString(), 0.0, 4.0 * song.bpm / 60.0);
+                if (auto* c = song.findClip (clipId))
+                {
+                    c->noteProcessing ("Normalize -1 dB");
+                    c->noteProcessing ("Gain +6 dB");
+                    c->noteProcessing ("Fade in");
+                }
+                if (auto* t = song.findTrack (trackId))
+                    t->height = model::trackHeightLarge;
+                if (! song.tracks.empty())
+                    song.tracks.front().height = model::trackHeightSmall;
+                if (song.mixer.size() > 3)
+                {
+                    (void) song.addEffect (2, "eq");
+                    (void) song.addEffect (2, "compressor");
+                    (void) song.addEffect (2, "saturator");
+                    const auto bus = model::routing::addEffectsBus (song, "reverb", "Reverb");
+                    if (bus > 0)
+                        (void) model::routing::addSend (song, 2, bus, juce::Decibels::decibelsToGain (-9.0f));
+                }
+                studio.checkpointFrom (before);
+                studio.changed();
+                studio.selectTrack (trackId);
+                arrangement.showRegion (song.tracks.front().id, 0.0, 8.0 * song.beatsPerBar());
+                showDock (Dock::routing);
+                const auto fixesLook = currentLook().id;
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    render (0.0, 0.2);
+                    shoot ("77-everyday-fixes-" + look.id);
+                }
+                for (const auto& look : looks())
+                {
+                    setLook (look.id, false);
+                    const auto channel = song.mixer.size() > 3 ? 2 : 1;
+                    FloatingStrip strip (studio, channel);
+                    strip.setSize (FloatingStrip::width, strip.preferredHeight());
+                    strip.tick();
+                    const auto image = strip.createComponentSnapshot (strip.getLocalBounds(), true, 1.0f);
+                    juce::PNGImageFormat png;
+                    juce::FileOutputStream out (folder.getChildFile ("78-strip-on-top-" + look.id + ".png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        png.writeImageToStream (image, out);
+                    }
+                }
+                setLook (fixesLook, false);
+                studio.project() = before;
+                studio.changed();
+                wav.deleteFile();
+            }
         }
 
         if (offline)

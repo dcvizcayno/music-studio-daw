@@ -2,6 +2,8 @@
 
 #include "ViewUtils.h"
 
+#include <ms/model/Patterns.h>
+
 #include <set>
 
 namespace ms::app
@@ -36,6 +38,12 @@ namespace ms::app
         void showMeterMenu();
         void addInstrument (const juce::String& spec);
         void showAddInstrumentMenu (juce::Component* target);
+        /** The pattern box's menu (ADR-0087): rename, open in the piano roll. */
+        void showPatternMenu();
+        /** Selects the arrangement track that plays the selected pattern, if any (ADR-0087). */
+        void selectPlayingTrack();
+
+        void mouseDown (const juce::MouseEvent&) override;
 
         std::function<void (model::Id instrument)> onOpenPianoRoll;
 
@@ -70,6 +78,7 @@ namespace ms::app
         ui::IconButton newPatternButton { "New pattern", ui::icons::plus() };
         ui::IconButton addInstrumentButton { "Add instrument", ui::icons::plus() };
         ui::IconButton clearButton { "Clear pattern", ui::icons::minus() };
+        ui::IconButton patternMenuButton { "Pattern options: rename, open in the piano roll", ui::icons::details() };
         std::unique_ptr<Rows> rows;
         juce::Viewport viewport;
         int currentStep = -1;

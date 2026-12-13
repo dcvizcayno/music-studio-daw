@@ -1,6 +1,9 @@
 #pragma once
 
 #include "Studio.h"
+
+#include <array>
+
 #include "views/ArrangementView.h"
 #include "views/AssistantPanel.h"
 #include "views/AudioEditorView.h"
@@ -155,7 +158,13 @@ namespace ms::app
         Dock currentDock = Dock::rack;
 
         juce::StretchableLayoutManager splitLayout;
-        juce::StretchableLayoutResizerBar splitBar { &splitLayout, 1, false };
+        ui::SplitBar splitBar { &splitLayout, 1 };
+        /** Each dock tab's share of the room under the transport (ADR-0087); 0 = the default
+            (half, or 70 % with the larger dock). Saved in the app settings. */
+        std::array<double, dockCount> dockShare {};
+        double shareBeforeFill = 0.0;
+        void applyDockSplit();
+        void rememberDockSplit();
         bool browserVisible = true;
         bool assistantVisible = false;
         bool guidesVisible = false;
