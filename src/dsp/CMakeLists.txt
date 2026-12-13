@@ -1,5 +1,5 @@
 # ms_dsp: built-in effects and metering. Pure C++20, no JUCE, real-time safe after prepare().
-add_library(ms_dsp STATIC src/ChannelStrip.cpp src/Effects.cpp src/Interpolation.cpp src/Loudness.cpp src/StudioEq.cpp src/StudioEqPresets.cpp src/Dynamics.cpp src/BuiltInPresets.cpp src/Spectrum.cpp src/AudioLog.cpp src/TempoDetect.cpp)
+add_library(ms_dsp STATIC src/ChannelStrip.cpp src/Effects.cpp src/Interpolation.cpp src/Loudness.cpp src/StudioEq.cpp src/StudioEqPresets.cpp src/Dynamics.cpp src/BuiltInPresets.cpp src/Space.cpp src/Spectrum.cpp src/AudioLog.cpp src/TempoDetect.cpp)
 target_include_directories(ms_dsp PUBLIC include)
 set_target_properties(ms_dsp PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 ms_enable_warnings(ms_dsp)
