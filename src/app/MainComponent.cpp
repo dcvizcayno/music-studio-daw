@@ -68,7 +68,7 @@ namespace ms::app
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
-            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdFretboard, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane, cmdGuides, cmdMaster,
+            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdFretboard, cmdStarter, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane, cmdGuides, cmdMaster,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
@@ -126,6 +126,7 @@ namespace ms::app
         dockHolder.addChildComponent (rack);
         dockHolder.addChildComponent (pianoRoll);
         dockHolder.addChildComponent (fretboard);
+        dockHolder.addChildComponent (starterView);
         dockHolder.addChildComponent (mixer);
         dockHolder.addChildComponent (takes);
         dockHolder.addChildComponent (audioEditor);
@@ -155,7 +156,7 @@ namespace ms::app
         {
             // The switcher sits over the left part of the docked view's header row.
             auto r = dockHolder.getLocalBounds();
-            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &fretboard, &chordsView, &mixer, &takes, &audioEditor, &looper, &score, &routing, &masterView })
+            for (auto* view : std::initializer_list<juce::Component*> { &rack, &pianoRoll, &fretboard, &chordsView, &starterView, &mixer, &takes, &audioEditor, &looper, &score, &routing, &masterView })
                 view->setBounds (r);
             auto tabs = r.removeFromTop (size::panelHeaderHeight + 4).reduced (space::sm, 4);
             const auto tabsWidth = dockTabsWidthFor (r.getWidth());
@@ -409,6 +410,7 @@ namespace ms::app
         pianoRoll.setVisible (d == Dock::pianoRoll);
         fretboard.setVisible (d == Dock::fretboard);
         chordsView.setVisible (d == Dock::chords);
+        starterView.setVisible (d == Dock::starter);
         mixer.setVisible (d == Dock::mixer);
         takes.setVisible (d == Dock::takes);
         audioEditor.setVisible (d == Dock::audio);
@@ -479,7 +481,7 @@ namespace ms::app
     void MainComponent::showGuideView (const std::string& view)
     {
         static const std::pair<const char*, Dock> docks[] {
-            { "rack", Dock::rack }, { "pianoRoll", Dock::pianoRoll }, { "fretboard", Dock::fretboard }, { "guitar", Dock::fretboard }, { "chords", Dock::chords }, { "mixer", Dock::mixer },
+            { "rack", Dock::rack }, { "pianoRoll", Dock::pianoRoll }, { "fretboard", Dock::fretboard }, { "guitar", Dock::fretboard }, { "chords", Dock::chords }, { "starter", Dock::starter }, { "rhythm", Dock::starter }, { "mixer", Dock::mixer },
             { "takes", Dock::takes }, { "audio", Dock::audio }, { "looper", Dock::looper }, { "score", Dock::score }, { "routing", Dock::routing },
             { "master", Dock::master } };
         for (const auto& [name, dock] : docks)
@@ -1340,6 +1342,7 @@ namespace ms::app
             m.addItem (item (cmdPiano, "Piano roll", keyText (keys::Action::pianoRoll), true, currentDock == Dock::pianoRoll));
             m.addItem (item (cmdFretboard, "Guitar fretboard", {}, true, currentDock == Dock::fretboard));
             m.addItem (item (cmdChords, "Chords", {}, true, currentDock == Dock::chords));
+            m.addItem (item (cmdStarter, "Song starter & rhythm", {}, true, currentDock == Dock::starter));
             m.addItem (item (cmdChordLane, "Chord lane", {}, true, studio.project().chordLaneShown));
             m.addItem (item (cmdLyricsLane, "Lyrics lane", {}, true, studio.project().lyricsLaneShown));
             m.addItem (item (cmdScore, "Sheet music", keyText (keys::Action::score), true, currentDock == Dock::score));
@@ -1514,6 +1517,7 @@ namespace ms::app
             case cmdRack:         showDock (Dock::rack); break;
             case cmdPiano:        showDock (Dock::pianoRoll); break;
             case cmdFretboard:    showDock (Dock::fretboard); fretboard.grabKeyboardFocus(); break;
+            case cmdStarter:      showDock (Dock::starter); starterView.grabKeyboardFocus(); break;
             case cmdMixer:        showDock (Dock::mixer); break;
             case cmdTakes:        showDock (Dock::takes); break;
             case cmdAudio:        showDock (Dock::audio); break;
@@ -4073,6 +4077,20 @@ namespace ms::app
             {
                 setLook (id, false);
                 shoot (juce::String ("102-guitar-fretboard-") + id);
+            }
+            setLook (lookBefore, false);
+        }
+
+        // Interactive Starter & Rhythm Engine dock view (ADR-0133): 4-bar Neo-Soul R&B starter with Keys.
+        {
+            const auto lookBefore = currentLook().id;
+            showDock (Dock::starter);
+            starterView.configureForPreview (model::rhythm::Style::rnb, { 0, model::scale::Mode::major },
+                                             4, model::starter::CompInstrument::keys, 3, true);
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                shoot (juce::String ("103-rhythm-starter-") + id);
             }
             setLook (lookBefore, false);
         }
