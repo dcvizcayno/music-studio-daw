@@ -202,6 +202,8 @@ namespace ms::engine
         /** Files longer than this play from disk; shorter ones are held in memory. 30 s by default.
             Message thread; applies to files loaded after the call. */
         void setStreamingThresholdSeconds (double seconds) noexcept { streamAfterSeconds = seconds; }
+        /** Where decoded files go; the shared temp cache when not set. Message thread (tests). */
+        void setStreamingCacheFolder (const juce::File& folder) { streamFolder = folder; }
 
         /** The hosted plugin behind an instrument or insert, for opening its editor. */
         [[nodiscard]] HostedPlugin* instrumentPlugin (model::Id instrument) const;
@@ -425,6 +427,7 @@ namespace ms::engine
         std::atomic<std::uint64_t> samplesDone { 0 };
         std::atomic<std::int64_t> audioBytes { 0 }, streamedTotal { 0 };
         double streamAfterSeconds = 30.0;   // message thread
+        juce::File streamFolder;            // message thread; empty: disk::cacheFolder()
 
         /** Read-ahead for audio played from disk (ADR-0120): a background thread touches the pages
             the next few seconds of each streamed clip need, so the audio thread does not wait on

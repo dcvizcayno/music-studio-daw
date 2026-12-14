@@ -702,7 +702,7 @@ namespace ms::engine
         if (static_cast<double> (frames) / reader->sampleRate > streamAfterSeconds)
         {
             std::string error;
-            if (auto streamed = disk::decodeToDisk (*reader, frames, channels, disk::cacheFolder(), error))
+            if (auto streamed = disk::decodeToDisk (*reader, frames, channels, streamFolder == juce::File() ? disk::cacheFolder() : streamFolder, error))
             {
                 streamed->loopHint = asset->loopHint;
                 audioCache[utf8Path] = streamed;

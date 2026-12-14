@@ -2090,6 +2090,7 @@ TEST_CASE ("A long file plays from disk exactly as it plays from memory", "[play
     {
         engine::ProjectPlayer player;
         player.setStreamingThresholdSeconds (threshold);
+        player.setStreamingCacheFolder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-streaming-test").getChildFile ("cache"));
         player.prepare (sr, block);
         player.setProject (song);
         streamed = player.audioStreamedBytes();
@@ -2133,18 +2134,20 @@ TEST_CASE ("The disk cache files go when the song lets go of them", "[player][me
         REQUIRE (writer != nullptr);
         REQUIRE (writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()));
     }
-    const auto cache = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio audio cache");
+    // A folder of its own: ctest runs other tests that stream at the same time.
+    const auto cache = folder.getChildFile ("cache");
     auto cached = [&cache] { return cache.findChildFiles (juce::File::findFiles, false, "*.f32").size(); };
-    const auto before = cached();
+    const auto before = 0;
 
     engine::ProjectPlayer player;
     player.setStreamingThresholdSeconds (1.0);
+    player.setStreamingCacheFolder (cache);
     player.prepare (sr, block);
     model::Project song;
     const auto track = song.addTrack ("Audio");
     song.addAudioClip (track, file.getFullPathName().toStdString(), 0.0, 4.0);
     player.setProject (song);
-    CHECK (cached() == before + 1);   // one file per channel
+    CHECK (cached() == before + 1);   // one file per channel (a mono file)
     song.findTrack (track)->clips.clear();
     player.setProject (song);
     for (int i = 0; i < 2; ++i)
