@@ -52,8 +52,8 @@ TEST_CASE ("FET and Opto are registered with stable ids", "[dsp][dynamics]")
 {
     CHECK (effectTypeFromString ("fetCompressor") == EffectType::fetCompressor);
     CHECK (effectTypeFromString ("optoLeveler") == EffectType::optoLeveler);
-    CHECK (std::string (displayName (EffectType::fetCompressor)) == "FET compressor");
-    CHECK (std::string (displayName (EffectType::optoLeveler)) == "Opto leveler");
+    CHECK (std::string (displayName (EffectType::fetCompressor)) == "Mr FET");
+    CHECK (std::string (displayName (EffectType::optoLeveler)) == "Mr Opto");
     CHECK (supportsSidechain (EffectType::fetCompressor));
     CHECK (supportsSidechain (EffectType::optoLeveler));
     CHECK (std::count (allEffectTypes.begin(), allEffectTypes.end(), EffectType::fetCompressor) == 1);

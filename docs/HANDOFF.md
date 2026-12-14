@@ -1,11 +1,12 @@
-# Music Studio DAW — Developer Handoff & Engineering Activity Record
+# Mr Music Studio DAW — Developer Handoff & Engineering Activity Record
 
-**Repository:** `https://github.com/dcvizcayno/music-studio-daw`
-**Handoff Date:** `2026-12-14` (`21:50 UTC+8`)
-**Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app binary, Inno Setup, and CLAP host)
-**GitHub `origin/main` HEAD:** `7eb062d` (`ADR-0133` — PR `#126`) — Milestone 5D (`feat/starter-arrangement-5d`, `ADR-0134`) completing all of Milestone 5
-**Latest Published Release:** `build-343-ae2a734` (`7eb062d` build publishing on `main`)
-**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/starter-arrangement-5d`)
+**Repository:** `https://github.com/dcvizcayno/music-studio-daw` *(unchanged)*
+**Product Brand & Title:** **`Mr Music Studio (Ver 0.1.0)`** (`ADR-0135`)
+**Handoff Date:** `2026-12-14` (`22:30 UTC+8`)
+**Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app title, `--version`, Inno Setup, and CLAP host)
+**GitHub `origin/main` HEAD:** `624d460` (`ADR-0134` — PR `#127`, 100% of Milestones 1–5 merged) — Pre-P2 Batch 0 + `A1 · Mr Tuner` (`feat/prep2-branding-and-mrtuner`, `ADR-0135`) open for CI & merge
+**Latest Published Release:** `build-345-7eb062d` (`624d460` build publishing on `main`)
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-branding-and-mrtuner`)
 
 ---
 
@@ -102,7 +103,8 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 | **PR #124 (Milestone 5A: Rhythm & Groove Engine)** | MERGED | `2026-12-14 13:14Z` | `c2935c5` | `ADR-0131` | Pure C++20 `ms::model::rhythm` engine: exact Bjorklund Euclidean rhythms, 8 parametric styles, deterministic SplitMix64 humanization, bar-end turnaround fills, pocket-locked bass & comping rhythm slot extractors, locked-voice `applyToProject`, and isolated `makeAuditionCopy`. Verified `778/778` `ctest`, all 7 CI checks green. |
 | **PR #125 (Milestone 5B: Harmonic & Multi-Part Song Starter)** | MERGED | `2026-12-14 13:31Z` | `ae2a734` | `ADR-0132` | Pure C++20 `ms::model::starter` engine: style-matched major/minor chord progressions across all 8 styles, pocket-locked bassline, Keys/Guitar-strum (`Fretboard.h`)/Pad comping, optional in-key melody motif, per-part locks (`Chords`/`Drums`/`Bass`/`Comp`/`Melody`), locked-chord regeneration, role-tagged instrument reuse, and isolated audition copy. Verified `782/782` `ctest`, all 7 CI checks green. |
 | **PR #126 (Milestone 5C: Interactive Starter & Rhythm Panel UI)** | MERGED | `2026-12-14 13:45Z` | `7eb062d` | `ADR-0133` | Self-contained `Starter` dock tab (`RhythmStarterView.h/.cpp`, `ui::icons::starter()`, `dockCount = 12`): Style/Key/Mode/BPM/Bars/Comp selectors, 6 rotary feel knobs, 5 per-part lock toggles, live multi-lane visual preview (chords, drum grid, Bass/Comp/Melody), isolated Listen/Stop audition, 1-undo-step Apply + auto-chain, and dark/light headless CI screenshots (`103-rhythm-starter-*`) visually verified. Verified `782/782` `ctest` & all 7 CI checks green. |
-| **Milestone 5D (Arrangement Builder & Section Transitions)** | OPEN / CI | `2026-12-14` | `feat/starter-arrangement-5d` | `ADR-0134` | Multi-section `starter::buildArrangement()` across 3 song forms (`Pop standard 60b`, `Club build 40b`, `Compact sketch 24b`) with per-section energy/density ramps, hats-only drop-outs, contrasting Bridge/Pre-Chorus progressions, bar-end transition drum fills, dedicated part tracks, Chord Lane harmonic arc, and section markers — wired to `ARRANGEMENT FORM` + `Build arrangement` in `RhythmStarterView` (1-undo-step). Verified `784/784` `ctest`. |
+| **PR #127 (Milestone 5D: Arrangement Builder & Transitions)** | MERGED | `2026-12-14 13:57Z` | `624d460` | `ADR-0134` | Multi-section `starter::buildArrangement()` across 3 song forms (`Pop standard 60b`, `Club build 40b`, `Compact sketch 24b`) with per-section energy/density ramps, hats-only drop-outs, contrasting Bridge/Pre-Chorus progressions, bar-end transition drum fills, dedicated part tracks, Chord Lane harmonic arc, and section markers — wired to `ARRANGEMENT FORM` + `Build arrangement` in `RhythmStarterView` (1-undo-step). Verified `784/784` `ctest`, all 7 CI checks green, + dark/light screenshots verified. |
+| **Pre-P2 Batch 0 + A1 (`Mr Music Studio` Rebrand, 18 Renames & `Mr Tuner`)** | OPEN / CI | `2026-12-14` | `feat/prep2-branding-and-mrtuner` | `ADR-0135` | Rebranded app to `Mr Music Studio (Ver 0.1.0)`, renamed 18 built-in plugin display names with immutable stored IDs + `EffectPresets` legacy folder fallback, and delivered `A1 · Mr Tuner` (`PitchDetector` YIN/FFT + `MrTuner` 0-smp SPSC DSP + `MrTunerView` 50–200% scalable editor + 4 presets + Catch2 tests). Registry `20 -> 21` effects; `788/788` `ctest` passing. |
 
 ---
 

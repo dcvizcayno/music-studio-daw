@@ -89,7 +89,7 @@ TEST_CASE ("MrTone EQ is registered with stable id, parameters, and presets", "[
 {
     CHECK (effectTypeFromString ("mrToneEq") == EffectType::mrToneEq);
     CHECK (std::string (toString (EffectType::mrToneEq)) == "mrToneEq");
-    CHECK (std::string (displayName (EffectType::mrToneEq)) == "MrTone EQ");
+    CHECK (std::string (displayName (EffectType::mrToneEq)) == "Mr Tone EQ");
     CHECK_FALSE (supportsSidechain (EffectType::mrToneEq));
     CHECK (std::count (allEffectTypes.begin(), allEffectTypes.end(), EffectType::mrToneEq) == 1);
 

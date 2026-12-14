@@ -106,7 +106,7 @@ namespace ms::app
 
         addAndMakeVisible (transport);
        #if JUCE_MAC
-        appleMenu.addItem (cmdAbout, "About Music Studio");
+        appleMenu.addItem (cmdAbout, "About Mr Music Studio");
         juce::MenuBarModel::setMacMainMenu (this, &appleMenu);
        #else
         menuBar = std::make_unique<juce::MenuBarComponent> (this);
@@ -1138,7 +1138,7 @@ namespace ms::app
         closePluginEditorsExcept (studio.player().plugins());
         repaint (getLocalBounds().removeFromBottom (size::statusBarHeight));
         if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
-            window->setName (studio.songTitle() + (studio.isDirty() ? " *" : "") + "  -  Music Studio");
+            window->setName (studio.songTitle() + (studio.isDirty() ? " *" : "") + "  -  Mr Music Studio (Ver " + juce::String (MS_VERSION_STRING) + ")");
     }
 
     void MainComponent::transportChanged()
@@ -1167,7 +1167,7 @@ namespace ms::app
 
         const auto& e = sessions.front();
         const auto name = e.original == juce::File() ? juce::String ("a new song") : "\"" + e.original.getFileNameWithoutExtension() + "\"";
-        auto text = "Music Studio closed unexpectedly while " + name + " had unsaved changes.\n\n"
+        auto text = "Mr Music Studio closed unexpectedly while " + name + " had unsaved changes.\n\n"
                   + "The last autosave is from " + e.savedAt.formatted ("%d %b %Y, %H:%M") + ".";
         if (sessions.size() > 1)
             text << "\n\n" << static_cast<int> (sessions.size() - 1) << " older autosave(s) will be offered if you discard this one.";
@@ -1403,7 +1403,7 @@ namespace ms::app
         else if (index == 5)
         {
            #if ! JUCE_MAC
-            m.addItem (item (cmdAbout, "About Music Studio"));
+            m.addItem (item (cmdAbout, "About Mr Music Studio"));
            #endif
             m.addItem (item (cmdShortcuts, "Keyboard shortcuts"));
             m.addItem (item (cmdLogs, "Show log files"));
@@ -1564,7 +1564,7 @@ namespace ms::app
              << "Logs: " << applog::folder().getFullPathName();
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::NoIcon)
-                                          .withTitle ("Music Studio")
+                                          .withTitle ("Mr Music Studio (Ver " + juce::String (MS_VERSION_STRING) + ")")
                                           .withMessage (text)
                                           .withButton ("OK")
                                           .withAssociatedComponent (this),
@@ -1732,7 +1732,7 @@ namespace ms::app
         if (! video::findTools ({}, true).found())
         {
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::NoIcon, "Video needs FFmpeg",
-                                                    "Music Studio shows video with FFmpeg, a free program it does not include.\n\n"
+                                                    "Mr Music Studio shows video with FFmpeg, a free program it does not include.\n\n"
                                                         + video::installHint(), "OK", this);
             return;
         }

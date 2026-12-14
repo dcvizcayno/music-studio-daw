@@ -10,6 +10,34 @@ namespace ms::app::effectPresets
         return libraryFolder.getChildFile ("Presets").getChildFile (dsp::displayName (type));
     }
 
+    juce::File legacyFolderFor (const juce::File& libraryFolder, dsp::EffectType type)
+    {
+        const char* oldName = nullptr;
+        switch (type)
+        {
+            case dsp::EffectType::eq:              oldName = "EQ"; break;
+            case dsp::EffectType::gate:            oldName = "Gate"; break;
+            case dsp::EffectType::limiter:         oldName = "Limiter"; break;
+            case dsp::EffectType::reverb:          oldName = "Reverb"; break;
+            case dsp::EffectType::delay:           oldName = "Delay"; break;
+            case dsp::EffectType::chorus:          oldName = "Chorus"; break;
+            case dsp::EffectType::saturator:       oldName = "Saturator"; break;
+            case dsp::EffectType::filter:          oldName = "Low-pass filter"; break;
+            case dsp::EffectType::phaser:          oldName = "Phaser"; break;
+            case dsp::EffectType::pitchShift:      oldName = "Pitch shifter"; break;
+            case dsp::EffectType::studioEq:        oldName = "Studio EQ"; break;
+            case dsp::EffectType::deEsser:         oldName = "De-esser"; break;
+            case dsp::EffectType::transientShaper: oldName = "Transient shaper"; break;
+            case dsp::EffectType::softClipper:     oldName = "Soft clipper"; break;
+            case dsp::EffectType::fetCompressor:   oldName = "FET compressor"; break;
+            case dsp::EffectType::optoLeveler:     oldName = "Opto leveler"; break;
+            case dsp::EffectType::echoDelay:       oldName = "Echo delay"; break;
+            case dsp::EffectType::mrToneEq:        oldName = "MrTone EQ"; break;
+            default: break;
+        }
+        return oldName != nullptr ? libraryFolder.getChildFile ("Presets").getChildFile (oldName) : juce::File();
+    }
+
     juce::String toJson (const UserPreset& p)
     {
         auto* root = new juce::DynamicObject();
@@ -62,6 +90,24 @@ namespace ms::app::effectPresets
                 out.push_back (std::move (*p));
             }
         std::sort (out.begin(), out.end(), [] (const UserPreset& a, const UserPreset& b) { return a.name.compareNatural (b.name) < 0; });
+        return out;
+    }
+
+    std::vector<UserPreset> listFor (const juce::File& libraryFolder, dsp::EffectType type)
+    {
+        auto out = list (folderFor (libraryFolder, type));
+        const auto legacy = legacyFolderFor (libraryFolder, type);
+        if (legacy != juce::File() && legacy.isDirectory())
+        {
+            for (auto& u : list (legacy))
+            {
+                const bool exists = std::any_of (out.begin(), out.end(),
+                    [&] (const UserPreset& cur) { return cur.name.equalsIgnoreCase (u.name); });
+                if (! exists)
+                    out.push_back (std::move (u));
+            }
+            std::sort (out.begin(), out.end(), [] (const UserPreset& a, const UserPreset& b) { return a.name.compareNatural (b.name) < 0; });
+        }
         return out;
     }
 
