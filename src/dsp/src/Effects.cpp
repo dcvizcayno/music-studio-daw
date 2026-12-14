@@ -1,6 +1,7 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Dynamics.h>
 #include <ms/dsp/MrAutoPitch.h>
+#include <ms/dsp/MrDenoise.h>
 #include <ms/dsp/MrDoubler.h>
 #include <ms/dsp/MrGlue.h>
 #include <ms/dsp/MrMultiComp.h>
@@ -1245,6 +1246,7 @@ namespace ms::dsp
             case EffectType::mrMultiComp: return "mrMultiComp";
             case EffectType::mrDoubler:  return "mrDoubler";
             case EffectType::mrAutoPitch: return "mrAutoPitch";
+            case EffectType::mrDenoise:  return "mrDenoise";
         }
         return "eq";
     }
@@ -1254,7 +1256,7 @@ namespace ms::dsp
         switch (t)
         {
             case EffectType::eq:         return "Mr EQ";
-            case EffectType::compressor: return "Compressor";
+            case EffectType::compressor: return "Mr Compressor";
             case EffectType::gate:       return "Mr Gate";
             case EffectType::limiter:    return "Mr Limiter";
             case EffectType::reverb:     return "Mr Reverb";
@@ -1270,7 +1272,7 @@ namespace ms::dsp
             case EffectType::softClipper: return "Mr Soft clipper";
             case EffectType::fetCompressor: return "Mr FET";
             case EffectType::optoLeveler: return "Mr Opto";
-            case EffectType::spaceReverb: return "Space reverb";
+            case EffectType::spaceReverb: return "Mr Space reverb";
             case EffectType::echoDelay: return "Mr Echo delay";
             case EffectType::mrToneEq:   return "Mr Tone EQ";
             case EffectType::mrTuner:    return "Mr Tuner";
@@ -1279,6 +1281,7 @@ namespace ms::dsp
             case EffectType::mrMultiComp: return "Mr MultiComp";
             case EffectType::mrDoubler:  return "Mr Doubler";
             case EffectType::mrAutoPitch: return "Mr AutoPitch";
+            case EffectType::mrDenoise:  return "Mr Denoise";
         }
         return "Mr EQ";
     }
@@ -1313,6 +1316,7 @@ namespace ms::dsp
             case EffectType::mrMultiComp: return "3-band Linkwitz-Riley (LR4) phase-matched multiband compressor with per-band solo, bypass and live gain-reduction meters.";
             case EffectType::mrDoubler:  return "Dual-voice vocal doubler with independent L/R micro-delay, signed cents detune, slow drift, wet HPF, stereo width and mono check.";
             case EffectType::mrAutoPitch: return "Real-time monophonic vocal pitch correction (YIN + PSOLA) with Key/Scale/12-note mask, Retune, Strength, Tolerance, Smooth and Voiced Gate.";
+            case EffectType::mrDenoise:  return "Stationary spectral noise reducer (1024-pt STFT OLA) with explicit Learn Noise profile, capped reduction, smoothing and safe Noise-Only audition.";
         }
         return "";
     }
@@ -1361,6 +1365,7 @@ namespace ms::dsp
             case EffectType::mrMultiComp: return mrMultiComp::specs();
             case EffectType::mrDoubler:  return mrDoubler::specs();
             case EffectType::mrAutoPitch: return mrAutoPitch::specs();
+            case EffectType::mrDenoise:  return mrDenoise::specs();
         }
         return eqSpecs;
     }
@@ -1444,6 +1449,7 @@ namespace ms::dsp
             case EffectType::mrMultiComp: return mrMultiComp::create();
             case EffectType::mrDoubler:  return mrDoubler::create();
             case EffectType::mrAutoPitch: return mrAutoPitch::create();
+            case EffectType::mrDenoise:  return mrDenoise::create();
         }
         return nullptr;
     }

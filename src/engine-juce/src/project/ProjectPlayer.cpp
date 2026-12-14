@@ -184,6 +184,7 @@ namespace ms::engine
     {
         std::string type, pluginPath;
         std::unique_ptr<dsp::Effect> builtIn;
+        std::string lastBuiltInState;
         std::unique_ptr<HostedPlugin> plugin;
         bool prepared = false;
         bool bypassed = false;       // message thread (under runtimeMutex): latest bypass state
@@ -625,9 +626,23 @@ namespace ms::engine
 
         for (auto& channel : project.mixer)
             for (auto& fx : channel.effects)
+            {
+                const auto it = effectCache.find (fx.id);
+                if (it == effectCache.end() || ! it->second->matches (fx))
+                    continue;
                 if (fx.isPlugin())
-                    if (const auto it = effectCache.find (fx.id); it != effectCache.end() && it->second->matches (fx))
-                        capture (it->second->plugin.get(), fx.pluginState);
+                    capture (it->second->plugin.get(), fx.pluginState);
+                else if (it->second->builtIn != nullptr)
+                {
+                    auto state = it->second->builtIn->saveState();
+                    if (! state.empty() && state != fx.pluginState.str())
+                    {
+                        fx.pluginState = model::SharedBlob (std::move (state));
+                        it->second->lastBuiltInState = fx.pluginState.str();
+                        ++changed;
+                    }
+                }
+            }
         return changed;
     }
 
@@ -955,6 +970,11 @@ namespace ms::engine
                 // Parameters: defaults, then the song's values (thread-safe stores).
                 if (runtime->builtIn != nullptr)
                 {
+                    if (fx.pluginState.str() != runtime->lastBuiltInState)
+                    {
+                        runtime->builtIn->loadState (fx.pluginState.str());
+                        runtime->lastBuiltInState = fx.pluginState.str();
+                    }
                     const auto& specs = dsp::paramSpecs (runtime->builtIn->type());
                     for (size_t i = 0; i < specs.size(); ++i)
                     {

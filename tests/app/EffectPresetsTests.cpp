@@ -49,6 +49,10 @@ TEST_CASE ("Effect presets save, list by name and replace a preset of the same n
     CHECK (folder.getFileName() == "Mr Studio EQ");
     const auto legacy = app::effectPresets::legacyFolderFor (root, dsp::EffectType::studioEq);
     CHECK (legacy.getFileName() == "Studio EQ");
+    CHECK (app::effectPresets::folderFor (root, dsp::EffectType::compressor).getFileName() == "Mr Compressor");
+    CHECK (app::effectPresets::legacyFolderFor (root, dsp::EffectType::compressor).getFileName() == "Compressor");
+    CHECK (app::effectPresets::folderFor (root, dsp::EffectType::spaceReverb).getFileName() == "Mr Space reverb");
+    CHECK (app::effectPresets::legacyFolderFor (root, dsp::EffectType::spaceReverb).getFileName() == "Space reverb");
     app::effectPresets::UserPreset a;
     a.name = "Bright";
     a.params = { { "g7", 2.0f } };

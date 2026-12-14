@@ -12,13 +12,13 @@ namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
     enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq,
-                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMultiComp, mrDoubler, mrAutoPitch };
+                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMultiComp, mrDoubler, mrAutoPitch, mrDenoise };
 
-    inline constexpr std::array<EffectType, 26> allEffectTypes {
+    inline constexpr std::array<EffectType, 27> allEffectTypes {
         EffectType::eq, EffectType::studioEq, EffectType::mrToneEq, EffectType::filter, EffectType::compressor, EffectType::fetCompressor,
         EffectType::optoLeveler, EffectType::mrGlue, EffectType::mrMultiComp, EffectType::gate, EffectType::limiter,
         EffectType::deEsser, EffectType::transientShaper, EffectType::softClipper, EffectType::spaceReverb, EffectType::echoDelay, EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::mrDoubler, EffectType::phaser, EffectType::saturator,
-        EffectType::pitchShift, EffectType::mrAutoPitch, EffectType::mrTuner, EffectType::mrUtility };
+        EffectType::pitchShift, EffectType::mrAutoPitch, EffectType::mrDenoise, EffectType::mrTuner, EffectType::mrUtility };
 
     [[nodiscard]] const char* toString (EffectType) noexcept;            ///< stable id, e.g. "compressor"
     [[nodiscard]] const char* displayName (EffectType) noexcept;         ///< UI name, e.g. "Compressor"
@@ -75,6 +75,11 @@ namespace ms::dsp
         /** Gain reduction in dB (0 or negative) for meters; dynamics effects only. The Studio EQ reports
             where its dynamic band sits now, which is positive while it lifts. */
         [[nodiscard]] float gainReductionDb() const noexcept { return reduction.load (std::memory_order_relaxed); }
+
+        /** Optional per-instance non-parameter serialized state (e.g. Mr Denoise versioned noise profile).
+            Called on non-audio threads only; implementations must publish updates lock-free to process(). */
+        [[nodiscard]] virtual std::string saveState() const { return {}; }
+        virtual void loadState (std::string_view) {}
 
     protected:
         EffectType effectType;

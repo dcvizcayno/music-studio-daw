@@ -89,7 +89,7 @@ TEST_CASE ("Space and Echo are registered with stable ids", "[dsp][space]")
 {
     CHECK (effectTypeFromString ("spaceReverb") == EffectType::spaceReverb);
     CHECK (effectTypeFromString ("echoDelay") == EffectType::echoDelay);
-    CHECK (std::string (displayName (EffectType::spaceReverb)) == "Space reverb");
+    CHECK (std::string (displayName (EffectType::spaceReverb)) == "Mr Space reverb");
     CHECK (std::string (displayName (EffectType::echoDelay)) == "Mr Echo delay");
     CHECK (supportsSidechain (EffectType::spaceReverb));
     CHECK (supportsSidechain (EffectType::echoDelay));

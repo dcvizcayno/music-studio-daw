@@ -58,6 +58,23 @@ namespace ms::app
             return valid ? text : std::string();
         }
 
+        /** A built-in effect's saved state: printable ASCII text (e.g. versioned
+            Mr Denoise noise profile), at most 64 KB. Anything else is dropped. */
+        std::string builtInState (const var& v)
+        {
+            if (! v.isString())
+                return {};
+            auto text = str (v);
+            constexpr size_t maxChars = 64u * 1024;
+            const auto valid = text.size() <= maxChars
+                && std::all_of (text.begin(), text.end(), [] (char c)
+                   {
+                       const auto u = static_cast<unsigned char> (c);
+                       return u >= 0x20 && u <= 0x7e;
+                   });
+            return valid ? text : std::string();
+        }
+
         double num (const var& v, double fallback) { return v.isVoid() ? fallback : static_cast<double> (v); }
         bool flag (const var& v, bool fallback) { return v.isVoid() ? fallback : static_cast<bool> (v); }
 
@@ -110,11 +127,9 @@ namespace ms::app
                 auto eo = obj();
                 set (eo, "type", utf8 (e.type));
                 if (e.isPlugin())
-                {
                     set (eo, "plugin", utf8 (e.pluginPath));
-                    if (! e.pluginState.empty())
-                        set (eo, "pluginState", utf8 (e.pluginState));
-                }
+                if (! e.pluginState.empty())
+                    set (eo, "pluginState", utf8 (e.pluginState));
                 if (e.bypassed)
                     set (eo, "bypassed", true);
                 if (e.windowX >= 0 && e.windowY >= 0)
@@ -214,8 +229,8 @@ namespace ms::app
                     if (e.type.empty())
                         continue;
                     e.pluginPath = str (ev["plugin"]);
-                    if (e.isPlugin())
-                        e.pluginState = pluginState (ev["pluginState"]);
+                    if (ev.hasProperty ("pluginState"))
+                        e.pluginState = e.isPlugin() ? pluginState (ev["pluginState"]) : builtInState (ev["pluginState"]);
                     e.bypassed = flag (ev["bypassed"], false);
                     if (const auto* at = ev["window"].getArray(); at != nullptr && at->size() == 2 && isNumber ((*at)[0]) && isNumber ((*at)[1]))
                     {
@@ -233,6 +248,12 @@ namespace ms::app
                         for (const auto& prop : params->getProperties())
                             if (prop.value.isDouble() || prop.value.isInt() || prop.value.isInt64())
                                 e.params[prop.name.toString().toStdString()] = static_cast<float> (static_cast<double> (prop.value));
+                    // Safety (ADR-0141): Mr Denoise noise-only audition and live learn capture always reset OFF on session reopen.
+                    if (e.type == "mrDenoise")
+                    {
+                        e.params["noiseOnly"] = 0.0f;
+                        e.params["learn"] = 0.0f;
+                    }
                     m.effects.push_back (std::move (e));
                 }
             if (static_cast<int> (m.effects.size()) > model::MixerChannel::maxEffects)

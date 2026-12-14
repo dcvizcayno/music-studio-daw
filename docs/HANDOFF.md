@@ -2,11 +2,11 @@
 
 **Repository:** `https://github.com/dcvizcayno/music-studio-daw` *(unchanged)*
 **Product Brand & Title:** **`Mr Music Studio (Ver 0.1.0)`** (`ADR-0135`)
-**Handoff Date:** `2026-12-15` (`00:15 UTC+8`)
+**Handoff Date:** `2026-12-15` (`00:35 UTC+8`)
 **Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app title, `--version`, Inno Setup, and CLAP host)
-**GitHub `origin/main` HEAD:** `5bdfde4` (`ADR-0139` — PR `#132`, 100% of Batch A + `Mr Utility` merged) — Pre-P2 `B1 · Mr AutoPitch` (`feat/prep2-mr-autopitch`, `ADR-0140`) in progress
-**Latest Published Release:** `build-355-5bdfde4`
-**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-mr-autopitch`)
+**GitHub `origin/main` HEAD:** `02037d2` (`ADR-0140` — PR `#133`, `B1 · Mr AutoPitch` merged) — Pre-P2 `B2 · Mr Denoise` (`feat/prep2-mr-denoise`, `ADR-0141`) in progress
+**Latest Published Release:** `build-357-02037d2`
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-mr-denoise`)
 
 ---
 
@@ -109,7 +109,8 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 | **PR #130 (Pre-P2 A2: `Mr Glue`)** | MERGED | `2026-12-14 15:34Z` | `ee7a56e` | `ADR-0137` | Stereo-linked VCA bus compressor (`mrGlue`, 0 smp, sidechain key): stepped `2/4/10` ratios, stepped attack/release + dual-stage Auto, detector-only `scHpf`, makeup, aligned parallel mix, `MrGlueView` (`580×244`, `50%–200%` scalable), 5 built-in presets, and `MrGlueTests.cpp`. Registry `22 -> 23` effects; `793/793` `ctest` & 7/7 CI green. |
 | **PR #131 (Pre-P2 A3: `Mr MultiComp`)** | MERGED | `2026-12-14 15:49Z` | `8b2b52d` | `ADR-0138` | 3-band Linkwitz-Riley 4th-order (LR4) phase-matched multiband compressor (`mrMultiComp`, 0 smp, `±0.05 dB` flat 30 Hz–16 kHz): draggable crossover bar (`120 Hz / 2.5 kHz`), 3 independent stereo-linked bands with Solo/On + live GR meters, `MrMultiCompView` (`680×312`, `50%–200%` scalable), 5 presets, and `MrMultiCompTests.cpp`. Registry `23 -> 24` effects; `795/795` `ctest` & 7/7 CI green. |
 | **PR #132 (Pre-P2 A4: `Mr Doubler`)** | MERGED | `2026-12-14 16:04Z` | `5bdfde4` | `ADR-0139` | Dual-voice vocal doubler (`mrDoubler`, 0 smp): 42 ms Hann-windowed cubic pitch shift L/R, micro-delay L/R, deterministic multi-sine drift, wet-only HPF & M/S width, exact dry identity at `Blend = 0%`, click-free Mono Check, `MrDoublerView` (`560×240`, `50%–200%` scalable), 5 presets, and `MrDoublerTests.cpp`. Registry `24 -> 25` effects; `797/797` `ctest` & 7/7 CI green. |
-| **Pre-P2 B1 (`Mr AutoPitch`)** | OPEN / CI | `2026-12-15` | `feat/prep2-mr-autopitch` | `ADR-0140` | Deterministic monophonic vocal pitch correction (`mrAutoPitch`, `768` smp APDC): shared allocation-free `PitchDetector::analyzeRaw()` (65 Hz vocal YIN) + period-synchronous dual-tap cubic PSOLA, Key/Scale/12-note mask, Retune, Strength (`0%` = exact latency-aligned dry), Tolerance, Smooth, Voiced Gate, Ref A4, `MrAutoPitchView` (`640×278`, `50%–200%` scalable), 4 presets, and `MrAutoPitchTests.cpp`. Registry `25 -> 26` effects. |
+| **PR #133 (Pre-P2 B1: `Mr AutoPitch`)** | MERGED | `2026-12-14 16:21Z` | `02037d2` | `ADR-0140` | Deterministic monophonic vocal pitch correction (`mrAutoPitch`, `768` smp APDC): shared allocation-free `PitchDetector::analyzeRaw()` (65 Hz vocal YIN) + period-synchronous dual-tap cubic PSOLA, Key/Scale/12-note mask, Retune, Strength (`0%` = exact latency-aligned dry), Tolerance, Smooth, Voiced Gate, Ref A4, `MrAutoPitchView` (`640×278`, `50%–200%` scalable), 4 presets, and `MrAutoPitchTests.cpp`. Registry `25 -> 26` effects; `799/799` `ctest` & 7/7 CI green. |
+| **Pre-P2 B2 (`Mr Denoise` + final 2 `"Mr "` display renames)** | OPEN / CI | `2026-12-15` | `feat/prep2-mr-denoise` | `ADR-0141` | Stationary spectral denoiser (`mrDenoise`, `1024` smp APDC 4×-overlap sqrt-Hann STFT OLA reusing `spectrum::fft()`): explicit `LEARN NOISE`, versioned `mrDenoise:v1:...` per-instance `pluginState` persistence (`Effects::saveState`/`loadState`, `ProjectPlayer`, bounded printable-ASCII `builtInState()` in `ProjectFile`), capped `0–24 dB` reduction, safe `noiseOnly`/`learn` reset on reopen, `MrDenoiseView` (`580×248`, `50%–200%` scalable), 4 presets, `MrDenoiseTests.cpp` + `ProjectFileTests.cpp`, plus final 2 legacy display renames (`Compressor` → `Mr Compressor`, `Space reverb` → `Mr Space reverb` with immutable IDs & `EffectPresets::legacyFolderFor` fallbacks — `27/27` effects now carry `"Mr "` display prefix). Registry `26 -> 27` effects. |
 
 ---
 
