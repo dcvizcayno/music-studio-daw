@@ -330,6 +330,25 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrAutoPitchPresets {
+            { "mrAutoPitchNatural", "Natural Vocal", "Vocals",
+              "Gentle pitch tightening preserving vibrato and vocal slides.",
+              "", { { "scale", 1.0f }, { "retuneMs", 45.0f }, { "strength", 0.70f }, { "tolerance", 12.0f }, { "smooth", 0.50f }, { "voicingGate", 0.55f } },
+              std::nullopt, "", 0.0f },
+            { "mrAutoPitchTightPop", "Tight Pop", "Vocals",
+              "Modern pop vocal polish with fast retune and controlled vibrato.",
+              "", { { "scale", 1.0f }, { "retuneMs", 15.0f }, { "strength", 0.92f }, { "tolerance", 6.0f }, { "smooth", 0.25f }, { "voicingGate", 0.50f } },
+              std::nullopt, "", 0.0f },
+            { "mrAutoPitchHardTune", "Hard Tune", "Vocals",
+              "Zero-millisecond instant scale snapping for bold stylized vocal hooks.",
+              "", { { "scale", 2.0f }, { "retuneMs", 0.0f }, { "strength", 1.0f }, { "tolerance", 0.0f }, { "smooth", 0.0f }, { "voicingGate", 0.45f } },
+              std::nullopt, "", 0.0f },
+            { "mrAutoPitchChromaticSubtle", "Chromatic Polish", "Vocals",
+              "Light chromatic intonation help for songs with frequent key changes.",
+              "", { { "scale", 0.0f }, { "retuneMs", 55.0f }, { "strength", 0.65f }, { "tolerance", 10.0f }, { "smooth", 0.45f }, { "voicingGate", 0.55f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -347,6 +366,7 @@ namespace ms::dsp
             case EffectType::mrGlue:        return mrGluePresets;
             case EffectType::mrMultiComp:   return mrMultiCompPresets;
             case EffectType::mrDoubler:     return mrDoublerPresets;
+            case EffectType::mrAutoPitch:   return mrAutoPitchPresets;
             default:                        return none;
         }
     }
