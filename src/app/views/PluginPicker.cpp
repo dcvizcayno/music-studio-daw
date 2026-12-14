@@ -339,7 +339,7 @@ namespace ms::app
 
         for (const auto* e : studio.pluginCatalog().search ({}, std::nullopt, false))
         {
-            if (! e->usable())
+            if (! studio.isPluginVisibleInPickers (*e))
                 continue;
             Tile t;
             t.label = e->name;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ms/core/Result.h>
+#include <ms/engine/PluginPolicy.h>
 #include <ms/model/Project.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -46,6 +47,7 @@ namespace ms::app
         bool masterEffects = true;           ///< the mix plays through the master channel's effects
         bool masterEffectsOnStems = false;   ///< stems too (off: stems stay clean for mastering)
         juce::File lameExecutable;     ///< MP3 only: the LAME encoder (see findLame())
+        engine::PluginLoadPolicy pluginPolicy;  ///< disabled / quarantined / Safe Recovery enforcement (ADR-0149)
     };
 
     /** What the mix measured, after any normalizing gain (EBU R 128 / ITU-R BS.1770). */
@@ -82,7 +84,8 @@ namespace ms::app
         hands each stereo block to `sink` (return false to stop). Loop is off. Used by export
         and the co-producer's analysis. Returns false if `sink` stopped it. */
     bool renderSong (const model::Project&, double fromBeat, double toBeat, double tailSeconds, double sampleRate,
-                     const std::function<bool (juce::AudioBuffer<float>&, int numSamples)>& sink);
+                     const std::function<bool (juce::AudioBuffer<float>&, int numSamples)>& sink,
+                     const engine::PluginLoadPolicy& pluginPolicy = {});
 
     /** A delivery target for the Release Check. */
     struct ReleaseTarget

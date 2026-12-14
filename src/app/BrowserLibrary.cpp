@@ -292,7 +292,8 @@ namespace ms::app::browser
     {
         if (! file.getParentDirectory().createDirectory().wasOk())
             return false;
-        if (! file.replaceWithText (juce::JSON::toString (toVar())))
+        juce::TemporaryFile temp (file);
+        if (! temp.getFile().replaceWithText (juce::JSON::toString (toVar())) || ! temp.overwriteTargetFileWithTemporary())
             return false;
         dirty = false;
         return true;

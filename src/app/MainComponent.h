@@ -86,11 +86,13 @@ namespace ms::app
     private:
         void projectChanged() override;
         void transportChanged() override;
+        void pluginsChanged() override;
+        void beforePluginsUnload() override;
         void timerCallback() override;
 
         void newSong();
-        void openSong();
-        void offerRecovery();
+        void openSong (bool safeWithoutThirdParty = false);
+        void offerRecovery (bool crashFromPlugin = false);
         void saveSong (bool saveAs, std::function<void (bool)> then = {});
         void showSettings();
     public:
@@ -187,6 +189,9 @@ namespace ms::app
         // Setup window (ADR-0057) and keeping its device choices.
         std::unique_ptr<SetupWindow> setupWindow;
         void showSetup (SetupWindow::Page);
+        void showSetupThirdPartyTab (int subTabIndex);
+        class SafeRecoveryBanner;
+        std::unique_ptr<SafeRecoveryBanner> safeRecoveryBanner;
         void saveDeviceState();
         void enableNewMidiInputs();
         struct DeviceWatcher final : juce::ChangeListener

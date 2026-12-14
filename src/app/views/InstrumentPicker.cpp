@@ -28,7 +28,7 @@ namespace ms::app::instrumentpicker
         {
             std::vector<const engine::PluginEntry*> out;
             for (const auto& e : studio.pluginCatalog().entries())
-                if (e.isInstrument && e.usable() && static_cast<int> (out.size()) < maxListed)
+                if (e.isInstrument && studio.isPluginVisibleInPickers (e) && static_cast<int> (out.size()) < maxListed)
                     out.push_back (&e);
             std::sort (out.begin(), out.end(), [] (const auto* a, const auto* b) { return a->name.compareNatural (b->name) < 0; });
             return out;
@@ -202,8 +202,29 @@ namespace ms::app::instrumentpicker
         else if (spec.startsWith ("plugin:"))
         {
             const juce::File file (spec.fromFirstOccurrenceOf ("plugin:", false, false));
+            if (engine::isDetectedOnlyPluginFormat (file))
+            {
+                studio.setMessage (file.getFileName() + ": AAX hosting is unavailable in Mr Music Studio.");
+                return model::invalidId;
+            }
             const auto* entry = studio.pluginCatalog().find (file.getFullPathName());
+            const auto stableId = entry != nullptr ? entry->stableId : juce::String();
             const auto name = entry != nullptr && entry->name.isNotEmpty() ? entry->name : file.getFileNameWithoutExtension();
+            if (studio.isSafeModeThirdParty())
+            {
+                studio.setMessage ("Safe Recovery Mode is active. Re-enable third-party plugins first.");
+                return model::invalidId;
+            }
+            if (studio.pluginPolicy().isQuarantined (file.getFullPathName(), stableId))
+            {
+                studio.setMessage (name + " is quarantined. Retest or restore it in Setup > Third-party plugins.");
+                return model::invalidId;
+            }
+            if (studio.pluginPolicy().isDisabled (file.getFullPathName(), stableId))
+            {
+                studio.setMessage (name + " is disabled in Setup > Third-party plugins.");
+                return model::invalidId;
+            }
             id = song.addInstrument (name.toStdString(), model::InstrumentKind::plugin, file.getFullPathName().toStdString());
             const auto problems = studio.player().problems();
             for (const auto& p : problems)

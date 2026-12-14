@@ -219,7 +219,7 @@ namespace ms::app
                                     const auto bus = static_cast<int> (studio.project().mixer.size()) - 1;
                                     studio.project().mixer[static_cast<size_t> (bus)].name = (name + " bus").toStdString();
                                     studio.setMessage (studio.addPluginEffect (bus, path).message);
-                                });
+                                }, &studio.pluginPolicy());
             menu.addSubMenu ("New effects bus", fx);
         }
 

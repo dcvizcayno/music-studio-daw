@@ -67,6 +67,10 @@ namespace ms::app
         std::function<void (const juce::File&)> onImportMidi;
         /** A rack instrument picked in the Song tab. */
         std::function<void (model::Id)> onShowInstrument;
+        /** Opens Setup > Third-party plugins (Manage... shortcut in Plugins tab). */
+        std::function<void()> onOpenPluginManager;
+        /** Opens Setup > Third-party plugins directly on the Quarantine sub-tab. */
+        std::function<void()> onOpenQuarantine;
 
     private:
         struct Item
@@ -88,6 +92,7 @@ namespace ms::app
         void libraryChanged() override;
         void timerCallback() override;
         void rebuildItems();
+        void syncCollectionBox();
         void scanPresets();
         [[nodiscard]] juce::StringArray fieldsOf (const Item&) const;
         void toggleStar (const Item&);
@@ -98,6 +103,8 @@ namespace ms::app
         Studio& studio;
         ui::Segmented tabs;
         juce::TextEditor search;
+        juce::ComboBox collectionBox;
+        juce::TextButton managePluginsBtn { "Manage..." };
         std::unique_ptr<List> list;
         juce::Viewport viewport;
         Tab currentTab = Tab::all;

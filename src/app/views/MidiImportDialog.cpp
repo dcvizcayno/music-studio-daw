@@ -202,7 +202,7 @@ namespace ms::app
         bool pluginHeading = false;
         for (size_t i = 0; i < plugins.size(); ++i)
         {
-            if (! plugins[i]->usable())
+            if (! studio.isPluginVisibleInPickers (*plugins[i]))
                 continue;
             if (! pluginHeading)
                 box.addSectionHeading ("Instrument plugins");

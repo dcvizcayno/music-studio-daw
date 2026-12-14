@@ -255,6 +255,14 @@ namespace ms::app
             return;
         }
 
+        engine::PendingPluginLoad pending;
+        pending.path = pluginPath;
+        pending.name = title;
+        pending.stage = "editor";
+        if (studio != nullptr)
+            pending.song = studio->songTitle();
+        const engine::PluginLoadMarker::ScopedGuard editorGuard (
+            pluginPath.isNotEmpty() ? engine::PluginLoadMarker::defaultMarkerFile() : juce::File(), pending);
         auto editor = plugin->createEditor();
         if (editor == nullptr)
         {
@@ -641,7 +649,8 @@ namespace ms::app
 
     void addEffectsBusItems (juce::PopupMenu& menu, const engine::PluginCatalog* plugins,
                              std::function<void (std::string, std::string)> builtIn,
-                             std::function<void (juce::String, juce::String)> plugin)
+                             std::function<void (juce::String, juce::String)> plugin,
+                             const engine::PluginPolicy* policy)
     {
         std::set<std::string> sendKinds;
         for (const auto& [type, label] : effectsBusKinds())
@@ -660,7 +669,11 @@ namespace ms::app
         int count = 0;
         for (const auto* e : plugins->search ({}, false))
         {
-            if (! e->usable() || ++count > 40)
+            if (! e->usable())
+                continue;
+            if (policy != nullptr && ! policy->isVisibleInPickers (e->path, e->stableId))
+                continue;
+            if (++count > 40)
                 break;
             pluginMenu.addItem (e->name, [plugin, path = e->path, name = e->name] { plugin (path, name); });
         }

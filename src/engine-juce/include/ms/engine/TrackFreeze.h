@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ms/engine/PluginPolicy.h>
 #include <ms/model/Project.h>
 
 #include <juce_core/juce_core.h>
@@ -29,5 +30,6 @@ namespace ms::engine
         `cancelled` is polled between blocks; returning true stops and deletes the files. */
     [[nodiscard]] FreezeResult renderFrozenStems (const model::Project& song, model::Id trackId, double sampleRate,
                                                   const juce::File& folder, double tailSeconds = 4.0,
-                                                  const std::function<bool()>& cancelled = {});
+                                                  const std::function<bool()>& cancelled = {},
+                                                  const PluginLoadPolicy& pluginPolicy = {});
 }

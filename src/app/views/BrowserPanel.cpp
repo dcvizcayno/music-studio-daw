@@ -97,6 +97,16 @@ namespace ms::app
         const juce::File pluginFile (preset->pluginPath);
         if (! pluginFile.exists())
             return "The preset's plugin is not installed here: " + preset->pluginPath;
+        if (engine::isDetectedOnlyPluginFormat (pluginFile))
+            return preset->pluginName + ": AAX hosting is unavailable in Mr Music Studio.";
+        if (studio.isSafeModeThirdParty())
+            return "Safe Recovery Mode is active. Re-enable third-party plugins before loading presets.";
+        const auto* cat = studio.pluginCatalog().find (pluginFile.getFullPathName());
+        const auto sid = cat != nullptr ? cat->stableId : juce::String();
+        if (studio.pluginPolicy().isQuarantined (pluginFile.getFullPathName(), sid))
+            return preset->pluginName + " is quarantined. Retest or restore it in Setup > Third-party plugins.";
+        if (studio.pluginPolicy().isDisabled (pluginFile.getFullPathName(), sid))
+            return preset->pluginName + " is disabled in Setup > Third-party plugins.";
 
         auto& song = studio.project();
         engine::HostedPlugin* plugin = nullptr;
@@ -566,6 +576,14 @@ namespace ms::app
                 }
                 return;
             }
+            if (item.payload == "quarantine")
+            {
+                if (owner.onOpenQuarantine)
+                    owner.onOpenQuarantine();
+                else if (owner.onOpenPluginManager)
+                    owner.onOpenPluginManager();
+                return;
+            }
             if (item.payload == "samples")
             {
                 owner.studio.scanSamples();
@@ -646,6 +664,14 @@ namespace ms::app
         search.onReturnKey = [this] { list->grabKeyboardFocus(); };
         addAndMakeVisible (search);
 
+        collectionBox.setTooltip ("Filter third-party plugins by virtual collection (Setup > Third-party plugins)");
+        collectionBox.onChange = [this] { rebuildItems(); };
+        addChildComponent (collectionBox);
+        managePluginsBtn.setTooltip ("Open Setup > Third-party plugins");
+        managePluginsBtn.onClick = [this] { if (onOpenPluginManager) onOpenPluginManager(); };
+        addChildComponent (managePluginsBtn);
+        syncCollectionBox();
+
         studio.addListener (this);
         rescan();
         startTimer (250);
@@ -671,11 +697,32 @@ namespace ms::app
     void BrowserPanel::setTab (Tab t)
     {
         tabs.setSelected (static_cast<int> (t));
+        const bool showBar = t == Tab::plugins;
+        collectionBox.setVisible (showBar);
+        managePluginsBtn.setVisible (showBar);
         if (t == currentTab)
+        {
+            resized();
             return;
+        }
         currentTab = t;
         viewport.setViewPosition (0, 0);
+        resized();
         rebuildItems();
+    }
+
+    void BrowserPanel::syncCollectionBox()
+    {
+        const auto prev = collectionBox.getText();
+        collectionBox.clear (juce::dontSendNotification);
+        collectionBox.addItem ("All collections", 1);
+        int id = 2;
+        for (const auto& c : studio.pluginPolicy().allCollections())
+            collectionBox.addItem (c, id++);
+        if (prev.isNotEmpty() && prev != "All collections")
+            collectionBox.setText (prev, juce::dontSendNotification);
+        if (collectionBox.getSelectedId() <= 0)
+            collectionBox.setSelectedId (1, juce::dontSendNotification);
     }
 
     void BrowserPanel::focusSearch()
@@ -724,6 +771,7 @@ namespace ms::app
 
     void BrowserPanel::pluginsChanged()
     {
+        syncCollectionBox();
         rebuildItems();
     }
 
@@ -737,7 +785,11 @@ namespace ms::app
     {
         juce::StringArray fields { item.label, item.detail };
         if (item.key.isNotEmpty())
+        {
             fields.addArray (studio.browserLibrary().tags (item.key));
+            if (item.type == Item::Type::plugin && item.key.startsWith ("plugin:"))
+                fields.addArray (studio.pluginPolicy().collectionsOf (item.payload));
+        }
         if (item.type == Item::Type::audio || item.type == Item::Type::midi || item.type == Item::Type::preset)
         {
             const juce::File f (item.payload);
@@ -1059,11 +1111,18 @@ namespace ms::app
         };
         auto pluginsSection = [&] (bool split)
         {
+            const auto selectedCollection = (split && collectionBox.getSelectedId() > 1) ? collectionBox.getText() : juce::String();
             std::vector<Item> builtInEffects, instruments, effects;
             for (const auto t : dsp::allEffectTypes)
                 collect (builtInEffects, builtinEffectItem (t));
-            for (const auto* e : studio.pluginCatalog().search ({}, std::nullopt, true))
-                collect (e->usable() && e->isInstrument ? instruments : effects, pluginItem (*e));
+            for (const auto* e : studio.pluginCatalog().search ({}, std::nullopt, false))
+            {
+                if (! studio.isPluginVisibleInPickers (*e))
+                    continue;
+                if (selectedCollection.isNotEmpty() && ! studio.pluginPolicy().collectionsOf (e->path, e->stableId).contains (selectedCollection, true))
+                    continue;
+                collect (e->isInstrument ? instruments : effects, pluginItem (*e));
+            }
             if (! split)
             {
                 addSection ("Built-in effects", builtInEffects);
@@ -1076,7 +1135,19 @@ namespace ms::app
             addSection ("Built-in effects", builtInEffects);
             const bool open = addSection ("Plugin instruments", instruments);
             if (addSection ("Plugin effects", effects) && open)
+            {
                 pluginAction (! instruments.empty() || ! effects.empty());
+                if (const auto q = studio.pluginPolicy().quarantinedCount(); q > 0)
+                {
+                    Item qi;
+                    qi.type = Item::Type::folderAction;
+                    qi.icon = icons::plug();
+                    qi.colour = colour::danger;
+                    qi.payload = "quarantine";
+                    qi.label = juce::String (q) + (q == 1 ? " quarantined plugin - Manage..." : " quarantined plugins - Manage...");
+                    items.push_back (std::move (qi));
+                }
+            }
         };
         auto presetsSection = [&] (bool always)
         {
@@ -1278,6 +1349,13 @@ namespace ms::app
         r.removeFromTop (headerBarHeight);
         tabs.setBounds (r.removeFromTop (tabsHeight).reduced (space::sm, space::xs).withTrimmedTop (space::xs));
         search.setBounds (r.removeFromTop (searchHeight).reduced (space::sm, space::xs));
+        if (currentTab == Tab::plugins)
+        {
+            auto bar = r.removeFromTop (30).reduced (space::sm, 2);
+            managePluginsBtn.setBounds (bar.removeFromRight (74));
+            bar.removeFromRight (space::xs);
+            collectionBox.setBounds (bar);
+        }
         viewport.setBounds (r);
         list->setSize (viewport.getMaximumVisibleWidth(), list->totalHeight());
     }

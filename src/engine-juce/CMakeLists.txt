@@ -7,7 +7,9 @@ add_library(ms_engine_juce STATIC
     src/plugins/ClapPluginHost.cpp
     src/plugins/JucePluginHost.cpp
     src/plugins/PluginCatalog.cpp
+    src/plugins/PluginLoadMarker.cpp
     src/plugins/PluginLoader.cpp
+    src/plugins/PluginPolicy.cpp
     src/project/BuiltInInstruments.cpp
     src/project/DiskAudio.cpp
     src/project/ProjectPlayer.cpp

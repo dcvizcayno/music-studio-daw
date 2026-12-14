@@ -510,7 +510,7 @@ namespace ms::app
         {
             std::vector<as::PluginChoice> out;
             for (const auto& e : panel.studio.pluginCatalog().entries())
-                if (e.usable())
+                if (panel.studio.isPluginVisibleInPickers (e))
                     out.push_back ({ e.name, e.vendor, e.format, e.path, e.isInstrument });
             return out;
         }

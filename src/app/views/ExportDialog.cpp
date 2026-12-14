@@ -236,6 +236,7 @@ namespace ms::app
         o.masterEffects = masterMixToggle.getToggleState();
         o.masterEffectsOnStems = masterStemsToggle.getToggleState();
         o.lameExecutable = lame;
+        o.pluginPolicy = studio.offlinePluginLoadPolicy();
         return o;
     }
 
@@ -261,18 +262,39 @@ namespace ms::app
     void ExportDialog::chooseFileAndStart()
     {
         saveChoices();
-        const auto ext = juce::String (extensionFor (format()));
-        const auto folder = studio.userLibraryFolder().getChildFile ("Exports");
-        folder.createDirectory();
-        chooser = std::make_unique<juce::FileChooser> ("Export audio", folder.getChildFile (juce::File::createLegalFileName (studio.songTitle()) + ext), "*" + ext);
-        juce::Component::SafePointer<ExportDialog> safe (this);
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [safe, ext] (const juce::FileChooser& fc)
-                              {
-                                  const auto file = fc.getResult();
-                                  if (safe != nullptr && file != juce::File())
-                                      safe->start (file.withFileExtension (ext));
-                              });
+        auto launchChooser = [safe = juce::Component::SafePointer<ExportDialog> (this)]
+        {
+            if (safe == nullptr)
+                return;
+            const auto ext = juce::String (extensionFor (safe->format()));
+            const auto folder = safe->studio.userLibraryFolder().getChildFile ("Exports");
+            folder.createDirectory();
+            safe->chooser = std::make_unique<juce::FileChooser> ("Export audio", folder.getChildFile (juce::File::createLegalFileName (safe->studio.songTitle()) + ext), "*" + ext);
+            safe->chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                                        [safe, ext] (const juce::FileChooser& fc)
+                                        {
+                                            const auto file = fc.getResult();
+                                            if (safe != nullptr && file != juce::File())
+                                                safe->start (file.withFileExtension (ext));
+                                        });
+        };
+
+        if (const auto skipped = studio.skippedThirdPartySlots(); ! skipped.isEmpty())
+        {
+            juce::String msg = "This song has " + juce::String (skipped.size())
+                               + " third-party plugin slot(s) currently skipped or bypassed:\n\n";
+            for (int i = 0; i < std::min (6, skipped.size()); ++i)
+                msg << "  - " << skipped[i] << "\n";
+            if (skipped.size() > 6)
+                msg << "  - ... and " << (skipped.size() - 6) << " more\n";
+            msg << "\nExporting now will render those slots dry (their saved settings stay intact in the song). Export anyway?";
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions::makeOptionsOkCancel (
+                                              juce::MessageBoxIconType::WarningIcon,
+                                              "Skipped third-party plugins", msg, "Export anyway", "Cancel", this),
+                                          [launchChooser] (int r) { if (r == 1) launchChooser(); });
+            return;
+        }
+        launchChooser();
     }
 
     void ExportDialog::start (const juce::File& file)

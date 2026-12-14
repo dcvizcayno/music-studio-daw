@@ -80,6 +80,7 @@ add_executable(ms_engine_tests
     engine/MidiInputQueueTests.cpp
     engine/PluginCatalogTests.cpp
     engine/PluginHostingTests.cpp
+    engine/PluginManagerTests.cpp
     engine/PluginTransportTests.cpp
     engine/ProjectPlayerTests.cpp
     engine/RealTimeSafetyTests.cpp

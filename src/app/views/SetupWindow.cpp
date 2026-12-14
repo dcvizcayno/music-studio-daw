@@ -1,4 +1,5 @@
 #include "SetupWindow.h"
+#include "ThirdPartyPluginsPage.h"
 #include "AssistantPanel.h"
 
 #include <ms/dsp/Interpolation.h>
@@ -1010,10 +1011,10 @@ namespace ms::app
         class FilesPage final : public FormPage, private Studio::Listener
         {
         public:
-            FilesPage (Studio& s, juce::PropertiesFile& p, std::function<void()> changed)
-                : FormPage ("Files", "Where your songs are saved, and where Music Studio looks for samples, loops and plugins. "
-                                     "Keep your own files outside the Music Studio program folder."),
-                  studio (s), props (p), onChanged (std::move (changed))
+            FilesPage (Studio& s, juce::PropertiesFile& p, std::function<void()> changed, std::function<void()> openPlugins)
+                : FormPage ("Files", "Where your songs are saved, and where Mr Music Studio looks for samples and loops. "
+                                     "Keep your own files outside the Mr Music Studio program folder."),
+                  studio (s), props (p), onChanged (std::move (changed)), onOpenPlugins (std::move (openPlugins))
             {
                 section ("Songs");
                 songButtons.addAndMakeVisible (songsShow);
@@ -1034,17 +1035,13 @@ namespace ms::app
                 row ("", sampleAdd);
                 hint ("The Browser lists audio (WAV, AIFF, FLAC, OGG, MP3) and MIDI files from these folders and their sub-folders.");
 
-                section ("Plugins");
-                row ("Standard folders", standardFolders, nullptr, 0, size::controlHeight,
-                     [this] (int w) { return std::max (size::controlHeight, standardFolders.heightFor (w - labelWidth)); });
-                row ("Your folders", pluginList, nullptr, 0, listRowHeight, [this] (int) { return pluginList.heightFor(); });
-                row ("", pluginAdd, &rescan, 170);
-                scanStatus = &hint ({});
-                hint ("VST3 and CLAP plugins on every system, AU on macOS and LV2 on Linux. Each plugin is tested once in a "
-                      "separate process, so a broken one cannot crash Music Studio.");
+                section ("Third-party plugins");
+                row ("Plugin manager", pluginSummary, &managePlugins, 224);
+                hint ("Scan paths, format support, collections, hiding, disabling and quarantine recovery live in Setup > Third-party plugins.");
 
                 songsPath.setSingleLine (true);
                 libraryPath.setSingleLine (true);
+                pluginSummary.setSingleLine (true);
                 styleButton (songsChange, "Change...", "Choose the folder new songs are saved to");
                 songsChange.onClick = [this] { chooseSongsFolder(); };
                 styleButton (songsShow, "Show", "Open the songs folder in your file manager");
@@ -1055,13 +1052,10 @@ namespace ms::app
                     folder.revealToUser();
                 };
                 styleButton (sampleAdd, "Add a sample folder...");
-                sampleAdd.onClick = [this] { addFolder (false); };
-                styleButton (pluginAdd, "Add a plugin folder...");
-                pluginAdd.onClick = [this] { addFolder (true); };
-                styleButton (rescan, "Rescan plugins", "Look for new and changed plugins in every folder");
-                rescan.onClick = [this] { studio.scanPlugins (false); };
+                sampleAdd.onClick = [this] { addSampleFolder(); };
+                styleButton (managePlugins, "Manage third-party plugins...", "Open Setup > Third-party plugins");
+                managePlugins.onClick = [this] { if (onOpenPlugins) onOpenPlugins(); };
                 sampleList.onRemove = [this] (int i) { auto f = studio.folders(); f.samples.remove (i); store (f); };
-                pluginList.onRemove = [this] (int i) { auto f = studio.folders(); f.plugins.remove (i); store (f); };
                 studio.addListener (this);
                 refresh();
             }
@@ -1074,13 +1068,6 @@ namespace ms::app
                 songsPath.setText (f.songs.getFullPathName());
                 libraryPath.setText (studio.userLibraryFolder().getFullPathName());
                 sampleList.setFolders (f.samples);
-                pluginList.setFolders (f.plugins);
-                juce::StringArray standard;
-                for (const auto& d : engine::standardPluginFolders())
-                    if (d.isDirectory())
-                        standard.add (d.getFullPathName());
-                standardFolders.setText (standard.isEmpty() ? juce::String ("None of the standard plugin folders exist on this computer")
-                                                            : standard.joinIntoString ("\n"));
                 pluginsChanged();
                 relayout();
             }
@@ -1089,13 +1076,18 @@ namespace ms::app
             void pluginsChanged() override
             {
                 const auto& catalog = studio.pluginCatalog().entries();
-                const auto usable = std::count_if (catalog.begin(), catalog.end(), [] (const auto& e) { return e.usable(); });
-                scanStatus->setText (studio.isScanningPlugins() ? studio.pluginScanStatus()
-                                                                : juce::String (usable) + " plugins ready" +
-                                                                  (static_cast<int> (catalog.size()) > usable
-                                                                       ? ", " + juce::String (static_cast<int> (catalog.size()) - usable) + " failed"
-                                                                       : juce::String()));
-                rescan.setEnabled (! studio.isScanningPlugins());
+                int ready = 0;
+                for (const auto& e : catalog)
+                    if (studio.isPluginVisibleInPickers (e))
+                        ++ready;
+                const auto q = studio.pluginPolicy().quarantinedCount();
+                juce::String text = studio.isScanningPlugins() ? studio.pluginScanStatus()
+                                                               : juce::String (ready) + " ready";
+                if (! studio.isScanningPlugins() && q > 0)
+                    text << ", " << q << " quarantined";
+                if (! studio.isScanningPlugins() && ! studio.folders().plugins.isEmpty())
+                    text << ", " << studio.folders().plugins.size() << " custom folder(s)";
+                pluginSummary.setText (text);
             }
 
             void store (const st::Folders& f)
@@ -1119,7 +1111,7 @@ namespace ms::app
                                           if (const auto program = programFolder(); folder == program || folder.isAChildOf (program))
                                           {
                                               juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Choose another folder",
-                                                  "Keep your songs outside the Music Studio program folder, so an update never touches them.");
+                                                  "Keep your songs outside the Mr Music Studio program folder, so an update never touches them.");
                                               return;
                                           }
                                           auto f = studio.folders();
@@ -1128,26 +1120,23 @@ namespace ms::app
                                       });
             }
 
-            void addFolder (bool plugins)
+            void addSampleFolder()
             {
-                chooser = std::make_unique<juce::FileChooser> (plugins ? "Add a plugin folder" : "Add a sample folder",
+                chooser = std::make_unique<juce::FileChooser> ("Add a sample folder",
                                                                juce::File::getSpecialLocation (juce::File::userHomeDirectory), juce::String(), true);
                 chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-                                      [this, plugins] (const juce::FileChooser& fc)
+                                      [this] (const juce::FileChooser& fc)
                                       {
                                           const auto folder = fc.getResult();
                                           if (folder == juce::File())
                                               return;
                                           auto f = studio.folders();
-                                          auto& list = plugins ? f.plugins : f.samples;
-                                          if (const auto problem = st::addFolder (list, folder, programFolder()); problem.isNotEmpty())
+                                          if (const auto problem = st::addFolder (f.samples, folder, programFolder()); problem.isNotEmpty())
                                           {
                                               juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Folder not added", problem);
                                               return;
                                           }
                                           store (f);
-                                          if (plugins)
-                                              studio.scanPlugins (false);
                                       });
             }
 
@@ -1159,18 +1148,16 @@ namespace ms::app
             Studio& studio;
             juce::PropertiesFile& props;
             std::function<void()> onChanged;
+            std::function<void()> onOpenPlugins;
             TokenLabel songsPath { colour::text, type::label, Weight::regular, true };
             TokenLabel libraryPath { colour::textDim, type::label, Weight::regular, true };
-            TokenLabel standardFolders { colour::textDim, type::label, Weight::regular, true };
+            TokenLabel pluginSummary { colour::textDim, type::label, Weight::regular, true };
             Holder songButtons;
             IconButton songsChange { "Change", icons::folder() };
             IconButton songsShow { "Show", icons::folder() };
             IconButton sampleAdd { "Add", icons::plus() };
-            IconButton pluginAdd { "Add", icons::plus() };
-            IconButton rescan { "Rescan", icons::search() };
+            IconButton managePlugins { "Manage", icons::plug() };
             FolderList sampleList { "No extra folders. Add the folders where you keep samples and loops." };
-            FolderList pluginList { "No extra folders. Add one if an installer put plugins somewhere else." };
-            TokenLabel* scanStatus = nullptr;
             std::unique_ptr<juce::FileChooser> chooser;
         };
 
@@ -1342,6 +1329,16 @@ namespace ms::app
                 repaint();
             }
 
+            void setBadge (int index, int count)
+            {
+                if (badgeIndex != index || badgeCount != count)
+                {
+                    badgeIndex = index;
+                    badgeCount = count;
+                    repaint();
+                }
+            }
+
             void paint (juce::Graphics& g) override
             {
                 g.fillAll (colour::canvas);
@@ -1374,9 +1371,18 @@ namespace ms::app
                     drawIcon (g, entries[static_cast<size_t> (i)].icon, content.removeFromLeft (20).toFloat().withSizeKeepingCentre (18.0f, 18.0f),
                               on ? colour::accent : colour::textDim);
                     content.removeFromLeft (space::md);
+                    if (i == badgeIndex && badgeCount > 0)
+                    {
+                        const auto pill = content.removeFromRight (24).withSizeKeepingCentre (22, 16).toFloat();
+                        g.setColour (colour::danger.withAlpha (0.20f));
+                        g.fillRoundedRectangle (pill, 8.0f);
+                        g.setColour (colour::danger);
+                        g.setFont (monoFont (type::caption - 1.5f));
+                        g.drawText (juce::String (badgeCount), pill, juce::Justification::centred);
+                    }
                     g.setColour (colour::text);
                     g.setFont (font (type::body, on ? Weight::semibold : Weight::medium));
-                    g.drawText (entries[static_cast<size_t> (i)].name, content.removeFromTop (18), juce::Justification::centredLeft);
+                    g.drawText (entries[static_cast<size_t> (i)].name, content.removeFromTop (18), juce::Justification::centredLeft, true);
                     g.setColour (colour::textDim);
                     g.setFont (font (type::caption));
                     g.drawText (entries[static_cast<size_t> (i)].caption, content, juce::Justification::centredLeft, true);
@@ -1425,18 +1431,20 @@ namespace ms::app
 
             std::vector<Entry> entries;
             int selected = 0, hover = -1;
+            int badgeIndex = -1, badgeCount = 0;
         };
     }
 
     // ---------------------------------------------------------------------- content
-    class SetupWindow::Content final : public juce::Component, private juce::Timer
+    class SetupWindow::Content final : public juce::Component, private juce::Timer, private Studio::Listener
     {
     public:
         Content (Studio& s, juce::PropertiesFile& p, Hooks h)
             : studio (s), props (p), hooks (std::move (h)),
               rail ({ { "Audio", "Driver, rate, buffer", icons::wave() },
                       { "MIDI", "Controllers and monitor", icons::keys() },
-                      { "Files", "Songs, samples, plugins", icons::folder() },
+                      { "Files", "Songs and samples", icons::folder() },
+                      { "Third-party plugins", "Scan, organize, recover", icons::plug() },
                       { "Local AI", "Co-producer model, GPU", icons::sparkle() } })
         {
             addAndMakeVisible (rail);
@@ -1444,12 +1452,18 @@ namespace ms::app
             viewport.setScrollBarsShown (true, false);
             viewport.setScrollBarThickness (10);
             rail.onSelect = [this] (int i) { show (static_cast<Page> (i)); };
+            studio.addListener (this);
+            updateRailBadge();
             setSize (900, 640);
             show (Page::audio);
             startTimerHz (20);
         }
 
-        ~Content() override { viewport.setViewedComponent (nullptr, false); }
+        ~Content() override
+        {
+            studio.removeListener (this);
+            viewport.setViewedComponent (nullptr, false);
+        }
 
         void show (Page p)
         {
@@ -1457,11 +1471,20 @@ namespace ms::app
             rail.setSelected (static_cast<int> (p));
             viewport.setViewedComponent (nullptr, false);
             page.reset();
+            pluginsPage.reset();
             switch (p)
             {
                 case Page::audio:   page = std::make_unique<AudioPage> (studio, props); break;
                 case Page::midi:    page = std::make_unique<MidiPage> (studio, props); break;
-                case Page::files:   page = std::make_unique<FilesPage> (studio, props, hooks.foldersChanged); break;
+                case Page::files:   page = std::make_unique<FilesPage> (studio, props, hooks.foldersChanged,
+                                                                        [this] { show (Page::thirdPartyPlugins); }); break;
+                case Page::thirdPartyPlugins:
+                    pluginsPage = std::make_unique<ThirdPartyPluginsPage> (studio, props, hooks.foldersChanged);
+                    pluginsPage->onNeedsLayout = [this] { layoutPage(); };
+                    viewport.setViewedComponent (pluginsPage.get(), false);
+                    layoutPage();
+                    viewport.setViewPosition (0, 0);
+                    return;
                 case Page::localAi: page = std::make_unique<LocalAiPage> (hooks.openCoProducerSettings); break;
             }
             page->onNeedsLayout = [this] { layoutPage(); };
@@ -1470,10 +1493,20 @@ namespace ms::app
             viewport.setViewPosition (0, 0);
         }
 
+        void showThirdPartyTab (int subTabIndex)
+        {
+            show (Page::thirdPartyPlugins);
+            if (pluginsPage != nullptr)
+                pluginsPage->setSubTab (static_cast<ThirdPartyPluginsPage::SubTab> (juce::jlimit (0, 3, subTabIndex)));
+        }
+
         void refreshPage()
         {
             if (page != nullptr)
                 page->refresh();
+            if (pluginsPage != nullptr)
+                pluginsPage->refresh();
+            updateRailBadge();
         }
 
         void paint (juce::Graphics& g) override { g.fillAll (colour::panel); }
@@ -1487,9 +1520,25 @@ namespace ms::app
         }
 
     private:
+        void pluginsChanged() override { updateRailBadge(); }
+        void updateRailBadge()
+        {
+            rail.setBadge (static_cast<int> (Page::thirdPartyPlugins), studio.pluginPolicy().quarantinedCount());
+        }
+
         void layoutPage()
         {
-            if (page == nullptr || viewport.getWidth() <= 0)
+            if (viewport.getWidth() <= 0)
+                return;
+            if (pluginsPage != nullptr)
+            {
+                const int width = std::max (420, viewport.getMaximumVisibleWidth());
+                const int h = pluginsPage->layout (width);
+                pluginsPage->setSize (width, std::max (h, viewport.getHeight()));
+                pluginsPage->layout (width);
+                return;
+            }
+            if (page == nullptr)
                 return;
             const int width = std::min (maxPageWidth, viewport.getMaximumVisibleWidth());
             page->setSize (width, 10);
@@ -1511,6 +1560,7 @@ namespace ms::app
         Rail rail;
         juce::Viewport viewport;
         std::unique_ptr<FormPage> page;
+        std::unique_ptr<ThirdPartyPluginsPage> pluginsPage;
         Page current = Page::audio;
         juce::TooltipWindow tooltips { this, 600 };
     };
@@ -1532,6 +1582,16 @@ namespace ms::app
     {
         if (auto* c = dynamic_cast<Content*> (getContentComponent()))
             c->show (p);
+        if (! isVisible())
+            centreWindowOnActiveMonitor (*this);
+        setVisible (true);
+        toFront (true);
+    }
+
+    void SetupWindow::showThirdPartyTab (int subTabIndex)
+    {
+        if (auto* c = dynamic_cast<Content*> (getContentComponent()))
+            c->showThirdPartyTab (subTabIndex);
         if (! isVisible())
             centreWindowOnActiveMonitor (*this);
         setVisible (true);

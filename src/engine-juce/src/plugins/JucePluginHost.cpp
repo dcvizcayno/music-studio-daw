@@ -96,6 +96,8 @@ namespace ms::engine
         i.vendor = d.manufacturerName.toStdString();
         i.version = d.version.toStdString();
         i.format = formatName.toStdString();
+        i.stableId = (formatName.toLowerCase() + ":" + d.createIdentifierString()).toStdString();
+        i.category = d.category.toStdString();
         i.isInstrument = d.isInstrument;
         i.hasEditor = instance->hasEditor();
         i.latencySamples = instance->getLatencySamples();

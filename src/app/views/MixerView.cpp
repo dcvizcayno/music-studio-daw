@@ -1112,7 +1112,7 @@ namespace ms::app
                     safe->addPluginEffect (c.pluginPath);
                 else
                     safe->choosePlugin();
-            }, &owner.studio.pluginCatalog());
+            }, &owner.studio.pluginCatalog(), &owner.studio.pluginPolicy());
         }
 
         juce::PopupMenu effectMenu (int index)
@@ -1250,7 +1250,7 @@ namespace ms::app
                                     owner.studio.project().mixer[static_cast<size_t> (bus)].name = (name + " bus").toStdString();
                                     owner.studio.setMessage (owner.studio.addPluginEffect (bus, path).message);
                                     choose (bus);
-                                });
+                                }, &owner.studio.pluginPolicy());
             menu.addSubMenu ("New effects bus", effectsBus);
             return menu;
         }

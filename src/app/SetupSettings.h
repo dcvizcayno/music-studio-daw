@@ -19,6 +19,7 @@ namespace ms::app::setup
         inline constexpr const char* songsFolder = "songsFolder";
         inline constexpr const char* sampleFolders = "sampleFolders";    ///< one path per line
         inline constexpr const char* pluginFolders = "pluginFolders";    ///< one path per line
+        inline constexpr const char* scanPluginsOnStartup = "scanPluginsOnStartup";   ///< incremental scan on launch (ADR-0149)
         inline constexpr const char* audioLogOn = "audioLogOn";          ///< the audio logger (ADR-0084)
         inline constexpr const char* audioLogMinutes = "audioLogMinutes";
         inline constexpr const char* audioLogBeforeEffects = "audioLogBeforeEffects";

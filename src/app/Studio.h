@@ -13,6 +13,8 @@
 
 #include <ms/engine/JuceAudioEngine.h>
 #include <ms/engine/PluginCatalog.h>
+#include <ms/engine/PluginLoadMarker.h>
+#include <ms/engine/PluginPolicy.h>
 #include <ms/model/Project.h>
 #include <ms/model/Recording.h>
 #include <ms/model/Scales.h>
@@ -44,7 +46,8 @@ namespace ms::app
             virtual void projectChanged() {}
             virtual void selectionChanged() {}
             virtual void transportChanged() {}
-            virtual void pluginsChanged() {}   ///< the plugin catalog or scan progress changed
+            virtual void pluginsChanged() {}   ///< the plugin catalog, policy or scan progress changed
+            virtual void beforePluginsUnload() {} ///< called right before blocked/safe-mode runtimes are dropped so open editors close first
             virtual void libraryChanged() {}   ///< starred items, tags or saved presets changed (ADR-0066)
             virtual void chordIdeasChanged() {} ///< saved progressions or the count of your songs changed (ADR-0073)
         };
@@ -71,8 +74,40 @@ namespace ms::app
             Called before saving, autosaving and asking about unsaved changes. */
         bool syncPluginStates();
 
-        // Plugins (ADR-0050)
+        // Plugins (ADR-0050, ADR-0149)
         [[nodiscard]] const engine::PluginCatalog& pluginCatalog() const noexcept { return plugins; }
+        [[nodiscard]] const engine::PluginPolicy& pluginPolicy() const noexcept { return policy; }
+        /** True when `e` is usable on disk AND not hidden, disabled, or quarantined. */
+        [[nodiscard]] bool isPluginVisibleInPickers (const engine::PluginEntry& e) const;
+        /** Immutable policy snapshot for offline export and track freeze. */
+        [[nodiscard]] engine::PluginLoadPolicy offlinePluginLoadPolicy() const;
+
+        /** Third-party plugin slots in the current song currently skipped due to disabled,
+            quarantined, missing-on-disk, or Safe Recovery mode (for Export warnings & banners). */
+        [[nodiscard]] juce::StringArray skippedThirdPartySlots() const;
+
+        /** Safe Song Recovery mode: when true, no third-party plugins are loaded while all
+            built-in "Mr " effects remain active and all pluginState bytes stay untouched. */
+        [[nodiscard]] bool isSafeModeThirdParty() const noexcept { return safeModeThirdParty; }
+        void setSafeModeThirdParty (bool on);
+
+        /** Checks for an un-cleared plugin-load-active.json left by a previous host crash.
+            Auto-quarantines that plugin, saves plugin-policy.json, clears the marker, and
+            returns the crash details if one was found. Call once at startup. */
+        [[nodiscard]] std::optional<engine::PendingPluginLoad> checkPendingCrashMarker();
+
+        /** Policy & collection edits (saved atomically to plugin-policy.json).
+            Disabling or quarantining immediately captures live plugin states, closes editors,
+            and unloads blocked runtimes while preserving song slots and pluginState bytes. */
+        void setPluginHidden (const juce::String& path, bool on, const juce::String& stableId = {});
+        void setPluginDisabled (const juce::String& path, bool on, const juce::String& stableId = {});
+        void quarantinePlugin (const juce::String& path, engine::QuarantineReason reason, const juce::String& detail,
+                               const juce::String& stableId = {});
+        void restoreQuarantinedPlugin (const juce::String& path, const juce::String& stableId = {});
+        void addPluginCollection (const juce::String& name);
+        void renamePluginCollection (const juce::String& oldName, const juce::String& newName);
+        void removePluginCollection (const juce::String& name);
+        void setPluginInCollection (const juce::String& path, const juce::String& collectionName, bool on, const juce::String& stableId = {});
 
         /** What addPluginEffect did: the new effect (invalidId when nothing was added) and
             a line for the status bar. */
@@ -88,10 +123,19 @@ namespace ms::app
         PluginEffectResult addPluginEffect (int channel, const juce::String& pluginPath);
         /** Scans the plugin folders in the background: new and changed files, or every file. */
         void scanPlugins (bool everything = false);
+        /** Scans one specific plugin folder without pruning entries from other folders. */
+        void scanPluginFolder (const juce::File& folder, bool everything = false);
+        /** Probes a single plugin in an isolated child process on a background thread.
+            Passing restores it from quarantine; crash/timeout re-quarantines cleanly. */
+        void retestPluginInIsolation (const juce::File& file);
+        /** Clears only the rebuildable plugin-cache.json; keeps policy, quarantine, stars and collections. */
+        void resetPluginCache();
         void stopPluginScan();
-        [[nodiscard]] bool isScanningPlugins() const noexcept { return scanner != nullptr; }
+        [[nodiscard]] bool isScanningPlugins() const noexcept { return scanner != nullptr || retestRunning.load(); }
         /** "Scanning 3 of 12: Name.vst3", or empty when no scan runs. */
         [[nodiscard]] juce::String pluginScanStatus() const { return scanStatus; }
+        [[nodiscard]] bool lastPluginScanTruncated() const noexcept { return scanTruncated; }
+        [[nodiscard]] const std::vector<engine::ScanRootStatus>& lastPluginScanRoots() const noexcept { return lastScanRoots; }
 
         // Browser (ADR-0066)
         /** Starred items and tags, kept in "browser.json" beside the app settings. */
@@ -495,7 +539,7 @@ namespace ms::app
             Without a current key it only sets the key. Returns how many notes moved. */
         int moveSongToKey (model::scale::SongKey);
         core::Result saveTo (const juce::File&);
-        core::Result openFrom (const juce::File&);
+        core::Result openFrom (const juce::File&, bool safeWithoutThirdParty = false);
         [[nodiscard]] const juce::File& file() const noexcept { return currentFile; }
 
         // FL plan step 7 (ADR-0075): templates, zipped projects and the undo history list.
@@ -542,7 +586,7 @@ namespace ms::app
         /** Songs left by a session that crashed or was killed, newest first. */
         [[nodiscard]] std::vector<SessionRecovery::Entry> recoverableSessions() const;
         /** Opens a recovered song as unsaved changes on top of the file it came from. */
-        core::Result recover (const SessionRecovery::Entry&);
+        core::Result recover (const SessionRecovery::Entry&, bool safeWithoutThirdParty = false);
         void discardRecovered (const SessionRecovery::Entry&);
         static constexpr int autosaveIntervalMs = 30000;
 
@@ -721,9 +765,19 @@ namespace ms::app
         void chordIndexFinished (chordlib::Index);
 
         engine::PluginCatalog plugins;
+        engine::PluginPolicy policy;
+        bool safeModeThirdParty = false;
+        bool scanTruncated = false;
+        std::vector<engine::ScanRootStatus> lastScanRoots;
         std::unique_ptr<engine::PluginScanner> scanner;
+        std::unique_ptr<juce::Thread> retestThread;
+        std::shared_ptr<std::atomic<bool>> studioAlive = std::make_shared<std::atomic<bool>> (true);
+        std::atomic<bool> retestRunning { false };
         juce::String scanStatus;
         bool scanAgain = false, scanAgainEverything = false;
+        void applyPluginLoadPolicy();
+        void savePluginPolicy();
+        void startPluginScan (juce::Array<juce::File> roots, bool everything, bool partialRootsOnly);
 
         std::optional<model::Clip> clipboard;
         AudioClipboard audioBoard;

@@ -472,6 +472,10 @@ namespace ms::engine
         i.vendor = orEmpty (descriptor->vendor);
         i.version = orEmpty (descriptor->version);
         i.format = "CLAP";
+        if (descriptor->id != nullptr && *descriptor->id != 0)
+            i.stableId = std::string ("clap:") + descriptor->id;
+        if (descriptor->features != nullptr && descriptor->features[0] != nullptr)
+            i.category = descriptor->features[0];
         i.isInstrument = hasFeature (descriptor, CLAP_PLUGIN_FEATURE_INSTRUMENT);
         i.hasEditor = guiExt != nullptr && guiExt->is_api_supported (plugin, platformWindowApi(), false);
         i.latencySamples = active && latencyExt != nullptr ? static_cast<int> (latencyExt->get (plugin)) : 0;
