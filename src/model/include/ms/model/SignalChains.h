@@ -84,7 +84,9 @@ namespace ms::model::chains
     [[nodiscard]] Source sourceOf (const Project&, int channel);
 
     /** True when a chain may be loaded: a channel (not the master or a bus) that something plays
-        through, with no effects, no sends, the master as its output and no direct output. */
+        through, with no effects, no sends, the master as its output, no direct output, and
+        default channel controls (not mono, EQ/polarity/separation/swap/delay at rest). A pan set
+        by hand is still allowed and preserved by apply(). */
     [[nodiscard]] bool untouched (const Project&, int channel);
 
     /** The BusSpec id a channel goes to under `chain` ("instruments" resolved by its source). */
@@ -124,4 +126,13 @@ namespace ms::model::chains
     /** The clip gain (linear) that brings an audio clip whose average (RMS) level is `rmsDb`
         dBFS to `targetDb`, limited to plus or minus 24 dB. 1 for silence. */
     [[nodiscard]] float trimGain (float rmsDb, float targetDb) noexcept;
+
+    /** Gated active-RMS clip gain across the whole audio buffer (audit C5): measures 100 ms
+        blocks across the full file, ignores silent blocks below -50 dBFS so late-entering or
+        sparse stems are not slammed, caps gain so peaks stay at or below `peakCeilingDb`
+        (default -3 dBFS), and clamps the final clip gain to [0, 4] (+12 dB max). Returns 1 for
+        silent audio. */
+    [[nodiscard]] float activeTrimGain (const float* const* channels, int numChannels, int numFrames,
+                                        double sampleRate, float targetDb,
+                                        float peakCeilingDb = -3.0f) noexcept;
 }

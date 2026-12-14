@@ -158,6 +158,7 @@ namespace ms::model::chains
             return false;
         const auto& m = p.mixer[static_cast<size_t> (channel)];
         return m.effects.empty() && m.sends.empty() && m.output == 0 && m.directOut == 0
+            && ! m.mono && m.channelControlsAtRest()
             && routing::usersOf (p, channel) > 0 && ! fedByAnotherChannel (p, channel);
     }
 
@@ -245,6 +246,56 @@ namespace ms::model::chains
         if (! std::isfinite (rmsDb) || rmsDb < -90.0f)
             return 1.0f;
         return std::pow (10.0f, std::clamp (targetDb - rmsDb, -24.0f, 24.0f) / 20.0f);
+    }
+
+    float activeTrimGain (const float* const* channels, int numChannels, int numFrames,
+                          double sampleRate, float targetDb, float peakCeilingDb) noexcept
+    {
+        if (channels == nullptr || numChannels <= 0 || numFrames <= 0)
+            return 1.0f;
+
+        const auto rate = sampleRate > 0.0 ? sampleRate : 48000.0;
+        const auto blockFrames = std::max (1, static_cast<int> (std::lround (rate * 0.1)));   // 100 ms analysis windows
+        constexpr double gateMeanSquare = 1.0e-5;   // -50 dBFS absolute activity gate
+
+        double activeSum = 0.0;
+        int activeBlocks = 0;
+        float peakAbs = 0.0f;
+
+        for (int start = 0; start < numFrames; start += blockFrames)
+        {
+            const auto n = std::min (blockFrames, numFrames - start);
+            double blockSum = 0.0;
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                const auto* x = channels[ch];
+                if (x == nullptr)
+                    continue;
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto s = x[start + i];
+                    if (! std::isfinite (s))
+                        continue;
+                    peakAbs = std::max (peakAbs, std::fabs (s));
+                    blockSum += static_cast<double> (s) * s;
+                }
+            }
+            const auto blockMs = blockSum / static_cast<double> (std::max (1, n * numChannels));
+            if (blockMs >= gateMeanSquare)
+            {
+                activeSum += blockMs;
+                ++activeBlocks;
+            }
+        }
+
+        if (activeBlocks == 0 || peakAbs <= 1.0e-6f)
+            return 1.0f;
+
+        const auto activeRmsDb = static_cast<float> (10.0 * std::log10 (activeSum / static_cast<double> (activeBlocks)));
+        auto gain = trimGain (activeRmsDb, targetDb);
+        const auto ceilingLinear = std::pow (10.0f, peakCeilingDb / 20.0f);
+        gain = std::min (gain, ceilingLinear / peakAbs);
+        return std::clamp (gain, 0.0f, 4.0f);
     }
 
     std::vector<Step> stepsFrom (const Project& p, int channel, int* pluginsLeftOut)

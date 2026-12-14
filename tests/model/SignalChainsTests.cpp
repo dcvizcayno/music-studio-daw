@@ -236,3 +236,48 @@ TEST_CASE ("Sends to a return make the return bus once, with its insert and its 
     CHECK (plates == 1);
     CHECK (report.busesMade.size() == 4);   // Vocals bus and three returns
 }
+
+TEST_CASE ("untouched rejects channels with edited EQ, mono or channel controls", "[chains]")
+{
+    Project p;
+    const auto a = audioTrackWithChannel (p, "Lead vox");
+    const auto b = audioTrackWithChannel (p, "Bass");
+    const auto c = audioTrackWithChannel (p, "Guitar");
+    CHECK (chains::untouched (p, a));
+    p.mixer[static_cast<size_t> (a)].eq.midGain = -3.0f;
+    CHECK_FALSE (chains::untouched (p, a));
+
+    p.mixer[static_cast<size_t> (b)].mono = true;
+    CHECK_FALSE (chains::untouched (p, b));
+
+    p.mixer[static_cast<size_t> (c)].invertPolarity = true;
+    CHECK_FALSE (chains::untouched (p, c));
+}
+
+TEST_CASE ("activeTrimGain ignores silent intros and respects the -3 dBFS peak ceiling", "[chains]")
+{
+    constexpr double sr = 48000.0;
+    // 30 s silent intro followed by 2 s of steady -24 dBFS RMS tone (amplitude ~0.0891, peak -21 dBFS).
+    const int intro = static_cast<int> (sr * 30.0);
+    const int active = static_cast<int> (sr * 2.0);
+    std::vector<float> buf (static_cast<size_t> (intro + active), 0.0f);
+    for (int i = 0; i < active; ++i)
+        buf[static_cast<size_t> (intro + i)] = 0.089125f * std::sin (2.0f * 3.14159265f * 440.0f * static_cast<float> (i) / static_cast<float> (sr));
+    const float* chs[1] { buf.data() };
+    const auto gain = chains::activeTrimGain (chs, 1, static_cast<int> (buf.size()), sr, -18.0f);
+    // Active RMS is -24 dBFS -> needs +6 dB (~2.0x), NOT the +12 dB clamp an ungated 30s scan gave.
+    CHECK (gain == Approx (2.0f).margin (0.05f));
+
+    // High-crest sparse hit: peak 0.22 (-13.15 dBFS), mostly quiet -> capped at -3 dBFS (0.708 / 0.22 = ~3.22x).
+    std::vector<float> perc (static_cast<size_t> (sr * 2.0), 0.0f);
+    for (int i = 0; i < 4800; ++i)
+        perc[static_cast<size_t> (i)] = i == 100 ? 0.22f : 0.01f;
+    const float* pchs[1] { perc.data() };
+    const auto pGain = chains::activeTrimGain (pchs, 1, static_cast<int> (perc.size()), sr, -18.0f);
+    CHECK (pGain * 0.22f <= std::pow (10.0f, -3.0f / 20.0f) + 1.0e-4f);
+
+    // Pure silence stays at unity.
+    std::vector<float> silent (4800, 0.0f);
+    const float* schs[1] { silent.data() };
+    CHECK (chains::activeTrimGain (schs, 1, 4800, sr, -18.0f) == 1.0f);
+}

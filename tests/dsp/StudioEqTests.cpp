@@ -441,3 +441,17 @@ TEST_CASE ("Studio EQ hits and tails: a band works on the attack or on what ring
     CHECK (tailTail == Approx (12.0f).margin (0.5f));
     CHECK (tailAttack < hitAttack - 2.0f);
 }
+
+TEST_CASE ("Studio EQ stays finite and recovers after a NaN input sample", "[dsp][studioEq]")
+{
+    auto fx = eqWith (withFree (0, studioEq::Shape::bell, 1000.0f, 6.0f, 1.5f));
+    std::vector<float> l (512, 0.1f), r (512, 0.1f);
+    l[10] = std::numeric_limits<float>::quiet_NaN();
+    r[10] = std::numeric_limits<float>::infinity();
+    fx->process (l.data(), r.data(), 512, nullptr, nullptr, 120.0);
+    for (int i = 0; i < 512; ++i)
+    {
+        CHECK (std::isfinite (l[static_cast<size_t> (i)]));
+        CHECK (std::isfinite (r[static_cast<size_t> (i)]));
+    }
+}

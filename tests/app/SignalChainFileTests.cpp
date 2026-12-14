@@ -19,7 +19,7 @@ TEST_CASE ("The built-in signal chains file reads with no problems and covers th
     CHECK (problems.isEmpty());
     for (const auto* bus : { "vocals", "drums", "instrumentsAudio", "instrumentsMidi" })
         CHECK (set.bus (bus) != nullptr);
-    for (const auto* role : { "leadVocal", "kick", "snare", "toms", "hiHat", "openHat", "cymbals", "ride", "percussion",
+    for (const auto* role : { "leadVocal", "kick", "snare", "toms", "hiHat", "openHat", "cymbals", "ride", "percussion", "drumBus",
                               "piano", "acousticGuitar", "electricGuitar", "bass", "synthLead", "pad", "synthBass" })
     {
         INFO (role);

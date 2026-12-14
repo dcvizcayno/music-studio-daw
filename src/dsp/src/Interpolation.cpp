@@ -86,10 +86,21 @@ namespace ms::dsp
         [[maybe_unused]] const auto& t = sincTable();
     }
 
-    float readAt (const float* src, int frames, double pos, bool wrap, Resampling quality) noexcept
+    float readAt (const float* src, int frames, double pos, bool wrap, Resampling quality, double rateRatio) noexcept
     {
         if (src == nullptr || frames <= 0)
             return 0.0f;
+
+        // Bit-transparent fast path at exact sample positions when not downsampling (audit H5):
+        // avoids unnecessary LPF coloration on 1:1 unity playback (e.g. 48 kHz -> 48 kHz in Sinc mode).
+        const bool downsampling = rateRatio > 1.0 + 1.0e-6;
+        if (! downsampling)
+        {
+            const auto nearest = static_cast<std::int64_t> (std::llround (pos));
+            if (std::abs (pos - static_cast<double> (nearest)) < 1.0e-6)
+                return sampleAt (src, frames, nearest, wrap);
+        }
+
         const auto base = static_cast<std::int64_t> (std::floor (pos));
         const auto frac = pos - static_cast<double> (base);
         const auto f = static_cast<float> (frac);
@@ -116,6 +127,29 @@ namespace ms::dsp
             }
             case Resampling::sinc:
             {
+                const auto first = base - sincHalf + 1;
+                const bool inside = first >= 0 && first + sincTaps <= frames;
+                // Steep downsampling (e.g. 96 -> 44.1 kHz): scale the sinc cutoff inversely with
+                // rateRatio so energy above the target Nyquist does not alias back.
+                if (rateRatio > 1.12)
+                {
+                    const auto cutoff = std::clamp (0.9 / rateRatio, 0.05, sincCutoff);
+                    double sum = 0.0, weightSum = 0.0;
+                    for (int k = 0; k < sincTaps; ++k)
+                    {
+                        const auto x = static_cast<double> (k - sincHalf + 1) - frac;
+                        const auto arg = pi * cutoff * x;
+                        const auto sinc = std::abs (x) < 1.0e-12 ? 1.0 : std::sin (arg) / arg;
+                        const auto w = (x + sincHalf) / sincTaps;
+                        const auto window = w <= 0.0 || w >= 1.0 ? 0.0
+                                          : 0.42 - 0.5 * std::cos (2.0 * pi * w) + 0.08 * std::cos (4.0 * pi * w);
+                        const auto coeff = cutoff * sinc * window;
+                        const auto s = inside ? src[first + k] : sampleAt (src, frames, first + k, wrap);
+                        sum += static_cast<double> (s) * coeff;
+                        weightSum += coeff;
+                    }
+                    return weightSum > 1.0e-12 ? static_cast<float> (sum / weightSum) : 0.0f;
+                }
                 const auto& table = sincTable();
                 const auto exact = frac * sincPhases;
                 const auto phase = std::min (static_cast<int> (exact), sincPhases - 1);
@@ -123,8 +157,6 @@ namespace ms::dsp
                 const auto* lo = table.data() + phase * sincTaps;
                 const auto* hi = lo + sincTaps;
                 float sum = 0.0f;
-                const auto first = base - sincHalf + 1;
-                const bool inside = first >= 0 && first + sincTaps <= frames;
                 for (int k = 0; k < sincTaps; ++k)
                 {
                     const auto s = inside ? src[first + k] : sampleAt (src, frames, first + k, wrap);

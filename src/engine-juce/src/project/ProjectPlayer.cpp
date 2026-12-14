@@ -1580,6 +1580,10 @@ namespace ms::engine
                 prefetcher = std::make_unique<Prefetcher> (*this);
                 prefetcher->startThread (juce::Thread::Priority::high);
             }
+            // Warm the first window around the playhead before publishing, so starting playback
+            // right after load does not take cold mmap page-faults on the audio thread.
+            if (any)
+                prefetchOnce();
         }
 
         // Publish
@@ -1770,6 +1774,27 @@ namespace ms::engine
         }
 
         renderPreview (outputs, numOutputs, numSamples);
+
+        // Final output safety guard (audit C2): never send NaN, Inf or extreme blow-ups to the device or export.
+        if (outputs != nullptr && numOutputs > 0 && numSamples > 0)
+        {
+            constexpr float ceiling = 16.0f;   // +24 dBFS: preserves full float headroom
+            for (int ch = 0; ch < numOutputs; ++ch)
+            {
+                if (auto* out = outputs[ch])
+                    for (int i = 0; i < numSamples; ++i)
+                    {
+                        const auto s = out[i];
+                        if (! std::isfinite (s))
+                            out[i] = 0.0f;
+                        else if (s > ceiling)
+                            out[i] = ceiling;
+                        else if (s < -ceiling)
+                            out[i] = -ceiling;
+                    }
+            }
+        }
+
         samplesDone.fetch_add (static_cast<std::uint64_t> (std::max (0, numSamples)), std::memory_order_relaxed);
         blocksDone.fetch_add (1);
     }
@@ -2545,6 +2570,17 @@ namespace ms::engine
                                                  taps[static_cast<size_t> (slot.sidechain)].getReadPointer (1));
                     fx.plugin->process (bus.getArrayOfWritePointers(), 2, n, noMidi);
                 }
+                // Stop any NaN/Inf from one insert poisoning downstream inserts, sends or buses (audit C2).
+                constexpr float fxCeiling = 16.0f;
+                for (int i = 0; i < n; ++i)
+                {
+                    if (! std::isfinite (l[i]))      l[i] = 0.0f;
+                    else if (l[i] > fxCeiling)       l[i] = fxCeiling;
+                    else if (l[i] < -fxCeiling)      l[i] = -fxCeiling;
+                    if (! std::isfinite (r[i]))      r[i] = 0.0f;
+                    else if (r[i] > fxCeiling)       r[i] = fxCeiling;
+                    else if (r[i] < -fxCeiling)      r[i] = -fxCeiling;
+                }
             }
 
             // The channel's own controls (ADR-0069): EQ, then mono, polarity, separation, swap, track delay.
@@ -3107,6 +3143,7 @@ namespace ms::engine
             const auto srcL = src.getReadPointer (0);
             const auto srcR = src.getReadPointer (std::min (1, src.getNumChannels() - 1));
             const auto ratio = clip.asset->sampleRate;
+            const auto rateRatio = sampleRate > 0.0 ? ratio / sampleRate : 1.0;
             const auto quality = resamplingQuality.load (std::memory_order_relaxed);
             auto& bus = buses[static_cast<size_t> (clip.channel)];
             auto* outL = bus.getWritePointer (0) + sampleOffset;
@@ -3131,7 +3168,7 @@ namespace ms::engine
                 if (pos < 0.0)
                     continue;
                 const auto i0 = static_cast<int> (pos);
-                if (i0 >= srcFrames || (! clip.loop && i0 + 1 >= srcFrames))
+                if (i0 >= srcFrames)
                     break;
                 auto gain = clip.gain;
                 if (clip.fadeInBeats > 0.0 && beat < clip.startBeat + clip.fadeInBeats)
@@ -3145,9 +3182,9 @@ namespace ms::engine
                 gain = std::max (0.0f, gain);
                 // A loop reads its last samples into its first; a one-shot reads silence past its ends.
                 // A mono file is read once for both sides (audit M3).
-                const auto left = gain * dsp::readAt (srcL, srcFrames, pos, clip.loop, quality);
+                const auto left = gain * dsp::readAt (srcL, srcFrames, pos, clip.loop, quality, rateRatio);
                 outL[i] += left;
-                outR[i] += srcR == srcL ? left : gain * dsp::readAt (srcR, srcFrames, pos, clip.loop, quality);
+                outR[i] += srcR == srcL ? left : gain * dsp::readAt (srcR, srcFrames, pos, clip.loop, quality, rateRatio);
             }
         }
     }

@@ -13,8 +13,13 @@ namespace ms::dsp::detail
 
         float run (float in) noexcept
         {
-            const double x = in;
+            const double x = std::isfinite (in) ? static_cast<double> (in) : 0.0;
             const double y = b0 * x + z1;
+            if (! std::isfinite (y))
+            {
+                z1 = z2 = 0.0;
+                return 0.0f;
+            }
             z1 = b1 * x - a1 * y + z2;
             z2 = b2 * x - a2 * y;
             return static_cast<float> (y);

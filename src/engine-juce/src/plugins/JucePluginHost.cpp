@@ -2,6 +2,7 @@
 #include "PluginTransport.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace ms::engine
 {
@@ -193,8 +194,17 @@ namespace ms::engine
         instance->processBlock (block, midiScratch);
 
         const auto outs = instance->getTotalNumOutputChannels();
+        constexpr float ceiling = 16.0f;   // +24 dBFS: preserves float headroom while blocking NaN/Inf blow-ups
         for (int ch = 0; ch < numChannels; ++ch)
-            juce::FloatVectorOperations::copy (channels[ch], block.getReadPointer (std::min (ch, outs - 1)), numSamples);
+        {
+            const auto* src = block.getReadPointer (std::min (ch, outs - 1));
+            auto* dst = channels[ch];
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const auto s = src[i];
+                dst[i] = std::isfinite (s) ? std::clamp (s, -ceiling, ceiling) : 0.0f;
+            }
+        }
     }
 
     juce::Optional<juce::AudioPlayHead::PositionInfo> JucePluginHost::PlayHead::getPosition() const
