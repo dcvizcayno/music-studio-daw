@@ -2,6 +2,7 @@
 #include <ms/dsp/Dynamics.h>
 #include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/MrTuner.h>
+#include <ms/dsp/MrUtility.h>
 #include <ms/dsp/StudioEq.h>
 #include <ms/dsp/Space.h>
 
@@ -1235,6 +1236,7 @@ namespace ms::dsp
             case EffectType::echoDelay: return "echoDelay";
             case EffectType::mrToneEq:   return "mrToneEq";
             case EffectType::mrTuner:    return "mrTuner";
+            case EffectType::mrUtility:  return "mrUtility";
         }
         return "eq";
     }
@@ -1264,6 +1266,7 @@ namespace ms::dsp
             case EffectType::echoDelay: return "Mr Echo delay";
             case EffectType::mrToneEq:   return "Mr Tone EQ";
             case EffectType::mrTuner:    return "Mr Tuner";
+            case EffectType::mrUtility:  return "Mr Utility";
         }
         return "Mr EQ";
     }
@@ -1293,6 +1296,7 @@ namespace ms::dsp
             case EffectType::echoDelay: return "Delay for a return bus: mono, stereo, ping-pong or doubler, in digital, analog, tape or lo-fi character, with ducking.";
             case EffectType::mrToneEq:   return "Transformer-balanced active Baxandall EQ: broad musical low and high shelves with gain-compensated output transformer drive.";
             case EffectType::mrTuner:    return "Monophonic instrument tuner: real-time note, octave, center-zero cents meter, A4 reference (430-450 Hz) and click-free mute.";
+            case EffectType::mrUtility:  return "Zero-latency utility: calibrated trim, stereo width, balance, independent L/R polarity invert, mono collapse, L/R swap and phase correlation.";
         }
         return "";
     }
@@ -1336,6 +1340,7 @@ namespace ms::dsp
             case EffectType::echoDelay: return echo::specs();
             case EffectType::mrToneEq:   return mrToneEq::specs();
             case EffectType::mrTuner:    return mrTuner::specs();
+            case EffectType::mrUtility:  return mrUtility::specs();
         }
         return eqSpecs;
     }
@@ -1414,6 +1419,7 @@ namespace ms::dsp
             case EffectType::echoDelay: return echo::create();
             case EffectType::mrToneEq:   return mrToneEq::create();
             case EffectType::mrTuner:    return mrTuner::create();
+            case EffectType::mrUtility:  return mrUtility::create();
         }
         return nullptr;
     }

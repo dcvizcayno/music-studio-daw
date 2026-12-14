@@ -1721,6 +1721,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands from `20 → 21` effects with all 20 legacy IDs unchanged (`Mr FET`, `Mr Opto`, `Mr Tone EQ` bit-for-bit preserved). Establishes the shared `PitchDetector` foundation for `B1 · Mr AutoPitch`.
 - **Tests:** `tests/dsp/MrTunerTests.cpp` (`PRE-02` 21-effect uniqueness, `55/110/220/440 Hz` at `-18 dBFS` across `44.1/48/96 kHz` within `±2 ct`, `+8 ct` offset & `432 Hz` ref, silence stale-note clear & NaN safety, bit-transparent passthrough & click-free 5 ms mute) + legacy preset folder fallback test in `tests/app/EffectPresetsTests.cpp`.
 
+## ADR-0136: Pre-P2 R1+R2 — Mr Utility (zero-latency gain, stereo width, balance, polarity, mono, swap & correlation)
+
+- **Status:** Accepted (14 Dec 2026). Pre-P2 Built-in Plug-in Expansion — first approved device after Batch 0 + A1.
+- **Context:** Mixing workflows need a zero-latency pre/between-insert utility for calibrated gain staging (`±36 dB`), Mid/Side stereo width (`0–200%`), stereo balance, independent L/R polarity flip, instant mono check, L/R channel swap, and live phase correlation — combining `R1 (Mr Width)` and `R2 (Mr Utility)` into one unified tool to avoid duplicate width plugins.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrUtility`, `src/dsp/include/ms/dsp/MrUtility.h`, `src/dsp/src/MrUtility.cpp`):** `0`-sample latency insert with 7 parameters (`gainDb` `-36..+36 dB`, `width` `0..200%`, `balance` `-100%..+100%`, `invertL`, `invertR`, `mono`, `swapLR`). Uses `detail::Glide` (`5 ms`) on every gain, M/S side, balance, polarity, and channel-swap transition so automation and switches are click-free, while taking a fast exact bit-transparent passthrough path when settled at neutral defaults. Mid/Side width uses the same center-preserving math as `applyStereoTools()`. Publishes a 150 ms EMA stereo phase correlation reading in `[-1, +1]` plus `-60 dBFS` signal flag over relaxed atomics (zero audio-thread allocations/locks).
+  - **Native scalable editor (`src/app/views/MrUtilityView.h/.cpp`):** `500 × 204` logical base (`50%–200%` aspect-locked corner resize handle via `EffectEditor::open`'s shared `makeScalable` helper, persisted `Effect::windowScale` + `mrUtilityDefaultScale`), `TRIM`/`WIDTH`/`BALANCE` rotary knobs with automation gestures, `INV L`/`INV R`/`MONO`/`SWAP L/R` pills, live center-zero `CORRELATION` meter with numeric readout, `Presets` button (6 built-in presets in `BuiltInPresets.cpp`), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `21 → 22` effects with all 20 legacy IDs untouched. Refactored `EffectEditor::open` to use a generic `makeScalable` helper so all upcoming Pre-P2 custom scalable editors share identical resize-constrainer and scale-persistence behavior.
+- **Tests:** `tests/dsp/MrUtilityTests.cpp` (bit-transparent neutral passthrough at `44.1/48/96 kHz`, trim accuracy, width/mono math, unity-preserving balance, click-free polarity ramp, L/R swap, correlation `+1/-1/silence`, NaN/Inf safety, preset validation).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

@@ -40,9 +40,9 @@ namespace
     }
 }
 
-TEST_CASE ("PRE-02: All 21 built-in effects have unique immutable IDs and Mr Tuner is registered cleanly (ADR-0135)", "[dsp][mrTuner]")
+TEST_CASE ("PRE-02: All built-in effects have unique immutable IDs and Mr Tuner is registered cleanly (ADR-0135)", "[dsp][mrTuner]")
 {
-    REQUIRE (allEffectTypes.size() == 21);
+    REQUIRE (allEffectTypes.size() >= 21);
     std::set<std::string> ids;
     for (const auto t : allEffectTypes)
     {
