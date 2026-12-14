@@ -3,6 +3,7 @@
 #include "MrAutoPitchView.h"
 #include "MrDenoiseView.h"
 #include "MrDoublerView.h"
+#include "MrFlangerView.h"
 #include "MrGlueView.h"
 #include "MrMultiCompView.h"
 #include "MrToneEqView.h"
@@ -375,6 +376,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrAutoPitchView> (studio, effectId));
         else if (*type == dsp::EffectType::mrDenoise)
             makeScalable (std::make_unique<MrDenoiseView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrFlanger)
+            makeScalable (std::make_unique<MrFlangerView> (studio, effectId));
         else
             content = std::make_unique<EffectEditor> (studio, effectId);
         auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  " + juce::String::charToString (0x00b7) + "  " + where,

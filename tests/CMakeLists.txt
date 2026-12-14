@@ -116,6 +116,7 @@ add_executable(ms_dsp_tests
     dsp/MrAutoPitchTests.cpp
     dsp/MrDenoiseTests.cpp
     dsp/MrDoublerTests.cpp
+    dsp/MrFlangerTests.cpp
     dsp/MrGlueTests.cpp
     dsp/MrMultiCompTests.cpp
     dsp/MrToneEqTests.cpp
