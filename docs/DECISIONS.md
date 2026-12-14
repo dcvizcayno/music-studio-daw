@@ -1654,6 +1654,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Self-contained instrument view with zero `.mssong` schema changes, full dark/light theme parity, and automated screenshot verification (`102-guitar-fretboard-studio-night.png`, `102-guitar-fretboard-paper-atelier.png`).
 - **Tests:** `tests/model/FretboardTests.cpp` (10 tunings, capo & key spelling, distinct-string assignment, open/barre/capo/ukulele/ChordSymbol voicing validation, and down/up/block strum stagger).
 
+## ADR-0131: Parametric Rhythm & Groove Pattern Engine (Milestone 5A)
+
+- **Status:** Accepted (14 Dec 2026). Step 1 of 4 for Milestone 5 (Starter / Rhythm Engine).
+- **Context:** Music Studio's `Grooves.h` offers 28 static hand-authored step loops, while building a full Song Starter / Rhythm Engine (Milestone 5) requires a deterministic, parametric rhythm generator that adapts density, syncopation, complexity, swing, humanization, and bar-end turnaround fills across genres and exposes pocket-locked rhythmic onset grids for basslines and harmonic comping.
+- **Decision:**
+  - **Pure C++20 engine (`ms/model/RhythmEngine.h`, `src/model/src/RhythmEngine.cpp`):** Built directly over `grooves::Voice`, `grooves::Grid`, and `Pattern::steps` with zero JUCE dependencies and a platform-deterministic SplitMix64 PRNG (identical seeds produce bit-exact identical patterns on Windows, Linux, and macOS).
+  - **Exact Bjorklund Euclidean generator (`rhythm::euclidean`):** Distributes arbitrary pulses across steps with rotation (tresillo, cinquillo, four-on-the-floor, bossa/son claves).
+  - **8 parametric styles (`rhythm::generate`):** `popRock`, `hipHop`, `house`, `funk`, `rnb`, `latin`, `metalRock`, and `lofiChill` across `1..8` bars with continuous `density`, `syncopation`, `complexity`, `swing`, `humanize`, and automatic multi-bar `turnaroundFill` generation.
+  - **Pocket-locked onset extraction (`extractBassSlots`, `extractCompSlots`):** Extracts sorted, bounded rhythmic onset slots (with accent & down/up strum metadata) directly from any generated drum pocket so Milestone 5B's bass, keys, and guitar starter parts lock tightly into the drums.
+  - **Locked-voice project application & isolated audition (`applyToProject`, `makeAuditionCopy`):** Reuses/creates built-in drum instruments cleanly, skips any voice listed in `ApplyOptions::lockedVoices`, and builds isolated preview copies without mutating the active song.
+- **Consequences:** Establishes a clean, zero-UI, unit-tested rhythmic foundation for Milestones 5B (Harmonic & Multi-Part Starter), 5C (Interactive Starter UI), and 5D (Arrangement Section Expander).
+- **Tests:** `tests/model/RhythmEngineTests.cpp` (Bjorklund Euclidean patterns & rotations, all 8 styles determinism/density/turnaround fills, bass & comping slot bounds, locked-voice `applyToProject`, and isolated `makeAuditionCopy`).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
