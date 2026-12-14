@@ -7,6 +7,7 @@
 #include <ms/dsp/MrFlanger.h>
 #include <ms/dsp/MrGlue.h>
 #include <ms/dsp/MrMultiComp.h>
+#include <ms/dsp/MrPoorManTec.h>
 #include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/MrToneShaper.h>
 #include <ms/dsp/MrTremolo.h>
@@ -1255,6 +1256,7 @@ namespace ms::dsp
             case EffectType::mrTremolo:  return "mrTremolo";
             case EffectType::mrAmp:      return "mrAmp";
             case EffectType::mrToneShaper: return "mrToneShaper";
+            case EffectType::mrPoorManTec: return "mrPoorManTec";
         }
         return "eq";
     }
@@ -1294,6 +1296,7 @@ namespace ms::dsp
             case EffectType::mrTremolo:  return "Mr Tremolo";
             case EffectType::mrAmp:      return "Mr Amp";
             case EffectType::mrToneShaper: return "Mr Tone Shaper";
+            case EffectType::mrPoorManTec: return "Mr PoorMan Tec";
         }
         return "Mr EQ";
     }
@@ -1333,6 +1336,7 @@ namespace ms::dsp
             case EffectType::mrTremolo:  return "Zero-latency beat-locked Tremolo and constant-power (-3 dB) AutoPan modulator with 4 click-free waveforms and stereo phase.";
             case EffectType::mrAmp:      return "4x oversampled guitar amp and original built-in cabinet simulator (Clean, Edge, Driven) with 3-band tone stack, Presence and Cab Bypass.";
             case EffectType::mrToneShaper: return "Zero-latency linear passive tone shaper (Tone, Body, Output, I/O) with nominal 20 dB passive loss cleanly recovered to exact unity.";
+            case EffectType::mrPoorManTec: return "Zero-latency Passive Program Equalizer (no oversampling): simultaneous LF boost/atten shelves, shared HF selector, TP Drive line amp and clean Output.";
         }
         return "";
     }
@@ -1386,6 +1390,7 @@ namespace ms::dsp
             case EffectType::mrTremolo:  return mrTremolo::specs();
             case EffectType::mrAmp:      return mrAmp::specs();
             case EffectType::mrToneShaper: return mrToneShaper::specs();
+            case EffectType::mrPoorManTec: return mrPoorManTec::specs();
         }
         return eqSpecs;
     }
@@ -1474,6 +1479,7 @@ namespace ms::dsp
             case EffectType::mrTremolo:  return mrTremolo::create();
             case EffectType::mrAmp:      return mrAmp::create();
             case EffectType::mrToneShaper: return mrToneShaper::create();
+            case EffectType::mrPoorManTec: return mrPoorManTec::create();
         }
         return nullptr;
     }

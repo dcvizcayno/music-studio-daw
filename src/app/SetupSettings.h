@@ -34,6 +34,7 @@ namespace ms::app::setup
         inline constexpr const char* mrTremoloDefaultScale = "mrTremoloDefaultScale";     ///< default GUI scale 0.5..2.0 for new Mr Tremolo instances (ADR-0143)
         inline constexpr const char* mrAmpDefaultScale = "mrAmpDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr Amp instances (ADR-0144)
         inline constexpr const char* mrToneShaperDefaultScale = "mrToneShaperDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Tone Shaper instances (ADR-0145)
+        inline constexpr const char* mrPoorManTecDefaultScale = "mrPoorManTecDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr PoorMan Tec instances (ADR-0146)
     }
 
     /** The audio logger's lengths: 1, 2, 5 or 10 minutes. Anything else becomes the nearest. */
