@@ -1761,6 +1761,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `24 → 25` effects with all 20 legacy IDs untouched. Batch A (`Mr Tuner`, `Mr Glue`, `Mr MultiComp`, `Mr Doubler`) plus `R1+R2 · Mr Utility` are 100% complete.
 - **Tests:** `tests/dsp/MrDoublerTests.cpp` (dry identity at `blend = 0%`, bit-identical `SYS-03` determinism, mono-to-stereo spread and `monoCheck` L==R fold, `wetHpf` low-cut rejection, `44.1–192 kHz` stability & NaN resilience, preset validation).
 
+## ADR-0140: Pre-P2 Batch B1 — Mr AutoPitch (deterministic YIN + PSOLA vocal pitch correction)
+
+- **Status:** Accepted (15 Dec 2026). Pre-P2 Built-in Plug-in Expansion — first approved device in Batch B (Vocal processing).
+- **Context:** Vocal production requires a real-time monophonic pitch corrector that runs the exact same deterministic DSP path for live playback and faster-than-real-time offline renders, with Key/Scale/custom note snapping, vibrato tolerance, unvoiced breath/sibilant gating, and latency-compensated dry alignment.
+- **Decision:**
+  - **Shared `PitchDetector` enhancement (`PitchDetector.h/.cpp`):** Added optional `minFreqHz` parameter (`default 26.5 Hz` preserving `Mr Tuner` unchanged; `65 Hz` vocal mode halves FFT size and CPU) plus allocation-free `analyzeRaw() noexcept` (zero `std::string` construction on the audio thread).
+  - **Pure C++20 DSP (`EffectType::mrAutoPitch`, `src/dsp/include/ms/dsp/MrAutoPitch.h`, `src/dsp/src/MrAutoPitch.cpp`):** Fixed `768`-sample (`16.0 ms` @ 48 kHz) APDC latency with 20 parameters (`key`, `scale` `Chromatic|Major|Minor|Pent Major|Pent Minor|Custom`, `note0..note11` custom mask, `retuneMs` `0–250 ms`, `strength` `0–100%`, `tolerance` `0–50 ct`, `smooth` `0–100%`, `voicingGate` `20–90%`, `refHz` `430–450 Hz`). Runs deterministic allocation-free YIN every `256` samples and period-synchronous dual-tap Hann-windowed cubic-interpolated PSOLA centered around exact delay `768` samples (`strength = 0%` outputs exact bit-transparent latency-aligned dry; `±8 ct` note-boundary hysteresis prevents chatter; unvoiced sibilants pass untouched). Publishes live `Telemetry` over relaxed atomics.
+  - **Native scalable editor (`src/app/views/MrAutoPitchView.h/.cpp`):** `640 × 278` logical base (`50%–200%` aspect-locked via `makeScalable`, persisted `mrAutoPitchDefaultScale`), Key & Scale dropdowns, clickable 12-note Allowed-Note Keyboard with live active-note highlight, `DETECTED -> TARGET` display + `VOICED %` badge + center-zero `±50 ct` correction meter, 6 rotary controls, `Presets` (4 vocal presets in `BuiltInPresets.cpp`), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `25 → 26` effects with all 20 legacy IDs untouched.
+- **Tests:** `tests/dsp/MrAutoPitchTests.cpp` (`A4 +30 ct` sharp in A Major corrected within `< 5 ct` of `A440`, `strength = 0%` exact 768-sample latency-aligned dry identity, bit-identical determinism, white-noise sibilant unvoiced pass, NaN resilience across `44.1/48/96 kHz`, preset validation).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

@@ -29,11 +29,18 @@ namespace ms::dsp
     class PitchDetector
     {
     public:
-        /** Allocates work buffers for `sampleRate` (supports 22.05–192 kHz). Call off the audio thread. */
-        void prepare (double sampleRate);
+        /** Allocates work buffers for `sampleRate` (supports 22.05–192 kHz) down to `minFreqHz`
+            (default 26.5 Hz for Mr Tuner; vocal detectors can pass 65 Hz for 2x lower CPU).
+            Call off the audio thread. */
+        void prepare (double sampleRate, double minFreqHz = 26.5);
 
-        /** Required minimum input frame length in samples for accurate low-bass detection (down to 27.5 Hz). */
+        /** Required minimum input frame length in samples for accurate detection. */
         [[nodiscard]] int windowSize() const noexcept { return frameSize; }
+
+        /** Allocation-free YIN estimation suitable for deterministic audio-thread tracking.
+            Returns true when a periodic voiced fundamental was found above -54 dBFS. */
+        [[nodiscard]] bool analyzeRaw (const float* samples, int numSamples,
+                                       double& frequencyHzOut, float& confidenceOut, float& rmsDbOut) noexcept;
 
         /** Runs YIN pitch estimation on `numSamples` mono samples (oldest first; uses newest `windowSize()`
             samples if more are supplied). Returns an invalid PitchReading on silence (< -54 dBFS) or

@@ -45,13 +45,13 @@ namespace ms::dsp
         return out;
     }
 
-    void PitchDetector::prepare (double sr)
+    void PitchDetector::prepare (double sr, double minFreqHz)
     {
         sampleRate = (std::isfinite (sr) && sr >= 22050.0) ? sr : 48000.0;
+        const double clampedMinHz = std::clamp (std::isfinite (minFreqHz) ? minFreqHz : 26.5, 20.0, 200.0);
 
-        // Ensure maxLag reaches down to 26.5 Hz (below A0 = 27.5 Hz & 5-string bass B0 = 30.87 Hz)
-        const int neededLag = static_cast<int> (std::ceil (sampleRate / 26.5));
-        halfWindow = nextPow2 (std::max (1024, neededLag));
+        const int neededLag = static_cast<int> (std::ceil (sampleRate / clampedMinHz));
+        halfWindow = nextPow2 (std::max (512, neededLag));
         frameSize = halfWindow * 2;
         fftSize = nextPow2 (frameSize + halfWindow);
 
@@ -65,11 +65,14 @@ namespace ms::dsp
         cmndf.assign (static_cast<size_t> (maxLag) + 2, 1.0);
     }
 
-    PitchReading PitchDetector::analyze (const float* samples, int numSamples, double refA4Hz) noexcept
+    bool PitchDetector::analyzeRaw (const float* samples, int numSamples,
+                                    double& frequencyHzOut, float& confidenceOut, float& rmsDbOut) noexcept
     {
-        PitchReading empty;
+        frequencyHzOut = 0.0;
+        confidenceOut = 0.0f;
+        rmsDbOut = -120.0f;
         if (samples == nullptr || numSamples < std::max (512, maxLag * 2) || fftA.empty())
-            return empty;
+            return false;
 
         // Use the newest `useN` samples (up to frameSize)
         const int useN = std::min (numSamples, frameSize);
@@ -77,7 +80,7 @@ namespace ms::dsp
         const int w = std::min (halfWindow, useN / 2);
         const int effectiveMaxLag = std::min (maxLag, useN - w - 1);
         if (effectiveMaxLag <= minLag + 2)
-            return empty;
+            return false;
 
         // Compute DC mean and RMS energy gate (-54 dBFS threshold clears stale notes cleanly)
         double mean = 0.0;
@@ -94,10 +97,9 @@ namespace ms::dsp
             prefixSq[static_cast<size_t> (i + 1)] = sumSq;
         }
         const double rms = std::sqrt (sumSq / static_cast<double> (useN));
-        const float rmsDb = rms > 1.0e-6 ? static_cast<float> (20.0 * std::log10 (rms)) : -120.0f;
-        empty.rmsDb = rmsDb;
-        if (rmsDb < -54.0f)
-            return empty;
+        rmsDbOut = rms > 1.0e-6 ? static_cast<float> (20.0 * std::log10 (rms)) : -120.0f;
+        if (rmsDbOut < -54.0f)
+            return false;
 
         // Exact FFT-accelerated cross-correlation R(tau) = sum_{j=0}^{w-1} x_0[j] * x_full[j + tau]
         // Using correlation theorem: corr(a, b)[tau] = IFFT( conj(FFT(a)) * FFT(b) )[tau]
@@ -179,7 +181,7 @@ namespace ms::dsp
         }
 
         if (bestTau <= minLag || bestTau >= effectiveMaxLag)
-            return empty;
+            return false;
 
         // Parabolic interpolation around bestTau on cmndf for sub-sample precision
         const double y0 = cmndf[static_cast<size_t> (bestTau - 1)];
@@ -193,10 +195,24 @@ namespace ms::dsp
             refinedTau += delta;
         }
         if (refinedTau <= 1.0)
-            return empty;
+            return false;
 
-        const double freqHz = sampleRate / refinedTau;
-        const float confidence = std::clamp (static_cast<float> (1.0 - y1), 0.0f, 1.0f);
-        return describePitch (freqHz, refA4Hz, confidence, rmsDb);
+        frequencyHzOut = sampleRate / refinedTau;
+        confidenceOut = std::clamp (static_cast<float> (1.0 - y1), 0.0f, 1.0f);
+        return true;
+    }
+
+    PitchReading PitchDetector::analyze (const float* samples, int numSamples, double refA4Hz) noexcept
+    {
+        double freqHz = 0.0;
+        float conf = 0.0f;
+        float rmsDb = -120.0f;
+        if (! analyzeRaw (samples, numSamples, freqHz, conf, rmsDb))
+        {
+            PitchReading empty;
+            empty.rmsDb = rmsDb;
+            return empty;
+        }
+        return describePitch (freqHz, refA4Hz, conf, rmsDb);
     }
 }

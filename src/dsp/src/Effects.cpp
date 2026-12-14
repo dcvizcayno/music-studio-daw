@@ -1,5 +1,6 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Dynamics.h>
+#include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/MrDoubler.h>
 #include <ms/dsp/MrGlue.h>
 #include <ms/dsp/MrMultiComp.h>
@@ -1243,6 +1244,7 @@ namespace ms::dsp
             case EffectType::mrGlue:     return "mrGlue";
             case EffectType::mrMultiComp: return "mrMultiComp";
             case EffectType::mrDoubler:  return "mrDoubler";
+            case EffectType::mrAutoPitch: return "mrAutoPitch";
         }
         return "eq";
     }
@@ -1276,6 +1278,7 @@ namespace ms::dsp
             case EffectType::mrGlue:     return "Mr Glue";
             case EffectType::mrMultiComp: return "Mr MultiComp";
             case EffectType::mrDoubler:  return "Mr Doubler";
+            case EffectType::mrAutoPitch: return "Mr AutoPitch";
         }
         return "Mr EQ";
     }
@@ -1309,6 +1312,7 @@ namespace ms::dsp
             case EffectType::mrGlue:     return "Stereo-linked VCA bus compressor: stepped 2/4/10 ratios, dual-stage Auto release, sidechain HPF, makeup and parallel mix.";
             case EffectType::mrMultiComp: return "3-band Linkwitz-Riley (LR4) phase-matched multiband compressor with per-band solo, bypass and live gain-reduction meters.";
             case EffectType::mrDoubler:  return "Dual-voice vocal doubler with independent L/R micro-delay, signed cents detune, slow drift, wet HPF, stereo width and mono check.";
+            case EffectType::mrAutoPitch: return "Real-time monophonic vocal pitch correction (YIN + PSOLA) with Key/Scale/12-note mask, Retune, Strength, Tolerance, Smooth and Voiced Gate.";
         }
         return "";
     }
@@ -1356,6 +1360,7 @@ namespace ms::dsp
             case EffectType::mrGlue:     return mrGlue::specs();
             case EffectType::mrMultiComp: return mrMultiComp::specs();
             case EffectType::mrDoubler:  return mrDoubler::specs();
+            case EffectType::mrAutoPitch: return mrAutoPitch::specs();
         }
         return eqSpecs;
     }
@@ -1438,6 +1443,7 @@ namespace ms::dsp
             case EffectType::mrGlue:     return mrGlue::create();
             case EffectType::mrMultiComp: return mrMultiComp::create();
             case EffectType::mrDoubler:  return mrDoubler::create();
+            case EffectType::mrAutoPitch: return mrAutoPitch::create();
         }
         return nullptr;
     }
