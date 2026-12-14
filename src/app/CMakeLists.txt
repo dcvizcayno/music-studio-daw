@@ -134,6 +134,7 @@ target_sources(MusicStudio PRIVATE
     views/MrMultiCompView.cpp
     views/MrPoorManTecView.cpp
     views/MrSolidEqView.cpp
+    views/MrTapeView.cpp
     views/MrToneEqView.cpp
     views/MrToneShaperView.cpp
     views/MrTremoloView.cpp

@@ -538,6 +538,33 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrTapePresets {
+            { "mrTapeMaster30", "Mastering 30 IPS Clean", "Master",
+              "High-headroom 30 IPS half-inch tape polish with subtle 120 Hz head bump and open highs.",
+              "", { { "speed", 2.0f }, { "driveDb", 2.5f }, { "bumpDb", 0.8f }, { "hfRollHz", 19000.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f }, { "mix", 1.0f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTapeMixBus15", "Mix Bus 15 IPS Glue", "Bus",
+              "Classic 15 IPS studio glue smoothing harsh transients while adding warm low-end weight.",
+              "", { { "speed", 1.0f }, { "driveDb", 5.5f }, { "bumpDb", 1.6f }, { "hfRollHz", 16000.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f }, { "mix", 1.0f }, { "outputDb", -0.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrTapeDrumBusHot", "Drum Bus Hot 15 IPS", "Drums",
+              "Pushes snare and kick transients into warm magnetic saturation for cohesive drum punch.",
+              "", { { "speed", 1.0f }, { "driveDb", 11.0f }, { "bumpDb", 2.8f }, { "hfRollHz", 14500.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f }, { "mix", 1.0f }, { "outputDb", -1.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrTapeLoFi75", "Warm Lo-Fi 7.5 IPS", "Keys",
+              "7.5 IPS deep 55 Hz bump, soft top end, and subtle deterministic wow/flutter nostalgia.",
+              "", { { "speed", 0.0f }, { "driveDb", 9.0f }, { "bumpDb", 3.2f }, { "hfRollHz", 9500.0f }, { "wowFlutter", 0.32f }, { "noiseOn", 1.0f }, { "mix", 1.0f }, { "outputDb", -1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTapeVocalSatin", "Vocal Satin Sheen", "Vocals",
+              "Gentle 15 IPS tape compression that rounds spiky sibilants without dulling presence.",
+              "", { { "speed", 1.0f }, { "driveDb", 6.5f }, { "bumpDb", 0.6f }, { "hfRollHz", 16500.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f }, { "mix", 0.75f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTapeParallelCrunch", "Parallel Tape Crunch", "Bass",
+              "Heavy +18 dB tape drive blended 45% in parallel for thick harmonic sustain with dry punch.",
+              "", { { "speed", 0.0f }, { "driveDb", 18.0f }, { "bumpDb", 2.4f }, { "hfRollHz", 12000.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f }, { "mix", 0.45f }, { "outputDb", -1.0f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -563,6 +590,7 @@ namespace ms::dsp
             case EffectType::mrToneShaper:  return mrToneShaperPresets;
             case EffectType::mrPoorManTec:  return mrPoorManTecPresets;
             case EffectType::mrSolidEq:     return mrSolidEqPresets;
+            case EffectType::mrTape:        return mrTapePresets;
             default:                        return none;
         }
     }
