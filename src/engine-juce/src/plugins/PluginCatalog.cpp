@@ -317,7 +317,9 @@ namespace ms::engine
         args.add (answer.getFile().getFullPathName());
 
         juce::ChildProcess child;
-        if (! child.start (args, 0))
+        const bool missingExe = args.isEmpty()
+                             || (juce::File::isAbsolutePath (args[0]) && ! juce::File (args[0]).existsAsFile());
+        if (missingExe || ! child.start (args, 0))
         {
             failed.outcome = ProbeOutcome::scannerLaunchFailed;
             failed.error = "the scanner could not start";
@@ -359,8 +361,16 @@ namespace ms::engine
                     return *e;
                 }
         }
-        // No answer: the plugin took the scanner down (a signal may report exit code 0).
+        // No answer: distinguish POSIX exec failure (126/127) from a real plugin crash.
         const auto code = child.getExitCode();
+#if ! JUCE_WINDOWS
+        if (code == 126 || code == 127)
+        {
+            failed.outcome = ProbeOutcome::scannerLaunchFailed;
+            failed.error = "the scanner could not start (exit code " + juce::String (static_cast<int> (code)) + ")";
+            return failed;
+        }
+#endif
         failed.outcome = ProbeOutcome::crash;
         failed.error = "it crashed or quit while loading" + (code != 0 ? " (exit code " + juce::String (static_cast<int> (code)) + ")" : juce::String());
         return failed;
