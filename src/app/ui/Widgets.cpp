@@ -700,6 +700,26 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path fretboard()
+        {
+            juce::Path p;
+            p.addRoundedRectangle (3.0f, 5.0f, 18.0f, 14.0f, 1.5f);
+            // Three horizontal strings + two vertical fret wires
+            for (float y : { 8.5f, 12.0f, 15.5f })
+            {
+                p.startNewSubPath (3.0f, y);
+                p.lineTo (21.0f, y);
+            }
+            for (float x : { 9.0f, 15.0f })
+            {
+                p.startNewSubPath (x, 5.0f);
+                p.lineTo (x, 19.0f);
+            }
+            auto out = stroked (p, 1.35f);
+            out.addEllipse (10.5f, 10.5f, 3.0f, 3.0f);   // centre fret dot inlay
+            return out;
+        }
+
     }
 
     void drawIcon (juce::Graphics& g, const juce::Path& icon, juce::Rectangle<float> box, juce::Colour c, bool filled)

@@ -138,6 +138,7 @@ target_sources(MusicStudio PRIVATE
     views/PatternView.cpp
     views/PianoRollView.cpp
     views/PianoRollTools.cpp
+    views/FretboardView.cpp
     views/LoudnessPanel.cpp
     views/LooperView.cpp
     views/LaunchView.cpp

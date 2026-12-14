@@ -13,6 +13,7 @@
 #include "views/MixerView.h"
 #include "views/PatternView.h"
 #include "views/PianoRollView.h"
+#include "views/FretboardView.h"
 #include "views/LooperView.h"
 #include "views/ChordsView.h"
 #include "views/GuidePanel.h"
@@ -34,8 +35,8 @@ namespace ms::app
                                 private juce::Timer
     {
     public:
-        enum class Dock { rack = 0, pianoRoll = 1, chords = 2, mixer = 3, takes = 4, audio = 5, looper = 6, score = 7, routing = 8, master = 9 };
-        static constexpr int dockCount = 10;
+        enum class Dock { rack = 0, pianoRoll = 1, fretboard = 2, chords = 3, mixer = 4, takes = 5, audio = 6, looper = 7, score = 8, routing = 9, master = 10 };
+        static constexpr int dockCount = 11;
 
         MainComponent();
         ~MainComponent() override;
@@ -123,6 +124,7 @@ namespace ms::app
         ArrangementView arrangement { studio };
         PatternView rack { studio };
         PianoRollView pianoRoll { studio };
+        FretboardView fretboard { studio };
         MixerView mixer { studio };
         TakesView takes { studio };
         AudioEditorView audioEditor { studio };
@@ -142,6 +144,7 @@ namespace ms::app
 
         ui::Segmented dockTabs { { { "Rack", ui::icons::steps(), "Instrument rack: step sequencer and instruments (F6)" },
                                    { "Piano", ui::icons::piano(), "Notes of the selected instrument (F7)" },
+                                   { "Guitar", ui::icons::fretboard(), "Guitar, bass and ukulele fretboard: scales, voicings, strumming and step-write" },
                                    { "Chords", ui::icons::chords(), "Chord pads and the selected chord on the chord lane" },
                                    { "Mixer", ui::icons::mixer(), "Channel strips and effects (F9)" },
                                    { "Takes", ui::icons::takes(), "Comp the selected track's takes (F8)" },

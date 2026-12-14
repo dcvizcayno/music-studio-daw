@@ -1638,6 +1638,22 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Audio clips read like a modern visual-mixing console across every dark and light look, zoomed-in multi-minute stems repaint far faster via viewport culling, and peak cache RAM actually drops 25 % on stereo sessions.
 - **Tests:** `tests/model/PaletteTests.cpp` (`palette::textOn()` clears `>= 4.5:1` on all 10 track palette colours), `tests/engine/ProjectPlayerTests.cpp` (`AudioAsset::channelPeaks` accuracy on asymmetric stereo WAV for both RAM and disk-streamed paths + `> 0 dBFS` overload flag), plus `node tools/design/contrast.mjs` (`All required pairs meet WCAG 2.2 AA`).
 
+## ADR-0130: Guitar, bass and ukulele fretboard instrument view
+
+- **Status:** Accepted (14 Dec 2026). Milestone 4 (Guitar fretboard).
+- **Context:** Guitarists, bassists, and producers writing plucked-string parts alongside the piano roll benefit from a self-contained fretboard view that translates scales, chord lane harmony, and live MIDI playback into real playable fingerings across strings and frets, and writes realistic strummed chords or single notes straight into the active pattern.
+- **Decision:**
+  - **Pure fretboard theory model (`ms/model/Fretboard.h`, `src/model/src/Fretboard.cpp`):** Built on `Scales.h` and `Harmony.h` with zero JUCE dependencies:
+    - 10 built-in tunings: Standard 6-string (`E A D G B E`), Drop D, DADGAD, Open G, Open D, Half-Step Down (`Eb`), 7-String Standard, 4-String Bass, 5-String Bass, and re-entrant Ukulele (`G C E A`).
+    - Capo transposition (`0..12`), key-aware pitch/degree spelling, hand-position lookup (`findPositions`, `bestPosition`), and multi-note distinct-string assignment (`assignPositions`) for live playback visualization.
+    - Pure algorithmic 4-finger playable chord voicing solver (`chordVoicings`) searching open and movable barre positions (`<= 4`-fret span, root/slash-bass lowest, diverse neck positions) plus staggered downstroke/upstroke `strumNotes()` generation.
+  - **`FretboardView` dock tab (`src/app/views/FretboardView.h/.cpp`, `MainComponent.h/.cpp`, `Widgets.h/.cpp`, `ViewUtils.h`):**
+    - Added **`Guitar`** dock tab (`Dock::fretboard`, `ui::icons::fretboard()`, `View > Guitar fretboard`) right alongside `Piano` and `Chords` (`dockCount = 11`, `dockTabsWidthFull = 795`, `dockTabsWidthCompact = 468`, `dockTabsCompactBelow = 1280`).
+    - Interactive 24-fret neck with tapered string gauges, authentic blended fret spacing, inlay markers (`3, 5, 7, 9, 12x2, 15, 17, 19, 21, 24x2`), Capo bar at fret 0, and token-only `docs/DESIGN.md` styling across all 10 looks.
+    - Song-key scale overlay (`Notes` / `Degrees` / `No labels`), Chord Lane sync + manual chord lookup with clickable voicing chips, live 30 Hz playback note display, left-click audition & drag-to-strum, right-click custom chord grip builder, and step-write / `Write chord` stamping straight into the selected pattern (1 undo step).
+- **Consequences:** Self-contained instrument view with zero `.mssong` schema changes, full dark/light theme parity, and automated screenshot verification (`102-guitar-fretboard-studio-night.png`, `102-guitar-fretboard-paper-atelier.png`).
+- **Tests:** `tests/model/FretboardTests.cpp` (10 tunings, capo & key spelling, distinct-string assignment, open/barre/capo/ukulele/ChordSymbol voicing validation, and down/up/block strum stagger).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
