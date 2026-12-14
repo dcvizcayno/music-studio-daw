@@ -1835,6 +1835,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `31 → 32` effects with all 20 legacy IDs untouched (`32/32` carry `"Mr "` display prefix).
 - **Tests:** `tests/dsp/MrPoorManTecTests.cpp` (strict 0-smp registration, 8 params & 10 presets, CAL `-18 dBFS` 1 kHz unity within `±0.1 dB`, `±6 dB` output trim within `±0.05 dB`, non-cancelling simultaneous `60 Hz` LF boost+atten separation, shared HF contour, `+12 dB` TP Drive harmonic coloration with `< 0.005` DC offset, click-free detent switching & NaN resilience across `44.1/48/96 kHz`).
 
+## ADR-0147: Pre-P2 Batch D3 — Mr Solid-EQ (4-band console EQ with Brown/Black curves & Mr logo 1×/4× OS)
+
+- **Status:** Accepted (15 Dec 2026). Pre-P2 Built-in Plug-in Expansion — third approved device in Batch D.
+- **Context:** Mixing engineers rely on fast 4-band British console channel EQs with switchable Brown (broad musical) vs Black (tight surgical) proportional-Q curves, steep 18 dB/oct HPF + 12 dB/oct LPF, LF/HF Bell switches, compensated console Drive, and optional 4× oversampling to avoid HF Nyquist cramping and drive aliasing.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrSolidEq`, `src/dsp/include/ms/dsp/MrSolidEq.h`, `src/dsp/src/MrSolidEq.cpp`):** Dynamic `0`-sample (`1x` default) or `16`-sample (`4x OS` via shared `detail::Oversampler4`, triggers automatic live APDC rebuild in `ProjectPlayer.cpp`) channel EQ with 18 parameters (`mode` `Brown|Black`, 18 dB/oct `hpfHz`, 12 dB/oct `lpfHz`, 4 bands `±15 dB` with `lfBell`/`hfBell` toggles and variable-Q `lmf`/`hmf` proportional-Q scaling, gain-compensated `driveDb` `0–18 dB` + 15 Hz DC blocker, `outputDb` `±18 dB`, and `oversample` toggle). Flat `1x` neutral is bit-transparent unity; `4x OS` runs both input drive and all 4 EQ bands at 4× rate with clean state clear on mode toggle.
+  - **Native scalable editor (`src/app/views/MrSolidEqView.h/.cpp`):** `680 × 308` logical base (`50%–200%` aspect-locked via `makeScalable`, persisted `mrSolidEqDefaultScale`), top `BROWN`/`BLACK` pills, HPF/LPF/Drive/Output knobs, clickable original **`Mr` logo `1x / 4x OS` switch** (illuminated red `4x OS ON · 16 smp APDC` vs neutral `1x OS · 0 smp`), 4 color-coded band columns (`band3`/`band5`/`band6`/`band7`), `Presets` (6 console presets in `BuiltInPresets.cpp`), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `32 → 33` effects with all 20 legacy IDs untouched (`33/33` carry `"Mr "` display prefix).
+- **Tests:** `tests/dsp/MrSolidEqTests.cpp` (dynamic `0`/`16` smp APDC & presets, bit-transparent flat `1x` unity, measurable Brown vs Black proportional-Q width difference, `> 30 dB` 18 dB/oct HPF rejection & HF Shelf vs Bell separation, `> 20 dB` 6 kHz drive aliasing suppression under 4× OS, NaN resilience across `44.1/48/96 kHz`).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
