@@ -314,6 +314,10 @@ namespace ms::app
         applyButton.onClick = [this] { applyPackToSong(); };
         addAndMakeVisible (applyButton);
 
+        buildArrButton.setTooltip ("Expand this starter into a full multi-section arrangement with energy ramps, drop-outs, transition fills and section markers (one undo step)");
+        buildArrButton.onClick = [this] { buildArrangementInSong(); };
+        addAndMakeVisible (buildArrButton);
+
         seedNumber.setCaption ("Seed");
         seedNumber.setValue (static_cast<double> (seed), false);
         seedNumber.setTooltip ("Deterministic generation seed: the same seed and settings always produce the same starter");
@@ -379,6 +383,13 @@ namespace ms::app
         compBox.setTooltip ("Harmonic comping instrument (Keys, strummed Guitar, or sustained Pad)");
         compBox.onChange = [this] { if (! updatingControls) { feedbackText.clear(); rebuildPack(); } };
         addAndMakeVisible (compBox);
+
+        // Full-song arrangement form (Milestone 5D)
+        for (int i = 0; i < st::arrangementFormCount; ++i)
+            formBox.addItem (st::arrangementFormName (static_cast<st::ArrangementForm> (i)), i + 1);
+        formBox.setSelectedId (1, juce::dontSendNotification);
+        formBox.setTooltip ("Multi-section arrangement template used by Build arrangement");
+        addAndMakeVisible (formBox);
 
         // BPM
         bpmNumber.setSuffix (" BPM");
@@ -655,6 +666,36 @@ namespace ms::app
         repaint();
     }
 
+    void RhythmStarterView::buildArrangementInSong()
+    {
+        stopAudition();
+
+        auto& song = studio.project();
+        auto before = song;
+        const size_t mixerSizeBefore = song.mixer.size();
+
+        st::ArrangementOptions arrOpt;
+        arrOpt.form = static_cast<st::ArrangementForm> (std::clamp (formBox.getSelectedId() - 1, 0, st::arrangementFormCount - 1));
+        arrOpt.startBeat = 0.0;
+        arrOpt.apply = buildApplyOptions();
+
+        const auto res = st::buildArrangement (song, buildSpec(), arrOpt);
+        studio.checkpointFrom (std::move (before));
+        studio.autoChainNewChannels (mixerSizeBefore);
+        studio.setPatternMode (false);
+        studio.changed();
+
+        const int totalBars = st::arrangementTotalBars (arrOpt.form);
+        juce::String msg = "Built " + juce::String (res.sectionsBuilt) + " sections ("
+                         + juce::String (totalBars) + " bars, "
+                         + juce::String (res.tracksCreated) + " tracks, "
+                         + juce::String (res.clipsPlaced) + " clips, "
+                         + juce::String (res.markersAdded) + " markers). Ctrl+Z undoes it.";
+        feedbackText = msg;
+        studio.setMessage (msg);
+        repaint();
+    }
+
     juce::String RhythmStarterView::summaryLine() const
     {
         if (feedbackText.isNotEmpty())
@@ -727,6 +768,13 @@ namespace ms::app
             }
         }
 
+        if (! formHeaderArea.isEmpty())
+        {
+            g.setFont (font (10.0f, Weight::semibold));
+            g.setColour (colour::textDim);
+            g.drawText ("ARRANGEMENT FORM", formHeaderArea, juce::Justification::centredLeft);
+        }
+
         if (! locksHeaderArea.isEmpty())
         {
             g.setFont (font (10.0f, Weight::semibold));
@@ -750,15 +798,17 @@ namespace ms::app
         // Top header bar (buttons sit right of MainComponent's dockTabs + maximiseDock)
         auto header = area.removeFromTop (size::panelHeaderHeight + 4);
         const int leftReserved = dockTabsWidthFor (getWidth()) + 40;
-        auto actions = header.withTrimmedLeft (std::min (leftReserved, std::max (0, getWidth() - 360))).reduced (6, 3);
+        auto actions = header.withTrimmedLeft (std::min (leftReserved, std::max (0, getWidth() - 480))).reduced (6, 3);
 
-        applyButton.setBounds (actions.removeFromRight (108));
+        buildArrButton.setBounds (actions.removeFromRight (122));
         actions.removeFromRight (6);
-        regenerateButton.setBounds (actions.removeFromRight (92));
+        applyButton.setBounds (actions.removeFromRight (100));
         actions.removeFromRight (6);
-        listenButton.setBounds (actions.removeFromRight (68));
+        regenerateButton.setBounds (actions.removeFromRight (88));
+        actions.removeFromRight (6);
+        listenButton.setBounds (actions.removeFromRight (64));
         actions.removeFromRight (8);
-        seedNumber.setBounds (actions.removeFromRight (74));
+        seedNumber.setBounds (actions.removeFromRight (70));
 
         // Bottom status line
         statusArea = area.removeFromBottom (22).reduced (10, 0);
@@ -804,11 +854,16 @@ namespace ms::app
         fillToggle.setBounds (row3);
         cp.removeFromTop (8);
 
-        // Bottom section of left panel: Per-part locks
+        // Bottom section of left panel: Per-part locks + Arrangement form
         auto locksRow = cp.removeFromBottom (24);
         cp.removeFromBottom (3);
-        locksHeaderArea = cp.removeFromBottom (14);
+        locksHeaderArea = cp.removeFromBottom (13);
         cp.removeFromBottom (6);
+        auto formRow = cp.removeFromBottom (24);
+        cp.removeFromBottom (2);
+        formHeaderArea = cp.removeFromBottom (13);
+        cp.removeFromBottom (4);
+        formBox.setBounds (formRow);
 
         const int lockGap = 4;
         const int lockW = (locksRow.getWidth() - lockGap * 4) / 5;
