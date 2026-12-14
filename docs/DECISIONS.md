@@ -1794,6 +1794,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `27 → 28` effects with all 20 legacy IDs untouched (`28/28` carry `"Mr "` display prefix).
 - **Tests:** `tests/dsp/MrFlangerTests.cpp` (0-smp registration & presets, bit-exact dry identity at `mix = 0%`, deterministic `reset()`, `±95%` bipolar feedback stability & DC bounds, `0°` mono vs `180°` stereo phase separation, BPM tempo sync frequency accuracy, NaN resilience across `44.1/48/96 kHz`).
 
+## ADR-0143: Pre-P2 Batch C2+C3 — Mr Tremolo / AutoPan (unified beat-locked modulator)
+
+- **Status:** Accepted (15 Dec 2026). Pre-P2 Built-in Plug-in Expansion — second approved device in Batch C (unifies Tremolo and AutoPan under one shared LFO).
+- **Context:** Electric pianos, guitars, pads, and percussion benefit from both rhythmic stereo amplitude tremolo and constant-power (`-3 dB` equal-power) stereo autopanning that lock deterministically to the song beat grid across seeks and loops without clicks on square or sawtooth edges.
+- **Decision:**
+  - **Built-in transport beat hook (`Effects.h`, `ProjectPlayer.cpp`):** Added optional audio-thread `virtual void setTransportBeat(double beat, bool playing) noexcept {}` on `ms::dsp::Effect`, called right before `process()` in `ProjectPlayer.cpp` using `blockTransport.beat`/`playing`, allowing beat-synced built-ins to remain phase-locked across transport seeks and loops.
+  - **Pure C++20 DSP (`EffectType::mrTremolo`, `src/dsp/include/ms/dsp/MrTremolo.h`, `src/dsp/src/MrTremolo.cpp`):** `0`-sample latency 2-mode modulator with 9 parameters (`mode` `Tremolo|AutoPan`, `sync` toggle, `rate` `0.1–20 Hz`, `syncRate` `1/32..4 bars`, `depth` `0–100%`, `shape` `Sine|Triangle|Soft Square|Saw`, `phaseDeg` `0–180°`, `smooth` `0–100%` edge smoothing `0.8–22 ms`, `outputDb` `±12 dB`). Tremolo modulates L/R amplitude with stereo phase offset; AutoPan applies exact constant-power equal-energy stereo panning (`0.5*(gL² + gR²) = 1.0`, zero center level drop); `depth = 0%` with `outputDb = 0 dB` is bit-transparent dry identity.
+  - **Native scalable editor (`src/app/views/MrTremoloView.h/.cpp`):** `560 × 226` logical base (`50%–200%` aspect-locked via `makeScalable`, persisted `mrTremoloDefaultScale`), `TREMOLO` / `AUTOPAN` mode pills, `SYNC` pill, live L/R waveform envelope display, 6 rotary controls (`RATE` switches automatically between Hz and musical sync divisions), `Presets` (5 presets covering both Tremolo & AutoPan in `BuiltInPresets.cpp`), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `28 → 29` effects with all 20 legacy IDs untouched (`29/29` carry `"Mr "` display prefix).
+- **Tests:** `tests/dsp/MrTremoloTests.cpp` (0-smp registration & presets, bit-exact dry identity at `depth = 0%` in both modes, constant-power `-3 dB` stereo energy invariance across full AutoPan sweep, exact beat-grid phase lock across seeks via `setTransportBeat()`, all 4 waveforms + NaN resilience).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

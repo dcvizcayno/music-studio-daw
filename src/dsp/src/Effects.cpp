@@ -7,6 +7,7 @@
 #include <ms/dsp/MrGlue.h>
 #include <ms/dsp/MrMultiComp.h>
 #include <ms/dsp/MrToneEq.h>
+#include <ms/dsp/MrTremolo.h>
 #include <ms/dsp/MrTuner.h>
 #include <ms/dsp/MrUtility.h>
 #include <ms/dsp/StudioEq.h>
@@ -1249,6 +1250,7 @@ namespace ms::dsp
             case EffectType::mrAutoPitch: return "mrAutoPitch";
             case EffectType::mrDenoise:  return "mrDenoise";
             case EffectType::mrFlanger:  return "mrFlanger";
+            case EffectType::mrTremolo:  return "mrTremolo";
         }
         return "eq";
     }
@@ -1285,6 +1287,7 @@ namespace ms::dsp
             case EffectType::mrAutoPitch: return "Mr AutoPitch";
             case EffectType::mrDenoise:  return "Mr Denoise";
             case EffectType::mrFlanger:  return "Mr Flanger";
+            case EffectType::mrTremolo:  return "Mr Tremolo";
         }
         return "Mr EQ";
     }
@@ -1321,6 +1324,7 @@ namespace ms::dsp
             case EffectType::mrAutoPitch: return "Real-time monophonic vocal pitch correction (YIN + PSOLA) with Key/Scale/12-note mask, Retune, Strength, Tolerance, Smooth and Voiced Gate.";
             case EffectType::mrDenoise:  return "Stationary spectral noise reducer (1024-pt STFT OLA) with explicit Learn Noise profile, capped reduction, smoothing and safe Noise-Only audition.";
             case EffectType::mrFlanger:  return "Zero-latency stereo comb flanger with free Hz or tempo-synced LFO, cubic fractional delay, bounded bipolar feedback and stereo phase.";
+            case EffectType::mrTremolo:  return "Zero-latency beat-locked Tremolo and constant-power (-3 dB) AutoPan modulator with 4 click-free waveforms and stereo phase.";
         }
         return "";
     }
@@ -1371,6 +1375,7 @@ namespace ms::dsp
             case EffectType::mrAutoPitch: return mrAutoPitch::specs();
             case EffectType::mrDenoise:  return mrDenoise::specs();
             case EffectType::mrFlanger:  return mrFlanger::specs();
+            case EffectType::mrTremolo:  return mrTremolo::specs();
         }
         return eqSpecs;
     }
@@ -1456,6 +1461,7 @@ namespace ms::dsp
             case EffectType::mrAutoPitch: return mrAutoPitch::create();
             case EffectType::mrDenoise:  return mrDenoise::create();
             case EffectType::mrFlanger:  return mrFlanger::create();
+            case EffectType::mrTremolo:  return mrTremolo::create();
         }
         return nullptr;
     }

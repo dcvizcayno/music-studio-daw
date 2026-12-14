@@ -2740,6 +2740,7 @@ namespace ms::engine
 
                 if (fx.builtIn != nullptr)
                 {
+                    fx.builtIn->setTransportBeat (blockTransport.beat, blockTransport.playing);
                     fx.builtIn->process (l, r, n, keyL, keyR, snap.tempoAt (playhead.load()));
                 }
                 else
