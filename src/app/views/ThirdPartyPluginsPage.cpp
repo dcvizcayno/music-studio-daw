@@ -142,6 +142,14 @@ namespace ms::app
                 return;
             const auto r = owner.filteredRows[static_cast<size_t> (row)];
             owner.selectedPathKey = engine::normalizePluginPathKey (r.path);
+            list.selectRow (row, false, false);
+            if (e.mods.isPopupMenu())
+            {
+                owner.syncInspector();
+                list.repaint();
+                owner.showRemoveMenu (r, nullptr, true);
+                return;
+            }
             if (! r.unsupported && e.x < 34)
             {
                 const auto key = "plugin:" + r.path;
@@ -319,8 +327,36 @@ namespace ms::app
         inspMeta.setJustificationType (juce::Justification::topLeft);
         for (auto* c : std::initializer_list<juce::Component*> {
                  &inspTitle, &inspSub, &inspMeta, &flagHidden, &flagDisabled, &flagQuarantined,
-                 &inspCollectionsBtn, &inspRetestBtn, &inspRevealBtn, &inspCopyBtn })
+                 &inspCollectionsBtn, &inspRetestBtn, &inspRevealBtn, &inspCopyBtn, &inspRemoveBtn })
             inspectorBox.addAndMakeVisible (c);
+
+        addChildComponent (bannerActionBtn);
+        addChildComponent (bannerDismissBtn);
+        bannerActionBtn.onClick = [this]
+        {
+            if (bannerIsCatalogSyncRetry)
+            {
+                if (studio.refreshPluginCatalogPersistence())
+                {
+                    bannerText.clear();
+                    bannerIsCatalogSyncRetry = false;
+                    refresh();
+                }
+            }
+            else
+            {
+                reconcilePendingUninstall();
+            }
+        };
+        bannerDismissBtn.onClick = [this]
+        {
+            bannerText.clear();
+            pendingUninstallPaths.clear();
+            bannerIsCatalogSyncRetry = false;
+            if (onNeedsLayout) onNeedsLayout();
+            resized();
+            repaint();
+        };
 
         flagHidden.onClick = [this]
         {
@@ -376,6 +412,11 @@ namespace ms::app
         {
             if (const auto* r = selectedRow())
                 copyPluginDetails (*r);
+        };
+        inspRemoveBtn.onClick = [this]
+        {
+            if (const auto* r = selectedRow())
+                showRemoveMenu (*r, &inspRemoveBtn, false);
         };
 
         // Scan & Paths sub-view
@@ -456,7 +497,12 @@ namespace ms::app
             card.restoreBtn->setVisible (isQ);
             card.keepBtn->setVisible (isQ);
             card.copyBtn->setVisible (isQ);
+            card.removeBtn->setVisible (isQ);
         }
+
+        const bool hasBanner = bannerText.isNotEmpty();
+        bannerActionBtn.setVisible (hasBanner);
+        bannerDismissBtn.setVisible (hasBanner);
 
         if (onNeedsLayout)
             onNeedsLayout();
@@ -589,11 +635,19 @@ namespace ms::app
             allRows.push_back (std::move (r));
         }
 
-        // Also surface policy-only quarantined entries (e.g. from crash load marker before a scan).
+        // Also surface policy-only active entries (e.g. from crash load marker before a scan),
+        // while keeping catalog-removed records separated into Retained Safety & Removal History.
+        retainedBlockedEntries.clear();
         for (const auto& [key, pe] : pol.entries())
         {
             if (seenKeys.count (key) > 0)
                 continue;
+            if (pe.removedFromCatalog)
+            {
+                if (pe.quarantined || pe.disabled)
+                    retainedBlockedEntries.push_back (pe);
+                continue;
+            }
             RowModel r;
             r.path = pe.path.isNotEmpty() ? pe.path : key;
             r.stableId = pe.stableId;
@@ -666,8 +720,9 @@ namespace ms::app
             inspSub.setText ("Select a plugin on the left to inspect metadata, policy flags and collections.", juce::dontSendNotification);
             inspMeta.setText ({}, juce::dontSendNotification);
             for (auto* b : std::initializer_list<juce::Component*> {
-                     &flagHidden, &flagDisabled, &flagQuarantined, &inspCollectionsBtn, &inspRetestBtn, &inspRevealBtn, &inspCopyBtn })
+                     &flagHidden, &flagDisabled, &flagQuarantined, &inspCollectionsBtn, &inspRetestBtn, &inspRevealBtn, &inspCopyBtn, &inspRemoveBtn })
                 b->setEnabled (false);
+            inspRemoveBtn.setTooltip ("Select a Disabled, Failed, Quarantined or confirmed Missing third-party plugin to remove.");
             return;
         }
         inspSub.setText ((r->vendor.isNotEmpty() ? r->vendor + "  |  " : juce::String())
@@ -693,6 +748,12 @@ namespace ms::app
         inspRetestBtn.setEnabled (manageable && ! studio.isScanningPlugins() && juce::File (r->path).exists());
         inspRevealBtn.setEnabled (juce::File (r->path).exists());
         inspCopyBtn.setEnabled (true);
+
+        const auto elig = studio.evaluatePluginRemoval (r->path, r->stableId);
+        inspRemoveBtn.setEnabled (elig.eligibleForAnyRemoval);
+        inspRemoveBtn.setTooltip (elig.eligibleForAnyRemoval
+                                      ? "Uninstall, move a standalone plugin to " + engine::PluginRemovalOsAdapter::platformDefault().trashDisplayName() + ", or remove from the plugin list"
+                                      : elig.ineligibleReason);
     }
 
     void ThirdPartyPluginsPage::syncScanPathsView()
@@ -746,6 +807,7 @@ namespace ms::app
             removeChildComponent (card.restoreBtn.get());
             removeChildComponent (card.keepBtn.get());
             removeChildComponent (card.copyBtn.get());
+            removeChildComponent (card.removeBtn.get());
         }
         quarantineCards.clear();
 
@@ -767,10 +829,19 @@ namespace ms::app
             card.keepBtn->onClick = [this, name = r.name] { studio.setMessage (name + " stays quarantined and blocked from loading."); };
             card.copyBtn = std::make_unique<juce::TextButton> ("Copy details");
             card.copyBtn->onClick = [this, r] { copyPluginDetails (r); };
+            card.removeBtn = std::make_unique<juce::TextButton> ("Remove...");
+            const auto elig = studio.evaluatePluginRemoval (r.path, r.stableId);
+            card.removeBtn->setEnabled (elig.eligibleForAnyRemoval);
+            card.removeBtn->setTooltip (elig.eligibleForAnyRemoval
+                                            ? "Uninstall, move to " + engine::PluginRemovalOsAdapter::platformDefault().trashDisplayName() + ", or remove from list"
+                                            : elig.ineligibleReason);
+            auto* rawRemoveBtn = card.removeBtn.get();
+            card.removeBtn->onClick = [this, r, rawRemoveBtn] { showRemoveMenu (r, rawRemoveBtn, false); };
             addChildComponent (*card.retestBtn);
             addChildComponent (*card.restoreBtn);
             addChildComponent (*card.keepBtn);
             addChildComponent (*card.copyBtn);
+            addChildComponent (*card.removeBtn);
             quarantineCards.push_back (std::move (card));
         }
     }
@@ -873,6 +944,201 @@ namespace ms::app
         studio.setMessage ("Copied diagnostics for " + r.name + " to the clipboard.");
     }
 
+    void ThirdPartyPluginsPage::selectPluginByPath (const juce::String& path)
+    {
+        selectedPathKey = engine::normalizePluginPathKey (path);
+        if (pluginList != nullptr)
+            pluginList->sync();
+        syncInspector();
+        repaint();
+    }
+
+    void ThirdPartyPluginsPage::showRemoveMenu (const RowModel& row, juce::Component* targetComponent, bool includeRowActions)
+    {
+        const auto elig = studio.evaluatePluginRemoval (row.path, row.stableId);
+        const auto trashName = engine::PluginRemovalOsAdapter::platformDefault().trashDisplayName();
+        const bool existsOnDisk = juce::File (row.path).exists();
+        const bool manageable = ! row.unsupported;
+
+        juce::PopupMenu menu;
+        if (includeRowActions && manageable)
+        {
+            menu.addItem (row.disabled ? "Enable plugin" : "Disable (block loading)", true, false,
+                          [safe = juce::Component::SafePointer<ThirdPartyPluginsPage> (this), path = row.path, sid = row.stableId, dis = row.disabled]
+                          {
+                              if (safe != nullptr)
+                                  safe->studio.setPluginDisabled (path, ! dis, sid);
+                          });
+            menu.addItem (row.hidden ? "Show in Browser & Picker" : "Hide from Browser & Picker", true, false,
+                          [safe = juce::Component::SafePointer<ThirdPartyPluginsPage> (this), path = row.path, sid = row.stableId, hid = row.hidden]
+                          {
+                              if (safe != nullptr)
+                                  safe->studio.setPluginHidden (path, ! hid, sid);
+                          });
+            menu.addItem ("Retest in isolation", ! studio.isScanningPlugins() && existsOnDisk, false,
+                          [safe = juce::Component::SafePointer<ThirdPartyPluginsPage> (this), path = row.path]
+                          {
+                              if (safe != nullptr)
+                                  safe->studio.retestPluginInIsolation (juce::File (path));
+                          });
+            menu.addSeparator();
+        }
+
+        if (! elig.eligibleForAnyRemoval)
+        {
+            menu.addItem (elig.ineligibleReason.isNotEmpty() ? elig.ineligibleReason
+                                                             : juce::String ("Removal is available only for Disabled, Failed or Quarantined plugins"),
+                          false, false, nullptr);
+        }
+        else
+        {
+            const auto uninstallLabel = elig.canUninstall
+                                            ? ("Uninstall... (" + elig.uninstallInfo.displayName + ")")
+                                            : ("Uninstall... (unavailable)");
+            menu.addItem (uninstallLabel, elig.canUninstall, false,
+                          [safe = juce::Component::SafePointer<ThirdPartyPluginsPage> (this), elig]
+                          {
+                              if (safe != nullptr)
+                                  safe->showRemovalConfirmation (engine::PluginRemovalAction::uninstall, elig);
+                          });
+
+            const auto trashLabel = elig.canMoveToTrash
+                                        ? ("Move to " + trashName + "...")
+                                        : ("Move to " + trashName + "... (use Uninstall or Reveal)");
+            menu.addItem (trashLabel, elig.canMoveToTrash, false,
+                          [safe = juce::Component::SafePointer<ThirdPartyPluginsPage> (this), elig]
+                          {
+                              if (safe != nullptr)
+                                  safe->showRemovalConfirmation (engine::PluginRemovalAction::moveToTrash, elig);
+                          });
+
+            menu.addItem ("Remove from list...", elig.canRemoveFromList, false,
+                          [safe = juce::Component::SafePointer<ThirdPartyPluginsPage> (this), elig]
+                          {
+                              if (safe != nullptr)
+                                  safe->showRemovalConfirmation (engine::PluginRemovalAction::removeFromList, elig);
+                          });
+        }
+
+        menu.addSeparator();
+        menu.addItem ("Reveal", existsOnDisk, false, [path = row.path] { juce::File (path).revealToUser(); });
+        menu.addItem ("Copy details", true, false,
+                      [safe = juce::Component::SafePointer<ThirdPartyPluginsPage> (this), row]
+                      {
+                          if (safe != nullptr)
+                              safe->copyPluginDetails (row);
+                      });
+
+        auto opts = juce::PopupMenu::Options();
+        if (targetComponent != nullptr)
+            opts = opts.withTargetComponent (targetComponent);
+        else
+            opts = opts.withTargetComponent (this).withMousePosition();
+        menu.showMenuAsync (opts);
+    }
+
+    void ThirdPartyPluginsPage::showRemovalConfirmation (engine::PluginRemovalAction action, const engine::PluginRemovalEligibility& elig)
+    {
+        const auto trashName = engine::PluginRemovalOsAdapter::platformDefault().trashDisplayName();
+        juce::String title, confirmLabel;
+        if (action == engine::PluginRemovalAction::uninstall)
+        {
+            title = "Open uninstaller for " + elig.name + "?";
+            confirmLabel = "Open Uninstaller";
+        }
+        else if (action == engine::PluginRemovalAction::moveToTrash)
+        {
+            title = "Move " + elig.name + " to the " + trashName + "?";
+            confirmLabel = "Move to " + trashName;
+        }
+        else
+        {
+            title = "Remove " + elig.name + " from plugin list?";
+            confirmLabel = "Remove from list";
+        }
+
+        const auto body = engine::formatRemovalConfirmationText (action, elig, trashName);
+        auto* box = new juce::AlertWindow (title, body, juce::MessageBoxIconType::WarningIcon, this);
+        // Cancel is added first as the safe default; Escape and closing the window cancel cleanly.
+        box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        box->addButton (confirmLabel, 1);
+        box->enterModalState (true, juce::ModalCallbackFunction::create (
+                                        [safe = juce::Component::SafePointer<ThirdPartyPluginsPage> (this), action, elig] (int result)
+                                        {
+                                            if (result == 1 && safe != nullptr)
+                                                safe->executeConfirmedRemoval (action, elig);
+                                        }),
+                              true);
+    }
+
+    void ThirdPartyPluginsPage::executeConfirmedRemoval (engine::PluginRemovalAction action, const engine::PluginRemovalEligibility& prechecked)
+    {
+        const auto res = studio.performPluginRemoval (action, prechecked);
+        if (res.status == engine::RemovalStatus::uninstallOpened)
+        {
+            pendingUninstallPaths.clear();
+            pendingUninstallPaths.add (prechecked.path);
+            for (const auto& sib : prechecked.siblingFormatPaths)
+            {
+                const auto colon = sib.indexOf (": ");
+                if (colon > 0)
+                    pendingUninstallPaths.addIfNotAlreadyThere (sib.substring (colon + 2));
+            }
+            bannerIsCatalogSyncRetry = false;
+            bannerActionBtn.setButtonText ("Check again");
+            bannerText = res.summary;
+        }
+        else if (res.status == engine::RemovalStatus::catalogSaveFailedAfterMove)
+        {
+            pendingUninstallPaths.clear();
+            bannerIsCatalogSyncRetry = true;
+            bannerActionBtn.setButtonText ("Refresh");
+            bannerText = res.summary;
+        }
+        else if (res.status != engine::RemovalStatus::succeeded && res.status != engine::RemovalStatus::cancelled)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, res.summary, res.detail);
+        }
+        refresh();
+    }
+
+    void ThirdPartyPluginsPage::reconcilePendingUninstall()
+    {
+        if (pendingUninstallPaths.isEmpty())
+            return;
+        const auto report = studio.reconcilePluginUninstall (pendingUninstallPaths);
+        bool anyRemaining = false;
+        for (const auto& item : report.items)
+            if (item.state == engine::ReconcileState::stillInstalled || item.state == engine::ReconcileState::removalPending)
+                anyRemaining = true;
+        if (! anyRemaining)
+        {
+            bannerText.clear();
+            pendingUninstallPaths.clear();
+        }
+        else
+        {
+            bannerText = report.summary + " Finish uninstalling externally, then click Check again.";
+        }
+        refresh();
+    }
+
+    void ThirdPartyPluginsPage::mouseDown (const juce::MouseEvent& e)
+    {
+        if (activeTab == SubTab::quarantine && e.mods.isPopupMenu())
+        {
+            for (const auto& card : quarantineCards)
+            {
+                if (card.bounds.contains (e.getPosition()))
+                {
+                    showRemoveMenu (card.row, nullptr, true);
+                    return;
+                }
+            }
+        }
+        juce::Component::mouseDown (e);
+    }
+
     int ThirdPartyPluginsPage::layout (int width)
     {
         const int innerW = std::max (420, width - padX * 2);
@@ -897,6 +1163,19 @@ namespace ms::app
         // Sub-tabs
         subTabs.setBounds (padX, y, innerW, 30);
         y += 40;
+
+        if (bannerText.isNotEmpty())
+        {
+            const int bannerH = 44;
+            bannerBounds = { padX, y, innerW, bannerH };
+            bannerDismissBtn.setBounds (padX + innerW - 76, y + 9, 68, 26);
+            bannerActionBtn.setBounds (padX + innerW - 182, y + 9, 100, 26);
+            y += bannerH + 10;
+        }
+        else
+        {
+            bannerBounds = {};
+        }
 
         if (activeTab == SubTab::plugins)
         {
@@ -929,14 +1208,14 @@ namespace ms::app
             {
                 pluginList->setBounds (padX, y, innerW, 220);
                 y += 230;
-                inspectorBox.setBounds (padX, y, innerW, 250);
-                y += 262;
+                inspectorBox.setBounds (padX, y, innerW, 286);
+                y += 298;
             }
             else
             {
                 const int inspW = 248;
                 const int listW = innerW - inspW - 12;
-                const int splitH = 380;
+                const int splitH = 408;
                 pluginList->setBounds (padX, y, listW, splitH);
                 inspectorBox.setBounds (padX + listW + 12, y, inspW, splitH);
                 y += splitH + 16;
@@ -946,7 +1225,7 @@ namespace ms::app
             inspTitle.setBounds (ir.removeFromTop (20));
             inspSub.setBounds (ir.removeFromTop (16));
             ir.removeFromTop (6);
-            const int metaH = std::max (54, ir.getHeight() - 160);
+            const int metaH = std::max (54, ir.getHeight() - 192);
             inspMeta.setBounds (ir.removeFromTop (metaH));
             ir.removeFromTop (6);
             flagHidden.setBounds (ir.removeFromTop (24));
@@ -962,6 +1241,8 @@ namespace ms::app
             inspRevealBtn.setBounds (row2.removeFromLeft (row2.getWidth() / 2 - 3));
             row2.removeFromLeft (6);
             inspCopyBtn.setBounds (row2);
+            ir.removeFromTop (6);
+            inspRemoveBtn.setBounds (ir.removeFromTop (26));
         }
         else if (activeTab == SubTab::scan)
         {
@@ -1018,6 +1299,7 @@ namespace ms::app
             toggleSafeModeBtn.setBounds (padX + innerW - 188, y + 19, 176, 28);
             y += 80;
 
+            const bool compactQ = innerW < 560;
             if (quarantineCards.empty())
             {
                 y += 64;
@@ -1026,15 +1308,48 @@ namespace ms::app
             {
                 for (auto& card : quarantineCards)
                 {
-                    card.bounds = { padX, y, innerW, 114 };
+                    const int cardH = compactQ ? 146 : 114;
+                    card.bounds = { padX, y, innerW, cardH };
                     int bx = padX + 12;
-                    const int by = y + 76;
-                    card.retestBtn->setBounds (bx, by, 134, 26); bx += 140;
-                    card.restoreBtn->setBounds (bx, by, 76, 26); bx += 82;
-                    card.keepBtn->setBounds (bx, by, 102, 26); bx += 108;
-                    card.copyBtn->setBounds (bx, by, 96, 26);
-                    y += 126;
+                    int by = y + 76;
+                    card.retestBtn->setBounds (bx, by, 130, 26); bx += 136;
+                    card.restoreBtn->setBounds (bx, by, 72, 26); bx += 78;
+                    card.keepBtn->setBounds (bx, by, 98, 26); bx += 104;
+                    if (compactQ)
+                    {
+                        bx = padX + 12;
+                        by += 32;
+                    }
+                    card.copyBtn->setBounds (bx, by, 92, 26); bx += 98;
+                    card.removeBtn->setBounds (bx, by, 84, 26);
+                    y += cardH + 12;
                 }
+            }
+
+            if (! retainedBlockedEntries.empty())
+            {
+                y += 22; // heading
+                const int rh = static_cast<int> (retainedBlockedEntries.size()) * 40 + 12;
+                retainedBounds = { padX, y, innerW, rh };
+                y += rh + 12;
+            }
+            else
+            {
+                retainedBounds = {};
+            }
+
+            const auto& hist = studio.pluginPolicy().removalHistory();
+            if (! hist.empty())
+            {
+                y += 22; // heading
+                const int shownHist = std::min (static_cast<int> (hist.size()), 8);
+                const int hh = shownHist * 36 + 12;
+                historyBounds = { padX, y, innerW, hh };
+                y += hh + 12;
+            }
+            else
+            {
+                historyBounds = {};
             }
             y += 16;
         }
@@ -1057,6 +1372,18 @@ namespace ms::app
         g.drawFittedText ("Scan, organize, hide, disable and recover external VST3, CLAP, AU and LV2 plugins. "
                           "Built-in Mr plugins stay managed separately and are never hidden or quarantined here.",
                           padX, padTop + 30, innerW, 30, juce::Justification::topLeft, 2);
+
+        if (! bannerBounds.isEmpty() && bannerText.isNotEmpty())
+        {
+            g.setColour (colour::warning.withAlpha (0.14f));
+            g.fillRoundedRectangle (bannerBounds.toFloat(), size::radiusSmall);
+            g.setColour (colour::warning.withAlpha (0.65f));
+            g.drawRoundedRectangle (bannerBounds.toFloat().reduced (0.5f), size::radiusSmall, 1.0f);
+            g.setColour (colour::text);
+            g.setFont (font (type::caption, Weight::medium));
+            g.drawFittedText (bannerText, bannerBounds.reduced (12, 4).withTrimmedRight (188),
+                              juce::Justification::centredLeft, 2);
+        }
 
         if (activeTab == SubTab::plugins)
         {
@@ -1205,6 +1532,75 @@ namespace ms::app
                 g.setColour (colour::textFaint);
                 g.setFont (monoFont (type::caption - 0.5f));
                 g.drawText (card.row.path, area.removeFromTop (18), juce::Justification::centredLeft, true);
+            }
+
+            if (! retainedBounds.isEmpty() && ! retainedBlockedEntries.empty())
+            {
+                g.setColour (colour::textDim);
+                g.setFont (font (type::caption, Weight::semibold));
+                g.drawText ("RETAINED SAFETY RECORDS (REMOVED FROM CATALOG)", padX, retainedBounds.getY() - 18, innerW, 16, juce::Justification::centredLeft);
+                g.setColour (colour::canvas);
+                g.fillRoundedRectangle (retainedBounds.toFloat(), size::radiusSmall);
+                g.setColour (colour::hairline);
+                g.drawRoundedRectangle (retainedBounds.toFloat().reduced (0.5f), size::radiusSmall, 1.0f);
+                for (int i = 0; i < static_cast<int> (retainedBlockedEntries.size()); ++i)
+                {
+                    const auto& pe = retainedBlockedEntries[static_cast<size_t> (i)];
+                    auto row = juce::Rectangle<int> (retainedBounds.getX() + 10, retainedBounds.getY() + 6 + i * 40,
+                                                     retainedBounds.getWidth() - 20, 38);
+                    if (i > 0)
+                    {
+                        g.setColour (colour::hairline);
+                        g.fillRect (row.getX(), row.getY() - 2, row.getWidth(), 1);
+                    }
+                    const auto label = pe.quarantined ? juce::String ("Retained block") : juce::String ("Retained disabled");
+                    drawStatusPill (g, row.removeFromRight (114).withSizeKeepingCentre (110, 18), label, pe.quarantined ? "quarantined" : "disabled");
+                    const auto name = juce::File (pe.path).getFileNameWithoutExtension();
+                    const auto reason = pe.quarantined
+                                            ? (pe.quarantineDetail.isNotEmpty() ? pe.quarantineDetail : engine::quarantineReasonLabel (pe.quarantineReason))
+                                            : juce::String ("Disabled by user (block persists if restored and rescanned).");
+                    g.setColour (colour::text);
+                    g.setFont (font (type::caption, Weight::semibold));
+                    g.drawText (name + "  -  " + reason, row.removeFromTop (18), juce::Justification::centredLeft, true);
+                    g.setColour (colour::textFaint);
+                    g.setFont (monoFont (type::caption - 0.5f));
+                    g.drawText (pe.path, row, juce::Justification::centredLeft, true);
+                }
+            }
+
+            const auto& hist = studio.pluginPolicy().removalHistory();
+            if (! historyBounds.isEmpty() && ! hist.empty())
+            {
+                g.setColour (colour::textDim);
+                g.setFont (font (type::caption, Weight::semibold));
+                g.drawText ("LOCAL REMOVAL HISTORY", padX, historyBounds.getY() - 18, innerW, 16, juce::Justification::centredLeft);
+                g.setColour (colour::canvas);
+                g.fillRoundedRectangle (historyBounds.toFloat(), size::radiusSmall);
+                g.setColour (colour::hairline);
+                g.drawRoundedRectangle (historyBounds.toFloat().reduced (0.5f), size::radiusSmall, 1.0f);
+                const int shownHist = std::min (static_cast<int> (hist.size()), 8);
+                for (int i = 0; i < shownHist; ++i)
+                {
+                    const auto& rec = hist[static_cast<size_t> (i)];
+                    auto row = juce::Rectangle<int> (historyBounds.getX() + 10, historyBounds.getY() + 6 + i * 36,
+                                                     historyBounds.getWidth() - 20, 34);
+                    if (i > 0)
+                    {
+                        g.setColour (colour::hairline);
+                        g.fillRect (row.getX(), row.getY() - 2, row.getWidth(), 1);
+                    }
+                    drawStatusPill (g, row.removeFromRight (92).withSizeKeepingCentre (88, 18), rec.result,
+                                    rec.result == "succeeded" || rec.result == "absent" ? "ready"
+                                    : rec.result == "blocked" || rec.result == "failed" ? "failed"
+                                                                                        : "disabled");
+                    g.setColour (colour::text);
+                    g.setFont (font (type::caption, Weight::medium));
+                    g.drawText (rec.timestampUtc.substring (0, 19) + "  |  " + rec.action + "  |  " + rec.name + " (" + rec.format + ")",
+                                row.removeFromTop (16), juce::Justification::centredLeft, true);
+                    g.setColour (colour::textDim);
+                    g.setFont (font (type::caption - 0.5f));
+                    g.drawText (rec.detail, row, juce::Justification::centredLeft, true);
+                }
             }
         }
     }

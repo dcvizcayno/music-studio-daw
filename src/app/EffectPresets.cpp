@@ -35,6 +35,7 @@ namespace ms::app::effectPresets
             case dsp::EffectType::spaceReverb:     oldName = "Space reverb"; break;
             case dsp::EffectType::echoDelay:       oldName = "Echo delay"; break;
             case dsp::EffectType::mrToneEq:        oldName = "MrTone EQ"; break;
+            case dsp::EffectType::mrAutoPitch:     oldName = "Mr AutoPitch"; break;
             default: break;
         }
         return oldName != nullptr ? libraryFolder.getChildFile ("Presets").getChildFile (oldName) : juce::File();

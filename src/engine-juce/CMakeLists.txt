@@ -10,6 +10,7 @@ add_library(ms_engine_juce STATIC
     src/plugins/PluginLoadMarker.cpp
     src/plugins/PluginLoader.cpp
     src/plugins/PluginPolicy.cpp
+    src/plugins/PluginRemoval.cpp
     src/project/BuiltInInstruments.cpp
     src/project/DiskAudio.cpp
     src/project/ProjectPlayer.cpp

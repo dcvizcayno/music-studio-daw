@@ -173,9 +173,15 @@ namespace ms::engine
     {
         int n = 0;
         for (const auto& [k, e] : map)
-            if (e.quarantined)
+            if (e.quarantined && ! e.removedFromCatalog)
                 ++n;
         return n;
+    }
+
+    bool PluginPolicy::isRemovedFromCatalog (const juce::String& path, const juce::String& stableId) const
+    {
+        const auto* e = find (path, stableId);
+        return e != nullptr && e->removedFromCatalog;
     }
 
     PluginPolicyEntry& PluginPolicy::ensureEntry (const juce::String& path, const juce::String& stableId)
@@ -252,6 +258,37 @@ namespace ms::engine
         it->second.quarantinedSize = 0;
         pruneIfDefault (key);
         return true;
+    }
+
+    bool PluginPolicy::setRemovedFromCatalog (const juce::String& path, bool removed, const juce::String& stableId)
+    {
+        const auto key = resolveKey (path, stableId);
+        if (key.isEmpty())
+            return false;
+        if (! removed)
+        {
+            const auto it = map.find (key);
+            if (it == map.end() || ! it->second.removedFromCatalog)
+                return false;
+            it->second.removedFromCatalog = false;
+            pruneIfDefault (key);
+            return true;
+        }
+        auto& e = ensureEntry (path, stableId);
+        if (e.removedFromCatalog)
+            return false;
+        e.removedFromCatalog = true;
+        return true;
+    }
+
+    void PluginPolicy::recordRemoval (PluginRemovalRecord record)
+    {
+        if (record.timestampUtc.isEmpty())
+            record.timestampUtc = utcNowIso8601();
+        record.detail = record.detail.substring (0, 600);
+        history.insert (history.begin(), std::move (record));
+        if (history.size() > maxRemovalHistory)
+            history.resize (maxRemovalHistory);
     }
 
     bool PluginPolicy::addCollection (const juce::String& raw)
@@ -398,6 +435,8 @@ namespace ms::engine
                 if (e.quarantinedMtime != 0) o->setProperty ("quarantinedMtime", e.quarantinedMtime);
                 if (e.quarantinedSize != 0) o->setProperty ("quarantinedSize", e.quarantinedSize);
             }
+            if (e.removedFromCatalog)
+                o->setProperty ("removedFromCatalog", true);
             if (! e.collections.isEmpty())
             {
                 juce::Array<juce::var> arr;
@@ -408,6 +447,26 @@ namespace ms::engine
             pluginsObj->setProperty (juce::Identifier (k), juce::var (o));
         }
         root->setProperty ("plugins", juce::var (pluginsObj));
+
+        if (! history.empty())
+        {
+            juce::Array<juce::var> histArr;
+            for (const auto& rec : history)
+            {
+                auto* h = new juce::DynamicObject();
+                h->setProperty ("timestampUtc", rec.timestampUtc);
+                h->setProperty ("action", rec.action);
+                h->setProperty ("path", rec.path);
+                h->setProperty ("name", rec.name);
+                if (rec.vendor.isNotEmpty())   h->setProperty ("vendor", rec.vendor);
+                if (rec.format.isNotEmpty())   h->setProperty ("format", rec.format);
+                if (rec.stableId.isNotEmpty()) h->setProperty ("stableId", rec.stableId);
+                h->setProperty ("result", rec.result);
+                if (rec.detail.isNotEmpty())   h->setProperty ("detail", rec.detail);
+                histArr.add (juce::var (h));
+            }
+            root->setProperty ("removalHistory", histArr);
+        }
         return juce::var (root);
     }
 
@@ -443,6 +502,7 @@ namespace ms::engine
                 e.quarantinedAtUtc = prop.value.getProperty ("quarantinedAtUtc", {}).toString().substring (0, 64);
                 e.quarantinedMtime = static_cast<juce::int64> (prop.value.getProperty ("quarantinedMtime", 0));
                 e.quarantinedSize = static_cast<juce::int64> (prop.value.getProperty ("quarantinedSize", 0));
+                e.removedFromCatalog = static_cast<bool> (prop.value.getProperty ("removedFromCatalog", false));
                 if (const auto* arr = prop.value.getProperty ("collections", {}).getArray())
                     for (const auto& item : *arr)
                         if (item.isString())
@@ -459,6 +519,29 @@ namespace ms::engine
                     p.map[key] = std::move (e);
             }
         }
+
+        if (const auto* hist = v["removalHistory"].getArray())
+        {
+            for (const auto& item : *hist)
+            {
+                if (! item.isObject())
+                    continue;
+                PluginRemovalRecord rec;
+                rec.timestampUtc = item.getProperty ("timestampUtc", {}).toString().substring (0, 64);
+                rec.action = item.getProperty ("action", {}).toString().substring (0, 32);
+                rec.path = item.getProperty ("path", {}).toString().substring (0, 4096);
+                rec.name = item.getProperty ("name", {}).toString().substring (0, 256);
+                rec.vendor = item.getProperty ("vendor", {}).toString().substring (0, 256);
+                rec.format = item.getProperty ("format", {}).toString().substring (0, 64);
+                rec.stableId = item.getProperty ("stableId", {}).toString().substring (0, 256);
+                rec.result = item.getProperty ("result", {}).toString().substring (0, 64);
+                rec.detail = item.getProperty ("detail", {}).toString().substring (0, 600);
+                if (rec.action.isNotEmpty() && rec.path.isNotEmpty())
+                    p.history.push_back (std::move (rec));
+                if (p.history.size() >= maxRemovalHistory)
+                    break;
+            }
+        }
         return p;
     }
 
@@ -466,6 +549,7 @@ namespace ms::engine
     {
         collections.clear();
         map.clear();
+        history.clear();
         if (! file.existsAsFile())
             return juce::Result::ok();
         if (file.getSize() > 16 * 1024 * 1024)

@@ -129,6 +129,7 @@ add_executable(ms_dsp_tests
     dsp/MrTremoloTests.cpp
     dsp/MrTunerTests.cpp
     dsp/MrUtilityTests.cpp
+    dsp/VocalPitchEditorTests.cpp
     dsp/StudioEqTests.cpp
     dsp/StudioEqPresetsTests.cpp
     dsp/AudioLogTests.cpp
@@ -140,8 +141,8 @@ target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 catch_discover_tests(ms_dsp_tests)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
-add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp)
-target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools Catch2::Catch2WithMain)
+add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp)
+target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools ms_songfile ms_audioedit Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
 
 # Video through the user's FFmpeg (skipped where FFmpeg is not installed), and the song's video key.

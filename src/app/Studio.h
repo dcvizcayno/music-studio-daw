@@ -15,6 +15,7 @@
 #include <ms/engine/PluginCatalog.h>
 #include <ms/engine/PluginLoadMarker.h>
 #include <ms/engine/PluginPolicy.h>
+#include <ms/engine/PluginRemoval.h>
 #include <ms/model/Project.h>
 #include <ms/model/Recording.h>
 #include <ms/model/Scales.h>
@@ -137,6 +138,42 @@ namespace ms::app
         [[nodiscard]] bool lastPluginScanTruncated() const noexcept { return scanTruncated; }
         [[nodiscard]] const std::vector<engine::ScanRootStatus>& lastPluginScanRoots() const noexcept { return lastScanRoots; }
 
+        // Third-party plugin removal & cleanup (ADR-0149 Addendum)
+        /** RAII guard that marks an offline export or freeze job active so plugin removal is blocked while rendering. */
+        struct ScopedRenderJob
+        {
+            explicit ScopedRenderJob (std::atomic<int>* c = nullptr) noexcept : counter (c)
+            {
+                if (counter != nullptr) counter->fetch_add (1, std::memory_order_relaxed);
+            }
+            ScopedRenderJob (ScopedRenderJob&& other) noexcept : counter (other.counter) { other.counter = nullptr; }
+            ScopedRenderJob& operator= (ScopedRenderJob&& other) noexcept
+            {
+                if (this != &other) { release(); counter = other.counter; other.counter = nullptr; }
+                return *this;
+            }
+            ~ScopedRenderJob() { release(); }
+            void release() noexcept
+            {
+                if (counter != nullptr) { counter->fetch_sub (1, std::memory_order_relaxed); counter = nullptr; }
+            }
+            ScopedRenderJob (const ScopedRenderJob&) = delete;
+            ScopedRenderJob& operator= (const ScopedRenderJob&) = delete;
+            std::atomic<int>* counter = nullptr;
+        };
+        [[nodiscard]] ScopedRenderJob beginExternalRenderJob() noexcept { return ScopedRenderJob (&activeRenderJobs); }
+        [[nodiscard]] bool isRenderingOrFreezing() const noexcept { return activeRenderJobs.load (std::memory_order_relaxed) > 0; }
+        /** Optional UI hook reporting whether an editor window for `normalizedPathKey` is currently open. */
+        std::function<bool (const juce::String& normalizedPathKey)> isPluginEditorOpen;
+
+        [[nodiscard]] engine::PluginRemovalBusyState pluginRemovalBusyStateFor (const juce::String& path) const;
+        [[nodiscard]] engine::PluginRemovalEligibility evaluatePluginRemoval (const juce::String& path, const juce::String& stableId = {}) const;
+        [[nodiscard]] engine::PluginRemovalResult performPluginRemoval (engine::PluginRemovalAction action,
+                                                                        const engine::PluginRemovalEligibility& prechecked);
+        [[nodiscard]] engine::UninstallReconcileReport reconcilePluginUninstall (const juce::StringArray& pathsToCheck);
+        /** Retries persisting plugin-cache.json and notifies listeners without repeating any filesystem deletion. */
+        bool refreshPluginCatalogPersistence();
+
         // Browser (ADR-0066)
         /** Starred items and tags, kept in "browser.json" beside the app settings. */
         [[nodiscard]] browser::Library& browserLibrary() noexcept { return library; }
@@ -255,6 +292,28 @@ namespace ms::app
             return audioBoard.sampleRate > 0.0 ? audioBoard.audio.getNumSamples() / audioBoard.sampleRate : 0.0;
         }
         [[nodiscard]] juce::File audioEditsFolder() const { return recordingsFolder().getChildFile ("Edits"); }
+        [[nodiscard]] juce::File pitchTuneEditsFolder() const { return audioEditsFolder().getChildFile ("PitchTune"); }
+        [[nodiscard]] static juce::File pitchAnalysisCacheFolder();
+
+        // Mr Vocal PitchTune Note Editor & Hybrid Audition (ADR-0150, Stage B)
+        /** Opens the expandable Note Editor window for `clipId` (optional `preferredLiveEffectId`). */
+        std::function<void (model::Id clipId, model::Id preferredLiveEffectId)> onOpenVocalPitchEditor;
+        /** Commits a rendered Vocal PitchTune edit to `clipId` as one undo step. Validates clip,
+            source file identity, and monotonic `expectedRevision` to reject stale background renders. */
+        core::Result applyPitchTuneEdit (model::Id clipId, model::PitchTuneEdit edit,
+                                         const juce::File& renderedWav, std::uint64_t expectedRevision);
+        /** Reverts `clipId` back to its immutable original `sourceFile` as one undo step. */
+        core::Result revertClipPitchTune (model::Id clipId);
+        /** Replaces a comp piece with a standalone audio clip copy of its take slice (one undo step)
+            so Note Editor can edit it without mutating the take group's raw take. */
+        model::Id detachCompClipForPitchTune (model::Id clipId);
+        /** Transient hybrid audition override (Original / Edited / Edited + Live). Never marks the
+            song dirty, never creates an undo step, and never alters offline export. */
+        void setPitchTuneAudition (engine::ProjectPlayer::PitchTuneAudition audition);
+        void clearPitchTuneAudition();
+        [[nodiscard]] engine::ProjectPlayer::PitchTuneAudition pitchTuneAudition() const;
+        [[nodiscard]] ScopedRenderJob beginPitchTuneRenderJob() noexcept { return ScopedRenderJob (&activePitchTuneRenders); }
+        [[nodiscard]] bool isPitchTuneRendering() const noexcept { return activePitchTuneRenders.load (std::memory_order_relaxed) > 0; }
 
         /** Moves an instrument's left-hand notes to a new copy of it (one undo step). */
         model::Id splitIntoHands (model::Id instrumentId);
@@ -773,6 +832,10 @@ namespace ms::app
         std::unique_ptr<juce::Thread> retestThread;
         std::shared_ptr<std::atomic<bool>> studioAlive = std::make_shared<std::atomic<bool>> (true);
         std::atomic<bool> retestRunning { false };
+        std::atomic<int> activeRenderJobs { 0 };
+        std::atomic<int> activePitchTuneRenders { 0 };
+        std::uint64_t catalogRemovalEpoch = 0;
+        std::set<juce::String> removedSinceLastScan;
         juce::String scanStatus;
         bool scanAgain = false, scanAgainEverything = false;
         void applyPluginLoadPolicy();

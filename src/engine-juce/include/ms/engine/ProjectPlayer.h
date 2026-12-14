@@ -287,6 +287,25 @@ namespace ms::engine
             Safe Song Recovery, and optional durable load-marker callbacks). Message thread. */
         void setPluginLoadPolicy (PluginLoadPolicy policy);
 
+        /** Transient non-destructive audition override for Mr Vocal PitchTune Note Editor
+            (Original / Edited / Edited + Live, ADR-0150). Never mutates saved project state
+            and never affects offline export/freeze. Message thread. */
+        struct PitchTuneAudition
+        {
+            model::Id clipId = model::invalidId;          ///< audio clip whose file is transiently overridden
+            std::string fileOverride;                      ///< UTF-8 path; empty = use clip's audioFile
+            model::Id bypassEffectId = model::invalidId;   ///< Live PitchTune insert transiently bypassed
+            model::Id enableEffectId = model::invalidId;   ///< Live PitchTune insert transiently forced active
+            bool operator== (const PitchTuneAudition&) const = default;
+            [[nodiscard]] bool active() const noexcept
+            {
+                return clipId != model::invalidId || bypassEffectId != model::invalidId || enableEffectId != model::invalidId;
+            }
+        };
+        void setPitchTuneAudition (PitchTuneAudition audition);
+        void clearPitchTuneAudition();
+        [[nodiscard]] PitchTuneAudition pitchTuneAudition() const;
+
         /** Frees snapshots the audio thread no longer uses. Call from a UI timer. */
         void collectGarbage();
 
@@ -452,6 +471,7 @@ namespace ms::engine
         std::vector<std::string> loadProblems;
         std::vector<std::string> skippedPluginList;
         PluginLoadPolicy pluginLoadPolicy;
+        PitchTuneAudition pitchAudition;
         juce::AudioFormatManager formats;
 
         std::unique_ptr<Snapshot> owned;                                // the published snapshot

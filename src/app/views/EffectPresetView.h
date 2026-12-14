@@ -55,6 +55,7 @@ namespace ms::app
             juce::String name, group, description;
             std::vector<float> values;   ///< in paramSpecs order
             bool keepOutput = false;     ///< built-in Studio EQ presets leave the output level alone
+            bool keepPitchKey = false;   ///< built-in Mr Vocal PitchTune character presets preserve key, scale, link and refHz
             juce::File file;             ///< a user preset's file
         };
 

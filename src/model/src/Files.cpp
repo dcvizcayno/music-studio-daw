@@ -16,6 +16,11 @@ namespace ms::model::files
         {
             visitPath (c.audioFile, visit);
             visitPath (c.tempoSourceFile, visit);
+            if (c.pitchEdit)
+            {
+                visitPath (c.pitchEdit->sourceFile, visit);
+                visitPath (c.pitchEdit->renderedFile, visit);
+            }
         }
 
         void visitTracks (std::vector<Track>& tracks, const std::function<void (std::string&)>& visit)

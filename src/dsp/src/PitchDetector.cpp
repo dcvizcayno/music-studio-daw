@@ -68,6 +68,13 @@ namespace ms::dsp
     bool PitchDetector::analyzeRaw (const float* samples, int numSamples,
                                     double& frequencyHzOut, float& confidenceOut, float& rmsDbOut) noexcept
     {
+        return analyzeRawBounded (samples, numSamples, 0.0, 0.0, frequencyHzOut, confidenceOut, rmsDbOut);
+    }
+
+    bool PitchDetector::analyzeRawBounded (const float* samples, int numSamples,
+                                           double minHz, double maxHz,
+                                           double& frequencyHzOut, float& confidenceOut, float& rmsDbOut) noexcept
+    {
         frequencyHzOut = 0.0;
         confidenceOut = 0.0f;
         rmsDbOut = -120.0f;
@@ -78,8 +85,14 @@ namespace ms::dsp
         const int useN = std::min (numSamples, frameSize);
         const float* x = samples + (numSamples - useN);
         const int w = std::min (halfWindow, useN / 2);
-        const int effectiveMaxLag = std::min (maxLag, useN - w - 1);
-        if (effectiveMaxLag <= minLag + 2)
+        const int searchMinLag = (maxHz > 0.0)
+                                     ? std::max (minLag, static_cast<int> (std::floor (sampleRate / maxHz)))
+                                     : minLag;
+        const int boundMaxLag = (minHz > 0.0)
+                                    ? std::min (maxLag, static_cast<int> (std::ceil (sampleRate / minHz)))
+                                    : maxLag;
+        const int effectiveMaxLag = std::min (boundMaxLag, useN - w - 1);
+        if (effectiveMaxLag <= searchMinLag + 2)
             return false;
 
         // Compute DC mean and RMS energy gate (-54 dBFS threshold clears stale notes cleanly)
@@ -155,7 +168,7 @@ namespace ms::dsp
         constexpr double fallbackThreshold = 0.30;
         int bestTau = -1;
 
-        for (int tau = minLag; tau <= effectiveMaxLag; ++tau)
+        for (int tau = searchMinLag; tau <= effectiveMaxLag; ++tau)
         {
             if (cmndf[static_cast<size_t> (tau)] < primaryThreshold)
             {
@@ -170,7 +183,7 @@ namespace ms::dsp
         if (bestTau < 0)
         {
             double bestVal = fallbackThreshold;
-            for (int tau = minLag; tau <= effectiveMaxLag; ++tau)
+            for (int tau = searchMinLag; tau <= effectiveMaxLag; ++tau)
             {
                 if (cmndf[static_cast<size_t> (tau)] < bestVal)
                 {
@@ -180,7 +193,7 @@ namespace ms::dsp
             }
         }
 
-        if (bestTau <= minLag || bestTau >= effectiveMaxLag)
+        if (bestTau <= searchMinLag || bestTau >= effectiveMaxLag)
             return false;
 
         // Parabolic interpolation around bestTau on cmndf for sub-sample precision

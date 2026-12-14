@@ -17,13 +17,81 @@ namespace ms::dsp::mrAutoPitch
         constexpr double twoPi = 2.0 * std::numbers::pi;
         constexpr int analysisHopSamples = 256;
 
-        constexpr std::array<std::uint16_t, 5> baseScaleMasks {
+        // 0: Chromatic, 1: Major, 2: Minor, 3: Pent Major, 4: Pent Minor, 5: Custom (unused here), 6: Harmonic Minor
+        constexpr std::array<std::uint16_t, 7> baseScaleMasks {
             0b111111111111u,   // 0: Chromatic (all 12)
-            0b101010110101u,   // 1: Major       (0,2,4,5,7,9,11)
-            0b010110101101u,   // 2: Minor       (0,2,3,5,7,8,10)
-            0b001010010101u,   // 3: Pent Major  (0,2,4,7,9)
-            0b010010101001u    // 4: Pent Minor  (0,3,5,7,10)
+            0b101010110101u,   // 1: Major          (0,2,4,5,7,9,11)
+            0b010110101101u,   // 2: Natural Minor  (0,2,3,5,7,8,10)
+            0b001010010101u,   // 3: Pent Major     (0,2,4,7,9)
+            0b010010101001u,   // 4: Pent Minor     (0,3,5,7,10)
+            0b111111111111u,   // 5: Custom fallback
+            0b100110101101u    // 6: Harmonic Minor (0,2,3,5,7,8,11)
         };
+
+        // Pack LinkedSongKey into one lock-free uint32_t:
+        // bits 0..11: 12-bit allowed pitch-class mask
+        // bits 12..15: tonic (0..11)
+        // bits 16..19: modeId (0..9)
+        // bit 20: hasSongKey (0 or 1)
+        constexpr std::uint32_t packLinkedSongKey (bool hasKey, int tonic, int modeId, std::uint16_t mask) noexcept
+        {
+            const std::uint32_t m = static_cast<std::uint32_t> (mask & 0x0FFFu);
+            const std::uint32_t t = static_cast<std::uint32_t> (((tonic % 12) + 12) % 12);
+            const std::uint32_t md = static_cast<std::uint32_t> (std::clamp (modeId, 0, 15));
+            const std::uint32_t hk = hasKey ? 1u : 0u;
+            return m | (t << 12u) | (md << 16u) | (hk << 20u);
+        }
+
+        constexpr LinkedSongKey unpackLinkedSongKey (std::uint32_t packed) noexcept
+        {
+            LinkedSongKey out;
+            out.mask = static_cast<std::uint16_t> (packed & 0x0FFFu);
+            if (out.mask == 0)
+                out.mask = 0x0FFFu;
+            out.tonic = static_cast<int> ((packed >> 12u) & 0x0Fu) % 12;
+            out.modeId = static_cast<int> ((packed >> 16u) & 0x0Fu);
+            out.hasSongKey = ((packed >> 20u) & 1u) != 0;
+            return out;
+        }
+
+        void voiceRangeBounds (int rangeChoice, double& minHz, double& maxHz) noexcept
+        {
+            switch (rangeChoice)
+            {
+                case 1:  minHz = 65.0;  maxHz = 550.0;  break;   // Low
+                case 2:  minHz = 110.0; maxHz = 900.0;  break;   // Mid
+                case 3:  minHz = 180.0; maxHz = 1600.0; break;   // High
+                default: minHz = 65.0;  maxHz = 1400.0; break;   // Auto
+            }
+        }
+
+        /** Fast unvoiced/sibilant detector: returns true when the frame looks like a breath,
+            unvoiced consonant ('S', 'T', 'F', 'SH'), or plosive noise burst. */
+        bool isLikelyUnvoicedSibilant (const float* x, int n, double sr) noexcept
+        {
+            if (x == nullptr || n < 64)
+                return true;
+            int zcr = 0;
+            double totalEnergy = 0.0;
+            double hfEnergy = 0.0;
+            float prev = x[0];
+            for (int i = 1; i < n; ++i)
+            {
+                const float cur = x[i];
+                if ((cur >= 0.0f && prev < 0.0f) || (cur < 0.0f && prev >= 0.0f))
+                    ++zcr;
+                totalEnergy += static_cast<double> (cur) * static_cast<double> (cur);
+                const double diff = static_cast<double> (cur - prev);
+                hfEnergy += diff * diff;
+                prev = cur;
+            }
+            if (totalEnergy < 1.0e-10)
+                return true;
+            const double zcrHz = static_cast<double> (zcr) * sr / (2.0 * static_cast<double> (n));
+            const double hfRatio = hfEnergy / totalEnergy;
+            // Sibilants ('S'/'SH') and unvoiced bursts have high zero-crossing rate (> 3.2 kHz) and strong HF diff energy.
+            return zcrHz > 3200.0 && hfRatio > 0.65;
+        }
 
         struct RingBuf
         {
@@ -105,6 +173,16 @@ namespace ms::dsp::mrAutoPitch
                 return reportedLatencySamples;
             }
 
+            void setLinkedSongKey (bool hasKey, int tonic, int modeId, std::uint16_t mask) noexcept
+            {
+                linkedKeyPacked.store (packLinkedSongKey (hasKey, tonic, modeId, mask), std::memory_order_release);
+            }
+
+            [[nodiscard]] LinkedSongKey getLinkedSongKey() const noexcept
+            {
+                return unpackLinkedSongKey (linkedKeyPacked.load (std::memory_order_acquire));
+            }
+
             void prepare (double sr, int) override
             {
                 sampleRate = (std::isfinite (sr) && sr >= 22050.0) ? sr : 48000.0;
@@ -118,6 +196,7 @@ namespace ms::dsp::mrAutoPitch
                 bufR.allocate (ringNeeded);
                 bufMono.allocate (ringNeeded);
                 wetMixGlide.prepare (sampleRate, 5.0f);
+                outGainGlide.prepare (sampleRate, 6.0f);
                 reset();
             }
 
@@ -128,6 +207,7 @@ namespace ms::dsp::mrAutoPitch
                 bufMono.clear();
                 std::fill (analysisFrame.begin(), analysisFrame.end(), 0.0f);
                 wetMixGlide.reset();
+                outGainGlide.reset();
                 samplesSinceHop = 0;
                 totalSamples = 0;
                 pitchPhase = 0.0;
@@ -139,7 +219,25 @@ namespace ms::dsp::mrAutoPitch
                 voicedState = false;
                 lastConfidence = 0.0f;
                 lastDetectedMidi = -1.0f;
-                publishTelemetry();
+                prevHopMidi = -1.0;
+                slowBaselineMidi = -1.0;
+                sustainHoldSec = 0.0;
+                octavePendingCount = 0;
+                octavePendingMidi = -1.0;
+                vibWrite = 0;
+                vibCount = 0;
+                vibHistory.fill (0.0f);
+                vibratoScore = 0.0f;
+                multiVoiceFrames = 0;
+                traceWrite.store (0, std::memory_order_relaxed);
+                traceTotal.store (0, std::memory_order_relaxed);
+                for (auto& slot : traceRing)
+                {
+                    slot.voiced.store (false, std::memory_order_relaxed);
+                    slot.inMidi.store (-1.0f, std::memory_order_relaxed);
+                    slot.tgtMidi.store (-1.0f, std::memory_order_relaxed);
+                }
+                publishTelemetry (true, false, 0x0FFFu);
             }
 
             void process (float* left, float* right, int numSamples,
@@ -150,28 +248,51 @@ namespace ms::dsp::mrAutoPitch
                 if (analysisFrame.empty())
                     return;
 
-                const int keyRoot = std::clamp (static_cast<int> (std::lround (param (keyIndex))), 0, 11);
-                const int scaleCh = std::clamp (static_cast<int> (std::lround (param (scaleIndex))), 0, 5);
-                std::uint16_t mask = 0;
-                if (scaleCh == 5)
+                // Resolve effective allowed-note mask atomically once at block boundary.
+                const bool followSong = param (followSongKeyIndex) >= 0.5f;
+                const LinkedSongKey linked = unpackLinkedSongKey (linkedKeyPacked.load (std::memory_order_acquire));
+
+                std::uint16_t mask = 0x0FFFu;
+                if (followSong)
                 {
-                    for (int n = 0; n < 12; ++n)
-                        if (param (noteBaseIndex + n) >= 0.5f)
-                            mask |= static_cast<std::uint16_t> (1u << n);
+                    mask = linked.hasSongKey ? linked.mask : 0x0FFFu;
                 }
                 else
-                    mask = scaleMask (keyRoot, scaleCh);
+                {
+                    const int keyRoot = std::clamp (static_cast<int> (std::lround (param (keyIndex))), 0, 11);
+                    const int scaleCh = std::clamp (static_cast<int> (std::lround (param (scaleIndex))), 0, 6);
+                    if (scaleCh == 5)
+                    {
+                        mask = 0;
+                        for (int n = 0; n < 12; ++n)
+                            if (param (noteBaseIndex + n) >= 0.5f)
+                                mask |= static_cast<std::uint16_t> (1u << n);
+                    }
+                    else
+                    {
+                        mask = scaleMask (keyRoot, scaleCh);
+                    }
+                }
                 if (mask == 0)
-                    mask = 0b111111111111u;   // safety fallback: chromatic if user turned all 12 off
+                    mask = 0x0FFFu;   // safety fallback: chromatic if user turned all 12 off
 
-                const float retuneMs    = std::clamp (param (retuneMsIndex), 0.0f, 250.0f);
-                const float strength    = std::clamp (param (strengthIndex), 0.0f, 1.0f);
-                const float tolerance   = std::clamp (param (toleranceIndex), 0.0f, 50.0f);
-                const float smoothAmt   = std::clamp (param (smoothIndex), 0.0f, 1.0f);
-                const float voicingGate = std::clamp (param (voicingGateIndex), 0.2f, 0.9f);
-                const double refHz      = std::clamp (static_cast<double> (param (refHzIndex)), 430.0, 450.0);
+                const float retuneMs      = std::clamp (param (retuneMsIndex), 0.0f, 400.0f);
+                const float strength      = std::clamp (param (strengthIndex), 0.0f, 1.0f);
+                const float freeZoneCt    = std::clamp (param (toleranceIndex), 0.0f, 50.0f);
+                const float slideProt     = std::clamp (param (smoothIndex), 0.0f, 1.0f);
+                const float voicingGate   = std::clamp (param (voicingGateIndex), 0.2f, 0.9f);
+                const double refHz        = std::clamp (static_cast<double> (param (refHzIndex)), 430.0, 450.0);
+                const int voiceRange      = std::clamp (static_cast<int> (std::lround (param (voiceRangeIndex))), 0, 3);
+                const float sustainRel    = std::clamp (param (sustainReleaseIndex), 0.0f, 1.0f);
+                const float vibratoKeep   = std::clamp (param (vibratoKeepIndex), 0.0f, 1.0f);
+                const float outputDb      = std::clamp (param (outputDbIndex), -12.0f, 12.0f);
+                const float targetOutGain = std::fabs (outputDb) < 1.0e-4f ? 1.0f : std::pow (10.0f, outputDb / 20.0f);
+
+                double minHz = 65.0, maxHz = 1400.0;
+                voiceRangeBounds (voiceRange, minHz, maxHz);
 
                 const int winLen = static_cast<int> (analysisFrame.size());
+                const double hopSec = static_cast<double> (analysisHopSamples) / sampleRate;
                 constexpr double L = static_cast<double> (reportedLatencySamples);
 
                 for (int i = 0; i < numSamples; ++i)
@@ -189,30 +310,88 @@ namespace ms::dsp::mrAutoPitch
                     {
                         samplesSinceHop = 0;
                         bufMono.copyNewest (analysisFrame.data(), winLen);
+
+                        // Fast sibilant / unvoiced breath protection
+                        const bool sibilant = isLikelyUnvoicedSibilant (analysisFrame.data() + winLen - 512, 512, sampleRate);
                         double freqHz = 0.0;
                         float conf = 0.0f;
                         float rmsDb = -120.0f;
-                        const bool ok = detector.analyzeRaw (analysisFrame.data(), winLen, freqHz, conf, rmsDb);
+                        const bool ok = ! sibilant
+                                        && detector.analyzeRawBounded (analysisFrame.data(), winLen, minHz, maxHz, freqHz, conf, rmsDb);
                         lastConfidence = ok ? conf : 0.0f;
 
-                        if (ok && conf >= voicingGate && freqHz >= 65.0 && freqHz <= 1400.0)
+                        // Non-blocking multi-voice / chordal input warning heuristic: loud signal with persistently low periodicity.
+                        if (! sibilant && rmsDb > -28.0f && conf > 0.15f && conf < 0.45f)
+                            multiVoiceFrames = std::min (multiVoiceFrames + 1, 60);
+                        else
+                            multiVoiceFrames = std::max (multiVoiceFrames - 1, 0);
+
+                        if (ok && conf >= voicingGate && freqHz >= minHz && freqHz <= maxHz)
                         {
-                            const double midiFloat = 69.0 + 12.0 * std::log2 (freqHz / refHz);
+                            double midiFloat = 69.0 + 12.0 * std::log2 (freqHz / refHz);
+
+                            // Octave-jump continuity guard: require 2 consecutive hops before accepting an exact ~12 st jump.
+                            if (voicedState && prevHopMidi > 0.0)
+                            {
+                                const double deltaSt = std::fabs (midiFloat - prevHopMidi);
+                                if (std::fabs (deltaSt - 12.0) < 0.75 && conf < 0.90f)
+                                {
+                                    if (octavePendingCount < 1)
+                                    {
+                                        octavePendingCount = 1;
+                                        octavePendingMidi = midiFloat;
+                                        midiFloat = prevHopMidi;
+                                    }
+                                    else
+                                    {
+                                        octavePendingCount = 0;
+                                    }
+                                }
+                                else
+                                {
+                                    octavePendingCount = 0;
+                                }
+                            }
+                            else
+                            {
+                                octavePendingCount = 0;
+                            }
+
+                            const double rateStPerSec = (voicedState && prevHopMidi > 0.0)
+                                                            ? std::fabs (midiFloat - prevHopMidi) / std::max (1.0e-4, hopSec)
+                                                            : 0.0;
+                            prevHopMidi = midiFloat;
                             lastDetectedMidi = static_cast<float> (midiFloat);
                             voicedState = true;
 
-                            // Find nearest allowed MIDI note with +/-8 ct hysteresis to prevent boundary chatter
-                            int bestMidi = static_cast<int> (std::lround (midiFloat));
+                            // Separate slow drift baseline (~180 ms LPF) from faster periodic vibrato (4..8.5 Hz).
+                            // Snap immediately on intentional leaps (> 1.0 semitone) so real note changes stay crisp.
+                            if (slowBaselineMidi < 0.0 || std::fabs (midiFloat - slowBaselineMidi) > 1.0)
+                                slowBaselineMidi = midiFloat;
+                            else
+                            {
+                                const double baseAlpha = 1.0 - std::exp (-hopSec / 0.18);
+                                slowBaselineMidi += (midiFloat - slowBaselineMidi) * baseAlpha;
+                            }
+                            const float fastDevCents = static_cast<float> ((midiFloat - slowBaselineMidi) * 100.0);
+
+                            // Quantize target note from the vibrato-averaged baseline when vibrato retention is active
+                            // so natural vibrato troughs never flip the target back and forth to an adjacent semitone.
+                            const double quantizeMidi = (vibratoKeep > 0.05f && std::fabs (midiFloat - slowBaselineMidi) < 0.75)
+                                                            ? slowBaselineMidi
+                                                            : midiFloat;
+
+                            int bestMidi = static_cast<int> (std::lround (quantizeMidi));
                             double bestCost = 1.0e9;
-                            const int center = static_cast<int> (std::floor (midiFloat));
+                            const int center = static_cast<int> (std::floor (quantizeMidi));
                             for (int m = center - 12; m <= center + 12; ++m)
                             {
                                 const int pc = ((m % 12) + 12) % 12;
                                 if ((mask & static_cast<std::uint16_t> (1u << pc)) == 0)
                                     continue;
-                                double dist = std::fabs (static_cast<double> (m) - midiFloat);
+                                double dist = std::fabs (static_cast<double> (m) - quantizeMidi);
                                 if (m == lastTargetMidi)
-                                    dist = std::max (0.0, dist - 0.08);   // 8-cent hysteresis
+                                    dist = std::max (0.0, dist - 0.12);   // 12-cent hysteresis
                                 if (dist < bestCost)
                                 {
                                     bestCost = dist;
@@ -220,36 +399,112 @@ namespace ms::dsp::mrAutoPitch
                                 }
                             }
 
-                            if (lastTargetMidi >= 0 && bestMidi != lastTargetMidi)
-                                transitionHoldSamples = static_cast<int> (0.060 * sampleRate);
+                            const bool noteChanged = (lastTargetMidi >= 0 && bestMidi != lastTargetMidi);
+                            if (noteChanged)
+                            {
+                                transitionHoldSamples = static_cast<int> (0.065 * sampleRate);
+                                sustainHoldSec = 0.0;
+                                slowBaselineMidi = midiFloat;
+                                vibCount = 0;
+                            }
+                            else
+                            {
+                                sustainHoldSec += hopSec;
+                            }
                             lastTargetMidi = bestMidi;
 
-                            const double errCents = (static_cast<double> (bestMidi) - midiFloat) * 100.0;
-                            const double absErr = std::fabs (errCents);
-                            double adjCents = 0.0;
-                            if (absErr > static_cast<double> (tolerance))
-                                adjCents = std::copysign (absErr - static_cast<double> (tolerance), errCents);
-                            wantedShiftCents = static_cast<float> (std::clamp (adjCents * static_cast<double> (strength), -600.0, 600.0));
+                            vibHistory[static_cast<size_t> (vibWrite)] = fastDevCents;
+                            vibWrite = (vibWrite + 1) % static_cast<int> (vibHistory.size());
+                            vibCount = std::min (vibCount + 1, static_cast<int> (vibHistory.size()));
 
-                            // Pitch-synchronous grain window = integer multiple of T0 inside [256, 720] (< L = 768)
+                            // Estimate periodic vibrato score over the last ~350 ms window (~65 hops @ 48 kHz).
+                            vibratoScore = 0.0f;
+                            if (vibCount >= 24)
+                            {
+                                int crossings = 0;
+                                float peakAbs = 0.0f;
+                                float prevV = 0.0f;
+                                const int span = std::min (vibCount, static_cast<int> (vibHistory.size()));
+                                const int startIdx = (vibWrite - span + static_cast<int> (vibHistory.size())) % static_cast<int> (vibHistory.size());
+                                for (int k = 0; k < span; ++k)
+                                {
+                                    const float v = vibHistory[static_cast<size_t> ((startIdx + k) % static_cast<int> (vibHistory.size()))];
+                                    peakAbs = std::max (peakAbs, std::fabs (v));
+                                    if (k > 0 && ((v >= 0.0f && prevV < 0.0f) || (v < 0.0f && prevV >= 0.0f)))
+                                        ++crossings;
+                                    prevV = v;
+                                }
+                                const double winDurSec = static_cast<double> (span) * hopSec;
+                                const double estRateHz = static_cast<double> (crossings) / (2.0 * std::max (0.05, winDurSec));
+                                if (estRateHz >= 3.5 && estRateHz <= 9.0 && peakAbs >= 6.0f && peakAbs <= 75.0f)
+                                    vibratoScore = std::clamp ((peakAbs - 5.0f) / 15.0f, 0.0f, 1.0f);
+                            }
+
+                            // Target error: preserve detected periodic vibrato while correcting slow drift & pitch offset.
+                            const double rawErrCents = (static_cast<double> (bestMidi) - midiFloat) * 100.0;
+                            const double vibPreserveCents = static_cast<double> (fastDevCents) * static_cast<double> (vibratoKeep * vibratoScore);
+                            const double errAfterVib = rawErrCents + vibPreserveCents;
+
+                            // Smooth soft-knee Free Zone blend across boundary (avoids deadband chatter).
+                            const double absErr = std::fabs (errAfterVib);
+                            const double fz = static_cast<double> (freeZoneCt);
+                            double adjCents = 0.0;
+                            if (fz <= 0.01)
+                            {
+                                adjCents = errAfterVib;
+                            }
+                            else if (absErr > fz)
+                            {
+                                const double over = absErr - fz;
+                                const double knee = std::min (6.0, fz * 0.5);
+                                const double blended = (knee > 0.01 && over < knee)
+                                                           ? (over * over / (2.0 * knee))
+                                                           : (over - 0.5 * knee);
+                                adjCents = std::copysign (blended, errAfterVib);
+                            }
+
+                            // Sustain release: relax correction gently on established long vowels (> 0.25 s).
+                            double effStrength = static_cast<double> (strength);
+                            if (sustainRel > 0.001f && sustainHoldSec > 0.25)
+                            {
+                                const double holdRamp = std::min (1.0, (sustainHoldSec - 0.25) / 0.65);
+                                effStrength *= (1.0 - 0.55 * static_cast<double> (sustainRel) * holdRamp);
+                            }
+
+                            wantedShiftCents = static_cast<float> (std::clamp (adjCents * effStrength, -600.0, 600.0));
+
+                            // Slide protection: slow retune transiently during intentional pitch glides (> 10 st/s).
+                            if (slideProt > 0.01f && rateStPerSec > 10.0)
+                                slideExtraMs = static_cast<float> (std::min (180.0, (rateStPerSec - 10.0) * 6.0) * static_cast<double> (slideProt));
+                            else
+                                slideExtraMs *= 0.7f;
+
+                            // Pitch-synchronous grain window = integer multiple of T0 inside [240, 700] (< L = 768)
                             const double t0 = sampleRate / freqHz;
                             const double k = std::max (1.0, std::floor (680.0 / std::max (20.0, t0)));
                             const double targetWin = std::clamp (k * t0, 240.0, 700.0);
                             grainWinSamples += (targetWin - grainWinSamples) * 0.25;
+
+                            pushTrace (true, static_cast<float> (midiFloat),
+                                       static_cast<float> (midiFloat + static_cast<double> (currentShiftCents) * 0.01));
                         }
                         else
                         {
                             voicedState = false;
                             wantedShiftCents = 0.0f;
+                            sustainHoldSec = 0.0;
+                            slideExtraMs = 0.0f;
+                            vibratoScore = 0.0f;
+                            pushTrace (false, -1.0f, -1.0f);
                         }
                     }
 
-                    // Smooth correction shift with Retune Time + Transition Smooth
-                    float effMs = std::max (1.5f, retuneMs);
+                    // Smooth correction shift with Retune Time + Slide Protection
+                    float effMs = std::max (1.0f, retuneMs + slideExtraMs);
                     if (transitionHoldSamples > 0)
                     {
                         --transitionHoldSamples;
-                        effMs += smoothAmt * 45.0f;
+                        effMs += slideProt * 45.0f;
                     }
                     const float shiftCoef = static_cast<float> (1.0 - std::exp (-1.0 / std::max (1.0, static_cast<double> (effMs) * 0.001 * sampleRate)));
                     currentShiftCents += (wantedShiftCents - currentShiftCents) * shiftCoef;
@@ -258,15 +513,16 @@ namespace ms::dsp::mrAutoPitch
 
                     const float dryL = bufL.readExact (reportedLatencySamples);
                     const float dryR = bufR.readExact (reportedLatencySamples);
+                    const float gOut = outGainGlide.next (targetOutGain);
 
                     const float targetWet = (strength <= 1.0e-4f || (! voicedState && std::fabs (currentShiftCents) < 0.1f)) ? 0.0f : 1.0f;
                     const float wetAmt = wetMixGlide.next (targetWet);
 
                     if (wetAmt <= 1.0e-6f)
                     {
-                        // Exact bit-transparent latency-aligned dry passthrough
-                        left[i]  = dryL;
-                        right[i] = dryR;
+                        // Exact bit-transparent latency-aligned dry passthrough (when Output Trim == 0 dB)
+                        left[i]  = dryL * gOut;
+                        right[i] = dryR * gOut;
                         continue;
                     }
 
@@ -289,32 +545,77 @@ namespace ms::dsp::mrAutoPitch
                     const float shL = bufL.readCubic (dA) * wA + bufL.readCubic (dB) * wB;
                     const float shR = bufR.readCubic (dA) * wA + bufR.readCubic (dB) * wB;
 
-                    left[i]  = dryL + (shL - dryL) * wetAmt;
-                    right[i] = dryR + (shR - dryR) * wetAmt;
+                    left[i]  = (dryL + (shL - dryL) * wetAmt) * gOut;
+                    right[i] = (dryR + (shR - dryR) * wetAmt) * gOut;
                 }
 
-                publishTelemetry();
+                publishTelemetry (followSong, linked.hasSongKey, mask);
             }
 
             [[nodiscard]] Telemetry telemetry() const noexcept
             {
                 Telemetry t;
-                t.voiced       = tVoiced.load (std::memory_order_relaxed);
-                t.confidence   = tConf.load (std::memory_order_relaxed);
-                t.detectedMidi = tDetMidi.load (std::memory_order_relaxed);
-                t.targetMidi   = tTgtMidi.load (std::memory_order_relaxed);
-                t.appliedCents = tApplied.load (std::memory_order_relaxed);
+                t.voiced            = tVoiced.load (std::memory_order_relaxed);
+                t.followingSongKey  = tFollowSong.load (std::memory_order_relaxed);
+                t.songKeyAssigned   = tSongAssigned.load (std::memory_order_relaxed);
+                t.multiVoiceWarning = tMultiWarn.load (std::memory_order_relaxed);
+                t.confidence        = tConf.load (std::memory_order_relaxed);
+                t.detectedMidi      = tDetMidi.load (std::memory_order_relaxed);
+                t.targetMidi        = tTgtMidi.load (std::memory_order_relaxed);
+                t.appliedCents      = tApplied.load (std::memory_order_relaxed);
+                t.vibratoScore      = tVibScore.load (std::memory_order_relaxed);
+                t.effectiveMask     = tEffMask.load (std::memory_order_relaxed);
+
+                const int total = traceTotal.load (std::memory_order_relaxed);
+                const int w = traceWrite.load (std::memory_order_relaxed);
+                const int count = std::min (total, traceCapacity);
+                t.traceCount = count;
+                const int start = (w - count + traceCapacity) % traceCapacity;
+                for (int i = 0; i < count; ++i)
+                {
+                    const auto& src = traceRing[static_cast<size_t> ((start + i) % traceCapacity)];
+                    t.trace[static_cast<size_t> (i)] = {
+                        src.voiced.load (std::memory_order_relaxed),
+                        src.inMidi.load (std::memory_order_relaxed),
+                        src.tgtMidi.load (std::memory_order_relaxed)
+                    };
+                }
                 return t;
             }
 
         private:
-            void publishTelemetry() noexcept
+            struct AtomicTraceSlot
+            {
+                std::atomic<bool>  voiced { false };
+                std::atomic<float> inMidi { -1.0f };
+                std::atomic<float> tgtMidi { -1.0f };
+            };
+
+            void pushTrace (bool voiced, float inMidi, float tgtMidi) noexcept
+            {
+                const int w = traceWrite.load (std::memory_order_relaxed);
+                auto& slot = traceRing[static_cast<size_t> (w)];
+                slot.voiced.store (voiced, std::memory_order_relaxed);
+                slot.inMidi.store (inMidi, std::memory_order_relaxed);
+                slot.tgtMidi.store (tgtMidi, std::memory_order_relaxed);
+                traceWrite.store ((w + 1) % traceCapacity, std::memory_order_relaxed);
+                const int prevTotal = traceTotal.load (std::memory_order_relaxed);
+                if (prevTotal < traceCapacity)
+                    traceTotal.store (prevTotal + 1, std::memory_order_relaxed);
+            }
+
+            void publishTelemetry (bool followSong, bool songAssigned, std::uint16_t effMask) noexcept
             {
                 tVoiced.store (voicedState, std::memory_order_relaxed);
+                tFollowSong.store (followSong, std::memory_order_relaxed);
+                tSongAssigned.store (songAssigned, std::memory_order_relaxed);
+                tMultiWarn.store (multiVoiceFrames >= 18, std::memory_order_relaxed);
                 tConf.store (lastConfidence, std::memory_order_relaxed);
                 tDetMidi.store (voicedState ? lastDetectedMidi : -1.0f, std::memory_order_relaxed);
                 tTgtMidi.store (voicedState ? lastTargetMidi : -1, std::memory_order_relaxed);
                 tApplied.store (currentShiftCents, std::memory_order_relaxed);
+                tVibScore.store (vibratoScore, std::memory_order_relaxed);
+                tEffMask.store (effMask, std::memory_order_relaxed);
             }
 
             double sampleRate = 48000.0;
@@ -322,6 +623,7 @@ namespace ms::dsp::mrAutoPitch
             std::vector<float> analysisFrame;
             RingBuf bufL, bufR, bufMono;
             detail::Glide wetMixGlide;
+            detail::Glide outGainGlide;
 
             int samplesSinceHop = 0;
             int totalSamples = 0;
@@ -335,18 +637,41 @@ namespace ms::dsp::mrAutoPitch
             float lastConfidence = 0.0f;
             float lastDetectedMidi = -1.0f;
 
-            std::atomic<bool>  tVoiced  { false };
-            std::atomic<float> tConf    { 0.0f };
-            std::atomic<float> tDetMidi { -1.0f };
-            std::atomic<int>   tTgtMidi { -1 };
-            std::atomic<float> tApplied { 0.0f };
+            double prevHopMidi = -1.0;
+            double slowBaselineMidi = -1.0;
+            double sustainHoldSec = 0.0;
+            float slideExtraMs = 0.0f;
+            int octavePendingCount = 0;
+            double octavePendingMidi = -1.0;
+            std::array<float, 64> vibHistory {};
+            int vibWrite = 0;
+            int vibCount = 0;
+            float vibratoScore = 0.0f;
+            int multiVoiceFrames = 0;
+
+            std::atomic<std::uint32_t> linkedKeyPacked { packLinkedSongKey (false, 0, 0, 0x0FFFu) };
+
+            std::atomic<bool>          tVoiced       { false };
+            std::atomic<bool>          tFollowSong   { true };
+            std::atomic<bool>          tSongAssigned { false };
+            std::atomic<bool>          tMultiWarn    { false };
+            std::atomic<float>         tConf         { 0.0f };
+            std::atomic<float>         tDetMidi      { -1.0f };
+            std::atomic<int>           tTgtMidi      { -1 };
+            std::atomic<float>         tApplied      { 0.0f };
+            std::atomic<float>         tVibScore     { 0.0f };
+            std::atomic<std::uint16_t> tEffMask      { 0x0FFFu };
+
+            std::array<AtomicTraceSlot, traceCapacity> traceRing;
+            std::atomic<int> traceWrite { 0 };
+            std::atomic<int> traceTotal { 0 };
         };
     }
 
     std::uint16_t scaleMask (int keyRoot, int scaleChoice) noexcept
     {
         const int r = ((keyRoot % 12) + 12) % 12;
-        const int s = std::clamp (scaleChoice, 0, 4);
+        const int s = std::clamp (scaleChoice, 0, 6);
         const std::uint16_t base = baseScaleMasks[static_cast<size_t> (s)];
         std::uint16_t rotated = 0;
         for (int i = 0; i < 12; ++i)
@@ -355,29 +680,56 @@ namespace ms::dsp::mrAutoPitch
         return rotated;
     }
 
+    void applyLinkedSongKey (Effect& fx, bool hasSongKey, int tonic, int modeId, std::uint16_t mask) noexcept
+    {
+        if (auto* ap = dynamic_cast<MrAutoPitchEffect*> (&fx))
+            ap->setLinkedSongKey (hasSongKey, tonic, modeId, mask);
+    }
+
+    LinkedSongKey readLinkedSongKey (const Effect& fx) noexcept
+    {
+        if (const auto* ap = dynamic_cast<const MrAutoPitchEffect*> (&fx))
+            return ap->getLinkedSongKey();
+        return {};
+    }
+
+    bool isKeyOrRefParamId (std::string_view id) noexcept
+    {
+        if (id == "followSongKey" || id == "key" || id == "scale" || id == "refHz")
+            return true;
+        if (id.size() >= 5 && id.substr (0, 4) == "note")
+            return true;
+        return false;
+    }
+
     const std::vector<ParamSpec>& specs()
     {
         static const std::vector<ParamSpec> list {
-            ParamSpec { "key",         "Key",         "",   0.0f,  11.0f,   0.0f, false, false, "C|C#|D|D#|E|F|F#|G|G#|A|A#|B" },
-            ParamSpec { "scale",       "Scale",       "",   0.0f,   5.0f,   1.0f, false, false, "Chromatic|Major|Minor|Pent Major|Pent Minor|Custom" },
-            ParamSpec { "note0",       "Note C",      "",   0.0f,   1.0f,   1.0f, false, true  },
-            ParamSpec { "note1",       "Note C#",     "",   0.0f,   1.0f,   0.0f, false, true  },
-            ParamSpec { "note2",       "Note D",      "",   0.0f,   1.0f,   1.0f, false, true  },
-            ParamSpec { "note3",       "Note D#",     "",   0.0f,   1.0f,   0.0f, false, true  },
-            ParamSpec { "note4",       "Note E",      "",   0.0f,   1.0f,   1.0f, false, true  },
-            ParamSpec { "note5",       "Note F",      "",   0.0f,   1.0f,   1.0f, false, true  },
-            ParamSpec { "note6",       "Note F#",     "",   0.0f,   1.0f,   0.0f, false, true  },
-            ParamSpec { "note7",       "Note G",      "",   0.0f,   1.0f,   1.0f, false, true  },
-            ParamSpec { "note8",       "Note G#",     "",   0.0f,   1.0f,   0.0f, false, true  },
-            ParamSpec { "note9",       "Note A",      "",   0.0f,   1.0f,   1.0f, false, true  },
-            ParamSpec { "note10",      "Note A#",     "",   0.0f,   1.0f,   0.0f, false, true  },
-            ParamSpec { "note11",      "Note B",      "",   0.0f,   1.0f,   1.0f, false, true  },
-            ParamSpec { "retuneMs",    "Retune",      "ms", 0.0f, 250.0f,  25.0f, false, false },
-            ParamSpec { "strength",    "Strength",    "%",  0.0f,   1.0f,   0.85f, false, false },
-            ParamSpec { "tolerance",   "Tolerance",   "ct", 0.0f,  50.0f,   8.0f, false, false },
-            ParamSpec { "smooth",      "Smooth",      "%",  0.0f,   1.0f,   0.35f, false, false },
-            ParamSpec { "voicingGate", "Voiced Gate", "%",  0.2f,   0.9f,   0.55f, false, false },
-            ParamSpec { "refHz",       "A4 Ref",      "Hz", 430.0f, 450.0f, 440.0f, false, false }
+            ParamSpec { "key",            "Key",             "",   0.0f,  11.0f,   0.0f, false, false, "C|C#|D|D#|E|F|F#|G|G#|A|A#|B" },
+            ParamSpec { "scale",          "Scale",           "",   0.0f,   6.0f,   1.0f, false, false, "Chromatic|Major|Minor|Pent Major|Pent Minor|Custom|Harmonic Minor" },
+            ParamSpec { "note0",          "Note C",          "",   0.0f,   1.0f,   1.0f, false, true  },
+            ParamSpec { "note1",          "Note C#",         "",   0.0f,   1.0f,   0.0f, false, true  },
+            ParamSpec { "note2",          "Note D",          "",   0.0f,   1.0f,   1.0f, false, true  },
+            ParamSpec { "note3",          "Note D#",         "",   0.0f,   1.0f,   0.0f, false, true  },
+            ParamSpec { "note4",          "Note E",          "",   0.0f,   1.0f,   1.0f, false, true  },
+            ParamSpec { "note5",          "Note F",          "",   0.0f,   1.0f,   1.0f, false, true  },
+            ParamSpec { "note6",          "Note F#",         "",   0.0f,   1.0f,   0.0f, false, true  },
+            ParamSpec { "note7",          "Note G",          "",   0.0f,   1.0f,   1.0f, false, true  },
+            ParamSpec { "note8",          "Note G#",         "",   0.0f,   1.0f,   0.0f, false, true  },
+            ParamSpec { "note9",          "Note A",          "",   0.0f,   1.0f,   1.0f, false, true  },
+            ParamSpec { "note10",         "Note A#",         "",   0.0f,   1.0f,   0.0f, false, true  },
+            ParamSpec { "note11",         "Note B",          "",   0.0f,   1.0f,   1.0f, false, true  },
+            ParamSpec { "retuneMs",       "Retune",          "ms", 0.0f, 400.0f,  65.0f, false, false },
+            ParamSpec { "strength",       "Amount",          "%",  0.0f,   1.0f,   0.70f, false, false },
+            ParamSpec { "tolerance",      "Free Zone",       "ct", 0.0f,  50.0f,  10.0f, false, false },
+            ParamSpec { "smooth",         "Slide Prot",      "%",  0.0f,   1.0f,   0.55f, false, false },
+            ParamSpec { "voicingGate",    "Voiced Gate",     "%",  0.2f,   0.9f,   0.55f, false, false },
+            ParamSpec { "refHz",          "Reference",       "Hz", 430.0f, 450.0f, 440.0f, false, false },
+            ParamSpec { "followSongKey",  "Follow Song Key", "",   0.0f,   1.0f,   1.0f, false, true  },
+            ParamSpec { "voiceRange",     "Voice Range",     "",   0.0f,   3.0f,   0.0f, false, false, "Auto|Low|Mid|High" },
+            ParamSpec { "sustainRelease", "Sustain Release", "%",  0.0f,   1.0f,   0.45f, false, false },
+            ParamSpec { "vibratoKeep",    "Vibrato Keep",    "%",  0.0f,   1.0f,   0.85f, false, false },
+            ParamSpec { "outputDb",       "Output Trim",     "dB", -12.0f, 12.0f,  0.0f, false, false }
         };
         return list;
     }

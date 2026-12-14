@@ -550,15 +550,21 @@ namespace ms::app
         {
             return engine::probePluginInChild ({ exe.getFullPathName(), "--probe-plugin", f.getFullPathName() }, f);
         };
+        const auto scanEpoch = catalogRemovalEpoch;
+        removedSinceLastScan.clear();
         engine::PluginScanner::Callbacks cb;
         cb.progress = [this] (int done, int total, const juce::String& name)
         {
             scanStatus = "Scanning " + juce::String (done + 1) + " of " + juce::String (total) + ": " + name;
             listeners.call ([] (Listener& l) { l.pluginsChanged(); });
         };
-        cb.found = [this] (engine::PluginEntry e)
+        cb.found = [this, scanEpoch] (engine::PluginEntry e)
         {
             if (e.outcome == engine::ProbeOutcome::cancelled)
+                return;
+            // Prevent stale callbacks from reintroducing an item removed after this scan began.
+            const auto normKey = engine::normalizePluginPathKey (e.path);
+            if (scanEpoch != catalogRemovalEpoch && removedSinceLastScan.count (normKey) > 0)
                 return;
             if (! e.usable())
                 applog::write ("Plugin scan: " + e.path + " [" + engine::probeOutcomeToString (e.outcome) + "]: " + e.error);
@@ -569,6 +575,13 @@ namespace ms::app
                 policy.quarantine (e.path, reason, e.error, e.stableId, e.modified, e.fileSize);
                 savePluginPolicy();
                 applyPluginLoadPolicy();
+            }
+            // If a previously catalog-removed file was restored on disk and rediscovered, surface it again
+            // while strictly preserving any existing disabled or quarantined blocks!
+            if (policy.isRemovedFromCatalog (e.path, e.stableId))
+            {
+                policy.setRemovedFromCatalog (e.path, false, e.stableId);
+                savePluginPolicy();
             }
             plugins.put (std::move (e));
             listeners.call ([] (Listener& l) { l.pluginsChanged(); });
@@ -672,6 +685,128 @@ namespace ms::app
             scanner->cancel();
         if (retestThread != nullptr)
             retestThread->signalThreadShouldExit();
+    }
+
+    engine::PluginRemovalBusyState Studio::pluginRemovalBusyStateFor (const juce::String& path) const
+    {
+        engine::PluginRemovalBusyState busy;
+        busy.scanning = (scanner != nullptr);
+        busy.retesting = retestRunning.load();
+        busy.playing = isPlaying();
+        busy.recording = isRecording();
+        busy.exporting = isRenderingOrFreezing();
+        busy.freezing = isRenderingOrFreezing();
+
+        const auto targetKey = engine::normalizePluginPathKey (path);
+        if (targetKey.isEmpty())
+            return busy;
+
+        if (isPluginEditorOpen)
+            busy.hasOpenEditor = isPluginEditorOpen (targetKey);
+
+        const auto& playerRef = audio.projectPlayer();
+        for (const auto& inst : song.instruments)
+        {
+            if (inst.kind != model::InstrumentKind::plugin || inst.pluginPath.empty())
+                continue;
+            const auto instKey = engine::normalizePluginPathKey (juce::String::fromUTF8 (inst.pluginPath.c_str()));
+            if (instKey == targetKey)
+            {
+                engine::SongSlotRef ref;
+                ref.location = "Rack (" + juce::String::fromUTF8 (inst.name.c_str()) + ")";
+                ref.activelyLoaded = (playerRef.instrumentPlugin (inst.id) != nullptr);
+                busy.songSlots.push_back (std::move (ref));
+            }
+        }
+        for (size_t chIdx = 0; chIdx < song.mixer.size(); ++chIdx)
+        {
+            const auto& ch = song.mixer[chIdx];
+            for (size_t slotIdx = 0; slotIdx < ch.effects.size(); ++slotIdx)
+            {
+                const auto& fx = ch.effects[slotIdx];
+                if (! fx.isPlugin() || fx.pluginPath.empty())
+                    continue;
+                const auto fxKey = engine::normalizePluginPathKey (juce::String::fromUTF8 (fx.pluginPath.c_str()));
+                if (fxKey == targetKey)
+                {
+                    engine::SongSlotRef ref;
+                    const auto chName = ch.name.empty() ? ("Channel " + std::to_string (chIdx)) : ch.name;
+                    ref.location = juce::String::fromUTF8 (chName.c_str()) + ", Slot " + juce::String (static_cast<int> (slotIdx + 1));
+                    ref.activelyLoaded = (playerRef.effectPlugin (fx.id) != nullptr);
+                    ref.bypassed = fx.bypassed;
+                    busy.songSlots.push_back (std::move (ref));
+                }
+            }
+        }
+        return busy;
+    }
+
+    engine::PluginRemovalEligibility Studio::evaluatePluginRemoval (const juce::String& path, const juce::String& stableId) const
+    {
+        const auto* entry = plugins.find (path);
+        const auto polEntry = policy.entryFor (path, stableId.isNotEmpty() ? stableId : (entry != nullptr ? entry->stableId : juce::String()));
+        return engine::evaluatePluginRemovalEligibility (entry, polEntry, pluginFolders(), lastScanRoots, scanTruncated,
+                                                         plugins, pluginRemovalBusyStateFor (path),
+                                                         engine::PluginRemovalOsAdapter::platformDefault());
+    }
+
+    engine::PluginRemovalResult Studio::performPluginRemoval (engine::PluginRemovalAction action,
+                                                              const engine::PluginRemovalEligibility& prechecked)
+    {
+        const auto busy = pluginRemovalBusyStateFor (prechecked.path);
+        const auto saveCatalog = [this] { return plugins.save (engine::PluginCatalog::defaultCacheFile()); };
+        const auto savePol = [this] { return policy.save (engine::PluginPolicy::defaultPolicyFile()); };
+
+        auto res = engine::executePluginRemoval (action, prechecked, pluginFolders(), lastScanRoots, scanTruncated,
+                                                 plugins, policy, busy, engine::PluginRemovalOsAdapter::platformDefault(),
+                                                 saveCatalog, savePol);
+
+        if (res.catalogUpdated || res.fileRemovedFromDisk)
+        {
+            ++catalogRemovalEpoch;
+            removedSinceLastScan.insert (engine::normalizePluginPathKey (prechecked.path));
+        }
+
+        applyPluginLoadPolicy();
+        applog::write ("Plugin removal [" + engine::removalActionName (action) + "] " + prechecked.path + " -> " + res.summary);
+        setMessage (res.summary);
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        return res;
+    }
+
+    engine::UninstallReconcileReport Studio::reconcilePluginUninstall (const juce::StringArray& pathsToCheck)
+    {
+        const auto saveCatalog = [this] { return plugins.save (engine::PluginCatalog::defaultCacheFile()); };
+        const auto savePol = [this] { return policy.save (engine::PluginPolicy::defaultPolicyFile()); };
+
+        auto report = engine::reconcileAfterUninstall (pathsToCheck, pluginFolders(), plugins, policy,
+                                                       engine::PluginRemovalOsAdapter::platformDefault(),
+                                                       saveCatalog, savePol);
+        if (report.catalogChanged)
+        {
+            ++catalogRemovalEpoch;
+            for (const auto& item : report.items)
+                if (item.state == engine::ReconcileState::confirmedAbsent)
+                    removedSinceLastScan.insert (engine::normalizePluginPathKey (item.path));
+        }
+        applyPluginLoadPolicy();
+        applog::write ("Plugin uninstall reconcile: " + report.summary);
+        setMessage (report.summary);
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        return report;
+    }
+
+    bool Studio::refreshPluginCatalogPersistence()
+    {
+        const auto r = plugins.save (engine::PluginCatalog::defaultCacheFile());
+        if (r.failed())
+        {
+            setMessage ("Could not save plugin catalog: " + r.getErrorMessage());
+            return false;
+        }
+        setMessage ("Plugin catalog synced.");
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        return true;
     }
 
     // Autosave and recovery -------------------------------------------------------------
@@ -1146,6 +1281,133 @@ namespace ms::app
                     + (others > 0 ? " on this clip and " + juce::String (others) + " more that play the same recording" : juce::String())
                     + ". The original recording is kept, so Undo brings it back.");
         return result;
+    }
+
+    juce::File Studio::pitchAnalysisCacheFolder()
+    {
+        return SessionRecovery::defaultFolder().getSiblingFile ("Cache").getChildFile ("pitch-analysis");
+    }
+
+    core::Result Studio::applyPitchTuneEdit (model::Id clipId, model::PitchTuneEdit edit,
+                                             const juce::File& renderedWav, std::uint64_t expectedRevision)
+    {
+        auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return core::Result::failure ("The clip is no longer in this song.");
+        if (clip->takeGroup != model::invalidId)
+            return core::Result::failure ("Detach or flatten this comp piece before committing PitchTune edits.");
+        if (! renderedWav.existsAsFile())
+            return core::Result::failure ("Rendered Vocal PitchTune audio file could not be found.");
+
+        const auto currentSource = (clip->pitchEdit && ! clip->pitchEdit->sourceFile.empty())
+                                       ? clip->pitchEdit->sourceFile
+                                       : clip->audioFile;
+        if (edit.sourceFile != currentSource)
+            return core::Result::failure ("The clip's source audio changed; stale PitchTune render ignored.");
+        if (clip->pitchEdit && expectedRevision > 0 && expectedRevision < clip->pitchEdit->editRevision)
+            return core::Result::failure ("A newer PitchTune edit is already applied; stale render ignored.");
+
+        edit.editRevision = std::max (edit.editRevision, expectedRevision);
+        edit.renderedFile = renderedWav.getFullPathName().toStdString();
+
+        checkpoint();
+        clip = song.findClip (clipId);
+        if (clip == nullptr)
+            return core::Result::failure ("The clip was removed before the edit could be applied.");
+        clip->audioFile = edit.renderedFile;
+        clip->pitchEdit = std::move (edit);
+        if (std::find (clip->processing.begin(), clip->processing.end(), "Vocal PitchTune") == clip->processing.end())
+            clip->noteProcessing ("Vocal PitchTune");
+        changed();
+        setMessage ("Vocal PitchTune applied to clip (original recording preserved).");
+        return core::Result::success();
+    }
+
+    core::Result Studio::revertClipPitchTune (model::Id clipId)
+    {
+        auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip.");
+        if (! clip->pitchEdit || clip->pitchEdit->sourceFile.empty())
+            return core::Result::failure ("This clip has no Vocal PitchTune edits to revert.");
+
+        const auto originalPath = clip->pitchEdit->sourceFile;
+        checkpoint();
+        clip = song.findClip (clipId);
+        if (clip == nullptr)
+            return core::Result::failure ("The clip was removed.");
+        clip->audioFile = originalPath;
+        clip->pitchEdit.reset();
+        clip->processing.erase (std::remove (clip->processing.begin(), clip->processing.end(), "Vocal PitchTune"),
+                                clip->processing.end());
+        changed();
+        setMessage ("Reverted clip to original vocal recording.");
+        return core::Result::success();
+    }
+
+    model::Id Studio::detachCompClipForPitchTune (model::Id clipId)
+    {
+        const model::Track* ownerTrack = nullptr;
+        const model::Clip* sourceClip = nullptr;
+        for (const auto& t : song.tracks)
+            for (const auto& c : t.clips)
+                if (c.id == clipId)
+                {
+                    ownerTrack = &t;
+                    sourceClip = &c;
+                    break;
+                }
+        if (ownerTrack == nullptr || sourceClip == nullptr || sourceClip->kind != model::ClipKind::audio)
+            return model::invalidId;
+        if (sourceClip->takeGroup == model::invalidId)
+            return clipId;
+
+        const auto trackId = ownerTrack->id;
+        auto detached = *sourceClip;
+        detached.takeGroup = model::invalidId;
+        detached.sourceTake = model::invalidId;
+
+        checkpoint();
+        auto* track = song.findTrack (trackId);
+        if (track == nullptr)
+            return model::invalidId;
+        // Mute the underlying comp segment by muting only the detached piece's original clip?
+        // Better: create a standalone clip copy on a new lane/track or replace comp piece cleanly
+        // by flattening only this copy onto a new track right below so the take group stays 100% reversible!
+        const auto newTrackId = song.addTrack (track->name + " (PitchTune)", model::TrackKind::audio);
+        auto* newTrack = song.findTrack (newTrackId);
+        newTrack->mixerChannel = track->mixerChannel;
+        newTrack->colour = track->colour;
+        newTrack->folder = track->folder;
+        detached.id = song.newId();
+        newTrack->clips.push_back (detached);
+        if (auto* orig = song.findClip (clipId))
+            orig->muted = true;
+        changed();
+        selectClip (detached.id);
+        setMessage ("Created independent vocal copy for PitchTune (original comp preserved; Undo reverses).");
+        return detached.id;
+    }
+
+    void Studio::setPitchTuneAudition (engine::ProjectPlayer::PitchTuneAudition audition)
+    {
+        if (audio.projectPlayer().pitchTuneAudition() == audition)
+            return;
+        audio.projectPlayer().setPitchTuneAudition (std::move (audition));
+        pushToEngine();
+    }
+
+    void Studio::clearPitchTuneAudition()
+    {
+        if (! audio.projectPlayer().pitchTuneAudition().active())
+            return;
+        audio.projectPlayer().clearPitchTuneAudition();
+        pushToEngine();
+    }
+
+    engine::ProjectPlayer::PitchTuneAudition Studio::pitchTuneAudition() const
+    {
+        return audio.projectPlayer().pitchTuneAudition();
     }
 
     core::Result Studio::bakeClip (model::Id clipId, BakeWhat what)
@@ -2388,6 +2650,7 @@ namespace ms::app
 
     core::Result Studio::freezeTrack (model::Id trackId)
     {
+        const ScopedRenderJob renderGuard (&activeRenderJobs);
         auto* track = song.findTrack (trackId);
         if (track == nullptr)
             return core::Result::failure ("That track no longer exists.");
@@ -2418,6 +2681,7 @@ namespace ms::app
 
     core::Result Studio::bounceTrack (model::Id trackId)
     {
+        const ScopedRenderJob renderGuard (&activeRenderJobs);
         const auto* source = song.findTrack (trackId);
         if (source == nullptr)
             return core::Result::failure ("That track no longer exists.");
@@ -2486,6 +2750,12 @@ namespace ms::app
 
     core::Result Studio::exportWav (const juce::File& target, double sampleRate)
     {
+        if (isPitchTuneRendering())
+        {
+            setMessage ("Vocal PitchTune is still rendering edits — wait a moment before exporting.");
+            return core::Result::failure ("Wait for Vocal PitchTune to finish rendering before exporting.");
+        }
+        const ScopedRenderJob renderGuard (&activeRenderJobs);
         // 24-bit WAV of the loop range (when Loop is on) or the whole song, plus a 2 s tail.
         ExportOptions o;
         o.sampleRate = sampleRate;
@@ -2509,6 +2779,7 @@ namespace ms::app
     void Studio::replaceProject (model::Project&& p, juce::var chatsForSong)
     {
         abandonPerformance();
+        audio.projectPlayer().clearPitchTuneAudition();
         audio.projectPlayer().stop();
         song = std::move (p);
         chats = chatsForSong.isArray() ? chatsForSong : juce::var();

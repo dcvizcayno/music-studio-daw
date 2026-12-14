@@ -40,7 +40,9 @@
 #include "ui/LookAndFeel.h"
 #include "views/EffectEditor.h"
 #include "views/FrequencyView.h"
+#include "views/MrAutoPitchView.h"
 #include "views/StudioEqView.h"
+#include "views/VocalPitchEditorView.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -266,6 +268,14 @@ namespace ms::app
         browser.onShowInstrument = [this] (model::Id) { showDock (Dock::rack); };
         browser.onOpenPluginManager = [this] { showSetup (SetupWindow::Page::thirdPartyPlugins); };
         browser.onOpenQuarantine = [this] { showSetupThirdPartyTab (3); };
+        studio.isPluginEditorOpen = [] (const juce::String& key) { return hasOpenPluginEditorForPath (key); };
+        studio.onOpenVocalPitchEditor = [this] (model::Id cId, model::Id fxId)
+        {
+            VocalPitchEditorView::open (studio, cId, fxId, this, [this] (model::Id liveId)
+            {
+                EffectEditor::open (studio, liveId, mixer);
+            });
+        };
         pluginPicker.onAddInstrument = [this] (const juce::String& spec) { browser.onAddInstrument (spec); };
         pluginPicker.onAddEffect = [this] (const juce::String& path) { browser.onAddEffect (path); };
 
@@ -390,8 +400,10 @@ namespace ms::app
         videoPlayer.reset();
         FloatingStrip::onShowInMixer = nullptr;
         studio.onAudioImported = nullptr;
+        studio.onOpenVocalPitchEditor = nullptr;
         TempoImportDialog::setSettings (nullptr);
         FloatingStrip::closeAll();
+        VocalPitchEditorView::closeWindow();
         closeAllPluginEditors();
         EffectEditor::closeAll();
     }
@@ -2898,6 +2910,56 @@ namespace ms::app
             shootSetup (SetupWindow::Page::midi, "30-setup-midi");
             shootSetup (SetupWindow::Page::files, "31-setup-files");
             shootSetup (SetupWindow::Page::thirdPartyPlugins, "31b-setup-third-party-plugins");
+            // Compact 760x520 layout check & Quarantine tab entry point (ADR-0149 Addendum).
+            {
+                showSetup (SetupWindow::Page::thirdPartyPlugins);
+                auto& content = setupWindow->content();
+                content.setSize (760, 520);
+                const auto compactImg = content.createComponentSnapshot (content.getLocalBounds(), true, 1.0f);
+                juce::PNGImageFormat pngFmt;
+                if (juce::FileOutputStream out (folder.getChildFile ("31c-setup-third-party-compact.png")); out.openedOk())
+                {
+                    out.setPosition (0);
+                    out.truncate();
+                    pngFmt.writeImageToStream (compactImg, out);
+                }
+                showSetupThirdPartyTab (3);
+                content.setSize (900, 760);
+                const auto qImg = content.createComponentSnapshot (content.getLocalBounds(), true, 1.0f);
+                if (juce::FileOutputStream out (folder.getChildFile ("31d-setup-third-party-quarantine.png")); out.openedOk())
+                {
+                    out.setPosition (0);
+                    out.truncate();
+                    pngFmt.writeImageToStream (qImg, out);
+                }
+                // Synthetic confirmation dialog preview (never targets a real installed plugin).
+                engine::PluginRemovalEligibility synth;
+                synth.name = "Orbit Delay";
+                synth.vendor = "Orbit Audio";
+                synth.version = "2.1.0";
+                synth.format = "VST3";
+                synth.statusLabel = "Quarantined";
+                synth.path = "D:\\Audio\\Plugins\\Orbit Delay.vst3";
+                synth.failureOrQuarantineReason = "Crashed during isolated scan";
+                synth.songSlots.push_back ({ "Mixer Channel 2, Slot 1", false, false });
+                synth.songSlots.push_back ({ "Mixer Channel 5, Slot 2", false, false });
+                synth.siblingFormatPaths.add ("CLAP: D:\\Audio\\Plugins\\Orbit Delay.clap");
+                const auto body = engine::formatRemovalConfirmationText (engine::PluginRemovalAction::moveToTrash, synth,
+                                                                         engine::PluginRemovalOsAdapter::platformDefault().trashDisplayName());
+                juce::AlertWindow confirmPreview ("Move Orbit Delay to the " + engine::PluginRemovalOsAdapter::platformDefault().trashDisplayName() + "?",
+                                                  body, juce::MessageBoxIconType::WarningIcon);
+                confirmPreview.addButton ("Cancel", 0);
+                confirmPreview.addButton ("Move to " + engine::PluginRemovalOsAdapter::platformDefault().trashDisplayName(), 1);
+                confirmPreview.setLookAndFeel (&getLookAndFeel());
+                const auto cImg = confirmPreview.createComponentSnapshot (confirmPreview.getLocalBounds(), true, 1.0f);
+                if (juce::FileOutputStream out (folder.getChildFile ("31e-setup-third-party-remove-confirm.png")); out.openedOk())
+                {
+                    out.setPosition (0);
+                    out.truncate();
+                    pngFmt.writeImageToStream (cImg, out);
+                }
+                showSetupThirdPartyTab (0);
+            }
             shootSetup (SetupWindow::Page::localAi, "32-setup-local-ai");
             const auto savedSetupLook = currentLook().id;
             for (const auto& look : shotLooks())
@@ -4199,6 +4261,121 @@ namespace ms::app
                 shoot (juce::String ("103-rhythm-starter-") + id);
             }
             setLook (lookBefore, false);
+        }
+
+        // Mr Vocal PitchTune (ADR-0150): Live Mode (assigned Song Info key, unset key, Manual override) + Note Editor.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            setLook ("studio-night", false);
+
+            // Create a brief synthetic vocal phrase WAV in temp for Note Editor preview.
+            const auto tmpWav = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                    .getChildFile ("ms_pitchtune_shot_vocal.wav");
+            {
+                constexpr double sr = 48000.0;
+                constexpr int totalSamples = static_cast<int> (sr * 2.2);
+                juce::AudioBuffer<float> buf (1, totalSamples);
+                auto* w = buf.getWritePointer (0);
+                double phase = 0.0;
+                const std::array<std::pair<double, double>, 4> notes {{
+                    { 0.05, 329.63 * std::pow (2.0, -25.0 / 1200.0) }, // E4 -25 ct
+                    { 0.60, 392.00 },                                   // G4
+                    { 1.15, 440.00 * std::pow (2.0, 18.0 / 1200.0) },   // A4 +18 ct
+                    { 1.65, 392.00 }                                    // G4
+                }};
+                for (int i = 0; i < totalSamples; ++i)
+                {
+                    const double t = static_cast<double> (i) / sr;
+                    double hz = 0.0;
+                    double env = 0.0;
+                    for (size_t k = 0; k < notes.size(); ++k)
+                    {
+                        const double t0 = notes[k].first;
+                        const double t1 = (k + 1 < notes.size() ? notes[k + 1].first - 0.06 : 2.12);
+                        if (t >= t0 && t < t1)
+                        {
+                            hz = notes[k].second * std::pow (2.0, 22.0 * std::sin (2.0 * 3.1415926535 * 5.2 * (t - t0)) / 1200.0);
+                            const double a = std::min (1.0, (t - t0) / 0.02);
+                            const double r = std::min (1.0, (t1 - t) / 0.03);
+                            env = 0.45 * a * r;
+                            break;
+                        }
+                    }
+                    if (hz > 0.0)
+                        phase += 2.0 * 3.1415926535 * hz / sr;
+                    w[i] = static_cast<float> (env * (std::sin (phase) + 0.35 * std::sin (2.0 * phase) + 0.15 * std::sin (3.0 * phase)));
+                }
+                (void) writeFloatWav (tmpWav, buf, sr);
+            }
+
+            const auto vocalTrackId = studio.project().addTrack ("Lead Vocal", model::TrackKind::audio);
+            int vocalCh = 1;
+            if (auto* vt = studio.project().findTrack (vocalTrackId))
+                vocalCh = vt->mixerChannel;
+            const auto clipId = studio.project().addAudioClip (vocalTrackId, tmpWav.getFullPathName().toStdString(), 0.0, 4.4);
+            const auto ptId = studio.project().addEffect (vocalCh, "mrAutoPitch");
+            studio.project().info[model::SongField::key] = "G major";
+            studio.changed();
+
+            if (ptId != model::invalidId)
+            {
+                // 1) Live Mode following Song Info (G major)
+                {
+                    MrAutoPitchView liveView (studio, ptId);
+                    liveView.setSize (MrAutoPitchView::baseWidth, MrAutoPitchView::baseHeight);
+                    addAndMakeVisible (liveView);
+                    liveView.setCentrePosition (getLocalBounds().getCentre());
+                    shoot ("104-pitchtune-live-assigned");
+                    removeChildComponent (&liveView);
+                }
+                // 2) Live Mode with no song key ("No song key · Chromatic")
+                {
+                    studio.project().info[model::SongField::key].clear();
+                    studio.changed();
+                    MrAutoPitchView liveView (studio, ptId);
+                    liveView.setSize (MrAutoPitchView::baseWidth, MrAutoPitchView::baseHeight);
+                    addAndMakeVisible (liveView);
+                    liveView.setCentrePosition (getLocalBounds().getCentre());
+                    shoot ("105-pitchtune-live-unset");
+                    removeChildComponent (&liveView);
+                }
+                // 3) Live Mode in Manual override (D minor)
+                {
+                    studio.project().info[model::SongField::key] = "G major";
+                    if (auto* fx = studio.project().findEffect (ptId))
+                    {
+                        fx->params["followSongKey"] = 0.0f;
+                        fx->params["key"] = 2.0f;    // D
+                        fx->params["scale"] = 2.0f;  // Minor
+                    }
+                    studio.changed();
+                    MrAutoPitchView liveView (studio, ptId);
+                    liveView.setSize (MrAutoPitchView::baseWidth, MrAutoPitchView::baseHeight);
+                    addAndMakeVisible (liveView);
+                    liveView.setCentrePosition (getLocalBounds().getCentre());
+                    shoot ("106-pitchtune-live-manual");
+                    removeChildComponent (&liveView);
+                }
+                // 4) Expandable Note Editor synced back to Song Info (G major)
+                {
+                    if (auto* fx = studio.project().findEffect (ptId))
+                        fx->params["followSongKey"] = 1.0f;
+                    studio.changed();
+                    VocalPitchEditorView editor (studio, clipId, ptId);
+                    editor.setSize (VocalPitchEditorView::defaultWidth, VocalPitchEditorView::defaultHeight);
+                    editor.analyzeSynchronouslyForPreview();
+                    addAndMakeVisible (editor);
+                    editor.setCentrePosition (getLocalBounds().getCentre());
+                    shoot ("107-pitchtune-note-editor");
+                    removeChildComponent (&editor);
+                }
+            }
+
+            tmpWav.deleteFile();
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
         }
 
         if (offline)

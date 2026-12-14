@@ -56,6 +56,10 @@ namespace ms::model::scale
     /** Semitones above the tonic of the seven scale degrees. */
     [[nodiscard]] const std::array<int, 7>& intervals (Mode) noexcept;
 
+    /** 12-bit pitch-class bitmask (bit 0 = C .. bit 11 = B) for `key`, derived directly from
+        `intervals(key->mode)`. Returns 0x0FFF (all 12 pitch classes / Chromatic) when `key` is unset. */
+    [[nodiscard]] std::uint16_t pitchClassMask (std::optional<SongKey> key) noexcept;
+
     /** Reads a key as musicians write it: a letter A to G, an optional # or b (also the
         Unicode sharp and flat signs), and "m" or "min" for minor; "maj", "major" and "minor"
         written out are accepted too. Case is ignored except that "M" alone means major.
