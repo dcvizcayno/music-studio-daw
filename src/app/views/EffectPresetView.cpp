@@ -178,7 +178,7 @@ namespace ms::app
         for (const auto& p : dsp::builtInPresets (fxType))
             cards.push_back ({ juce::String::fromUTF8 (p.name.c_str()), juce::String::fromUTF8 (p.group.c_str()),
                                juce::String::fromUTF8 (p.description.c_str()), dsp::valuesFor (fxType, p), false, {} });
-        for (const auto& u : effectPresets::list (effectPresets::folderFor (studio.userLibraryFolder(), fxType)))
+        for (const auto& u : effectPresets::listFor (studio.userLibraryFolder(), fxType))
             if (u.type == fxType)
                 cards.push_back ({ u.name, "Yours", u.description, effectPresets::valuesFor (u), false, u.file });
         filter();

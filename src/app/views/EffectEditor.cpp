@@ -1,6 +1,7 @@
 #include "EffectEditor.h"
 #include "EffectPresetView.h"
 #include "MrToneEqView.h"
+#include "MrTunerView.h"
 #include "StudioEqView.h"
 
 #include <map>
@@ -323,6 +324,7 @@ namespace ms::app
         std::unique_ptr<juce::Component> content;
         WindowResizeSpec resizeSpec;
         MrToneEqView* mrToneRaw = nullptr;
+        MrTunerView* mrTunerRaw = nullptr;
         if (*type == dsp::EffectType::studioEq)
         {
             content = std::make_unique<StudioEqView> (studio, effectId);
@@ -348,6 +350,23 @@ namespace ms::app
             resizeSpec.scaleBaseWidth = MrToneEqView::baseWidth;
             resizeSpec.scaleBaseHeight = MrToneEqView::baseHeight;
         }
+        else if (*type == dsp::EffectType::mrTuner)
+        {
+            auto view = std::make_unique<MrTunerView> (studio, effectId);
+            mrTunerRaw = view.get();
+            const float initialScale = savedScale > 0.0f ? MrTunerView::clampScale (savedScale) : MrTunerView::loadDefaultScale();
+            view->setSize (juce::roundToInt (static_cast<float> (MrTunerView::baseWidth) * initialScale),
+                           juce::roundToInt (static_cast<float> (MrTunerView::baseHeight) * initialScale));
+            content = std::move (view);
+            resizeSpec.resizable = true;
+            resizeSpec.minWidth = juce::roundToInt (static_cast<float> (MrTunerView::baseWidth) * MrTunerView::minScale);
+            resizeSpec.minHeight = juce::roundToInt (static_cast<float> (MrTunerView::baseHeight) * MrTunerView::minScale);
+            resizeSpec.maxWidth = juce::roundToInt (static_cast<float> (MrTunerView::baseWidth) * MrTunerView::maxScale);
+            resizeSpec.maxHeight = juce::roundToInt (static_cast<float> (MrTunerView::baseHeight) * MrTunerView::maxScale);
+            resizeSpec.fixedAspect = static_cast<double> (MrTunerView::baseWidth) / static_cast<double> (MrTunerView::baseHeight);
+            resizeSpec.scaleBaseWidth = MrTunerView::baseWidth;
+            resizeSpec.scaleBaseHeight = MrTunerView::baseHeight;
+        }
         else
             content = std::make_unique<EffectEditor> (studio, effectId);
         auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  ·  " + where,
@@ -356,6 +375,11 @@ namespace ms::app
         {
             auto* winPtr = window.get();
             mrToneRaw->onScaleRequested = [winPtr] (float sc) { winPtr->applyScale (sc); };
+        }
+        if (mrTunerRaw != nullptr)
+        {
+            auto* winPtr = window.get();
+            mrTunerRaw->onScaleRequested = [winPtr] (float sc) { winPtr->applyScale (sc); };
         }
         const auto area = activeMonitorArea (&anchor);
         if (wx >= 0 && wy >= 0 && area.contains (wx + 40, wy + 20))

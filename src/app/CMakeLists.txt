@@ -100,7 +100,7 @@ juce_add_gui_app(MusicStudio
     VERSION ${PROJECT_VERSION}
     ICON_BIG "${PROJECT_SOURCE_DIR}/resources/icon/MusicStudio.png"
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "Music Studio records audio from your inputs only when you press Record.")
+    MICROPHONE_PERMISSION_TEXT "Mr Music Studio records audio from your inputs only when you press Record.")
 
 target_sources(MusicStudio PRIVATE
     Main.cpp
@@ -126,6 +126,7 @@ target_sources(MusicStudio PRIVATE
     views/PluginPicker.cpp
     views/EffectEditor.cpp
     views/MrToneEqView.cpp
+    views/MrTunerView.cpp
     views/StudioEqView.cpp
     views/EffectPicker.cpp
     views/InstrumentPicker.cpp

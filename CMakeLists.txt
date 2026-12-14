@@ -7,7 +7,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
 project(MusicStudio
     VERSION 0.1.0
-    DESCRIPTION "Music Studio DAW"
+    DESCRIPTION "Mr Music Studio DAW"
     LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)

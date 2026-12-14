@@ -1,6 +1,7 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Dynamics.h>
 #include <ms/dsp/MrToneEq.h>
+#include <ms/dsp/MrTuner.h>
 #include <ms/dsp/StudioEq.h>
 #include <ms/dsp/Space.h>
 
@@ -1233,6 +1234,7 @@ namespace ms::dsp
             case EffectType::spaceReverb: return "spaceReverb";
             case EffectType::echoDelay: return "echoDelay";
             case EffectType::mrToneEq:   return "mrToneEq";
+            case EffectType::mrTuner:    return "mrTuner";
         }
         return "eq";
     }
@@ -1241,28 +1243,29 @@ namespace ms::dsp
     {
         switch (t)
         {
-            case EffectType::eq:         return "EQ";
+            case EffectType::eq:         return "Mr EQ";
             case EffectType::compressor: return "Compressor";
-            case EffectType::gate:       return "Gate";
-            case EffectType::limiter:    return "Limiter";
-            case EffectType::reverb:     return "Reverb";
-            case EffectType::delay:      return "Delay";
-            case EffectType::chorus:     return "Chorus";
-            case EffectType::saturator:  return "Saturator";
-            case EffectType::filter:     return "Low-pass filter";
-            case EffectType::phaser:     return "Phaser";
-            case EffectType::pitchShift: return "Pitch shifter";
-            case EffectType::studioEq:   return "Studio EQ";
-            case EffectType::deEsser:    return "De-esser";
-            case EffectType::transientShaper: return "Transient shaper";
-            case EffectType::softClipper: return "Soft clipper";
-            case EffectType::fetCompressor: return "FET compressor";
-            case EffectType::optoLeveler: return "Opto leveler";
+            case EffectType::gate:       return "Mr Gate";
+            case EffectType::limiter:    return "Mr Limiter";
+            case EffectType::reverb:     return "Mr Reverb";
+            case EffectType::delay:      return "Mr Delay";
+            case EffectType::chorus:     return "Mr Chorus";
+            case EffectType::saturator:  return "Mr Saturator";
+            case EffectType::filter:     return "Mr Low-pass filter";
+            case EffectType::phaser:     return "Mr Phaser";
+            case EffectType::pitchShift: return "Mr Pitch shifter";
+            case EffectType::studioEq:   return "Mr Studio EQ";
+            case EffectType::deEsser:    return "Mr De-esser";
+            case EffectType::transientShaper: return "Mr Transient shaper";
+            case EffectType::softClipper: return "Mr Soft clipper";
+            case EffectType::fetCompressor: return "Mr FET";
+            case EffectType::optoLeveler: return "Mr Opto";
             case EffectType::spaceReverb: return "Space reverb";
-            case EffectType::echoDelay: return "Echo delay";
-            case EffectType::mrToneEq:   return "MrTone EQ";
+            case EffectType::echoDelay: return "Mr Echo delay";
+            case EffectType::mrToneEq:   return "Mr Tone EQ";
+            case EffectType::mrTuner:    return "Mr Tuner";
         }
-        return "EQ";
+        return "Mr EQ";
     }
 
     const char* describe (EffectType t) noexcept
@@ -1289,6 +1292,7 @@ namespace ms::dsp
             case EffectType::spaceReverb: return "Reverb for a return bus: room, chamber, plate, hall, spring or ambience, with return filters and ducking.";
             case EffectType::echoDelay: return "Delay for a return bus: mono, stereo, ping-pong or doubler, in digital, analog, tape or lo-fi character, with ducking.";
             case EffectType::mrToneEq:   return "Transformer-balanced active Baxandall EQ: broad musical low and high shelves with gain-compensated output transformer drive.";
+            case EffectType::mrTuner:    return "Monophonic instrument tuner: real-time note, octave, center-zero cents meter, A4 reference (430-450 Hz) and click-free mute.";
         }
         return "";
     }
@@ -1331,6 +1335,7 @@ namespace ms::dsp
             case EffectType::spaceReverb: return space::specs();
             case EffectType::echoDelay: return echo::specs();
             case EffectType::mrToneEq:   return mrToneEq::specs();
+            case EffectType::mrTuner:    return mrTuner::specs();
         }
         return eqSpecs;
     }
@@ -1408,6 +1413,7 @@ namespace ms::dsp
             case EffectType::spaceReverb: return space::create();
             case EffectType::echoDelay: return echo::create();
             case EffectType::mrToneEq:   return mrToneEq::create();
+            case EffectType::mrTuner:    return mrTuner::create();
         }
         return nullptr;
     }

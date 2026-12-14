@@ -42,7 +42,7 @@ namespace
     class MusicStudioApplication final : public juce::JUCEApplication
     {
     public:
-        const juce::String getApplicationName() override    { return "Music Studio"; }
+        const juce::String getApplicationName() override    { return "Mr Music Studio"; }
         const juce::String getApplicationVersion() override { return MS_VERSION_STRING; }
         bool moreThanOneInstanceAllowed() override          { return true; }
         static juce::String buildDescription()              { return ms::app::applog::describeBuild (MS_VERSION_STRING, ms::app::buildId()); }
@@ -72,7 +72,7 @@ namespace
                 // checks use the file form, since a Windows GUI app has no console.
                 if (const auto v = args.indexOf ("--version"); v >= 0)
                 {
-                    const auto text = "Music Studio " + buildDescription() + "\n";
+                    const auto text = "Mr Music Studio " + buildDescription() + "\n";
                     if (v + 1 < args.size() && ! args[v + 1].startsWith ("-"))
                         juce::File::getCurrentWorkingDirectory().getChildFile (args[v + 1].unquoted()).replaceWithText (text);
                     else
@@ -96,7 +96,7 @@ namespace
                 juce::Timer::callAfterDelay (1500, [] { volatile int* nowhere = nullptr; *nowhere = 1; });
             juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
             content = new ms::app::MainComponent();
-            mainWindow = std::make_unique<MainWindow> ("Untitled song  -  Music Studio", content);
+            mainWindow = std::make_unique<MainWindow> ("Untitled song  -  Mr Music Studio (Ver " + juce::String (MS_VERSION_STRING) + ")", content);
 
             // --screenshots <folder>: save one PNG per view and quit (docs, reviews, CI).
             const auto args = juce::StringArray::fromTokens (commandLine, true);

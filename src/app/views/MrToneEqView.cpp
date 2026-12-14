@@ -171,12 +171,12 @@ namespace ms::app
             knobs[i] = std::move (knob);
         }
 
-        powerButton.setTooltip ("Power / Bypass: toggles MrTone EQ in or out of the signal path");
+        powerButton.setTooltip ("Power / Bypass: toggles Mr Tone EQ in or out of the signal path");
         powerButton.setClickingTogglesState (false);
         powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
         addAndMakeVisible (powerButton);
 
-        presetsButton.setTooltip ("Browse MrTone EQ presets, audition on hover, and save your own");
+        presetsButton.setTooltip ("Browse Mr Tone EQ presets, audition on hover, and save your own");
         presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
         addAndMakeVisible (presetsButton);
 
@@ -387,7 +387,7 @@ namespace ms::app
         // Centre nameplate
         g.setColour (active ? colour::text : colour::textDim);
         g.setFont (displayFont (titleFont));
-        g.drawFittedText ("MrTone EQ", scaledRect (ox, oy, s, 252.0f, 16.0f, 136.0f, 22.0f), juce::Justification::centred, 1, 0.7f);
+        g.drawFittedText ("Mr Tone EQ", scaledRect (ox, oy, s, 252.0f, 16.0f, 136.0f, 22.0f), juce::Justification::centred, 1, 0.7f);
         g.setColour (colour::textFaint);
         g.setFont (font (std::max (7.5f, 9.5f * s)));
         g.drawText ("Active Baxandall", scaledRect (ox, oy, s, 252.0f, 38.0f, 136.0f, 13.0f), juce::Justification::centred, true);

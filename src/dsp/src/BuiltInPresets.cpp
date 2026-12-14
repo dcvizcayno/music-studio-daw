@@ -207,6 +207,21 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrTunerPresets {
+            { "mrTunerStandard440", "Standard A440", "Reference",
+              "Concert pitch A4 = 440.0 Hz with dry passthrough.",
+              "", { { "refHz", 440.0f }, { "mute", 0.0f } }, std::nullopt, "", 0.0f },
+            { "mrTunerOrchestral442", "Orchestral A442", "Reference",
+              "Brighter ensemble pitch reference at A4 = 442.0 Hz.",
+              "", { { "refHz", 442.0f }, { "mute", 0.0f } }, std::nullopt, "", 0.0f },
+            { "mrTunerBaroque432", "Alternate A432", "Reference",
+              "Lower tuning reference at A4 = 432.0 Hz.",
+              "", { { "refHz", 432.0f }, { "mute", 0.0f } }, std::nullopt, "", 0.0f },
+            { "mrTunerSilent440", "Silent Tuning (A440)", "Stage",
+              "Concert pitch A4 = 440.0 Hz with output muted while tuning.",
+              "", { { "refHz", 440.0f }, { "mute", 1.0f } }, std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -219,6 +234,7 @@ namespace ms::dsp
             case EffectType::spaceReverb:   return spacePresets;
             case EffectType::echoDelay:     return echoPresets;
             case EffectType::mrToneEq:      return mrTonePresets;
+            case EffectType::mrTuner:       return mrTunerPresets;
             default:                        return none;
         }
     }

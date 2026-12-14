@@ -28,11 +28,15 @@ namespace ms::app::effectPresets
     };
 
     [[nodiscard]] juce::File folderFor (const juce::File& libraryFolder, dsp::EffectType);
+    /** Legacy pre-rename folder name (prior to Mr Music Studio rebrand), or empty when unchanged. */
+    [[nodiscard]] juce::File legacyFolderFor (const juce::File& libraryFolder, dsp::EffectType);
     [[nodiscard]] juce::String toJson (const UserPreset&);
     /** Nothing when the text is not a preset for a known effect. */
     [[nodiscard]] std::optional<UserPreset> fromJson (const juce::String&);
     /** The readable presets in the folder, by name. */
     [[nodiscard]] std::vector<UserPreset> list (const juce::File& folder);
+    /** Lists presets from the current folder plus any legacy pre-rename folder (current folder wins on name collision). */
+    [[nodiscard]] std::vector<UserPreset> listFor (const juce::File& libraryFolder, dsp::EffectType);
     [[nodiscard]] juce::File fileFor (const juce::File& folder, const juce::String& name);
     /** Writes the preset, replacing one of the same name. The result says why it failed. */
     [[nodiscard]] juce::Result save (const juce::File& folder, const UserPreset&);

@@ -46,7 +46,9 @@ TEST_CASE ("Effect presets save, list by name and replace a preset of the same n
 {
     const auto root = juce::File::createTempFile ("ms-effect-presets");
     const auto folder = app::effectPresets::folderFor (root, dsp::EffectType::studioEq);
-    CHECK (folder.getFileName() == "Studio EQ");
+    CHECK (folder.getFileName() == "Mr Studio EQ");
+    const auto legacy = app::effectPresets::legacyFolderFor (root, dsp::EffectType::studioEq);
+    CHECK (legacy.getFileName() == "Studio EQ");
     app::effectPresets::UserPreset a;
     a.name = "Bright";
     a.params = { { "g7", 2.0f } };
@@ -58,12 +60,22 @@ TEST_CASE ("Effect presets save, list by name and replace a preset of the same n
     REQUIRE (app::effectPresets::save (folder, b).wasOk());
     folder.getChildFile ("broken.mseffect").replaceWithText ("{");
 
+    // Verify legacy pre-rename folder presets are preserved seamlessly via listFor()
+    app::effectPresets::UserPreset legacyOnly;
+    legacyOnly.name = "Legacy Vocal";
+    legacyOnly.params = { { "lowCut", 100.0f } };
+    REQUIRE (app::effectPresets::save (legacy, legacyOnly).wasOk());
+
     const auto list = app::effectPresets::list (folder);
     REQUIRE (list.size() == 2);
     CHECK (list[0].name == "Air 2");
     CHECK (list[1].name == "Bright");
     CHECK (list[1].params.at ("g7") == Approx (3.0f));
     CHECK (list[1].file.existsAsFile());
+
+    const auto merged = app::effectPresets::listFor (root, dsp::EffectType::studioEq);
+    REQUIRE (merged.size() == 3);
+    CHECK (merged[2].name == "Legacy Vocal");
     CHECK (app::effectPresets::save (folder, {}).failed());
     root.deleteRecursively();
 }
