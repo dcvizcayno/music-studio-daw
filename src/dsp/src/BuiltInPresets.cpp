@@ -441,6 +441,33 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrToneShaperPresets {
+            { "mrToneShaperMasterAir", "Mastering Air & Weight", "Master",
+              "Gentle linear high-shelf sheen with subtle low-mid foundation and zero distortion.",
+              "", { { "tone", 2.0f }, { "body", 1.2f }, { "outputDb", -0.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneShaperVocalPresence", "Vocal Presence & Warmth", "Vocals",
+              "Opens airy vocal intelligibility while gently tucking low-mid mud.",
+              "", { { "tone", 3.2f }, { "body", -1.5f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneShaperAcousticSparkle", "Acoustic Guitar Sparkle", "Guitar",
+              "Clean passive top-end shimmer with light chest cleanup for strummed acoustics.",
+              "", { { "tone", 4.0f }, { "body", -2.2f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneShaperMudCleanup", "Low-Mid Mud Cleanup", "Bus",
+              "Focused passive Body cut to clear boxy 200 Hz buildup without thinning sub bass.",
+              "", { { "tone", 0.8f }, { "body", -4.5f }, { "outputDb", 0.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneShaperWarmBus", "Warm Vintage Tilt", "Bus",
+              "Broad warm darkening on harsh stems paired with rich low-mid body.",
+              "", { { "tone", -2.8f }, { "body", 2.4f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneShaperBassWeight", "Bass Chest Punch", "Bass",
+              "Builds solid low-mid weight while keeping high-frequency string clank smooth.",
+              "", { { "tone", -1.5f }, { "body", 4.2f }, { "outputDb", -1.0f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -463,6 +490,7 @@ namespace ms::dsp
             case EffectType::mrFlanger:     return mrFlangerPresets;
             case EffectType::mrTremolo:     return mrTremoloPresets;
             case EffectType::mrAmp:         return mrAmpPresets;
+            case EffectType::mrToneShaper:  return mrToneShaperPresets;
             default:                        return none;
         }
     }

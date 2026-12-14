@@ -1815,6 +1815,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `29 → 30` effects with all 20 legacy IDs untouched (`30/30` carry `"Mr "` display prefix). Batch C (`Mr Flanger`, `Mr Tremolo / AutoPan`, `Mr Amp`) is 100% complete.
 - **Tests:** `tests/dsp/MrAmpTests.cpp` (16-smp 4× OS / 0-smp 1× APDC & presets, harmonic generation with `< 0.01` DC offset, `> 12 dB` 10 kHz cabinet rolloff vs active Cab Bypass, `> 20 dB` 6 kHz fold-back aliasing suppression under 4× OS, NaN resilience across `44.1/48/96 kHz`).
 
+## ADR-0145: Pre-P2 Batch D1 — Mr Tone Shaper (0-sample linear passive tone shaper)
+
+- **Status:** Accepted (15 Dec 2026). Pre-P2 Built-in Plug-in Expansion — first approved device in Batch D (Analog-Inspired Collection), following `Mr Tone Shaper.md`.
+- **Context:** Mixing and mastering chains frequently benefit from an ultra-fast 4-control linear passive tone shaper (`Tone`, `Body`, `Output`, `I/O`) that models broad asymmetric passive EQ contours with nominal `20 dB` passive loss cleanly compensated to exact unity at neutral — strictly linear (`0%` THD), complementing rather than duplicating `Mr Tone EQ`'s transformer-driven Baxandall stage.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrToneShaper`, `src/dsp/include/ms/dsp/MrToneShaper.h`, `src/dsp/src/MrToneShaper.cpp`):** `0`-sample latency strictly linear passive tone network with 3 parameters (`tone` `-10..+10` broad asymmetric high shelf: `2.4 kHz` boost / `1.5 kHz` cut, `±12 dB`; `body` `-10..+10` passive low-mid contour: `185 Hz` / `240 Hz` broad bell + `110 Hz` / `140 Hz` low shelf, `±10 dB`; `outputDb` `±18 dB`) plus single host bypass. Models nominal `-20 dB` passive attenuation cleanly recovered by exact `+20 dB` linear gain with zero harmonic coloration, `5–6 ms` `detail::Glide` smoothing, and bit-transparent exact unity passthrough when `tone = 0`, `body = 0`, `outputDb = 0 dB`.
+  - **Native scalable editor (`src/app/views/MrToneShaperView.h/.cpp`):** `500 × 214` logical base (`50%–200%` aspect-locked via `makeScalable`, persisted `mrToneShaperDefaultScale`), vintage passive faceplate with `TONE`, `BODY`, `OUTPUT` rotaries, dedicated `I / O` (`IN`/`OUT`) toggle synchronized with the single host `ACTIVE/BYPASSED` pill, and `Presets` (6 presets across Master/Vocals/Guitar/Bus/Bass in `BuiltInPresets.cpp`).
+- **Consequences:** Registry expands `30 → 31` effects with all 20 legacy IDs untouched (`31/31` carry `"Mr "` display prefix).
+- **Tests:** `tests/dsp/MrToneShaperTests.cpp` (0-smp registration & presets, bit-transparent exact unity at neutral, `< -100 dB` 2nd/3rd harmonic linearity under heavy boost, Tone `8 kHz` & Body `180 Hz` shelving response, NaN resilience across `44.1/48/96 kHz`).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

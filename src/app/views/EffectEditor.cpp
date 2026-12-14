@@ -8,6 +8,7 @@
 #include "MrGlueView.h"
 #include "MrMultiCompView.h"
 #include "MrToneEqView.h"
+#include "MrToneShaperView.h"
 #include "MrTremoloView.h"
 #include "MrTunerView.h"
 #include "MrUtilityView.h"
@@ -384,6 +385,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrTremoloView> (studio, effectId));
         else if (*type == dsp::EffectType::mrAmp)
             makeScalable (std::make_unique<MrAmpView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrToneShaper)
+            makeScalable (std::make_unique<MrToneShaperView> (studio, effectId));
         else
             content = std::make_unique<EffectEditor> (studio, effectId);
         auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  " + juce::String::charToString (0x00b7) + "  " + where,
