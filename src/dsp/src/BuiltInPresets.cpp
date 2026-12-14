@@ -468,6 +468,49 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrPoorManTecPresets {
+            { "mrPoorManTecFactoryCal", "Factory CAL", "Utility",
+              "Neutral small-signal unity reference at CAL (60 Hz / 10 kHz, all dials at 0).",
+              "", { { "lfHz", 3.0f }, { "lfBoost", 0.0f }, { "lfAtten", 0.0f }, { "hfKHz", 4.0f }, { "hfBoost", 0.0f }, { "hfAtten", 0.0f }, { "tpDriveDb", 0.0f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrPoorManTecKick30", "Kick 30 Hz Weight", "Drums",
+              "Simultaneous 30 Hz boost (3.5) and atten (2.5) for tight sub weight and upper-bass clarity.",
+              "", { { "lfHz", 1.0f }, { "lfBoost", 3.5f }, { "lfAtten", 2.5f }, { "hfKHz", 4.0f }, { "hfBoost", 0.0f }, { "hfAtten", 0.0f }, { "tpDriveDb", 0.0f }, { "outputDb", -1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrPoorManTecDrums60", "Drums 60 Hz Pocket", "Drums",
+              "Classic 60 Hz passive pocket lift (4.0 boost / 2.0 atten) that cleans cloudiness.",
+              "", { { "lfHz", 3.0f }, { "lfBoost", 4.0f }, { "lfAtten", 2.0f }, { "hfKHz", 3.0f }, { "hfBoost", 0.0f }, { "hfAtten", 0.0f }, { "tpDriveDb", 0.0f }, { "outputDb", -1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrPoorManTecMixBalance", "Mix First Balance", "Bus",
+              "Restrained 40 Hz low pocket and 10 kHz sheen that preserves a natural dark mix character.",
+              "", { { "lfHz", 2.0f }, { "lfBoost", 0.8f }, { "lfAtten", 0.4f }, { "hfKHz", 4.0f }, { "hfBoost", 0.7f }, { "hfAtten", 0.0f }, { "tpDriveDb", 0.0f }, { "outputDb", -0.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrPoorManTecLeadClear", "Lead Close and Clear", "Vocals",
+              "Light 100 Hz cleanup with 10 kHz presence shoulder for crisp diction without sibilance.",
+              "", { { "lfHz", 5.0f }, { "lfBoost", 0.0f }, { "lfAtten", 0.8f }, { "hfKHz", 4.0f }, { "hfBoost", 1.4f }, { "hfAtten", 0.3f }, { "tpDriveDb", 0.0f }, { "outputDb", -0.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrPoorManTecHarmonyBack", "Harmony Behind Lead", "Vocals",
+              "Tucks 100 Hz low end and 8 kHz top edge so backing vocals sit cleanly behind the lead.",
+              "", { { "lfHz", 5.0f }, { "lfBoost", 0.0f }, { "lfAtten", 1.5f }, { "hfKHz", 3.0f }, { "hfBoost", 0.0f }, { "hfAtten", 1.0f }, { "tpDriveDb", 0.0f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrPoorManTecAcousticDetail", "Acoustic Finger Detail", "Guitar",
+              "5 kHz pick presence with slight high attenuation to avoid brittle string edges.",
+              "", { { "lfHz", 5.0f }, { "lfBoost", 0.4f }, { "lfAtten", 1.0f }, { "hfKHz", 2.0f }, { "hfBoost", 1.2f }, { "hfAtten", 0.4f }, { "tpDriveDb", 0.0f }, { "outputDb", -0.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrPoorManTecBassRound", "Bass Round Notes", "Bass",
+              "70 Hz simultaneous boost/atten with +1 dB TP line-amp warmth for focused low notes.",
+              "", { { "lfHz", 4.0f }, { "lfBoost", 2.0f }, { "lfAtten", 1.0f }, { "hfKHz", 2.0f }, { "hfBoost", 0.0f }, { "hfAtten", 0.8f }, { "tpDriveDb", 1.0f }, { "outputDb", -2.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrPoorManTecSnareDriven", "Snare Driven Edge", "Drums",
+              "5 kHz crack plus +3 dB TP Drive line-amp saturation with matched output trim.",
+              "", { { "lfHz", 5.0f }, { "lfBoost", 0.8f }, { "lfAtten", 0.0f }, { "hfKHz", 2.0f }, { "hfBoost", 1.5f }, { "hfAtten", 0.4f }, { "tpDriveDb", 3.0f }, { "outputDb", -4.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrPoorManTecMasterAir", "Master Gentle Air", "Master",
+              "Conservative 10 kHz top-end lift (0.4) for subtle mastering polish.",
+              "", { { "lfHz", 1.0f }, { "lfBoost", 0.0f }, { "lfAtten", 0.0f }, { "hfKHz", 4.0f }, { "hfBoost", 0.4f }, { "hfAtten", 0.0f }, { "tpDriveDb", 0.0f }, { "outputDb", -0.3f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -491,6 +534,7 @@ namespace ms::dsp
             case EffectType::mrTremolo:     return mrTremoloPresets;
             case EffectType::mrAmp:         return mrAmpPresets;
             case EffectType::mrToneShaper:  return mrToneShaperPresets;
+            case EffectType::mrPoorManTec:  return mrPoorManTecPresets;
             default:                        return none;
         }
     }

@@ -1825,6 +1825,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `30 → 31` effects with all 20 legacy IDs untouched (`31/31` carry `"Mr "` display prefix).
 - **Tests:** `tests/dsp/MrToneShaperTests.cpp` (0-smp registration & presets, bit-transparent exact unity at neutral, `< -100 dB` 2nd/3rd harmonic linearity under heavy boost, Tone `8 kHz` & Body `180 Hz` shelving response, NaN resilience across `44.1/48/96 kHz`).
 
+## ADR-0146: Pre-P2 Batch D2 — Mr PoorMan Tec (Passive Program Equalizer, 0 smp, no oversampling)
+
+- **Status:** Accepted (15 Dec 2026). Pre-P2 Built-in Plug-in Expansion — second approved device in Batch D, honoring `Mr-PoorMan-Tec-Design-and-Planning-Prompt.md`.
+- **Context:** Classic passive program equalizers deliver non-cancelling simultaneous LF boost + attenuation (sub lift with adjacent upper-bass mud dip) and broad HF musical contours followed by a warm line amplifier — without screens, meters, or oversampling latency.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrPoorManTec`, `src/dsp/include/ms/dsp/MrPoorManTec.h`, `src/dsp/src/MrPoorManTec.cpp`):** Strictly `0`-sample latency with **no oversampling anywhere** (`latencySamples() == 0`), 8 parameters (`lfBoost` `0–10`, `lfAtten` `0–10`, `lfHz` `20/30/40/60/70/100 Hz`, `hfBoost` `0–10`, `hfAtten` `0–10`, shared `hfKHz` `3/4/5/8/10/12/16 kHz`, `tpDriveDb` `0 (CAL)..+12 dB`, `outputDb` `-24..+12 dB`) + single host bypass. Distinct LF boost (`1.05·f_LF`) vs attenuation (`1.75·f_LF` + `2.15·f_LF` dip) shapes guarantee non-cancelling simultaneous boost/cut; dual-bank 10 ms linear crossfades make frequency detent changes click-free; nominal `-20 dB` passive loss is recovered (`+20 dB`) by a conservative base-rate algebraic soft-knee line amplifier calibrated to exact small-signal unity at `CAL` (`within ±0.1 dB` @ `-18 dBFS` 1 kHz) with clean post-amp `Output` trim.
+  - **Native scalable editor (`src/app/views/MrPoorManTecView.h/.cpp`):** `640 × 310` logical base (`50%–200%` aspect-locked via `makeScalable`, persisted `mrPoorManTecDefaultScale`), vintage rack faceplate with **exactly 8 rotaries + 1 large red `BYPASS` button** (`BYPASSED (DRY)` red lit vs `ACTIVE` dim raised, synchronized with single host bypass), **no screens/meters/oversampling switches**, and `Presets` (10 presets from the brief's audition matrix in `BuiltInPresets.cpp`).
+- **Consequences:** Registry expands `31 → 32` effects with all 20 legacy IDs untouched (`32/32` carry `"Mr "` display prefix).
+- **Tests:** `tests/dsp/MrPoorManTecTests.cpp` (strict 0-smp registration, 8 params & 10 presets, CAL `-18 dBFS` 1 kHz unity within `±0.1 dB`, `±6 dB` output trim within `±0.05 dB`, non-cancelling simultaneous `60 Hz` LF boost+atten separation, shared HF contour, `+12 dB` TP Drive harmonic coloration with `< 0.005` DC offset, click-free detent switching & NaN resilience across `44.1/48/96 kHz`).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
