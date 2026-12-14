@@ -1741,6 +1741,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `22 → 23` effects with all 20 legacy IDs untouched.
 - **Tests:** `tests/dsp/MrGlueTests.cpp` (dry mix identity, stereo-link L/R preservation, stepped `2/4/10` ratios, detector-only `scHpf` sub-bass rejection, dual-stage Auto release short-burst vs sustained hold recovery, external sidechain keying, NaN safety across `44.1/48/96 kHz`, preset validation).
 
+## ADR-0138: Pre-P2 Batch A3 — Mr MultiComp (3-band LR4 phase-matched multiband compressor)
+
+- **Status:** Accepted (14 Dec 2026). Pre-P2 Built-in Plug-in Expansion — third approved device in Batch A.
+- **Context:** Full mixes, drum buses, vocals, and bass parts need frequency-selective compression that tames low-end rumble or high-end harshness independently without crossover ripple or latency.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrMultiComp`, `src/dsp/include/ms/dsp/MrMultiComp.h`, `src/dsp/src/MrMultiComp.cpp`):** `0`-sample latency 3-band Linkwitz-Riley 4th-order (24 dB/oct) multiband compressor with 25 parameters (`xoverLow` `40–1000 Hz` default `120 Hz`, `xoverHigh` `800–12000 Hz` default `2500 Hz`, ordered separation `>= 1.5x`; 3 bands × `{Thresh, Ratio, Attack, Release, Makeup, Solo, On}`; global `output` `±12 dB` and `mix` `0–100%`). Uses two cascaded Butterworth biquads per split plus a 2nd-order Butterworth all-pass (`AP2(fHigh)`) on the Low band so `Low + Mid + High = AP2(fHigh) · AP2(fLow) · x` has exact unity magnitude (`±0.05 dB` flat from `30 Hz` to `16 kHz`). Each band uses stereo-linked peak detection, `4 dB` smooth knee, `5 ms` `Glide` transitions for Solo/On/Makeup/Thresh, per-band atomic GR telemetry (`bandGainReductionDb()`), and exact dry passthrough at `mix == 0%`.
+  - **Native scalable editor (`src/app/views/MrMultiCompView.h/.cpp`):** `680 × 312` logical base (`50%–200%` aspect-locked, persisted `mrMultiCompDefaultScale`), interactive top crossover bar with draggable Low/Mid and Mid/High dividers (double-click resets), 3 color-coded band strips (`band3`/`band5`/`band6`) with `S`/`ON` pills, live vertical GR meters + numeric readouts, 5 knobs per band, header `OUT`/`MIX` drag-numbers, `Presets` (5 built-in presets), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `23 → 24` effects with all 20 legacy IDs untouched.
+- **Tests:** `tests/dsp/MrMultiCompTests.cpp` (LR4 flat magnitude within `±0.05 dB` across `30 Hz – 16 kHz`, dry mix identity, low-vs-high band isolation, band solo muting, overlapping crossover clamping, NaN safety, preset validation).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
