@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -742,7 +743,7 @@ namespace ms::model::starter
             return roles::guessFromInstrument (i);
         }
 
-        Id findByRoles (const Project& song, std::initializer_list<roles::Role> wanted)
+        Id findByRoles (const Project& song, std::span<const roles::Role> wanted)
         {
             for (const auto& inst : song.instruments)
             {
@@ -756,7 +757,7 @@ namespace ms::model::starter
             return invalidId;
         }
 
-        Id ensureSynthPart (Project& song, std::initializer_list<roles::Role> matchRoles,
+        Id ensureSynthPart (Project& song, std::span<const roles::Role> matchRoles,
                             const char* defaultName, const char* presetId, const char* roleId,
                             int& instrumentsAdded)
         {
@@ -926,9 +927,10 @@ namespace ms::model::starter
         // 3. Bass (unless locked)
         if (! options.locks.bass && ! pack.bassNotes.empty())
         {
+            static constexpr std::array bassRoles { roles::Role::bass, roles::Role::sub, roles::Role::synthBass };
             const char* bassPreset = (pack.spec.style == rhythm::Style::metalRock || pack.spec.style == rhythm::Style::house)
                 ? "reese" : "bass";
-            result.bassInstrument = ensureSynthPart (song, { roles::Role::bass, roles::Role::sub, roles::Role::synthBass },
+            result.bassInstrument = ensureSynthPart (song, bassRoles,
                                                      "Starter Bass", bassPreset, "bass", result.instrumentsAdded);
             result.bassNotesWritten = writeNotes (song, patternId, result.bassInstrument, pack.bassNotes);
         }
@@ -936,23 +938,27 @@ namespace ms::model::starter
         // 4. Comp (unless locked)
         if (! options.locks.comp && ! pack.compNotes.empty())
         {
+            static constexpr std::array keysRoles { roles::Role::keys, roles::Role::piano, roles::Role::organ };
+            static constexpr std::array guitarRoles { roles::Role::acousticGuitar, roles::Role::electricGuitar, roles::Role::pluck };
+            static constexpr std::array padRoles { roles::Role::pad, roles::Role::strings };
+
             const char* compName = "Starter Keys";
             const char* compPreset = "keys";
             const char* compRole = "keys";
-            std::initializer_list<roles::Role> compRoles { roles::Role::keys, roles::Role::piano, roles::Role::organ };
+            std::span<const roles::Role> compRoles = keysRoles;
             if (pack.spec.compInstrument == CompInstrument::guitar)
             {
                 compName = "Starter Guitar";
                 compPreset = "pluck";
                 compRole = "acousticGuitar";
-                compRoles = { roles::Role::acousticGuitar, roles::Role::electricGuitar, roles::Role::pluck };
+                compRoles = guitarRoles;
             }
             else if (pack.spec.compInstrument == CompInstrument::pad)
             {
                 compName = "Starter Pad";
                 compPreset = "pad";
                 compRole = "pad";
-                compRoles = { roles::Role::pad, roles::Role::strings };
+                compRoles = padRoles;
             }
             result.compInstrument = ensureSynthPart (song, compRoles, compName, compPreset, compRole, result.instrumentsAdded);
             result.compNotesWritten = writeNotes (song, patternId, result.compInstrument, pack.compNotes);
@@ -961,9 +967,10 @@ namespace ms::model::starter
         // 5. Melody (unless locked)
         if (! options.locks.melody && ! pack.melodyNotes.empty())
         {
+            static constexpr std::array leadRoles { roles::Role::synthLead, roles::Role::leadGuitar };
             const char* leadPreset = (pack.spec.style == rhythm::Style::lofiChill || pack.spec.style == rhythm::Style::rnb)
                 ? "bell" : "lead";
-            result.melodyInstrument = ensureSynthPart (song, { roles::Role::synthLead, roles::Role::leadGuitar },
+            result.melodyInstrument = ensureSynthPart (song, leadRoles,
                                                        "Starter Melody", leadPreset, "synthLead", result.instrumentsAdded);
             result.melodyNotesWritten = writeNotes (song, patternId, result.melodyInstrument, pack.melodyNotes);
         }
