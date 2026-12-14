@@ -75,22 +75,26 @@ namespace ms::model::routing
         The channel keeps its routing, mute, solo and dock. Lanes that drove the old effects go. */
     bool applyChannelState (Project&, int channel, MixerChannel state);
 
-    /** Plugin delay compensation (ADR-0069). Given each channel's own latency in samples (its
-        running effects), every feed into a channel is delayed so all of them arrive together:
-        the feeds that went through less latency wait for the slowest. Feeds are the outputs and
-        sends the mix graph accepts; device outputs and "nowhere" are not compensated. */
+    /** Plugin delay compensation (ADR-0069, ADR-0126). Given each channel's own latency in samples
+        (its running effects and plugin instruments), every feed into a channel — outputs, sends,
+        and sidechain keys — is delayed so all of them arrive sample-aligned: the feeds that went
+        through less latency wait for the slowest. Device outputs and "nowhere" are not compensated. */
     struct DelayCompensation
     {
-        std::vector<int> arrival;                  ///< per channel: latency already on its input
-        std::vector<int> outputDelay;              ///< per channel: samples added on the way to its output
-        std::vector<std::vector<int>> sendDelay;   ///< per channel, per send (as in MixerChannel::sends)
-        int masterLatency = 0;                     ///< sources to the master's output, in samples
+        std::vector<int> arrival;                      ///< per channel: latency already on its input
+        std::vector<int> outputDelay;                  ///< per channel: samples added on the way to its output
+        std::vector<std::vector<int>> sendDelay;       ///< per channel, per send (as in MixerChannel::sends)
+        std::vector<std::vector<int>> sidechainDelay;  ///< per channel, per effect slot (as in MixerChannel::effects): samples added to its sidechain key
+        int masterLatency = 0;                         ///< sources to the master's output, in samples
 
         [[nodiscard]] int totalDelay() const noexcept;   ///< sum of every delay line (0 = nothing to do)
     };
 
-    /** `latency` is indexed by channel (missing entries count as 0). */
-    [[nodiscard]] DelayCompensation delayCompensation (const Project&, const MixGraph&, const std::vector<int>& latency);
+    /** `latency` is indexed by channel (missing entries count as 0). When `effectLatencies` is
+        provided (indexed by channel, then effect slot as in MixerChannel::effects), sidechain keys
+        are aligned to the exact cumulative latency at the insert slot they key. */
+    [[nodiscard]] DelayCompensation delayCompensation (const Project&, const MixGraph&, const std::vector<int>& latency,
+                                                       const std::vector<std::vector<int>>& effectLatencies = {});
 
     // Tracks and their channels (ADR-0056) ---------------------------------------------
 

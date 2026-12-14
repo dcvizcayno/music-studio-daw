@@ -659,3 +659,94 @@ TEST_CASE ("Duplicating an effect preserves its editor windowScale (ADR-0123)", 
     CHECK (dup->windowScale == 1.5f);
     CHECK (dup->params.at ("input") == 9.0f);
 }
+
+TEST_CASE ("Sidechain delay compensation aligns faster and slower keys (ADR-0126)", "[routing][pdc]")
+{
+    SECTION ("Upstream insert latency on target delays the sidechain tap")
+    {
+        auto p = song();   // master 0, channels 1..3
+        (void) p.addEffect (2, "studioEq");
+        const auto comp = p.addEffect (2, "compressor");
+        p.findEffect (comp)->sidechain = 1;
+
+        std::vector<int> latency (p.mixer.size(), 0);
+        latency[2] = 4352;
+        std::vector<std::vector<int>> effectLatencies (p.mixer.size());
+        effectLatencies[2] = { 4352, 0 };
+
+        const auto dc = routing::delayCompensation (p, p.mixGraph(), latency, effectLatencies);
+        CHECK (dc.arrival[1] == 0);
+        CHECK (dc.arrival[2] == 0);
+        REQUIRE (dc.sidechainDelay[2].size() == 2);
+        CHECK (dc.sidechainDelay[2][0] == 0);
+        CHECK (dc.sidechainDelay[2][1] == 4352);
+        CHECK (dc.outputDelay[1] == 4352);
+        CHECK (dc.outputDelay[2] == 0);
+        CHECK (dc.masterLatency == 4352);
+    }
+
+    SECTION ("Slower key channel raises the target channel arrival")
+    {
+        auto p = song();
+        (void) p.addEffect (1, "studioEq");
+        const auto comp = p.addEffect (2, "compressor");
+        p.findEffect (comp)->sidechain = 1;
+
+        std::vector<int> latency (p.mixer.size(), 0);
+        latency[1] = 4352;
+        std::vector<std::vector<int>> effectLatencies (p.mixer.size());
+        effectLatencies[1] = { 4352 };
+        effectLatencies[2] = { 0 };
+
+        const auto dc = routing::delayCompensation (p, p.mixGraph(), latency, effectLatencies);
+        CHECK (dc.arrival[1] == 0);
+        CHECK (dc.arrival[2] == 4352);
+        REQUIRE (dc.sidechainDelay[2].size() == 1);
+        CHECK (dc.sidechainDelay[2][0] == 0);
+        CHECK (dc.outputDelay[1] == 0);
+        CHECK (dc.outputDelay[2] == 0);
+        CHECK (dc.masterLatency == 4352);
+    }
+
+    SECTION ("Master sidechain aligns against master arrival and upstream master inserts")
+    {
+        auto p = song();
+        (void) p.addEffect (0, "studioEq");
+        const auto comp = p.addEffect (0, "compressor");
+        p.findEffect (comp)->sidechain = 1;
+
+        std::vector<int> latency (p.mixer.size(), 0);
+        latency[0] = 1000;
+        latency[1] = 200;
+        latency[2] = 400;
+        std::vector<std::vector<int>> effectLatencies (p.mixer.size());
+        effectLatencies[0] = { 1000, 0 };
+
+        const auto dc = routing::delayCompensation (p, p.mixGraph(), latency, effectLatencies);
+        CHECK (dc.arrival[0] == 400);
+        REQUIRE (dc.sidechainDelay[0].size() == 2);
+        CHECK (dc.sidechainDelay[0][1] == 1200);   // (400 + 1000) - 200
+        CHECK (dc.masterLatency == 1400);
+    }
+
+    SECTION ("Bypassed sidechain slot adds no delay compensation")
+    {
+        auto p = song();
+        (void) p.addEffect (1, "studioEq");
+        const auto comp = p.addEffect (2, "compressor");
+        p.findEffect (comp)->sidechain = 1;
+        p.findEffect (comp)->bypassed = true;
+
+        std::vector<int> latency (p.mixer.size(), 0);
+        latency[1] = 4352;
+        std::vector<std::vector<int>> effectLatencies (p.mixer.size());
+        effectLatencies[1] = { 4352 };
+        effectLatencies[2] = { 0 };
+
+        const auto dc = routing::delayCompensation (p, p.mixGraph(), latency, effectLatencies);
+        CHECK (dc.arrival[2] == 0);
+        REQUIRE (dc.sidechainDelay[2].size() == 1);
+        CHECK (dc.sidechainDelay[2][0] == 0);
+        CHECK (dc.outputDelay[2] == 4352);
+    }
+}

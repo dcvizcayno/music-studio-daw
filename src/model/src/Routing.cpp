@@ -344,20 +344,49 @@ namespace ms::model::routing
         for (const auto d : outputDelay) sum += d;
         for (const auto& sends : sendDelay)
             for (const auto d : sends) sum += d;
+        for (const auto& scs : sidechainDelay)
+            for (const auto d : scs) sum += d;
         return sum;
     }
 
-    DelayCompensation delayCompensation (const Project& p, const MixGraph& graph, const std::vector<int>& latency)
+    DelayCompensation delayCompensation (const Project& p, const MixGraph& graph, const std::vector<int>& latency,
+                                         const std::vector<std::vector<int>>& effectLatencies)
     {
         const auto n = static_cast<int> (p.mixer.size());
         DelayCompensation dc;
         dc.arrival.assign (static_cast<size_t> (std::max (n, 1)), 0);
         dc.outputDelay.assign (dc.arrival.size(), 0);
         dc.sendDelay.resize (dc.arrival.size());
+        dc.sidechainDelay.resize (dc.arrival.size());
         if (n == 0)
             return dc;
 
         auto own = [&latency] (int c) { return c < static_cast<int> (latency.size()) ? std::max (0, latency[static_cast<size_t> (c)]) : 0; };
+        // Cumulative latency already on channel c's signal before insert slot `slotIdx` runs:
+        // instrument latency (if any) plus every active insert ahead of `slotIdx`.
+        auto upstreamAt = [&] (int c, size_t slotIdx) -> int
+        {
+            if (static_cast<size_t> (c) >= effectLatencies.size())
+                return 0;
+            const auto& slots = effectLatencies[static_cast<size_t> (c)];
+            int fxSum = 0, before = 0;
+            for (size_t i = 0; i < slots.size(); ++i)
+            {
+                const auto l = std::max (0, slots[i]);
+                fxSum += l;
+                if (i < slotIdx)
+                    before += l;
+            }
+            const auto instLat = std::max (0, own (c) - fxSum);
+            return instLat + before;
+        };
+        auto activeSidechainKey = [&] (int c, const Effect& fx) -> int
+        {
+            const auto& m = p.mixer[static_cast<size_t> (c)];
+            if (fx.bypassed || ! m.effectsOn || fx.sidechain <= 0 || fx.sidechain >= n || fx.sidechain == c)
+                return -1;
+            return (c == 0 || graph.hasEdge (fx.sidechain, c)) ? fx.sidechain : -1;
+        };
         // Where each channel's output goes, as the player plays it: a bus it may feed, else the master.
         auto outputOf = [&] (int c) -> int
         {
@@ -367,30 +396,57 @@ namespace ms::model::routing
             return graph.hasEdge (c, m.output) ? m.output : 0;
         };
 
-        // Sources come before the buses they feed in graph.order, so one pass settles arrivals.
+        // Sources (including sidechain keys) precede the channels they feed in graph.order, so one pass settles arrivals.
+        auto alignSidechains = [&] (int c)
+        {
+            const auto& effects = p.mixer[static_cast<size_t> (c)].effects;
+            for (size_t k = 0; k < effects.size(); ++k)
+                if (const auto key = activeSidechainKey (c, effects[k]); key > 0)
+                {
+                    const auto keyReady = dc.arrival[static_cast<size_t> (key)] + own (key);
+                    const auto neededArrival = keyReady - upstreamAt (c, k);
+                    if (neededArrival > dc.arrival[static_cast<size_t> (c)])
+                        dc.arrival[static_cast<size_t> (c)] = neededArrival;
+                }
+        };
         auto feed = [&] (int from, int to) { auto& a = dc.arrival[static_cast<size_t> (to)]; a = std::max (a, dc.arrival[static_cast<size_t> (from)] + own (from)); };
         for (const auto c : graph.order)
         {
             if (c <= 0 || c >= n)
                 continue;
+            alignSidechains (c);
             if (const auto out = outputOf (c); out >= 0)
                 feed (c, out);
             for (const auto& s : p.mixer[static_cast<size_t> (c)].sends)
                 if (s.target > 0 && s.target < n && graph.hasEdge (c, s.target))
                     feed (c, s.target);
         }
+        alignSidechains (0);
 
-        for (int c = 1; c < n; ++c)
+        for (int c = 0; c < n; ++c)
         {
             const auto ready = dc.arrival[static_cast<size_t> (c)] + own (c);
-            if (const auto out = outputOf (c); out >= 0)
-                dc.outputDelay[static_cast<size_t> (c)] = dc.arrival[static_cast<size_t> (out)] - ready;
-            const auto& sends = p.mixer[static_cast<size_t> (c)].sends;
-            auto& delays = dc.sendDelay[static_cast<size_t> (c)];
-            delays.assign (sends.size(), 0);
-            for (size_t i = 0; i < sends.size(); ++i)
-                if (sends[i].target > 0 && sends[i].target < n && graph.hasEdge (c, sends[i].target))
-                    delays[i] = dc.arrival[static_cast<size_t> (sends[i].target)] - ready;
+            if (c > 0)
+            {
+                if (const auto out = outputOf (c); out >= 0)
+                    dc.outputDelay[static_cast<size_t> (c)] = dc.arrival[static_cast<size_t> (out)] - ready;
+                const auto& sends = p.mixer[static_cast<size_t> (c)].sends;
+                auto& delays = dc.sendDelay[static_cast<size_t> (c)];
+                delays.assign (sends.size(), 0);
+                for (size_t i = 0; i < sends.size(); ++i)
+                    if (sends[i].target > 0 && sends[i].target < n && graph.hasEdge (c, sends[i].target))
+                        delays[i] = dc.arrival[static_cast<size_t> (sends[i].target)] - ready;
+            }
+            const auto& effects = p.mixer[static_cast<size_t> (c)].effects;
+            auto& scDelays = dc.sidechainDelay[static_cast<size_t> (c)];
+            scDelays.assign (effects.size(), 0);
+            for (size_t k = 0; k < effects.size(); ++k)
+                if (const auto key = activeSidechainKey (c, effects[k]); key > 0)
+                {
+                    const auto keyReady = dc.arrival[static_cast<size_t> (key)] + own (key);
+                    const auto targetAtSlot = dc.arrival[static_cast<size_t> (c)] + upstreamAt (c, k);
+                    scDelays[k] = std::max (0, targetAtSlot - keyReady);
+                }
         }
         dc.masterLatency = dc.arrival[0] + own (0);
         return dc;
