@@ -40,7 +40,7 @@ namespace ms::app
         options.useNativeTitleBar = true;
         options.resizable = false;
         options.escapeKeyTriggersCloseButton = true;
-        options.launchAsync();
+        launchDialogOnActiveMonitor (options);
     }
 
     GroupDialog::GroupDialog (Studio& s, std::vector<model::Id> t) : studio (s), tracks (std::move (t))

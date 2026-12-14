@@ -357,26 +357,20 @@ namespace ms::app
             auto* winPtr = window.get();
             mrToneRaw->onScaleRequested = [winPtr] (float sc) { winPtr->applyScale (sc); };
         }
-        const auto area = juce::Desktop::getInstance().getDisplays().getTotalBounds (true);
-        juce::Point<int> at;
+        const auto area = activeMonitorArea (&anchor);
         if (wx >= 0 && wy >= 0 && area.contains (wx + 40, wy + 20))
         {
-            at = { wx, wy };
+            juce::Point<int> at { wx, wy };
             // When opening a duplicated effect whose window position matches an already-open editor,
             // nudge it diagonally so both windows stay visible.
             for (const auto& [otherId, otherWin] : all)
                 if (otherWin != nullptr && std::abs (otherWin->getX() - at.x) < 12 && std::abs (otherWin->getY() - at.y) < 12)
                     at += { 28, 28 };
+            window->setTopLeftPosition (juce::jlimit (area.getX(), std::max (area.getX(), area.getRight() - window->getWidth()), at.x),
+                                        juce::jlimit (area.getY(), std::max (area.getY(), area.getBottom() - window->getHeight()), at.y));
         }
         else
-        {
-            // Beside the slot that opened it, each further window a step right and down.
-            const auto anchorArea = anchor.getScreenBounds();
-            const auto step = static_cast<int> (all.size()) * 28;
-            at = { anchorArea.getRight() + 12 + step, anchorArea.getY() - 40 + step };
-        }
-        window->setTopLeftPosition (juce::jlimit (area.getX(), std::max (area.getX(), area.getRight() - window->getWidth()), at.x),
-                                    juce::jlimit (area.getY(), std::max (area.getY(), area.getBottom() - window->getHeight()), at.y));
+            centreWindowOnActiveMonitor (*window, &anchor, static_cast<int> (all.size()));
         window->setVisible (true);
         window->toFront (true);
         all[effectId] = std::move (window);

@@ -118,7 +118,7 @@ namespace ms::app
         options.useNativeTitleBar = true;
         options.resizable = false;
         options.escapeKeyTriggersCloseButton = true;
-        options.launchAsync();
+        launchDialogOnActiveMonitor (options);
     }
 
     // Dialog -------------------------------------------------------------------------------------------

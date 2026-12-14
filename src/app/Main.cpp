@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "AppLog.h"
 #include "ui/LookAndFeel.h"
+#include "views/ViewUtils.h"
 
 #include <ms/engine/PluginCatalog.h>
 
@@ -20,6 +21,13 @@ namespace
             setResizeLimits (1100, 700, 10000, 10000);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
+            ms::app::setAppMainWindow (this);
+        }
+
+        ~MainWindow() override
+        {
+            if (ms::app::appMainWindow() == this)
+                ms::app::setAppMainWindow (nullptr);
         }
 
         void closeButtonPressed() override

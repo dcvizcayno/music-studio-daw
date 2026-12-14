@@ -1552,6 +1552,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - **Built-in effects in F8 Plugin Picker & Browser:** All `dsp::allEffectTypes` (including `MrTone EQ`) now appear in F8 Plugin Picker (`Effects`) and Browser → Plugins (`Built-in effects`, plus `All` and `Starred` via shared `"builtin:fx:<id>"` star keys), adding directly to the selected channel and opening the editor.
 - **Consequences:** Presets are readable and resizable from every built-in effect window, `MrTone EQ` scales smoothly from `50%` to `200%` without clipping on Windows/macOS/Linux, and built-in effects are discoverable alongside external plugins.
 
+## ADR-0125: Single-monitor centering for all dialogs and child windows on multi-monitor setups
+
+- **Status:** Accepted (14 Dec 2026). Multi-monitor bugfix reported on Windows after `build-323-a8b78ed`.
+- **Context:** On multi-monitor systems (especially when Music Studio is displayed or maximized on a secondary monitor), child windows and dialogs opened off-center or on the wrong monitor because `EffectEditor` and `EffectPresetView` clamped against `getTotalBounds(true)` (the union across all displays) and `DialogWindow::LaunchOptions`, `PluginWindow`, `SetupWindow`, `VideoPlayerWindow`, and `FloatingStrip` called `centreWithSize(...)`, which JUCE always centres on the primary display.
+- **Decision:**
+  - Added single-monitor placement helpers in `ViewUtils.h/.cpp` (`setAppMainWindow`, `appMainWindow`, `activeMonitorArea`, `centreWindowOnActiveMonitor`, `launchDialogOnActiveMonitor`), registered by `MainWindow` in `Main.cpp`.
+  - `activeMonitorArea()` looks up the display containing `appMainWindow()->getScreenBounds().getCentre()` via `Displays::getDisplayForPoint()` (immune to Windows' 8 px maximized-window overhang into adjacent monitors) and returns that single monitor's `userArea` (excluding taskbar/dock).
+  - Every modal dialog (`ExportDialog`, `GroupDialog`, `MidiImportDialog`, `SongInfoDialog`, `TempoImportDialog`, `AssistantPanel` settings, `AlertWindow` prompts) and floating child window (`EffectEditor`, `EffectPresetView`, `PluginWindow`, `SetupWindow`, `VideoPlayerWindow`, `FloatingStrip`) now centres and clamps strictly within that single active monitor (with saved effect positions honoured only when they fall within the currently active monitor).
+- **Consequences:** Every dialog, effect editor, and preset browser opens dead-centre on the exact monitor where Music Studio is displayed or maximized and never straddles monitor seams or jumps to a different display.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

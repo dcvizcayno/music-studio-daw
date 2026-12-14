@@ -333,10 +333,9 @@ namespace ms::app
         shape.setSizeLimits (200, static_cast<int> (200 / aspect), 3840, 2160);
         setConstrainer (&shape);
         const auto width = isOnDesktop() && getWidth() >= 200 ? getWidth() : 480;
+        setSize (width, static_cast<int> (std::round (width / aspect)));
         if (! isOnDesktop())
-            centreWithSize (width, static_cast<int> (std::round (width / aspect)));
-        else
-            setSize (width, static_cast<int> (std::round (width / aspect)));
+            centreWindowOnActiveMonitor (*this);
     }
 
     void VideoPlayerWindow::closeButtonPressed()

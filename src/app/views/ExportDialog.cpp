@@ -32,7 +32,7 @@ namespace ms::app
         options.useNativeTitleBar = true;
         options.resizable = false;
         options.escapeKeyTriggersCloseButton = true;
-        options.launchAsync();
+        launchDialogOnActiveMonitor (options);
     }
 
     ExportDialog::ExportDialog (Studio& s, juce::PropertiesFile* props, std::optional<std::pair<double, double>> sel)

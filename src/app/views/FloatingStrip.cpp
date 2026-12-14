@@ -50,10 +50,8 @@ namespace ms::app
                 setContentOwned (strip.release(), false);
                 setResizable (true, false);
                 setResizeLimits (FloatingStrip::width, 260, FloatingStrip::width * 2, 1000);
-                centreWithSize (FloatingStrip::width, h);
+                setSize (FloatingStrip::width, h);
                 setAlwaysOnTop (true);
-                setVisible (true);
-                toFront (true);
             }
 
             void closeButtonPressed() override;
@@ -96,8 +94,10 @@ namespace ms::app
         const auto title = (channel == 0 ? juce::String ("Master") : "Ch " + juce::String (channel) + "  " + channelName (studio.project(), channel))
                            + "  (on top)";
         auto window = std::make_unique<StripWindow> (title, std::make_unique<FloatingStrip> (studio, channel));
-        // Each new strip opens a little right of the last one, so several stay readable.
-        window->setTopLeftPosition (window->getPosition().translated (static_cast<int> (all.size()) * 36, static_cast<int> (all.size()) * 24));
+        // Centre on the active monitor with a small cascade step so several strips stay readable.
+        centreWindowOnActiveMonitor (*window, nullptr, static_cast<int> (all.size()));
+        window->setVisible (true);
+        window->toFront (true);
         all[channel] = std::move (window);
     }
 

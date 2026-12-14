@@ -141,24 +141,13 @@ namespace ms::app
                                                                       ? "  " + juce::String::fromUTF8 (mixer[static_cast<size_t> (ch)].name.c_str()) : juce::String());
 
         auto view = std::make_unique<EffectPresetView> (studio, effectId);
-        const auto area = juce::Desktop::getInstance().getDisplays().getTotalBounds (true);
+        const auto area = activeMonitorArea (&anchor);
         const int w = std::min (width, std::max (minWidth, area.getWidth() - 48));
         const int h = std::min (height, std::max (minHeight, area.getHeight() - 80));
         view->setSize (w, h);
 
         auto window = std::make_unique<PresetWindow> (effectId, juce::String (dsp::displayName (type)) + " presets  ·  " + where, std::move (view));
-        const auto anchorScreen = anchor.getTopLevelComponent() != nullptr ? anchor.getTopLevelComponent()->getScreenBounds()
-                                                                           : anchor.getScreenBounds();
-        // Open below the effect window when room allows, else beside it, always kept inside the screen.
-        int x = anchorScreen.getX();
-        int y = anchorScreen.getBottom() + 10;
-        if (y + window->getHeight() > area.getBottom())
-        {
-            x = anchorScreen.getRight() + 12;
-            y = anchorScreen.getY();
-        }
-        window->setTopLeftPosition (juce::jlimit (area.getX(), std::max (area.getX(), area.getRight() - window->getWidth()), x),
-                                    juce::jlimit (area.getY(), std::max (area.getY(), area.getBottom() - window->getHeight()), y));
+        centreWindowOnActiveMonitor (*window, &anchor);
         window->setVisible (true);
         window->toFront (true);
         all[effectId] = std::move (window);
@@ -359,6 +348,7 @@ namespace ms::app
         w->addTextEditor ("name", "My preset");
         w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
         w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        centreWindowOnActiveMonitor (*w, this);
         w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<EffectPresetView> (this), w] (int result)
         {
             if (safe != nullptr && result == 1)

@@ -92,7 +92,7 @@ namespace ms::app
         options.useNativeTitleBar = true;
         options.resizable = false;
         options.escapeKeyTriggersCloseButton = true;
-        options.launchAsync();   // modal: the song cannot change under the dialog
+        launchDialogOnActiveMonitor (options);   // modal: the song cannot change under the dialog
     }
 
     MidiImportDialog::MidiImportDialog (Studio& s, const juce::File& f, MidiScan sc, double beat, model::Id target)

@@ -1523,7 +1523,7 @@ namespace ms::app
         setContentOwned (new Content (studio, settings, std::move (hooks)), true);
         setResizable (true, false);
         setResizeLimits (760, 520, 1400, 1200);
-        centreWithSize (getWidth(), getHeight());
+        centreWindowOnActiveMonitor (*this);
     }
 
     SetupWindow::~SetupWindow() = default;
@@ -1532,6 +1532,8 @@ namespace ms::app
     {
         if (auto* c = dynamic_cast<Content*> (getContentComponent()))
             c->show (p);
+        if (! isVisible())
+            centreWindowOnActiveMonitor (*this);
         setVisible (true);
         toFront (true);
     }

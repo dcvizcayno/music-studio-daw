@@ -83,7 +83,7 @@ namespace ms::app
         options.useNativeTitleBar = true;
         options.resizable = false;
         options.escapeKeyTriggersCloseButton = true;
-        options.launchAsync();   // modal: the song cannot change under the form
+        launchDialogOnActiveMonitor (options);   // modal: the song cannot change under the form
     }
 
     SongInfoDialog::SongInfoDialog (Studio& s, juce::PropertiesFile* props, Mode m)

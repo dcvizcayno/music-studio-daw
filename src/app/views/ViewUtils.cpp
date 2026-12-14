@@ -410,6 +410,66 @@ namespace ms::app
             menu.addSubMenu ("Plugin", pluginMenu);
     }
 
+    namespace
+    {
+        juce::Component::SafePointer<juce::Component>& mainWindowSlot()
+        {
+            static juce::Component::SafePointer<juce::Component> w;
+            return w;
+        }
+    }
+
+    void setAppMainWindow (juce::Component* mainWindow) noexcept
+    {
+        mainWindowSlot() = mainWindow;
+    }
+
+    juce::Component* appMainWindow() noexcept
+    {
+        return mainWindowSlot().getComponent();
+    }
+
+    juce::Rectangle<int> activeMonitorArea (const juce::Component* anchor)
+    {
+        const auto& displays = juce::Desktop::getInstance().getDisplays();
+        const juce::Component* ref = appMainWindow();
+        if (ref == nullptr && anchor != nullptr)
+            ref = anchor->getTopLevelComponent();
+        if (ref != nullptr)
+        {
+            const auto bounds = ref->getScreenBounds();
+            if (! bounds.isEmpty())
+                if (const auto* d = displays.getDisplayForPoint (bounds.getCentre().toFloat()))
+                    return d->userBounds.toNearestInt();
+        }
+        if (const auto* primary = displays.getPrimaryDisplay())
+            return primary->userBounds.toNearestInt();
+        return displays.getTotalBounds (true);
+    }
+
+    void centreWindowOnActiveMonitor (juce::Component& window, const juce::Component* anchor, int cascadeIndex)
+    {
+        const auto monitor = activeMonitorArea (anchor);
+        const int step = std::max (0, cascadeIndex) * 24;
+        const int w = window.getWidth();
+        const int h = window.getHeight();
+        const int x = juce::jlimit (monitor.getX(), std::max (monitor.getX(), monitor.getRight() - w),
+                                    monitor.getCentreX() - w / 2 + step);
+        const int y = juce::jlimit (monitor.getY(), std::max (monitor.getY(), monitor.getBottom() - h),
+                                    monitor.getCentreY() - h / 2 + step);
+        window.setTopLeftPosition (x, y);
+    }
+
+    juce::DialogWindow* launchDialogOnActiveMonitor (juce::DialogWindow::LaunchOptions& options, const juce::Component* anchor)
+    {
+        if (options.componentToCentreAround == nullptr)
+            options.componentToCentreAround = appMainWindow();
+        auto* dialog = options.launchAsync();
+        if (dialog != nullptr)
+            centreWindowOnActiveMonitor (*dialog, anchor);
+        return dialog;
+    }
+
     void askToRenamePattern (Studio& studio, model::Id patternId)
     {
         const auto* p = studio.project().findPattern (patternId);
@@ -419,6 +479,7 @@ namespace ms::app
         box->addTextEditor ("name", juce::String::fromUTF8 (p->name.c_str()));
         box->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
         box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        centreWindowOnActiveMonitor (*box);
         box->enterModalState (true, juce::ModalCallbackFunction::create ([&studio, box, patternId] (int r)
         {
             const auto name = box->getTextEditorContents ("name").trim();

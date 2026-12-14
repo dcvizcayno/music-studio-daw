@@ -128,6 +128,24 @@ namespace ms::app
         return f.hasFileExtension ("vst3;clap;component;lv2");
     }
 
+    /** Registers (or clears) the main application window so child windows and dialogs always
+        locate the single monitor where Music Studio is displayed or maximized (ADR-0125). */
+    void setAppMainWindow (juce::Component* mainWindow) noexcept;
+    [[nodiscard]] juce::Component* appMainWindow() noexcept;
+
+    /** Usable screen area (`userArea`, excluding taskbar/dock) of the single monitor displaying
+        Music Studio (falling back to `anchor`'s monitor, then primary display). Never returns the
+        multi-monitor union `getTotalBounds()`. */
+    [[nodiscard]] juce::Rectangle<int> activeMonitorArea (const juce::Component* anchor = nullptr);
+
+    /** Centres `window` strictly within `activeMonitorArea(anchor)` (with an optional diagonal
+        cascade step so multiple floating windows do not stack identically) and clamps to that
+        single monitor's usable bounds. */
+    void centreWindowOnActiveMonitor (juce::Component& window, const juce::Component* anchor = nullptr, int cascadeIndex = 0);
+
+    /** Launches a JUCE DialogWindow centred strictly on the single monitor displaying Music Studio. */
+    juce::DialogWindow* launchDialogOnActiveMonitor (juce::DialogWindow::LaunchOptions& options, const juce::Component* anchor = nullptr);
+
     /** Floating window that owns a plugin editor. Closing it destroys the editor. Above the
         editor sits the preset bar (ADR-0066): load and save presets, store a spare state and
         swap with it, to compare two settings. */
@@ -140,7 +158,7 @@ namespace ms::app
             setUsingNativeTitleBar (true);
             setContentOwned (content.release(), true);
             setResizable (false, false);
-            centreWithSize (getWidth(), getHeight());
+            centreWindowOnActiveMonitor (*this);
             setAlwaysOnTop (true);   // several effect and plugin windows stay visible together (ADR-0088)
             setVisible (true);
             toFront (true);

@@ -1686,7 +1686,7 @@ namespace ms::app
         o.escapeKeyTriggersCloseButton = true;
         o.useNativeTitleBar = true;
         o.resizable = false;
-        o.componentToCentreAround = getTopLevelComponent();
-        o.launchAsync();
+        o.componentToCentreAround = appMainWindow() != nullptr ? appMainWindow() : getTopLevelComponent();
+        launchDialogOnActiveMonitor (o, this);
     }
 }
