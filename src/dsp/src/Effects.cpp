@@ -9,6 +9,7 @@
 #include <ms/dsp/MrMultiComp.h>
 #include <ms/dsp/MrPoorManTec.h>
 #include <ms/dsp/MrSolidEq.h>
+#include <ms/dsp/MrTape.h>
 #include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/MrToneShaper.h>
 #include <ms/dsp/MrTremolo.h>
@@ -1259,6 +1260,7 @@ namespace ms::dsp
             case EffectType::mrToneShaper: return "mrToneShaper";
             case EffectType::mrPoorManTec: return "mrPoorManTec";
             case EffectType::mrSolidEq:    return "mrSolidEq";
+            case EffectType::mrTape:       return "mrTape";
         }
         return "eq";
     }
@@ -1300,6 +1302,7 @@ namespace ms::dsp
             case EffectType::mrToneShaper: return "Mr Tone Shaper";
             case EffectType::mrPoorManTec: return "Mr PoorMan Tec";
             case EffectType::mrSolidEq:    return "Mr Solid-EQ";
+            case EffectType::mrTape:       return "Mr Tape";
         }
         return "Mr EQ";
     }
@@ -1341,6 +1344,7 @@ namespace ms::dsp
             case EffectType::mrToneShaper: return "Zero-latency linear passive tone shaper (Tone, Body, Output, I/O) with nominal 20 dB passive loss cleanly recovered to exact unity.";
             case EffectType::mrPoorManTec: return "Zero-latency Passive Program Equalizer (no oversampling): simultaneous LF boost/atten shelves, shared HF selector, TP Drive line amp and clean Output.";
             case EffectType::mrSolidEq:    return "4-band console channel EQ (Brown/Black proportional-Q curves, 18 dB/oct HPF, 12 dB/oct LPF, LF/HF Bell switches, compensated Drive, Mr 1x/4x OS).";
+            case EffectType::mrTape:       return "4x oversampled magnetic tape machine (7.5/15/30 IPS, head bump, HF roll-off, hysteresis saturation, deterministic wow/flutter, silent-by-default hiss).";
         }
         return "";
     }
@@ -1396,6 +1400,7 @@ namespace ms::dsp
             case EffectType::mrToneShaper: return mrToneShaper::specs();
             case EffectType::mrPoorManTec: return mrPoorManTec::specs();
             case EffectType::mrSolidEq:    return mrSolidEq::specs();
+            case EffectType::mrTape:       return mrTape::specs();
         }
         return eqSpecs;
     }
@@ -1486,6 +1491,7 @@ namespace ms::dsp
             case EffectType::mrToneShaper: return mrToneShaper::create();
             case EffectType::mrPoorManTec: return mrPoorManTec::create();
             case EffectType::mrSolidEq:    return mrSolidEq::create();
+            case EffectType::mrTape:       return mrTape::create();
         }
         return nullptr;
     }

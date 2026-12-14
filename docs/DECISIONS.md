@@ -1845,6 +1845,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `32 → 33` effects with all 20 legacy IDs untouched (`33/33` carry `"Mr "` display prefix).
 - **Tests:** `tests/dsp/MrSolidEqTests.cpp` (dynamic `0`/`16` smp APDC & presets, bit-transparent flat `1x` unity, measurable Brown vs Black proportional-Q width difference, `> 30 dB` 18 dB/oct HPF rejection & HF Shelf vs Bell separation, `> 20 dB` 6 kHz drive aliasing suppression under 4× OS, NaN resilience across `44.1/48/96 kHz`).
 
+## ADR-0148: Pre-P2 Batch D4 — Mr Tape (4× oversampled magnetic tape machine, 16-smp APDC)
+
+- **Status:** Accepted (15 Dec 2026). Pre-P2 Built-in Plug-in Expansion — completes Batch D (`D1–D4`) and the entire approved Pre-P2 Built-in Plug-in Expansion (`14` new `Mr` plugins, registry `20 → 34`).
+- **Context:** Mix buses, drums, vocals, and mastering chains benefit from a dedicated analog tape machine with selectable IPS head-bump & HF roll-off curves, 4× oversampled hysteresis-style saturation, exact latency-aligned parallel Mix, optional deterministic Wow & Flutter, and tape hiss strictly OFF by default so silent stems stay digital zero.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrTape`, `src/dsp/include/ms/dsp/MrTape.h`, `src/dsp/src/MrTape.cpp`):** Fixed `16`-sample APDC (`4x OS` via shared `detail::Oversampler4`) with 8 parameters (`speed` `7.5|15|30 IPS` shifting head bump `55/85/120 Hz` & natural HF damping, `driveDb` `0–24 dB`, `bumpDb` `0–6 dB`, `hfRollHz` `6–20 kHz`, `wowFlutter` `0–100%` deterministic multi-sine cubic pitch modulation, `noiseOn` toggle default `0 = OFF`, `mix` `0–100%` with exact 16-sample dry delay alignment, `outputDb` `-18..+12 dB`). Deterministic SplitMix64 tape hiss (`-68 dBFS` RMS when ON; exact `0.0f` when OFF) guarantees `SYS-03` bit-identical renders; publishes lock-free `reelAngle`/`saturation` telemetry.
+  - **Native scalable editor (`src/app/views/MrTapeView.h/.cpp`):** `580 × 244` logical base (`50%–200%` aspect-locked via `makeScalable`, persisted `mrTapeDefaultScale`), top animated twin magnetic tape reels, `7.5 / 15 / 30 IPS` pills, `NOISE: OFF (SILENT)` / `NOISE: ON (-68 dB)` pill, 6 rotary controls, `Presets` (6 presets in `BuiltInPresets.cpp`), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `33 → 34` effects with all 20 legacy IDs untouched (`34/34` carry `"Mr "` display prefix). All approved Pre-P2 batches (`Batch 0`, `Batch A`, `R1+R2`, `Batch B`, `Batch C`, `Batch D`) are 100% implemented.
+- **Tests:** `tests/dsp/MrTapeTests.cpp` (16-smp APDC, noise OFF default & presets, silent-track exact `0.0f`, exact 16-sample latency-aligned dry identity at `mix = 0%`, bit-identical `SYS-03` determinism with Wow/Flutter & Noise ON, harmonic saturation & `7.5` vs `30 IPS` HF roll-off, NaN resilience across `44.1/48/96 kHz`).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
