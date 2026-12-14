@@ -3,6 +3,7 @@
 #include <ms/core/Result.h>
 #include <ms/core/RoundTripDetector.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -91,5 +92,7 @@ namespace ms::engine
         [[nodiscard]] virtual LevelReading inputPeak() = 0;   ///< Returns and resets the held peak.
         [[nodiscard]] virtual LevelReading outputPeak() = 0;  ///< Returns and resets the held peak.
         [[nodiscard]] virtual double cpuLoad() const = 0;     ///< 0 to 1, audio callback load.
+        /** Times the output guard silenced a broken or runaway signal before the speakers (ADR-0122). */
+        [[nodiscard]] virtual std::uint32_t outputGuardTrips() const = 0;
     };
 }

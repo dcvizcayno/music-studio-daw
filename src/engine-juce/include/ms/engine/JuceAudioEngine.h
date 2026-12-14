@@ -88,6 +88,7 @@ namespace ms::engine
         [[nodiscard]] LevelReading inputPeak() override                         { return processor.takeInputPeak(); }
         [[nodiscard]] LevelReading outputPeak() override                        { return processor.takeOutputPeak(); }
         [[nodiscard]] double cpuLoad() const override;
+        [[nodiscard]] std::uint32_t outputGuardTrips() const override           { return processor.outputGuardTrips(); }
 
     private:
         class DeviceCallback final : public juce::AudioIODeviceCallback

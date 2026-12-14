@@ -1516,6 +1516,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - **Packaging, export tail & cold-start streaming (M5, L1, L2, N1, N2):** Removed the stray `git_filter_repo` wheel from the repo root (and ignored `*.whl`); added a configurable tail duration selector (`1–12 s`, remembered in settings) to `ExportDialog`; gated `--crash-test` in Release builds behind `MS_ALLOW_CRASH_TEST=1`; enabled `PrivilegesRequiredOverridesAllowed=dialog` in `MusicStudio.iss`; warmed the initial read-ahead window synchronously in `ProjectPlayer::setProject()`.
 - **Consequences:** All 9 real multitrack stems achieve bit-transparent unity summing across every sample (including the final sample and `Resampling::sinc`), zero NaN propagation, balanced gated auto-trim with peak safety, and clean `drumBus` routing.
 
+## ADR-0122: Output guard in front of the speakers
+
+- **Status:** Accepted (14 Dec 2026). Left over from the 13 Dec audit; Daniel approved it.
+- **Context:** ADR-0109 bounded the FET and opto colour stages, and ADR-0121 added per-insert/export NaN sanitization, but nothing stood between the live mix and the audio device at 0 dBFS. A hot mix, a bug, an unstable effect or a third-party plug-in can still put NaN, infinity or a level far over full scale on a float driver or loopback device.
+- **Decision:** `dsp::OutputGuard`, always on, no controls, runs as the last step of `EngineProcessor::process()` on every device output, after the mix, monitoring and the latency probe and before the meters.
+  - Within 0 dBFS every sample passes bit for bit (tested), so it never colours a mix.
+  - Over 0 dBFS a sample is held at 0 dBFS: what a fixed-point converter does anyway. No trip, because a hot mix is the user's choice.
+  - A NaN or infinity (tested on the bits, so no compiler flag can skip it) becomes silence, and it or any sample more than 24 dB over full scale trips the guard: the output fades to silence within 2 ms, stays silent until half a second of sane signal has passed (a new problem restarts the wait), then fades back in over 50 ms.
+  - Trips are counted in an atomic; `AudioEngine::outputGuardTrips()` includes both `OutputGuard` trips and internal `ProjectPlayer` insert/output fault catches (ADR-0121) so the transport bar marks "Guard" with a red dot by the CPU meter for 30 seconds after any trip, and its tooltip says how many times and when, and to check the effect or plug-in changed last.
+  - Real-time safe: two passes over the block, no allocation, no locks.
+- **Not changed:** Offline export does not go through the guard, so a 32-bit float export can still hold peaks over 0 dBFS; the master limiter and Release Check cover export. DC is not filtered: a DC blocker would not be bit-transparent.
+- **Consequences:** A broken signal costs at most 2 ms of clamped audio before silence. A song that keeps producing NaN stays silent and keeps the mark lit until it is fixed.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

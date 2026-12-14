@@ -306,6 +306,10 @@ namespace ms::engine
         void takeLooperEvents (std::vector<LooperEvent>& out);
         /** The looper clock (a straight timeline from where the transport started). */
         [[nodiscard]] double looperClockBeat() const noexcept { return looperClock.load (std::memory_order_relaxed); }
+        /** Times internal insert/output sanitization caught a non-finite or > +24 dBFS runaway
+            signal episode (ADR-0121, ADR-0122). Any thread. */
+        [[nodiscard]] std::uint32_t outputFaults() const noexcept { return guardFaults.load (std::memory_order_relaxed); }
+
         /** The next tempo change keeps playing pads at their place in time rather than in
             beats (a free first loop sets the tempo while it plays). */
         void looperKeepTimeOnTempoChange() noexcept { keepTimeOnTempo.store (true); }
@@ -425,6 +429,8 @@ namespace ms::engine
         juce::AbstractFifo logFifo { logCapacity };
         std::vector<LoggedMidi> logged = std::vector<LoggedMidi> (logCapacity);   // heap: keeps the player small enough for a stack (Windows has 1 MB)
         std::atomic<std::uint64_t> samplesDone { 0 };
+        std::atomic<std::uint32_t> guardFaults { 0 };
+        bool blockFaulted = false, inFaultEpisode = false;   // audio thread
         std::atomic<std::int64_t> audioBytes { 0 }, streamedTotal { 0 };
         double streamAfterSeconds = 30.0;   // message thread
         juce::File streamFolder;            // message thread; empty: disk::cacheFolder()

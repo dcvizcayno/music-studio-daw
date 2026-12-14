@@ -114,7 +114,8 @@ add_executable(ms_dsp_tests
     dsp/AudioLogTests.cpp
     dsp/TempoDetectTests.cpp
     dsp/DynamicsTests.cpp
-    dsp/SpaceTests.cpp)
+    dsp/SpaceTests.cpp
+    dsp/OutputGuardTests.cpp)
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 catch_discover_tests(ms_dsp_tests)
 

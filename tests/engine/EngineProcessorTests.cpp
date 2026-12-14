@@ -3,8 +3,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -159,6 +161,33 @@ TEST_CASE ("Input monitoring mixes input into output only when enabled", "[engin
     f.process();
     CHECK (f.outL[10] == 0.25f);
     CHECK (f.outR[10] == -0.25f);
+}
+
+TEST_CASE ("The output guard keeps broken audio from the speakers (ADR-0122)", "[engine][outputguard]")
+{
+    Fixture f;
+    f.processor.prepare (sampleRate, blockSize, 2, 2);
+    f.processor.setInputMonitoring (true);
+
+    // Hot but sane: held at 0 dBFS, no trip.
+    std::fill (f.inL.begin(), f.inL.end(), 3.0f);
+    std::fill (f.inR.begin(), f.inR.end(), -3.0f);
+    f.process();
+    CHECK (f.outL[10] == 1.0f);
+    CHECK (f.outR[10] == -1.0f);
+    CHECK (f.processor.outputGuardTrips() == 0);
+
+    // A NaN reaching the output: silenced, counted, meters stay finite.
+    std::fill (f.inL.begin(), f.inL.end(), 0.25f);
+    std::fill (f.inR.begin(), f.inR.end(), 0.25f);
+    f.inL[0] = std::numeric_limits<float>::quiet_NaN();
+    f.process();
+    CHECK (f.processor.outputGuardTrips() == 1);
+    CHECK (std::all_of (f.outL.begin(), f.outL.end(), [] (float x) { return std::isfinite (x) && std::abs (x) <= 1.0f; }));
+    CHECK (f.outL[blockSize - 1] == 0.0f);
+    const auto peak = f.processor.takeOutputPeak();
+    CHECK (std::isfinite (peak.left));
+    CHECK (peak.left <= 1.0f);
 }
 
 TEST_CASE ("Round-trip measurement through the processor with a one-block loopback", "[engine][latency]")

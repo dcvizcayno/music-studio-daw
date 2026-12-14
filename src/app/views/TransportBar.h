@@ -63,6 +63,9 @@ namespace ms::app
         double cpu = 0.0;
         std::int64_t audioBytes = 0;   ///< decoded audio the song holds in memory (audit M1)
         bool memoryHigh = false;       ///< over half the computer's RAM: the meter says so
+        std::uint32_t guardTrips = 0;  ///< output guard trips seen so far (ADR-0122)
+        juce::Time lastGuardTrip;      ///< when the latest one was seen
+        bool guardShown = false;       ///< "Guard" mark on the meter, for a while after a trip
 
         void mouseDown (const juce::MouseEvent&) override;
         void mouseMove (const juce::MouseEvent&) override;
