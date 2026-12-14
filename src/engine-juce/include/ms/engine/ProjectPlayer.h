@@ -380,7 +380,7 @@ namespace ms::engine
                           int blockSamples) noexcept;
         void scheduleSegment (Snapshot&, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept;
         void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample,
-                               ClipRamp ramp = {}) noexcept;
+                               ClipRamp ramp) noexcept;
         void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, double beatsPerBar,
                               bool force = false) noexcept;
         void releaseHeldNotes (Snapshot&) noexcept;

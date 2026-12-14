@@ -2497,7 +2497,7 @@ namespace ms::engine
                     return;
                 if (loopXfade.remaining <= 0 || loopXfade.total <= 0)
                 {
-                    renderAudioClips (snap, segBeat, segOff, segN, segBps);
+                    renderAudioClips (snap, segBeat, segOff, segN, segBps, { 0, 0, false });
                     return;
                 }
                 const auto done = loopXfade.total - loopXfade.remaining;
