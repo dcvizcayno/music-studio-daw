@@ -1,0 +1,258 @@
+# Music Studio DAW — Developer Handoff & Engineering Activity Record
+
+**Repository:** `https://github.com/dcvizcayno/music-studio-daw`
+**Handoff Date:** `2026-12-14` (`14:55 UTC+8`)
+**Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app binary, Inno Setup, and CLAP host)
+**GitHub `origin/main` HEAD:** `ed6e703` (`Output guard in front of the speakers (ADR-0122) (#116)`)
+**Latest Published Release:** `build-319-ed6e703` (`2026-12-14T06:02:55Z`, 8 assets: 4 OS packages + 4 `.sha256` files)
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (branched onto `feat/mr-tone-eq` off `origin/main` `ed6e703` with `MrToneEq` / `ADR-0123` + this handoff doc — PR #118)
+
+---
+
+## 1. Executive Summary
+
+Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete external technical & real-stem audio fidelity audit, a 14-PR remediation and hardening wave (**PRs `#104`–`#117`**, **`ADR-0109`–`ADR-0122`**), and the implementation of a new transformer-balanced active Baxandall EQ (**`MrToneEq`**, **`ADR-0123`**, ready locally to branch & PR).
+
+- **Audit Health Score Progression:** `74 / 100` (`b487466`, Audit v1) → `81 / 100` (`4911efa`, Re-Audit v2 after `#104`–`#115`) → **all Phase P0 critical/high fixes + speaker `OutputGuard` landed on `main` (`ed6e703`)**, plus `MrToneEq` (`ADR-0123`) completed locally.
+- **Audio Engine & Fidelity Wins:**
+  - Full 9-stem 48 kHz unity null depth improved from **`-42.60 dBFS` → `-126.99 dBFS`** (final-sample drop fixed: `LastSmpDiff -42.60 → -155.51 dBFS`).
+  - `Resampling::sinc` 1:1 unity null improved from **`-50.72 dBFS` → `-240.00 dBFS`** (bit-exact zero) + ratio-adaptive steep downsampling added.
+  - `NaN`/`Inf` safety: `StudioEQ` output NaNs dropped **`502 / 512` → `0 / 512`**, per-insert/plugin/output sanitization added (`ADR-0121`), and always-on hardware speaker `OutputGuard` (`0 dBFS` clamp, 2 ms mute / 50 ms recovery, red `"Guard"` UI dot) added (`ADR-0122`).
+  - Disk streaming (`ADR-0120`) + cold-start prefetch (`ADR-0121`) dropped 9-stem RAM usage to **`1.89 MB` RAM / `482.92 MB` disk-streamed** (`0` leaked `.f32` files) and cut cold-start worst-case block latency **`3.89 ms → 1.38 ms`** (`buf=256`, `0` xruns).
+  - Auto-chain & trim fixes (`ADR-0121`): `"drumBus"` chain added (`2 Drums.wav` now routes to `Drums bus` with 2 FX instead of unprocessed Master), ungated first-30s RMS replaced with full-file 100 ms `-50 dBFS`-gated active RMS + `-3 dBFS` peak ceiling, and `untouched()` hardened.
+  - `MrToneEq` (`ADR-0123`): 4× oversampled transformer-balanced active Baxandall EQ (`16` smp APDC), shared `Oversampler4.h` extracted from `Effects.cpp`, 6 built-in presets, scalable `50%–200%` `MrToneEqView`, and persistent `.mssong` `windowScale`.
+- **CI & Packaging Maturity:** All 7 CI jobs (`Linux GCC`, `Windows MSVC`, `macOS Apple Silicon`, `ASan + UBSan`, `TSan`, `Choose systems`, `GitGuardian`) green on `main` (`ed6e703`). Repo shrunk **`64.7 MB → 16.87 MB` (`-74%`)**, stray root `.whl` removed, version bumped `0.0.1 → 0.1.0`, `v*` SemVer publishing fixed, and `.sha256` checksums added for all 4 OS downloads.
+
+---
+
+## 2. Branches, Sync State, Versioning & Releases Registry
+
+### 2.1 Versioning & Release Pipeline Changes
+- **`CMakeLists.txt:8-9`:** Bumped from `VERSION 0.0.1` (`"Phase 0"`) → **`VERSION 0.1.0`** (`"Music Studio DAW"`). Single source of truth propagated to app `--version`, Windows Inno Setup (`AppVersion`), and CLAP host version.
+- **`.github/workflows/ci.yml`:**
+  - Added **`sanitizers` job** (`ubuntu-24.04`, GCC): `ASan + UBSan` (`ms_core/model/dsp/engine_tests`) + `TSan` (`[threads]`, `[rtsafety]`), plus removed broken `microsoft-prod` apt source (`ADR-0109`, `PR #115`).
+  - Added **`publish-version` job** triggered on `refs/tags/v*` tags: asserts `v<CMake VERSION> == GITHUB_REF_NAME`, generates `.sha256` for all 4 OS packages, and publishes non-pruned SemVer releases with `--generate-notes` (`ADR-0110`).
+  - **`publish-latest` job:** Publishes rolling `build-<run>-<sha>` releases on `main` pushes (`KEEP_BUILDS: 5`), now emitting `.sha256` checksums for all 4 OS packages (`ADR-0110`).
+- **`packaging/windows/MusicStudio.iss`:**
+  - Line 25: Updated copyright/license from `"All rights reserved"` → **`Free software under the GNU AGPL-3.0-only`** (`ADR-0110`).
+  - Line 39: Added **`PrivilegesRequiredOverridesAllowed=dialog`** for optional non-admin per-user installation (`ADR-0121`).
+
+### 2.2 Published GitHub Releases (Rolling Window — Latest 5)
+| Release Tag | Published (UTC) | Commit | Assets (8 per release) |
+|---|---|---|---|
+| **`build-319-ed6e703` (Latest)** | `2026-12-14 06:02:55Z` | `ed6e703` (PR #116) | `Linux-x86_64.AppImage`, `macOS.dmg`, `Windows-Portable.zip`, `Windows-Setup.exe` + 4 `.sha256` files |
+| `build-317-40ff8ee` | `2026-12-14 05:20:26Z` | `40ff8ee` (PR #117) | Same 8 assets |
+| `build-313-4911efa` | `2026-12-14 03:45:50Z` | `4911efa` (PR #115) | Same 8 assets (Windows Portable SHA-256 verified MATCH during Re-Audit v2) |
+| `build-309-b86b2f7` | `2026-12-13 20:53:02Z` | `0fe3f7c` (PR #114) | Same 8 assets |
+| `build-307-269c722` | `2026-12-13 20:37:01Z` | `bda5e5f` (PR #113) | Same 8 assets |
+
+### 2.3 GitHub Remote Branches (Pruned `50 → 3`)
+| Remote Branch | Head SHA | Status / Purpose |
+|---|---|---|
+| `origin/main` | `ed6e703` | Production main branch (includes PRs `#104`–`#117`, `ADR-0109`–`ADR-0122`). |
+| `origin/claude/project-thread-1je7r0` | `f8b02f0` | Open PR **#103** (`CLAP note expressions from per-note properties (ADR-0105)`). |
+| `origin/claude/qa-stems-session` | `20914de` | Open PR **#54** (`QA: headless session pass on real stems`). |
+| *(Deleted on merge)* | — | `audit-p0-fixes` (PR #117), `claude/project-thread-mw29a2` (PR #116), `claude/project-thread-k7hddt` (PRs #104–#115), plus 47 stale branches pruned earlier. |
+
+### 2.4 Local Checkout Branches (`E:\Projects\Music Studio\qa-2026-12-10\repo`)
+> **IMPORTANT SYNC NOTE:** `E:\Projects\Music Studio\qa-2026-12-10\repo` currently has `origin/main` fetched at `ed6e703`, while the checked-out branch is stale local `claude/project-thread-mw29a2` (`e13eb01`) carrying **uncommitted `MrToneEq` (`ADR-0123`) changes** plus `docs/HANDOFF.md`. Because every PR #116 change in the working tree is **byte-identical** to `origin/main` (`ed6e703`), `git diff --stat origin/main` contains **strictly the 20 `MrToneEq` files + `docs/HANDOFF.md`**. Follow Section 6.1 to commit/PR `MrToneEq` cleanly off `origin/main`.
+
+| Local Branch | Commit | Sync Status |
+|---|---|---|
+| `* claude/project-thread-mw29a2` | `e13eb01` | Pre-merge local rebase of PR #116; working tree holds completed `MrToneEq` (`ADR-0123`) + `docs/HANDOFF.md`. Move onto a fresh branch off `origin/main` (Section 6.1) and delete this stale local branch. |
+| `main` | `40ff8ee` | 1 commit behind `origin/main` (`ed6e703`); fast-forward after committing `MrToneEq`. |
+| `claude/qa-stems-session` | `4911efa` | Local QA tracking branch. |
+| `claude/qa-fixes-door-half-open` | `a34f489` | Historical QA fix branch. |
+| `claude/mixer-32-true-peak` | `e73a10b` | Historical branch (`ADR-0059`). |
+| `mastertone-work` | `db4d881` | Historical WIP branch (`MasterTone EQProfiler`). |
+
+---
+
+## 3. Complete Chronological PR & ADR Activity Log (`#104`–`#117` + `ADR-0123`)
+
+| PR / Work | State | Merged (UTC) | `main` SHA | ADR | Summary |
+|---|---|---|---|---|---|
+| **PR #104** | MERGED | `2026-12-13 10:30Z` | `88fac99` | `ADR-0109` | Real-time safety UAF/race fixes (`ProjectPlayer` snapshot hash, `AudioLog`, browser preview retire order, atomic looper progress), `ScopedNoDenormals`, bounded `FET`/`Opto` colour (`soft*soft`), per-channel note-off tracking, **ASan+UBSan & TSan CI jobs**. |
+| **PR #105** | MERGED | `2026-12-13 10:50Z` | `47bb3fe` | `ADR-0110` | `VERSION 0.1.0`, `v*` SemVer `publish-version` job, `.sha256` for all 4 OS downloads, AGPL-3.0-only Windows setup copyright. |
+| **PR #106** | MERGED | `2026-12-13 13:54Z` | `6abe1a2` | `ADR-0111` | Host transport to plugins (`AudioPlayHead` + `clap_event_transport`), stranded-instrument safe teardown, detached CLAP editors, plugin instrument latency in PDC, live PDC rebuild on Linear-Phase/Oversample toggles (`Studio.cpp:2330`). |
+| **PR #107** | MERGED | `2026-12-13 15:16Z` | `065701d` | `ADR-0112` | Sidechain audio bus routing to VST3/AU/LV2/CLAP plugin effects (`setSidechain`), thread-safe CLAP parameter updates. |
+| **PR #108** | MERGED | `2026-12-13 17:00Z` | `ffc6d22` | `ADR-0113` | Security: OS-protected API key storage at rest (`Secrets.cpp/.h`), safe HTTP header sanitization. |
+| **PR #109** | MERGED | `2026-12-13 17:09Z` | `a277a04` | `ADR-0114` | Security: FFmpeg restricted to local files only, zip-bomb decompression limits (`ProjectPackages.cpp`), no API keys over plain `http://`. |
+| **PR #110** | MERGED | `2026-12-13 17:29Z` | `4ca7f63` | `ADR-0115` | Linked fader recovery from `-inf` (`TrackGroups::parkedLevels`), SoundFont retry, instrument icon rule ordering. |
+| **PR #111** | MERGED | `2026-12-13 17:42Z` | `7ac16cf` | `ADR-0116` | `SoftClipper` oversample switch-click state clear, fader restoration after automation write, MIDI buffer headroom. |
+| **PR #112** | MERGED | `2026-12-13 18:07Z` | `a940d63` | `ADR-0117` | `Glide.h` 10 ms one-pole smoothing on `Fet`, `Opto`, `Saturator`, `SoftClipper`, `StudioEq::output`; removed `daw-` prefix from 6 SVG instrument icons. |
+| **PR #113** | MERGED | `2026-12-13 20:30Z` | `bda5e5f` | `ADR-0118` | `Limiter` O(1) `SlidingMinimum` monotonic deque, mono audio clips read once, live MIDI distributed per sub-chunk. |
+| **PR #114** | MERGED | `2026-12-13 20:44Z` | `0fe3f7c` | `ADR-0119` | Audio memory meter (`audioMemoryBytes()`), removed unused spike-1 file player from `EngineProcessor`/`AudioEngine`. |
+| **PR #115** | MERGED | `2026-12-14 03:37Z` | `4911efa` | `ADR-0120` | Memory-mapped disk streaming (`DiskAudio.h/.cpp`) for clips `> 30 s` + 20 ms / 3 s read-ahead thread + CI apt fix. *(Note: accidentally added `git_filter_repo-*.whl` to root, later removed in PR #117.)* |
+| **PR #117** | MERGED | `2026-12-14 05:13Z` | `40ff8ee` | `ADR-0121` | **Audit P0 Remediation:** `NaN`/`Inf` sanitization (`Biquad`, `StudioEq`, plugin hosts, `ProjectPlayer`), heap `ProjectPlayer` in `Export.cpp` + halved `sizeof(ProjectPlayer)`, `Sinc` unity bypass + steep downsampling + final-sample fix, `"drumBus"` chain + gated active-RMS auto-trim + stricter `untouched()`, ExportDialog `1–12 s` tail selector, `--crash-test` Release gate, Inno Setup non-admin dialog, synchronous initial mmap prefetch, deleted stray root `.whl`. |
+| **PR #116** | MERGED | `2026-12-14 05:56Z` | `ed6e703` | `ADR-0122` | **Speaker Output Guard:** Rebased onto `main`, renumbered `ADR-0121 → ADR-0122`, added `dsp::OutputGuard` at end of `EngineProcessor::process()` (`0 dBFS` live clamp, 2 ms fade-out / 0.5 s hold / 50 ms fade-in on NaN/Inf/`> +24 dBFS`), wired `ProjectPlayer::outputFaults()` into `EngineProcessor::outputGuardTrips()` without double-counting, red `"Guard"` dot + tooltip in `TransportBar`. |
+| **PR #118 (`MrToneEq`)** | OPEN → MERGING | `2026-12-14` | *(branch `feat/mr-tone-eq` off `ed6e703`)* | `ADR-0123` | **MrTone EQ & Developer Handoff:** 4× oversampled transformer-balanced active Baxandall EQ (`16` smp APDC), extracted shared `Oversampler4.h`, 6 built-in presets, scalable `50%–200%` `MrToneEqView`, persistent `.mssong` `windowScale` + duplication copy, 7 new unit tests (`752/752` `ctest` passing), and `docs/HANDOFF.md`. |
+
+---
+
+## 4. Detailed File-Level Inventory (Added / Modified / Deleted / Refactored)
+
+### 4.1 PR #117 — Audit P0 Remediation (`40ff8ee`, `ADR-0121`, 25 files: `+377 / -50`)
+
+- **DELETED (1 file):**
+  - `git_filter_repo-2.47.0-py3-none-any.whl` (`76,282 B`) — stray Python wheel accidentally committed to repo root in PR #115.
+- **MODIFIED (24 files):**
+  - `.gitignore` — added `*.whl`.
+  - `docs/DECISIONS.md` — added `ADR-0121`.
+  - `packaging/windows/MusicStudio.iss` — added `PrivilegesRequiredOverridesAllowed=dialog`.
+  - `resources/chains/signal_chains.json` — added `"drumBus"` chain (`studioEq` + `compressor`, routed to `"drums"`, `trimTargetDb: -18.0`).
+  - `src/app/Export.cpp` — changed `engine::ProjectPlayer player;` → `std::make_unique<engine::ProjectPlayer>()` (eliminates 290 KB stack allocation on 1 MB Windows worker thread).
+  - `src/app/Main.cpp` — gated `--crash-test` in Release builds behind `MS_ALLOW_CRASH_TEST=1` (unless `MS_ENABLE_CRASH_TEST` is defined).
+  - `src/app/StudioChains.cpp` — replaced ungated first-30s RMS loop with `model::chains::activeTrimGain(...)`.
+  - `src/app/views/ExportDialog.h`, `src/app/views/ExportDialog.cpp` — added `tailLengthBox` (`1, 2, 4, 6, 8, 12 s`), persisted via `exportTailSeconds`, disabled when `Cut` is selected.
+  - `src/dsp/include/ms/dsp/Interpolation.h`, `src/dsp/src/Interpolation.cpp` — added optional `double rateRatio = 1.0` to `readAt()`, bit-transparent whole-sample fast path when not downsampling, and ratio-adaptive sinc cutoff for `rateRatio > 1.12`.
+  - `src/dsp/src/Biquad.h`, `src/dsp/src/StudioEq.cpp` — sanitized non-finite inputs and reset biquad state on non-finite outputs (fixing `a += w * (fa - a)` NaN leak).
+  - `src/engine-juce/include/ms/engine/ProjectPlayer.h` — moved `captured` (`8192`) and `looperEvents` (`1024`) from inline `std::array` to heap `std::vector` (`sizeof(ProjectPlayer): 297,000 B → 141,400 B`).
+  - `src/engine-juce/src/plugins/JucePluginHost.cpp`, `src/engine-juce/src/plugins/ClapPluginHost.cpp` — clamped/zeroed non-finite plugin output samples (`±16.0f`).
+  - `src/engine-juce/src/project/ProjectPlayer.cpp` — added per-insert & final-output sanitization, synchronous `prefetchOnce()` warm-up in `setProject()`, fixed one-shot final-sample drop (`i0 >= srcFrames`), passed `rateRatio` to `dsp::readAt()`.
+  - `src/model/include/ms/model/SignalChains.h`, `src/model/src/SignalChains.cpp` — added `activeTrimGain()` (full-file 100 ms `-50 dBFS` gate + `-3 dBFS` peak ceiling) and strengthened `untouched()` with `!m.mono && m.channelControlsAtRest()`.
+  - `tests/app/SignalChainFileTests.cpp`, `tests/dsp/InterpolationTests.cpp`, `tests/dsp/StudioEqTests.cpp`, `tests/engine/ProjectPlayerTests.cpp`, `tests/model/SignalChainsTests.cpp` — added 6 new unit tests covering all P0 fixes.
+
+### 4.2 PR #116 — Speaker Output Guard (`ed6e703`, `ADR-0122`, 15 files: `+444 / -17`)
+
+- **ADDED (3 files):**
+  - `src/dsp/include/ms/dsp/OutputGuard.h` (`53` lines) — `dsp::OutputGuard` (`ceiling = 1.0f`, `runawayLevel = 15.848932f`, `fadeOut = 2 ms`, `hold = 0.5 s`, `fadeIn = 50 ms`).
+  - `src/dsp/src/OutputGuard.cpp` (`104` lines) — IEEE-754 bit-level `notFinite()`, zero-alloc two-pass guard, atomic `tripCount` & `muted`.
+  - `tests/dsp/OutputGuardTests.cpp` (`166` lines) — 4 test cases (0 dBFS bit-transparency, hot clamp, NaN/Inf/+60 dBFS trip/fade/hold/recovery/retrip, odd channel layouts).
+- **MODIFIED (12 files):**
+  - `docs/DECISIONS.md` — resolved rebase conflict and renumbered to `ADR-0122`.
+  - `src/dsp/CMakeLists.txt`, `tests/CMakeLists.txt` — registered `OutputGuard.cpp` and `OutputGuardTests.cpp`.
+  - `src/engine-api/include/ms/engine/AudioEngine.h`, `src/engine-juce/include/ms/engine/JuceAudioEngine.h` — exposed `outputGuardTrips()`.
+  - `src/engine-juce/include/ms/engine/EngineProcessor.h`, `src/engine-juce/src/EngineProcessor.cpp` — runs `guard.process()` at step 5 before output meters; `outputGuardTrips()` returns `guard.trips() + player.outputFaults()`.
+  - `src/engine-juce/include/ms/engine/ProjectPlayer.h`, `src/engine-juce/src/project/ProjectPlayer.cpp` — added atomic `outputFaults()` episode counter, aligned clamp ceiling to `15.8489f` (`<= OutputGuard::runawayLevel`) to prevent double-counting.
+  - `src/app/views/TransportBar.h`, `src/app/views/TransportBar.cpp` — red `"Guard"` status mark (30 s hold) + trip count/timestamp tooltip beside CPU meter.
+  - `tests/engine/EngineProcessorTests.cpp` — added `The output guard keeps broken audio from the speakers (ADR-0122)`.
+
+### 4.3 Local Completed Feature — `MrToneEq` (`ADR-0123`, 20 files: 6 added, 14 modified, `+214 / -93` on tracked files + `1,190` lines in new files)
+
+- **ADDED (6 new files, untracked in `qa-2026-12-10/repo`):**
+  - `src/dsp/src/Oversampler4.h` (`84` lines) — **refactored/extracted** `detail::Oversampler4` (65-tap linear-phase Blackman-windowed sinc, 4× up/down, 16-sample latency) out of `Effects.cpp` into a reusable shared DSP header.
+  - `src/dsp/include/ms/dsp/MrToneEq.h` (`25` lines) — public namespace `ms::dsp::mrToneEq` (6 stable param indices: `lowGain`, `lowFreq`, `highFreq`, `highGain`, `input`, `output`; `shelfMagnitudeDb()`, `specs()`, `create()`).
+  - `src/dsp/src/MrToneEq.cpp` (`310` lines) — stereo transformer-balanced active Baxandall EQ running 4× oversampled (`Input transformer → Glide IN drive → 1st-order Baxandall low/high shelves → Output transformer w/ bounded asymmetry & 5 Hz DC block → inverse IN compensation → 4× downsample → clean OUT trim`).
+  - `src/app/views/MrToneEqView.h` (`73` lines) & `src/app/views/MrToneEqView.cpp` (`452` lines) — horizontal rack custom editor (`640 × 180` logical base), `POWER` bypass pill, `Presets` button, 6 `ui::Knob` controls, aspect-locked `50%–200%` bottom-right corner resize handle, live zoom badge, quick-scale context menu, `docs/DESIGN.md` tokens across all themes.
+  - `tests/dsp/MrToneEqTests.cpp` (`246` lines) — 5 Catch2 test cases (`2,113` assertions, all passing: catalogue/presets, 0 dB flatness & 16-sample latency, `±16 dB` Baxandall symmetry & uncramped highs, gain-compensated `IN` drive vs clean `OUT`, extreme drive & NaN safety).
+- **MODIFIED (14 tracked files in `qa-2026-12-10/repo`):**
+  - `docs/DECISIONS.md` — added `ADR-0123`.
+  - `src/dsp/CMakeLists.txt` — added `src/MrToneEq.cpp` to `ms_dsp`.
+  - `src/dsp/include/ms/dsp/Effects.h` — added `EffectType::mrToneEq` (`"mrToneEq"`, `"MrTone EQ"`).
+  - `src/dsp/src/Effects.cpp` — removed inline `Oversampler4` (now `#include "Oversampler4.h"`), wired `EffectType::mrToneEq` into `toString`, `effectTypeFromString`, `paramSpecs`, `createEffect`.
+  - `src/dsp/src/BuiltInPresets.cpp` — added 6 built-in presets (`Master air & weight`, `Warm mix bus`, `Vocal silk & body`, `Bass transformer weight`, `Drum bus punch & iron`, `Transformer colour only`).
+  - `src/model/include/ms/model/Project.h` — added `float windowScale = 0.0f;` (`0.5..2.0`, `0 = default`) to `model::Effect`.
+  - `src/app/ProjectFile.cpp` — serialized/deserialized optional `windowScale` in `.mssong` JSON (omitted when default for backward compatibility, clamped on load).
+  - `src/app/SetupSettings.h` — added `setup::key::mrToneDefaultScale` for user-preferred default editor zoom.
+  - `src/app/CMakeLists.txt` — added `views/MrToneEqView.cpp` to `MusicStudio`.
+  - `src/app/views/EffectEditor.h`, `src/app/views/EffectEditor.cpp` — wired `MrToneEqView` custom editor creation, per-instance `windowScale` sizing/persistence, and resize callback.
+  - `tests/CMakeLists.txt` — added `dsp/MrToneEqTests.cpp` to `ms_dsp_tests`.
+  - `tests/app/ProjectFileTests.cpp` — added `Effect windowScale round-trips, omits default, and clamps out-of-range values (ADR-0123)`.
+  - `tests/model/RoutingTests.cpp` — added `Duplicating an effect preserves its editor windowScale (ADR-0123)`.
+
+---
+
+## 5. Verification & Test Scorecard
+
+### 5.1 Real-Stem Audio Fidelity Progression (`D:\Users\daniel\OneDrive\Personal\0_Singles\213_Door Half-Open\Stems` — Strictly Read-Only)
+| Metric | Baseline (`b487466`) | After `#104`–`#115` (`4911efa`) | After PR #117 (`40ff8ee`) | Status |
+|---|---:|---:|---:|---|
+| 9-Stem 32-bit Float Unity Null (Max) | `-42.60 dBFS` | `-42.60 dBFS` | **`-126.99 dBFS`** (`LastSmpDiff -155.51`) | **PASS** |
+| 48→48 kHz `Resampling::sinc` Unity Null | `-50.72 dBFS` | `-50.72 dBFS` | **`-240.00 dBFS`** (bit-exact) | **PASS** |
+| Parallel Linear-Phase EQ PDC (`4,352` smp) | `-144.49 dBFS` | `-144.49 dBFS` | **`-144.49 dBFS`** | **PASS** |
+| Sidechain PDC (`LinPhase EQ → SC Comp`) | `-4,374 smp` (`-91.1 ms`) | `-4,374 smp` (`-91.1 ms`) | `-4,374 smp` (`-91.1 ms`) | **OPEN (P1.1)** |
+| `FET +24 dB, compress=OFF, col=1` | `+18.73 dBFS`, DC `+1.45e-2` | **`-3.42 dBFS`, DC `6.22e-5`** | **`-3.42 dBFS`, DC `6.22e-5`** | **PASS** |
+| `NaN` Injection (`1 NaN → StudioEQ`) | `502 / 512` NaNs | `502 / 512` NaNs | **`0 / 512` NaNs** | **PASS** |
+| `2 Drums.wav` (`Role::drumBus`) | `NO chain` / Master | `NO chain` / Master | **`Chain=YES (2 FX)` / `Drums bus`** | **PASS** |
+| Auto-Trim Clamp Hits (`+12.04 dB` blow-ups) | 5 / 7 stems slammed | 5 / 7 stems slammed | **Balanced (`+1.43` to `+10.18 dB`), `-3 dBFS` cap** | **PASS** |
+| 9-Stem Memory (`inRAM` / `streamedFromDisk`) | ~`508 MB` RAM | **`1.89 MB` / `482.92 MB`** | **`1.89 MB` / `482.92 MB`** (`0` leaked `.f32`) | **PASS** |
+| Cold-Start Max Block Time (`buf=256`, `5.33 ms`) | `2.87 ms` | `3.89 ms` (`73.0%`) | **`1.38 ms` (`25.9%`)**, `0` xruns | **PASS** |
+| FX Bypass / Pre-Fader Mute / Loop-Wrap Clicks | `-2.57` / `-12.08` / `-25.01 dBFS` | Same | Same | **OPEN (P1.2)** |
+| `Saturator` 1× Aliasing (`10 kHz` 3rd harm) | `-12.07 dBFS` | `-12.07 dBFS` | `-12.07 dBFS` | **OPEN (P1.4)** |
+| `Limiter` Lookahead 1-Sample Attack Jump | `-16.29 dBFS` | `-16.29 dBFS` | `-16.29 dBFS` | **OPEN (P1.4)** |
+
+### 5.2 Automated Test Suites Verified
+- **On `origin/main` (`ed6e703`, PR #116 CI + local MSVC Release):**
+  - All 8 suites (`ms_core_tests`, `ms_model_tests`, `ms_dsp_tests`, `ms_songfile_tests`, `ms_export_tests`, `ms_engine_tests`, `ms_assistant_tests`, `ms_qa_tests`): **691 test cases (`689` passed, `2` skipped for optional LAME/FFmpeg, `0` failed; `6,328,619` assertions)**.
+  - `Music Studio.exe` smoke test: `--version` (`Music Studio 0.1.0`) and `--render` (`6,586,538 B` WAV) passed.
+  - GitHub Actions CI: `Linux (GCC)`, `Windows (MSVC)`, `macOS (Apple Silicon)`, `Sanitizers (ASan + UBSan)`, `Sanitizers (TSan)`, and `GitGuardian` all **PASS**.
+- **On `feat/mr-tone-eq` (`MrToneEq` + `docs/HANDOFF.md`, PR #118):**
+  - Full `ctest` (`Release`, Windows MSVC): **`100%` passed (`752 / 752`, `0` failed, `9` skipped for optional SoundFont/LAME/FFmpeg; `11.32 s`)**, including all 5 `MrToneEq` DSP tests (`2,113` assertions) and both `.mssong` / `routing::copyEffect` `windowScale` tests.
+
+---
+
+## 6. Developer Continuation Runbook (Exact Next Steps)
+
+### Step 1 — Immediately Commit & PR `MrToneEq` (`ADR-0123`) + `docs/HANDOFF.md`
+Because `E:\Projects\Music Studio\qa-2026-12-10\repo` is currently on stale branch `claude/project-thread-mw29a2` (`e13eb01`) whose working tree matches `origin/main` (`ed6e703`) except for `MrToneEq` + `docs/HANDOFF.md`, run these exact commands to put `MrToneEq` + `docs/HANDOFF.md` cleanly on a new branch off `origin/main` without losing a single edit:
+
+```powershell
+cd "E:\Projects\Music Studio\qa-2026-12-10\repo"
+git fetch origin main
+# Soft-move HEAD to origin/main while keeping all MrToneEq + HANDOFF.md edits in the working tree:
+git checkout -b feat/mr-tone-eq
+git reset --soft origin/main
+# Verify ONLY the 20 MrToneEq files + docs/HANDOFF.md appear:
+git status --short
+# Rebuild & run full test suite (verify 0 failures), then commit & open PR:
+cmake --build build-vs --config Release --parallel
+ctest --test-dir build-vs -C Release --output-on-failure
+git add -A
+git commit -m "DSP & UI: MrTone EQ transformer Baxandall EQ, scalable editor & handoff doc (ADR-0123)"
+git push -u origin feat/mr-tone-eq
+gh pr create --base main --head feat/mr-tone-eq --title "MrTone EQ (ADR-0123) & Developer Handoff"
+# After PR merges, fast-forward local main and delete stale claude/project-thread-mw29a2:
+# git checkout main; git pull --ff-only origin main; git branch -D claude/project-thread-mw29a2
+```
+
+### Step 2 — Remaining Phase P1 Backlog (Engine, DSP & Mixing Upgrades)
+Prioritized order with exact locations and root causes:
+
+| Priority | Item & Audit ID | Exact Files / Lines (`ed6e703`) | Effort | Notes |
+|---|---|---|---|---|
+| **P1.1** | **Full Graph-Wide Sidechain & Hardware-Out PDC (`C1`, CRITICAL)** | `src/model/src/Routing.cpp:350-397`, `src/engine-juce/src/project/ProjectPlayer.cpp:929, 2533-2545` | **M** (3–4 d) | Track cumulative upstream insert latency per slot; delay sidechain taps (`StereoDelay`) to align both built-in and hosted plugin sidechains (currently `-4,374 smp` / `-91.12 ms` early under Linear-Phase EQ). |
+| **P1.2** | **Click-Free Bypass Crossfade, Pre-Fader Mute Ramp & Loop-Wrap De-Click (`H1`, HIGH)** | `src/engine-juce/src/project/ProjectPlayer.cpp:859, 2589-2595` | **M** (2–3 d) | Keep bypassed FX cached with 5–10 ms equal-power crossfade; smooth pre-fader send mute gains; apply 2–5 ms loop-wrap crossfade (fixes `-2.57`, `-12.08`, `-25.01 dBFS` clicks). |
+| **P1.3** | **Complete Per-Sample Parameter Smoothing & 32-Sample Sub-Block Automation (`H2`, HIGH)** | `src/dsp/src/Space.cpp`, `Effects.cpp`, `StudioEq.cpp`, `ProjectPlayer.cpp:2336` | **M** (3–4 d) | Extend `Glide.h` to `SpaceReverb` (`+8.09 dB` zipper), `Compressor::mix` (`+3.67 dB`), `EchoDelay`, `Limiter`, `Eq`/`StudioEq` bands, `DeEsser`, `TransientShaper`; slice automation at 32-sample sub-blocks. |
+| **P1.4** | **DSP Quality Polish (`H3`, `H4`, `H8`, `M10`, `L4`)** | `src/dsp/src/Effects.cpp:422, 692, 1141`, `StudioEq.cpp:278`, `LinearPhase.h:55-92`, `Space.cpp:142, 442` | **M** (3–4 d) | **Bonus:** `Oversampler4.h` is now already extracted by `MrToneEq`! Reuse it in `Saturator` (`-12.07 dB` 1× aliasing); move `SoftClipper` ceiling before decimation; smooth `Limiter` 1.5 ms lookahead attack ramp (`-16.29 dB` step); offload `StudioEq::designFir()` (`0.96 ms` audio-thread spike) to background thread; scale `Space`/`Echo` delays by `sampleRate` + add 5 Hz DC blocker to `Echo`. |
+| **P1.5** | **Mixing & Session Ergonomics (`M1`, `M2`, `M3`, `M7`)** | `ProjectPlayer.cpp:47`, `TrackGroups.cpp:233`, `ProjectPackages.cpp:171`, `Studio.cpp:448` | **M** (4–5 d) | Selectable constant-power pan laws (`-3 / -4.5 / -6 dB`), true non-destructive VCA entity, relative `.mssong` media paths on save/unpack, copy-on-write `shared_ptr<const string>` for undo `pluginState` blobs. |
+| **P1.6** | **Automated Audio-Fidelity CI Regression Gate** | `tests/dsp/`, `tests/engine/`, `.github/workflows/ci.yml` | **S** (2 d) | Codify null depth (`< -96 dBFS`), sidechain PDC (`0 smp`), aliasing, click-threshold, and NaN assertions in CI. |
+
+### Step 3 — Phase P2 Backlog & Existing Open PRs
+- **Phase P2 (Next-Gen DAW Features):**
+  1. Isolated **Control Room / Monitor Bus** (Room-EQ, Dim/Mono/A-B-C speaker switching, Cue mixes isolated from Master export).
+  2. **Out-of-Process Plugin Hosting Sandbox** (crash-isolated VST3/CLAP audio bridge).
+  3. **Non-Destructive Per-Item (Clip) FX Chains** with tail handling.
+  4. **Pro-Grade Polyphonic Time-Stretch & Async Tempo Refit** (`M4`, `M11` — normalized WSOLA / Signalsmith Stretch + background worker + parabolic `TempoDetect`).
+  5. **Sample-Accurate Hardware MIDI Timestamps & Articulation PDC Negative-Delay Lookahead** (`M6`, `M8` — `EngineProcessor.cpp:148`, `Articulations.cpp:154`).
+  6. **Code-Signed & Notarized Release Pipeline** (Windows EV/Azure Trusted Signing + macOS notarization + optional SoundFont pack).
+- **Existing Open PRs to Triage:**
+  - **PR #103** (`claude/project-thread-1je7r0` — `CLAP note expressions from per-note properties (ADR-0105)`)
+  - **PR #54** (`claude/qa-stems-session` — `QA: headless session pass on real stems`)
+
+---
+
+## 7. Build, Test & Environment Quick Reference
+
+- **Windows (Visual Studio 2022 / Ninja + MSVC):**
+  ```powershell
+  # Build with tests (no ASIO SDK required for local/CI dev):
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMS_WITH_ASIO=OFF -DMS_LTO=OFF -DMS_BUILD_TESTS=ON
+  cmake --build build --parallel
+  ctest --test-dir build --output-on-failure
+  ```
+- **Linux Sanitizers (matches CI `.github/workflows/ci.yml:305-384`):**
+  ```bash
+  # ASan + UBSan:
+  cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+  cmake --build build-asan --parallel --target ms_core_tests ms_model_tests ms_dsp_tests ms_engine_tests
+  # TSan:
+  ./build-tsan/tests/ms_dsp_tests "[threads]" && ./build-tsan/tests/ms_engine_tests "[rtsafety]"
+  ```
+- **Optional Runtime Dependencies (tests skip gracefully when absent):**
+  - `LAME` (for MP3 export test in `ExportTests.cpp:553`)
+  - `FFmpeg` + `MS_QA_VIDEO` fixtures (for video QA tests in `QaScriptTests.cpp:1904`)
+- **Reference Real-Stem QA Dataset (STRICTLY READ-ONLY — never write caches or bounces inside):**
+  - `D:\Users\daniel\OneDrive\Personal\0_Singles\213_Door Half-Open\Stems` (9 multitrack 48 kHz / 16-bit stereo WAVs, 106 BPM, Key D, 146.52 s). Direct all temporary bounces/builds to `%TEMP%`.

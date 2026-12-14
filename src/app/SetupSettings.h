@@ -22,6 +22,7 @@ namespace ms::app::setup
         inline constexpr const char* audioLogOn = "audioLogOn";          ///< the audio logger (ADR-0084)
         inline constexpr const char* audioLogMinutes = "audioLogMinutes";
         inline constexpr const char* audioLogBeforeEffects = "audioLogBeforeEffects";
+        inline constexpr const char* mrToneDefaultScale = "mrToneDefaultScale";   ///< default GUI scale 0.5..2.0 for new MrTone EQ instances (ADR-0123)
     }
 
     /** The audio logger's lengths: 1, 2, 5 or 10 minutes. Anything else becomes the nearest. */

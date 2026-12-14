@@ -180,6 +180,33 @@ namespace ms::dsp
               -13.0f, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrTonePresets {
+            { "mrToneMasterPolish", "Master air & weight", "Master",
+              "Broad, silky Baxandall lift on deep lows and top air with subtle output iron.",
+              "", { { "lowGain", 1.5f }, { "lowFreq", 70.0f }, { "highFreq", 9000.0f }, { "highGain", 1.5f }, { "input", 3.0f }, { "output", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneWarmMixBus", "Warm mix bus", "Mix",
+              "Gentle low-end fullness, softened upper mids, and warm transformer drive.",
+              "", { { "lowGain", 2.0f }, { "lowFreq", 95.0f }, { "highFreq", 6500.0f }, { "highGain", 1.0f }, { "input", 6.0f }, { "output", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneVocalSilk", "Vocal silk & body", "Vocals",
+              "Adds open air above 8 kHz while tightening chest resonance around 140 Hz.",
+              "", { { "lowGain", -1.5f }, { "lowFreq", 140.0f }, { "highFreq", 8000.0f }, { "highGain", 2.5f }, { "input", 4.0f }, { "output", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneBassWeight", "Bass transformer weight", "Bass",
+              "Thickens sub and fundamental lows while driving the output core for harmonic presence.",
+              "", { { "lowGain", 3.5f }, { "lowFreq", 80.0f }, { "highFreq", 3500.0f }, { "highGain", -1.5f }, { "input", 9.0f }, { "output", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneDrumBusMojo", "Drum bus punch & iron", "Drums",
+              "Broad kick weight, crisp cymbal sheen, and strong output transformer saturation.",
+              "", { { "lowGain", 2.5f }, { "lowFreq", 85.0f }, { "highFreq", 7500.0f }, { "highGain", 2.0f }, { "input", 10.0f }, { "output", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrToneTransformerOnly", "Transformer colour only", "Colour",
+              "Flat Baxandall shelves — purely the gain-compensated output transformer warmth.",
+              "", { { "lowGain", 0.0f }, { "lowFreq", 100.0f }, { "highFreq", 6000.0f }, { "highGain", 0.0f }, { "input", 12.0f }, { "output", 0.0f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -191,6 +218,7 @@ namespace ms::dsp
             case EffectType::optoLeveler:   return optoPresets;
             case EffectType::spaceReverb:   return spacePresets;
             case EffectType::echoDelay:     return echoPresets;
+            case EffectType::mrToneEq:      return mrTonePresets;
             default:                        return none;
         }
     }
