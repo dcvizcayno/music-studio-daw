@@ -14,6 +14,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -23,14 +24,44 @@
 
 namespace ms::engine
 {
-    /** A decoded audio file held in memory, plus a min/max overview for waveform drawing. */
+    /** A decoded audio file held in memory, plus a compact per-channel min/max/RMS overview for waveform drawing. */
     struct AudioAsset
     {
         static constexpr int framesPerPeak = 256;
 
+        /** Compact 3-byte per-channel peak and RMS entry (ADR-0129).
+            Maps [-1, +1] to [-126, +126] (0.008 resolution, sub-pixel on normal rows)
+            and reserves +/-127 for samples above 0 dBFS so clip caps stay accurate. */
+        struct PeakStats
+        {
+            std::int8_t loQ = 0;
+            std::int8_t hiQ = 0;
+            std::uint8_t rmsQ = 0;
+
+            static std::int8_t packSigned (float v) noexcept
+            {
+                if (v > 1.0f) return 127;
+                if (v < -1.0f) return -127;
+                return static_cast<std::int8_t> (std::lround (v * 126.0f));
+            }
+            static std::uint8_t packRms (float v) noexcept
+            {
+                if (v <= 0.0f) return 0;
+                if (v >= 1.0f) return 255;
+                return static_cast<std::uint8_t> (std::lround (v * 255.0f));
+            }
+            static PeakStats pack (float lo, float hi, float rms) noexcept
+            {
+                return { packSigned (lo), packSigned (hi), packRms (rms) };
+            }
+            [[nodiscard]] float lo() const noexcept { return loQ == -127 ? -1.01f : static_cast<float> (loQ) / 126.0f; }
+            [[nodiscard]] float hi() const noexcept { return hiQ == 127 ? 1.01f : static_cast<float> (hiQ) / 126.0f; }
+            [[nodiscard]] float rms() const noexcept { return static_cast<float> (rmsQ) / 255.0f; }
+        };
+
         juce::AudioBuffer<float> buffer;   ///< 1 or 2 channels
         double sampleRate = 44100.0;
-        std::vector<float> peaks;          ///< pairs of (min, max) per framesPerPeak, mono mix
+        std::array<std::vector<PeakStats>, 2> channelPeaks; ///< channel 0 always populated; channel 1 when stereo
         bool loopHint = false;             ///< the file says it is a loop (ACID or sampler loop chunk)
         /** Long files are played from disk (ADR-0120): `buffer` then points at memory-mapped cache
             files that `backing` keeps open, and this is their size. 0 for audio held in memory. */

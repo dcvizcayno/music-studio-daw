@@ -1,5 +1,6 @@
 #include "Theme.h"
 
+#include <ms/model/Palette.h>
 #include <BinaryData.h>
 
 namespace ms::ui
@@ -366,5 +367,11 @@ namespace ms::ui
     juce::Colour contentColour (std::uint32_t argb)
     {
         return juce::Colour (argb);
+    }
+
+    juce::Colour textOnColour (juce::Colour background) noexcept
+    {
+        const auto blended = background.getAlpha() < 255 ? colour::canvas.overlaidWith (background) : background;
+        return juce::Colour (model::palette::textOn (blended.getARGB()));
     }
 }

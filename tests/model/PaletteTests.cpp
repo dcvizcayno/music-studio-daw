@@ -1,5 +1,6 @@
 #include <ms/model/InstrumentIcons.h>
 #include <ms/model/Palette.h>
+#include <ms/model/Project.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -136,4 +137,20 @@ TEST_CASE ("Icon ids have no daw- prefix and the old ids still resolve", "[icons
     CHECK (icons::find ("daw-violin").id == "violin");
     CHECK (icons::find ("daw-synth-pad").id == "synth-pad");
     CHECK_FALSE (icons::find ("daw-").valid());
+}
+
+TEST_CASE ("Adaptive clip header ink meets WCAG 4.5:1 across the full track palette (ADR-0129)", "[palette]")
+{
+    for (int i = 0; i < 10; ++i)
+    {
+        const auto bg = paletteColour (i);
+        const auto ink = palette::textOn (bg);
+        const auto ratio = palette::contrast (ink, bg);
+        INFO ("palette[" << i << "] bg=" << palette::toHex (bg) << " ink=" << palette::toHex (ink) << " ratio=" << ratio);
+        CHECK (ratio >= 4.5);
+    }
+
+    // Light yellow/cream backgrounds pick dark ink; deep indigo/black backgrounds pick light ink.
+    CHECK (palette::textOn (0xfff5e6a8u) == 0xff000000u);
+    CHECK (palette::textOn (0xff1a1d2bu) == 0xffffffffu);
 }

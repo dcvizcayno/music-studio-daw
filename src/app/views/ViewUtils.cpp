@@ -321,39 +321,297 @@ namespace ms::app
     }
 
     void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,
-                       juce::Rectangle<float> area, juce::Colour c)
+                       juce::Rectangle<float> area, juce::Colour c, WaveformOptions options)
     {
-        if (asset.peaks.empty() || area.getWidth() < 2.0f)
+        if (asset.channelPeaks[0].empty() || area.getWidth() < 2.0f || area.getHeight() < 2.0f || bpm <= 0.0 || asset.sampleRate <= 0.0)
             return;
 
-        const auto numPeaks = static_cast<int> (asset.peaks.size() / 2);
-        const auto secondsPerPixel = (clip.lengthBeats * 60.0 / bpm) / area.getWidth();
-        const auto mid = area.getCentreY();
-        const auto halfH = area.getHeight() * 0.5f;
+        // Viewport-cull horizontal pixels against the current clip bounds so deeply zoomed
+        // multi-minute stems only touch pixels actually on screen (ADR-0129).
+        const auto clipRect = g.getClipBounds().toFloat();
+        const auto totalPx = static_cast<int> (std::ceil (area.getWidth()));
+        const auto firstPx = std::max (0, static_cast<int> (std::floor (clipRect.getX() - area.getX())) - 1);
+        const auto lastPx = std::min (totalPx, static_cast<int> (std::ceil (clipRect.getRight() - area.getX())) + 1);
+        if (lastPx <= firstPx)
+            return;
 
-        juce::Path wave;
-        g.setColour (c.brighter (0.5f).withAlpha (0.85f));
-        for (int px = 0; px < static_cast<int> (area.getWidth()); ++px)
+        const auto totalFrames = asset.buffer.getNumSamples();
+        const auto numChannels = asset.buffer.getNumChannels();
+        const auto numPeaks = static_cast<int> (asset.channelPeaks[0].size());
+        const bool hasStereoPeaks = asset.channelPeaks[1].size() == static_cast<size_t> (numPeaks);
+        const auto fileSeconds = asset.lengthSeconds();
+        const auto clipSeconds = clip.lengthBeats * 60.0 / bpm;
+        const auto secondsPerPixel = clipSeconds / static_cast<double> (area.getWidth());
+        const auto beatsPerPixel = clip.lengthBeats / static_cast<double> (area.getWidth());
+        const auto samplesPerPixel = secondsPerPixel * asset.sampleRate;
+
+        const bool dark = ui::currentLook().dark;
+        const float baseAlpha = c.getFloatAlpha();
+        const auto peakColour = (dark ? c.brighter (0.45f) : c.darker (0.20f)).withAlpha (std::min (1.0f, baseAlpha * 0.72f));
+        const auto rmsColour = (dark ? c.brighter (0.15f) : c.darker (0.45f)).withAlpha (std::min (1.0f, baseAlpha * 0.92f));
+        const auto lineColour = (dark ? c.brighter (0.55f) : c.darker (0.35f)).withAlpha (std::min (1.0f, baseAlpha * 0.95f));
+        const auto zeroColour = (dark ? ui::colour::text : ui::colour::onContent).withAlpha (0.14f);
+
+        const bool useStereo = options.splitStereo && numChannels >= 2 && area.getHeight() >= 42.0f;
+        const int laneCount = useStereo ? 2 : 1;
+
+        auto envelopeAt = [&] (double localBeat) noexcept -> float
         {
-            auto t0 = clip.audioOffsetSeconds + px * secondsPerPixel;
-            if (clip.loop && asset.lengthSeconds() > 0.0)   // a looping clip draws its file again and again
-                t0 = std::fmod (t0, asset.lengthSeconds());
-            const auto t1 = t0 + secondsPerPixel;
-            auto p0 = static_cast<int> (t0 * asset.sampleRate / engine::AudioAsset::framesPerPeak);
-            auto p1 = std::max (p0 + 1, static_cast<int> (t1 * asset.sampleRate / engine::AudioAsset::framesPerPeak));
-            if (p0 >= numPeaks)
-                break;
-            p1 = std::min (p1, numPeaks);
-            float lo = 0.0f, hi = 0.0f;
-            for (int p = p0; p < p1; ++p)
+            if (! options.applyEnvelope)
+                return 1.0f;
+            float env = clip.gain;
+            if (clip.fadeInBeats > 1.0e-6 && localBeat < clip.fadeInBeats)
+                env *= model::fadeCurve (clip.fadeInShape, localBeat / clip.fadeInBeats);
+            if (clip.fadeOutBeats > 1.0e-6 && localBeat > clip.lengthBeats - clip.fadeOutBeats)
+                env *= model::fadeCurve (clip.fadeOutShape, (clip.lengthBeats - localBeat) / clip.fadeOutBeats);
+            if (options.crossfadeInBeats > 1.0e-6 && localBeat < options.crossfadeInBeats)
+                env *= model::crossfadeCurve (localBeat / options.crossfadeInBeats);
+            if (options.crossfadeOutBeats > 1.0e-6 && localBeat > clip.lengthBeats - options.crossfadeOutBeats)
+                env *= model::crossfadeCurve ((clip.lengthBeats - localBeat) / options.crossfadeOutBeats);
+            return std::max (0.0f, env);
+        };
+
+        auto readSample = [&] (int lane, int frame) noexcept -> float
+        {
+            if (frame < 0 || frame >= totalFrames || numChannels <= 0)
+                return 0.0f;
+            if (useStereo)
+                return asset.buffer.getSample (lane, frame);
+            if (numChannels == 1)
+                return asset.buffer.getSample (0, frame);
+            return 0.5f * (asset.buffer.getSample (0, frame) + asset.buffer.getSample (1, frame));
+        };
+
+        // Divider between L and R lanes when stereo-split.
+        if (useStereo)
+        {
+            g.setColour (zeroColour.withMultipliedAlpha (1.3f));
+            g.fillRect (area.getX() + static_cast<float> (firstPx), area.getCentreY() - 0.5f,
+                        static_cast<float> (lastPx - firstPx), 1.0f);
+        }
+
+        const bool samplePolyline = totalFrames > 0 && samplesPerPixel < 2.0;
+        const bool directSamples = totalFrames > 0 && samplesPerPixel < static_cast<double> (engine::AudioAsset::framesPerPeak);
+
+        for (int lane = 0; lane < laneCount; ++lane)
+        {
+            const float laneH = useStereo ? (area.getHeight() - 2.0f) * 0.5f : area.getHeight();
+            const float laneTop = area.getY() + static_cast<float> (lane) * (laneH + 2.0f);
+            const float mid = laneTop + laneH * 0.5f;
+            const float halfH = std::max (1.0f, laneH * 0.5f - 0.5f);
+
+            // Subtle zero-crossing hairline.
+            g.setColour (zeroColour);
+            g.fillRect (area.getX() + static_cast<float> (firstPx), mid - 0.5f,
+                        static_cast<float> (lastPx - firstPx), 1.0f);
+
+            if (samplePolyline)
             {
-                lo = std::min (lo, asset.peaks[static_cast<size_t> (p) * 2]);
-                hi = std::max (hi, asset.peaks[static_cast<size_t> (p) * 2 + 1]);
+                // Deep sample-level zoom: smooth connected polyline (+ dots below 0.25 smp/px).
+                juce::Path poly;
+                bool started = false;
+                const bool showDots = samplesPerPixel < 0.25;
+                std::vector<juce::Point<float>> dots;
+                if (showDots)
+                    dots.reserve (static_cast<size_t> (lastPx - firstPx));
+
+                const double startSec = clip.audioOffsetSeconds + firstPx * secondsPerPixel;
+                const double endSec = clip.audioOffsetSeconds + lastPx * secondsPerPixel;
+                if (fileSeconds > 0.0)
+                {
+                    const auto firstSample = static_cast<int> (std::floor (startSec * asset.sampleRate));
+                    const auto lastSample = static_cast<int> (std::ceil (endSec * asset.sampleRate));
+                    for (int s = firstSample; s <= lastSample; ++s)
+                    {
+                        const double sec = static_cast<double> (s) / asset.sampleRate;
+                        const double relSec = sec - clip.audioOffsetSeconds;
+                        const double localBeat = relSec * bpm / 60.0;
+                        int srcIdx = s;
+                        if (clip.loop && totalFrames > 0)
+                            srcIdx = ((s % totalFrames) + totalFrames) % totalFrames;
+                        if (srcIdx < 0 || srcIdx >= totalFrames)
+                        {
+                            started = false;
+                            continue;
+                        }
+                        const float x = area.getX() + static_cast<float> (relSec / secondsPerPixel);
+                        const float env = envelopeAt (localBeat);
+                        const float v = std::clamp (readSample (lane, srcIdx) * env, -1.0f, 1.0f);
+                        const float y = mid - v * halfH;
+                        if (! started) { poly.startNewSubPath (x, y); started = true; }
+                        else poly.lineTo (x, y);
+                        if (showDots)
+                            dots.emplace_back (x, y);
+                    }
+                }
+                g.setColour (lineColour);
+                g.strokePath (poly, juce::PathStrokeType (1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                if (showDots && ! dots.empty())
+                {
+                    for (const auto& pt : dots)
+                        g.fillEllipse (pt.x - 1.5f, pt.y - 1.5f, 3.0f, 3.0f);
+                }
+                continue;
             }
-            lo *= clip.gain;
-            hi *= clip.gain;
-            const auto x = area.getX() + static_cast<float> (px);
-            g.fillRect (x, mid - std::min (1.0f, hi) * halfH, 1.0f, std::max (1.0f, (std::min (1.0f, hi) - std::max (-1.0f, lo)) * halfH));
+
+            const auto& ch0Peaks = asset.channelPeaks[0];
+            const auto& ch1Peaks = asset.channelPeaks[1];
+
+            const int cols = lastPx - firstPx;
+            std::vector<float> topY (static_cast<size_t> (cols), mid);
+            std::vector<float> botY (static_cast<size_t> (cols), mid);
+            std::vector<float> rmsH (static_cast<size_t> (cols), 0.0f);
+            std::vector<uint8_t> valid (static_cast<size_t> (cols), 0);
+            std::vector<uint8_t> clipped (static_cast<size_t> (cols), 0);
+
+            for (int px = firstPx; px < lastPx; ++px)
+            {
+                auto t0 = clip.audioOffsetSeconds + px * secondsPerPixel;
+                if (clip.loop && fileSeconds > 0.0)
+                    t0 = std::fmod (t0, fileSeconds);
+                if (t0 < 0.0 || (! clip.loop && fileSeconds > 0.0 && t0 >= fileSeconds))
+                    continue;
+                const auto t1 = t0 + secondsPerPixel;
+
+                float lo = 0.0f, hi = 0.0f, rms = 0.0f;
+                if (directSamples)
+                {
+                    auto s0 = std::max (0, static_cast<int> (t0 * asset.sampleRate));
+                    auto s1 = std::min (totalFrames, std::max (s0 + 1, static_cast<int> (t1 * asset.sampleRate)));
+                    if (s0 >= totalFrames)
+                        continue;
+                    double sumSq = 0.0;
+                    for (int s = s0; s < s1; ++s)
+                    {
+                        const float v = readSample (lane, s);
+                        lo = std::min (lo, v);
+                        hi = std::max (hi, v);
+                        sumSq += static_cast<double> (v) * v;
+                    }
+                    rms = static_cast<float> (std::sqrt (sumSq / std::max (1, s1 - s0)));
+                }
+                else
+                {
+                    auto p0 = std::max (0, static_cast<int> (t0 * asset.sampleRate / engine::AudioAsset::framesPerPeak));
+                    auto p1 = std::min (numPeaks, std::max (p0 + 1, static_cast<int> (t1 * asset.sampleRate / engine::AudioAsset::framesPerPeak)));
+                    if (p0 >= numPeaks)
+                        continue;
+                    double rmsSq = 0.0;
+                    if (useStereo && hasStereoPeaks)
+                    {
+                        const auto& vec = lane == 0 ? ch0Peaks : ch1Peaks;
+                        for (int p = p0; p < p1; ++p)
+                        {
+                            const auto& st = vec[static_cast<size_t> (p)];
+                            lo = std::min (lo, st.lo());
+                            hi = std::max (hi, st.hi());
+                            const double r = st.rms();
+                            rmsSq += r * r;
+                        }
+                    }
+                    else if (hasStereoPeaks)
+                    {
+                        // Combined stereo envelope on compact tracks: keeps hard-panned content clearly visible.
+                        for (int p = p0; p < p1; ++p)
+                        {
+                            const auto& l = ch0Peaks[static_cast<size_t> (p)];
+                            const auto& r = ch1Peaks[static_cast<size_t> (p)];
+                            lo = std::min (lo, std::min (l.lo(), r.lo()));
+                            hi = std::max (hi, std::max (l.hi(), r.hi()));
+                            const double rl = l.rms(), rr = r.rms();
+                            rmsSq += 0.5 * (rl * rl + rr * rr);
+                        }
+                    }
+                    else
+                    {
+                        for (int p = p0; p < p1; ++p)
+                        {
+                            const auto& st = ch0Peaks[static_cast<size_t> (p)];
+                            lo = std::min (lo, st.lo());
+                            hi = std::max (hi, st.hi());
+                            const double r = st.rms();
+                            rmsSq += r * r;
+                        }
+                    }
+                    rms = static_cast<float> (std::sqrt (rmsSq / std::max (1, p1 - p0)));
+                }
+
+                const float env = envelopeAt ((static_cast<double> (px) + 0.5) * beatsPerPixel);
+                lo *= env;
+                hi *= env;
+                rms *= env;
+
+                const auto ci = static_cast<size_t> (px - firstPx);
+                valid[ci] = 1;
+                if (options.showClipCaps && (hi > 1.0f || lo < -1.0f))
+                    clipped[ci] = 1;
+                topY[ci] = mid - std::min (1.0f, hi) * halfH;
+                botY[ci] = mid - std::max (-1.0f, lo) * halfH;
+                if (botY[ci] - topY[ci] < 1.0f)
+                {
+                    topY[ci] = mid - 0.5f;
+                    botY[ci] = mid + 0.5f;
+                }
+                rmsH[ci] = std::min (1.0f, rms) * halfH;
+            }
+
+            // Pass 1: Peak silhouette.
+            g.setColour (peakColour);
+            for (int i = 0; i < cols; ++i)
+            {
+                if (! valid[static_cast<size_t> (i)])
+                    continue;
+                const float x = area.getX() + static_cast<float> (firstPx + i);
+                g.fillRect (x, topY[static_cast<size_t> (i)], 1.0f, botY[static_cast<size_t> (i)] - topY[static_cast<size_t> (i)]);
+            }
+
+            // Pass 2: Richer inner RMS core (immediately shows loudness density vs transients).
+            if (laneH >= 14.0f)
+            {
+                g.setColour (rmsColour);
+                for (int i = 0; i < cols; ++i)
+                {
+                    const auto idx = static_cast<size_t> (i);
+                    if (! valid[idx] || rmsH[idx] < 0.75f)
+                        continue;
+                    const float x = area.getX() + static_cast<float> (firstPx + i);
+                    g.fillRect (x, mid - rmsH[idx], 1.0f, rmsH[idx] * 2.0f);
+                }
+            }
+
+            // Pass 3: Clip-overload warning caps when clip.gain drives peaks past 0 dBFS.
+            if (options.showClipCaps)
+            {
+                g.setColour (ui::colour::danger.withAlpha (0.9f));
+                for (int i = 0; i < cols; ++i)
+                {
+                    if (! clipped[static_cast<size_t> (i)])
+                        continue;
+                    const float x = area.getX() + static_cast<float> (firstPx + i);
+                    g.fillRect (x, laneTop, 1.0f, 2.0f);
+                    g.fillRect (x, laneTop + laneH - 2.0f, 1.0f, 2.0f);
+                }
+            }
+        }
+
+        // Audio loop-cycle seams: subtle vertical marks where a looping audio clip wraps.
+        if (clip.loop && options.showLoopSeams && fileSeconds > 1.0e-4)
+        {
+            const double firstCycle = std::floor (clip.audioOffsetSeconds / fileSeconds) + 1.0;
+            g.setColour (zeroColour.withMultipliedAlpha (2.2f));
+            for (double k = firstCycle;; ++k)
+            {
+                const double relSec = k * fileSeconds - clip.audioOffsetSeconds;
+                if (relSec >= clipSeconds - 1.0e-6)
+                    break;
+                const float x = area.getX() + static_cast<float> (relSec / secondsPerPixel);
+                if (x < clipRect.getX() - 2.0f)
+                    continue;
+                if (x > clipRect.getRight() + 2.0f)
+                    break;
+                for (float y = area.getY(); y < area.getBottom(); y += 5.0f)
+                    g.fillRect (x, y, 1.0f, std::min (2.5f, area.getBottom() - y));
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 #include "DiskAudio.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace ms::engine::disk
@@ -72,7 +73,10 @@ namespace ms::engine::disk
         auto asset = std::make_shared<AudioAsset>();
         asset->sampleRate = reader.sampleRate;
         const auto numPeaks = (frames + AudioAsset::framesPerPeak - 1) / AudioAsset::framesPerPeak;
-        asset->peaks.assign (static_cast<size_t> (numPeaks) * 2, 0.0f);
+        const bool stereo = channels > 1;
+        asset->channelPeaks[0].resize (static_cast<size_t> (numPeaks));
+        if (stereo)
+            asset->channelPeaks[1].resize (static_cast<size_t> (numPeaks));
 
         // framesPerPeak divides decodeChunk, so a peak never straddles two chunks.
         static_assert (decodeChunk % AudioAsset::framesPerPeak == 0);
@@ -88,22 +92,32 @@ namespace ms::engine::disk
                     error = "the disk is full (audio cache)";
                     return nullptr;
                 }
+            const float* ch0 = chunk.getReadPointer (0);
+            const float* ch1 = stereo ? chunk.getReadPointer (1) : nullptr;
             for (int i = 0; i < n; i += AudioAsset::framesPerPeak)
             {
-                float lo = 0.0f, hi = 0.0f;
+                float lo0 = 0.0f, hi0 = 0.0f, lo1 = 0.0f, hi1 = 0.0f;
+                double sumSq0 = 0.0, sumSq1 = 0.0;
                 const auto end = std::min (n, i + AudioAsset::framesPerPeak);
+                const auto count = std::max (1, end - i);
                 for (int k = i; k < end; ++k)
                 {
-                    float s = 0.0f;
-                    for (int ch = 0; ch < channels; ++ch)
-                        s += chunk.getSample (ch, k);
-                    s /= static_cast<float> (channels);
-                    lo = std::min (lo, s);
-                    hi = std::max (hi, s);
+                    const float s0 = ch0[k];
+                    lo0 = std::min (lo0, s0);
+                    hi0 = std::max (hi0, s0);
+                    sumSq0 += static_cast<double> (s0) * s0;
+                    if (stereo)
+                    {
+                        const float s1 = ch1[k];
+                        lo1 = std::min (lo1, s1);
+                        hi1 = std::max (hi1, s1);
+                        sumSq1 += static_cast<double> (s1) * s1;
+                    }
                 }
-                const auto p = static_cast<size_t> ((start + i) / AudioAsset::framesPerPeak) * 2;
-                asset->peaks[p] = lo;
-                asset->peaks[p + 1] = hi;
+                const auto idx = static_cast<size_t> ((start + i) / AudioAsset::framesPerPeak);
+                asset->channelPeaks[0][idx] = AudioAsset::PeakStats::pack (lo0, hi0, static_cast<float> (std::sqrt (sumSq0 / count)));
+                if (stereo)
+                    asset->channelPeaks[1][idx] = AudioAsset::PeakStats::pack (lo1, hi1, static_cast<float> (std::sqrt (sumSq1 / count)));
             }
         }
         for (auto& out : outs)

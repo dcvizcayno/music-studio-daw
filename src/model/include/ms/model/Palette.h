@@ -17,6 +17,8 @@ namespace ms::model::palette
     [[nodiscard]] double luminance (Argb) noexcept;
     /** WCAG contrast ratio of `fg` (blended over `bg` when translucent) against `bg`, 1 to 21. */
     [[nodiscard]] double contrast (Argb fg, Argb bg) noexcept;
+    /** Picks whichever of `darkInk` or `lightInk` gives higher WCAG contrast over `bg` (ADR-0129). */
+    [[nodiscard]] Argb textOn (Argb bg, Argb darkInk = 0xff000000u, Argb lightInk = 0xffffffffu) noexcept;
     /** Straight mix: 0 gives a, 1 gives b. Alpha is opaque. */
     [[nodiscard]] Argb mix (Argb a, Argb b, double amount) noexcept;
     /** "#1e1622", "1e1622" or "#fff"; nullopt when it is not a colour. */
