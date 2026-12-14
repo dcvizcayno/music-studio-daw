@@ -1,5 +1,6 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Dynamics.h>
+#include <ms/dsp/MrGlue.h>
 #include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/MrTuner.h>
 #include <ms/dsp/MrUtility.h>
@@ -1237,6 +1238,7 @@ namespace ms::dsp
             case EffectType::mrToneEq:   return "mrToneEq";
             case EffectType::mrTuner:    return "mrTuner";
             case EffectType::mrUtility:  return "mrUtility";
+            case EffectType::mrGlue:     return "mrGlue";
         }
         return "eq";
     }
@@ -1267,6 +1269,7 @@ namespace ms::dsp
             case EffectType::mrToneEq:   return "Mr Tone EQ";
             case EffectType::mrTuner:    return "Mr Tuner";
             case EffectType::mrUtility:  return "Mr Utility";
+            case EffectType::mrGlue:     return "Mr Glue";
         }
         return "Mr EQ";
     }
@@ -1297,6 +1300,7 @@ namespace ms::dsp
             case EffectType::mrToneEq:   return "Transformer-balanced active Baxandall EQ: broad musical low and high shelves with gain-compensated output transformer drive.";
             case EffectType::mrTuner:    return "Monophonic instrument tuner: real-time note, octave, center-zero cents meter, A4 reference (430-450 Hz) and click-free mute.";
             case EffectType::mrUtility:  return "Zero-latency utility: calibrated trim, stereo width, balance, independent L/R polarity invert, mono collapse, L/R swap and phase correlation.";
+            case EffectType::mrGlue:     return "Stereo-linked VCA bus compressor: stepped 2/4/10 ratios, dual-stage Auto release, sidechain HPF, makeup and parallel mix.";
         }
         return "";
     }
@@ -1312,7 +1316,7 @@ namespace ms::dsp
     bool supportsSidechain (EffectType t) noexcept
     {
         return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler
-            || t == EffectType::spaceReverb || t == EffectType::echoDelay;
+            || t == EffectType::mrGlue || t == EffectType::spaceReverb || t == EffectType::echoDelay;
     }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
@@ -1341,6 +1345,7 @@ namespace ms::dsp
             case EffectType::mrToneEq:   return mrToneEq::specs();
             case EffectType::mrTuner:    return mrTuner::specs();
             case EffectType::mrUtility:  return mrUtility::specs();
+            case EffectType::mrGlue:     return mrGlue::specs();
         }
         return eqSpecs;
     }
@@ -1420,6 +1425,7 @@ namespace ms::dsp
             case EffectType::mrToneEq:   return mrToneEq::create();
             case EffectType::mrTuner:    return mrTuner::create();
             case EffectType::mrUtility:  return mrUtility::create();
+            case EffectType::mrGlue:     return mrGlue::create();
         }
         return nullptr;
     }
