@@ -22,7 +22,7 @@ namespace ms::app
         ~MrToneEqView() override;
 
         static constexpr int baseWidth = 640;
-        static constexpr int baseHeight = 180;
+        static constexpr int baseHeight = 192;
         static constexpr float minScale = 0.5f;
         static constexpr float maxScale = 2.0f;
         static constexpr float defaultScale = 1.0f;
@@ -37,7 +37,8 @@ namespace ms::app
 
         [[nodiscard]] float currentScale() const noexcept
         {
-            return clampScale (static_cast<float> (getWidth()) / static_cast<float> (baseWidth));
+            return clampScale (std::min (static_cast<float> (getWidth()) / static_cast<float> (baseWidth),
+                                         static_cast<float> (getHeight()) / static_cast<float> (baseHeight)));
         }
 
         void paint (juce::Graphics&) override;

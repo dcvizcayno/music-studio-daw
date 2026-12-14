@@ -1539,6 +1539,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - **Size persistence & duplication:** Added optional `windowScale` (`0.5..2.0`, `0 = default`) to `model::Effect` and `.mssong` JSON (`ProjectFile.cpp`). Duplicating an effect (`routing::copyEffect`) automatically preserves `windowScale`; new instances open at the user's saved default scale (`setup::key::mrToneDefaultScale` in `app.settings`, default `100%`), configurable directly from the resize handle context menu.
 - **Consequences:** Music Studio gains a musical, alias-free Baxandall mastering/bus tone shaper with authentic input-to-output-transformer gain staging and a reusable scalable-window pattern for future built-in effects, with zero changes to existing `.mssong` compatibility.
 
+## ADR-0124: Resizable floating preset browser, content-aspect constraining, and built-in effects in Plugin Picker/Browser
+
+- **Status:** Accepted (14 Dec 2026). Bugfix and UX follow-up after real-world Windows testing of `build-322-9e2bf95`.
+- **Context:**
+  - `EffectPresetView::open()` previously launched a `juce::CallOutBox` parented to the effect editor's `DocumentWindow`. Inside compact effect windows (`MrTone EQ` `640×180`, `Compressor` `336×320`), the `800×640` preset browser was clipped to the effect window's bounds and could not be resized.
+  - Using JUCE's default `ComponentBoundsConstrainer::setFixedAspectRatio()` on a native-title-bar `DocumentWindow` constrained the outer OS frame (including the ~31–38 px Windows title bar) to `640:180`, stealing height from `MrToneEqView` and slicing the bottom readouts (`IN`/`OUT`) and resize handle.
+  - Built-in effects were only reachable from Mixer FX slot menus, not from the F8 Plugin Picker or Browser → Plugins tab.
+- **Decision:**
+  - **Resizable floating preset browser (`PresetWindow` in `EffectPresetView.cpp`):** Built-in effect presets now open in their own non-modal, always-on-top, resizable `juce::DocumentWindow` (`520×380` to `1600×1200`, default `820×560` clamped to display bounds) positioned below or beside the effect window, with responsive 1–5 column card reflow, Baxandall EQ curve previews on MrTone EQ cards, one window per effect instance, and automatic teardown when the effect or song closes. Effect editors themselves remain non-modal floating windows so playback and mixer controls stay live while auditioning.
+  - **Content-area aspect constraining (`ContentAspectConstrainer` in `EffectEditor.cpp`):** Strips `peer->getFrameSize()` + `getContentComponentBorder()` before applying min/max size limits and aspect ratio to the inner content area, then restores the frame. `MrToneEqView` base logical height increased to `640×192` with uniform `min(w/baseW, h/baseH)` scaling so nothing clips on any OS or DPI.
+  - **Built-in effects in F8 Plugin Picker & Browser:** All `dsp::allEffectTypes` (including `MrTone EQ`) now appear in F8 Plugin Picker (`Effects`) and Browser → Plugins (`Built-in effects`, plus `All` and `Starred` via shared `"builtin:fx:<id>"` star keys), adding directly to the selected channel and opening the editor.
+- **Consequences:** Presets are readable and resizable from every built-in effect window, `MrTone EQ` scales smoothly from `50%` to `200%` without clipping on Windows/macOS/Linux, and built-in effects are discoverable alongside external plugins.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

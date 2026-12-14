@@ -167,6 +167,36 @@ namespace ms::app
             int scaleBaseWidth = 0, scaleBaseHeight = 0;
         };
 
+        /** Constrains the *content* area of a DocumentWindow (excluding native OS title bar and
+            window frame) to a fixed aspect ratio and min/max size (ADR-0124). Using JUCE's default
+            setFixedAspectRatio on a native-title-bar DocumentWindow counts the OS title bar as part
+            of the aspect height and slices the bottom off compact horizontal editors like MrTone EQ. */
+        class ContentAspectConstrainer final : public juce::ComponentBoundsConstrainer
+        {
+        public:
+            explicit ContentAspectConstrainer (juce::DocumentWindow& w) : window (w) {}
+
+            void checkBounds (juce::Rectangle<int>& bounds, const juce::Rectangle<int>& prev,
+                              const juce::Rectangle<int>& limits,
+                              bool isTop, bool isLeft, bool isBottom, bool isRight) override
+            {
+                const auto peerFrame = window.getPeer() != nullptr ? window.getPeer()->getFrameSize() : juce::BorderSize<int>();
+                const auto contentBorder = window.getContentComponentBorder();
+                const juce::BorderSize<int> frame (peerFrame.getTop() + contentBorder.getTop(),
+                                                   peerFrame.getLeft() + contentBorder.getLeft(),
+                                                   peerFrame.getBottom() + contentBorder.getBottom(),
+                                                   peerFrame.getRight() + contentBorder.getRight());
+                auto inner = frame.subtractedFrom (bounds);
+                const auto innerPrev = frame.subtractedFrom (prev);
+                const auto innerLimits = frame.subtractedFrom (limits);
+                juce::ComponentBoundsConstrainer::checkBounds (inner, innerPrev, innerLimits, isTop, isLeft, isBottom, isRight);
+                bounds = frame.addedTo (inner);
+            }
+
+        private:
+            juce::DocumentWindow& window;
+        };
+
         /** A built-in effect's editor window (ADR-0088). It remembers where it was in the effect,
             and for scalable editors (ADR-0123) remembers its GUI scale too, so the song reopens it
             at the same place and size and duplicating the effect carries the scale over. */
@@ -175,17 +205,21 @@ namespace ms::app
         public:
             EffectWindow (Studio& s, model::Id id, const juce::String& title, std::unique_ptr<juce::Component> content, WindowResizeSpec spec)
                 : juce::DocumentWindow (title, colour::panel, juce::DocumentWindow::closeButton),
-                  studio (s), effectId (id), resizeSpec (spec)
+                  studio (s), effectId (id), resizeSpec (spec), aspectConstrainer (*this)
             {
                 setUsingNativeTitleBar (true);
                 setContentOwned (content.release(), true);
                 setResizable (resizeSpec.resizable, false);
                 if (resizeSpec.resizable)
                 {
-                    setResizeLimits (resizeSpec.minWidth, resizeSpec.minHeight, resizeSpec.maxWidth, resizeSpec.maxHeight);
                     if (resizeSpec.fixedAspect > 0.0)
-                        if (auto* c = getConstrainer())
-                            c->setFixedAspectRatio (resizeSpec.fixedAspect);
+                    {
+                        aspectConstrainer.setSizeLimits (resizeSpec.minWidth, resizeSpec.minHeight, resizeSpec.maxWidth, resizeSpec.maxHeight);
+                        aspectConstrainer.setFixedAspectRatio (resizeSpec.fixedAspect);
+                        setConstrainer (&aspectConstrainer);
+                    }
+                    else
+                        setResizeLimits (resizeSpec.minWidth, resizeSpec.minHeight, resizeSpec.maxWidth, resizeSpec.maxHeight);
                 }
                 setAlwaysOnTop (true);
             }
@@ -229,6 +263,7 @@ namespace ms::app
             Studio& studio;
             const model::Id effectId;
             const WindowResizeSpec resizeSpec;
+            ContentAspectConstrainer aspectConstrainer;
             bool applyingScale = false;
         };
 
@@ -241,6 +276,7 @@ namespace ms::app
         /** Takes a window out of the list and deletes it after the current callback. */
         void closeLater (model::Id id)
         {
+            EffectPresetView::close (id);
             auto& all = effectWindows();
             const auto it = all.find (id);
             if (it == all.end())
@@ -353,6 +389,7 @@ namespace ms::app
 
     void EffectEditor::closeAll()
     {
+        EffectPresetView::closeAll();
         effectWindows().clear();
     }
 

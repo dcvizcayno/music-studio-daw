@@ -3,6 +3,7 @@
 #include "../EffectPresets.h"
 
 #include <ms/dsp/BuiltInPresets.h>
+#include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/StudioEq.h>
 #include <ms/dsp/StudioEqPresets.h>
 
@@ -76,11 +77,101 @@ namespace ms::app
         studio.removeListener (this);
     }
 
+    namespace
+    {
+        /** Floating, resizable top-level window for the built-in effect preset browser (ADR-0124).
+            Avoids clipping inside small effect editors (such as MrTone EQ or Compressor) and lets
+            the user resize the grid freely while auditioning presets. */
+        class PresetWindow final : public juce::DocumentWindow
+        {
+        public:
+            PresetWindow (model::Id id, const juce::String& title, std::unique_ptr<EffectPresetView> content)
+                : juce::DocumentWindow (title, colour::panel, juce::DocumentWindow::closeButton), effectId (id)
+            {
+                setUsingNativeTitleBar (true);
+                setContentOwned (content.release(), true);
+                setResizable (true, false);
+                setResizeLimits (EffectPresetView::minWidth, EffectPresetView::minHeight, 1600, 1200);
+                setAlwaysOnTop (true);
+            }
+
+            void closeButtonPressed() override;
+            const model::Id effectId;
+        };
+
+        std::map<model::Id, std::unique_ptr<PresetWindow>>& presetWindows()
+        {
+            static std::map<model::Id, std::unique_ptr<PresetWindow>> w;
+            return w;
+        }
+
+        void closePresetLater (model::Id id)
+        {
+            auto& all = presetWindows();
+            const auto it = all.find (id);
+            if (it == all.end())
+                return;
+            auto owned = std::shared_ptr<PresetWindow> (it->second.release());
+            all.erase (it);
+            owned->setVisible (false);
+            juce::MessageManager::callAsync ([owned] {});
+        }
+
+        void PresetWindow::closeButtonPressed() { closePresetLater (effectId); }
+    }
+
     void EffectPresetView::open (Studio& studio, model::Id effectId, juce::Component& anchor)
     {
+        auto& all = presetWindows();
+        if (const auto it = all.find (effectId); it != all.end())
+        {
+            it->second->setVisible (true);
+            it->second->toFront (true);
+            return;
+        }
+
+        int ch = -1;
+        const auto* e = studio.project().findEffect (effectId, &ch);
+        if (e == nullptr)
+            return;
+        const auto type = dsp::effectTypeFromString (e->type).value_or (dsp::EffectType::studioEq);
+        const auto& mixer = studio.project().mixer;
+        const auto where = ch == 0 ? juce::String ("Master")
+                                   : "Ch " + juce::String (ch) + (ch > 0 && ch < static_cast<int> (mixer.size())
+                                                                      ? "  " + juce::String::fromUTF8 (mixer[static_cast<size_t> (ch)].name.c_str()) : juce::String());
+
         auto view = std::make_unique<EffectPresetView> (studio, effectId);
-        auto* top = anchor.getTopLevelComponent();
-        juce::CallOutBox::launchAsynchronously (std::move (view), top->getLocalArea (&anchor, anchor.getLocalBounds()), top);
+        const auto area = juce::Desktop::getInstance().getDisplays().getTotalBounds (true);
+        const int w = std::min (width, std::max (minWidth, area.getWidth() - 48));
+        const int h = std::min (height, std::max (minHeight, area.getHeight() - 80));
+        view->setSize (w, h);
+
+        auto window = std::make_unique<PresetWindow> (effectId, juce::String (dsp::displayName (type)) + " presets  ·  " + where, std::move (view));
+        const auto anchorScreen = anchor.getTopLevelComponent() != nullptr ? anchor.getTopLevelComponent()->getScreenBounds()
+                                                                           : anchor.getScreenBounds();
+        // Open below the effect window when room allows, else beside it, always kept inside the screen.
+        int x = anchorScreen.getX();
+        int y = anchorScreen.getBottom() + 10;
+        if (y + window->getHeight() > area.getBottom())
+        {
+            x = anchorScreen.getRight() + 12;
+            y = anchorScreen.getY();
+        }
+        window->setTopLeftPosition (juce::jlimit (area.getX(), std::max (area.getX(), area.getRight() - window->getWidth()), x),
+                                    juce::jlimit (area.getY(), std::max (area.getY(), area.getBottom() - window->getHeight()), y));
+        window->setVisible (true);
+        window->toFront (true);
+        all[effectId] = std::move (window);
+    }
+
+    void EffectPresetView::close (model::Id effectId)
+    {
+        closePresetLater (effectId);
+    }
+
+    void EffectPresetView::closeAll()
+    {
+        presetWindows().clear();
     }
 
     bool EffectPresetView::hasBuiltInPresets (dsp::EffectType t) { return t == dsp::EffectType::studioEq || ! dsp::builtInPresets (t).empty(); }
@@ -311,12 +402,21 @@ namespace ms::app
         previewBase.reset();
         previewing = -1;
         if (effect() == nullptr)
+        {
             if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
                 box->dismiss();
+            else
+                juce::MessageManager::callAsync ([id = effectId] { close (id); });
+        }
         repaint();
     }
 
     // ---------------------------------------------------------------------------------
+    int EffectPresetView::columnCount() const
+    {
+        return std::clamp ((gridArea().getWidth() + space::md) / (230 + space::md), 1, 5);
+    }
+
     juce::Rectangle<int> EffectPresetView::gridArea() const
     {
         return getLocalBounds().reduced (space::lg).withTrimmedTop (headerHeight - space::lg).withTrimmedBottom (footerHeight);
@@ -325,9 +425,10 @@ namespace ms::app
     juce::Rectangle<int> EffectPresetView::cardBounds (int i) const
     {
         const auto area = gridArea();
-        const auto row = i / columns - firstRow;
-        const auto col = i % columns;
-        const auto w = (area.getWidth() - (columns - 1) * space::md) / columns;
+        const int cols = columnCount();
+        const auto row = i / cols - firstRow;
+        const auto col = i % cols;
+        const auto w = (area.getWidth() - (cols - 1) * space::md) / cols;
         return { area.getX() + col * (w + space::md), area.getY() + row * (cardHeight + space::md), w, cardHeight };
     }
 
@@ -340,7 +441,7 @@ namespace ms::app
     {
         if (i < 0 || i >= static_cast<int> (shown.size()))
             return;
-        const auto row = i / columns;
+        const auto row = i / columnCount();
         if (row < firstRow)
             firstRow = row;
         else if (row >= firstRow + rowsShown())
@@ -352,7 +453,8 @@ namespace ms::app
     {
         if (! gridArea().contains (p))
             return -1;
-        for (int i = firstRow * columns; i < static_cast<int> (shown.size()); ++i)
+        const int cols = columnCount();
+        for (int i = firstRow * cols; i < static_cast<int> (shown.size()); ++i)
         {
             const auto b = cardBounds (i);
             if (b.getBottom() > gridArea().getBottom())
@@ -370,11 +472,16 @@ namespace ms::app
         hearOnHover.setBounds (title.removeFromRight (130).withSizeKeepingCentre (130, 24));
         r.removeFromTop (space::md);
         auto bar = r.removeFromTop (size::controlHeight);
-        search.setBounds (bar.removeFromRight (200));
+        const int searchW = std::min (200, std::max (130, bar.getWidth() / 3));
+        search.setBounds (bar.removeFromRight (searchW));
         bar.removeFromRight (space::md);
         groupBar->setBounds (bar.removeFromLeft (std::min (bar.getWidth(), 90 * static_cast<int> (groups.size()))));
         auto footer = getLocalBounds().reduced (space::lg).removeFromBottom (size::controlHeight);
         saveButton.setBounds (footer.removeFromRight (150));
+
+        const int cols = columnCount();
+        const int rowsTotal = (static_cast<int> (shown.size()) + cols - 1) / cols;
+        firstRow = std::clamp (firstRow, 0, std::max (0, rowsTotal - rowsShown()));
     }
 
     void EffectPresetView::paint (juce::Graphics& g)
@@ -388,10 +495,11 @@ namespace ms::app
         g.drawText (juce::String (dsp::displayName (fxType)) + " presets", title, juce::Justification::centredLeft);
 
         const auto area = gridArea();
+        const int cols = columnCount();
         {
             juce::Graphics::ScopedSaveState save (g);
             g.reduceClipRegion (area);
-            for (int i = firstRow * columns; i < static_cast<int> (shown.size()); ++i)
+            for (int i = firstRow * cols; i < static_cast<int> (shown.size()); ++i)
             {
                 const auto b = cardBounds (i);
                 if (b.getBottom() > area.getBottom())
@@ -401,7 +509,7 @@ namespace ms::app
             }
         }
         // Where the grid is scrolled to.
-        const auto rowsTotal = (static_cast<int> (shown.size()) + columns - 1) / columns;
+        const auto rowsTotal = (static_cast<int> (shown.size()) + cols - 1) / cols;
         if (rowsTotal > rowsShown())
         {
             const auto h = static_cast<float> (area.getHeight()) * static_cast<float> (rowsShown()) / static_cast<float> (rowsTotal);
@@ -484,6 +592,44 @@ namespace ms::app
                 g.fillPath (d);
             }
         }
+        else if (fxType == dsp::EffectType::mrToneEq && c.values.size() >= 6)
+        {
+            constexpr float rangeDb = 6.0f;
+            const auto midY = plot.getCentreY();
+            g.setColour (colour::hairline);
+            g.drawHorizontalLine (juce::roundToInt (midY), plot.getX(), plot.getRight());
+            juce::Path curve, fill;
+            constexpr int points = 64;
+            const double lowGain = c.values[dsp::mrToneEq::lowGainIndex];
+            const double lowFreq = c.values[dsp::mrToneEq::lowFreqIndex];
+            const double highFreq = c.values[dsp::mrToneEq::highFreqIndex];
+            const double highGain = c.values[dsp::mrToneEq::highGainIndex];
+            const float inDrive = c.values[dsp::mrToneEq::inputIndex];
+            for (int k = 0; k <= points; ++k)
+            {
+                const auto t = static_cast<float> (k) / points;
+                const auto hz = 20.0 * std::pow (1000.0, static_cast<double> (t));
+                const auto db = std::clamp (static_cast<float> (dsp::mrToneEq::shelfMagnitudeDb (hz, lowFreq, lowGain, highFreq, highGain)), -rangeDb, rangeDb);
+                const auto x = plot.getX() + t * plot.getWidth();
+                const auto y = midY - db / rangeDb * (plot.getHeight() * 0.5f - 2.0f);
+                if (k == 0) { curve.startNewSubPath (x, y); fill.startNewSubPath (x, midY); }
+                else curve.lineTo (x, y);
+                fill.lineTo (x, y);
+            }
+            fill.lineTo (plot.getRight(), midY);
+            fill.closeSubPath();
+            g.setColour (colour::accentSoft);
+            g.fillPath (fill);
+            g.setColour (colour::accent);
+            g.strokePath (curve, juce::PathStrokeType (1.5f));
+            if (std::abs (inDrive) > 0.05f)
+            {
+                g.setColour (colour::textDim);
+                g.setFont (monoFont (9.5f));
+                g.drawText ("IN " + juce::String (inDrive > 0.0f ? "+" : "") + juce::String (inDrive, 1) + " dB",
+                            plot.reduced (5.0f, 2.0f).toNearestInt(), juce::Justification::bottomRight, false);
+            }
+        }
         else
         {
             // No curve for this effect: name the settings that differ from the defaults.
@@ -539,7 +685,8 @@ namespace ms::app
     {
         if (! gridArea().contains (e.getPosition()))
             return;
-        const auto rowsTotal = (static_cast<int> (shown.size()) + columns - 1) / columns;
+        const int cols = columnCount();
+        const auto rowsTotal = (static_cast<int> (shown.size()) + cols - 1) / cols;
         firstRow = std::clamp (firstRow + (w.deltaY < 0 ? 1 : -1), 0, std::max (0, rowsTotal - rowsShown()));
         hovered = cardAt (e.getPosition());
         if (hearOnHover.getToggleState())

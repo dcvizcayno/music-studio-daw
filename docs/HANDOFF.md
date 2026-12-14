@@ -1,11 +1,11 @@
 # Music Studio DAW — Developer Handoff & Engineering Activity Record
 
 **Repository:** `https://github.com/dcvizcayno/music-studio-daw`
-**Handoff Date:** `2026-12-14` (`14:55 UTC+8`)
+**Handoff Date:** `2026-12-14` (`16:00 UTC+8`)
 **Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app binary, Inno Setup, and CLAP host)
-**GitHub `origin/main` HEAD:** `ed6e703` (`Output guard in front of the speakers (ADR-0122) (#116)`)
-**Latest Published Release:** `build-319-ed6e703` (`2026-12-14T06:02:55Z`, 8 assets: 4 OS packages + 4 `.sha256` files)
-**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (branched onto `feat/mr-tone-eq` off `origin/main` `ed6e703` with `MrToneEq` / `ADR-0123` + this handoff doc — PR #118)
+**GitHub `origin/main` HEAD:** `9e2bf95` (`UI: surface built-in effects (including MrTone EQ) in F8 Plugin Picker and Browser Plugins tab`, preceded by PR #118 `d4539b7` `MrTone EQ` / `ADR-0123`)
+**Latest Published Release:** `build-322-9e2bf95` (`2026-12-14T07:27:38Z`, 8 assets) — next push publishes **ADR-0124** (resizable floating Preset browser window + content-aspect `MrToneEqView` clipping fix)
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`main`)
 
 ---
 
@@ -86,7 +86,8 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 | **PR #115** | MERGED | `2026-12-14 03:37Z` | `4911efa` | `ADR-0120` | Memory-mapped disk streaming (`DiskAudio.h/.cpp`) for clips `> 30 s` + 20 ms / 3 s read-ahead thread + CI apt fix. *(Note: accidentally added `git_filter_repo-*.whl` to root, later removed in PR #117.)* |
 | **PR #117** | MERGED | `2026-12-14 05:13Z` | `40ff8ee` | `ADR-0121` | **Audit P0 Remediation:** `NaN`/`Inf` sanitization (`Biquad`, `StudioEq`, plugin hosts, `ProjectPlayer`), heap `ProjectPlayer` in `Export.cpp` + halved `sizeof(ProjectPlayer)`, `Sinc` unity bypass + steep downsampling + final-sample fix, `"drumBus"` chain + gated active-RMS auto-trim + stricter `untouched()`, ExportDialog `1–12 s` tail selector, `--crash-test` Release gate, Inno Setup non-admin dialog, synchronous initial mmap prefetch, deleted stray root `.whl`. |
 | **PR #116** | MERGED | `2026-12-14 05:56Z` | `ed6e703` | `ADR-0122` | **Speaker Output Guard:** Rebased onto `main`, renumbered `ADR-0121 → ADR-0122`, added `dsp::OutputGuard` at end of `EngineProcessor::process()` (`0 dBFS` live clamp, 2 ms fade-out / 0.5 s hold / 50 ms fade-in on NaN/Inf/`> +24 dBFS`), wired `ProjectPlayer::outputFaults()` into `EngineProcessor::outputGuardTrips()` without double-counting, red `"Guard"` dot + tooltip in `TransportBar`. |
-| **PR #118 (`MrToneEq`)** | OPEN → MERGING | `2026-12-14` | *(branch `feat/mr-tone-eq` off `ed6e703`)* | `ADR-0123` | **MrTone EQ & Developer Handoff:** 4× oversampled transformer-balanced active Baxandall EQ (`16` smp APDC), extracted shared `Oversampler4.h`, 6 built-in presets, scalable `50%–200%` `MrToneEqView`, persistent `.mssong` `windowScale` + duplication copy, 7 new unit tests (`752/752` `ctest` passing), and `docs/HANDOFF.md`. |
+| **PR #118 (`MrToneEq`)** | MERGED | `2026-12-14 07:14Z` | `d4539b7` | `ADR-0123` | **MrTone EQ & Developer Handoff:** 4× oversampled transformer-balanced active Baxandall EQ (`16` smp APDC), extracted shared `Oversampler4.h`, 6 built-in presets, scalable `50%–200%` `MrToneEqView`, persistent `.mssong` `windowScale` + duplication copy, 7 new unit tests (`752/752` `ctest` passing), and `docs/HANDOFF.md`. |
+| **Plugin Picker & Presets Window Fix** | PUSHED | `2026-12-14` | `9e2bf95` + follow-up | `ADR-0124` | Surfaced all built-in effects (including `MrTone EQ`) in F8 Plugin Picker (`Effects`) and Browser → Plugins (`Built-in effects`); moved `EffectPresetView` out of clipped `CallOutBox` into a resizable floating `PresetWindow` (`520×380`–`1600×1200`, dynamic 1–5 columns, MrTone EQ Baxandall curve thumbnails); added `ContentAspectConstrainer` to exclude native OS title bar from `MrToneEqView` aspect ratio and increased base height to `640×192`. |
 
 ---
 

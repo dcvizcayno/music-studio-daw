@@ -16,16 +16,16 @@ namespace ms::app
         constexpr double rotaryStart = juce::MathConstants<double>::pi * 1.25;
         constexpr double rotaryEnd = juce::MathConstants<double>::pi * 2.75;
 
-        juce::Rectangle<int> scaledRect (float s, float x, float y, float w, float h)
+        juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
         {
-            return { juce::roundToInt (x * s), juce::roundToInt (y * s),
+            return { juce::roundToInt (ox + x * s), juce::roundToInt (oy + y * s),
                      std::max (1, juce::roundToInt (w * s)), std::max (1, juce::roundToInt (h * s)) };
         }
 
-        juce::Rectangle<int> centredBox (float s, float cx, float cy, float d)
+        juce::Rectangle<int> centredBox (float ox, float oy, float s, float cx, float cy, float d)
         {
             const int side = std::max (16, juce::roundToInt (d * s));
-            return juce::Rectangle<int> (side, side).withCentre ({ juce::roundToInt (cx * s), juce::roundToInt (cy * s) });
+            return juce::Rectangle<int> (side, side).withCentre ({ juce::roundToInt (ox + cx * s), juce::roundToInt (oy + cy * s) });
         }
     }
 
@@ -321,26 +321,32 @@ namespace ms::app
 
     void MrToneEqView::resized()
     {
-        const float s = static_cast<float> (getWidth()) / static_cast<float> (baseWidth);
+        const float s = std::min (static_cast<float> (getWidth()) / static_cast<float> (baseWidth),
+                                  static_cast<float> (getHeight()) / static_cast<float> (baseHeight));
+        const float ox = (static_cast<float> (getWidth()) - static_cast<float> (baseWidth) * s) * 0.5f;
+        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
 
-        knobs[dsp::mrToneEq::lowGainIndex]->setBounds (centredBox (s, 76.0f, 88.0f, 70.0f));
-        knobs[dsp::mrToneEq::lowFreqIndex]->setBounds (centredBox (s, 184.0f, 88.0f, 54.0f));
-        knobs[dsp::mrToneEq::highFreqIndex]->setBounds (centredBox (s, 456.0f, 88.0f, 54.0f));
-        knobs[dsp::mrToneEq::highGainIndex]->setBounds (centredBox (s, 564.0f, 88.0f, 70.0f));
+        knobs[dsp::mrToneEq::lowGainIndex]->setBounds (centredBox (ox, oy, s, 76.0f, 92.0f, 70.0f));
+        knobs[dsp::mrToneEq::lowFreqIndex]->setBounds (centredBox (ox, oy, s, 184.0f, 92.0f, 54.0f));
+        knobs[dsp::mrToneEq::highFreqIndex]->setBounds (centredBox (ox, oy, s, 456.0f, 92.0f, 54.0f));
+        knobs[dsp::mrToneEq::highGainIndex]->setBounds (centredBox (ox, oy, s, 564.0f, 92.0f, 70.0f));
 
-        knobs[dsp::mrToneEq::inputIndex]->setBounds (centredBox (s, 286.0f, 124.0f, 40.0f));
-        knobs[dsp::mrToneEq::outputIndex]->setBounds (centredBox (s, 354.0f, 124.0f, 40.0f));
+        knobs[dsp::mrToneEq::inputIndex]->setBounds (centredBox (ox, oy, s, 286.0f, 128.0f, 40.0f));
+        knobs[dsp::mrToneEq::outputIndex]->setBounds (centredBox (ox, oy, s, 354.0f, 128.0f, 40.0f));
 
-        powerButton.setBounds (scaledRect (s, 256.0f, 56.0f, 62.0f, 22.0f));
-        presetsButton.setBounds (scaledRect (s, 322.0f, 56.0f, 62.0f, 22.0f));
+        powerButton.setBounds (scaledRect (ox, oy, s, 256.0f, 58.0f, 62.0f, 22.0f));
+        presetsButton.setBounds (scaledRect (ox, oy, s, 322.0f, 58.0f, 62.0f, 22.0f));
 
-        const int handleSize = std::max (14, juce::roundToInt (18.0f * s));
+        const int handleSize = std::max (16, juce::roundToInt (18.0f * s));
         resizeHandle->setBounds (getWidth() - handleSize - 2, getHeight() - handleSize - 2, handleSize, handleSize);
     }
 
     void MrToneEqView::paint (juce::Graphics& g)
     {
-        const float s = static_cast<float> (getWidth()) / static_cast<float> (baseWidth);
+        const float s = std::min (static_cast<float> (getWidth()) / static_cast<float> (baseWidth),
+                                  static_cast<float> (getHeight()) / static_cast<float> (baseHeight));
+        const float ox = (static_cast<float> (getWidth()) - static_cast<float> (baseWidth) * s) * 0.5f;
+        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
         const bool active = ! bypassed;
         const auto bounds = getLocalBounds().toFloat();
 
@@ -353,9 +359,9 @@ namespace ms::app
         // Three calm inner cards: Low Frequency | Centre Strip | High Frequency
         const float cardRadius = size::radiusSmall * std::min (1.25f, s);
         const std::array<juce::Rectangle<float>, 3> cards {
-            scaledRect (s, 12.0f, 12.0f, 228.0f, 156.0f).toFloat(),
-            scaledRect (s, 248.0f, 12.0f, 144.0f, 156.0f).toFloat(),
-            scaledRect (s, 400.0f, 12.0f, 228.0f, 156.0f).toFloat()
+            scaledRect (ox, oy, s, 12.0f, 12.0f, 228.0f, 168.0f).toFloat(),
+            scaledRect (ox, oy, s, 248.0f, 12.0f, 144.0f, 168.0f).toFloat(),
+            scaledRect (ox, oy, s, 400.0f, 12.0f, 228.0f, 168.0f).toFloat()
         };
         for (const auto& card : cards)
         {
@@ -375,16 +381,16 @@ namespace ms::app
         // Band titles
         g.setColour (labelCol);
         g.setFont (font (headerFont, Weight::semibold));
-        g.drawText ("LOW FREQUENCY", scaledRect (s, 18.0f, 16.0f, 216.0f, 16.0f), juce::Justification::centred, true);
-        g.drawText ("HIGH FREQUENCY", scaledRect (s, 406.0f, 16.0f, 216.0f, 16.0f), juce::Justification::centred, true);
+        g.drawText ("LOW FREQUENCY", scaledRect (ox, oy, s, 18.0f, 16.0f, 216.0f, 16.0f), juce::Justification::centred, true);
+        g.drawText ("HIGH FREQUENCY", scaledRect (ox, oy, s, 406.0f, 16.0f, 216.0f, 16.0f), juce::Justification::centred, true);
 
         // Centre nameplate
         g.setColour (active ? colour::text : colour::textDim);
         g.setFont (displayFont (titleFont));
-        g.drawFittedText ("MrTone EQ", scaledRect (s, 252.0f, 15.0f, 136.0f, 22.0f), juce::Justification::centred, 1, 0.7f);
+        g.drawFittedText ("MrTone EQ", scaledRect (ox, oy, s, 252.0f, 16.0f, 136.0f, 22.0f), juce::Justification::centred, 1, 0.7f);
         g.setColour (colour::textFaint);
         g.setFont (font (std::max (7.5f, 9.5f * s)));
-        g.drawText ("Active Baxandall", scaledRect (s, 252.0f, 37.0f, 136.0f, 13.0f), juce::Justification::centred, true);
+        g.drawText ("Active Baxandall", scaledRect (ox, oy, s, 252.0f, 38.0f, 136.0f, 13.0f), juce::Justification::centred, true);
 
         // Tick rings around the four main knobs
         drawTickRing (g, knobs[dsp::mrToneEq::lowGainIndex]->getBounds().toFloat(), true, s, active);
@@ -395,26 +401,26 @@ namespace ms::app
         // Unit captions above the 4 main knobs + IN/OUT labels
         g.setColour (labelCol);
         g.setFont (font (captionFont, Weight::medium));
-        g.drawText ("dB", scaledRect (s, 46.0f, 34.0f, 60.0f, 13.0f), juce::Justification::centred, true);
-        g.drawText ("Hz", scaledRect (s, 154.0f, 40.0f, 60.0f, 13.0f), juce::Justification::centred, true);
-        g.drawText ("kHz", scaledRect (s, 426.0f, 40.0f, 60.0f, 13.0f), juce::Justification::centred, true);
-        g.drawText ("dB", scaledRect (s, 534.0f, 34.0f, 60.0f, 13.0f), juce::Justification::centred, true);
-        g.drawText ("IN", scaledRect (s, 256.0f, 86.0f, 60.0f, 14.0f), juce::Justification::centred, true);
-        g.drawText ("OUT", scaledRect (s, 324.0f, 86.0f, 60.0f, 14.0f), juce::Justification::centred, true);
+        g.drawText ("dB", scaledRect (ox, oy, s, 46.0f, 36.0f, 60.0f, 13.0f), juce::Justification::centred, true);
+        g.drawText ("Hz", scaledRect (ox, oy, s, 154.0f, 42.0f, 60.0f, 13.0f), juce::Justification::centred, true);
+        g.drawText ("kHz", scaledRect (ox, oy, s, 426.0f, 42.0f, 60.0f, 13.0f), juce::Justification::centred, true);
+        g.drawText ("dB", scaledRect (ox, oy, s, 534.0f, 36.0f, 60.0f, 13.0f), juce::Justification::centred, true);
+        g.drawText ("IN", scaledRect (ox, oy, s, 256.0f, 89.0f, 60.0f, 14.0f), juce::Justification::centred, true);
+        g.drawText ("OUT", scaledRect (ox, oy, s, 324.0f, 89.0f, 60.0f, 14.0f), juce::Justification::centred, true);
 
         // Endpoint markings (-16/+16, 50/400, 3/10) when there is comfortable room
         if (s >= 0.72f)
         {
             g.setColour (colour::textFaint);
             g.setFont (monoFont (std::max (8.0f, 9.0f * s)));
-            g.drawText ("-16", scaledRect (s, 24.0f, 121.0f, 28.0f, 12.0f), juce::Justification::centredRight, false);
-            g.drawText ("+16", scaledRect (s, 100.0f, 121.0f, 28.0f, 12.0f), juce::Justification::centredLeft, false);
-            g.drawText ("50", scaledRect (s, 144.0f, 114.0f, 22.0f, 12.0f), juce::Justification::centredRight, false);
-            g.drawText ("400", scaledRect (s, 202.0f, 114.0f, 26.0f, 12.0f), juce::Justification::centredLeft, false);
-            g.drawText ("3", scaledRect (s, 418.0f, 114.0f, 20.0f, 12.0f), juce::Justification::centredRight, false);
-            g.drawText ("10", scaledRect (s, 474.0f, 114.0f, 22.0f, 12.0f), juce::Justification::centredLeft, false);
-            g.drawText ("-16", scaledRect (s, 512.0f, 121.0f, 28.0f, 12.0f), juce::Justification::centredRight, false);
-            g.drawText ("+16", scaledRect (s, 588.0f, 121.0f, 28.0f, 12.0f), juce::Justification::centredLeft, false);
+            g.drawText ("-16", scaledRect (ox, oy, s, 24.0f, 125.0f, 28.0f, 12.0f), juce::Justification::centredRight, false);
+            g.drawText ("+16", scaledRect (ox, oy, s, 100.0f, 125.0f, 28.0f, 12.0f), juce::Justification::centredLeft, false);
+            g.drawText ("50", scaledRect (ox, oy, s, 144.0f, 118.0f, 22.0f, 12.0f), juce::Justification::centredRight, false);
+            g.drawText ("400", scaledRect (ox, oy, s, 202.0f, 118.0f, 26.0f, 12.0f), juce::Justification::centredLeft, false);
+            g.drawText ("3", scaledRect (ox, oy, s, 418.0f, 118.0f, 20.0f, 12.0f), juce::Justification::centredRight, false);
+            g.drawText ("10", scaledRect (ox, oy, s, 474.0f, 118.0f, 22.0f, 12.0f), juce::Justification::centredLeft, false);
+            g.drawText ("-16", scaledRect (ox, oy, s, 512.0f, 125.0f, 28.0f, 12.0f), juce::Justification::centredRight, false);
+            g.drawText ("+16", scaledRect (ox, oy, s, 588.0f, 125.0f, 28.0f, 12.0f), juce::Justification::centredLeft, false);
         }
 
         // Live mono value readouts under each knob
@@ -422,19 +428,19 @@ namespace ms::app
         g.setColour (valueCol);
         g.setFont (monoFont (valueFont));
         g.drawText (EffectEditor::formatValue (specs[dsp::mrToneEq::lowGainIndex], knobs[dsp::mrToneEq::lowGainIndex]->getValue()),
-                    scaledRect (s, 28.0f, 140.0f, 96.0f, 18.0f), juce::Justification::centred, true);
+                    scaledRect (ox, oy, s, 28.0f, 148.0f, 96.0f, 18.0f), juce::Justification::centred, true);
         g.drawText (EffectEditor::formatValue (specs[dsp::mrToneEq::lowFreqIndex], knobs[dsp::mrToneEq::lowFreqIndex]->getValue()),
-                    scaledRect (s, 140.0f, 140.0f, 88.0f, 18.0f), juce::Justification::centred, true);
+                    scaledRect (ox, oy, s, 140.0f, 148.0f, 88.0f, 18.0f), juce::Justification::centred, true);
         g.drawText (EffectEditor::formatValue (specs[dsp::mrToneEq::highFreqIndex], knobs[dsp::mrToneEq::highFreqIndex]->getValue()),
-                    scaledRect (s, 412.0f, 140.0f, 88.0f, 18.0f), juce::Justification::centred, true);
+                    scaledRect (ox, oy, s, 412.0f, 148.0f, 88.0f, 18.0f), juce::Justification::centred, true);
         g.drawText (EffectEditor::formatValue (specs[dsp::mrToneEq::highGainIndex], knobs[dsp::mrToneEq::highGainIndex]->getValue()),
-                    scaledRect (s, 516.0f, 140.0f, 96.0f, 18.0f), juce::Justification::centred, true);
+                    scaledRect (ox, oy, s, 516.0f, 148.0f, 96.0f, 18.0f), juce::Justification::centred, true);
 
         g.setFont (monoFont (std::max (8.0f, 9.5f * s)));
         g.drawText (EffectEditor::formatValue (specs[dsp::mrToneEq::inputIndex], knobs[dsp::mrToneEq::inputIndex]->getValue()),
-                    scaledRect (s, 254.0f, 148.0f, 64.0f, 16.0f), juce::Justification::centred, true);
+                    scaledRect (ox, oy, s, 254.0f, 154.0f, 64.0f, 16.0f), juce::Justification::centred, true);
         g.drawText (EffectEditor::formatValue (specs[dsp::mrToneEq::outputIndex], knobs[dsp::mrToneEq::outputIndex]->getValue()),
-                    scaledRect (s, 322.0f, 148.0f, 64.0f, 16.0f), juce::Justification::centred, true);
+                    scaledRect (ox, oy, s, 322.0f, 154.0f, 64.0f, 16.0f), juce::Justification::centred, true);
 
         // Live scale badge while dragging the corner resize handle
         if (draggingScale)

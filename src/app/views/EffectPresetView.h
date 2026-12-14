@@ -22,6 +22,10 @@ namespace ms::app
         ~EffectPresetView() override;
 
         static void open (Studio&, model::Id effectId, juce::Component& anchor);
+        /** Closes the preset browser window for one effect, if open. */
+        static void close (model::Id effectId);
+        /** Closes every open preset browser window (song change, quit). */
+        static void closeAll();
         /** True when the effect type has built-in presets (the browser still opens for Yours). */
         [[nodiscard]] static bool hasBuiltInPresets (dsp::EffectType);
 
@@ -43,6 +47,8 @@ namespace ms::app
         void setHovered (int shownIndex) { hovered = shownIndex; repaint(); }
         void scrollToShow (int shownIndex);
 
+        static constexpr int width = 820, height = 560, minWidth = 520, minHeight = 380;
+
     private:
         struct Card
         {
@@ -58,6 +64,7 @@ namespace ms::app
         [[nodiscard]] model::Effect* effect();
         [[nodiscard]] std::vector<float> valuesToApply (const Card&);
         [[nodiscard]] bool inUse (const Card&);
+        [[nodiscard]] int columnCount() const;
         [[nodiscard]] int cardAt (juce::Point<int>) const;
         [[nodiscard]] juce::Rectangle<int> gridArea() const;
         [[nodiscard]] juce::Rectangle<int> cardBounds (int shownIndex) const;
@@ -81,7 +88,7 @@ namespace ms::app
         juce::String status;
         bool applying = false;
 
-        static constexpr int columns = 3, cardHeight = 112, width = 800, height = 640;
+        static constexpr int cardHeight = 112;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EffectPresetView)
     };
