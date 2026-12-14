@@ -1,19 +1,19 @@
 # Music Studio DAW — Developer Handoff & Engineering Activity Record
 
 **Repository:** `https://github.com/dcvizcayno/music-studio-daw`
-**Handoff Date:** `2026-12-14` (`18:35 UTC+8`)
+**Handoff Date:** `2026-12-14` (`19:40 UTC+8`)
 **Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app binary, Inno Setup, and CLAP host)
-**GitHub `origin/main` HEAD:** `4a3dafe` (`ADR-0126` — PR `#119`) — PR `#120` (`audit-p1b-dsp-polish-smoothing`, `ADR-0127`) ready to merge once CI is green
-**Latest Published Release:** `build-330-4a3dafe` (`2026-12-14T10:22:55Z`, 8 assets)
-**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`audit-p1b-dsp-polish-smoothing`)
+**GitHub `origin/main` HEAD:** `552e166` (`ADR-0127` — PR `#120`) — PR 2C (`audit-p1c-mixing-session-ci-gate`, `ADR-0128`) ready to merge once CI is green
+**Latest Published Release:** `build-332-552e166` (`2026-12-14T10:42:47Z`, 8 assets)
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`audit-p1c-mixing-session-ci-gate`)
 
 ---
 
 ## 1. Executive Summary
 
-Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete external technical & real-stem audio fidelity audit, a 17-PR remediation and feature wave (**PRs `#103`–`#120`**, **`ADR-0105`**, **`ADR-0109`–`ADR-0127`**), including all Phase P0 fixes, speaker `OutputGuard`, `MrToneEq`, UI/multi-monitor polish, CLAP note expressions, Phase P1-A (graph-wide sidechain PDC + click-free bypass/mute/loop wraps), and Phase P1-B (per-sample FX smoothing, 32-sample automation slicing, `Saturator` 4× oversampling, smooth `Limiter` lookahead attack ramp, off-audio-thread linear-phase FIR redesign, and `Space`/`Echo` sample-rate scaling & DC blocking).
+Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete external technical & real-stem audio fidelity audit and an 18-PR remediation and feature wave (**PRs `#103`–`#121`**, **`ADR-0105`**, **`ADR-0109`–`ADR-0128`**), closing **100% of Audit Phase P0 and Phase P1** alongside speaker `OutputGuard`, `MrToneEq`, UI/multi-monitor polish, and CLAP note expressions.
 
-- **Audit Health Score Progression:** `74 / 100` (`b487466`, Audit v1) → `81 / 100` (`4911efa`, Re-Audit v2 after `#104`–`#115`) → **all Phase P0 fixes + speaker `OutputGuard` (`ed6e703`) + `MrToneEq` (`d4539b7`) + CLAP note expressions (`b06a196`) + Phase P1-A (`4a3dafe`) merged on `main`**, plus **Phase P1-B (`ADR-0127`, PR `#120`)** closing all remaining high-priority DSP findings (`H2`, `H3`, `H4`, `H8`, `M10`, `L4`).
+- **Audit Health Score Progression:** `74 / 100` (`b487466`, Audit v1) → `81 / 100` (`4911efa`, Re-Audit v2 after `#104`–`#115`) → **all Phase P0 fixes + speaker `OutputGuard` (`ed6e703`) + `MrToneEq` (`d4539b7`) + CLAP note expressions (`b06a196`) + Phase P1-A (`4a3dafe`) + Phase P1-B (`552e166`) merged on `main`**, plus **Phase P1-C (`ADR-0128`)** completing the final Phase P1 mixing/session ergonomics items (`M1`, `M2`, `M3`, `M7`) and CI Audio-Fidelity Regression Gate (`P1.6`).
 - **Audio Engine & Fidelity Wins:**
   - Full 9-stem 48 kHz unity null depth improved from **`-42.60 dBFS` → `-126.99 dBFS`** (final-sample drop fixed: `LastSmpDiff -42.60 → -155.51 dBFS`).
   - `Resampling::sinc` 1:1 unity null improved from **`-50.72 dBFS` → `-240.00 dBFS`** (bit-exact zero) + ratio-adaptive steep downsampling added.
@@ -26,7 +26,8 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - Auto-chain & trim fixes (`ADR-0121`): `"drumBus"` chain added (`2 Drums.wav` now routes to `Drums bus` with 2 FX instead of unprocessed Master), ungated first-30s RMS replaced with full-file 100 ms `-50 dBFS`-gated active RMS + `-3 dBFS` peak ceiling, and `untouched()` hardened.
   - `MrToneEq` (`ADR-0123`) + UI polish (`ADR-0124`, `ADR-0125`): 4× oversampled transformer-balanced active Baxandall EQ (`16` smp APDC), shared `Oversampler4.h`, 6 built-in presets, scalable `50%–200%` `MrToneEqView`, floating resizable `PresetWindow`, built-in effects in F8 Plugin Picker/Browser, and single-monitor active-display centering for all dialogs/child windows.
   - **CLAP Note Expressions (`ADR-0105`, PR `#103`):** Per-note pan, fine pitch, mod X (brightness), and mod Y (pressure) forwarded to CLAP-dialect instruments, closing the MIDI 2.0 plan.
-- **CI & Packaging Maturity:** All 7 CI jobs (`Linux GCC`, `Windows MSVC`, `macOS Apple Silicon`, `ASan + UBSan`, `TSan`, `Choose systems`, `GitGuardian`) green on `main` (`4a3dafe`). Repo shrunk **`64.7 MB → 16.87 MB` (`-74%`)**, stray root `.whl` removed, version bumped `0.0.1 → 0.1.0`, `v*` SemVer publishing fixed, and `.sha256` checksums added for all 4 OS downloads.
+  - **Mixing, Session Portability & CI Gate (`ADR-0128`, PR 2C):** Selectable constant-power pan laws (`linear0dB` default, `-3.01 dB`, `-4.52 dB`, `-6.02 dB` verified exact on all 9 real stems; Master locked to `0 dB` balance), true non-destructive VCA entity (`model::Vca`, multiplicative stacking, scales post-fader + volume automation + post-fader sends without altering member faders/pre-fader sends, verified exact `-6.02 dB` at `0.5` on all 9 stems), portable folder-relative `.mssong` media paths on save & unzip, O(1) copy-on-write `model::SharedBlob` for undo `pluginState` blobs, and automated `AudioFidelityRegressionTests.cpp` CI gate in `ms_engine_tests`.
+- **CI & Packaging Maturity:** All 7 CI jobs (`Linux GCC`, `Windows MSVC`, `macOS Apple Silicon`, `ASan + UBSan`, `TSan`, `Choose systems`, `GitGuardian`) green on `main` (`552e166`). Repo shrunk **`64.7 MB → 16.87 MB` (`-74%`)**, stray root `.whl` removed, version bumped `0.0.1 → 0.1.0`, `v*` SemVer publishing fixed, and `.sha256` checksums added for all 4 OS downloads.
 
 ---
 
@@ -45,23 +46,23 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 ### 2.2 Published GitHub Releases (Rolling Window — Latest 5)
 | Release Tag | Published (UTC) | Commit | Assets (8 per release) |
 |---|---|---|---|
-| **`build-330-4a3dafe` (Latest)** | `2026-12-14 10:22:55Z` | `4a3dafe` (PR `#119`) | `Linux-x86_64.AppImage`, `macOS.dmg`, `Windows-Portable.zip`, `Windows-Setup.exe` + 4 `.sha256` files |
+| **`build-332-552e166` (Latest)** | `2026-12-14 10:42:47Z` | `552e166` (PR `#120`) | `Linux-x86_64.AppImage`, `macOS.dmg`, `Windows-Portable.zip`, `Windows-Setup.exe` + 4 `.sha256` files |
+| `build-330-4a3dafe` | `2026-12-14 10:22:55Z` | `4a3dafe` (PR `#119`) | Same 8 assets |
 | `build-326-b06a196` | `2026-12-14 09:19:05Z` | `b06a196` (PR `#103`) | Same 8 assets |
 | `build-324-9cc6467` | `2026-12-14 08:35:12Z` | `9cc6467` (`ADR-0125`) | Same 8 assets |
 | `build-323-a8b78ed` | `2026-12-14 08:12:55Z` | `a8b78ed` (`ADR-0124`) | Same 8 assets |
-| `build-322-9e2bf95` | `2026-12-14 07:27:38Z` | `9e2bf95` (F8 Picker/Browser) | Same 8 assets |
 
 ### 2.3 GitHub Remote Branches
 | Remote Branch | Status / Purpose |
 |---|---|
-| `origin/main` | Production main branch (`4a3dafe`: includes PRs `#103`–`#119`, `ADR-0105`, `ADR-0109`–`ADR-0126`). |
-| `origin/audit-p1b-dsp-polish-smoothing` | Active PR **#120** (`ADR-0127`: per-sample FX smoothing, 32-sample automation slicing, Saturator 4× OS, smooth Limiter attack, async linear-phase FIR, Space/Echo rate scaling & DC blocker; deleted on merge). |
+| `origin/main` | Production main branch (`552e166`: includes PRs `#103`–`#120`, `ADR-0105`, `ADR-0109`–`ADR-0127`). |
+| `origin/audit-p1c-mixing-session-ci-gate` | Active PR 2C (`ADR-0128`: selectable pan laws, non-destructive VCAs, portable relative media paths, COW `SharedBlob` plugin state, and CI Audio-Fidelity Regression Gate; deleted on merge). |
 | `origin/claude/qa-stems-session` | Open PR **#54** (`QA: headless session pass on real stems`). |
-| *(Deleted on merge)* | `audit-p1a-sidechain-pdc-declick` (PR `#119`), `claude/project-thread-1je7r0` (PR `#103`), `feat/mr-tone-eq` (PR `#118`), `audit-p0-fixes` (PR `#117`), `claude/project-thread-mw29a2` (PR `#116`), `claude/project-thread-k7hddt` (PRs `#104`–`#115`), plus 47 stale branches pruned earlier. |
+| *(Deleted on merge)* | `audit-p1b-dsp-polish-smoothing` (PR `#120`), `audit-p1a-sidechain-pdc-declick` (PR `#119`), `claude/project-thread-1je7r0` (PR `#103`), `feat/mr-tone-eq` (PR `#118`), `audit-p0-fixes` (PR `#117`), `claude/project-thread-mw29a2` (PR `#116`), `claude/project-thread-k7hddt` (PRs `#104`–`#115`), plus 47 stale branches pruned earlier. |
 
 ### 2.4 Local Checkout Branches (`E:\Projects\Music Studio\qa-2026-12-10\repo`)
-- Active branch: `audit-p1b-dsp-polish-smoothing` (PR `#120`, branched off `origin/main` @ `4a3dafe`).
-- After PR `#120` merges, fast-forward `main` (`git checkout main; git pull --ff-only origin main`) and delete `audit-p1b-dsp-polish-smoothing`.
+- Active branch: `audit-p1c-mixing-session-ci-gate` (PR 2C, branched off `origin/main` @ `552e166`).
+- After PR 2C merges, fast-forward `main` (`git checkout main; git pull --ff-only origin main`) and delete `audit-p1c-mixing-session-ci-gate`.
 
 ---
 
@@ -88,7 +89,8 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 | **Multi-Monitor Active-Display Centering** | PUSHED | `2026-12-14 08:35Z` | `9cc6467` | `ADR-0125` | Added `activeMonitorArea()`, `centreWindowOnActiveMonitor()`, and `launchDialogOnActiveMonitor()` anchored to `MainWindow`'s display (`getDisplayForPoint(bounds.getCentre())`) so every modal dialog, effect editor, preset window, plugin window, Setup, Video, and FloatingStrip centres strictly on the single monitor where Music Studio is displayed or maximized. |
 | **PR #103 (CLAP Note Expressions)** | MERGED | `2026-12-14 09:11Z` | `b06a196` | `ADR-0105` | Rebased onto `main` and merged: per-note pan, fine pitch (tuning), mod X (brightness), and mod Y (pressure) sent as `CLAP_EVENT_NOTE_EXPRESSION` to CLAP-dialect instruments (`753/753` local `ctest`, all 7 CI checks green). |
 | **PR #119 (Audit P1-A: Sidechain PDC & De-Click)** | MERGED | `2026-12-14 10:14Z` | `4a3dafe` | `ADR-0126` | Graph-wide per-slot sidechain PDC (`C1`, faster-key tap delay + slower-key target `inputLine` + Master sidechain fix) and click-free ~5 ms insert bypass crossfade, ~5 ms pre-fader send mute ramp, and ~3 ms equal-sum transport loop-wrap crossfade (`H1`). Verified `756/756` `ctest`, all 7 CI checks green, + real-stem audit (`-4,374 → -11 smp`, bypass `-2.57 → -40.17 dBFS`, mute `-12.08 → -51.30 dBFS`, loop `-25.01 → -54.18 dBFS`). |
-| **PR #120 (Audit P1-B: DSP Quality & Smoothing)** | OPEN / CI | `2026-12-14` | `audit-p1b-dsp-polish-smoothing` | `ADR-0127` | Per-sample `Glide` smoothing on all remaining built-in FX (`Space`, `Echo`, `Compressor`, `Limiter`, `Reverb`, `Delay`, `Chorus`, `Filter`, `Phaser`, `PitchShift`, `TransientShaper`, `SoftClipper::ceiling`), 32-sample automation slicing in `ProjectPlayer`, `Saturator` 4× OS (`-12.07 → -88.15 dBFS` 18 kHz alias), smooth 1.5 ms `Limiter` lookahead attack ramp, off-audio-thread `StudioEq` linear-phase FIR redesign (`0.96 → 0.05 ms`), and `Space`/`Echo` rate scaling + 5 Hz feedback DC blocker. Verified `761/761` `ctest` + real-stem audit. |
+| **PR #120 (Audit P1-B: DSP Quality & Smoothing)** | MERGED | `2026-12-14 10:36Z` | `552e166` | `ADR-0127` | Per-sample `Glide` smoothing on all remaining built-in FX (`Space`, `Echo`, `Compressor`, `Limiter`, `Reverb`, `Delay`, `Chorus`, `Filter`, `Phaser`, `PitchShift`, `TransientShaper`, `SoftClipper::ceiling`), 32-sample automation slicing in `ProjectPlayer`, `Saturator` 4× OS (`-12.07 → -88.15 dBFS` 18 kHz alias), smooth 1.5 ms `Limiter` lookahead attack ramp, off-audio-thread `StudioEq` linear-phase FIR redesign (`0.96 → 0.05 ms`), and `Space`/`Echo` rate scaling + 5 Hz feedback DC blocker. Verified `761/761` `ctest`, all 7 CI checks green, + real-stem audit. |
+| **PR 2C (Audit P1-C: Mixing, Portability & CI Gate)** | OPEN / CI | `2026-12-14` | `audit-p1c-mixing-session-ci-gate` | `ADR-0128` | Selectable constant-power pan laws (`M1`: `0 / -3 / -4.5 / -6 dB`, Master locked to `0 dB`), true non-destructive VCA entity (`M2`: `model::Vca` multiplicative stacking + post-fader/automation/send scaling + VCA mute), portable relative `.mssong` media paths on save & unzip (`M3`), COW `model::SharedBlob` for `pluginState` (`M7`), and `AudioFidelityRegressionTests.cpp` CI gate (`P1.6`). Verified `768/768` `ctest` + real-stem audit. |
 
 ---
 
@@ -163,7 +165,7 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `docs/DECISIONS.md` — added `ADR-0126`.
   - `docs/HANDOFF.md` — updated through PR `#119`.
 
-### 4.5 PR #120 — Audit P1-B: DSP Quality Polish & Remaining Parameter Smoothing (`ADR-0127`, 10 files modified)
+### 4.5 PR #120 — Audit P1-B: DSP Quality Polish & Remaining Parameter Smoothing (`552e166`, `ADR-0127`, 10 files modified)
 
 - **MODIFIED (10 files):**
   - `src/dsp/src/Effects.cpp` — extended `Glide` to `Compressor::mix`, `Limiter::{ceiling, gain}`, `Reverb::{mix, width}`, `Delay::{mix, feedback}`, `Chorus::mix`, `Filter::mix`, `Phaser::{mix, feedback}`, `PitchShift::mix`, `TransientShaper::{output, mix}`, and `SoftClipper::ceiling`; added `Oversampler4` 4× oversampling (`16` smp APDC, `"oversample"` param defaulting ON) to `Saturator`; added O(1) running moving-average lookahead attack ramp (`1.5 ms`, zero extra latency, drift-corrected sum) to `Limiter`.
@@ -174,47 +176,57 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `docs/DECISIONS.md` — added `ADR-0127`.
   - `docs/HANDOFF.md` — updated through PR `#120` with full measured real-stem progression.
 
+### 4.6 PR 2C — Audit P1-C: Mixing, Session Portability, COW State & CI Gate (`ADR-0128`, 11 files: 1 added, 10 modified)
+
+- **ADDED (1 file):**
+  - `tests/engine/AudioFidelityRegressionTests.cpp` — automated CI Audio-Fidelity Regression Gate registered under `ms_engine_tests` (runs on Linux, Windows, macOS, and ASan+UBSan CI): 4-stem unity null `< -120 dBFS` (Cubic & Sinc), parallel Linear-Phase (`4,352` smp `< -120 dBFS`) & 4× OS (`16` smp `< -96 dBFS`) PDC null, all 4 pan-law curves, and non-destructive VCA scaling/stacking/mute/send preservation.
+- **MODIFIED (10 files):**
+  - `src/model/include/ms/model/Project.h`, `src/model/src/Project.cpp` — added `model::SharedBlob` (COW `std::shared_ptr<const std::string>`) for `Instrument::pluginState` and `Effect::pluginState`, `enum class PanLaw` (`linear0dB`, `constantPower3dB`, `compensated4_5dB`, `equalGain6dB`) + `panLawGains()`, and `model::Vca` + `Project::{panLaw, vcas, addVca, findVca, removeVca, vcaGainForChannel, vcaMutesChannel}`.
+  - `src/engine-juce/src/project/ProjectPlayer.cpp` — applied `snap->panLaw` to channels `c >= 1` and rack instruments (keeping Master `c == 0` on `linear0dB` balance), applied `vcaGain` + VCA mute to post-fader mix & post-fader sends without mutating member faders/automation/pre-fader sends, and updated `capturePluginStates()` for `SharedBlob`.
+  - `src/app/ProjectFile.cpp`, `src/app/ProjectPackages.cpp` — serialized/deserialized `"panLaw"` and `"vcas"`, relativized folder-local media paths on `saveProject()` and resolved them on `loadProject()`, and stopped `unzipProject()` from hardcoding local absolute paths into unpacked `.mssong` files.
+  - `tests/CMakeLists.txt`, `tests/app/ProjectFileTests.cpp`, `tests/app/ProjectPackagesTests.cpp` — registered `AudioFidelityRegressionTests.cpp` and added PanLaw/VCA JSON round-trip, `SharedBlob` COW detachment, portable folder relocation, and portable unzip tests.
+  - `docs/DECISIONS.md` — added `ADR-0128`.
+  - `docs/HANDOFF.md` — updated through PR 2C with full Audit Phase P1 completion scorecard.
+
 ---
 
 ## 5. Verification & Test Scorecard
 
 ### 5.1 Real-Stem Audio Fidelity Progression (`D:\Users\daniel\OneDrive\Personal\0_Singles\213_Door Half-Open\Stems` — Strictly Read-Only)
-| Metric | Baseline (`b487466`) | After PR `#119` (`4a3dafe`) | After PR `#120` (`ADR-0127`) | Status |
+| Metric | Baseline (`b487466`) | After PR `#120` (`552e166`) | After PR 2C (`ADR-0128`) | Status |
 |---|---:|---:|---:|---|
 | 9-Stem 32-bit Float Unity Null (Max) | `-42.60 dBFS` | `-126.99 dBFS` | **`-126.99 dBFS`** (`LastSmpDiff -155.51`) | **PASS** |
 | 48→48 kHz `Resampling::sinc` Unity Null | `-50.72 dBFS` | `-240.00 dBFS` | **`-240.00 dBFS`** (bit-exact) | **PASS** |
 | Parallel Linear-Phase EQ PDC (`4,352` smp) | `-144.49 dBFS` | `-144.49 dBFS` | **`-144.49 dBFS`** | **PASS** |
 | Sidechain PDC (`LinPhase EQ → SC Comp`) | `-4,374 smp` (`-91.1 ms`) | `-11 smp` (`-0.23 ms`) | **`-11 smp` (`-0.23 ms`)** | **PASS** |
 | FX Bypass / Pre-Fader Mute / Loop-Wrap Clicks | `-2.57` / `-12.08` / `-25.01 dBFS` | `-40.17` / `-51.30` / `-54.18 dBFS` | **`-40.17` / `-51.30` / `-54.18 dBFS`** | **PASS** |
-| Zipper — `SpaceReverb::mix` / `Compressor::mix` | `+8.09` / `+3.67 dB` | `+8.09` / `+3.67 dB` | **`-0.23` / `-0.06 dB`** | **PASS (P1.3)** |
-| `Saturator` 12 dB Aliasing (`18 kHz` / `2 kHz`) | `-12.07` / `-21.13 dBFS` | `-12.07` / `-21.13 dBFS` | **`-88.15` / `-87.68 dBFS`** | **PASS (P1.4)** |
-| `StudioEQ` Linear-Phase Redesign Spike (`256` buf) | `0.96 ms` | `0.96 ms` | **`0.05 ms`** (`19.2×` faster) | **PASS (P1.4)** |
-| `Limiter` Lookahead Pre-Burst Step (`DspTests`) | `-11 dBFS` (`~0.28`) | `-11 dBFS` (`~0.28`) | **`< -42 dBFS` (`< 0.008`, `-0.96 dBTP`)** | **PASS (P1.4)** |
+| Zipper — `SpaceReverb::mix` / `Compressor::mix` | `+8.09` / `+3.67 dB` | `-0.23` / `-0.06 dB` | **`-0.23` / `-0.06 dB`** | **PASS (P1.3)** |
+| `Saturator` 12 dB Aliasing (`18 kHz` / `2 kHz`) | `-12.07` / `-21.13 dBFS` | `-88.15` / `-87.68 dBFS` | **`-88.15` / `-87.68 dBFS`** | **PASS (P1.4)** |
+| `StudioEQ` Linear-Phase Redesign Spike (`256` buf) | `0.96 ms` | `0.05 ms` | **`0.05 ms`** (`19.2×` faster) | **PASS (P1.4)** |
+| `Limiter` Lookahead Pre-Burst Step (`DspTests`) | `-11 dBFS` (`~0.28`) | `< -42 dBFS` (`-0.96 dBTP`) | **`< -42 dBFS` (`< 0.008`, `-0.96 dBTP`)** | **PASS (P1.4)** |
+| Selectable Pan Laws (9-stem center delta) | `0 dB` only | `0 dB` only | **`-3.01` / `-4.52` / `-6.02 dB`** (exact) | **PASS (P1.5)** |
+| Non-Destructive VCA (`0.5` on all 9 stems) | N/A | N/A | **`-6.02 dB`** (exact, faders untouched) | **PASS (P1.5)** |
 | `FET +24 dB, compress=OFF, col=1` | `+18.73 dBFS`, DC `+1.45e-2` | `-3.42 dBFS`, DC `6.22e-5` | **`-3.42 dBFS`, DC `6.22e-5`** | **PASS** |
 | `NaN` Injection (`1 NaN → StudioEQ`) | `502 / 512` NaNs | `0 / 512` NaNs | **`0 / 512` NaNs** | **PASS** |
 | 9-Stem Memory (`inRAM` / `streamedFromDisk`) | ~`508 MB` RAM | `1.89 MB` / `482.92 MB` | **`1.89 MB` / `482.92 MB`** (`0` leaked `.f32`) | **PASS** |
-| RT Playback (`buf=256` / `512`) | `0` xruns | `0` xruns | **`0` xruns (`29.09%` max peak @ 256 buf)** | **PASS** |
+| RT Playback (`buf=256` / `512`) | `0` xruns | `0` xruns | **`0` xruns (`21.98%` avg / `30.05%` peak @ 256 buf)** | **PASS** |
 
 ### 5.2 Automated Test Suites Verified
-- **On `origin/main` (`4a3dafe`, PR `#119`):** `756 / 756` local `ctest` passed (`0` failed) + all 7 GitHub CI jobs green.
-- **On `audit-p1b-dsp-polish-smoothing` (PR `#120`, `ADR-0127`):** Full Windows Release `ctest` **`100%` passed (`761 / 761`, `0` failed, `9` skipped for optional SoundFont/LAME/FFmpeg; `11.89 s`)**, plus full real-stem audit (`213_Door Half-Open\Stems`, read-only).
+- **On `origin/main` (`552e166`, PR `#120`):** `761 / 761` local `ctest` passed (`0` failed) + all 7 GitHub CI jobs green.
+- **On `audit-p1c-mixing-session-ci-gate` (PR 2C, `ADR-0128`):** Full Windows Release `ctest` **`100%` passed (`768 / 768`, `0` failed, `9` skipped for optional SoundFont/LAME/FFmpeg; `11.77 s`)**, including the new CI Audio-Fidelity Regression Gate (`AudioFidelityRegressionTests.cpp`), plus full real-stem verification (`213_Door Half-Open\Stems`, read-only).
 
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)
 
-### Step 1 — Remaining Phase P1 Backlog (PR 2C)
-`P1.1`–`P1.4` are complete through PR `#120`. Final Phase P1 PR:
+### Step 1 — Audit Phase P0 & Phase P1: 100% Complete!
+All Audit Phase P0 (`PR #117`) and Phase P1 (`PR #119` P1-A, `PR #120` P1-B, and `PR 2C` P1-C) remediation items are complete and guarded by the CI Audio-Fidelity Regression Gate (`AudioFidelityRegressionTests.cpp`).
 
-| Priority | Item & Audit ID | Exact Target Files | Effort | Notes |
-|---|---|---|---|---|
-| **PR 2C (`P1.5` + `P1.6`)** | **Mixing & Session Ergonomics + Audio-Fidelity CI Gate (`M1`, `M2`, `M3`, `M7`)** | `ProjectPlayer.cpp`, `TrackGroups.cpp`, `ProjectPackages.cpp`, `Studio.cpp`, `tests/dsp/`, `tests/engine/` | **M** (3–4 d) | Selectable constant-power pan laws (`-3 / -4.5 / -6 dB`), true non-destructive VCA entity, relative `.mssong` media paths on save/unpack, copy-on-write `shared_ptr<const string>` for undo `pluginState` blobs, and CI audio-fidelity regression assertions. |
-
-### Step 2 — Feature Roadmap & Phase P2 Backlog
-- **User Feature Queue (after Phase P1):**
-  1. **Clip and waveform polish** (visual mixing improvements).
-  2. **Guitar fretboard** (new instrument view built alongside the piano roll).
-  3. **Starter / rhythm engine** (4-step rhythm generator on a stable base).
+### Step 2 — Next Milestone & Feature Roadmap (Phase P2)
+- **User Feature Queue (Next Up — Milestone 3+):**
+  1. **Milestone 3 — Clip and waveform polish** (visual mixing improvements — next in line!).
+  2. **Milestone 4 — Guitar fretboard** (new instrument view built alongside the piano roll).
+  3. **Milestone 5 — Starter / rhythm engine** (4-step rhythm generator on a stable base).
 - **Phase P2 (Next-Gen DAW Architecture):**
   1. Isolated **Control Room / Monitor Bus** (Room-EQ, Dim/Mono/A-B-C speaker switching, Cue mixes isolated from Master export).
   2. **Out-of-Process Plugin Hosting Sandbox** (crash-isolated VST3/CLAP audio bridge).

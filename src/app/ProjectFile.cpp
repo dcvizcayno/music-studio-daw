@@ -2,6 +2,7 @@
 
 #include "ArticulationMapFile.h"
 
+#include <ms/model/Files.h>
 #include <ms/model/TrackGroups.h>
 
 #include <ms/model/Arrangements.h>
@@ -306,6 +307,8 @@ namespace ms::app
         set (root, "timeSignature", juce::String (p.timeSigNumerator) + "/" + juce::String (p.timeSigDenominator));
         if (p.swing > 0.0)
             set (root, "swing", p.swing);   // ADR-0075
+        if (p.panLaw != model::PanLaw::linear0dB)
+            set (root, "panLaw", model::panLawName (p.panLaw));   // ADR-0128
         set (root, "loopEnabled", p.loopEnabled);
         set (root, "loopStart", p.loopStartBeat);
         set (root, "loopEnd", p.loopEndBeat);
@@ -889,6 +892,24 @@ namespace ms::app
             }
             set (root, "trackGroups", list);
         }
+        if (! p.vcas.empty())
+        {
+            juce::Array<var> list;
+            for (const auto& v : p.vcas)
+            {
+                auto o = obj();
+                set (o, "id", idText (v.id));
+                set (o, "name", utf8 (v.name));
+                if (v.gain != 1.0f) set (o, "gain", static_cast<double> (v.gain));
+                if (v.muted)        set (o, "muted", true);
+                juce::Array<var> chs;
+                for (const auto c : v.channels)
+                    chs.add (c);
+                set (o, "channels", chs);
+                list.add (o);
+            }
+            set (root, "vcas", list);
+        }
         if (p.launchSync != model::LaunchQuantize::bar)
             set (root, "launchSync", p.launchSync == model::LaunchQuantize::beat ? "beat" : "off");
         if (! p.keepPerformance)
@@ -953,6 +974,7 @@ namespace ms::app
             p.timeSigDenominator = juce::jlimit (1, 32, sig.fromFirstOccurrenceOf ("/", false, false).getIntValue());
         }
         p.swing = juce::jlimit (0.0, 1.0, num (root["swing"], 0.0));
+        p.panLaw = model::panLawFromName (str (root["panLaw"]));
         p.loopEnabled = flag (root["loopEnabled"], true);
         p.loopStartBeat = num (root["loopStart"], 0.0);
         p.loopEndBeat = num (root["loopEnd"], 16.0);
@@ -1647,6 +1669,31 @@ namespace ms::app
             }
         (void) model::groups::tidy (p);   // members that name no group, groups under two tracks
 
+        if (const auto* arr = root["vcas"].getArray())
+            for (const auto& v : *arr)
+            {
+                if (p.vcas.size() >= model::Project::maxVcas)
+                    break;
+                model::Vca vca;
+                vca.id = track (idFrom (v["id"]));
+                if (vca.id == model::invalidId)
+                    vca.id = p.newId();
+                vca.name = str (v["name"]);
+                vca.gain = static_cast<float> (juce::jlimit (0.0, static_cast<double> (model::Vca::maxGain), num (v["gain"], 1.0)));
+                vca.muted = flag (v["muted"], false);
+                if (const auto* chs = v["channels"].getArray())
+                    for (const auto& cv : *chs)
+                    {
+                        const auto ch = static_cast<int> (num (cv, -1.0));
+                        if (ch > 0 && ch < static_cast<int> (p.mixer.size())
+                            && std::find (vca.channels.begin(), vca.channels.end(), ch) == vca.channels.end())
+                            vca.channels.push_back (ch);
+                    }
+                p.vcas.push_back (std::move (vca));
+            }
+        if (maxId + 1 > p.peekNextId())
+            p.setNextId (maxId + 1);
+
         if (const auto* guides = root["guideTicks"].getDynamicObject())
             for (const auto& prop : guides->getProperties())
                 if (const auto* ids = prop.value.getArray(); ids != nullptr && p.guideTicks.size() < 256)
@@ -1709,11 +1756,39 @@ namespace ms::app
         return core::Result::success();
     }
 
+    namespace
+    {
+        bool isSafeRelativePath (const juce::String& path)
+        {
+            if (path.isEmpty() || juce::File::isAbsolutePath (path) || path.containsChar (':'))
+                return false;
+            for (const auto& part : juce::StringArray::fromTokens (path.replaceCharacter ('\\', '/'), "/", {}))
+                if (part == "..")
+                    return false;
+            return true;
+        }
+    }
+
     core::Result saveProject (const model::Project& p, const juce::File& file, const juce::var& extras)
     {
+        // Store media paths inside the song's folder as portable relative paths (ADR-0128, audit M3).
+        auto portable = p;
+        portable.clearListeners();
+        const auto baseDir = file.getParentDirectory();
+        if (baseDir != juce::File())
+            model::files::forEachPath (portable, [&baseDir] (std::string& path)
+            {
+                const auto text = utf8 (path);
+                if (! juce::File::isAbsolutePath (text))
+                    return;
+                const juce::File f (text);
+                if (f.isAChildOf (baseDir))
+                    path = f.getRelativePathFrom (baseDir).replaceCharacter ('\\', '/').toStdString();
+            });
+
         // Write to a temporary file first so a crash never leaves a half-written song.
         juce::TemporaryFile temp (file);
-        if (! temp.getFile().replaceWithText (projectToJson (p, extras), false, false, "\n"))
+        if (! temp.getFile().replaceWithText (projectToJson (portable, extras), false, false, "\n"))
             return core::Result::failure ("Could not write " + file.getFullPathName().toStdString());
         if (! temp.overwriteTargetFileWithTemporary())
             return core::Result::failure ("Could not replace " + file.getFullPathName().toStdString());
@@ -1724,7 +1799,19 @@ namespace ms::app
     {
         if (! file.existsAsFile())
             return core::Result::failure ("File not found: " + file.getFullPathName().toStdString());
-        return projectFromJson (file.loadFileAsString(), out, extras);
+        const auto r = projectFromJson (file.loadFileAsString(), out, extras);
+        if (r.failed())
+            return r;
+        // Resolve relative media paths against the song file's folder (ADR-0128, audit M3).
+        const auto baseDir = file.getParentDirectory();
+        if (baseDir != juce::File())
+            model::files::forEachPath (out, [&baseDir] (std::string& path)
+            {
+                const auto text = utf8 (path);
+                if (isSafeRelativePath (text))
+                    path = baseDir.getChildFile (text.replaceCharacter ('\\', '/')).getFullPathName().toStdString();
+            });
+        return r;
     }
 
     juce::File nextVersionFile (const juce::File& song)

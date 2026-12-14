@@ -1502,3 +1502,153 @@ TEST_CASE ("Effect windowScale round-trips, omits default, and clamps out-of-ran
     REQUIRE (app::projectFromJson (clampedJson, clamped).ok());
     CHECK (clamped.mixer[0].effects[0].windowScale == Catch::Approx (2.0f));
 }
+
+TEST_CASE ("PanLaw and VCA faders round-trip and omit defaults cleanly (ADR-0128)", "[songfile][vca][panlaw]")
+{
+    model::Project empty;
+    const auto defaultJson = app::projectToJson (empty);
+    CHECK_FALSE (defaultJson.contains ("\"panLaw\""));
+    CHECK_FALSE (defaultJson.contains ("\"vcas\""));
+
+    model::Project original;
+    original.mixer.resize (6);
+    original.panLaw = model::PanLaw::compensated4_5dB;
+    const auto drumsVca = original.addVca ("Drums VCA", { 1, 2, 3, 2, 0 });   // 0 (Master) and dup 2 ignored
+    REQUIRE (drumsVca != 0);
+    auto* v1 = original.findVca (drumsVca);
+    REQUIRE (v1 != nullptr);
+    CHECK (v1->channels == std::vector<int> { 1, 2, 3 });
+    v1->gain = 0.72f;
+    v1->muted = false;
+
+    const auto bandVca = original.addVca ("All Band", { 2, 4 });
+    REQUIRE (bandVca != 0);
+    original.findVca (bandVca)->gain = 0.5f;
+
+    CHECK (original.vcaGainForChannel (1) == Catch::Approx (0.72f));
+    CHECK (original.vcaGainForChannel (2) == Catch::Approx (0.72f * 0.5f));   // stacked multiplicatively
+    CHECK (original.vcaGainForChannel (0) == Catch::Approx (1.0f));           // Master never VCA-scaled
+
+    original.findVca (bandVca)->muted = true;
+    CHECK (original.vcaGainForChannel (2) == Catch::Approx (0.0f));           // muted VCA pulls member to 0
+    CHECK_FALSE (original.vcaMutesChannel (1));
+    CHECK (original.vcaMutesChannel (2));
+    CHECK (original.vcaMutesChannel (4));
+
+    const auto json = app::projectToJson (original);
+    CHECK (json.contains ("\"panLaw\""));
+    CHECK (json.contains ("compensated4_5dB"));
+    CHECK (json.contains ("\"vcas\""));
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    CHECK (loaded.panLaw == model::PanLaw::compensated4_5dB);
+    REQUIRE (loaded.vcas.size() == 2);
+    CHECK (loaded.vcas[0].id == drumsVca);
+    CHECK (loaded.vcas[0].name == "Drums VCA");
+    CHECK (loaded.vcas[0].gain == Catch::Approx (0.72f));
+    CHECK_FALSE (loaded.vcas[0].muted);
+    CHECK (loaded.vcas[0].channels == std::vector<int> { 1, 2, 3 });
+    CHECK (loaded.vcas[1].id == bandVca);
+    CHECK (loaded.vcas[1].muted);
+    CHECK (loaded.vcas[1].channels == std::vector<int> { 2, 4 });
+
+    // nextId stays strictly above loaded VCA ids so adding another VCA never collides.
+    const auto third = loaded.addVca ("Vox VCA", { 5 });
+    CHECK (third > drumsVca);
+    CHECK (third > bandVca);
+    CHECK (loaded.removeVca (drumsVca));
+    CHECK (loaded.vcas.size() == 2);
+    CHECK_FALSE (loaded.removeVca (drumsVca));
+}
+
+TEST_CASE ("SharedBlob pluginState shares storage on Project copy and detaches on write (ADR-0128)", "[songfile][cow]")
+{
+    model::Project p1;
+    p1.mixer.resize (2);
+    const auto fxId = p1.addEffect (1, "plugin", "/plugins/Test.vst3");
+    const auto instId = p1.addInstrument ("Synth", model::InstrumentKind::plugin);
+    REQUIRE (p1.findEffect (fxId) != nullptr);
+    REQUIRE (p1.findInstrument (instId) != nullptr);
+    const std::string payload (64 * 1024, 'A');
+    p1.findEffect (fxId)->pluginState = payload;
+    p1.findInstrument (instId)->pluginState = std::string (32 * 1024, 'B');
+
+    // Undo-stack copy: O(1) shared_ptr copy, zero heap copy of the 96 KB payloads.
+    model::Project p2 = p1;
+    CHECK (p1.findEffect (fxId)->pluginState.sharesStorageWith (p2.findEffect (fxId)->pluginState));
+    CHECK (p1.findInstrument (instId)->pluginState.sharesStorageWith (p2.findInstrument (instId)->pluginState));
+    CHECK (p2.findEffect (fxId)->pluginState == payload);
+
+    // Mutating p2 detaches cleanly without touching p1.
+    p2.findEffect (fxId)->pluginState = std::string ("changed");
+    CHECK_FALSE (p1.findEffect (fxId)->pluginState.sharesStorageWith (p2.findEffect (fxId)->pluginState));
+    CHECK (p1.findEffect (fxId)->pluginState == payload);
+    CHECK (p2.findEffect (fxId)->pluginState == "changed");
+
+    // Identical content still compares equal even with separate storage.
+    model::SharedBlob copyBlob (payload);
+    CHECK_FALSE (copyBlob.sharesStorageWith (p1.findEffect (fxId)->pluginState));
+    CHECK (copyBlob == p1.findEffect (fxId)->pluginState);
+}
+
+TEST_CASE ("saveProject writes folder-local media as relative paths so moving a project folder stays portable (ADR-0128)", "[songfile][portable]")
+{
+    struct ScopedDir
+    {
+        juce::File dir;
+        ScopedDir()
+        {
+            dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                      .getChildFile ("ms-portable-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
+            dir.createDirectory();
+        }
+        ~ScopedDir() { dir.deleteRecursively(); }
+    };
+
+    ScopedDir tmp;
+    const auto songDir = tmp.dir.getChildFile ("My Track");
+    const auto stemsDir = songDir.getChildFile ("Stems");
+    const auto externalDir = tmp.dir.getChildFile ("External Library");
+    REQUIRE (stemsDir.createDirectory());
+    REQUIRE (externalDir.createDirectory());
+
+    const auto localStem = stemsDir.getChildFile ("vox.wav");
+    const auto externalSample = externalDir.getChildFile ("snare.wav");
+    REQUIRE (localStem.replaceWithText ("RIFF local vox"));
+    REQUIRE (externalSample.replaceWithText ("RIFF external snare"));
+
+    model::Project original;
+    const auto voxTrack = original.addTrack ("Vox");
+    original.addAudioClip (voxTrack, localStem.getFullPathName().toStdString(), 0.0, 4.0);
+    const auto samplerId = original.addInstrument ("Snare", model::InstrumentKind::sampler);
+    original.findInstrument (samplerId)->sampler.file = externalSample.getFullPathName().toStdString();
+
+    const auto songFile = songDir.getChildFile ("My Track.mssong");
+    REQUIRE (app::saveProject (original, songFile).ok());
+
+    // On disk, folder-local stem is stored as a portable forward-slash relative path,
+    // while the outside library sample stays absolute.
+    const auto rawJson = songFile.loadFileAsString();
+    CHECK (rawJson.contains ("\"Stems/vox.wav\""));
+    CHECK_FALSE (rawJson.contains (stemsDir.getFullPathName()));
+    CHECK (rawJson.contains ("snare.wav"));
+
+    // Move the entire song folder to a brand-new location and reload.
+    const auto movedDir = tmp.dir.getChildFile ("Moved To Another Drive Folder");
+    REQUIRE (songDir.moveFileTo (movedDir));
+    const auto movedSong = movedDir.getChildFile ("My Track.mssong");
+
+    model::Project reloaded;
+    REQUIRE (app::loadProject (movedSong, reloaded).ok());
+    const auto* t = reloaded.findTrack (voxTrack);
+    REQUIRE (t != nullptr);
+    REQUIRE (t->clips.size() == 1);
+    const juce::File resolvedLocal (juce::String::fromUTF8 (t->clips[0].audioFile.c_str()));
+    CHECK (resolvedLocal == movedDir.getChildFile ("Stems").getChildFile ("vox.wav"));
+    CHECK (resolvedLocal.loadFileAsString() == "RIFF local vox");
+
+    const auto* s = reloaded.findInstrument (samplerId);
+    REQUIRE (s != nullptr);
+    CHECK (juce::File (juce::String::fromUTF8 (s->sampler.file.c_str())) == externalSample);
+}

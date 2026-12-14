@@ -38,16 +38,12 @@ namespace ms::engine
         constexpr int midiBytesPerRuntime = 32768;   // dense chords, CCs and a panic fit without allocating (audit L2)
         constexpr double maxAudioFileSeconds = 30.0 * 60.0;
 
-        struct StereoGain
-        {
-            float left = 0.0f, right = 0.0f;
-        };
+        using StereoGain = model::StereoGain;
 
-        /** Balance pan: unity at centre, the far side fades out. Mixer convention in many DAWs. */
-        StereoGain panGains (float volume, float pan) noexcept
+        /** Stereo pan law gain calculation (ADR-0128). */
+        StereoGain panGains (model::PanLaw law, float volume, float pan) noexcept
         {
-            pan = std::clamp (pan, -1.0f, 1.0f);
-            return { volume * std::min (1.0f, 1.0f - pan), volume * std::min (1.0f, 1.0f + pan) };
+            return model::panLawGains (law, volume, pan);
         }
 
         void storeMax (std::atomic<float>& target, float value) noexcept
@@ -306,6 +302,7 @@ namespace ms::engine
             int output = 0;
             StereoGain gain;
             float volume = 0.8f, pan = 0.0f;   // fader values, before automation
+            float vcaGain = 1.0f;              // non-destructive VCA multiplier (ADR-0128)
             std::vector<EffectSlot> effects;
             std::vector<SendPlay> sends;
             // FL-style controls after the effects (ADR-0069)
@@ -322,6 +319,7 @@ namespace ms::engine
         };
 
         std::uint64_t eventsHash = 0;
+        model::PanLaw panLaw = model::PanLaw::linear0dB;
         double bpm = 120.0;                         // the song's tempo before its first tempo point
         std::vector<model::TempoPoint> tempoPoints;  // the tempo map (ADR-0033)
         [[nodiscard]] double tempoAt (double beat) const noexcept { return model::tempo::at (bpm, tempoPoints, beat); }
@@ -608,12 +606,12 @@ namespace ms::engine
     {
         const std::lock_guard lock (runtimeMutex);
         int changed = 0;
-        auto capture = [&changed] (HostedPlugin* plugin, std::string& stored)
+        auto capture = [&changed] (HostedPlugin* plugin, model::SharedBlob& stored)
         {
             std::vector<std::uint8_t> bytes;
             if (plugin == nullptr || ! plugin->saveState (bytes) || bytes.empty())
                 return;  // keep whatever the song had: never replace settings with nothing
-            if (auto text = encodeState (bytes); text != stored)
+            if (auto text = encodeState (bytes); stored != text)
             {
                 stored = std::move (text);
                 ++changed;
@@ -780,6 +778,7 @@ namespace ms::engine
         const std::lock_guard lock (runtimeMutex);
         loadProblems.clear();
 
+        snap->panLaw = project.panLaw;
         snap->bpm = std::clamp (project.bpm, 20.0, 999.0);
         snap->tempoPoints = project.tempoPoints;
         snap->beatsPerBar = project.beatsPerBar();
@@ -843,10 +842,11 @@ namespace ms::engine
             const auto& mc = project.mixer[static_cast<size_t> (c)];
             auto& state = snap->channels[static_cast<size_t> (c)];
             state.active = true;
-            state.audible = graph.audible[static_cast<size_t> (c)];
+            state.audible = graph.audible[static_cast<size_t> (c)] && ! project.vcaMutesChannel (c);
             state.volume = std::clamp (mc.volume, 0.0f, 2.0f);
             state.pan = std::clamp (mc.pan, -1.0f, 1.0f);
-            state.gain = panGains (state.volume, state.pan);
+            state.vcaGain = project.vcaGainForChannel (c);
+            state.gain = panGains (c == 0 ? model::PanLaw::linear0dB : snap->panLaw, state.volume * state.vcaGain, state.pan);
             state.mono = mc.mono;
             state.directOut = c > 0 ? std::clamp (mc.directOut, -1, 32) : 0;
             state.output = c > 0 && graph.hasEdge (c, mc.output) ? mc.output : 0;
@@ -1081,7 +1081,7 @@ namespace ms::engine
             newInstruments[inst.id] = runtime;
             snap->keepInstruments.push_back (runtime);
             snap->instruments.push_back ({ inst.id, runtime.get(), validChannel (inst.mixerChannel),
-                                           panGains (std::clamp (inst.volume, 0.0f, 2.0f), inst.pan),
+                                           panGains (snap->panLaw, std::clamp (inst.volume, 0.0f, 2.0f), inst.pan),
                                            inst.muted || (anyInstrumentSolo && ! inst.solo), false,
                                            std::clamp (inst.midiChannel, 1, 16), {} });
         }
@@ -2433,7 +2433,9 @@ namespace ms::engine
                 if (hasVolume[c] || hasPan[c])
                 {
                     auto& state = snap.channels[c];
-                    state.gain = panGains (hasVolume[c] ? autoVolume[c] : state.volume, hasPan[c] ? autoPan[c] : state.pan);
+                    state.gain = panGains (c == 0 ? model::PanLaw::linear0dB : snap.panLaw,
+                                           (hasVolume[c] ? autoVolume[c] : state.volume) * state.vcaGain,
+                                           hasPan[c] ? autoPan[c] : state.pan);
                 }
             // A channel whose volume or pan lane is overridden (being written) goes back to its
             // fader, instead of staying where the curve last put it (audit L5).
@@ -2443,7 +2445,7 @@ namespace ms::engine
                     && (a.lane.target == model::AutomationTarget::volume || a.lane.target == model::AutomationTarget::pan))
                 {
                     auto& state = snap.channels[c];
-                    state.gain = panGains (state.volume, state.pan);
+                    state.gain = panGains (c == 0 ? model::PanLaw::linear0dB : snap.panLaw, state.volume * state.vcaGain, state.pan);
                 }
         }
 
