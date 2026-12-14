@@ -8,6 +8,7 @@
 #include <ms/dsp/MrGlue.h>
 #include <ms/dsp/MrMultiComp.h>
 #include <ms/dsp/MrToneEq.h>
+#include <ms/dsp/MrToneShaper.h>
 #include <ms/dsp/MrTremolo.h>
 #include <ms/dsp/MrTuner.h>
 #include <ms/dsp/MrUtility.h>
@@ -1253,6 +1254,7 @@ namespace ms::dsp
             case EffectType::mrFlanger:  return "mrFlanger";
             case EffectType::mrTremolo:  return "mrTremolo";
             case EffectType::mrAmp:      return "mrAmp";
+            case EffectType::mrToneShaper: return "mrToneShaper";
         }
         return "eq";
     }
@@ -1291,6 +1293,7 @@ namespace ms::dsp
             case EffectType::mrFlanger:  return "Mr Flanger";
             case EffectType::mrTremolo:  return "Mr Tremolo";
             case EffectType::mrAmp:      return "Mr Amp";
+            case EffectType::mrToneShaper: return "Mr Tone Shaper";
         }
         return "Mr EQ";
     }
@@ -1329,6 +1332,7 @@ namespace ms::dsp
             case EffectType::mrFlanger:  return "Zero-latency stereo comb flanger with free Hz or tempo-synced LFO, cubic fractional delay, bounded bipolar feedback and stereo phase.";
             case EffectType::mrTremolo:  return "Zero-latency beat-locked Tremolo and constant-power (-3 dB) AutoPan modulator with 4 click-free waveforms and stereo phase.";
             case EffectType::mrAmp:      return "4x oversampled guitar amp and original built-in cabinet simulator (Clean, Edge, Driven) with 3-band tone stack, Presence and Cab Bypass.";
+            case EffectType::mrToneShaper: return "Zero-latency linear passive tone shaper (Tone, Body, Output, I/O) with nominal 20 dB passive loss cleanly recovered to exact unity.";
         }
         return "";
     }
@@ -1381,6 +1385,7 @@ namespace ms::dsp
             case EffectType::mrFlanger:  return mrFlanger::specs();
             case EffectType::mrTremolo:  return mrTremolo::specs();
             case EffectType::mrAmp:      return mrAmp::specs();
+            case EffectType::mrToneShaper: return mrToneShaper::specs();
         }
         return eqSpecs;
     }
@@ -1468,6 +1473,7 @@ namespace ms::dsp
             case EffectType::mrFlanger:  return mrFlanger::create();
             case EffectType::mrTremolo:  return mrTremolo::create();
             case EffectType::mrAmp:      return mrAmp::create();
+            case EffectType::mrToneShaper: return mrToneShaper::create();
         }
         return nullptr;
     }
