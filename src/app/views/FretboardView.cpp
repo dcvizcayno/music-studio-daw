@@ -155,13 +155,18 @@ namespace ms::app
             const float dotR = std::clamp (layout.stringStep * 0.37f, 6.5f, 11.5f);
 
             // Layer 1: Song-key scale overlay
+            const auto activeVoicing = owner.effectiveVoicing();
             if (owner.showScale && key)
             {
                 for (int s = 0; s < strings; ++s)
                 {
+                    const bool mutedOpen = activeVoicing && s < static_cast<int> (activeVoicing->frets.size())
+                                           && activeVoicing->frets[static_cast<size_t> (s)] < 0;
                     const float y = layout.stringY (s, strings);
                     for (int f = 0; f <= visibleFrets; ++f)
                     {
+                        if (f == 0 && mutedOpen)
+                            continue;   // keep the muted 'x' marker completely unobstructed
                         const int midi = fb::midiAt (tuning, s, f, owner.capo);
                         if (midi < 0 || ! model::scale::inKey (midi, *key))
                             continue;
@@ -180,7 +185,7 @@ namespace ms::app
             }
 
             // Layer 2: Active chord voicing (or user custom grip)
-            if (const auto voicing = owner.effectiveVoicing())
+            if (const auto& voicing = activeVoicing)
             {
                 // Draw subtle barre bar if >= 2 strings share the lowest fretted position
                 if (voicing->baseFret > 0)
@@ -212,9 +217,9 @@ namespace ms::app
                     const float y = layout.stringY (s, strings);
                     if (f < 0)
                     {
-                        g.setColour (colour::textFaint);
-                        g.setFont (monoFont (type::caption));
-                        g.drawText ("x", juce::Rectangle<float> (layout.openColX - 8.0f, y - 8.0f, 16.0f, 16.0f),
+                        g.setColour (colour::textDim);
+                        g.setFont (monoFont (type::label));
+                        g.drawText ("x", juce::Rectangle<float> (layout.openColX - 9.0f, y - 9.0f, 18.0f, 18.0f),
                                     juce::Justification::centred, false);
                         continue;
                     }
@@ -432,12 +437,13 @@ namespace ms::app
                 {
                     const auto key = owner.activeSongKey();
                     const auto deg = key ? fb::degreeLabel (h.midi, *key) : std::string();
+                    const auto sep = juce::String ("  ") + juce::String::charToString (0x00b7) + "  ";
                     juce::String msg = "String " + juce::String (fb::builtInTunings()[static_cast<size_t> (owner.tuningIndex)].stringCount() - h.string)
-                                       + "  ·  Fret " + juce::String (h.fret)
-                                       + "  ·  " + juce::String (fb::noteName (h.midi, key));
+                                       + sep + "Fret " + juce::String (h.fret)
+                                       + sep + juce::String (fb::noteName (h.midi, key));
                     if (! deg.empty())
                         msg += " (" + juce::String (deg) + ")";
-                    msg += "  —  click to play, drag to strum, right-click to toggle custom chord grip";
+                    msg += "  -  click to play, drag to strum, right-click to toggle custom chord grip";
                     owner.studio.setMessage (msg);
                 }
                 repaint();
@@ -701,11 +707,12 @@ namespace ms::app
         // Status text at right edge of sub-bar (selected instrument + key + write cursor)
         const auto& song = studio.project();
         const auto* inst = song.findInstrument (targetInstrumentId());
+        const auto sep = juce::String ("  ") + juce::String::charToString (0x00b7) + "  ";
         juce::String info = inst != nullptr ? juce::String::fromUTF8 (inst->name.c_str()) : juce::String ("No instrument");
         if (const auto key = activeSongKey())
-            info += "  ·  " + juce::String (model::scale::songKeyName (*key));
+            info += sep + juce::String (model::scale::songKeyName (*key));
         if (writeMode)
-            info += "  ·  Cursor " + juce::String (writeCursorBeat + 1.0, 2);
+            info += sep + "Cursor " + juce::String (writeCursorBeat + 1.0, 2);
 
         g.setFont (font (type::caption));
         g.setColour (writeMode ? colour::record : colour::textDim);
@@ -933,7 +940,7 @@ namespace ms::app
             auto btn = std::make_unique<juce::TextButton> (juce::String (v.label) + " (" + juce::String (v.fretString()) + ")");
             btn->setClickingTogglesState (true);
             btn->setToggleState (static_cast<int> (i) == selectedVoicingIndex && ! customGrip, juce::dontSendNotification);
-            btn->setTooltip ("Select voicing " + juce::String (v.label) + " — " + juce::String (v.fretString()));
+            btn->setTooltip ("Select voicing " + juce::String (v.label) + " - " + juce::String (v.fretString()));
             btn->onClick = [this, idx = static_cast<int> (i)]
             {
                 selectedVoicingIndex = idx;
