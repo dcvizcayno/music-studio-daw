@@ -47,7 +47,8 @@ add_executable(ms_model_tests
     model/PaletteTests.cpp
     model/ArticulationsTests.cpp
     model/FretboardTests.cpp
-    model/RhythmEngineTests.cpp)
+    model/RhythmEngineTests.cpp
+    model/SongStarterTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 

@@ -1667,6 +1667,23 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Establishes a clean, zero-UI, unit-tested rhythmic foundation for Milestones 5B (Harmonic & Multi-Part Starter), 5C (Interactive Starter UI), and 5D (Arrangement Section Expander).
 - **Tests:** `tests/model/RhythmEngineTests.cpp` (Bjorklund Euclidean patterns & rotations, all 8 styles determinism/density/turnaround fills, bass & comping slot bounds, locked-voice `applyToProject`, and isolated `makeAuditionCopy`).
 
+## ADR-0132: Harmonic & Multi-Part Song Starter Generator (Milestone 5B)
+
+- **Status:** Accepted (14 Dec 2026, Milestone 5B — Harmonic & Multi-Part Starter Generator)
+- **Context:** With `RhythmEngine` (`ADR-0131`) producing deterministic multi-bar drum patterns and pocket-locked bass/comping onset slots, Music Studio needs the harmonic and melodic layer that turns a style, song key, bar count, and feel controls into a complete playable song skeleton in one undo step without overwriting parts the musician has locked.
+- **Decision:**
+  - **Pure C++20 `ms::model::starter` engine (`src/model/include/ms/model/SongStarter.h`, `src/model/src/SongStarter.cpp`):** Zero JUCE dependency and deterministic `SplitMix64` PRNG (identical `Spec` produces byte-for-byte identical chords, drums, bass, comping, and melody across platforms).
+  - **Style-matched harmonic progressions:** Curated major-third and minor-third progression templates for all 8 `rhythm::Style` presets parsed via `harmony::parseNumeral()`, supporting 1/2/4/8-bar cycles, complexity-scaled 7th/9th extensions (and power-chord `no3` voicing for low-complexity Metal/Rock), and optional dominant turnaround brightening on 8-bar endings.
+  - **Pocket-locked multi-part generation:**
+    - **Drums:** Delegates to `rhythm::generate()` with energy-shaped density and style swing.
+    - **Bass:** Follows `rhythm::extractBassSlots()` in the `G1–F#2` pocket register, anchoring chord roots/slash basses on downbeats and adding style-aware octave pops, fifths, and scale-snapped leading approach tones as `complexity` rises (strictly monophonic, non-overlapping).
+    - **Comping (`Keys` / `Guitar` / `Pad`):** `Keys` writes smooth voice-led `harmony::voice()` chords onto `extractCompSlots()`; `Guitar` queries `fretboard::chordVoicings()` (`ADR-0130`) with minimal neck hand-shift and writes staggered down/up `fretboard::strumNotes()` (with smooth `harmony::voice()` fallback); `Pad` writes sustained open/close voice-led chords across chord spans.
+    - **Melody (`includeMelody`):** Builds a breathing call-and-response rhythmic motif anchored to chord tones on strong beats and connected by `scale::stepInKey()` stepwise motion, strictly in-key inside `C4–C6` (`60..84`).
+  - **Per-part locks & locked-chord regeneration (`PartLocks`, `generateForProject`):** Locking any subset of `Chords`, `Drums`, `Bass`, `Comp`, or `Melody` preserves those parts verbatim in `applyToProject()`; when `Chords` is locked, `generateForProject()` feeds the song's existing Chord Lane chords into `Spec::fixedChords` so regenerated Bass, Comp, and Melody lock harmoniously to the user's chords.
+  - **Role-tagged instrument reuse & isolated audition (`applyToProject`, `makeAuditionCopy`):** Reuses existing bass/keys/guitar/pad/lead instruments by `model::roles` or creates built-in `InstrumentKind::synth` parts with matching presets and mixer channel roles in a single edit (`song.changed()` called once); `makeAuditionCopy()` constructs an isolated looping preview song without touching the live project.
+- **Consequences:** Delivers the full musical engine for Milestone 5C's interactive Starter & Rhythm UI panel and Milestone 5D's multi-section arrangement builder.
+- **Tests:** `tests/model/SongStarterTests.cpp` (determinism and musical validity across all 8 styles × 4 modes, Keys/Guitar/Pad comp modes and 1/2/4/8-bar spans, per-part locks + locked-chord regeneration + instrument reuse, and isolated `makeAuditionCopy`).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
