@@ -1589,6 +1589,25 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Sidechained built-in and plugin compressors stay sample-aligned regardless of upstream linear-phase or oversampled inserts on either the key or target path; live bypass toggles, pre-fader mutes, and chorus loop wraps are click-free with zero regression to unity-gain summing or offline export attacks.
 - **Tests:** `tests/model/RoutingTests.cpp` (faster key, slower key, master sidechain, bypassed slot), `tests/engine/ProjectPlayerTests.cpp` (live linear-phase sidechain PDC both directions, bypass de-click, pre-fader mute de-click, transport loop-wrap de-click).
 
+## ADR-0127: Per-sample FX smoothing, 32-sample automation slicing, Saturator 4× OS, smooth Limiter attack, async linear-phase FIR, and Space/Echo rate scaling (audit P1-B)
+
+- **Status:** Accepted (14 Dec 2026). Phase P1-B of the real-stem audio fidelity audit.
+- **Context:** After PR #119 (`ADR-0126`) closed sidechain PDC and click-free bypass/mute/loop wraps, the remaining high-impact DSP audit findings were:
+  - **Zipper noise (`H2`):** `SpaceReverb::mix` (`+8.09 dB` boundary spike), `Compressor::mix` (`+3.67 dB`), `EchoDelay`, `Limiter`, `Reverb`, `Delay`, `Chorus`, `Filter`, `Phaser`, `PitchShift`, `TransientShaper`, and `SoftClipper::ceiling` stepped once per block, and `ProjectPlayer` evaluated automation only once per full audio block (`512` samples = `10.67 ms`).
+  - **Saturator aliasing (`H3`):** `Saturator` ran `tanh` at 1× rate (`-12.07 dBFS` 3rd-harmonic fold-back on a 10 kHz tone).
+  - **Limiter 1-sample attack jump (`H4`):** `Limiter` dropped gain from `1.0` to `minGain` in 1 sample as soon as a transient entered the lookahead window (`-16.29 dBFS` step).
+  - **Audio-thread Linear-Phase FIR spike (`H8`):** `StudioEq::designFir()` ran an 8192-tap FFT + 32 partitioned FFTs synchronously on the audio thread (`0.96 ms` spike on a 256-sample block).
+  - **Sample-rate & DC hygiene (`M10`, `L4`):** `Space` Spring chirp allpasses and `Echo` Lo-fi sample-and-hold used fixed 48 kHz sample counts, and `Echo`'s feedback loop lacked a DC blocker under heavy drive/feedback.
+- **Decision:**
+  - **Per-sample `Glide` smoothing (`Effects.cpp`, `Space.cpp`):** Extended `detail::Glide` (10 ms one-pole, primed on first sample so offline renders start exact) to `Compressor::mix`, `Limiter::{ceiling, gain}`, `Reverb::{mix, width}`, `Delay::{mix, feedback}`, `Chorus::mix`, `Filter::mix`, `Phaser::{mix, feedback}`, `PitchShift::mix`, `TransientShaper::{output, mix}`, `SoftClipper::ceiling`, `Space::{mix, width}`, and `Echo::{mix, width, feedback, drive}`.
+  - **32-sample sub-block automation (`ProjectPlayer.cpp`):** When playback runs with active automation lanes (`!snap->automation.empty()`), `ProjectPlayer::process()` slices chunks to `<= 32` samples (`0.67 ms` at 48 kHz) with zero overhead on non-automated sessions.
+  - **`Saturator` 4× oversampling (`Effects.cpp`):** Reused shared `detail::Oversampler4` (16-sample latency, APDC-compensated) with an `"oversample"` toggle defaulting to ON (matching `SoftClipper`) and clean filter/dry-delay reset on mode switches.
+  - **Smooth `Limiter` lookahead attack ramp (`Effects.cpp`):** Added an O(1) running moving-average boxcar of length `lookahead` (1.5 ms, with periodic exact sum refresh to prevent drift) over the hold-gain curve; ramps smoothly ahead of transients while guaranteeing `gain <= need` on the exact sample the transient exits the delay line (zero extra latency, zero ceiling overshoot).
+  - **Off-audio-thread `StudioEq` FIR redesign (`LinearPhase.h`, `StudioEq.cpp`):** Split `LinearPhaseFir` into pure `computePartitions()` + fast `installPartitions()` and added a single shared `FirWorker` background thread with a lock-free atomic `AsyncFirJob` handshake (`idle → requested → working → ready`). Cold initial design remains synchronous for deterministic offline renders; live band edits run off-thread with zero locks or allocations on the audio thread.
+  - **`Space` / `Echo` rate scaling & DC blocker (`Space.cpp`):** Scaled `Space` Spring chirp allpass buffers/taps by `sampleRate / 48000.0`, scaled `Echo` Lo-fi hold stride to `~12 kHz` (`lround(sampleRate / 12000.0)`), and added a 5 Hz 1-pole DC blocker inside `Echo`'s feedback loop.
+- **Consequences:** Eliminates remaining FX zipper spikes, cuts `Saturator` high-frequency fold-back aliasing by > 40 dB, replaces `Limiter`'s 1-sample attack step with a smooth 1.5 ms ramp, removes the `StudioEq` linear-phase audio-thread redesign spike, and makes `Space`/`Echo` consistent from 44.1 kHz to 192 kHz.
+- **Tests:** `tests/dsp/DspTests.cpp` (Saturator 4× OS aliasing & latency, Limiter smooth attack ramp, Compressor mix glide), `tests/dsp/SpaceTests.cpp` (Space mix glide, Echo feedback DC blocker, 96/192 kHz stability), `tests/dsp/StudioEqTests.cpp` (off-audio-thread linear-phase FIR redesign, tagged `[threads]` for TSan).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

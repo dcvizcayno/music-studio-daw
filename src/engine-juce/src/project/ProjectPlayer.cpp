@@ -1798,6 +1798,10 @@ namespace ms::engine
             for (int offset = 0, n = 0; offset < numSamples; offset += n)
             {
                 n = std::min (blockSize, numSamples - offset);
+                // Slice into 32-sample sub-blocks (~0.67 ms @ 48 kHz) when automation lanes are active
+                // so volume, pan and effect parameter automation stays zipper-free (ADR-0127, audit H2).
+                if (playing.load() && ! snap->automation.empty() && countIn.load() <= 0.0)
+                    n = std::min (n, 32);
                 if (playing.load() && ! snap->tempoPoints.empty() && countIn.load() <= 0.0)
                 {
                     // Cut the chunk at the next tempo change (and at the loop end, so the

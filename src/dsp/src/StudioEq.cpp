@@ -5,11 +5,17 @@
 #include "Glide.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <complex>
+#include <condition_variable>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <numbers>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace ms::dsp::studioEq
@@ -211,16 +217,154 @@ namespace ms::dsp::studioEq
             return std::abs (num / den);
         }
 
+        double fixedResponseAt (const Design& d, double sr, double hz) noexcept
+        {
+            const auto w = 2.0 * std::numbers::pi * std::min (hz, sr * 0.5) / sr;
+            double g = 1.0;
+            for (int k = 0; k < d.cutSections; ++k)
+            {
+                if (d.useLowCut)  g *= magnitude (d.lowCut[static_cast<size_t> (k)], w);
+                if (d.useHighCut) g *= magnitude (d.highCut[static_cast<size_t> (k)], w);
+            }
+            for (size_t b = 0; b < static_cast<size_t> (bandCount); ++b)
+                if (d.bandOn[b])
+                    g *= magnitude (d.bands[b], w);
+            for (const auto& fb : d.free)
+                if (fb.sections > 0 && fb.fixed())
+                    for (int k = 0; k < fb.sections; ++k)
+                        g *= magnitude (fb.f[static_cast<size_t> (k)], w);
+            return g;
+        }
+
+        using FirType = detail::LinearPhaseFir<linearPhaseTaps, linearPhaseBlock>;
+
+        /** Lock-free audio-to-worker handshake for off-audio-thread linear-phase FIR re-designs (ADR-0127). */
+        struct AsyncFirJob
+        {
+            enum State : int { idle = 0, requested = 1, working = 2, ready = 3 };
+            std::atomic<int> state { idle };
+            Settings settings {};
+            double sr = 48000.0;
+            std::vector<float> result;
+        };
+
+        /** Single shared background thread that designs linear-phase FIR partitions off the audio thread.
+            Sleeps indefinitely on a condition variable when no StudioEqEffect is registered; audio thread
+            never acquires a lock or performs a syscall (only atomic acquire/release on its own job). */
+        class FirWorker
+        {
+        public:
+            static FirWorker& instance()
+            {
+                static FirWorker worker;
+                return worker;
+            }
+
+            void registerJob (const std::shared_ptr<AsyncFirJob>& job)
+            {
+                if (job == nullptr)
+                    return;
+                {
+                    const std::lock_guard lock (mutex);
+                    jobs.push_back (job);
+                    if (! thread.joinable())
+                        thread = std::thread ([this] { run(); });
+                }
+                cv.notify_one();
+            }
+
+            void unregisterJob (const std::shared_ptr<AsyncFirJob>& job)
+            {
+                if (job == nullptr)
+                    return;
+                const std::lock_guard lock (mutex);
+                jobs.erase (std::remove (jobs.begin(), jobs.end(), job), jobs.end());
+            }
+
+            void notifyPending() noexcept { pending.store (true, std::memory_order_release); }
+
+        private:
+            FirWorker() = default;
+            ~FirWorker()
+            {
+                {
+                    const std::lock_guard lock (mutex);
+                    stop = true;
+                }
+                cv.notify_all();
+                if (thread.joinable())
+                    thread.join();
+            }
+
+            void run()
+            {
+                std::vector<float> designScratch (static_cast<size_t> (2 * linearPhaseTaps), 0.0f);
+                std::vector<float> frameScratch (static_cast<size_t> (2 * FirType::fftSize), 0.0f);
+                std::vector<std::shared_ptr<AsyncFirJob>> snapshot;
+
+                for (;;)
+                {
+                    {
+                        std::unique_lock lock (mutex);
+                        if (stop)
+                            return;
+                        if (jobs.empty())
+                        {
+                            cv.wait (lock, [this] { return stop || ! jobs.empty(); });
+                            if (stop)
+                                return;
+                        }
+                        else if (! pending.load (std::memory_order_acquire))
+                        {
+                            cv.wait_for (lock, std::chrono::milliseconds (2), [this] { return stop; });
+                            if (stop)
+                                return;
+                        }
+                        if (! pending.exchange (false, std::memory_order_acq_rel))
+                            continue;
+                        snapshot = jobs;
+                    }
+
+                    for (const auto& job : snapshot)
+                    {
+                        if (job->state.load (std::memory_order_acquire) != AsyncFirJob::requested)
+                            continue;
+                        job->state.store (AsyncFirJob::working, std::memory_order_relaxed);
+                        Design d;
+                        design (job->settings, job->sr, d);
+                        const auto sr = job->sr;
+                        FirType::computePartitions ([&d, sr] (double hz) { return fixedResponseAt (d, sr, hz); },
+                                                    sr, job->result, designScratch, frameScratch);
+                        job->state.store (AsyncFirJob::ready, std::memory_order_release);
+                    }
+                    snapshot.clear();
+                }
+            }
+
+            std::mutex mutex;
+            std::condition_variable cv;
+            std::vector<std::shared_ptr<AsyncFirJob>> jobs;
+            std::atomic<bool> pending { false };
+            bool stop = false;
+            std::thread thread;
+        };
+
         class StudioEqEffect final : public Effect
         {
         public:
             StudioEqEffect() : Effect (EffectType::studioEq) { cached.assign (specs().size(), -1.0e9f); }
+            ~StudioEqEffect() override { FirWorker::instance().unregisterJob (asyncJob); }
 
             void prepare (double sr, int) override
             {
                 sampleRate = sr;
                 if (! fir.allocated())
                     fir.allocate();   // about 0.4 MB; here, never on the audio thread
+                fir.clearDesign();
+                FirWorker::instance().unregisterJob (asyncJob);
+                asyncJob = std::make_shared<AsyncFirJob>();
+                asyncJob->result.assign (FirType::partitionStorageSize, 0.0f);
+                FirWorker::instance().registerJob (asyncJob);
                 for (auto& line : dryLine)
                     line.assign (static_cast<size_t> (linearPhaseLatency), 0.0f);
                 wasLinear = false;
@@ -278,8 +422,29 @@ namespace ms::dsp::studioEq
                 const bool linear = settings.linearPhase && fir.allocated();
                 if (linear)
                 {
+                    // Install any completed off-audio-thread FIR design (fast copy + 1-block crossfade).
+                    if (asyncJob != nullptr && asyncJob->state.load (std::memory_order_acquire) == AsyncFirJob::ready)
+                    {
+                        fir.installPartitions (asyncJob->result);
+                        asyncJob->state.store (AsyncFirJob::idle, std::memory_order_release);
+                    }
                     if (firDirty && samplesSinceFir >= static_cast<int> (sampleRate * 0.03))
-                        designFir();
+                    {
+                        if (! fir.hasDesign() || asyncJob == nullptr)
+                        {
+                            // First cold design runs synchronously so offline renders/tests start exact.
+                            designFir();
+                        }
+                        else if (asyncJob->state.load (std::memory_order_acquire) == AsyncFirJob::idle)
+                        {
+                            asyncJob->settings = settings;
+                            asyncJob->sr = sampleRate;
+                            firDirty = false;
+                            samplesSinceFir = 0;
+                            asyncJob->state.store (AsyncFirJob::requested, std::memory_order_release);
+                            FirWorker::instance().notifyPending();
+                        }
+                    }
                     samplesSinceFir += n;
                     for (int i = 0; i < n; ++i)
                     {
@@ -434,29 +599,12 @@ namespace ms::dsp::studioEq
                 }
             }
 
-            /** The linear-phase filter: every fixed band's magnitude, multiplied. */
+            /** Synchronous initial linear-phase filter design: every fixed band's magnitude, multiplied. */
             void designFir() noexcept
             {
                 const auto& d = channels[0];
                 const auto sr = sampleRate;
-                fir.setResponse ([&d, sr] (double hz)
-                {
-                    const auto w = 2.0 * std::numbers::pi * std::min (hz, sr * 0.5) / sr;
-                    double g = 1.0;
-                    for (int k = 0; k < d.cutSections; ++k)
-                    {
-                        if (d.useLowCut)  g *= magnitude (d.lowCut[static_cast<size_t> (k)], w);
-                        if (d.useHighCut) g *= magnitude (d.highCut[static_cast<size_t> (k)], w);
-                    }
-                    for (size_t b = 0; b < static_cast<size_t> (bandCount); ++b)
-                        if (d.bandOn[b])
-                            g *= magnitude (d.bands[b], w);
-                    for (const auto& fb : d.free)
-                        if (fb.sections > 0 && fb.fixed())
-                            for (int k = 0; k < fb.sections; ++k)
-                                g *= magnitude (fb.f[static_cast<size_t> (k)], w);
-                    return g;
-                }, sr);
+                fir.setResponse ([&d, sr] (double hz) { return fixedResponseAt (d, sr, hz); }, sr);
                 firDirty = false;
                 samplesSinceFir = 0;
             }
@@ -580,6 +728,7 @@ namespace ms::dsp::studioEq
             std::array<float, 32> hitWeight {};            // 0 in a tail, 1 on a hit, per sample of the step
             float fastEnv = 0.0f, slowEnv = 0.0f, hitSmooth = 0.0f;
             detail::LinearPhaseFir<linearPhaseTaps, linearPhaseBlock> fir;
+            std::shared_ptr<AsyncFirJob> asyncJob;
             std::array<std::vector<float>, 2> dryLine;     // linearPhaseLatency long, sized in prepare
             std::array<std::array<float, chunk>, 2> delayedDry {};
             int dryPos = 0, samplesSinceFir = 0;

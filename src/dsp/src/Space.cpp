@@ -1,6 +1,7 @@
 #include <ms/dsp/Space.h>
 
 #include "Biquad.h"
+#include "Glide.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +13,7 @@ namespace ms::dsp
     namespace
     {
         using detail::Biquad;
+        using detail::Glide;
 
         float dbToGain (float db) noexcept { return std::pow (10.0f, db / 20.0f); }
 
@@ -139,7 +141,11 @@ namespace ms::dsp
                 for (auto& l : fdn) l.allocate (static_cast<int> (0.13 * sr));
                 for (auto& side : diffusers)
                     for (auto& d : side) d.line.allocate (static_cast<int> (0.03 * sr));
-                for (auto& d : chirp) d.line.allocate (16);
+                // Scale spring dispersion delays with sample rate (ADR-0127, audit M10).
+                const auto chirpCap = static_cast<int> (std::ceil (4.0 * sr / 48000.0)) + 8;
+                for (auto& d : chirp) d.line.allocate (chirpCap);
+                mixGlide.prepare (sr);
+                widthGlide.prepare (sr);
                 cachedLow = cachedHigh = cachedDamping = -1.0f;
                 cachedType = -1;
                 reset();
@@ -157,6 +163,8 @@ namespace ms::dsp
                 for (auto& b : highCut) b.clear();
                 damp.fill (0.0f);
                 ducker = {};
+                mixGlide.reset();
+                widthGlide.reset();
                 phase = 0.0;
             }
 
@@ -172,8 +180,9 @@ namespace ms::dsp
                     for (size_t s = 0; s < 2; ++s)
                         for (size_t i = 0; i < diffuserMs.size(); ++i)
                             diffusers[s][i].delay = diffuserMs[i] * (s == 0 ? 1.0 : 1.07) * 0.001 * sampleRate;
+                    const auto rateScale = sampleRate / 48000.0;
                     for (size_t i = 0; i < chirp.size(); ++i)
-                        chirp[i].delay = 1.0 + static_cast<double> (i % 3);
+                        chirp[i].delay = (1.0 + static_cast<double> (i % 3)) * rateScale;
                 }
                 const auto damping = param (space::dampingIndex);
                 if (damping != cachedDamping)
@@ -197,8 +206,8 @@ namespace ms::dsp
                     feedback[i] = std::pow (10.0f, -3.0f * static_cast<float> (lineSamples[i] / sampleRate) / decay);
 
                 const auto pre = std::max (1.0, static_cast<double> (param (space::preDelayIndex)) * 0.001 * sampleRate);
-                const auto width = std::clamp (param (space::widthIndex), 0.0f, 1.0f);
-                const auto mix = std::clamp (param (space::mixIndex), 0.0f, 1.0f);
+                const auto widthTarget = std::clamp (param (space::widthIndex), 0.0f, 1.0f);
+                const auto mixTarget = std::clamp (param (space::mixIndex), 0.0f, 1.0f);
                 const auto movement = std::clamp (param (space::modulationIndex), 0.0f, 1.0f);
                 const auto depth = movement * 0.0004 * sampleRate;   // up to 0.4 ms of line movement
                 const auto phaseStep = 2.0 * std::numbers::pi * (0.3 + 0.9 * movement) / sampleRate;
@@ -209,6 +218,8 @@ namespace ms::dsp
 
                 for (int i = 0; i < n; ++i)
                 {
+                    const auto width = widthGlide.next (widthTarget);
+                    const auto mix = mixGlide.next (mixTarget);
                     const auto dryL = l[i], dryR = r[i];
                     preDelay.push (0.5f * (dryL + dryR));
                     const auto in = preDelay.read (pre);
@@ -283,6 +294,7 @@ namespace ms::dsp
             std::array<Allpass, 12> chirp;
             std::array<Biquad, 2> lowCut {}, highCut {};
             Ducker ducker;
+            Glide mixGlide {}, widthGlide {};
             float dampCoef = 0.5f, cachedLow = -1.0f, cachedHigh = -1.0f, cachedDamping = -1.0f;
             int cachedType = -1;
         };
@@ -337,6 +349,11 @@ namespace ms::dsp
             {
                 sampleRate = sr;
                 for (auto& d : delay) d.allocate (static_cast<int> (6.6 * sr));   // 2 beats at 20 bpm plus offset
+                dcCoef = static_cast<float> (std::exp (-2.0 * std::numbers::pi * 5.0 / std::max (1.0, sr)));
+                mixGlide.prepare (sr);
+                widthGlide.prepare (sr);
+                fbGlide.prepare (sr);
+                driveGlide.prepare (sr);
                 cachedLow = cachedHigh = -1.0f;
                 reset();
             }
@@ -348,6 +365,12 @@ namespace ms::dsp
                 for (auto& b : loopHigh) b.clear();
                 for (auto& b : retLow) b.clear();
                 for (auto& b : retHigh) b.clear();
+                dcIn.fill (0.0f);
+                dcOut.fill (0.0f);
+                mixGlide.reset();
+                widthGlide.reset();
+                fbGlide.reset();
+                driveGlide.reset();
                 smoothed = { -1.0, -1.0 };
                 ducker = {};
                 shifters = {};
@@ -370,11 +393,11 @@ namespace ms::dsp
 
                 const auto mode = static_cast<echo::Mode> (std::clamp (static_cast<int> (std::lround (values[echo::modeIndex])), 0, 3));
                 const auto character = static_cast<echo::Character> (std::clamp (static_cast<int> (std::lround (values[echo::characterIndex])), 0, 3));
-                const auto feedback = mode == echo::Mode::doubler ? 0.0f : std::clamp (values[echo::feedbackIndex], 0.0f, 0.95f);
-                const auto drive = std::clamp (values[echo::saturationIndex], 0.0f, 1.0f);
+                const auto feedbackTarget = mode == echo::Mode::doubler ? 0.0f : std::clamp (values[echo::feedbackIndex], 0.0f, 0.95f);
+                const auto driveTarget = std::clamp (values[echo::saturationIndex], 0.0f, 1.0f);
                 const auto wobble = std::clamp (values[echo::modulationIndex], 0.0f, 1.0f);
-                const auto width = std::clamp (values[echo::widthIndex], 0.0f, 1.0f);
-                const auto mix = std::clamp (values[echo::mixIndex], 0.0f, 1.0f);
+                const auto widthTarget = std::clamp (values[echo::widthIndex], 0.0f, 1.0f);
+                const auto mixTarget = std::clamp (values[echo::mixIndex], 0.0f, 1.0f);
                 const auto duckDb = std::min (0.0f, values[echo::duckIndex]);
                 const auto lowHz = values[echo::lowCutIndex], highHz = values[echo::highCutIndex];
                 if (lowHz != cachedLow || highHz != cachedHigh)
@@ -393,7 +416,9 @@ namespace ms::dsp
                 const auto wowDepth = wobble * (tape ? 0.0025 : character == echo::Character::analog ? 0.0012 : 0.0005) * sampleRate;
                 const auto flutterDepth = tape ? wobble * 0.00015 * sampleRate : 0.0;
                 const auto wowStep = 2.0 * std::numbers::pi * 0.55 / sampleRate, flutterStep = 2.0 * std::numbers::pi * 6.3 / sampleRate;
-                const auto driveGain = 1.0f + 4.0f * drive * (character == echo::Character::digital ? 0.5f : 1.0f);
+                const auto driveScale = character == echo::Character::digital ? 0.5f : 1.0f;
+                // Sample-rate-scaled Lo-fi hold (~12 kHz effective rate across 44.1..192 kHz, ADR-0127).
+                const auto holdStride = static_cast<unsigned> (std::max (1, static_cast<int> (std::lround (sampleRate / 12000.0))));
 
                 const auto cents = std::clamp (values[echo::detuneIndex], 0.0f, 25.0f);
                 const std::array<double, 2> ratio { std::pow (2.0, -cents / 1200.0), std::pow (2.0, cents / 1200.0) };
@@ -404,6 +429,11 @@ namespace ms::dsp
                 {
                     for (size_t s = 0; s < 2; ++s)
                         smoothed[s] += (target[s] - smoothed[s]) * glide;
+                    const auto feedback = fbGlide.next (feedbackTarget);
+                    const auto drive = driveGlide.next (driveTarget);
+                    const auto width = widthGlide.next (widthTarget);
+                    const auto mix = mixGlide.next (mixTarget);
+                    const auto driveGain = 1.0f + 4.0f * drive * driveScale;
                     wow += wowStep;       if (wow > 2.0 * std::numbers::pi) wow -= 2.0 * std::numbers::pi;
                     flutter += flutterStep; if (flutter > 2.0 * std::numbers::pi) flutter -= 2.0 * std::numbers::pi;
                     const auto move = wowDepth * (1.0 + std::sin (wow)) + flutterDepth * std::sin (flutter);
@@ -435,11 +465,17 @@ namespace ms::dsp
                         if (filterHigh) loop[s] = loopHigh[s].run (loop[s]);
                         if (drive > 0.0f)
                             loop[s] = std::tanh (driveGain * loop[s]) / driveGain;
+                        // 5 Hz 1-pole DC blocker prevents DC accumulation under high feedback/drive (ADR-0127).
+                        const auto x = loop[s];
+                        const auto y = x - dcIn[s] + dcCoef * dcOut[s];
+                        dcIn[s] = x;
+                        dcOut[s] = y;
+                        loop[s] = y;
                     }
                     if (loFi)
                     {
-                        // Hold every 4th sample and keep 8 bits: a narrow, crunchy repeat.
-                        if (holdCount++ % 4 == 0)
+                        // Hold every ~12 kHz step and keep 8 bits: a narrow, crunchy repeat.
+                        if (holdCount++ % holdStride == 0)
                             for (size_t s = 0; s < 2; ++s)
                                 hold[s] = std::round (loop[s] * 127.0f) / 127.0f;
                         loop = hold;
@@ -490,10 +526,13 @@ namespace ms::dsp
             std::array<Line, 2> delay;
             std::array<double, 2> smoothed { -1.0, -1.0 };
             std::array<Biquad, 2> loopLow {}, loopHigh {}, retLow {}, retHigh {};
+            std::array<float, 2> dcIn {}, dcOut {};
+            float dcCoef = 0.99935f;
             std::array<Shifter, 2> shifters {};
             std::array<float, 2> hold {};
             unsigned holdCount = 0;
             Ducker ducker;
+            Glide mixGlide {}, widthGlide {}, fbGlide {}, driveGlide {};
             float cachedLow = -1.0f, cachedHigh = -1.0f;
         };
     }
