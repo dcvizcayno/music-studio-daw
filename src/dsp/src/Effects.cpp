@@ -1,5 +1,6 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Dynamics.h>
+#include <ms/dsp/MrAmp.h>
 #include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/MrDenoise.h>
 #include <ms/dsp/MrDoubler.h>
@@ -1251,6 +1252,7 @@ namespace ms::dsp
             case EffectType::mrDenoise:  return "mrDenoise";
             case EffectType::mrFlanger:  return "mrFlanger";
             case EffectType::mrTremolo:  return "mrTremolo";
+            case EffectType::mrAmp:      return "mrAmp";
         }
         return "eq";
     }
@@ -1288,6 +1290,7 @@ namespace ms::dsp
             case EffectType::mrDenoise:  return "Mr Denoise";
             case EffectType::mrFlanger:  return "Mr Flanger";
             case EffectType::mrTremolo:  return "Mr Tremolo";
+            case EffectType::mrAmp:      return "Mr Amp";
         }
         return "Mr EQ";
     }
@@ -1325,6 +1328,7 @@ namespace ms::dsp
             case EffectType::mrDenoise:  return "Stationary spectral noise reducer (1024-pt STFT OLA) with explicit Learn Noise profile, capped reduction, smoothing and safe Noise-Only audition.";
             case EffectType::mrFlanger:  return "Zero-latency stereo comb flanger with free Hz or tempo-synced LFO, cubic fractional delay, bounded bipolar feedback and stereo phase.";
             case EffectType::mrTremolo:  return "Zero-latency beat-locked Tremolo and constant-power (-3 dB) AutoPan modulator with 4 click-free waveforms and stereo phase.";
+            case EffectType::mrAmp:      return "4x oversampled guitar amp and original built-in cabinet simulator (Clean, Edge, Driven) with 3-band tone stack, Presence and Cab Bypass.";
         }
         return "";
     }
@@ -1376,6 +1380,7 @@ namespace ms::dsp
             case EffectType::mrDenoise:  return mrDenoise::specs();
             case EffectType::mrFlanger:  return mrFlanger::specs();
             case EffectType::mrTremolo:  return mrTremolo::specs();
+            case EffectType::mrAmp:      return mrAmp::specs();
         }
         return eqSpecs;
     }
@@ -1462,6 +1467,7 @@ namespace ms::dsp
             case EffectType::mrDenoise:  return mrDenoise::create();
             case EffectType::mrFlanger:  return mrFlanger::create();
             case EffectType::mrTremolo:  return mrTremolo::create();
+            case EffectType::mrAmp:      return mrAmp::create();
         }
         return nullptr;
     }

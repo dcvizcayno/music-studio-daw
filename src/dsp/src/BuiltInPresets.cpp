@@ -414,6 +414,33 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrAmpPresets {
+            { "mrAmpClean1x12", "Sparkling Clean 1x12", "Guitar",
+              "High-headroom clean combo with open-back 1x12 chime for arpeggios and funk.",
+              "", { { "mode", 0.0f }, { "inputDb", 0.0f }, { "drive", 0.25f }, { "bass", 5.4f }, { "mid", 4.6f }, { "treble", 6.2f }, { "presence", 5.5f }, { "cabModel", 0.0f }, { "cabBypass", 0.0f }, { "oversample", 1.0f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrAmpTweedEdge", "Tweed Edge of Breakup", "Guitar",
+              "Touch-sensitive blues and indie breakup through a woody 2x12 Tweed cabinet.",
+              "", { { "mode", 1.0f }, { "inputDb", 1.5f }, { "drive", 0.48f }, { "bass", 5.5f }, { "mid", 5.4f }, { "treble", 5.8f }, { "presence", 5.2f }, { "cabModel", 1.0f }, { "cabBypass", 0.0f }, { "oversample", 1.0f }, { "outputDb", -1.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrAmpBritCrunch", "British Crunch 4x12", "Guitar",
+              "Punchy rock rhythm crunch paired with a closed-back 4x12 Vintage stack.",
+              "", { { "mode", 1.0f }, { "inputDb", 3.0f }, { "drive", 0.72f }, { "bass", 5.2f }, { "mid", 6.2f }, { "treble", 6.0f }, { "presence", 5.8f }, { "cabModel", 2.0f }, { "cabBypass", 0.0f }, { "oversample", 1.0f }, { "outputDb", -2.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrAmpTightRhythm", "Tight Modern Rhythm", "Guitar",
+              "Focused high-gain Driven voicing with tight low-end palm mutes on a 4x12 Tight cab.",
+              "", { { "mode", 2.0f }, { "inputDb", 2.0f }, { "drive", 0.68f }, { "bass", 5.6f }, { "mid", 4.5f }, { "treble", 6.4f }, { "presence", 6.2f }, { "cabModel", 3.0f }, { "cabBypass", 0.0f }, { "oversample", 1.0f }, { "outputDb", -3.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrAmpSingingLead", "Singing Solo Lead", "Guitar",
+              "Smooth sustained midrange lead tone that cuts through dense mixes effortlessly.",
+              "", { { "mode", 2.0f }, { "inputDb", 3.5f }, { "drive", 0.80f }, { "bass", 4.8f }, { "mid", 6.8f }, { "treble", 5.8f }, { "presence", 5.6f }, { "cabModel", 2.0f }, { "cabBypass", 0.0f }, { "oversample", 1.0f }, { "outputDb", -3.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrAmpDirectPreamp", "Direct Preamp (Cab Off)", "Guitar",
+              "Built-in cabinet bypassed with amp stage active for feeding external IR loaders.",
+              "", { { "mode", 1.0f }, { "inputDb", 0.0f }, { "drive", 0.55f }, { "bass", 5.0f }, { "mid", 5.0f }, { "treble", 5.0f }, { "presence", 5.0f }, { "cabModel", 2.0f }, { "cabBypass", 1.0f }, { "oversample", 1.0f }, { "outputDb", -2.0f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -435,6 +462,7 @@ namespace ms::dsp
             case EffectType::mrDenoise:     return mrDenoisePresets;
             case EffectType::mrFlanger:     return mrFlangerPresets;
             case EffectType::mrTremolo:     return mrTremoloPresets;
+            case EffectType::mrAmp:         return mrAmpPresets;
             default:                        return none;
         }
     }

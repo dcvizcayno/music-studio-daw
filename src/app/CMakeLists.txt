@@ -125,6 +125,7 @@ target_sources(MusicStudio PRIVATE
     views/BrowserPanel.cpp
     views/PluginPicker.cpp
     views/EffectEditor.cpp
+    views/MrAmpView.cpp
     views/MrAutoPitchView.cpp
     views/MrDenoiseView.cpp
     views/MrDoublerView.cpp
