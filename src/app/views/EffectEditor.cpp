@@ -2,6 +2,7 @@
 #include "EffectPresetView.h"
 #include "MrToneEqView.h"
 #include "MrTunerView.h"
+#include "MrUtilityView.h"
 #include "StudioEqView.h"
 
 #include <map>
@@ -323,8 +324,28 @@ namespace ms::app
         // (ADR-0123), and every other built-in effect its parameter card.
         std::unique_ptr<juce::Component> content;
         WindowResizeSpec resizeSpec;
-        MrToneEqView* mrToneRaw = nullptr;
-        MrTunerView* mrTunerRaw = nullptr;
+        std::function<void (EffectWindow*)> bindScaleCallback;
+        auto makeScalable = [&] (auto viewPtr)
+        {
+            using ViewT = typename decltype (viewPtr)::element_type;
+            auto* raw = viewPtr.get();
+            const float initialScale = savedScale > 0.0f ? ViewT::clampScale (savedScale) : ViewT::loadDefaultScale();
+            raw->setSize (juce::roundToInt (static_cast<float> (ViewT::baseWidth) * initialScale),
+                          juce::roundToInt (static_cast<float> (ViewT::baseHeight) * initialScale));
+            content = std::move (viewPtr);
+            resizeSpec.resizable = true;
+            resizeSpec.minWidth = juce::roundToInt (static_cast<float> (ViewT::baseWidth) * ViewT::minScale);
+            resizeSpec.minHeight = juce::roundToInt (static_cast<float> (ViewT::baseHeight) * ViewT::minScale);
+            resizeSpec.maxWidth = juce::roundToInt (static_cast<float> (ViewT::baseWidth) * ViewT::maxScale);
+            resizeSpec.maxHeight = juce::roundToInt (static_cast<float> (ViewT::baseHeight) * ViewT::maxScale);
+            resizeSpec.fixedAspect = static_cast<double> (ViewT::baseWidth) / static_cast<double> (ViewT::baseHeight);
+            resizeSpec.scaleBaseWidth = ViewT::baseWidth;
+            resizeSpec.scaleBaseHeight = ViewT::baseHeight;
+            bindScaleCallback = [raw] (EffectWindow* winPtr)
+            {
+                raw->onScaleRequested = [winPtr] (float sc) { winPtr->applyScale (sc); };
+            };
+        };
         if (*type == dsp::EffectType::studioEq)
         {
             content = std::make_unique<StudioEqView> (studio, effectId);
@@ -334,53 +355,17 @@ namespace ms::app
             resizeSpec.minHeight = StudioEqView::minHeight;
         }
         else if (*type == dsp::EffectType::mrToneEq)
-        {
-            auto view = std::make_unique<MrToneEqView> (studio, effectId);
-            mrToneRaw = view.get();
-            const float initialScale = savedScale > 0.0f ? MrToneEqView::clampScale (savedScale) : MrToneEqView::loadDefaultScale();
-            view->setSize (juce::roundToInt (static_cast<float> (MrToneEqView::baseWidth) * initialScale),
-                           juce::roundToInt (static_cast<float> (MrToneEqView::baseHeight) * initialScale));
-            content = std::move (view);
-            resizeSpec.resizable = true;
-            resizeSpec.minWidth = juce::roundToInt (static_cast<float> (MrToneEqView::baseWidth) * MrToneEqView::minScale);
-            resizeSpec.minHeight = juce::roundToInt (static_cast<float> (MrToneEqView::baseHeight) * MrToneEqView::minScale);
-            resizeSpec.maxWidth = juce::roundToInt (static_cast<float> (MrToneEqView::baseWidth) * MrToneEqView::maxScale);
-            resizeSpec.maxHeight = juce::roundToInt (static_cast<float> (MrToneEqView::baseHeight) * MrToneEqView::maxScale);
-            resizeSpec.fixedAspect = static_cast<double> (MrToneEqView::baseWidth) / static_cast<double> (MrToneEqView::baseHeight);
-            resizeSpec.scaleBaseWidth = MrToneEqView::baseWidth;
-            resizeSpec.scaleBaseHeight = MrToneEqView::baseHeight;
-        }
+            makeScalable (std::make_unique<MrToneEqView> (studio, effectId));
         else if (*type == dsp::EffectType::mrTuner)
-        {
-            auto view = std::make_unique<MrTunerView> (studio, effectId);
-            mrTunerRaw = view.get();
-            const float initialScale = savedScale > 0.0f ? MrTunerView::clampScale (savedScale) : MrTunerView::loadDefaultScale();
-            view->setSize (juce::roundToInt (static_cast<float> (MrTunerView::baseWidth) * initialScale),
-                           juce::roundToInt (static_cast<float> (MrTunerView::baseHeight) * initialScale));
-            content = std::move (view);
-            resizeSpec.resizable = true;
-            resizeSpec.minWidth = juce::roundToInt (static_cast<float> (MrTunerView::baseWidth) * MrTunerView::minScale);
-            resizeSpec.minHeight = juce::roundToInt (static_cast<float> (MrTunerView::baseHeight) * MrTunerView::minScale);
-            resizeSpec.maxWidth = juce::roundToInt (static_cast<float> (MrTunerView::baseWidth) * MrTunerView::maxScale);
-            resizeSpec.maxHeight = juce::roundToInt (static_cast<float> (MrTunerView::baseHeight) * MrTunerView::maxScale);
-            resizeSpec.fixedAspect = static_cast<double> (MrTunerView::baseWidth) / static_cast<double> (MrTunerView::baseHeight);
-            resizeSpec.scaleBaseWidth = MrTunerView::baseWidth;
-            resizeSpec.scaleBaseHeight = MrTunerView::baseHeight;
-        }
+            makeScalable (std::make_unique<MrTunerView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrUtility)
+            makeScalable (std::make_unique<MrUtilityView> (studio, effectId));
         else
             content = std::make_unique<EffectEditor> (studio, effectId);
-        auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  ·  " + where,
+        auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  " + juce::String::charToString (0x00b7) + "  " + where,
                                                       std::move (content), resizeSpec);
-        if (mrToneRaw != nullptr)
-        {
-            auto* winPtr = window.get();
-            mrToneRaw->onScaleRequested = [winPtr] (float sc) { winPtr->applyScale (sc); };
-        }
-        if (mrTunerRaw != nullptr)
-        {
-            auto* winPtr = window.get();
-            mrTunerRaw->onScaleRequested = [winPtr] (float sc) { winPtr->applyScale (sc); };
-        }
+        if (bindScaleCallback)
+            bindScaleCallback (window.get());
         const auto area = activeMonitorArea (&anchor);
         if (wx >= 0 && wy >= 0 && area.contains (wx + 40, wy + 20))
         {

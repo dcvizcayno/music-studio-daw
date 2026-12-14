@@ -222,6 +222,33 @@ namespace ms::dsp
               "", { { "refHz", 440.0f }, { "mute", 1.0f } }, std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrUtilityPresets {
+            { "mrUtilityNeutral", "Unity Neutral", "Utility",
+              "Bit-transparent passthrough at 0.0 dB trim and 100% stereo width.",
+              "", { { "gainDb", 0.0f }, { "width", 1.0f }, { "balance", 0.0f }, { "invertL", 0.0f }, { "invertR", 0.0f }, { "mono", 0.0f }, { "swapLR", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrUtilityTrimMinus6", "Gain Stage -6 dB", "Utility",
+              "Clean -6.0 dB headroom trim before saturators or bus compressors.",
+              "", { { "gainDb", -6.0f }, { "width", 1.0f }, { "balance", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrUtilityMonoCheck", "Mono Collapse", "Stereo",
+              "Folds stereo to pure mono to inspect phase compatibility and vocal balance.",
+              "", { { "gainDb", 0.0f }, { "width", 0.0f }, { "mono", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrUtilityWide135", "Wide Stereo 135%", "Stereo",
+              "Gentle Mid/Side widening while keeping center mono weight intact.",
+              "", { { "gainDb", 0.0f }, { "width", 1.35f }, { "mono", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrUtilityTightFocus", "Narrow Focus 65%", "Stereo",
+              "Pulls overly wide stereo tracks closer to center for tighter mixes.",
+              "", { { "gainDb", 0.0f }, { "width", 0.65f }, { "mono", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrUtilityFlipLeft", "Invert Left Polarity", "Phase",
+              "Flips left channel polarity to fix inverted stereo mics or out-of-phase stems.",
+              "", { { "invertL", 1.0f }, { "invertR", 0.0f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -235,6 +262,7 @@ namespace ms::dsp
             case EffectType::echoDelay:     return echoPresets;
             case EffectType::mrToneEq:      return mrTonePresets;
             case EffectType::mrTuner:       return mrTunerPresets;
+            case EffectType::mrUtility:     return mrUtilityPresets;
             default:                        return none;
         }
     }

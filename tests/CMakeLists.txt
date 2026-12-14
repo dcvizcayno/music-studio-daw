@@ -115,6 +115,7 @@ add_executable(ms_dsp_tests
     dsp/InterpolationTests.cpp
     dsp/MrToneEqTests.cpp
     dsp/MrTunerTests.cpp
+    dsp/MrUtilityTests.cpp
     dsp/StudioEqTests.cpp
     dsp/StudioEqPresetsTests.cpp
     dsp/AudioLogTests.cpp
