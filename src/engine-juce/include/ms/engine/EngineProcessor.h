@@ -2,6 +2,7 @@
 
 #include <ms/core/Result.h>
 #include <ms/core/RoundTripDetector.h>
+#include <ms/dsp/OutputGuard.h>
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/HostedPlugin.h>
 #include <ms/engine/MidiInputQueue.h>
@@ -11,6 +12,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 
@@ -83,6 +85,11 @@ namespace ms::engine
         [[nodiscard]] LevelReading takeInputPeak() noexcept;
         [[nodiscard]] LevelReading takeOutputPeak() noexcept;
 
+        /** Times the output guard silenced a broken signal (NaN, infinity or a runaway level)
+            before it reached the speakers (ADR-0122). Includes internal ProjectPlayer insert/output
+            fault catches (ADR-0121). Any thread. */
+        [[nodiscard]] std::uint32_t outputGuardTrips() const noexcept { return guard.trips() + player.outputFaults(); }
+
     private:
         struct PeakHold
         {
@@ -104,6 +111,7 @@ namespace ms::engine
         std::atomic<bool> monitoring { false };
         core::RoundTripDetector detector;
         PeakHold inputPeaks, outputPeaks;
+        dsp::OutputGuard guard;   // audio thread; last stage before the device
 
         /** False when the audio thread is still inside process() after the timeout (a stalled device). */
         [[nodiscard]] bool waitForAudioThreadToLeave() const noexcept;

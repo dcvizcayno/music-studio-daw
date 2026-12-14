@@ -263,6 +263,19 @@ namespace ms::app
             repaint (cpuArea);
         }
 
+        // Output guard (ADR-0122): flag a trip on the meter for 30 seconds.
+        if (const auto trips = studio.engine().outputGuardTrips(); trips != guardTrips)
+        {
+            guardTrips = trips;
+            lastGuardTrip = juce::Time::getCurrentTime();
+        }
+        if (const auto show = guardTrips > 0 && juce::Time::getCurrentTime() - lastGuardTrip < juce::RelativeTime::seconds (30.0);
+            show != guardShown)
+        {
+            guardShown = show;
+            repaint (cpuArea);
+        }
+
         const auto newCpu = studio.engine().cpuLoad();
         if (std::abs (newCpu - cpu) > 0.005)
         {
@@ -368,16 +381,18 @@ namespace ms::app
         {
             auto caption = cpuR.removeFromTop (cpuR.getHeight() * 0.5f);
             g.drawText ("CPU", caption, juce::Justification::bottomLeft);
-            if (memoryHigh)
+            if (guardShown || memoryHigh)
             {
+                // The output guard outranks the RAM warning: it means sound was cut.
+                const juce::String mark = guardShown ? "Guard" : "RAM";
                 // "RAM" in body text (it must stay readable in the light looks) behind a warning dot,
                 // a UI mark that needs only 3:1. The tooltip says what it means.
                 const auto font = g.getCurrentFont();
-                const auto width = juce::GlyphArrangement::getStringWidth (font, "RAM");
+                const auto width = juce::GlyphArrangement::getStringWidth (font, mark);
                 g.setColour (colour::text);
-                g.drawText ("RAM", caption, juce::Justification::bottomRight);
+                g.drawText (mark, caption, juce::Justification::bottomRight);
                 const auto dot = 5.0f;
-                g.setColour (colour::warning);
+                g.setColour (guardShown ? colour::danger : colour::warning);
                 g.fillEllipse (caption.getRight() - width - dot - 3.0f, caption.getBottom() - font.getHeight() * 0.5f - dot * 0.5f, dot, dot);
             }
         }
@@ -705,7 +720,12 @@ namespace ms::app
             const auto fromDisk = streamed <= 0.0 ? juce::String()
                                 : ". Long files (" + (streamed >= 1.0 ? juce::String (streamed, 1) + " GB" : juce::String (juce::roundToInt (streamed * 1024.0)) + " MB")
                                   + ") play from disk and use memory only while they play";
-            return "Audio engine load: " + juce::String (juce::roundToInt (cpu * 100.0)) + "%. The song's audio uses "
+            const auto guard = guardTrips == 0 ? juce::String()
+                             : "Output guard: cut the sound " + juce::String (guardTrips) + (guardTrips == 1 ? " time" : " times")
+                               + " (last at " + lastGuardTrip.formatted ("%H:%M:%S")
+                               + ") because something produced broken or extreme audio. It protects your speakers and comes back by itself; "
+                                 "check the effect or plug-in you changed last.\n";
+            return guard + "Audio engine load: " + juce::String (juce::roundToInt (cpu * 100.0)) + "%. The song's audio uses "
                  + size + " of memory (this computer has " + ram + ")" + fromDisk
                  + (memoryHigh ? ". That is over half of it, so close other programs if playback stutters" : juce::String());
         }

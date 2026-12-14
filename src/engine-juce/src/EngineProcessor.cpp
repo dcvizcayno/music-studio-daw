@@ -69,6 +69,7 @@ namespace ms::engine
 
         midiBlock.ensureSize (midiBlockBytes);
         instrumentBuffer.setSize (2, maximumBlockSize);
+        guard.prepare (sampleRate);
         player.prepare (sampleRate, maximumBlockSize);
 
         // No audio callback runs during prepare(), so the instrument can be re-prepared in place.
@@ -169,7 +170,11 @@ namespace ms::engine
         // 4. Round-trip latency probe (impulse on output 1, listening on input 1).
         detector.processBlock (numInputs > 0 && inputs != nullptr ? inputs[0] : nullptr, outputs[0], numSamples);
 
-        // 5. Output meters.
+        // 5. Output guard: nothing over 0 dBFS, no NaN or infinity, and a runaway signal is
+        //    faded to silence (ADR-0122). Transparent at normal levels.
+        guard.process (outputs, numOutputs, numSamples);
+
+        // 6. Output meters (what the speakers get).
         const auto l = outputs[0] != nullptr ? blockPeak (outputs[0], numSamples) : 0.0f;
         const auto r = numOutputs > 1 && outputs[1] != nullptr ? blockPeak (outputs[1], numSamples) : l;
         outputPeaks.push (l, r);

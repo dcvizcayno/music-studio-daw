@@ -1726,6 +1726,7 @@ namespace ms::engine
         // towards silence otherwise cost many times the CPU on x86 (audit H1). Offline renders
         // (export, freeze, bounce) come through here too.
         const juce::ScopedNoDenormals noDenormals;
+        blockFaulted = false;
         auto* snap = current.load (std::memory_order_acquire);
         deviceOutputs.store (numOutputs, std::memory_order_relaxed);
         blockInputs = inputs;
@@ -1775,10 +1776,12 @@ namespace ms::engine
 
         renderPreview (outputs, numOutputs, numSamples);
 
-        // Final output safety guard (audit C2): never send NaN, Inf or extreme blow-ups to the device or export.
+        // Final output safety guard (audit C2 / ADR-0121): never send NaN, Inf or extreme blow-ups
+        // to the device or export. Clamped just below OutputGuard::runawayLevel so faults caught
+        // here are reported once via outputFaults() without double-counting in OutputGuard.
         if (outputs != nullptr && numOutputs > 0 && numSamples > 0)
         {
-            constexpr float ceiling = 16.0f;   // +24 dBFS: preserves full float headroom
+            constexpr float ceiling = 15.8489f;   // +24 dBFS: preserves full float headroom
             for (int ch = 0; ch < numOutputs; ++ch)
             {
                 if (auto* out = outputs[ch])
@@ -1786,14 +1789,26 @@ namespace ms::engine
                     {
                         const auto s = out[i];
                         if (! std::isfinite (s))
+                        {
                             out[i] = 0.0f;
+                            blockFaulted = true;
+                        }
                         else if (s > ceiling)
+                        {
                             out[i] = ceiling;
+                            blockFaulted = true;
+                        }
                         else if (s < -ceiling)
+                        {
                             out[i] = -ceiling;
+                            blockFaulted = true;
+                        }
                     }
             }
         }
+        if (blockFaulted && ! inFaultEpisode)
+            guardFaults.fetch_add (1, std::memory_order_relaxed);
+        inFaultEpisode = blockFaulted;
 
         samplesDone.fetch_add (static_cast<std::uint64_t> (std::max (0, numSamples)), std::memory_order_relaxed);
         blocksDone.fetch_add (1);
@@ -2571,15 +2586,15 @@ namespace ms::engine
                     fx.plugin->process (bus.getArrayOfWritePointers(), 2, n, noMidi);
                 }
                 // Stop any NaN/Inf from one insert poisoning downstream inserts, sends or buses (audit C2).
-                constexpr float fxCeiling = 16.0f;
+                constexpr float fxCeiling = 15.8489f;
                 for (int i = 0; i < n; ++i)
                 {
-                    if (! std::isfinite (l[i]))      l[i] = 0.0f;
-                    else if (l[i] > fxCeiling)       l[i] = fxCeiling;
-                    else if (l[i] < -fxCeiling)      l[i] = -fxCeiling;
-                    if (! std::isfinite (r[i]))      r[i] = 0.0f;
-                    else if (r[i] > fxCeiling)       r[i] = fxCeiling;
-                    else if (r[i] < -fxCeiling)      r[i] = -fxCeiling;
+                    if (! std::isfinite (l[i]))      { l[i] = 0.0f; blockFaulted = true; }
+                    else if (l[i] > fxCeiling)       { l[i] = fxCeiling; blockFaulted = true; }
+                    else if (l[i] < -fxCeiling)      { l[i] = -fxCeiling; blockFaulted = true; }
+                    if (! std::isfinite (r[i]))      { r[i] = 0.0f; blockFaulted = true; }
+                    else if (r[i] > fxCeiling)       { r[i] = fxCeiling; blockFaulted = true; }
+                    else if (r[i] < -fxCeiling)      { r[i] = -fxCeiling; blockFaulted = true; }
                 }
             }
 
