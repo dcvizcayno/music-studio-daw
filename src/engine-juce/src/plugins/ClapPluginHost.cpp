@@ -765,6 +765,7 @@ namespace ms::engine
         steadyTime += numSamples;
 
         const auto& main = outputPorts.front().channelPointers;
+        constexpr float ceiling = 16.0f;   // +24 dBFS: preserves float headroom while blocking NaN/Inf blow-ups
         for (int ch = 0; ch < numChannels; ++ch)
         {
             if (status == CLAP_PROCESS_ERROR || main.empty())
@@ -772,7 +773,12 @@ namespace ms::engine
             else
             {
                 const auto* src = main[std::min (static_cast<size_t> (ch), main.size() - 1)];
-                std::copy (src, src + n, channels[ch]);
+                auto* dst = channels[ch];
+                for (size_t i = 0; i < n; ++i)
+                {
+                    const auto s = src[i];
+                    dst[i] = std::isfinite (s) ? std::clamp (s, -ceiling, ceiling) : 0.0f;
+                }
             }
         }
     }

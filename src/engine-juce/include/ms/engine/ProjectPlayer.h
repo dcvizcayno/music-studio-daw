@@ -420,7 +420,7 @@ namespace ms::engine
         std::atomic<bool> capturing { false };
         std::atomic<std::uint32_t> loopWraps { 0 };
         juce::AbstractFifo captureFifo { captureCapacity };
-        std::array<CapturedMidi, captureCapacity> captured {};
+        std::vector<CapturedMidi> captured = std::vector<CapturedMidi> (captureCapacity);   // heap: keeps the player small enough for a stack (Windows has 1 MB)
         static constexpr int logCapacity = 4096;
         juce::AbstractFifo logFifo { logCapacity };
         std::vector<LoggedMidi> logged = std::vector<LoggedMidi> (logCapacity);   // heap: keeps the player small enough for a stack (Windows has 1 MB)
@@ -512,6 +512,6 @@ namespace ms::engine
         std::atomic<float> inputLevel { 0.0f };
         static constexpr int looperEventCapacity = 1024;
         juce::AbstractFifo looperEventFifo { looperEventCapacity };
-        std::array<LooperEvent, looperEventCapacity> looperEvents {};
+        std::vector<LooperEvent> looperEvents = std::vector<LooperEvent> (looperEventCapacity);   // heap: keeps the player small on the stack
     };
 }

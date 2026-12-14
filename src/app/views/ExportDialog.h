@@ -54,7 +54,7 @@ namespace ms::app
 
         std::optional<std::pair<double, double>> selection;
         juce::Label formatLabel, depthLabel, rateLabel, rangeLabel, tailLabel, normalizeLabel, targetLabel, stemsLabel, namesLabel;
-        juce::ComboBox formatBox, depthBox, rateBox, rangeBox, tailBox, normalizeBox, targetBox, stemsBox;
+        juce::ComboBox formatBox, depthBox, rateBox, rangeBox, tailBox, tailLengthBox, normalizeBox, targetBox, stemsBox;
         juce::TextEditor namesEditor;
         juce::ToggleButton ditherToggle { "Dither (recommended for 16 and 24-bit)" };
         juce::ToggleButton masterMixToggle { "Master effects on the mix" };

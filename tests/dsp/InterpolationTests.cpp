@@ -35,7 +35,7 @@ namespace
 TEST_CASE ("Every quality returns the samples themselves at whole positions", "[dsp][resampling]")
 {
     const std::vector<float> data { 0.1f, -0.4f, 0.9f, 0.3f, -0.7f, 0.2f, 0.5f, -0.1f };
-    for (const auto q : { Resampling::linear, Resampling::cubic })
+    for (const auto q : { Resampling::linear, Resampling::cubic, Resampling::sinc })
         for (int i = 0; i < static_cast<int> (data.size()); ++i)
             CHECK_THAT (readAt (data.data(), static_cast<int> (data.size()), i, false, q), WithinAbs (data[static_cast<size_t> (i)], 1.0e-6));
 }
@@ -76,4 +76,18 @@ TEST_CASE ("Resampling names and indices round-trip", "[dsp][resampling]")
     CHECK (resamplingFromIndex (2) == Resampling::sinc);
     CHECK (resamplingFromIndex (99) == Resampling::cubic);
     CHECK (std::string (resamplingName (Resampling::sinc)).find ("Sinc") == 0);
+}
+
+TEST_CASE ("Steep sinc downsampling attenuates tones above the target Nyquist", "[dsp][resampling]")
+{
+    // A 30 kHz tone sampled at 96 kHz, downsampled to 44.1 kHz (above 22.05 kHz Nyquist).
+    constexpr double srcRate = 96000.0, dstRate = 44100.0;
+    const auto ratio = srcRate / dstRate;
+    std::vector<float> wave (2048);
+    for (size_t i = 0; i < wave.size(); ++i)
+        wave[i] = static_cast<float> (std::sin (2.0 * pi * 30000.0 * static_cast<double> (i) / srcRate));
+    float peak = 0.0f;
+    for (int out = 100; out < 700; ++out)
+        peak = std::max (peak, std::abs (readAt (wave.data(), static_cast<int> (wave.size()), out * ratio, false, Resampling::sinc, ratio)));
+    CHECK (peak < 0.05f);   // > 26 dB stopband rejection on a 16-tap window
 }

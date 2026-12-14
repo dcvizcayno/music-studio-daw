@@ -53,35 +53,35 @@ namespace ms::app
             auto copy = song;
             copy.loopEnabled = false;   // once through, then let tails ring out
 
-            engine::ProjectPlayer player;
-            player.prepare (sampleRate, block);
-            player.setProject (copy);
-            player.setPlayheadBeat (range.from);
-            player.play();
+            auto player = std::make_unique<engine::ProjectPlayer>();
+            player->prepare (sampleRate, block);
+            player->setProject (copy);
+            player->setPlayheadBeat (range.from);
+            player->play();
 
             juce::AudioBuffer<float> buffer (2, block);
             const juce::MidiBuffer none;
 
             // Delay compensation (ADR-0069): what effects with look-ahead delay the whole mix by
             // is played first and dropped, so the file starts with the song's first sample.
-            for (auto skip = static_cast<juce::int64> (player.outputLatencySamples()); skip > 0; skip -= block)
+            for (auto skip = static_cast<juce::int64> (player->outputLatencySamples()); skip > 0; skip -= block)
             {
                 const auto n = static_cast<int> (std::min<juce::int64> (block, skip));
                 buffer.clear();
-                player.process (buffer.getArrayOfWritePointers(), 2, n, none);
+                player->process (buffer.getArrayOfWritePointers(), 2, n, none);
             }
 
             for (juce::int64 done = 0; done < total; done += block)
             {
                 const auto n = static_cast<int> (std::min<juce::int64> (block, total - done));
                 buffer.clear();
-                if (player.playheadBeat() >= range.to && player.isPlaying())
-                    player.stop();   // song over: notes release, tails continue
-                player.process (buffer.getArrayOfWritePointers(), 2, n, none);
+                if (player->playheadBeat() >= range.to && player->isPlaying())
+                    player->stop();   // song over: notes release, tails continue
+                player->process (buffer.getArrayOfWritePointers(), 2, n, none);
                 if (! sink (buffer, n))
                     return false;
             }
-            player.collectGarbage();
+            player->collectGarbage();
             return true;
         }
 

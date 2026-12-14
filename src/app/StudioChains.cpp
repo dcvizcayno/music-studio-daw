@@ -103,20 +103,13 @@ namespace ms::app
             const auto report = applySignalChains ({ channel });
             if (chain != nullptr && report.changedSomething() && asset != nullptr && asset->buffer.getNumSamples() > 0)
             {
-                // Average level over the first 30 seconds, all channels.
-                const auto frames = std::min (asset->buffer.getNumSamples(), static_cast<int> (asset->sampleRate * 30.0));
-                double sum = 0.0;
-                for (int ch = 0; ch < asset->buffer.getNumChannels(); ++ch)
-                {
-                    const auto* x = asset->buffer.getReadPointer (ch);
-                    for (int i = 0; i < frames; ++i)
-                        sum += static_cast<double> (x[i]) * x[i];
-                }
-                const auto mean = sum / std::max (1, frames * asset->buffer.getNumChannels());
-                const auto rmsDb = mean > 1.0e-12 ? static_cast<float> (10.0 * std::log10 (mean)) : -200.0f;
                 if (auto* clip = song.findClip (clipId))
                 {
-                    clip->gain = std::clamp (model::chains::trimGain (rmsDb, chain->trimTargetDb), 0.0f, 4.0f);
+                    clip->gain = model::chains::activeTrimGain (asset->buffer.getArrayOfReadPointers(),
+                                                                asset->buffer.getNumChannels(),
+                                                                asset->buffer.getNumSamples(),
+                                                                asset->sampleRate,
+                                                                chain->trimTargetDb);
                     changed();
                 }
             }

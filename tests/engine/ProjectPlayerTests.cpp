@@ -2159,3 +2159,45 @@ TEST_CASE ("The disk cache files go when the song lets go of them", "[player][me
     CHECK (cached() == before);
     folder.deleteRecursively();
 }
+
+TEST_CASE ("ProjectPlayer stays small on the stack and plays the final sample of a clip", "[player]")
+{
+    CHECK (sizeof (engine::ProjectPlayer) < 150000);
+
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-final-sample-test");
+    folder.deleteRecursively();
+    folder.createDirectory();
+    const auto file = folder.getChildFile ("last.wav");
+    constexpr int frames = 1024;
+    {
+        juce::AudioBuffer<float> audio (1, frames);
+        audio.clear();
+        audio.setSample (0, frames - 1, 0.75f);
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (1).withBitsPerSample (32).withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (audio, 0, frames));
+    }
+
+    auto player = std::make_unique<engine::ProjectPlayer>();
+    player->prepare (sr, block);
+    model::Project song;
+    song.bpm = 120.0;
+    const auto track = song.addTrack ("Audio");
+    song.mixer[1].volume = 1.0f;
+    song.mixer[0].volume = 1.0f;
+    song.addAudioClip (track, file.getFullPathName().toStdString(), 0.0, static_cast<double> (frames) / sr * 2.0);
+    player->setProject (song);
+    player->play();
+
+    std::vector<float> outL (frames, 0.0f), outR (frames, 0.0f);
+    for (int off = 0; off < frames; off += block)
+    {
+        float* outs[2] { outL.data() + off, outR.data() + off };
+        player->process (outs, 2, block, juce::MidiBuffer());
+    }
+    CHECK (outL[frames - 1] == Catch::Approx (0.75f).margin (1.0e-5f));
+    folder.deleteRecursively();
+}

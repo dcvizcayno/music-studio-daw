@@ -318,11 +318,10 @@ namespace ms::dsp::studioEq
                         auto* x = io[c] + start;
                         for (int i = 0; i < count; ++i)
                         {
-                            float s = x[i];
+                            float s = std::isfinite (x[i]) ? x[i] : 0.0f;
                             if (linear)
                             {
-                                if (d.dynamicOn)
-                                    x[i] = d.dynamic.run (s);
+                                x[i] = d.dynamicOn ? d.dynamic.run (s) : s;
                                 continue;
                             }
                             if (d.useLowCut)

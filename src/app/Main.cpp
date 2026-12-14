@@ -78,7 +78,13 @@ namespace
 
             // --crash-test: crash on purpose once the session is up, to check the crash notes
             // (and the Windows minidump) a tester inspects. Never used by the app itself.
-            if (commandLine.contains ("--crash-test"))
+            // Release builds require MS_ALLOW_CRASH_TEST=1 so a stray flag cannot crash a session.
+            #if defined (NDEBUG) && ! defined (MS_ENABLE_CRASH_TEST)
+            const bool allowCrashTest = juce::SystemStats::getEnvironmentVariable ("MS_ALLOW_CRASH_TEST", {}) == "1";
+            #else
+            const bool allowCrashTest = true;
+            #endif
+            if (allowCrashTest && commandLine.contains ("--crash-test"))
                 juce::Timer::callAfterDelay (1500, [] { volatile int* nowhere = nullptr; *nowhere = 1; });
             juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
             content = new ms::app::MainComponent();

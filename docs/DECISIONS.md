@@ -1505,6 +1505,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Why mapping, not a ring buffer per clip:** about 32 places read `AudioAsset::buffer` directly; mapping keeps every one of them working and keeps playback sample-identical (tested), where per-clip rings would mean rewriting each.
 - **Consequences:** The decoded audio takes the same space on disk that it used to take in memory. A jump to a part of a long file the read-ahead has not reached can make the first block wait on the disk (most likely on a slow hard drive); after 20 ms the read-ahead covers it. Offline export reads the same pages without a deadline.
 
+## ADR-0121: Audio safety guard, SRC unity/final-sample fidelity, drumBus chain, gated auto-trim, and export polish (audit P0)
+
+- **Status:** Accepted (14 Dec 2026). Phase P0 remediation from the real-stem audio fidelity audit.
+- **Decision:**
+  - **NaN/Inf safety guard (C2):** `detail::Biquad::run` sanitizes non-finite inputs and resets filter state on non-finite outputs; `JucePluginHost`, `ClapPluginHost`, and `ProjectPlayer` clamp/zero non-finite samples after every insert and at the final output (`±16.0f`, +24 dBFS headroom).
+  - **Stack safety (H9):** `Export.cpp` heap-allocates its `ProjectPlayer` via `std::make_unique`, and `ProjectPlayer::captured` moves from a 262 KB `std::array` member to a heap `std::vector` (matching `logged`), cutting `sizeof(ProjectPlayer)` from ~290 KB to ~34 KB.
+  - **SRC unity & final-sample fidelity (H5):** `dsp::readAt` takes an optional `rateRatio` (`srcRate / dstRate`), takes a bit-transparent unity fast path on whole-sample reads when not downsampling (fixing `Resampling::sinc` 1:1 unity null), and scales the sinc cutoff inversely for steep downsampling (`rateRatio > 1.12`). `ProjectPlayer::renderAudioClips` stops at `i0 >= srcFrames` instead of `i0 + 1 >= srcFrames`, fixing the dropped last sample on one-shot clips.
+  - **Signal chains & auto-trim (C4, C5, M9):** Added a `"drumBus"` chain to `resources/chains/signal_chains.json` routed to `"drums"` so full-kit drum stems are no longer stranded on the master; replaced ungated first-30s RMS with full-file 100 ms `-50 dBFS`-gated active RMS (`model::chains::activeTrimGain`) capped at `-3 dBFS` peak ceiling; extended `model::chains::untouched` to require `!m.mono && m.channelControlsAtRest()` (still allowing hand-set pan).
+  - **Packaging, export tail & cold-start streaming (M5, L1, L2, N1, N2):** Removed the stray `git_filter_repo` wheel from the repo root (and ignored `*.whl`); added a configurable tail duration selector (`1–12 s`, remembered in settings) to `ExportDialog`; gated `--crash-test` in Release builds behind `MS_ALLOW_CRASH_TEST=1`; enabled `PrivilegesRequiredOverridesAllowed=dialog` in `MusicStudio.iss`; warmed the initial read-ahead window synchronously in `ProjectPlayer::setProject()`.
+- **Consequences:** All 9 real multitrack stems achieve bit-transparent unity summing across every sample (including the final sample and `Resampling::sinc`), zero NaN propagation, balanced gated auto-trim with peak safety, and clean `drumBus` routing.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
