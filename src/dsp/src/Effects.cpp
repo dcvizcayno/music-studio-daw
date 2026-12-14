@@ -1,5 +1,6 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Dynamics.h>
+#include <ms/dsp/MrDoubler.h>
 #include <ms/dsp/MrGlue.h>
 #include <ms/dsp/MrMultiComp.h>
 #include <ms/dsp/MrToneEq.h>
@@ -1241,6 +1242,7 @@ namespace ms::dsp
             case EffectType::mrUtility:  return "mrUtility";
             case EffectType::mrGlue:     return "mrGlue";
             case EffectType::mrMultiComp: return "mrMultiComp";
+            case EffectType::mrDoubler:  return "mrDoubler";
         }
         return "eq";
     }
@@ -1273,6 +1275,7 @@ namespace ms::dsp
             case EffectType::mrUtility:  return "Mr Utility";
             case EffectType::mrGlue:     return "Mr Glue";
             case EffectType::mrMultiComp: return "Mr MultiComp";
+            case EffectType::mrDoubler:  return "Mr Doubler";
         }
         return "Mr EQ";
     }
@@ -1305,6 +1308,7 @@ namespace ms::dsp
             case EffectType::mrUtility:  return "Zero-latency utility: calibrated trim, stereo width, balance, independent L/R polarity invert, mono collapse, L/R swap and phase correlation.";
             case EffectType::mrGlue:     return "Stereo-linked VCA bus compressor: stepped 2/4/10 ratios, dual-stage Auto release, sidechain HPF, makeup and parallel mix.";
             case EffectType::mrMultiComp: return "3-band Linkwitz-Riley (LR4) phase-matched multiband compressor with per-band solo, bypass and live gain-reduction meters.";
+            case EffectType::mrDoubler:  return "Dual-voice vocal doubler with independent L/R micro-delay, signed cents detune, slow drift, wet HPF, stereo width and mono check.";
         }
         return "";
     }
@@ -1351,6 +1355,7 @@ namespace ms::dsp
             case EffectType::mrUtility:  return mrUtility::specs();
             case EffectType::mrGlue:     return mrGlue::specs();
             case EffectType::mrMultiComp: return mrMultiComp::specs();
+            case EffectType::mrDoubler:  return mrDoubler::specs();
         }
         return eqSpecs;
     }
@@ -1432,6 +1437,7 @@ namespace ms::dsp
             case EffectType::mrUtility:  return mrUtility::create();
             case EffectType::mrGlue:     return mrGlue::create();
             case EffectType::mrMultiComp: return mrMultiComp::create();
+            case EffectType::mrDoubler:  return mrDoubler::create();
         }
         return nullptr;
     }
