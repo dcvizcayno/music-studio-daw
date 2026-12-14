@@ -1,19 +1,19 @@
 # Music Studio DAW — Developer Handoff & Engineering Activity Record
 
 **Repository:** `https://github.com/dcvizcayno/music-studio-daw`
-**Handoff Date:** `2026-12-14` (`21:20 UTC+8`)
+**Handoff Date:** `2026-12-14` (`21:35 UTC+8`)
 **Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app binary, Inno Setup, and CLAP host)
-**GitHub `origin/main` HEAD:** `c2935c5` (`ADR-0131` — PR `#124`) — Milestone 5B (`feat/song-starter-5b`, `ADR-0132`) ready to merge once CI is green
-**Latest Published Release:** `build-339-e0b1b75` (`2026-12-14T13:06:59Z`, 8 assets; `c2935c5` build publishing on `main`)
-**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/song-starter-5b`)
+**GitHub `origin/main` HEAD:** `ae2a734` (`ADR-0132` — PR `#125`) — Milestone 5C (`feat/rhythm-starter-ui-5c`, `ADR-0133`) ready for CI & screenshot verification
+**Latest Published Release:** `build-341-c2935c5` (`ae2a734` build publishing on `main`)
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/rhythm-starter-ui-5c`)
 
 ---
 
 ## 1. Executive Summary
 
-Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete external technical & real-stem audio fidelity audit and a 22-PR remediation and feature wave (**PRs `#103`–`#125`**, **`ADR-0105`**, **`ADR-0109`–`ADR-0132`**), closing **100% of Audit Phase P0 and Phase P1**, **Milestone 3 (Clip & Waveform Polish)**, **Milestone 4 (Guitar Fretboard)**, **Milestone 5A (Parametric Rhythm & Groove Pattern Engine)**, and **Milestone 5B (Harmonic & Multi-Part Song Starter Generator)** alongside speaker `OutputGuard`, `MrToneEq`, UI/multi-monitor polish, and CLAP note expressions.
+Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete external technical & real-stem audio fidelity audit and a 23-PR remediation and feature wave (**PRs `#103`–`#126`**, **`ADR-0105`**, **`ADR-0109`–`ADR-0133`**), closing **100% of Audit Phase P0 and Phase P1**, **Milestone 3 (Clip & Waveform Polish)**, **Milestone 4 (Guitar Fretboard)**, and **Milestones 5A–5C (Rhythm Engine, Harmonic Multi-Part Song Starter, Interactive Starter & Rhythm Panel UI)** alongside speaker `OutputGuard`, `MrToneEq`, UI/multi-monitor polish, and CLAP note expressions.
 
-- **Audit Health Score Progression:** `74 / 100` (`b487466`, Audit v1) → `81 / 100` (`4911efa`, Re-Audit v2 after `#104`–`#115`) → **all Phase P0 + Phase P1 fixes (`40ff8ee`, `ed6e703`, `4a3dafe`, `552e166`, `15b67d1`), `MrToneEq` (`d4539b7`), CLAP note expressions (`b06a196`), Milestone 3 (`36d9171`), Milestone 4 (`e0b1b75`), and Milestone 5A (`c2935c5`) merged on `main`**, plus **Milestone 5B (`ADR-0132`)** landing the Harmonic & Multi-Part Song Starter Generator.
+- **Audit Health Score Progression:** `74 / 100` (`b487466`, Audit v1) → `81 / 100` (`4911efa`, Re-Audit v2 after `#104`–`#115`) → **all Phase P0 + Phase P1 fixes (`40ff8ee`, `ed6e703`, `4a3dafe`, `552e166`, `15b67d1`), `MrToneEq` (`d4539b7`), CLAP note expressions (`b06a196`), Milestone 3 (`36d9171`), Milestone 4 (`e0b1b75`), Milestone 5A (`c2935c5`), and Milestone 5B (`ae2a734`) merged on `main`**, plus **Milestone 5C (`ADR-0133`)** landing the interactive `Starter` dock panel.
 - **Audio Engine & Fidelity Wins:**
   - Full 9-stem 48 kHz unity null depth improved from **`-42.60 dBFS` → `-126.99 dBFS`** (final-sample drop fixed: `LastSmpDiff -42.60 → -155.51 dBFS`).
   - `Resampling::sinc` 1:1 unity null improved from **`-50.72 dBFS` → `-240.00 dBFS`** (bit-exact zero) + ratio-adaptive steep downsampling added.
@@ -31,7 +31,8 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - **Guitar Fretboard View (`ADR-0130`, Milestone 4):** Pure `ms::model::fretboard` theory model (10 built-in tunings across 6/7-string guitar, Drop D, DADGAD, Open G/D, Eb, 4/5-string bass, and ukulele; capo `0..12`; distinct-string position assignment; 4-finger playable chord voicing solver; down/up strum generator) plus self-contained **`Guitar`** dock tab (`FretboardView.h/.cpp`) with 24-fret neck, scale overlay, Chord Lane sync, live 30 Hz playback note display, drag-to-strum audition, custom right-click chord grips, and step-write/chord stamping into the active pattern.
   - **Rhythm & Groove Pattern Engine (`ADR-0131`, Milestone 5A):** Pure C++20 `ms::model::rhythm` engine with exact Bjorklund `euclidean()` generator, 8 parametric genre styles (`popRock`, `hipHop`, `house`, `funk`, `rnb`, `latin`, `metalRock`, `lofiChill`), deterministic SplitMix64 humanization, automatic bar-end turnaround fills, pocket-locked `extractBassSlots()` / `extractCompSlots()`, locked-voice `applyToProject()`, and isolated `makeAuditionCopy()`.
   - **Harmonic & Multi-Part Song Starter (`ADR-0132`, Milestone 5B):** Pure C++20 `ms::model::starter` engine generating style-matched chord progressions (major & minor palettes across all 8 styles), multi-bar drums, pocket-locked basslines, Keys/Guitar-strum/Pad comping, and optional in-key melodic motifs with per-part locking (`Chords`/`Drums`/`Bass`/`Comp`/`Melody`), locked-chord regeneration (`generateForProject`), role-tagged instrument reuse, and isolated audition copies.
-- **CI & Packaging Maturity:** All 7 CI jobs (`Linux GCC`, `Windows MSVC`, `macOS Apple Silicon`, `ASan + UBSan`, `TSan`, `Choose systems`, `GitGuardian`) green on `main` (`c2935c5`). Repo shrunk **`64.7 MB → 16.87 MB` (`-74%`)**, stray root `.whl` removed, version bumped `0.0.1 → 0.1.0`, `v*` SemVer publishing fixed, and `.sha256` checksums added for all 4 OS downloads.
+  - **Interactive Starter & Rhythm Panel UI (`ADR-0133`, Milestone 5C):** Self-contained `Starter` dock tab (`RhythmStarterView`, `ui::icons::starter()`, `dockCount = 12`) with Style/Key/Mode/BPM/Bars/Comp selectors, 6 rotary feel knobs, 5 per-part lock toggles, multi-lane visual preview (chord cards, drum step grid, Bass/Comp/Melody lanes), non-destructive Listen/Stop audition, 1-undo-step Apply + auto-chain, and dark/light headless CI screenshots (`103-rhythm-starter-*`).
+- **CI & Packaging Maturity:** All 7 CI jobs (`Linux GCC`, `Windows MSVC`, `macOS Apple Silicon`, `ASan + UBSan`, `TSan`, `Choose systems`, `GitGuardian`) green on `main` (`ae2a734`). Repo shrunk **`64.7 MB → 16.87 MB` (`-74%`)**, stray root `.whl` removed, version bumped `0.0.1 → 0.1.0`, `v*` SemVer publishing fixed, and `.sha256` checksums added for all 4 OS downloads.
 
 ---
 
@@ -59,14 +60,14 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 ### 2.3 GitHub Remote Branches
 | Remote Branch | Status / Purpose |
 |---|---|
-| `origin/main` | Production main branch (`c2935c5`: includes PRs `#103`–`#124`, `ADR-0105`, `ADR-0109`–`ADR-0131`). |
-| `origin/feat/song-starter-5b` | Active Milestone 5B PR (`ADR-0132`: pure `ms::model::starter` harmonic & multi-part song starter generator with Keys/Guitar/Pad comping, pocket bass, melody motif, per-part locks & audition; deleted on merge). |
+| `origin/main` | Production main branch (`ae2a734`: includes PRs `#103`–`#125`, `ADR-0105`, `ADR-0109`–`ADR-0132`). |
+| `origin/feat/rhythm-starter-ui-5c` | Active Milestone 5C PR (`ADR-0133`: `RhythmStarterView` interactive `Starter` dock tab, 6 feel knobs, 5 part locks, multi-lane preview, audition & single-undo apply, dark/light CI screenshots; deleted on merge). |
 | `origin/claude/qa-stems-session` | Open PR **#54** (`QA: headless session pass on real stems`). |
-| *(Deleted on merge)* | `feat/rhythm-engine-5a` (PR `#124`), `feat/guitar-fretboard` (PR `#123`), `feat/clip-waveform-polish` (PR `#122`), `audit-p1c-mixing-session-ci-gate` (PR `#121`), `audit-p1b-dsp-polish-smoothing` (PR `#120`), `audit-p1a-sidechain-pdc-declick` (PR `#119`), `claude/project-thread-1je7r0` (PR `#103`), `feat/mr-tone-eq` (PR `#118`), `audit-p0-fixes` (PR `#117`), `claude/project-thread-mw29a2` (PR `#116`), `claude/project-thread-k7hddt` (PRs `#104`–`#115`), plus 47 stale branches pruned earlier. |
+| *(Deleted on merge)* | `feat/song-starter-5b` (PR `#125`), `feat/rhythm-engine-5a` (PR `#124`), `feat/guitar-fretboard` (PR `#123`), `feat/clip-waveform-polish` (PR `#122`), `audit-p1c-mixing-session-ci-gate` (PR `#121`), `audit-p1b-dsp-polish-smoothing` (PR `#120`), `audit-p1a-sidechain-pdc-declick` (PR `#119`), `claude/project-thread-1je7r0` (PR `#103`), `feat/mr-tone-eq` (PR `#118`), `audit-p0-fixes` (PR `#117`), `claude/project-thread-mw29a2` (PR `#116`), `claude/project-thread-k7hddt` (PRs `#104`–`#115`), plus 47 stale branches pruned earlier. |
 
 ### 2.4 Local Checkout Branches (`E:\Projects\Music Studio\qa-2026-12-10\repo`)
-- Active branch: `feat/song-starter-5b` (Milestone 5B, branched off `origin/main` @ `c2935c5`).
-- After Milestone 5B PR merges, fast-forward `main` (`git checkout main; git pull --ff-only origin main`) and delete `feat/song-starter-5b`.
+- Active branch: `feat/rhythm-starter-ui-5c` (Milestone 5C, branched off `origin/main` @ `ae2a734`).
+- After Milestone 5C PR merges, fast-forward `main` (`git checkout main; git pull --ff-only origin main`) and delete `feat/rhythm-starter-ui-5c`.
 
 ---
 
@@ -98,7 +99,8 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 | **PR #122 (Milestone 3: Clip & Waveform Polish)** | MERGED | `2026-12-14 12:30Z` | `36d9171` | `ADR-0129` | Compact 3-byte per-channel `(min, max, rms)` peaks (`-25%` peak RAM), viewport-culled 3-tier zoom-adaptive stereo + RMS + clip-cap `drawWaveform()`, WCAG 4.5:1 adaptive clip header contrast (`model::palette::textOn`, `ui::textOnColour`), horizontal on-clip gain line, hover-revealed fade handles with quick shape menu & live drag readouts, and visible equal-power X-crossfade overlays. Verified `770/770` `ctest`, all 7 CI checks green, + headless screenshot inspection across dark/light looks. |
 | **PR #123 (Milestone 4: Guitar Fretboard)** | MERGED | `2026-12-14 13:01Z` | `e0b1b75` | `ADR-0130` | Pure `ms::model::fretboard` theory engine (10 tunings, capo `0..12`, distinct-string position mapper, 4-finger playable chord voicing solver, down/up strum generator) + self-contained `FretboardView` (`Guitar` dock tab) with 24-fret neck, scale overlay, Chord Lane sync, live 30 Hz playback display, drag-to-strum audition, custom right-click grips, and step-write/chord stamp into active pattern. Verified `774/774` `ctest`, all 7 CI checks green, + headless screenshot inspection across dark/light looks. |
 | **PR #124 (Milestone 5A: Rhythm & Groove Engine)** | MERGED | `2026-12-14 13:14Z` | `c2935c5` | `ADR-0131` | Pure C++20 `ms::model::rhythm` engine: exact Bjorklund Euclidean rhythms, 8 parametric styles, deterministic SplitMix64 humanization, bar-end turnaround fills, pocket-locked bass & comping rhythm slot extractors, locked-voice `applyToProject`, and isolated `makeAuditionCopy`. Verified `778/778` `ctest`, all 7 CI checks green. |
-| **Milestone 5B (Harmonic & Multi-Part Song Starter)** | OPEN / CI | `2026-12-14` | `feat/song-starter-5b` | `ADR-0132` | Pure C++20 `ms::model::starter` engine: style-matched major/minor chord progressions across all 8 styles, pocket-locked bassline, Keys/Guitar-strum (`Fretboard.h`)/Pad comping, optional in-key melody motif, per-part locks (`Chords`/`Drums`/`Bass`/`Comp`/`Melody`), locked-chord regeneration, role-tagged instrument reuse, and isolated audition copy. Verified `782/782` `ctest`. |
+| **PR #125 (Milestone 5B: Harmonic & Multi-Part Song Starter)** | MERGED | `2026-12-14 13:31Z` | `ae2a734` | `ADR-0132` | Pure C++20 `ms::model::starter` engine: style-matched major/minor chord progressions across all 8 styles, pocket-locked bassline, Keys/Guitar-strum (`Fretboard.h`)/Pad comping, optional in-key melody motif, per-part locks (`Chords`/`Drums`/`Bass`/`Comp`/`Melody`), locked-chord regeneration, role-tagged instrument reuse, and isolated audition copy. Verified `782/782` `ctest`, all 7 CI checks green. |
+| **Milestone 5C (Interactive Starter & Rhythm Panel UI)** | OPEN / CI | `2026-12-14` | `feat/rhythm-starter-ui-5c` | `ADR-0133` | Self-contained `Starter` dock tab (`RhythmStarterView.h/.cpp`, `ui::icons::starter()`, `dockCount = 12`): Style/Key/Mode/BPM/Bars/Comp selectors, 6 rotary feel knobs, 5 per-part lock toggles, live multi-lane visual preview (chords, drum grid, Bass/Comp/Melody), isolated Listen/Stop audition, 1-undo-step Apply + auto-chain, and dark/light headless CI screenshots (`103-rhythm-starter-*`). Verified `782/782` `ctest` & WCAG 2.2 AA `contrast.mjs`. |
 
 ---
 
@@ -228,7 +230,7 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `src/model/CMakeLists.txt`, `tests/CMakeLists.txt` — registered `RhythmEngine.cpp` and `RhythmEngineTests.cpp`.
   - `docs/DECISIONS.md`, `docs/HANDOFF.md` — added `ADR-0131` and updated handoff runbook.
 
-### 4.10 Milestone 5B — Harmonic & Multi-Part Song Starter (`ADR-0132`, 7 files: 3 added, 4 modified)
+### 4.10 PR #125 — Milestone 5B: Harmonic & Multi-Part Song Starter (`ae2a734`, `ADR-0132`, 7 files: 3 added, 4 modified)
 
 - **ADDED (3 files):**
   - `src/model/include/ms/model/SongStarter.h`, `src/model/src/SongStarter.cpp` — pure C++20 `ms::model::starter` engine: style-matched major/minor chord progressions across all 8 styles, pocket-locked bassline, Keys/Guitar-strum/Pad comping, optional in-key melodic motif, per-part locks (`Chords`/`Drums`/`Bass`/`Comp`/`Melody`), locked-chord regeneration (`generateForProject`), role-tagged instrument reuse, single-edit `applyToProject()`, and isolated `makeAuditionCopy()`.
@@ -236,6 +238,17 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 - **MODIFIED (4 files):**
   - `src/model/CMakeLists.txt`, `tests/CMakeLists.txt` — registered `SongStarter.cpp` and `SongStarterTests.cpp`.
   - `docs/DECISIONS.md`, `docs/HANDOFF.md` — added `ADR-0132` and updated handoff runbook.
+
+### 4.11 Milestone 5C — Interactive Starter & Rhythm Panel UI (`ADR-0133`, 11 files: 2 added, 9 modified)
+
+- **ADDED (2 files):**
+  - `src/app/views/RhythmStarterView.h`, `src/app/views/RhythmStarterView.cpp` — self-contained `Starter` dock tab driving `ms::model::rhythm` & `ms::model::starter` with Style/Key/Mode/BPM/Bars/Comp selectors, 6 rotary feel knobs, 5 `warning`-tinted per-part lock toggles, multi-lane visual `PreviewCanvas` (degree-coloured chord cards, velocity drum step grid, Bass/Comp/Melody piano-roll lanes), isolated Listen/Stop audition, and 1-undo-step `Apply to song` + `autoChainNewChannels()`.
+- **MODIFIED (9 files):**
+  - `src/app/ui/Widgets.h`, `src/app/ui/Widgets.cpp` — added `ui::icons::starter()`.
+  - `src/app/views/ViewUtils.h` — widened `dockTabsWidthFull` (`795 → 865`), `dockTabsWidthCompact` (`468 → 510`), `dockTabsCompactBelow` (`1280 → 1360`) for 12 dock tabs.
+  - `src/app/CMakeLists.txt` — registered `views/RhythmStarterView.cpp`.
+  - `src/app/MainComponent.h`, `src/app/MainComponent.cpp` — wired `Dock::starter` (`Starter`, `dockCount = 12`), `View > Song starter & rhythm`, guide aliases, and `103-rhythm-starter-{studio-night,paper-atelier}.png` headless screenshot scenes.
+  - `docs/DECISIONS.md`, `docs/DESIGN.md`, `docs/HANDOFF.md` — added `ADR-0133`, documented Starter panel design spec, and updated handoff runbook.
 
 ---
 
@@ -261,16 +274,15 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 | RT Playback (`buf=256` / `512`) | `0` xruns | `0` xruns | **`0` xruns (`21.98%` avg / `30.05%` peak @ 256 buf)** | **PASS** |
 
 ### 5.2 Automated Test Suites Verified
-- **On `origin/main` (`c2935c5`, PR `#124`):** `778 / 778` local `ctest` passed (`0` failed) + all 7 GitHub CI jobs green.
-- **On `feat/song-starter-5b` (Milestone 5B, `ADR-0132`):** Full Windows Release `ctest` **`100%` passed (`782 / 782`, `0` failed, `9` skipped for optional SoundFont/LAME/FFmpeg; `17.72 s`)**.
+- **On `origin/main` (`ae2a734`, PR `#125`):** `782 / 782` local `ctest` passed (`0` failed) + all 7 GitHub CI jobs green.
+- **On `feat/rhythm-starter-ui-5c` (Milestone 5C, `ADR-0133`):** `MusicStudio` Release built cleanly, `node tools/design/contrast.mjs` passed WCAG 2.2 AA across all looks, and full Windows Release `ctest` **`100%` passed (`782 / 782`, `0` failed)**.
 
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)
 
-### Step 1 — Remaining Milestone 5 Steps (5C → 5D)
-1. **Milestone 5C — Interactive Starter & Rhythm Panel UI (`RhythmStarterView.h/.cpp`):** Live auditionable UI panel with per-part locks, style/key/tempo/comp/density/syncopation/complexity/swing/humanize controls, and headless dark/light screenshots (**next in line!**).
-2. **Milestone 5D — Variation, Arrangement Builder & Section Transitions:** Expand a 4/8-bar starter into Intro / Verse / Chorus / Bridge / Outro sections with energy ramps, drum fills at section boundaries, drop-outs, and arrangement markers.
+### Step 1 — Remaining Milestone 5 Step (5D)
+1. **Milestone 5D — Variation, Arrangement Builder & Section Transitions:** Expand a 4/8-bar starter into Intro / Verse / Pre-Chorus / Chorus / Bridge / Outro sections with energy ramps, drum fills at section boundaries, drop-outs, and arrangement markers (**final Milestone 5 step!**).
 - **Phase P2 (Next-Gen DAW Architecture):**
   1. Isolated **Control Room / Monitor Bus** (Room-EQ, Dim/Mono/A-B-C speaker switching, Cue mixes isolated from Master export).
   2. **Out-of-Process Plugin Hosting Sandbox** (crash-isolated VST3/CLAP audio bridge).

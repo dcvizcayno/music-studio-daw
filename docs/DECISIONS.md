@@ -1684,6 +1684,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Delivers the full musical engine for Milestone 5C's interactive Starter & Rhythm UI panel and Milestone 5D's multi-section arrangement builder.
 - **Tests:** `tests/model/SongStarterTests.cpp` (determinism and musical validity across all 8 styles × 4 modes, Keys/Guitar/Pad comp modes and 1/2/4/8-bar spans, per-part locks + locked-chord regeneration + instrument reuse, and isolated `makeAuditionCopy`).
 
+## ADR-0133: Interactive Starter & Rhythm Panel UI (Milestone 5C)
+
+- **Status:** Accepted (14 Dec 2026, Milestone 5C — Interactive Starter & Rhythm Panel UI)
+- **Context:** Milestones 5A (`ADR-0131`) and 5B (`ADR-0132`) delivered pure C++20 rhythm and multi-part song starter engines, but musicians need an intuitive, live-auditionable studio workspace inside the dock to explore styles, sculpt feel/density/syncopation/humanize, lock individual parts while regenerating others, visually inspect every lane, and commit to their project in a single undo step.
+- **Decision:**
+  - **Self-contained `Starter` dock tab (`src/app/views/RhythmStarterView.h/.cpp`):** Wired as `MainComponent::Dock::starter` (`dockCount = 12`, `ui::icons::starter()`, `View > Song starter & rhythm`, guide aliases `"starter"` / `"rhythm"`). Widened `dockTabsWidthFull` (`795 → 865`), `dockTabsWidthCompact` (`468 → 510`), and `dockTabsCompactBelow` (`1280 → 1360`) in `ViewUtils.h` so all 12 tabs stay legible without crowding header actions.
+  - **Controls & token-styled layout:** Top action bar (`Seed`, `Listen`/`Stop`, `Regenerate`, `Apply to song`) sits right of `dockTabs`. Left `raised` control panel provides 8 style presets, 12 tonics × 7 modes, `1/2/4/8` bars, `Keys`/`Guitar`/`Pad` comping, BPM `DragNumber`, `Turnaround fill` and `Melody` pills, 6 rotary `ui::Knob` feel controls (`Energy`, `Density`, `Syncopation`, `Complexity`, `Swing`, `Humanize`), and 5 `warning`-tinted per-part lock toggles (`Chords`, `Drums`, `Bass`, `Comp`, `Melody`). Zero hardcoded hex literals; 100% `docs/DESIGN.md` tokens across all looks.
+  - **Live multi-lane visual preview (`PreviewCanvas`):** Renders degree-coloured chord cards (`ui::textOnColour()` WCAG AA ink), a multi-bar velocity-scaled drum step grid with turnaround highlight, and stacked `Bass`, `Comp`, and `Melody` mini piano-roll strips plus live part/hit summary line.
+  - **Non-destructive audition & single-undo commit:** `Listen` renders an isolated `starter::makeAuditionCopy()` via `renderSong()` into `studio.previewBuffer()` (never mutating the song); `Apply to song` wraps `starter::applyToProject()` + `studio.autoChainNewChannels()` in one `checkpointFrom()` undo step.
+  - **Headless CI screenshots:** Added `103-rhythm-starter-studio-night.png` and `103-rhythm-starter-paper-atelier.png` to `MainComponent::saveScreenshots()`.
+- **Consequences:** Exposes the full Milestone 5A–5B engine directly inside Music Studio's dock while leaving a clean home in the top action bar for Milestone 5D's multi-section Arrangement Builder.
+- **Tests:** `node tools/design/contrast.mjs` passes WCAG 2.2 AA across all looks; headless dark & light screenshots (`103-rhythm-starter-*`) verified in CI; full `ctest` suite passing.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

@@ -720,6 +720,27 @@ namespace ms::ui
             return out;
         }
 
+        juce::Path starter()
+        {
+            // Four rhythmic pulse bars (kick, snare, hat, groove) with a small top-right accent spark.
+            juce::Path out;
+            out.addRoundedRectangle (3.0f, 12.0f, 3.2f, 8.5f, 1.2f);
+            out.addRoundedRectangle (8.2f, 7.5f, 3.2f, 13.0f, 1.2f);
+            out.addRoundedRectangle (13.4f, 10.0f, 3.2f, 10.5f, 1.2f);
+            out.addRoundedRectangle (18.6f, 14.0f, 2.8f, 6.5f, 1.2f);
+            // Small four-point spark above the groove bars
+            out.startNewSubPath (18.0f, 2.5f);
+            out.lineTo (19.0f, 5.5f);
+            out.lineTo (22.0f, 6.5f);
+            out.lineTo (19.0f, 7.5f);
+            out.lineTo (18.0f, 10.5f);
+            out.lineTo (17.0f, 7.5f);
+            out.lineTo (14.0f, 6.5f);
+            out.lineTo (17.0f, 5.5f);
+            out.closeSubPath();
+            return out;
+        }
+
     }
 
     void drawIcon (juce::Graphics& g, const juce::Path& icon, juce::Rectangle<float> box, juce::Colour c, bool filled)

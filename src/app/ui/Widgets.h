@@ -88,6 +88,7 @@ namespace ms::ui
         juce::Path tempo();     ///< a metronome body
         juce::Path sections();  ///< three blocks in a row: song sections
         juce::Path fretboard(); ///< guitar neck: strings, frets and a dot inlay (ADR-0130)
+        juce::Path starter();   ///< song starter / rhythm pulse: 4 rhythmic bars with an accent spark (ADR-0133)
     }
 
     /** Square or wide button with a vector icon and optional label. Toggleable. */

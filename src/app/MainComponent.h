@@ -14,6 +14,7 @@
 #include "views/PatternView.h"
 #include "views/PianoRollView.h"
 #include "views/FretboardView.h"
+#include "views/RhythmStarterView.h"
 #include "views/LooperView.h"
 #include "views/ChordsView.h"
 #include "views/GuidePanel.h"
@@ -35,8 +36,8 @@ namespace ms::app
                                 private juce::Timer
     {
     public:
-        enum class Dock { rack = 0, pianoRoll = 1, fretboard = 2, chords = 3, mixer = 4, takes = 5, audio = 6, looper = 7, score = 8, routing = 9, master = 10 };
-        static constexpr int dockCount = 11;
+        enum class Dock { rack = 0, pianoRoll = 1, fretboard = 2, chords = 3, starter = 4, mixer = 5, takes = 6, audio = 7, looper = 8, score = 9, routing = 10, master = 11 };
+        static constexpr int dockCount = 12;
 
         MainComponent();
         ~MainComponent() override;
@@ -125,6 +126,7 @@ namespace ms::app
         PatternView rack { studio };
         PianoRollView pianoRoll { studio };
         FretboardView fretboard { studio };
+        RhythmStarterView starterView { studio };
         MixerView mixer { studio };
         TakesView takes { studio };
         AudioEditorView audioEditor { studio };
@@ -146,6 +148,7 @@ namespace ms::app
                                    { "Piano", ui::icons::piano(), "Notes of the selected instrument (F7)" },
                                    { "Guitar", ui::icons::fretboard(), "Guitar, bass and ukulele fretboard: scales, voicings, strumming and step-write" },
                                    { "Chords", ui::icons::chords(), "Chord pads and the selected chord on the chord lane" },
+                                   { "Starter", ui::icons::starter(), "Song starter and rhythm engine: generate chords, drums, bass, comping and melody" },
                                    { "Mixer", ui::icons::mixer(), "Channel strips and effects (F9)" },
                                    { "Takes", ui::icons::takes(), "Comp the selected track's takes (F8)" },
                                    { "Audio", ui::icons::wave(), "Edit the selected audio clip's sound (F5)" },

@@ -24,7 +24,7 @@ namespace ms::app
     /** Width of the dock's view switcher, drawn over the left of each docked view's header:
         names and icons when the dock is wide, icons only (names in tooltips) when it is not,
         so each view keeps room for its own header controls (ADR-0079). */
-    inline constexpr int dockTabsWidthFull = 795, dockTabsWidthCompact = 468, dockTabsCompactBelow = 1280;
+    inline constexpr int dockTabsWidthFull = 865, dockTabsWidthCompact = 510, dockTabsCompactBelow = 1360;
     [[nodiscard]] inline int dockTabsWidthFor (int dockWidth) noexcept
     {
         return dockWidth >= dockTabsCompactBelow ? dockTabsWidthFull : dockTabsWidthCompact;
