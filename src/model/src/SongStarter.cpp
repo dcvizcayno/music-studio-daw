@@ -1024,4 +1024,328 @@ namespace ms::model::starter
         copy.changed();
         return totalBeats;
     }
+
+    // ----- Milestone 5D: Variation, Arrangement Builder & Section Transitions (ADR-0134) -----
+
+    const char* arrangementFormName (ArrangementForm form) noexcept
+    {
+        switch (form)
+        {
+            case ArrangementForm::popStandard:   return "Pop standard (60 bars)";
+            case ArrangementForm::clubBuild:     return "Club build (40 bars)";
+            case ArrangementForm::compactSketch: return "Compact sketch (24 bars)";
+        }
+        return "Pop standard (60 bars)";
+    }
+
+    const std::vector<SectionPlan>& arrangementTemplate (ArrangementForm form)
+    {
+        static const std::vector<SectionPlan> pop {
+            // name,          bars, energyD, densD, drums, hatsOnly, bass,  comp,  melody, contrast, fill
+            { "Intro",         4,   -0.28,  -0.25,  false, true,     false, true,  false,  false,    true  },
+            { "Verse 1",       8,   -0.08,  -0.08,  true,  false,    true,  true,  true,   false,    false },
+            { "Pre-Chorus",    4,    0.06,   0.04,  true,  false,    true,  true,  false,  true,     true  },
+            { "Chorus 1",      8,    0.24,   0.20,  true,  false,    true,  true,  true,   false,    true  },
+            { "Verse 2",       8,   -0.02,   0.00,  true,  false,    true,  true,  true,   false,    true  },
+            { "Chorus 2",      8,    0.26,   0.22,  true,  false,    true,  true,  true,   false,    false },
+            { "Bridge",        8,   -0.16,  -0.18,  false, true,     true,  true,  true,   true,     true  },
+            { "Chorus 3",      8,    0.30,   0.25,  true,  false,    true,  true,  true,   false,    true  },
+            { "Outro",         4,   -0.32,  -0.30,  false, true,     false, true,  false,  false,    false }
+        };
+
+        static const std::vector<SectionPlan> club {
+            { "Intro",         8,   -0.25,  -0.22,  true,  false,    false, true,  false,  false,    true  },
+            { "Groove A",      8,    0.05,   0.05,  true,  false,    true,  true,  false,  false,    true  },
+            { "Breakdown",     4,   -0.22,  -0.25,  false, true,     false, true,  true,   true,     true  },
+            { "Drop",          8,    0.28,   0.25,  true,  false,    true,  true,  true,   false,    true  },
+            { "Groove B",      8,    0.18,   0.15,  true,  false,    true,  true,  true,   false,    false },
+            { "Outro",         4,   -0.30,  -0.28,  false, true,     false, true,  false,  false,    false }
+        };
+
+        static const std::vector<SectionPlan> compact {
+            { "Intro",         4,   -0.26,  -0.22,  false, true,     false, true,  false,  false,    true  },
+            { "Verse",         8,   -0.05,  -0.05,  true,  false,    true,  true,  true,   false,    true  },
+            { "Chorus",        8,    0.25,   0.20,  true,  false,    true,  true,  true,   false,    true  },
+            { "Outro",         4,   -0.30,  -0.28,  false, true,     false, true,  false,  false,    false }
+        };
+
+        switch (form)
+        {
+            case ArrangementForm::popStandard:   return pop;
+            case ArrangementForm::clubBuild:     return club;
+            case ArrangementForm::compactSketch: return compact;
+        }
+        return pop;
+    }
+
+    int arrangementTotalBars (ArrangementForm form) noexcept
+    {
+        int total = 0;
+        for (const auto& s : arrangementTemplate (form))
+            total += s.bars;
+        return total;
+    }
+
+    ArrangementResult buildArrangement (Project& song, const Spec& rawSpec,
+                                        const ArrangementOptions& options)
+    {
+        ArrangementResult result;
+        const auto& sections = arrangementTemplate (options.form);
+        if (sections.empty())
+            return result;
+
+        const double startBeat = std::max (0.0, options.startBeat);
+        const double barBeats = song.beatsPerBar() > 0.0 ? song.beatsPerBar() : 4.0;
+        result.startBeat = startBeat;
+        result.endBeat = startBeat;
+
+        Spec baseSpec = rawSpec;
+        baseSpec.energy = std::clamp (baseSpec.energy, 0.0, 1.0);
+        baseSpec.density = std::clamp (baseSpec.density, 0.0, 1.0);
+        baseSpec.syncopation = std::clamp (baseSpec.syncopation, 0.0, 1.0);
+        baseSpec.complexity = std::clamp (baseSpec.complexity, 0.0, 1.0);
+        baseSpec.humanize = std::clamp (baseSpec.humanize, 0.0, 1.0);
+        baseSpec.key.tonic = ((baseSpec.key.tonic % 12) + 12) % 12;
+
+        const auto& sInfo = rhythm::styleInfo (baseSpec.style);
+        const double bpm = baseSpec.bpm > 0.0 ? std::clamp (baseSpec.bpm, 40.0, 260.0) : sInfo.defaultBpm;
+        const double swing = baseSpec.swing >= 0.0 ? std::clamp (baseSpec.swing, 0.0, 1.0) : sInfo.defaultSwing;
+
+        if (options.clearExistingArrangement)
+        {
+            song.tracks.clear();
+            song.markers.clear();
+            if (! options.apply.locks.chords)
+                song.chords.clear();
+        }
+
+        if (options.apply.applyBpm)
+            song.bpm = bpm;
+        if (options.apply.applySwing)
+            song.swing = swing;
+        if (options.apply.applyKey)
+            song.info[SongField::key] = scale::songKeyText (baseSpec.key);
+
+        // Preserve locked chords if requested
+        std::vector<ChordSymbol> lockedChords;
+        if (options.apply.locks.chords && ! song.chords.empty())
+        {
+            const double span = std::max (4.0, clampBars (baseSpec.bars) * 4.0);
+            for (const auto& c : song.chords)
+            {
+                if (c.beat >= 0.0 && c.beat < span - 1e-6)
+                {
+                    ChordSymbol copy = c;
+                    copy.lengthBeats = std::min (copy.lengthBeats, span - copy.beat);
+                    if (copy.lengthBeats >= 0.0625)
+                        lockedChords.push_back (copy);
+                }
+            }
+        }
+
+        // Ensure role-tagged melodic/comp synth instruments exist (reusing existing ones)
+        int instrumentsAdded = 0;
+        static constexpr std::array bassRoles { roles::Role::bass, roles::Role::sub, roles::Role::synthBass };
+        const char* bassPreset = (baseSpec.style == rhythm::Style::metalRock || baseSpec.style == rhythm::Style::house)
+            ? "reese" : "bass";
+        const Id bassInst = ensureSynthPart (song, bassRoles, "Starter Bass", bassPreset, "bass", instrumentsAdded);
+
+        static constexpr std::array keysRoles { roles::Role::keys, roles::Role::piano, roles::Role::organ };
+        static constexpr std::array guitarRoles { roles::Role::acousticGuitar, roles::Role::electricGuitar, roles::Role::pluck };
+        static constexpr std::array padRoles { roles::Role::pad, roles::Role::strings };
+        const char* compTrackLabel = "Starter Keys";
+        const char* compPreset = "keys";
+        const char* compRole = "keys";
+        std::span<const roles::Role> compRoles = keysRoles;
+        if (baseSpec.compInstrument == CompInstrument::guitar)
+        {
+            compTrackLabel = "Starter Guitar";
+            compPreset = "pluck";
+            compRole = "acousticGuitar";
+            compRoles = guitarRoles;
+        }
+        else if (baseSpec.compInstrument == CompInstrument::pad)
+        {
+            compTrackLabel = "Starter Pad";
+            compPreset = "pad";
+            compRole = "pad";
+            compRoles = padRoles;
+        }
+        const Id compInst = ensureSynthPart (song, compRoles, compTrackLabel, compPreset, compRole, instrumentsAdded);
+
+        Id melodyInst = invalidId;
+        if (baseSpec.includeMelody)
+        {
+            static constexpr std::array leadRoles { roles::Role::synthLead, roles::Role::leadGuitar };
+            const char* leadPreset = (baseSpec.style == rhythm::Style::lofiChill || baseSpec.style == rhythm::Style::rnb)
+                ? "bell" : "lead";
+            melodyInst = ensureSynthPart (song, leadRoles, "Starter Melody", leadPreset, "synthLead", instrumentsAdded);
+        }
+
+        // Dedicated arrangement tracks per part
+        const Id drumTrack = song.addTrack ("Starter Drums");
+        const Id bassTrack = song.addTrack ("Starter Bass");
+        const Id compTrack = song.addTrack (compTrackLabel);
+        ++result.tracksCreated;
+        ++result.tracksCreated;
+        ++result.tracksCreated;
+        Id melodyTrack = invalidId;
+        if (baseSpec.includeMelody)
+        {
+            melodyTrack = song.addTrack ("Starter Melody");
+            ++result.tracksCreated;
+        }
+
+        // Clear Chord Lane over the target arrangement range if chords are unlocked
+        const double totalArrBeats = arrangementTotalBars (options.form) * barBeats;
+        if (! options.apply.locks.chords)
+        {
+            std::vector<Id> toRemove;
+            for (const auto& existing : song.chords)
+                if (existing.beat < startBeat + totalArrBeats - 1e-6
+                    && existing.beat + existing.lengthBeats > startBeat + 1e-6)
+                    toRemove.push_back (existing.id);
+            for (Id id : toRemove)
+                (void) harmony::removeChord (song, id);
+        }
+
+        // Build each section in sequence
+        double cursorBeat = startBeat;
+        std::uint32_t sectionIndex = 0;
+
+        for (const auto& sec : sections)
+        {
+            const int secBars = std::clamp (sec.bars, 1, 8);
+            const double secBeats = secBars * barBeats;
+
+            Spec secSpec = baseSpec;
+            secSpec.bars = secBars;
+            secSpec.bpm = bpm;
+            secSpec.swing = swing;
+            secSpec.energy = std::clamp (baseSpec.energy + sec.energyDelta, 0.15, 1.0);
+            secSpec.density = std::clamp (baseSpec.density + sec.densityDelta, 0.15, 1.0);
+            secSpec.turnaroundFill = sec.transitionFill;
+            secSpec.includeMelody = baseSpec.includeMelody && sec.melody;
+            // Keep main progression seed for primary sections, shift deterministically for contrasting sections
+            secSpec.seed = sec.contrastChords ? (baseSpec.seed + 101u + sectionIndex * 17u)
+                                              : (baseSpec.seed + sectionIndex * 7u);
+            if (! lockedChords.empty())
+                secSpec.fixedChords = lockedChords;
+
+            // Keep the main progression identical across Verse/Chorus/Intro unless contrastChords is requested
+            if (! sec.contrastChords && lockedChords.empty())
+            {
+                // Derive the primary progression once from baseSpec.seed and pin it to fixedChords
+                Spec primaryRef = baseSpec;
+                primaryRef.bars = secBars;
+                primaryRef.turnaroundFill = sec.transitionFill;
+                const auto refPack = generate (primaryRef);
+                secSpec.fixedChords = refPack.chords;
+            }
+
+            const auto secPack = generate (secSpec);
+
+            // Section marker
+            if (song.addMarker (cursorBeat, sec.name) != invalidId)
+                ++result.markersAdded;
+
+            // Place section chords onto the Chord Lane (unless locked)
+            if (! options.apply.locks.chords && ! secPack.chords.empty())
+            {
+                for (const auto& c : secPack.chords)
+                {
+                    if (c.beat < secBeats - 1e-6)
+                    {
+                        const double len = std::min (c.lengthBeats, secBeats - c.beat);
+                        if (harmony::placeChord (song, c, cursorBeat + c.beat, len) != invalidId)
+                            ++result.chordsWritten;
+                    }
+                }
+            }
+
+            auto placePartClip = [&] (Id trackId, Id patId)
+            {
+                const Id clipId = song.addPatternClip (trackId, patId, cursorBeat);
+                if (auto* t = song.findTrack (trackId))
+                {
+                    for (auto& clip : t->clips)
+                        if (clip.id == clipId)
+                            clip.lengthBeats = secBeats;
+                }
+                ++result.clipsPlaced;
+            };
+
+            // 1. Drums pattern (full kit OR soft hats/perc only when hatsOnly is set)
+            if (! options.apply.locks.drums && (sec.drums || sec.hatsOnly))
+            {
+                const Id drumPat = song.addPattern (std::string (sec.name) + " Drums");
+                ++result.patternsCreated;
+                rhythm::RhythmPattern drumCopy = secPack.drums;
+                if (! sec.drums && sec.hatsOnly)
+                {
+                    // Strip kick, snare, clap, toms for airy Intro / Bridge / Outro lift
+                    for (auto& [voice, steps] : drumCopy.grid.rows)
+                    {
+                        const bool isHatOrRide = (voice == grooves::Voice::closedHat
+                                                  || voice == grooves::Voice::openHat
+                                                  || voice == grooves::Voice::pedalHat
+                                                  || voice == grooves::Voice::ride
+                                                  || voice == grooves::Voice::shaker);
+                        if (! isHatOrRide)
+                            std::fill (steps.begin(), steps.end(), static_cast<std::uint8_t> (0));
+                    }
+                }
+                rhythm::ApplyOptions rOpt;
+                rOpt.applySwing = false;
+                rOpt.applyBpm = false;
+                rOpt.lockedVoices = options.apply.lockedDrumVoices;
+                rOpt.sampleFor = options.apply.sampleFor;
+                (void) rhythm::applyToProject (song, drumPat, drumCopy, rOpt);
+                placePartClip (drumTrack, drumPat);
+            }
+
+            // 2. Bass pattern
+            if (! options.apply.locks.bass && sec.bass && ! secPack.bassNotes.empty())
+            {
+                const Id bassPat = song.addPattern (std::string (sec.name) + " Bass");
+                ++result.patternsCreated;
+                if (auto* p = song.findPattern (bassPat))
+                    p->lengthSteps = secBars * 16;
+                (void) writeNotes (song, bassPat, bassInst, secPack.bassNotes);
+                placePartClip (bassTrack, bassPat);
+            }
+
+            // 3. Comp pattern (Keys / Guitar / Pad)
+            if (! options.apply.locks.comp && sec.comp && ! secPack.compNotes.empty())
+            {
+                const Id compPat = song.addPattern (std::string (sec.name) + " " + compInstrumentName (baseSpec.compInstrument));
+                ++result.patternsCreated;
+                if (auto* p = song.findPattern (compPat))
+                    p->lengthSteps = secBars * 16;
+                (void) writeNotes (song, compPat, compInst, secPack.compNotes);
+                placePartClip (compTrack, compPat);
+            }
+
+            // 4. Melody pattern
+            if (! options.apply.locks.melody && baseSpec.includeMelody && sec.melody
+                && melodyInst != invalidId && melodyTrack != invalidId && ! secPack.melodyNotes.empty())
+            {
+                const Id melPat = song.addPattern (std::string (sec.name) + " Melody");
+                ++result.patternsCreated;
+                if (auto* p = song.findPattern (melPat))
+                    p->lengthSteps = secBars * 16;
+                (void) writeNotes (song, melPat, melodyInst, secPack.melodyNotes);
+                placePartClip (melodyTrack, melPat);
+            }
+
+            cursorBeat += secBeats;
+            ++result.sectionsBuilt;
+            ++sectionIndex;
+        }
+
+        song.chordLaneShown = true;
+        result.endBeat = cursorBeat;
+        song.changed();
+        return result;
+    }
 }

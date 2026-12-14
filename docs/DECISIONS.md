@@ -1697,6 +1697,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Exposes the full Milestone 5A–5B engine directly inside Music Studio's dock while leaving a clean home in the top action bar for Milestone 5D's multi-section Arrangement Builder.
 - **Tests:** `node tools/design/contrast.mjs` passes WCAG 2.2 AA across all looks; headless dark & light screenshots (`103-rhythm-starter-*`) verified in CI; full `ctest` suite passing.
 
+## ADR-0134: Variation, Arrangement Builder & Section Transitions (Milestone 5D)
+
+- **Status:** Accepted (14 Dec 2026, Milestone 5D — Final Milestone 5 Deliverable)
+- **Context:** Musicians using the interactive Starter & Rhythm panel (`ADR-0133`) can craft a 1–8 bar loop, but turning a loop into a full multi-section song with dynamic energy arcs, drop-outs, contrasting Bridge/Pre-Chorus chords, bar-end drum transitions, and named arrangement markers still required manual copying and pruning.
+- **Decision:**
+  - **Multi-section arrangement templates (`ms::model::starter` in `SongStarter.h/.cpp`):** Added `ArrangementForm` (`popStandard` = 60 bars across 9 sections: Intro → Verse 1 → Pre-Chorus → Chorus 1 → Verse 2 → Chorus 2 → Bridge → Chorus 3 → Outro; `clubBuild` = 40 bars across 6 sections: Intro → Groove A → Breakdown → Drop → Groove B → Outro; `compactSketch` = 24 bars across 4 sections: Intro → Verse → Chorus → Outro), `SectionPlan`, `arrangementTemplate()`, and `arrangementTotalBars()`.
+  - **Per-section variation, drop-outs & transitions (`buildArrangement()`):** Expands any `starter::Spec` in a single edit (`song.changed()` called once) into dedicated per-part arrangement tracks (`Starter Drums`, `Starter Bass`, `Starter Keys/Guitar/Pad`, and optional `Starter Melody`), per-section patterns with energy/density ramps, airy hats-only Intro/Bridge/Outro drop-outs, contrasting chord progressions on Pre-Chorus/Bridge/Breakdown (preserving locked chords when `locks.chords` is enabled), bar-end transition drum fills leading into higher-energy sections, Chord Lane harmonic arc (`song.chordLaneShown = true`), and named section `Marker`s on exact bar boundaries.
+  - **Starter UI integration (`RhythmStarterView.h/.cpp`):** Added the `ARRANGEMENT FORM` selector (`Pop standard (60 bars)`, `Club build (40 bars)`, `Compact sketch (24 bars)`) and top-bar `Build arrangement` action button that wraps `buildArrangement()` + `autoChainNewChannels()` + Song-mode switch in a single undo step (`Ctrl+Z`).
+- **Consequences:** Completes all four steps of **Milestone 5 — Starter / Rhythm Engine (`ADR-0131`–`ADR-0134`)** cleanly on top of Music Studio's hardened audio engine.
+- **Tests:** `tests/model/SongStarterTests.cpp` (full multi-section expansion across all 3 forms verifying exact bar counts, section markers, drop-out discipline, `includeMelody=false`, `startBeat` offsets, and locked-chord preservation) + updated dark/light headless CI screenshots (`103-rhythm-starter-*`).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

@@ -129,4 +129,62 @@ namespace ms::model::starter
         Returns the beats to loop/play (0 on failure). Never call on the real song. */
     double makeAuditionCopy (Project& copy, const StarterPack& pack,
                              const ApplyOptions& options = {}, int repeats = 2);
+
+    // ----- Milestone 5D: Variation, Arrangement Builder & Section Transitions (ADR-0134) -----
+
+    enum class ArrangementForm
+    {
+        popStandard = 0,   ///< Intro(4) -> Verse1(8) -> Pre(4) -> Chorus1(8) -> Verse2(8) -> Chorus2(8) -> Bridge(8) -> Chorus3(8) -> Outro(4) = 60 bars
+        clubBuild = 1,     ///< Intro(8) -> Groove A(8) -> Breakdown(4) -> Drop(8) -> Groove B(8) -> Outro(4) = 40 bars
+        compactSketch = 2  ///< Intro(4) -> Verse(8) -> Chorus(8) -> Outro(4) = 24 bars
+    };
+    inline constexpr int arrangementFormCount = 3;
+
+    [[nodiscard]] const char* arrangementFormName (ArrangementForm) noexcept;
+
+    /** Blueprint for one section inside a generated full-song arrangement. */
+    struct SectionPlan
+    {
+        const char* name = "";
+        int bars = 4;
+        double energyDelta = 0.0;      ///< added to Spec::energy (clamped 0.15..1.0)
+        double densityDelta = 0.0;     ///< added to Spec::density (clamped 0.15..1.0)
+        bool drums = true;             ///< plays drum kit in this section
+        bool hatsOnly = false;         ///< when drums == false and hatsOnly == true, keeps soft hats/perc only
+        bool bass = true;
+        bool comp = true;
+        bool melody = true;
+        bool contrastChords = false;   ///< shifts progression seed for Pre-Chorus / Bridge / Breakdown contrast
+        bool transitionFill = false;   ///< forces turnaround fill on the section's final bar into the next section
+    };
+
+    [[nodiscard]] const std::vector<SectionPlan>& arrangementTemplate (ArrangementForm);
+    [[nodiscard]] int arrangementTotalBars (ArrangementForm) noexcept;
+
+    struct ArrangementOptions
+    {
+        ArrangementForm form = ArrangementForm::popStandard;
+        double startBeat = 0.0;
+        bool clearExistingArrangement = false;
+        ApplyOptions apply;
+    };
+
+    struct ArrangementResult
+    {
+        int sectionsBuilt = 0;
+        int tracksCreated = 0;
+        int patternsCreated = 0;
+        int clipsPlaced = 0;
+        int markersAdded = 0;
+        int chordsWritten = 0;
+        double startBeat = 0.0;
+        double endBeat = 0.0;
+    };
+
+    /** Expands `baseSpec` into a complete multi-section song arrangement with per-section energy
+        ramps, drop-outs, contrasting Bridge/Pre-Chorus progressions, bar-end transition fills,
+        dedicated part tracks, Chord Lane harmonic arc, and section markers — all in a single edit
+        (`song.changed()` called once; caller takes the undo checkpoint). */
+    ArrangementResult buildArrangement (Project& song, const Spec& baseSpec,
+                                        const ArrangementOptions& options = {});
 }

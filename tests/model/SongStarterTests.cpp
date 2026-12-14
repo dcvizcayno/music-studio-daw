@@ -243,3 +243,91 @@ TEST_CASE ("SongStarter makeAuditionCopy builds isolated playback clip without m
     REQUIRE (source.chords == snapshotChords);
     REQUIRE (source.tracks == snapshotTracks);
 }
+
+TEST_CASE ("SongStarter buildArrangement expands into multi-section songs across all 3 forms with markers, drop-outs and fills (ADR-0134)", "[starter][model]")
+{
+    for (auto form : { starter::ArrangementForm::popStandard,
+                       starter::ArrangementForm::clubBuild,
+                       starter::ArrangementForm::compactSketch })
+    {
+        Project song;
+        starter::Spec spec;
+        spec.style = rhythm::Style::popRock;
+        spec.key = { 4, scale::Mode::minor }; // E minor
+        spec.bars = 4;
+        spec.energy = 0.60;
+        spec.density = 0.55;
+        spec.compInstrument = starter::CompInstrument::guitar;
+        spec.includeMelody = true;
+        spec.seed = 5;
+
+        starter::ArrangementOptions opt;
+        opt.form = form;
+        opt.startBeat = 0.0;
+
+        const auto res = starter::buildArrangement (song, spec, opt);
+        const auto& tpl = starter::arrangementTemplate (form);
+        const int expectedBars = starter::arrangementTotalBars (form);
+
+        REQUIRE (res.sectionsBuilt == static_cast<int> (tpl.size()));
+        REQUIRE (res.markersAdded == static_cast<int> (tpl.size()));
+        REQUIRE (res.tracksCreated == 4); // Drums, Bass, Guitar, Melody
+        REQUIRE (res.clipsPlaced > res.sectionsBuilt * 2);
+        REQUIRE (res.chordsWritten >= res.sectionsBuilt * 4);
+        REQUIRE (std::abs (res.endBeat - expectedBars * 4.0) < 1e-6);
+        REQUIRE (song.chordLaneShown);
+        REQUIRE (song.markers.size() == tpl.size());
+        REQUIRE (song.tracks.size() == 4);
+
+        // Verify section markers land on exact cumulative bar boundaries
+        double beat = 0.0;
+        for (size_t i = 0; i < tpl.size(); ++i)
+        {
+            REQUIRE (std::abs (song.markers[i].beat - beat) < 1e-6);
+            REQUIRE (song.markers[i].name == tpl[i].name);
+            beat += tpl[i].bars * 4.0;
+        }
+
+        // Verify drop-out discipline: Intro has no bass clip on Pop/Club/Compact, while Chorus/Drop has bass
+        const auto& bassTrack = song.tracks[1];
+        bool hasBassAtZero = false;
+        for (const auto& clip : bassTrack.clips)
+            if (clip.startBeat < 1.0)
+                hasBassAtZero = true;
+        REQUIRE_FALSE (hasBassAtZero);
+        REQUIRE (! bassTrack.clips.empty());
+    }
+}
+
+TEST_CASE ("SongStarter buildArrangement respects includeMelody=false, startBeat offset, and locked chords (ADR-0134)", "[starter][model]")
+{
+    Project song;
+    // Place a 4-bar locked chord progression on the song
+    const scale::SongKey key { 0, scale::Mode::major };
+    (void) harmony::placeChord (song, harmony::diatonic (0, 3), 0.0, 4.0);
+    (void) harmony::placeChord (song, harmony::diatonic (3, 3), 4.0, 4.0);
+    (void) harmony::placeChord (song, harmony::diatonic (4, 3), 8.0, 4.0);
+    (void) harmony::placeChord (song, harmony::diatonic (0, 3), 12.0, 4.0);
+    const auto lockedSnapshot = song.chords;
+
+    starter::Spec spec;
+    spec.style = rhythm::Style::house;
+    spec.key = key;
+    spec.bars = 4;
+    spec.compInstrument = starter::CompInstrument::keys;
+    spec.includeMelody = false;
+    spec.seed = 12;
+
+    starter::ArrangementOptions opt;
+    opt.form = starter::ArrangementForm::compactSketch;
+    opt.startBeat = 16.0;
+    opt.apply.locks.chords = true;
+
+    const auto res = starter::buildArrangement (song, spec, opt);
+    REQUIRE (res.tracksCreated == 3); // Drums, Bass, Keys (no Melody track)
+    REQUIRE (res.chordsWritten == 0); // Locked chords untouched
+    REQUIRE (song.chords == lockedSnapshot);
+    REQUIRE (std::abs (res.startBeat - 16.0) < 1e-6);
+    REQUIRE (std::abs (res.endBeat - (16.0 + 24.0 * 4.0)) < 1e-6);
+    REQUIRE (song.markers.front().beat == 16.0);
+}

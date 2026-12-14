@@ -45,6 +45,7 @@ namespace ms::app
         void toggleAudition();
         void stopAudition();
         void applyPackToSong();
+        void buildArrangementInSong();
         [[nodiscard]] model::starter::Spec buildSpec() const;
         [[nodiscard]] model::starter::PartLocks currentLocks() const noexcept;
         [[nodiscard]] model::starter::ApplyOptions buildApplyOptions() const;
@@ -63,6 +64,7 @@ namespace ms::app
         juce::TextButton listenButton { "Listen" };
         juce::TextButton regenerateButton { "Regenerate" };
         juce::TextButton applyButton { "Apply to song" };
+        juce::TextButton buildArrButton { "Build arrangement" };
         ui::DragNumber seedNumber { 1.0, 9999.0, 1.0, 0 };
 
         // Left control panel — Musical selectors
@@ -71,6 +73,7 @@ namespace ms::app
         juce::ComboBox modeBox;
         juce::ComboBox barsBox;
         juce::ComboBox compBox;
+        juce::ComboBox formBox;
         ui::DragNumber bpmNumber { 40.0, 240.0, 1.0, 0 };
         ui::PillToggle fillToggle { "Turnaround fill", ui::colour::accent };
         ui::PillToggle melodyToggle { "Melody", ui::colour::accent };
@@ -96,6 +99,7 @@ namespace ms::app
         juce::Rectangle<int> controlPanelArea;
         juce::Rectangle<int> selectorLabelArea;
         juce::Rectangle<int> knobArea;
+        juce::Rectangle<int> formHeaderArea;
         juce::Rectangle<int> locksHeaderArea;
         juce::Rectangle<int> statusArea;
 
