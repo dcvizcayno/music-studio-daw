@@ -1529,6 +1529,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Not changed:** Offline export does not go through the guard, so a 32-bit float export can still hold peaks over 0 dBFS; the master limiter and Release Check cover export. DC is not filtered: a DC blocker would not be bit-transparent.
 - **Consequences:** A broken signal costs at most 2 ms of clamped audio before silence. A song that keeps producing NaN stays silent and keeps the mark lit until it is fixed.
 
+## ADR-0123: MrTone EQ (transformer-balanced active Baxandall EQ & scalable effect editors)
+
+- **Status:** Accepted (14 Dec 2026). Approved by the project owner.
+- **Decision:**
+  - **Built-in effect (`EffectType::mrToneEq`, id `"mrToneEq"`, display name `"MrTone EQ"`):** Implemented in `ms_dsp` (`MrToneEq.h/.cpp`) as a stereo transformer-balanced active Baxandall tone shaper running 4× oversampled via a shared `detail::Oversampler4` (extracted from `Effects.cpp`, 65-tap linear-phase Blackman-windowed sinc, 16 samples latency automatically compensated by mixer APDC).
+  - **Signal order:** Input transformer (subsonic ~16 Hz HPF, gentle ultrasonic rolloff, subtle low-level iron coloration) -> Glide-smoothed gain-compensated `IN` drive (`-18..+18 dB`) -> active 1st-order Baxandall low shelf (`50–400 Hz`, `±16 dB`) and high shelf (`3–10 kHz`, `±16 dB`) with exact boost/cut symmetry and uncramped high-frequency response at 4× rate -> output transformer (odd-harmonic core saturation, speaker-safe bounded even-harmonic asymmetry, LF-weighted magnetic flux thickening, 5 Hz DC block) -> matched `1 / IN` compensation -> 4× downsample -> fully clean `OUT` trim (`-18..+18 dB`). `POWER` maps directly to `model::Effect::bypassed`.
+  - **Scalable custom UI (`MrToneEqView`):** Horizontal rack-proportioned custom editor (`640 × 180` logical base) strictly using `docs/DESIGN.md` tokens across all looks, with an aspect-locked `50%–200%` bottom-right corner resize handle, live zoom badge, quick-scale context menu, and built-in presets (`BuiltInPresets.cpp`).
+  - **Size persistence & duplication:** Added optional `windowScale` (`0.5..2.0`, `0 = default`) to `model::Effect` and `.mssong` JSON (`ProjectFile.cpp`). Duplicating an effect (`routing::copyEffect`) automatically preserves `windowScale`; new instances open at the user's saved default scale (`setup::key::mrToneDefaultScale` in `app.settings`, default `100%`), configurable directly from the resize handle context menu.
+- **Consequences:** Music Studio gains a musical, alias-free Baxandall mastering/bus tone shaper with authentic input-to-output-transformer gain staging and a reusable scalable-window pattern for future built-in effects, with zero changes to existing `.mssong` compatibility.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

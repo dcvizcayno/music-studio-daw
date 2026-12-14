@@ -373,6 +373,9 @@ namespace ms::model
         /** Where its editor window was last (ADR-0088), screen pixels; -1 = never opened. Saved with
             the song so editors reopen where they were. */
         int windowX = -1, windowY = -1;
+        /** Editor GUI scale factor (0.5..2.0) for scalable built-in editors such as MrTone EQ
+            (ADR-0123); 0 = use default scale. Preserved when duplicating an effect. */
+        float windowScale = 0.0f;
 
         [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
     };

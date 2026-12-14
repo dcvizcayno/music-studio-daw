@@ -11,6 +11,7 @@
 #include <algorithm>
 
 #include <cmath>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ms;
@@ -1467,4 +1468,37 @@ TEST_CASE ("The owner's articulation map reads as written (ADR-0106)", "[songfil
     juce::StringArray none;
     CHECK_FALSE (app::articulationMaps::parse ("[1,2]", none));
     CHECK (none.size() == 1);
+}
+
+TEST_CASE ("Effect windowScale round-trips, omits default, and clamps out-of-range values (ADR-0123)", "[songfile][effects]")
+{
+    model::Project original;
+    const auto idA = original.addEffect (0, "mrToneEq");
+    const auto idB = original.addEffect (0, "mrToneEq");
+    auto* a = original.findEffect (idA);
+    auto* b = original.findEffect (idB);
+    REQUIRE (a != nullptr);
+    REQUIRE (b != nullptr);
+    a->windowScale = 1.45f;
+    a->params["lowGain"] = 4.5f;
+    a->params["input"] = 8.0f;
+    b->windowScale = 0.0f;   // unset default: omitted from JSON
+
+    const auto json = app::projectToJson (original);
+    CHECK (json.contains ("\"windowScale\""));
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.mixer[0].effects.size() == 2);
+    CHECK (loaded.mixer[0].effects[0].type == "mrToneEq");
+    CHECK (loaded.mixer[0].effects[0].windowScale == Catch::Approx (1.45f).margin (0.001f));
+    CHECK (loaded.mixer[0].effects[0].params.at ("lowGain") == Catch::Approx (4.5f));
+    CHECK (loaded.mixer[0].effects[0].params.at ("input") == Catch::Approx (8.0f));
+    CHECK (loaded.mixer[0].effects[1].windowScale == 0.0f);
+
+    // Out-of-range scales in hand-edited song files clamp cleanly to 0.5..2.0.
+    const auto clampedJson = json.replace ("1.45", "5.0");
+    model::Project clamped;
+    REQUIRE (app::projectFromJson (clampedJson, clamped).ok());
+    CHECK (clamped.mixer[0].effects[0].windowScale == Catch::Approx (2.0f));
 }

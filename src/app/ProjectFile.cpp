@@ -121,6 +121,8 @@ namespace ms::app
                     juce::Array<var> at { e.windowX, e.windowY };   // editor window position (ADR-0088)
                     set (eo, "window", at);
                 }
+                if (e.windowScale > 0.0f && std::isfinite (e.windowScale))
+                    set (eo, "windowScale", std::clamp (e.windowScale, 0.5f, 2.0f));
                 if (routing && e.sidechain > 0)
                     set (eo, "sidechain", e.sidechain);
                 auto params = obj();
@@ -218,6 +220,12 @@ namespace ms::app
                     {
                         e.windowX = std::clamp (static_cast<int> (static_cast<double> ((*at)[0])), 0, 30000);
                         e.windowY = std::clamp (static_cast<int> (static_cast<double> ((*at)[1])), 0, 30000);
+                    }
+                    if (ev.hasProperty ("windowScale") && isNumber (ev["windowScale"]))
+                    {
+                        const auto sc = static_cast<double> (ev["windowScale"]);
+                        if (std::isfinite (sc) && sc > 0.0)
+                            e.windowScale = static_cast<float> (std::clamp (sc, 0.5, 2.0));
                     }
                     e.sidechain = routing ? static_cast<int> (num (ev["sidechain"], -1.0)) : -1;
                     if (auto* params = ev["params"].getDynamicObject())

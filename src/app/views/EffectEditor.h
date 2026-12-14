@@ -21,6 +21,8 @@ namespace ms::app
             plugin effect (ADR-0088). Several stay open at once, above the app; an editor already
             open comes to the front. It reopens where it was last, else near `anchor`. */
         static void open (Studio&, model::Id effectId, juce::Component& anchor);
+        /** Closes one built-in effect window if open (used when the effect is removed or undone). */
+        static void close (model::Id effectId);
         /** Closes every built-in effect window (a new or opened song, quitting). */
         static void closeAll();
         /** Effects whose window is open. */

@@ -640,3 +640,22 @@ TEST_CASE ("A record track takes the recording whichever track is selected (ADR-
     CHECK (p.findTrack (rec2)->name == "Record 2");
     CHECK (routing::recordTarget (p, rec2) == rec2);          // the selected armed record track
 }
+
+TEST_CASE ("Duplicating an effect preserves its editor windowScale (ADR-0123)", "[routing][effects]")
+{
+    Project p;
+    const auto id = p.addEffect (0, "mrToneEq");
+    auto* orig = p.findEffect (id);
+    REQUIRE (orig != nullptr);
+    orig->windowScale = 1.5f;
+    orig->params["input"] = 9.0f;
+
+    const auto dupId = routing::copyEffect (p, 0, 0, 1);
+    REQUIRE (dupId != invalidId);
+    const auto* dup = p.findEffect (dupId);
+    REQUIRE (dup != nullptr);
+    CHECK (dup->id != id);
+    CHECK (dup->type == "mrToneEq");
+    CHECK (dup->windowScale == 1.5f);
+    CHECK (dup->params.at ("input") == 9.0f);
+}

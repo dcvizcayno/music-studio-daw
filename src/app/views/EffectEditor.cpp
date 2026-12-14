@@ -1,5 +1,6 @@
 #include "EffectEditor.h"
 #include "EffectPresetView.h"
+#include "MrToneEqView.h"
 #include "StudioEqView.h"
 
 #include <map>
@@ -158,20 +159,50 @@ namespace ms::app
 
     namespace
     {
+        struct WindowResizeSpec
+        {
+            bool resizable = false;
+            int minWidth = 0, minHeight = 0, maxWidth = 4096, maxHeight = 4096;
+            double fixedAspect = 0.0;
+            int scaleBaseWidth = 0, scaleBaseHeight = 0;
+        };
+
         /** A built-in effect's editor window (ADR-0088). It remembers where it was in the effect,
-            so the song reopens it there. */
+            and for scalable editors (ADR-0123) remembers its GUI scale too, so the song reopens it
+            at the same place and size and duplicating the effect carries the scale over. */
         class EffectWindow final : public juce::DocumentWindow
         {
         public:
-            EffectWindow (Studio& s, model::Id id, const juce::String& title, std::unique_ptr<juce::Component> content, bool resizable)
-                : juce::DocumentWindow (title, colour::panel, juce::DocumentWindow::closeButton), studio (s), effectId (id)
+            EffectWindow (Studio& s, model::Id id, const juce::String& title, std::unique_ptr<juce::Component> content, WindowResizeSpec spec)
+                : juce::DocumentWindow (title, colour::panel, juce::DocumentWindow::closeButton),
+                  studio (s), effectId (id), resizeSpec (spec)
             {
                 setUsingNativeTitleBar (true);
                 setContentOwned (content.release(), true);
-                setResizable (resizable, false);
-                if (resizable)
-                    setResizeLimits (StudioEqView::minWidth, StudioEqView::minHeight, 4096, 4096);
+                setResizable (resizeSpec.resizable, false);
+                if (resizeSpec.resizable)
+                {
+                    setResizeLimits (resizeSpec.minWidth, resizeSpec.minHeight, resizeSpec.maxWidth, resizeSpec.maxHeight);
+                    if (resizeSpec.fixedAspect > 0.0)
+                        if (auto* c = getConstrainer())
+                            c->setFixedAspectRatio (resizeSpec.fixedAspect);
+                }
                 setAlwaysOnTop (true);
+            }
+
+            void applyScale (float scale)
+            {
+                if (resizeSpec.scaleBaseWidth <= 0 || resizeSpec.scaleBaseHeight <= 0)
+                    return;
+                const float clamped = MrToneEqView::clampScale (scale);
+                const int w = juce::roundToInt (static_cast<float> (resizeSpec.scaleBaseWidth) * clamped);
+                const int h = juce::roundToInt (static_cast<float> (resizeSpec.scaleBaseHeight) * clamped);
+                applyingScale = true;
+                const auto border = getContentComponentBorder();
+                setSize (w + border.getLeftAndRight(), h + border.getTopAndBottom());
+                applyingScale = false;
+                if (auto* e = studio.project().findEffect (effectId))
+                    e->windowScale = clamped;   // a view size: no undo step
             }
 
             void closeButtonPressed() override;
@@ -185,8 +216,20 @@ namespace ms::app
                 }
             }
 
+            void resized() override
+            {
+                juce::DocumentWindow::resized();
+                if (applyingScale || resizeSpec.scaleBaseWidth <= 0 || ! isVisible())
+                    return;
+                if (auto* content = getContentComponent())
+                    if (auto* e = studio.project().findEffect (effectId))
+                        e->windowScale = MrToneEqView::clampScale (static_cast<float> (content->getWidth()) / static_cast<float> (resizeSpec.scaleBaseWidth));
+            }
+
             Studio& studio;
             const model::Id effectId;
+            const WindowResizeSpec resizeSpec;
+            bool applyingScale = false;
         };
 
         std::map<model::Id, std::unique_ptr<EffectWindow>>& effectWindows()
@@ -238,22 +281,57 @@ namespace ms::app
                                    : "Ch " + juce::String (ch) + (ch > 0 && ch < static_cast<int> (mixer.size())
                                                                       ? "  " + juce::String::fromUTF8 (mixer[static_cast<size_t> (ch)].name.c_str()) : juce::String());
         const auto wx = e->windowX, wy = e->windowY;
-        // The Studio EQ opens its large window (ADR-0107); every other effect its parameter list.
-        const bool bigEq = *type == dsp::EffectType::studioEq;
+        const auto savedScale = e->windowScale;
+        // Studio EQ opens its curve window (ADR-0107), MrTone EQ its scalable Baxandall editor
+        // (ADR-0123), and every other built-in effect its parameter card.
         std::unique_ptr<juce::Component> content;
-        if (bigEq)
+        WindowResizeSpec resizeSpec;
+        MrToneEqView* mrToneRaw = nullptr;
+        if (*type == dsp::EffectType::studioEq)
         {
             content = std::make_unique<StudioEqView> (studio, effectId);
             content->setSize (StudioEqView::defaultWidth, StudioEqView::defaultHeight);
+            resizeSpec.resizable = true;
+            resizeSpec.minWidth = StudioEqView::minWidth;
+            resizeSpec.minHeight = StudioEqView::minHeight;
+        }
+        else if (*type == dsp::EffectType::mrToneEq)
+        {
+            auto view = std::make_unique<MrToneEqView> (studio, effectId);
+            mrToneRaw = view.get();
+            const float initialScale = savedScale > 0.0f ? MrToneEqView::clampScale (savedScale) : MrToneEqView::loadDefaultScale();
+            view->setSize (juce::roundToInt (static_cast<float> (MrToneEqView::baseWidth) * initialScale),
+                           juce::roundToInt (static_cast<float> (MrToneEqView::baseHeight) * initialScale));
+            content = std::move (view);
+            resizeSpec.resizable = true;
+            resizeSpec.minWidth = juce::roundToInt (static_cast<float> (MrToneEqView::baseWidth) * MrToneEqView::minScale);
+            resizeSpec.minHeight = juce::roundToInt (static_cast<float> (MrToneEqView::baseHeight) * MrToneEqView::minScale);
+            resizeSpec.maxWidth = juce::roundToInt (static_cast<float> (MrToneEqView::baseWidth) * MrToneEqView::maxScale);
+            resizeSpec.maxHeight = juce::roundToInt (static_cast<float> (MrToneEqView::baseHeight) * MrToneEqView::maxScale);
+            resizeSpec.fixedAspect = static_cast<double> (MrToneEqView::baseWidth) / static_cast<double> (MrToneEqView::baseHeight);
+            resizeSpec.scaleBaseWidth = MrToneEqView::baseWidth;
+            resizeSpec.scaleBaseHeight = MrToneEqView::baseHeight;
         }
         else
             content = std::make_unique<EffectEditor> (studio, effectId);
         auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  ·  " + where,
-                                                      std::move (content), bigEq);
+                                                      std::move (content), resizeSpec);
+        if (mrToneRaw != nullptr)
+        {
+            auto* winPtr = window.get();
+            mrToneRaw->onScaleRequested = [winPtr] (float sc) { winPtr->applyScale (sc); };
+        }
         const auto area = juce::Desktop::getInstance().getDisplays().getTotalBounds (true);
         juce::Point<int> at;
         if (wx >= 0 && wy >= 0 && area.contains (wx + 40, wy + 20))
+        {
             at = { wx, wy };
+            // When opening a duplicated effect whose window position matches an already-open editor,
+            // nudge it diagonally so both windows stay visible.
+            for (const auto& [otherId, otherWin] : all)
+                if (otherWin != nullptr && std::abs (otherWin->getX() - at.x) < 12 && std::abs (otherWin->getY() - at.y) < 12)
+                    at += { 28, 28 };
+        }
         else
         {
             // Beside the slot that opened it, each further window a step right and down.
@@ -266,6 +344,11 @@ namespace ms::app
         window->setVisible (true);
         window->toFront (true);
         all[effectId] = std::move (window);
+    }
+
+    void EffectEditor::close (model::Id effectId)
+    {
+        closeLater (effectId);
     }
 
     void EffectEditor::closeAll()
