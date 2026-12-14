@@ -4,10 +4,12 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <numbers>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace ms::dsp;
@@ -454,4 +456,31 @@ TEST_CASE ("Studio EQ stays finite and recovers after a NaN input sample", "[dsp
         CHECK (std::isfinite (l[static_cast<size_t> (i)]));
         CHECK (std::isfinite (r[static_cast<size_t> (i)]));
     }
+}
+
+TEST_CASE ("Studio EQ linear phase re-designs off the audio thread and installs the updated curve (ADR-0127)", "[dsp][studioEq][threads]")
+{
+    using studioEq::Shape;
+    auto values = withFree (0, Shape::bell, 1000.0f, 0.0f, 1.0f);
+    values[static_cast<size_t> (studioEq::linearPhaseIndex)] = 1.0f;
+    auto fx = eqWith (values);
+
+    // Warm up initial synchronous design (flat 0 dB).
+    std::vector<float> bufL (512, 0.0f), bufR (512, 0.0f);
+    for (int b = 0; b < 8; ++b)
+        fx->process (bufL.data(), bufR.data(), 512, nullptr, nullptr, 120.0);
+
+    // Move band 0 to +9 dB: triggers off-audio-thread redesign without blocking.
+    fx->setParam (studioEq::freeGainIndex (0), 9.0f);
+    for (int b = 0; b < 8; ++b)   // advance past the 30 ms throttle so the async job submits
+        fx->process (bufL.data(), bufR.data(), 512, nullptr, nullptr, 120.0);
+
+    // Wait briefly for the background worker to finish computing the new partitions, then pump audio to install.
+    for (int wait = 0; wait < 50; ++wait)
+    {
+        std::this_thread::sleep_for (std::chrono::milliseconds (5));
+        fx->process (bufL.data(), bufR.data(), 256, nullptr, nullptr, 120.0);
+    }
+
+    CHECK (sineGainDb (*fx, 1000.0) == Approx (9.0f).margin (0.5));
 }

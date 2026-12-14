@@ -649,3 +649,95 @@ TEST_CASE ("Level and mix changes glide instead of stepping", "[dsp][fx]")
         CHECK (peak (before + after - 960, before + after) - peak (before - 960, before) == Catch::Approx (-12.0f).margin (0.5f));
     }
 }
+
+TEST_CASE ("Saturator 4x oversampling crushes high-frequency aliasing and reports latency (ADR-0127)", "[dsp][fx]")
+{
+    auto run10k = [] (bool oversample, int& latency)
+    {
+        auto fx = make (EffectType::saturator);
+        set (*fx, "drive", 12.0f);
+        set (*fx, "tone", 20000.0f);
+        set (*fx, "output", 0.0f);
+        set (*fx, "mix", 1.0f);
+        set (*fx, "oversample", oversample ? 1.0f : 0.0f);
+        latency = fx->latencySamples();
+        auto s = sine (48000.0, 0.25, 10000.0, 0.5f);
+        run (*fx, s);
+        return toneDb (s.l, 18000.0) - toneDb (s.l, 10000.0);
+    };
+    int latPlain = -1, latOver = -1;
+    const auto aliasPlain = run10k (false, latPlain);
+    const auto aliasOver = run10k (true, latOver);
+    INFO ("Saturator 18 kHz fold-back plain=" << aliasPlain << " dB, 4x=" << aliasOver << " dB");
+    CHECK (latPlain == 0);
+    CHECK (latOver == 16);
+    CHECK (aliasOver < aliasPlain - 35.0);
+}
+
+TEST_CASE ("Limiter attack ramps smoothly across lookahead without overshooting ceiling (ADR-0127)", "[dsp][fx]")
+{
+    auto fx = make (EffectType::limiter, 48000.0);
+    set (*fx, "ceiling", -1.0f);
+    set (*fx, "gain", 0.0f);
+    set (*fx, "release", 60.0f);
+
+    // Steady 0.4 DC signal with a loud 3.0 burst starting at sample 1200 (exits limiter at 1287).
+    // In the lookahead region before sample 1287, a 1-sample attack slammed gain from 1.0 -> 0.30
+    // instantaneously (~0.28 step = -11 dBFS). The 1.5 ms lookahead ramp keeps each step < 0.006.
+    Stereo dc (4800);
+    for (size_t i = 0; i < dc.l.size(); ++i)
+        dc.l[i] = dc.r[i] = (i >= 1200 && i < 1600) ? 3.0f : 0.4f;
+    run (*fx, dc);
+    CHECK (peakDb (dc.l) <= -1.0f + 0.02f);
+    float preBurstJump = 0.0f;
+    for (size_t i = 1150; i < 1285; ++i)
+        preBurstJump = std::max (preBurstJump, std::fabs (dc.l[i] - dc.l[i - 1]));
+    INFO ("Limiter lookahead preBurstJump=" << preBurstJump);
+    CHECK (preBurstJump < 0.008f);   // < -42 dBFS smooth lookahead ramp (was ~0.28 / -11 dBFS)
+
+    // Smooth zero-crossing burst on a 100 Hz sine (zero input discontinuity): ceiling + smooth everywhere.
+    fx->reset();
+    Stereo s (4800);
+    for (size_t i = 0; i < s.l.size(); ++i)
+    {
+        // 960 is an exact zero crossing of 100 Hz @ 48 kHz (2 full cycles).
+        const float amp = (i >= 960 && i < 1440) ? 3.0f : 0.25f;
+        s.l[i] = s.r[i] = amp * static_cast<float> (std::sin (twoPi * 100.0 * static_cast<double> (i) / 48000.0));
+    }
+    run (*fx, s);
+    CHECK (peakDb (s.l) <= -1.0f + 0.02f);
+    float maxSineJump = 0.0f;
+    for (size_t i = 200; i < 2000; ++i)
+        maxSineJump = std::max (maxSineJump, std::fabs (s.l[i] - s.l[i - 1]));
+    INFO ("Limiter zero-crossing sine maxJump=" << maxSineJump);
+    CHECK (maxSineJump < 0.045f);
+}
+
+TEST_CASE ("Compressor mix glides smoothly without a step discontinuity (ADR-0127)", "[dsp][fx]")
+{
+    constexpr double sr = 48000.0;
+    auto fx = make (EffectType::compressor, sr);
+    set (*fx, "threshold", -36.0f);
+    set (*fx, "ratio", 20.0f);
+    set (*fx, "attack", 0.5f);
+    set (*fx, "mix", 0.0f);
+
+    constexpr int before = 480 * 10 + 120, after = 4800;
+    auto s = sine (sr, (before + after) / sr + 0.001, 100.0, 0.5f);
+    auto process = [&] (int from, int count) {
+        for (int at = from; at < from + count; at += 512)
+            fx->process (s.l.data() + at, s.r.data() + at, std::min (512, from + count - at), nullptr, nullptr, 120.0);
+    };
+    process (0, before);
+    set (*fx, "mix", 1.0f);
+    process (before, after);
+
+    auto biggestJump = [&] (int from, int to) {
+        float j = 0.0f;
+        for (int i = from + 1; i < to; ++i)
+            j = std::max (j, std::fabs (s.l[static_cast<size_t> (i)] - s.l[static_cast<size_t> (i - 1)]));
+        return j;
+    };
+    const auto steady = biggestJump (before - 960, before);
+    CHECK (biggestJump (before - 1, before + 240) <= steady * 1.6f);
+}

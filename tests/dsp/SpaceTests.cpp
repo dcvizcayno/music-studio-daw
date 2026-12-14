@@ -282,3 +282,73 @@ TEST_CASE ("Return-bus presets are complete and linked", "[dsp][space][presets]"
         }
     CHECK (throws == 2);   // the two throw delays start with the send off
 }
+
+TEST_CASE ("Space mix glides smoothly and Echo blocks feedback DC across sample rates (ADR-0127)", "[dsp][space]")
+{
+    SECTION ("Space reverb mix step glides smoothly instead of clicking")
+    {
+        auto fx = make (EffectType::spaceReverb, { { space::mixIndex, 0.0f }, { space::decayIndex, 2.0f } });
+        constexpr int before = 480 * 10 + 120, after = 4800;
+        std::vector<float> l (before + after, 0.0f), r (before + after, 0.0f);
+        for (int i = 0; i < before + after; ++i)
+            l[static_cast<size_t> (i)] = r[static_cast<size_t> (i)] = 0.4f * std::sin (2.0f * 3.14159265f * 100.0f * static_cast<float> (i) / static_cast<float> (sr));
+        auto step = [&] (int from, int count) {
+            for (int at = from; at < from + count; at += 512)
+                fx->process (l.data() + at, r.data() + at, std::min (512, from + count - at), nullptr, nullptr, 120.0);
+        };
+        step (0, before);
+        fx->setParam (space::mixIndex, 1.0f);
+        step (before, after);
+
+        auto biggestJump = [&] (int from, int to) {
+            float j = 0.0f;
+            for (int i = from + 1; i < to; ++i)
+                j = std::max (j, std::fabs (l[static_cast<size_t> (i)] - l[static_cast<size_t> (i - 1)]));
+            return j;
+        };
+        const auto steady = biggestJump (before - 960, before);
+        CHECK (biggestJump (before - 1, before + 240) <= steady * 2.0f);
+    }
+
+    SECTION ("Echo feedback loop blocks DC accumulation under high feedback and drive")
+    {
+        auto fx = make (EffectType::echoDelay, { { echo::modeIndex, 0.0f }, { echo::syncIndex, 0.0f }, { echo::msLeftIndex, 30.0f },
+                                                 { echo::feedbackIndex, 0.9f }, { echo::saturationIndex, 1.0f }, { echo::mixIndex, 1.0f } });
+        std::vector<float> dcBurst (static_cast<size_t> (sr * 0.5), 0.35f);
+        const auto s = run (*fx, dcBurst, 2.0);
+        REQUIRE (allFinite (s));
+        double sum = 0.0;
+        const size_t from = static_cast<size_t> (sr * 1.0);
+        for (size_t i = from; i < s.l.size(); ++i)
+            sum += s.l[i];
+        const double meanDc = std::abs (sum / static_cast<double> (s.l.size() - from));
+        CHECK (meanDc < 0.01);
+    }
+
+    SECTION ("Space Spring and Echo Lo-fi stay bounded at 96 kHz and 192 kHz")
+    {
+        for (const double rate : { 96000.0, 192000.0 })
+        {
+            auto spring = createEffect (EffectType::spaceReverb);
+            spring->setParam (space::typeIndex, 4.0f);   // Spring
+            spring->setParam (space::mixIndex, 1.0f);
+            spring->prepare (rate, 512);
+            auto lofi = createEffect (EffectType::echoDelay);
+            lofi->setParam (echo::characterIndex, 3.0f);   // Lo-fi
+            lofi->setParam (echo::feedbackIndex, 0.8f);
+            lofi->setParam (echo::mixIndex, 1.0f);
+            lofi->prepare (rate, 512);
+
+            const auto n = static_cast<size_t> (rate * 0.25);
+            std::vector<float> l (n, 0.0f), r (n, 0.0f);
+            l[0] = r[0] = 0.8f;
+            for (size_t at = 0; at < n; at += 512)
+            {
+                const auto len = static_cast<int> (std::min<size_t> (512, n - at));
+                spring->process (l.data() + at, r.data() + at, len, nullptr, nullptr, 120.0);
+                lofi->process (l.data() + at, r.data() + at, len, nullptr, nullptr, 120.0);
+            }
+            CHECK (allFinite ({ l, r }));
+        }
+    }
+}

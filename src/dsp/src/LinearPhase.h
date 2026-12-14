@@ -22,6 +22,7 @@ namespace ms::dsp::detail
         static constexpr int latency = Taps / 2 + Block;
         static constexpr int fftSize = 2 * Block;
         static constexpr int partitions = Taps / Block;
+        static constexpr size_t partitionStorageSize = static_cast<size_t> (partitions) * static_cast<size_t> (2 * fftSize);
 
         void allocate()
         {
@@ -40,6 +41,8 @@ namespace ms::dsp::detail
         }
 
         [[nodiscard]] bool allocated() const noexcept { return ! filter.empty(); }
+        [[nodiscard]] bool hasDesign() const noexcept { return everDesigned; }
+        void clearDesign() noexcept { everDesigned = false; fading = false; }
 
         void reset() noexcept
         {
@@ -50,33 +53,36 @@ namespace ms::dsp::detail
             slot = 0;
         }
 
-        /** Designs the filter from `gainAt (hz)` (a linear gain) at this sample rate. */
+        /** Pure off-audio-thread filter design (ADR-0127): computes partitioned FFTs into
+            `outPartitions` using caller-owned scratch vectors (no shared state, no allocations). */
         template <typename GainAt>
-        void setResponse (GainAt&& gainAt, double sampleRate) noexcept
+        static void computePartitions (GainAt&& gainAt, double sampleRate,
+                                       std::vector<float>& outPartitions,
+                                       std::vector<float>& scratchDesign,
+                                       std::vector<float>& scratchFrame) noexcept
         {
-            if (! allocated())
+            if (outPartitions.size() != partitionStorageSize
+                || scratchDesign.size() != static_cast<size_t> (2 * Taps)
+                || scratchFrame.size() != static_cast<size_t> (2 * fftSize))
                 return;
             // Zero-phase spectrum (real and even), then its impulse: the inverse of a real, even
             // spectrum is the forward transform divided by its length.
             for (int k = 0; k <= Taps / 2; ++k)
             {
                 const auto g = static_cast<float> (gainAt (static_cast<double> (k) * sampleRate / Taps));
-                design[static_cast<size_t> (2 * k)] = g;
-                design[static_cast<size_t> (2 * k + 1)] = 0.0f;
+                scratchDesign[static_cast<size_t> (2 * k)] = g;
+                scratchDesign[static_cast<size_t> (2 * k + 1)] = 0.0f;
                 if (k > 0 && k < Taps / 2)
                 {
-                    design[static_cast<size_t> (2 * (Taps - k))] = g;
-                    design[static_cast<size_t> (2 * (Taps - k) + 1)] = 0.0f;
+                    scratchDesign[static_cast<size_t> (2 * (Taps - k))] = g;
+                    scratchDesign[static_cast<size_t> (2 * (Taps - k) + 1)] = 0.0f;
                 }
             }
-            spectrum::fft (design, Taps);
+            spectrum::fft (scratchDesign, Taps);
             // Centre the impulse at Taps / 2 and window it (Blackman), so it is causal and smooth.
-            std::copy (filter.begin(), filter.end(), previous.begin());
-            fading = everDesigned;
-            everDesigned = true;
             for (int p = 0; p < partitions; ++p)
             {
-                auto* spec = filter.data() + static_cast<size_t> (p) * static_cast<size_t> (2 * fftSize);
+                auto* spec = outPartitions.data() + static_cast<size_t> (p) * static_cast<size_t> (2 * fftSize);
                 std::fill (spec, spec + 2 * fftSize, 0.0f);
                 for (int i = 0; i < Block; ++i)
                 {
@@ -84,11 +90,36 @@ namespace ms::dsp::detail
                     const auto source = (n - Taps / 2 + Taps) % Taps;
                     const auto t = static_cast<double> (n) / (Taps - 1);
                     const auto window = 0.42 - 0.5 * std::cos (2.0 * std::numbers::pi * t) + 0.08 * std::cos (4.0 * std::numbers::pi * t);
-                    spec[2 * i] = static_cast<float> (design[static_cast<size_t> (2 * source)] / Taps * window);
+                    spec[2 * i] = static_cast<float> (scratchDesign[static_cast<size_t> (2 * source)] / Taps * window);
                     spec[2 * i + 1] = 0.0f;
                 }
-                fftInPlace (spec);
+                std::copy (spec, spec + 2 * fftSize, scratchFrame.begin());
+                spectrum::fft (scratchFrame, fftSize);
+                std::copy (scratchFrame.begin(), scratchFrame.end(), spec);
             }
+        }
+
+        /** Installs precomputed partitions on the audio thread (fast copy + 1-block crossfade). */
+        void installPartitions (const std::vector<float>& newPartitions) noexcept
+        {
+            if (! allocated() || newPartitions.size() != filter.size())
+                return;
+            std::copy (filter.begin(), filter.end(), previous.begin());
+            std::copy (newPartitions.begin(), newPartitions.end(), filter.begin());
+            fading = everDesigned;
+            everDesigned = true;
+        }
+
+        /** Designs the filter synchronously from `gainAt (hz)` at this sample rate. */
+        template <typename GainAt>
+        void setResponse (GainAt&& gainAt, double sampleRate) noexcept
+        {
+            if (! allocated())
+                return;
+            std::copy (filter.begin(), filter.end(), previous.begin());
+            computePartitions (std::forward<GainAt> (gainAt), sampleRate, filter, design, frame);
+            fading = everDesigned;
+            everDesigned = true;
         }
 
         /** In place; each call may be any length. */
@@ -110,14 +141,6 @@ namespace ms::dsp::detail
         }
 
     private:
-        void fftInPlace (float* x) noexcept
-        {
-            // spectrum::fft works on a vector; `frame` is the scratch copy.
-            std::copy (x, x + 2 * fftSize, frame.begin());
-            spectrum::fft (frame, fftSize);
-            std::copy (frame.begin(), frame.end(), x);
-        }
-
         void runBlock() noexcept
         {
             // The frame is the last block and this one, left in the real part and right in the imaginary.

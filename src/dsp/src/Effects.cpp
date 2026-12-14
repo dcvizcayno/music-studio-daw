@@ -127,7 +127,10 @@ namespace ms::dsp
             P { "drive",  "Drive",  "dB", 0.0f, 36.0f, 6.0f },
             P { "tone",   "Tone",   "Hz", 1000.0f, 20000.0f, 12000.0f, true },
             P { "output", "Output", "dB", -24.0f, 6.0f, -3.0f },
-            P { "mix",    "Mix",    "%",  0.0f, 1.0f, 1.0f } };
+            P { "mix",    "Mix",    "%",  0.0f, 1.0f, 1.0f },
+            // Four times oversampled (ADR-0127): suppresses harmonic fold-back aliasing when driven,
+            // 16 samples of delay that the mixer compensates. Songs from before it get it on too.
+            P { "oversample", "4x oversampling", "", 0.0f, 1.0f, 1.0f, false, true } };
 
         const std::vector<ParamSpec> deEsserSpecs {
             P { "freq",      "Frequency", "Hz", 2000.0f, 12000.0f, 6500.0f, true },
@@ -210,15 +213,15 @@ namespace ms::dsp
         {
         public:
             Compressor() : Effect (EffectType::compressor) {}
-            void prepare (double sr, int) override { sampleRate = sr; reset(); }
-            void reset() noexcept override { envelope = 0.0f; makeupGain = -1.0f; }
+            void prepare (double sr, int) override { sampleRate = sr; mixGlide.prepare (sr); reset(); }
+            void reset() noexcept override { envelope = 0.0f; makeupGain = -1.0f; mixGlide.reset(); }
 
             void process (float* l, float* r, int n, const float* scL, const float* scR, double) noexcept override
             {
                 const auto threshold = param (0), ratio = std::max (1.0f, param (1));
                 const auto attack = timeCoef (param (2), sampleRate), release = timeCoef (param (3), sampleRate);
                 const auto knee = std::max (0.0f, param (4));
-                const auto targetMakeup = dbToGain (param (5)), mix = std::clamp (param (6), 0.0f, 1.0f);
+                const auto targetMakeup = dbToGain (param (5)), targetMix = std::clamp (param (6), 0.0f, 1.0f);
                 if (makeupGain < 0.0f) makeupGain = targetMakeup;
                 const auto keyL = scL != nullptr ? scL : l, keyR = scR != nullptr ? scR : r;
                 const auto makeupGlide = timeCoef (20.0f, sampleRate);
@@ -240,6 +243,7 @@ namespace ms::dsp
                         change = (1.0f / ratio - 1.0f) * over;
 
                     makeupGain += (targetMakeup - makeupGain) * makeupGlide;
+                    const auto mix = mixGlide.next (targetMix);
                     const auto g = dbToGain (change) * makeupGain;
                     const auto wet = g * mix + (1.0f - mix);
                     l[i] *= wet;
@@ -252,6 +256,7 @@ namespace ms::dsp
         private:
             double sampleRate = 48000.0;
             float envelope = 0.0f, makeupGain = -1.0f;
+            Glide mixGlide {};
         };
 
         // ---------------------------------------------------------------------------------- gate
@@ -373,6 +378,9 @@ namespace ms::dsp
                 lookahead = std::max (1, static_cast<int> (std::lround (0.0015 * sr)));
                 for (auto& d : delay) d.allocate (lookahead + half + 4);
                 minimum.allocate (lookahead + 1);
+                attackBox.assign (static_cast<size_t> (lookahead), 1.0f);
+                ceilingGlide.prepare (sr);
+                inGainGlide.prepare (sr);
                 reset();
             }
 
@@ -381,6 +389,11 @@ namespace ms::dsp
                 for (auto& d : delay) d.clear();
                 for (auto& h : history) h.fill (0.0f);
                 minimum.clear();
+                std::fill (attackBox.begin(), attackBox.end(), 1.0f);
+                boxPos = 0;
+                boxSum = static_cast<double> (attackBox.size());
+                ceilingGlide.reset();
+                inGainGlide.reset();
                 hpos = 0;
                 gain = 1.0f;
             }
@@ -390,13 +403,17 @@ namespace ms::dsp
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
-                const auto ceiling = dbToGain (std::min (0.0f, param (0)));
-                const auto inGain = dbToGain (param (1));
+                const auto ceilingTarget = dbToGain (std::min (0.0f, param (0)));
+                const auto inGainTarget = dbToGain (param (1));
                 const auto release = timeCoef (param (2), sampleRate);
+                const auto boxLen = static_cast<int> (attackBox.size());
+                const auto invBox = boxLen > 0 ? 1.0 / static_cast<double> (boxLen) : 1.0;
                 float lowest = 1.0f;
 
                 for (int i = 0; i < n; ++i)
                 {
+                    const auto ceiling = ceilingGlide.next (ceilingTarget);
+                    const auto inGain = inGainGlide.next (inGainTarget);
                     const auto inL = l[i] * inGain, inR = r[i] * inGain;
                     history[0][static_cast<size_t> (hpos)] = inL;
                     history[1][static_cast<size_t> (hpos)] = inR;
@@ -425,12 +442,31 @@ namespace ms::dsp
                     gain = need < gain ? need : gain + (need - gain) * release;
                     gain = std::min (gain, need);
 
+                    // Moving average of length `lookahead` over the hold curve (ADR-0127): ramps gain
+                    // smoothly over 1.5 ms ahead of each transient, reaching <= `need` on the exact
+                    // sample the transient exits the delay line (zero overshoot, zero 1-sample step).
+                    float applied = gain;
+                    if (boxLen > 0)
+                    {
+                        const auto idx = static_cast<size_t> (boxPos);
+                        boxSum += static_cast<double> (gain) - static_cast<double> (attackBox[idx]);
+                        attackBox[idx] = gain;
+                        if (++boxPos >= boxLen)
+                        {
+                            boxPos = 0;
+                            double exact = 0.0;
+                            for (const auto v : attackBox) exact += static_cast<double> (v);
+                            boxSum = exact;   // eliminate cumulative rounding drift once per window
+                        }
+                        applied = static_cast<float> (std::clamp (boxSum * invBox, 0.0, 1.0));
+                    }
+
                     delay[0].push (inL);
                     delay[1].push (inR);
                     // read (d) is d - 1 samples old, so this delays by exactly latencySamples().
-                    l[i] = delay[0].read (lookahead + reach + 1) * gain;
-                    r[i] = delay[1].read (lookahead + reach + 1) * gain;
-                    lowest = std::min (lowest, gain);
+                    l[i] = delay[0].read (lookahead + reach + 1) * applied;
+                    r[i] = delay[1].read (lookahead + reach + 1) * applied;
+                    lowest = std::min (lowest, applied);
                 }
                 reduction.store (gainToDb (lowest), std::memory_order_relaxed);
             }
@@ -445,6 +481,10 @@ namespace ms::dsp
             float gain = 1.0f;
             std::array<DelayLine, 2> delay;
             SlidingMinimum minimum;
+            std::vector<float> attackBox;
+            int boxPos = 0;
+            double boxSum = 0.0;
+            Glide ceilingGlide {}, inGainGlide {};
         };
 
         // ---------------------------------------------------------------------------------- reverb
@@ -471,6 +511,8 @@ namespace ms::dsp
                         allpasses[side][i].buffer.assign (static_cast<size_t> ((allpassLengths[i] + side * spread) * scale), 0.0f);
                 }
                 predelay.allocate (static_cast<int> (0.11 * sr) + 4);
+                mixGlide.prepare (sr);
+                widthGlide.prepare (sr);
                 reset();
             }
 
@@ -480,6 +522,8 @@ namespace ms::dsp
                 for (auto& side : allpasses) for (auto& a : side) { std::fill (a.buffer.begin(), a.buffer.end(), 0.0f); a.pos = 0; }
                 predelay.clear();
                 for (auto& h : lowCut) h.clear();
+                mixGlide.reset();
+                widthGlide.reset();
                 lastLowCut = -1.0f;
             }
 
@@ -487,19 +531,21 @@ namespace ms::dsp
             {
                 const auto feedback = 0.7f + 0.28f * std::clamp (param (0), 0.0f, 1.0f);
                 const auto damp = 0.4f * std::clamp (param (1), 0.0f, 1.0f);
-                const auto width = std::clamp (param (2), 0.0f, 1.0f);
+                const auto widthTarget = std::clamp (param (2), 0.0f, 1.0f);
                 const auto pre = static_cast<double> (std::max (1.0f, param (3) * 0.001f * static_cast<float> (sampleRate)));
-                const auto mix = std::clamp (param (5), 0.0f, 1.0f);
+                const auto mixTarget = std::clamp (param (5), 0.0f, 1.0f);
                 if (param (4) != lastLowCut)
                 {
                     lastLowCut = param (4);
                     for (auto& h : lowCut) h.highPass (sampleRate, lastLowCut, 0.7071);
                 }
-                const auto wet1 = 3.0f * mix * (width / 2.0f + 0.5f), wet2 = 3.0f * mix * ((1.0f - width) / 2.0f);
-                const auto dry = 1.0f - mix;
 
                 for (int i = 0; i < n; ++i)
                 {
+                    const auto mix = mixGlide.next (mixTarget);
+                    const auto width = widthGlide.next (widthTarget);
+                    const auto wet1 = 3.0f * mix * (width / 2.0f + 0.5f), wet2 = 3.0f * mix * ((1.0f - width) / 2.0f);
+                    const auto dry = 1.0f - mix;
                     predelay.push ((l[i] + r[i]) * 0.015f);
                     const auto input = predelay.read (pre);
                     float outs[2] = { 0.0f, 0.0f };
@@ -550,6 +596,7 @@ namespace ms::dsp
             DelayLine predelay;
             std::array<Biquad, 2> lowCut {};
             float lastLowCut = -1.0f;
+            Glide mixGlide {}, widthGlide {};
         };
 
         // ---------------------------------------------------------------------------------- delay
@@ -562,6 +609,8 @@ namespace ms::dsp
             {
                 sampleRate = sr;
                 for (auto& d : lines) d.allocate (static_cast<int> (6.5 * sr));   // 2 beats at 20 bpm, or 3 s free
+                mixGlide.prepare (sr);
+                fbGlide.prepare (sr);
                 reset();
             }
 
@@ -569,6 +618,8 @@ namespace ms::dsp
             {
                 for (auto& d : lines) d.clear();
                 for (auto& t : tone) t.clear();
+                mixGlide.reset();
+                fbGlide.reset();
                 smoothedDelay = -1.0;
                 lastTone = -1.0f;
             }
@@ -580,19 +631,21 @@ namespace ms::dsp
                                                         : static_cast<double> (param (6)) * 0.001;
                 const auto target = std::clamp (seconds * sampleRate, 1.0, static_cast<double> (lines[0].data.size() - 4));
                 if (smoothedDelay < 0.0) smoothedDelay = target;
-                const auto feedback = std::clamp (param (1), 0.0f, 0.95f);
+                const auto feedbackTarget = std::clamp (param (1), 0.0f, 0.95f);
                 if (param (2) != lastTone)
                 {
                     lastTone = param (2);
                     for (auto& t : tone) t.lowPass (sampleRate, std::min<double> (lastTone, sampleRate * 0.45), 0.7071);
                 }
                 const bool pingPong = param (3) >= 0.5f;
-                const auto mix = std::clamp (param (4), 0.0f, 1.0f);
+                const auto mixTarget = std::clamp (param (4), 0.0f, 1.0f);
                 const auto glide = 1.0 - std::exp (-1.0 / (0.05 * sampleRate));
 
                 for (int i = 0; i < n; ++i)
                 {
                     smoothedDelay += (target - smoothedDelay) * glide;
+                    const auto feedback = fbGlide.next (feedbackTarget);
+                    const auto mix = mixGlide.next (mixTarget);
                     const auto echoL = tone[0].run (lines[0].read (smoothedDelay));
                     const auto echoR = tone[1].run (lines[1].read (smoothedDelay));
                     const auto inL = l[i], inR = r[i];
@@ -616,6 +669,7 @@ namespace ms::dsp
             std::array<DelayLine, 2> lines;
             std::array<Biquad, 2> tone {};
             float lastTone = -1.0f;
+            Glide mixGlide {}, fbGlide {};
         };
 
         // ---------------------------------------------------------------------------------- chorus
@@ -627,18 +681,20 @@ namespace ms::dsp
             {
                 sampleRate = sr;
                 for (auto& d : lines) d.allocate (static_cast<int> (0.05 * sr) + 8);
+                mixGlide.prepare (sr);
                 reset();
             }
-            void reset() noexcept override { for (auto& d : lines) d.clear(); phase = 0.0; }
+            void reset() noexcept override { for (auto& d : lines) d.clear(); mixGlide.reset(); phase = 0.0; }
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
                 const auto step = 2.0 * pi * std::clamp (param (0), 0.01f, 10.0f) / sampleRate;
                 const auto depth = std::clamp (param (1), 0.0f, 10.0f) * 0.001 * sampleRate;
                 const auto base = std::clamp (param (2), 1.0f, 30.0f) * 0.001 * sampleRate;
-                const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                const auto mixTarget = std::clamp (param (3), 0.0f, 1.0f);
                 for (int i = 0; i < n; ++i)
                 {
+                    const auto mix = mixGlide.next (mixTarget);
                     lines[0].push (l[i]);
                     lines[1].push (r[i]);
                     const auto wl = lines[0].read (base + depth * 0.5 * (1.0 + std::sin (phase)));
@@ -653,6 +709,7 @@ namespace ms::dsp
         private:
             double sampleRate = 48000.0, phase = 0.0;
             std::array<DelayLine, 2> lines;
+            Glide mixGlide {};
         };
 
         // ---------------------------------------------------------------------------------- saturator
@@ -671,7 +728,12 @@ namespace ms::dsp
                 for (auto& t : tone) t.clear();
                 lastTone = -1.0f;
                 for (auto& g : glides) g.reset();
+                for (auto& o : over) o.clear();
+                for (auto& d : dry) d.fill (0.0f);
+                dryPos = 0;
             }
+
+            int latencySamples() const noexcept override { return oversampling() ? Oversampler4::latency : 0; }
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
@@ -683,27 +745,61 @@ namespace ms::dsp
                 }
                 const auto out = dbToGain (param (2));
                 const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                const auto os = oversampling();
+                if (os != wasOversampling)
+                {
+                    for (auto& o : over) o.clear();
+                    for (auto& d : dry) d.fill (0.0f);
+                    dryPos = 0;
+                    wasOversampling = os;
+                }
                 float* io[2] = { l, r };
                 auto moving = glides;   // both sides glide the same way from the same start
                 for (int c = 0; c < 2; ++c)
                 {
+                    auto& o = over[static_cast<size_t> (c)];
+                    auto& dryBuf = dry[static_cast<size_t> (c)];
+                    auto pos = dryPos;
                     moving = glides;
                     for (int i = 0; i < n; ++i)
                     {
                         const auto x = io[c][i];
-                        const auto d = moving[0].next (drive), o = moving[1].next (out), m = moving[2].next (mix);
-                        const auto wet = tone[static_cast<size_t> (c)].run (std::tanh (x * d)) * o;
-                        io[c][i] = x * (1.0f - m) + wet * m;
+                        const auto d = moving[0].next (drive), outGain = moving[1].next (out), m = moving[2].next (mix);
+                        float shaped = 0.0f, original = x;
+                        if (os)
+                        {
+                            float fast[Oversampler4::factor];
+                            o.upsample (x, fast);
+                            for (auto& v : fast)
+                                v = std::tanh (v * d);
+                            shaped = o.downsample (fast);
+                            original = dryBuf[static_cast<size_t> (pos)];
+                            dryBuf[static_cast<size_t> (pos)] = x;
+                            pos = (pos + 1) % Oversampler4::latency;
+                        }
+                        else
+                        {
+                            shaped = std::tanh (x * d);
+                        }
+                        const auto wet = tone[static_cast<size_t> (c)].run (shaped) * outGain;
+                        io[c][i] = original * (1.0f - m) + wet * m;
                     }
+                    if (c == 1)
+                        dryPos = pos;
                 }
                 glides = moving;
             }
 
         private:
+            [[nodiscard]] bool oversampling() const noexcept { return param (4) >= 0.5f; }
             double sampleRate = 48000.0;
             std::array<Biquad, 2> tone {};
             float lastTone = -1.0f;
+            bool wasOversampling = false;
             std::array<Glide, 3> glides {};   // drive, output, mix
+            std::array<Oversampler4, 2> over {};
+            std::array<std::array<float, Oversampler4::latency>, 2> dry {};
+            int dryPos = 0;
         };
 
         // ---------------------------------------------------------------------------------- filter
@@ -713,10 +809,11 @@ namespace ms::dsp
         {
         public:
             Filter() : Effect (EffectType::filter) {}
-            void prepare (double sr, int) override { sampleRate = sr; reset(); }
+            void prepare (double sr, int) override { sampleRate = sr; mixGlide.prepare (sr); reset(); }
             void reset() noexcept override
             {
                 for (auto& stage : stages) for (auto& b : stage) b.clear();
+                mixGlide.reset();
                 smoothedCutoff = -1.0;
             }
 
@@ -727,7 +824,7 @@ namespace ms::dsp
                 if (smoothedCutoff < 0.0) smoothedCutoff = target;
                 const auto q = std::clamp (static_cast<double> (param (1)), 0.5, 10.0);
                 const bool steep = param (2) >= 0.5f;
-                const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                const auto mixTarget = std::clamp (param (3), 0.0f, 1.0f);
                 const auto glide = 1.0 - std::exp (-32.0 / (0.005 * sampleRate));
 
                 // Coefficients update every 32 samples while the cutoff glides.
@@ -744,21 +841,28 @@ namespace ms::dsp
                                 b.lowPass (sampleRate, smoothedCutoff, steep ? std::sqrt (q) : q);
                     }
                     float* io[2] = { l + start, r + start };
+                    auto movingMix = mixGlide;
                     for (size_t c = 0; c < 2; ++c)
+                    {
+                        movingMix = mixGlide;
                         for (int i = 0; i < count; ++i)
                         {
+                            const auto mix = movingMix.next (mixTarget);
                             const auto x = io[c][i];
                             auto y = stages[0][c].run (x);
                             if (steep)
                                 y = stages[1][c].run (y);
                             io[c][i] = x * (1.0f - mix) + y * mix;
                         }
+                    }
+                    mixGlide = movingMix;
                 }
             }
 
         private:
             double sampleRate = 48000.0, smoothedCutoff = -1.0, lastCutoff = -1.0, lastQ = -1.0;
             std::array<std::array<Biquad, 2>, 2> stages {};   // [stage][channel]
+            Glide mixGlide {};
         };
 
         // ---------------------------------------------------------------------------------- phaser
@@ -768,11 +872,13 @@ namespace ms::dsp
         {
         public:
             Phaser() : Effect (EffectType::phaser) {}
-            void prepare (double sr, int) override { sampleRate = sr; reset(); }
+            void prepare (double sr, int) override { sampleRate = sr; mixGlide.prepare (sr); fbGlide.prepare (sr); reset(); }
             void reset() noexcept override
             {
                 for (auto& ch : state) ch.fill (0.0f);
                 last.fill (0.0f);
+                mixGlide.reset();
+                fbGlide.reset();
                 phase = 0.0;
             }
 
@@ -781,11 +887,13 @@ namespace ms::dsp
                 const auto step = 2.0 * pi * std::clamp (param (0), 0.01f, 10.0f) / sampleRate;
                 const auto depth = std::clamp (param (1), 0.0f, 1.0f);
                 const auto centre = std::clamp (static_cast<double> (param (2)), 50.0, sampleRate * 0.2);
-                const auto feedback = std::clamp (param (3), 0.0f, 0.95f);
-                const auto mix = std::clamp (param (4), 0.0f, 1.0f);
+                const auto feedbackTarget = std::clamp (param (3), 0.0f, 0.95f);
+                const auto mixTarget = std::clamp (param (4), 0.0f, 1.0f);
                 float* io[2] = { l, r };
                 for (int i = 0; i < n; ++i)
                 {
+                    const auto feedback = fbGlide.next (feedbackTarget);
+                    const auto mix = mixGlide.next (mixTarget);
                     for (size_t c = 0; c < 2; ++c)
                     {
                         // Sweep +-2 octaves around the centre at full depth.
@@ -814,6 +922,7 @@ namespace ms::dsp
             double sampleRate = 48000.0, phase = 0.0;
             std::array<std::array<float, 6>, 2> state {};
             std::array<float, 2> last {};
+            Glide mixGlide {}, fbGlide {};
         };
 
         // ---------------------------------------------------------------------------------- pitch shift
@@ -828,21 +937,23 @@ namespace ms::dsp
             {
                 sampleRate = sr;
                 for (auto& d : lines) d.allocate (static_cast<int> (0.25 * sr) + 8);
+                mixGlide.prepare (sr);
                 reset();
             }
-            void reset() noexcept override { for (auto& d : lines) d.clear(); sweep = 0.0; }
+            void reset() noexcept override { for (auto& d : lines) d.clear(); mixGlide.reset(); sweep = 0.0; }
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
                 const auto semitones = std::round (std::clamp (param (0), -24.0f, 24.0f)) + std::clamp (param (1), -100.0f, 100.0f) / 100.0f;
                 const auto ratio = std::pow (2.0, semitones / 12.0);
                 const auto window = std::clamp (static_cast<double> (param (2)), 20.0, 120.0) * 0.001 * sampleRate;
-                const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                const auto mixTarget = std::clamp (param (3), 0.0f, 1.0f);
                 // The read heads move at `ratio` while writing moves at 1: the delay changes by
                 // (1 - ratio) samples per sample. `sweep` is the first head's position in the window.
                 const auto rate = (1.0 - ratio) / window;
                 for (int i = 0; i < n; ++i)
                 {
+                    const auto mix = mixGlide.next (mixTarget);
                     lines[0].push (l[i]);
                     lines[1].push (r[i]);
                     sweep += rate;
@@ -861,6 +972,7 @@ namespace ms::dsp
         private:
             double sampleRate = 48000.0, sweep = 0.0;
             std::array<DelayLine, 2> lines;
+            Glide mixGlide {};
         };
 
         // ---------------------------------------------------------------------------------- de-esser
@@ -946,15 +1058,15 @@ namespace ms::dsp
         {
         public:
             TransientShaper() : Effect (EffectType::transientShaper) {}
-            void prepare (double sr, int) override { sampleRate = sr; reset(); }
-            void reset() noexcept override { fast = slowAttack = slowRelease = 0.0f; gainDb = 0.0f; }
+            void prepare (double sr, int) override { sampleRate = sr; outGlide.prepare (sr); mixGlide.prepare (sr); reset(); }
+            void reset() noexcept override { fast = slowAttack = slowRelease = 0.0f; gainDb = 0.0f; outGlide.reset(); mixGlide.reset(); }
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
                 const auto attackAmount = std::clamp (param (0), -1.0f, 1.0f);
                 const auto sustainAmount = std::clamp (param (1), -1.0f, 1.0f);
-                const auto output = dbToGain (param (2));
-                const auto mix = std::clamp (param (3), 0.0f, 1.0f);
+                const auto outputTarget = dbToGain (param (2));
+                const auto mixTarget = std::clamp (param (3), 0.0f, 1.0f);
                 const auto quick = timeCoef (0.3f, sampleRate), mid = timeCoef (60.0f, sampleRate);
                 const auto slowRise = timeCoef (25.0f, sampleRate), longFall = timeCoef (400.0f, sampleRate);
                 const auto smooth = timeCoef (0.5f, sampleRate);
@@ -972,6 +1084,8 @@ namespace ms::dsp
                         target = std::clamp (attackAmount * attackGap * 1.5f + sustainAmount * std::min (sustainGap, 24.0f), -18.0f, 18.0f);
                     }
                     gainDb += (target - gainDb) * smooth;
+                    const auto output = outGlide.next (outputTarget);
+                    const auto mix = mixGlide.next (mixTarget);
                     const auto g = dbToGain (gainDb) * output;
                     l[i] = l[i] * (1.0f - mix) + l[i] * g * mix;
                     r[i] = r[i] * (1.0f - mix) + r[i] * g * mix;
@@ -981,6 +1095,7 @@ namespace ms::dsp
         private:
             double sampleRate = 48000.0;
             float fast = 0.0f, slowAttack = 0.0f, slowRelease = 0.0f, gainDb = 0.0f;
+            Glide outGlide {}, mixGlide {};
         };
 
         // ---------------------------------------------------------------------------------- soft clipper
@@ -1022,7 +1137,7 @@ namespace ms::dsp
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
                 const auto driveTarget = dbToGain (param (0));
-                const auto ceiling = dbToGain (std::clamp (param (1), -12.0f, 0.0f));
+                const auto ceilingTarget = dbToGain (std::clamp (param (1), -12.0f, 0.0f));
                 const auto knee = 1.0f - 0.5f * std::clamp (param (2), 0.0f, 1.0f);
                 const auto outputTarget = dbToGain (param (3));
                 const auto mixTarget = std::clamp (param (4), 0.0f, 1.0f);
@@ -1039,9 +1154,9 @@ namespace ms::dsp
                 float deepest = 0.0f;
                 float* io[2] = { l, r };
                 auto moving = glides;   // both sides glide the same way from the same start
-                auto clip = [&] (float driven)
+                auto clip = [&] (float driven, float ceil)
                 {
-                    const auto wet = shape (driven / ceiling, knee) * ceiling;
+                    const auto wet = shape (driven / ceil, knee) * ceil;
                     if (std::fabs (driven) > 1.0e-6f)
                         deepest = std::min (deepest, gainToDb (std::fabs (wet) / std::fabs (driven)));
                     return wet;
@@ -1055,14 +1170,15 @@ namespace ms::dsp
                     for (int i = 0; i < n; ++i)
                     {
                         const auto x = io[c][i];
-                        const auto drive = moving[0].next (driveTarget), output = moving[1].next (outputTarget), mix = moving[2].next (mixTarget);
+                        const auto drive = moving[0].next (driveTarget), output = moving[1].next (outputTarget);
+                        const auto mix = moving[2].next (mixTarget), ceiling = moving[3].next (ceilingTarget);
                         float wet = 0.0f, original = x;
                         if (os)
                         {
                             float fast[Oversampler4::factor];
                             o.upsample (x * drive, fast);
                             for (auto& v : fast)
-                                v = clip (v);
+                                v = clip (v, ceiling);
                             // The filter can ring a hair past the ceiling; a plain clip keeps the promise.
                             wet = std::clamp (o.downsample (fast), -ceiling, ceiling);
                             // The dry signal waits as long as the filters take.
@@ -1071,7 +1187,7 @@ namespace ms::dsp
                             pos = (pos + 1) % Oversampler4::latency;
                         }
                         else
-                            wet = clip (x * drive);
+                            wet = clip (x * drive, ceiling);
                         io[c][i] = (original * (1.0f - mix) + wet * mix) * output;
                     }
                     if (c == 1)
@@ -1084,7 +1200,7 @@ namespace ms::dsp
         private:
             [[nodiscard]] bool oversampling() const noexcept { return param (5) >= 0.5f; }
             bool wasOversampling = false;   // audio thread
-            std::array<Glide, 3> glides {};  // drive, output, mix; audio thread
+            std::array<Glide, 4> glides {};  // drive, output, mix, ceiling; audio thread
 
             std::array<Oversampler4, 2> over {};
             std::array<std::array<float, Oversampler4::latency>, 2> dry {};
