@@ -511,6 +511,33 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrSolidEqPresets {
+            { "mrSolidEqSnarePunch", "Snare Punch (Black)", "Drums",
+              "Tight Black-curve 200 Hz shell body, 450 Hz ring cut, and 5 kHz snap with +4 dB Drive.",
+              "", { { "mode", 1.0f }, { "hpfHz", 90.0f }, { "lpfHz", 20000.0f }, { "lfGain", 3.5f }, { "lfFreq", 200.0f }, { "lfBell", 1.0f }, { "lmfGain", -3.0f }, { "lmfFreq", 480.0f }, { "lmfQ", 1.8f }, { "hmfGain", 4.0f }, { "hmfFreq", 4800.0f }, { "hmfQ", 1.2f }, { "hfGain", 2.0f }, { "hfFreq", 10000.0f }, { "hfBell", 0.0f }, { "driveDb", 4.0f }, { "outputDb", -1.5f }, { "oversample", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSolidEqVocalAir", "Vocal Presence (Brown)", "Vocals",
+              "Smooth Brown-curve 100 Hz HPF, gentle low-mid tidy, 3.2 kHz presence, and 12 kHz air.",
+              "", { { "mode", 0.0f }, { "hpfHz", 95.0f }, { "lpfHz", 20000.0f }, { "lfGain", 0.0f }, { "lfFreq", 80.0f }, { "lfBell", 0.0f }, { "lmfGain", -2.5f }, { "lmfFreq", 320.0f }, { "lmfQ", 1.2f }, { "hmfGain", 2.8f }, { "hmfFreq", 3200.0f }, { "hmfQ", 0.9f }, { "hfGain", 2.5f }, { "hfFreq", 12000.0f }, { "hfBell", 0.0f }, { "driveDb", 2.0f }, { "outputDb", 0.0f }, { "oversample", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSolidEqKickSubClick", "Kick Sub & Click (Black)", "Drums",
+              "Focused 60 Hz Bell weight, deep 380 Hz boxiness scoop, and crisp 4 kHz beater attack.",
+              "", { { "mode", 1.0f }, { "hpfHz", 30.0f }, { "lpfHz", 16000.0f }, { "lfGain", 4.5f }, { "lfFreq", 62.0f }, { "lfBell", 1.0f }, { "lmfGain", -5.0f }, { "lmfFreq", 380.0f }, { "lmfQ", 1.6f }, { "hmfGain", 3.5f }, { "hmfFreq", 4000.0f }, { "hmfQ", 1.5f }, { "hfGain", 0.0f }, { "hfFreq", 10000.0f }, { "hfBell", 0.0f }, { "driveDb", 3.0f }, { "outputDb", -1.5f }, { "oversample", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSolidEqAcousticClarity", "Acoustic Clarity (Brown)", "Guitar",
+              "110 Hz HPF, warm 280 Hz tuck, and silky Brown-curve high shelf for crisp strumming.",
+              "", { { "mode", 0.0f }, { "hpfHz", 110.0f }, { "lpfHz", 20000.0f }, { "lfGain", 0.0f }, { "lfFreq", 80.0f }, { "lfBell", 0.0f }, { "lmfGain", -2.8f }, { "lmfFreq", 280.0f }, { "lmfQ", 1.1f }, { "hmfGain", 1.5f }, { "hmfFreq", 4200.0f }, { "hmfQ", 0.9f }, { "hfGain", 3.0f }, { "hfFreq", 11000.0f }, { "hfBell", 0.0f }, { "driveDb", 0.0f }, { "outputDb", 0.0f }, { "oversample", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSolidEqDrumBusSheen", "Drum Bus Console Sheen", "Bus",
+              "Broad Brown-curve console smile with 4x OS active for open, uncramped cymbal shimmer.",
+              "", { { "mode", 0.0f }, { "hpfHz", 28.0f }, { "lpfHz", 20000.0f }, { "lfGain", 2.0f }, { "lfFreq", 75.0f }, { "lfBell", 0.0f }, { "lmfGain", -1.5f }, { "lmfFreq", 400.0f }, { "lmfQ", 0.9f }, { "hmfGain", 1.2f }, { "hmfFreq", 3000.0f }, { "hmfQ", 0.8f }, { "hfGain", 2.2f }, { "hfFreq", 12000.0f }, { "hfBell", 0.0f }, { "driveDb", 3.5f }, { "outputDb", -1.0f }, { "oversample", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSolidEqGuitarBite", "Electric Guitar Bite", "Guitar",
+              "Tight HPF/LPF framing with 2.4 kHz Black-curve forward bite that sits cleanly in dense mixes.",
+              "", { { "mode", 1.0f }, { "hpfHz", 100.0f }, { "lpfHz", 9500.0f }, { "lfGain", 0.0f }, { "lfFreq", 120.0f }, { "lfBell", 0.0f }, { "lmfGain", -2.0f }, { "lmfFreq", 350.0f }, { "lmfQ", 1.4f }, { "hmfGain", 3.0f }, { "hmfFreq", 2400.0f }, { "hmfQ", 1.3f }, { "hfGain", 0.0f }, { "hfFreq", 8000.0f }, { "hfBell", 0.0f }, { "driveDb", 2.5f }, { "outputDb", -0.5f }, { "oversample", 0.0f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -535,6 +562,7 @@ namespace ms::dsp
             case EffectType::mrAmp:         return mrAmpPresets;
             case EffectType::mrToneShaper:  return mrToneShaperPresets;
             case EffectType::mrPoorManTec:  return mrPoorManTecPresets;
+            case EffectType::mrSolidEq:     return mrSolidEqPresets;
             default:                        return none;
         }
     }

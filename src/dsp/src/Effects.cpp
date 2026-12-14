@@ -8,6 +8,7 @@
 #include <ms/dsp/MrGlue.h>
 #include <ms/dsp/MrMultiComp.h>
 #include <ms/dsp/MrPoorManTec.h>
+#include <ms/dsp/MrSolidEq.h>
 #include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/MrToneShaper.h>
 #include <ms/dsp/MrTremolo.h>
@@ -1257,6 +1258,7 @@ namespace ms::dsp
             case EffectType::mrAmp:      return "mrAmp";
             case EffectType::mrToneShaper: return "mrToneShaper";
             case EffectType::mrPoorManTec: return "mrPoorManTec";
+            case EffectType::mrSolidEq:    return "mrSolidEq";
         }
         return "eq";
     }
@@ -1297,6 +1299,7 @@ namespace ms::dsp
             case EffectType::mrAmp:      return "Mr Amp";
             case EffectType::mrToneShaper: return "Mr Tone Shaper";
             case EffectType::mrPoorManTec: return "Mr PoorMan Tec";
+            case EffectType::mrSolidEq:    return "Mr Solid-EQ";
         }
         return "Mr EQ";
     }
@@ -1337,6 +1340,7 @@ namespace ms::dsp
             case EffectType::mrAmp:      return "4x oversampled guitar amp and original built-in cabinet simulator (Clean, Edge, Driven) with 3-band tone stack, Presence and Cab Bypass.";
             case EffectType::mrToneShaper: return "Zero-latency linear passive tone shaper (Tone, Body, Output, I/O) with nominal 20 dB passive loss cleanly recovered to exact unity.";
             case EffectType::mrPoorManTec: return "Zero-latency Passive Program Equalizer (no oversampling): simultaneous LF boost/atten shelves, shared HF selector, TP Drive line amp and clean Output.";
+            case EffectType::mrSolidEq:    return "4-band console channel EQ (Brown/Black proportional-Q curves, 18 dB/oct HPF, 12 dB/oct LPF, LF/HF Bell switches, compensated Drive, Mr 1x/4x OS).";
         }
         return "";
     }
@@ -1391,6 +1395,7 @@ namespace ms::dsp
             case EffectType::mrAmp:      return mrAmp::specs();
             case EffectType::mrToneShaper: return mrToneShaper::specs();
             case EffectType::mrPoorManTec: return mrPoorManTec::specs();
+            case EffectType::mrSolidEq:    return mrSolidEq::specs();
         }
         return eqSpecs;
     }
@@ -1480,6 +1485,7 @@ namespace ms::dsp
             case EffectType::mrAmp:      return mrAmp::create();
             case EffectType::mrToneShaper: return mrToneShaper::create();
             case EffectType::mrPoorManTec: return mrPoorManTec::create();
+            case EffectType::mrSolidEq:    return mrSolidEq::create();
         }
         return nullptr;
     }
