@@ -30,6 +30,7 @@ namespace ms::app::setup
         inline constexpr const char* mrDoublerDefaultScale = "mrDoublerDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Doubler instances (ADR-0139)
         inline constexpr const char* mrAutoPitchDefaultScale = "mrAutoPitchDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr AutoPitch instances (ADR-0140)
         inline constexpr const char* mrDenoiseDefaultScale = "mrDenoiseDefaultScale";     ///< default GUI scale 0.5..2.0 for new Mr Denoise instances (ADR-0141)
+        inline constexpr const char* mrFlangerDefaultScale = "mrFlangerDefaultScale";     ///< default GUI scale 0.5..2.0 for new Mr Flanger instances (ADR-0142)
     }
 
     /** The audio logger's lengths: 1, 2, 5 or 10 minutes. Anything else becomes the nearest. */

@@ -368,6 +368,29 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrFlangerPresets {
+            { "mrFlangerClassicJet", "Classic Jet Sweep", "Guitar",
+              "Warm slow stereo jet flanger with +65% feedback and quadrature stereo spread.",
+              "", { { "rate", 0.25f }, { "sync", 0.0f }, { "depth", 0.78f }, { "delayMs", 2.2f }, { "feedback", 0.65f }, { "phaseDeg", 90.0f }, { "mix", 0.50f } },
+              std::nullopt, "", 0.0f },
+            { "mrFlangerHollowMetallic", "Hollow Metallic", "Synth",
+              "Negative -70% bipolar feedback carves a liquid, hollow odd-harmonic comb.",
+              "", { { "rate", 0.45f }, { "sync", 0.0f }, { "depth", 0.72f }, { "delayMs", 1.8f }, { "feedback", -0.70f }, { "phaseDeg", 120.0f }, { "mix", 0.50f } },
+              std::nullopt, "", 0.0f },
+            { "mrFlangerSubtleVocal", "Subtle Vocal Shimmer", "Vocals",
+              "Gentle high-headroom stereo movement that adds polish without audible whoosh.",
+              "", { { "rate", 0.22f }, { "sync", 0.0f }, { "depth", 0.35f }, { "delayMs", 3.5f }, { "feedback", 0.18f }, { "phaseDeg", 90.0f }, { "mix", 0.25f } },
+              std::nullopt, "", 0.0f },
+            { "mrFlangerWideTape", "Wide Stereo Tape", "Keys",
+              "180-degree opposite-phase sweep for expansive electric piano and synth pads.",
+              "", { { "rate", 0.18f }, { "sync", 0.0f }, { "depth", 0.60f }, { "delayMs", 4.2f }, { "feedback", 0.35f }, { "phaseDeg", 180.0f }, { "mix", 0.45f } },
+              std::nullopt, "", 0.0f },
+            { "mrFlangerSynced4Bar", "Synced 4-Bar Build", "Drums",
+              "Tempo-locked 4-bar comb riser for transitions, drum fills, and breakdown builds.",
+              "", { { "sync", 1.0f }, { "syncRate", 8.0f }, { "depth", 0.85f }, { "delayMs", 2.8f }, { "feedback", 0.72f }, { "phaseDeg", 60.0f }, { "mix", 0.50f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -387,6 +410,7 @@ namespace ms::dsp
             case EffectType::mrDoubler:     return mrDoublerPresets;
             case EffectType::mrAutoPitch:   return mrAutoPitchPresets;
             case EffectType::mrDenoise:     return mrDenoisePresets;
+            case EffectType::mrFlanger:     return mrFlangerPresets;
             default:                        return none;
         }
     }

@@ -128,6 +128,7 @@ target_sources(MusicStudio PRIVATE
     views/MrAutoPitchView.cpp
     views/MrDenoiseView.cpp
     views/MrDoublerView.cpp
+    views/MrFlangerView.cpp
     views/MrGlueView.cpp
     views/MrMultiCompView.cpp
     views/MrToneEqView.cpp

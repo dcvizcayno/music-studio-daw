@@ -1784,6 +1784,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `26 → 27` effects with all 20 legacy IDs untouched (`27/27` effects now carry the `"Mr "` display prefix). Batch B (`Mr AutoPitch`, `Mr Denoise`) is 100% complete.
 - **Tests:** `tests/dsp/MrDenoiseTests.cpp` (exact `1024`-sample `< -100 dBFS` COLA unity, learned noise gap drop `> 8 dB` while vocal tone stays within `±1.5 dB`, versioned `v1` `saveState`/`loadState` independent-instance recall, `noiseOnly` residual audition, `clearProfile` isolation, NaN safety, presets) + `ProjectFileTests.cpp` round-trip verifying `pluginState` recall and `noiseOnly`/`learn` reset on reopen.
 
+## ADR-0142: Pre-P2 Batch C1 — Mr Flanger (zero-latency modulated comb flanger)
+
+- **Status:** Accepted (15 Dec 2026). Pre-P2 Built-in Plug-in Expansion — first approved device in Batch C (Modulation & Guitar/Bass).
+- **Context:** Guitars, synths, vocals, and drum transitions need a dedicated stereo comb flanger capable of both warm positive jet sweeps and hollow negative-feedback metallic combs with optional host-BPM sync and crisp fractional delay modulation.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrFlanger`, `src/dsp/include/ms/dsp/MrFlanger.h`, `src/dsp/src/MrFlanger.cpp`):** `0`-sample latency stereo flanger with 8 parameters (`rate` `0.02–8.0 Hz`, `sync` toggle, `syncRate` `1/16..8 bars`, `depth` `0–100%`, `delayMs` `0.3–12.0 ms`, bipolar `feedback` `-95%..+95%`, `phaseDeg` `0–180°`, `mix` `0–100%`). Uses preallocated power-of-two delay rings with 4-point Catmull-Rom cubic fractional reads, `5–8 ms` `Glide` smoothing, a 15 Hz DC blocker + `2·tanh(0.5x)` soft limiter inside the feedback loop (preventing runaway or DC accumulation at `±95%`), exact dry passthrough at `mix = 0%`, deterministic `reset()` (`SYS-03`), and lock-free LFO telemetry (`readTelemetry()`).
+  - **Native scalable editor (`src/app/views/MrFlangerView.h/.cpp`):** `540 × 218` logical base (`50%–200%` aspect-locked via `makeScalable`, persisted `mrFlangerDefaultScale`), animated top L/R LFO sweep visualizer (`accent` solid L + `success` dashed R + live phase dots) + `SYNC: ON/OFF` pill, 6 rotary knobs (`RATE` switches automatically between free Hz and musical sync divisions), `Presets` (5 built-in presets in `BuiltInPresets.cpp`), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `27 → 28` effects with all 20 legacy IDs untouched (`28/28` carry `"Mr "` display prefix).
+- **Tests:** `tests/dsp/MrFlangerTests.cpp` (0-smp registration & presets, bit-exact dry identity at `mix = 0%`, deterministic `reset()`, `±95%` bipolar feedback stability & DC bounds, `0°` mono vs `180°` stereo phase separation, BPM tempo sync frequency accuracy, NaN resilience across `44.1/48/96 kHz`).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

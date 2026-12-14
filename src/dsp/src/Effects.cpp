@@ -3,6 +3,7 @@
 #include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/MrDenoise.h>
 #include <ms/dsp/MrDoubler.h>
+#include <ms/dsp/MrFlanger.h>
 #include <ms/dsp/MrGlue.h>
 #include <ms/dsp/MrMultiComp.h>
 #include <ms/dsp/MrToneEq.h>
@@ -1247,6 +1248,7 @@ namespace ms::dsp
             case EffectType::mrDoubler:  return "mrDoubler";
             case EffectType::mrAutoPitch: return "mrAutoPitch";
             case EffectType::mrDenoise:  return "mrDenoise";
+            case EffectType::mrFlanger:  return "mrFlanger";
         }
         return "eq";
     }
@@ -1282,6 +1284,7 @@ namespace ms::dsp
             case EffectType::mrDoubler:  return "Mr Doubler";
             case EffectType::mrAutoPitch: return "Mr AutoPitch";
             case EffectType::mrDenoise:  return "Mr Denoise";
+            case EffectType::mrFlanger:  return "Mr Flanger";
         }
         return "Mr EQ";
     }
@@ -1317,6 +1320,7 @@ namespace ms::dsp
             case EffectType::mrDoubler:  return "Dual-voice vocal doubler with independent L/R micro-delay, signed cents detune, slow drift, wet HPF, stereo width and mono check.";
             case EffectType::mrAutoPitch: return "Real-time monophonic vocal pitch correction (YIN + PSOLA) with Key/Scale/12-note mask, Retune, Strength, Tolerance, Smooth and Voiced Gate.";
             case EffectType::mrDenoise:  return "Stationary spectral noise reducer (1024-pt STFT OLA) with explicit Learn Noise profile, capped reduction, smoothing and safe Noise-Only audition.";
+            case EffectType::mrFlanger:  return "Zero-latency stereo comb flanger with free Hz or tempo-synced LFO, cubic fractional delay, bounded bipolar feedback and stereo phase.";
         }
         return "";
     }
@@ -1366,6 +1370,7 @@ namespace ms::dsp
             case EffectType::mrDoubler:  return mrDoubler::specs();
             case EffectType::mrAutoPitch: return mrAutoPitch::specs();
             case EffectType::mrDenoise:  return mrDenoise::specs();
+            case EffectType::mrFlanger:  return mrFlanger::specs();
         }
         return eqSpecs;
     }
@@ -1450,6 +1455,7 @@ namespace ms::dsp
             case EffectType::mrDoubler:  return mrDoubler::create();
             case EffectType::mrAutoPitch: return mrAutoPitch::create();
             case EffectType::mrDenoise:  return mrDenoise::create();
+            case EffectType::mrFlanger:  return mrFlanger::create();
         }
         return nullptr;
     }
