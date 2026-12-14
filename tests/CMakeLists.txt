@@ -113,6 +113,7 @@ add_executable(ms_dsp_tests
     dsp/ChannelStripTests.cpp
     dsp/DspTests.cpp
     dsp/InterpolationTests.cpp
+    dsp/MrDoublerTests.cpp
     dsp/MrGlueTests.cpp
     dsp/MrMultiCompTests.cpp
     dsp/MrToneEqTests.cpp

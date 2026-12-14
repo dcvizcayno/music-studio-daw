@@ -2,11 +2,11 @@
 
 **Repository:** `https://github.com/dcvizcayno/music-studio-daw` *(unchanged)*
 **Product Brand & Title:** **`Mr Music Studio (Ver 0.1.0)`** (`ADR-0135`)
-**Handoff Date:** `2026-12-14` (`23:40 UTC+8`)
+**Handoff Date:** `2026-12-14` (`23:55 UTC+8`)
 **Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app title, `--version`, Inno Setup, and CLAP host)
-**GitHub `origin/main` HEAD:** `ee7a56e` (`ADR-0137` — PR `#130`, `A2 · Mr Glue` merged) — Pre-P2 `A3 · Mr MultiComp` (`feat/prep2-mr-multicomp`, `ADR-0138`) in progress
-**Latest Published Release:** `build-351-ee7a56e`
-**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-mr-multicomp`)
+**GitHub `origin/main` HEAD:** `8b2b52d` (`ADR-0138` — PR `#131`, `A3 · Mr MultiComp` merged) — Pre-P2 `A4 · Mr Doubler` (`feat/prep2-mr-doubler`, `ADR-0139`) in progress
+**Latest Published Release:** `build-353-8b2b52d`
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-mr-doubler`)
 
 ---
 
@@ -107,7 +107,8 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 | **PR #128 (Pre-P2 Batch 0 + A1: Rebrand, 18 Renames & `Mr Tuner`)** | MERGED | `2026-12-14 14:43Z` | `3d71ded` | `ADR-0135` | Rebranded app to `Mr Music Studio (Ver 0.1.0)`, renamed 18 built-in plugin display names with immutable stored IDs + `EffectPresets` legacy folder fallback, and delivered `A1 · Mr Tuner` (`PitchDetector` YIN/FFT + `MrTuner` 0-smp SPSC DSP + `MrTunerView` 50–200% scalable editor + 4 presets + Catch2 tests). Registry `20 -> 21` effects; `788/788` `ctest` & 7/7 CI green. |
 | **PR #129 (Pre-P2 R1+R2: `Mr Utility`)** | MERGED | `2026-12-14 15:19Z` | `5d2c475` | `ADR-0136` | Combined `R1+R2 · Mr Utility` (`mrUtility`, 0 smp): calibrated `±36 dB` trim, `0–200%` Mid/Side width, balance, click-free `5 ms` L/R polarity invert, mono collapse, L/R swap, live phase correlation meter, `MrUtilityView` (`500×204`, `50%–200%` scalable via refactored `EffectEditor::open` `makeScalable`), 6 built-in presets, and `MrUtilityTests.cpp`. Registry `21 -> 22` effects; `791/791` `ctest` & 7/7 CI green. |
 | **PR #130 (Pre-P2 A2: `Mr Glue`)** | MERGED | `2026-12-14 15:34Z` | `ee7a56e` | `ADR-0137` | Stereo-linked VCA bus compressor (`mrGlue`, 0 smp, sidechain key): stepped `2/4/10` ratios, stepped attack/release + dual-stage Auto, detector-only `scHpf`, makeup, aligned parallel mix, `MrGlueView` (`580×244`, `50%–200%` scalable), 5 built-in presets, and `MrGlueTests.cpp`. Registry `22 -> 23` effects; `793/793` `ctest` & 7/7 CI green. |
-| **Pre-P2 A3 (`Mr MultiComp`)** | OPEN / CI | `2026-12-14` | `feat/prep2-mr-multicomp` | `ADR-0138` | 3-band Linkwitz-Riley 4th-order (LR4) phase-matched multiband compressor (`mrMultiComp`, 0 smp, `±0.05 dB` flat 30 Hz–16 kHz): draggable crossover bar (`120 Hz / 2.5 kHz`), 3 independent stereo-linked bands with Solo/On + live GR meters, `MrMultiCompView` (`680×312`, `50%–200%` scalable), 5 presets, and `MrMultiCompTests.cpp`. Registry `23 -> 24` effects. |
+| **PR #131 (Pre-P2 A3: `Mr MultiComp`)** | MERGED | `2026-12-14 15:49Z` | `8b2b52d` | `ADR-0138` | 3-band Linkwitz-Riley 4th-order (LR4) phase-matched multiband compressor (`mrMultiComp`, 0 smp, `±0.05 dB` flat 30 Hz–16 kHz): draggable crossover bar (`120 Hz / 2.5 kHz`), 3 independent stereo-linked bands with Solo/On + live GR meters, `MrMultiCompView` (`680×312`, `50%–200%` scalable), 5 presets, and `MrMultiCompTests.cpp`. Registry `23 -> 24` effects; `795/795` `ctest` & 7/7 CI green. |
+| **Pre-P2 A4 (`Mr Doubler`)** | OPEN / CI | `2026-12-14` | `feat/prep2-mr-doubler` | `ADR-0139` | Dual-voice vocal doubler (`mrDoubler`, 0 smp): 42 ms Hann-windowed cubic pitch shift L/R, micro-delay L/R, deterministic multi-sine drift, wet-only HPF & M/S width, exact dry identity at `Blend = 0%`, click-free Mono Check, `MrDoublerView` (`560×240`, `50%–200%` scalable), 5 presets, and `MrDoublerTests.cpp`. Registry `24 -> 25` effects. |
 
 ---
 

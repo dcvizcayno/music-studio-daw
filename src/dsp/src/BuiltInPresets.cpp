@@ -307,6 +307,29 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrDoublerPresets {
+            { "mrDoublerLeadSubtle", "Lead Vocal Subtle", "Vocals",
+              "Natural vocal thickness that keeps the dry lead centered and crisp.",
+              "", { { "timeL", 14.0f }, { "detuneL", -8.0f }, { "timeR", 21.0f }, { "detuneR", 9.0f }, { "drift", 0.30f }, { "wetHpf", 200.0f }, { "width", 1.40f }, { "blend", 0.28f } },
+              std::nullopt, "", 0.0f },
+            { "mrDoublerWideChorus", "Wide Chorus Hook", "Vocals",
+              "Lush stereo vocal spread for choruses and big pop hooks.",
+              "", { { "timeL", 16.0f }, { "detuneL", -12.0f }, { "timeR", 26.0f }, { "detuneR", 14.0f }, { "drift", 0.45f }, { "wetHpf", 180.0f }, { "width", 1.75f }, { "blend", 0.42f } },
+              std::nullopt, "", 0.0f },
+            { "mrDoublerReturnWet", "Backing Vocal Return (100% Wet)", "Vocals",
+              "100% wet stereo doubles designed for an aux send/return bus.",
+              "", { { "timeL", 18.0f }, { "detuneL", -14.0f }, { "timeR", 28.0f }, { "detuneR", 15.0f }, { "drift", 0.50f }, { "wetHpf", 240.0f }, { "width", 1.85f }, { "blend", 1.0f } },
+              -14.0f, "", 0.0f },
+            { "mrDoublerTightMicro", "Tight Micro-Double", "Vocals",
+              "Ultra-tight 8 ms / 12 ms studio ADT feel without obvious slap.",
+              "", { { "timeL", 8.0f }, { "detuneL", -6.0f }, { "timeR", 12.0f }, { "detuneR", 6.0f }, { "drift", 0.20f }, { "wetHpf", 220.0f }, { "width", 1.25f }, { "blend", 0.30f } },
+              std::nullopt, "", 0.0f },
+            { "mrDoublerAcousticGtr", "Acoustic Guitar Double", "Guitar",
+              "Wide stereo acoustic shimmer with clean low end below 220 Hz.",
+              "", { { "timeL", 12.0f }, { "detuneL", -7.0f }, { "timeR", 20.0f }, { "detuneR", 8.0f }, { "drift", 0.35f }, { "wetHpf", 220.0f }, { "width", 1.65f }, { "blend", 0.38f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -323,6 +346,7 @@ namespace ms::dsp
             case EffectType::mrUtility:     return mrUtilityPresets;
             case EffectType::mrGlue:        return mrGluePresets;
             case EffectType::mrMultiComp:   return mrMultiCompPresets;
+            case EffectType::mrDoubler:     return mrDoublerPresets;
             default:                        return none;
         }
     }

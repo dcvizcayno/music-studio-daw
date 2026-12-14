@@ -1751,6 +1751,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `23 → 24` effects with all 20 legacy IDs untouched.
 - **Tests:** `tests/dsp/MrMultiCompTests.cpp` (LR4 flat magnitude within `±0.05 dB` across `30 Hz – 16 kHz`, dry mix identity, low-vs-high band isolation, band solo muting, overlapping crossover clamping, NaN safety, preset validation).
 
+## ADR-0139: Pre-P2 Batch A4 — Mr Doubler (dual-voice vocal doubler)
+
+- **Status:** Accepted (14 Dec 2026). Pre-P2 Built-in Plug-in Expansion — completes Batch A (`A1–A4`) + `R1+R2 · Mr Utility`.
+- **Context:** Vocal leads, backing stacks, and acoustic instruments benefit from an instant stereo ADT/doubler that keeps the dry center untouched while flanking it with two subtly delayed, pitch-shifted, organically drifting voices and an instant Mono Check fold.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrDoubler`, `src/dsp/include/ms/dsp/MrDoubler.h`, `src/dsp/src/MrDoubler.cpp`):** `0`-sample latency insert with 9 parameters (`timeL`/`timeR` `5–40 ms`, `detuneL`/`detuneR` `-35..+35 ct`, `drift` `0–100%`, `wetHpf` `20–600 Hz`, `width` `0–200%`, `blend` `0–100%`, `monoCheck` toggle). Each voice uses a 42 ms dual-tap Hann-windowed pitch shifter with 4-point Catmull-Rom cubic fractional reads (power-of-two ring buffer preallocated in `prepare()` up to `192 kHz`), modulated by deterministic incommensurate multi-sine slow LFOs (`SYS-03` bit-identical offline renders). Wet voices pass through a 2nd-order Butterworth `wetHpf` and wet-only M/S stereo spread before blending with the untouched dry center (`blend == 0%` with `monoCheck == 0` is bit-transparent dry identity).
+  - **Native scalable editor (`src/app/views/MrDoublerView.h/.cpp`):** `560 × 240` logical base (`50%–200%` aspect-locked via `makeScalable`, persisted `mrDoublerDefaultScale`), live Stereo Field Visualizer card (`DRY` center badge + dynamic `Voice L`/`Voice R` spread pills tracking `WIDTH`, `BLEND`, and `MONO CHECK`), 8 rotary controls, `MONO CHECK` pill, `Presets` (5 built-in presets in `BuiltInPresets.cpp`), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `24 → 25` effects with all 20 legacy IDs untouched. Batch A (`Mr Tuner`, `Mr Glue`, `Mr MultiComp`, `Mr Doubler`) plus `R1+R2 · Mr Utility` are 100% complete.
+- **Tests:** `tests/dsp/MrDoublerTests.cpp` (dry identity at `blend = 0%`, bit-identical `SYS-03` determinism, mono-to-stereo spread and `monoCheck` L==R fold, `wetHpf` low-cut rejection, `44.1–192 kHz` stability & NaN resilience, preset validation).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

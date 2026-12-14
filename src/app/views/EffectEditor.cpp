@@ -1,5 +1,6 @@
 #include "EffectEditor.h"
 #include "EffectPresetView.h"
+#include "MrDoublerView.h"
 #include "MrGlueView.h"
 #include "MrMultiCompView.h"
 #include "MrToneEqView.h"
@@ -366,6 +367,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrGlueView> (studio, effectId));
         else if (*type == dsp::EffectType::mrMultiComp)
             makeScalable (std::make_unique<MrMultiCompView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrDoubler)
+            makeScalable (std::make_unique<MrDoublerView> (studio, effectId));
         else
             content = std::make_unique<EffectEditor> (studio, effectId);
         auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  " + juce::String::charToString (0x00b7) + "  " + where,
