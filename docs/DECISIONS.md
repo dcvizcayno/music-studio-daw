@@ -1562,6 +1562,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Every modal dialog (`ExportDialog`, `GroupDialog`, `MidiImportDialog`, `SongInfoDialog`, `TempoImportDialog`, `AssistantPanel` settings, `AlertWindow` prompts) and floating child window (`EffectEditor`, `EffectPresetView`, `PluginWindow`, `SetupWindow`, `VideoPlayerWindow`, `FloatingStrip`) now centres and clamps strictly within that single active monitor (with saved effect positions honoured only when they fall within the currently active monitor).
 - **Consequences:** Every dialog, effect editor, and preset browser opens dead-centre on the exact monitor where Music Studio is displayed or maximized and never straddles monitor seams or jumps to a different display.
 
+## ADR-0105: CLAP note expressions from per-note properties
+
+- **Status:** Accepted (13 Dec 2026). Increment M2 of the visual EQ, presets and MIDI 2.0 plan Daniel approved.
+- **Context:** Notes carry pan, fine pitch and mod X and Y (ADR-0068, and from a MIDI 2.0 keyboard since ADR-0104), but only the built-in synth and sampler heard them, through short private messages in their MIDI buffer. CLAP has per-note expressions (pan, tuning, brightness, pressure and others) addressed by key and channel. Our CLAP host (CLAP 1.2.11) sent notes, MIDI and parameter values only. JUCE hosts VST3 and AU with MIDI 1.0, so they have no per-note path here.
+- **Decision:**
+  - `HostedPlugin::takesNoteExpressions()`, true for a CLAP plugin whose note port uses the CLAP note dialect. For such an instrument the player sends the same per-note messages it sends the built-in instruments (pan, fine pitch, mod X, mod Y; never slides or portamento, which stay built-in only).
+  - The CLAP host keeps each key's waiting values and, right after that key's next note-on, adds `CLAP_EVENT_NOTE_EXPRESSION` events addressed by key and channel (note id -1): pan to PAN (0..1), fine pitch to TUNING in semitones (one each way), mod X to BRIGHTNESS and mod Y to PRESSURE (0..1). Mod Y has no CLAP twin; pressure is the usual third per-note dimension.
+  - The private messages never reach VST3, AU or MIDI-dialect CLAP plugins, as before.
+- **Consequences:**
+  - CLAP instruments that support note expressions now hear the per-note values of notes drawn, edited or recorded from a MIDI 2.0 keyboard. What a plugin does with brightness or pressure is up to the plugin.
+  - Values are set once at note start; changes during a note (expression curves) are not sent yet.
+  - Tests: `tests/engine/PluginHostingTests.cpp` (the CLAP test synth now follows tuning: a fine pitch of one semitone up plays A#4; the VST3 fixture does not take expressions).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

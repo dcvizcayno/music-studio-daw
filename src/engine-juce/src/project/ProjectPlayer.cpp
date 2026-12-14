@@ -1321,6 +1321,8 @@ namespace ms::engine
                         if (rt == nullptr)
                             continue;
                         const bool richVoices = expressive (rt);
+                        // CLAP instruments that take CLAP notes get pan, fine pitch and mod X/Y as note expressions (ADR-0105).
+                        const bool pluginExpressions = rt->plugin != nullptr && rt->pluginPrepared && rt->plugin->takesNoteExpressions();
                         // Song transpose (ADR-0074): pitched instruments only, never drums or audio.
                         const int shift = project.transpose != 0 && model::scale::isPitched (project, instrumentId)
                                               ? std::clamp (project.transpose, -model::Project::maxTranspose, model::Project::maxTranspose) : 0;
@@ -1371,13 +1373,13 @@ namespace ms::engine
                                     addExpression (rt, on, expression::Type::glide, key, 64 + std::clamp (tk (note.key) - top, -64, 63), std::max (1, ms));
                                 continue;
                             }
-                            if (richVoices && hasNoteExpression (note))
+                            if ((richVoices || pluginExpressions) && hasNoteExpression (note))
                             {
                                 if (note.pan != 0.5f)        express (on, expression::Type::pan, tk (note.key), 64, expression::toValue (note.pan));          // NOLINT
                                 if (note.finePitch != 0.5f)  express (on, expression::Type::fine, tk (note.key), 64, expression::toValue (note.finePitch));   // NOLINT
                                 if (note.modX != 0.5f)       express (on, expression::Type::modX, tk (note.key), 64, expression::toValue (note.modX));        // NOLINT
                                 if (note.modY != 0.5f)       express (on, expression::Type::modY, tk (note.key), 64, expression::toValue (note.modY));        // NOLINT
-                                if (note.porta)
+                                if (richVoices && note.porta)
                                 {
                                     // Glides in from the previous note of its group (the latest that starts before it).
                                     const model::Note* previous = nullptr;

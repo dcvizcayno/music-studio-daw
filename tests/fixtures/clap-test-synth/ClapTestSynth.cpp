@@ -93,6 +93,13 @@ namespace
             noteOn (s, reinterpret_cast<const clap_event_note_t*> (e)->key, reinterpret_cast<const clap_event_note_t*> (e)->channel);
         else if (e->type == CLAP_EVENT_NOTE_OFF)
             noteOff (s, reinterpret_cast<const clap_event_note_t*> (e)->key, reinterpret_cast<const clap_event_note_t*> (e)->channel);
+        else if (e->type == CLAP_EVENT_NOTE_EXPRESSION)
+        {
+            // Tuning (semitones) retunes the sounding note, so tests can hear note expressions arrive.
+            const auto* x = reinterpret_cast<const clap_event_note_expression_t*> (e);
+            if (x->expression_id == CLAP_NOTE_EXPRESSION_TUNING && x->key == s.activeKey)
+                s.frequency = 440.0 * std::pow (2.0, (x->key - 69 + x->value) / 12.0);
+        }
         else if (e->type == CLAP_EVENT_MIDI)
         {
             const auto* m = reinterpret_cast<const clap_event_midi_t*> (e);

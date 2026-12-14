@@ -364,3 +364,38 @@ TEST_CASE ("A CLAP parameter can be set from another thread while the plugin pla
             CHECK (std::abs (plugin->parameterValue (p) - 0.25f) < 1.0e-2f);
     plugin->release();
 }
+
+TEST_CASE ("A CLAP instrument hears per-note fine pitch as a note expression", "[plugins][clap][expression]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    std::string error;
+    auto plugin = engine::loadPluginFile (testPlugin (MS_TEST_CLAP_PLUGIN), sampleRate, blockSize, error);
+    REQUIRE (plugin != nullptr);
+    REQUIRE (plugin->prepare (sampleRate, blockSize, error));
+    CHECK (plugin->takesNoteExpressions());
+
+    // The player's message for "the next A4 is one semitone up" (fine pitch 1.0), then the note.
+    std::vector<float> l (blockSize), r (blockSize);
+    float* channels[] = { l.data(), r.data() };
+    juce::MidiBuffer first;
+    const std::uint8_t up[] { 0xf0, 0x7d, 0x4d, 2, 69, 64, 0x7f, 0x7f, 0xf7 };
+    first.addEvent (up, 9, 0);
+    first.addEvent (juce::MidiMessage::noteOn (1, 69, (juce::uint8) 100), 0);
+    const juce::MidiBuffer none;
+    std::vector<float> left;
+    const auto blocks = static_cast<int> (sampleRate / blockSize);
+    for (int b = 0; b < blocks; ++b)
+    {
+        plugin->process (channels, 2, blockSize, b == 0 ? first : none);
+        left.insert (left.end(), l.begin(), l.end());
+    }
+    const auto crossings = zeroCrossingsUp (left.data(), left.size());
+    INFO ("upward zero crossings in ~1 s: " << crossings);
+    CHECK (std::abs (crossings - 466) <= 4);   // A#4 = 466.2 Hz
+
+    // VST3 plugins never take them (JUCE hosts them with MIDI 1.0).
+    auto vst3 = engine::loadPluginFile (testPlugin (MS_TEST_VST3_PLUGIN), sampleRate, blockSize, error);
+    REQUIRE (vst3 != nullptr);
+    CHECK_FALSE (vst3->takesNoteExpressions());
+    plugin->release();
+}
