@@ -2,6 +2,7 @@
 
 #include "BrowserPanel.h"
 
+#include <ms/dsp/Effects.h>
 #include <ms/model/GeneralMidi.h>
 
 namespace ms::app
@@ -322,6 +323,19 @@ namespace ms::app
                 if (t.label.isNotEmpty() && query.matches (fields))
                     starred.tiles.push_back (t);
             }
+
+        for (const auto type : dsp::allEffectTypes)
+        {
+            Tile t;
+            t.label = dsp::displayName (type);
+            t.spec = "builtin:" + juce::String (dsp::toString (type));
+            t.key = "builtin:fx:" + juce::String (dsp::toString (type));
+            t.effect = true;
+            t.detail = juce::String::fromUTF8 ("Built-in \xc2\xb7 ") + dsp::describe (type);
+            t.icon = icons::eqCurve();
+            t.colour = colour::textDim;
+            add (effects, std::move (t));
+        }
 
         for (const auto* e : studio.pluginCatalog().search ({}, std::nullopt, false))
         {

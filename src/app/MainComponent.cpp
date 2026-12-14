@@ -219,7 +219,30 @@ namespace ms::app
         browser.onAddEffect = [this] (const juce::String& path)
         {
             const auto* inst = studio.project().findInstrument (studio.selectedInstrument());
-            const auto result = studio.addPluginEffect (inst != nullptr ? inst->mixerChannel : 0, path);
+            const int ch = inst != nullptr ? inst->mixerChannel : 0;
+            if (path.startsWith ("builtin:"))
+            {
+                const auto id = path.substring (8).toStdString();
+                const auto type = dsp::effectTypeFromString (id);
+                if (! type || ch < 0 || ch >= static_cast<int> (studio.project().mixer.size()))
+                    return;
+                if (static_cast<int> (studio.project().mixer[static_cast<size_t> (ch)].effects.size()) >= model::MixerChannel::maxEffects)
+                {
+                    studio.setMessage ("A channel holds up to " + juce::String (model::MixerChannel::maxEffects) + " effects.");
+                    return;
+                }
+                studio.checkpoint();
+                const auto fxId = studio.project().addEffect (ch, id);
+                studio.changed();
+                showDock (Dock::mixer);
+                if (fxId != model::invalidId)
+                    EffectEditor::open (studio, fxId, mixer);
+                const auto where = ch == 0 ? juce::String ("Master")
+                                           : "Ch " + juce::String (ch) + " (" + juce::String::fromUTF8 (studio.project().mixer[static_cast<size_t> (ch)].name.c_str()) + ")";
+                studio.setMessage ("Added " + juce::String (dsp::displayName (*type)) + " to " + where);
+                return;
+            }
+            const auto result = studio.addPluginEffect (ch, path);
             studio.setMessage (result.message);
             if (! result.rejectedInstrument)
                 showDock (Dock::mixer);

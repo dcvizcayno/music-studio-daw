@@ -3,6 +3,7 @@
 
 #include "InstrumentPicker.h"
 
+#include <ms/dsp/Effects.h>
 #include <ms/model/DrumStyles.h>
 #include <ms/model/GeneralMidi.h>
 #include <ms/model/SampleLibrary.h>
@@ -944,6 +945,19 @@ namespace ms::app
             i.colour = juce::Colour (model::paletteColour (isMidi ? 4 : 1));
             return i;
         };
+        auto builtinEffectItem = [] (dsp::EffectType t)
+        {
+            Item i;
+            i.type = Item::Type::plugin;
+            i.label = dsp::displayName (t);
+            i.payload = "builtin:" + juce::String (dsp::toString (t));
+            i.key = "builtin:fx:" + juce::String (dsp::toString (t));
+            i.instrument = false;
+            i.detail = "Built-in";
+            i.icon = icons::eqCurve();
+            i.colour = colour::textDim;
+            return i;
+        };
         auto pluginItem = [] (const engine::PluginEntry& e)
         {
             Item i;
@@ -1045,17 +1059,21 @@ namespace ms::app
         };
         auto pluginsSection = [&] (bool split)
         {
-            std::vector<Item> instruments, effects;
+            std::vector<Item> builtInEffects, instruments, effects;
+            for (const auto t : dsp::allEffectTypes)
+                collect (builtInEffects, builtinEffectItem (t));
             for (const auto* e : studio.pluginCatalog().search ({}, std::nullopt, true))
                 collect (e->usable() && e->isInstrument ? instruments : effects, pluginItem (*e));
             if (! split)
             {
+                addSection ("Built-in effects", builtInEffects);
                 instruments.insert (instruments.end(), effects.begin(), effects.end());
                 std::sort (instruments.begin(), instruments.end(), [] (const Item& a, const Item& b) { return a.label.compareNatural (b.label) < 0; });
                 if (addSection ("Plugins", instruments) && ! starredOnly)
                     pluginAction (! instruments.empty());
                 return;
             }
+            addSection ("Built-in effects", builtInEffects);
             const bool open = addSection ("Plugin instruments", instruments);
             if (addSection ("Plugin effects", effects) && open)
                 pluginAction (! instruments.empty() || ! effects.empty());
