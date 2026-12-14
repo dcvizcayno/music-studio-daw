@@ -1575,6 +1575,20 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - Values are set once at note start; changes during a note (expression curves) are not sent yet.
   - Tests: `tests/engine/PluginHostingTests.cpp` (the CLAP test synth now follows tuning: a fine pitch of one semitone up plays A#4; the VST3 fixture does not take expressions).
 
+## ADR-0126: Sidechain PDC and click-free bypass, pre-fader mute, and loop wraps (audit P1-A)
+
+- **Status:** Accepted (14 Dec 2026). Phase P1-A of the real-stem audio fidelity audit.
+- **Context:** The real-stem audit found two high-impact engine gaps:
+  - **Sidechain PDC (C1):** `routing::delayCompensation()` aligned channel outputs and sends but ignored sidechain taps. A compressor keyed by a dry channel behind a linear-phase EQ on the target channel ducked ~91 ms early (`-4,374` samples at 48 kHz), and a slow key channel arrived late relative to a dry target.
+  - **De-clicking (H1):** Toggling insert bypass swapped dry/wet instantaneously (`-2.57 dBFS` step), muting a channel hard-cut pre-fader sends (`-12.08 dBFS` step), and arrangement transport loop wraps jumped abruptly between `loopEnd` and `loopStart` (`-25.01 dBFS` step on continuous stems).
+- **Decision:**
+  - **Sidechain PDC (`Routing.h/.cpp`, `ProjectPlayer.h/.cpp`):** `routing::delayCompensation()` now accepts per-slot `effectLatencies` and computes per-slot `sidechainDelay[c][k]` alongside `arrival[c]`. When a sidechain key is slower than a target slot's upstream signal (`arrival[c] + upstreamAt(c, k)`), `arrival[c]` is raised so direct sources on `c` wait via a per-channel `inputLine` (applied after direct sources render, before buses sum) and incoming feeds delay to match. When the target slot is slower than the key, `sidechainDelay[c][k]` delays the key tap in `sidechainScratch` before feeding both built-in effects and hosted plugins.
+  - **Click-free FX bypass (`ProjectPlayer`):** Bypassed built-in effects (and already-loaded plugins) remain in `effectCache` and the published snapshot with `slot.bypassed = true` (contributing 0 latency; `builtInEffect()` still returns `nullptr` while bypassed). The audio thread primes `bypassMix` on its first block (so offline exports never fade in) and crossfades wet/dry over ~5 ms (`declickStep`) on toggles before skipping bypassed slots at 0 CPU once settled.
+  - **Click-free pre-fader send mute (`ProjectPlayer`):** `smoothedPreFader[c]` ramps pre-fader send level over ~5 ms when a channel's audibility changes (primed with `gainPrimed[c]` so offline renders start clean), using `bypassScratch` only during transitions.
+  - **Click-free transport loop wraps (`ProjectPlayer`):** Wrapping `loopEnd → loopStart` arms a 3 ms (`16..256` samples) equal-sum linear crossfade (`loopXfade`) that fades out the continuing audio past `loopEnd` against a matching fade-in at `loopStart` across chunk boundaries, without affecting clip-level `clip.loop` timing.
+- **Consequences:** Sidechained built-in and plugin compressors stay sample-aligned regardless of upstream linear-phase or oversampled inserts on either the key or target path; live bypass toggles, pre-fader mutes, and chorus loop wraps are click-free with zero regression to unity-gain summing or offline export attacks.
+- **Tests:** `tests/model/RoutingTests.cpp` (faster key, slower key, master sidechain, bypassed slot), `tests/engine/ProjectPlayerTests.cpp` (live linear-phase sidechain PDC both directions, bypass de-click, pre-fader mute de-click, transport loop-wrap de-click).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

@@ -363,10 +363,24 @@ namespace ms::engine
         void renderPreview (float* const* outputs, int numOutputs, int numSamples) noexcept;
         void retirePreviewLocked();
 
+        struct ClipRamp
+        {
+            int start = 0;
+            int total = 0;
+            bool fadeOut = false;
+        };
+        struct LoopCrossfade
+        {
+            int remaining = 0;
+            int total = 0;
+            double tailBeat = 0.0;
+            double tailBps = 0.0;
+        };
         void renderChunk (Snapshot&, float* const* outputs, int numOutputs, int offset, int numSamples, const juce::MidiBuffer* liveMidi,
                           int blockSamples) noexcept;
         void scheduleSegment (Snapshot&, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept;
-        void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept;
+        void renderAudioClips (Snapshot&, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample,
+                               ClipRamp ramp) noexcept;
         void renderMetronome (double fromBeat, double toBeat, int sampleOffset, double beatsPerSample, double beatsPerBar,
                               bool force = false) noexcept;
         void releaseHeldNotes (Snapshot&) noexcept;
@@ -469,6 +483,8 @@ namespace ms::engine
         std::array<juce::AudioBuffer<float>, numChannels> taps;   // post-effects, pre-fader copies
         std::array<dsp::ChannelEq, numChannels> channelEqs;         // each channel's own EQ (ADR-0069)
         juce::AudioBuffer<float> sendScratch;                       // a send's copy while it is delayed
+        juce::AudioBuffer<float> sidechainScratch;                  // a sidechain tap's copy while it is delayed (ADR-0126)
+        juce::AudioBuffer<float> bypassScratch;                     // dry copy during bypass crossfades & pre-fader mute ramps (ADR-0126)
         dsp::LoudnessMeter loudness;
         std::atomic<int> deviceOutputs { 2 };
         std::array<std::atomic<model::Id>, maxOverrides> automationOverrides {};
@@ -479,10 +495,12 @@ namespace ms::engine
         std::array<std::atomic<float>, spectrumCapacity> spectrumRing {};
         std::atomic<std::uint64_t> spectrumWritten { 0 };
         std::array<float, numChannels> smoothedL {}, smoothedR {};
+        std::array<float, numChannels> smoothedPreFader {};         // click-free mute ramp for pre-fader sends (ADR-0126)
         /** False until a channel's fader gain has been applied once after prepare(): the first
             block starts at the fader's value instead of fading in from silence, so an offline
             render (export, freeze, bounce) keeps the attack at the start of its range. */
         std::array<bool, numChannels> gainPrimed {};
+        LoopCrossfade loopXfade {};                                 // audio thread: transport loop-wrap crossfade (ADR-0126)
         std::uint64_t lastEventsHash = 0;      // audio thread: the schedule hash of the last block played
         bool haveLastEventsHash = false;
         HostTransport blockTransport;            // audio thread: the song position plugins see this chunk

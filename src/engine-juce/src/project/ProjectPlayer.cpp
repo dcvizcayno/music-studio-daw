@@ -190,11 +190,16 @@ namespace ms::engine
         std::unique_ptr<dsp::Effect> builtIn;
         std::unique_ptr<HostedPlugin> plugin;
         bool prepared = false;
+        bool bypassed = false;       // message thread (under runtimeMutex): latest bypass state
+        float bypassMix = 1.0f;      // audio thread: 0 = dry (bypassed), 1 = wet (active) (ADR-0126)
+        bool bypassPrimed = false;   // audio thread: false until first block sets initial bypassMix
 
         ~EffectRuntime() { releaseResources(); }
 
         void prepare (double sr, int block)
         {
+            bypassMix = 1.0f;
+            bypassPrimed = false;
             if (builtIn != nullptr)
             {
                 builtIn->prepare (sr, block);
@@ -267,7 +272,11 @@ namespace ms::engine
         struct EffectSlot
         {
             EffectRuntime* runtime = nullptr;
-            int sidechain = -1;      // channel whose tap keys this effect, -1 = itself
+            int sidechain = -1;                  // channel whose tap keys this effect, -1 = itself
+            size_t modelIndex = 0;               // index in MixerChannel::effects
+            bool bypassed = false;               // kept in snapshot for click-free bypass crossfade (ADR-0126)
+            int sidechainDelay = 0;              // delay compensation for the sidechain tap, samples (ADR-0126)
+            dsp::StereoDelay* sidechainLine = nullptr;
         };
 
         struct SendPlay
@@ -308,6 +317,8 @@ namespace ms::engine
             dsp::StereoDelay* trackDelay = nullptr;
             int outputDelay = 0;                      // delay compensation on the way to the output
             dsp::StereoDelay* outputLine = nullptr;
+            int inputDelay = 0;                       // delay compensation on direct sources before inserts (ADR-0126)
+            dsp::StereoDelay* inputLine = nullptr;
         };
 
         std::uint64_t eventsHash = 0;
@@ -489,6 +500,8 @@ namespace ms::engine
             tap.clear();
         }
         sendScratch.setSize (2, blockSize);
+        sidechainScratch.setSize (2, blockSize);
+        bypassScratch.setSize (2, blockSize);
         for (auto& eq : channelEqs)
             eq.prepare (sampleRate);
         for (auto& [key, line] : delayCache)
@@ -496,7 +509,9 @@ namespace ms::engine
         loudness.prepare (sampleRate);
         smoothedL.fill (0.0f);
         smoothedR.fill (0.0f);
+        smoothedPreFader.fill (0.0f);
         gainPrimed.fill (false);
+        loopXfade = {};
 
         prepareRuntimesLocked();
     }
@@ -669,7 +684,7 @@ namespace ms::engine
     {
         const std::lock_guard lock (runtimeMutex);
         const auto it = effectCache.find (effect);
-        return it != effectCache.end() ? it->second->builtIn.get() : nullptr;
+        return it != effectCache.end() && ! it->second->bypassed ? it->second->builtIn.get() : nullptr;
     }
 
     std::shared_ptr<const AudioAsset> ProjectPlayer::loadAudio (const std::string& utf8Path)
@@ -854,24 +869,33 @@ namespace ms::engine
                         state.needsTap = true;
                 }
 
-            for (const auto& fx : mc.effects)
+            for (size_t fxIndex = 0; fxIndex < mc.effects.size(); ++fxIndex)
             {
-                if (fx.bypassed || fx.type.empty() || ! mc.effectsOn)
+                const auto& fx = mc.effects[fxIndex];
+                if (fx.type.empty())
+                    continue;
+
+                const bool isBypassed = fx.bypassed || ! mc.effectsOn;
+                const auto cached = effectCache.find (fx.id);
+                const bool haveCached = cached != effectCache.end() && cached->second->matches (fx)
+                                        && newEffects.count (fx.id) == 0;
+                // Do not load an uncached third-party plugin while it starts bypassed.
+                if (isBypassed && fx.isPlugin() && ! haveCached)
                     continue;
 
                 if (fx.isPlugin())
                     if (const auto known = instrumentInserts.find (fx.id); known != instrumentInserts.end() && known->second == fx.pluginPath)
                     {
-                        loadProblems.push_back (mc.name + ": " + instrumentInsertProblem (fx.pluginPath));
+                        if (! isBypassed)
+                            loadProblems.push_back (mc.name + ": " + instrumentInsertProblem (fx.pluginPath));
                         newInstrumentInserts[fx.id] = fx.pluginPath;
                         continue;
                     }
 
                 std::shared_ptr<EffectRuntime> runtime;
-                if (const auto it = effectCache.find (fx.id); it != effectCache.end() && it->second->matches (fx)
-                    && newEffects.count (fx.id) == 0)
+                if (haveCached)
                 {
-                    runtime = it->second;
+                    runtime = cached->second;
                 }
                 else
                 {
@@ -905,12 +929,14 @@ namespace ms::engine
                     }
                     else
                     {
-                        loadProblems.push_back (mc.name + ": unknown effect \"" + fx.type + "\"");
+                        if (! isBypassed)
+                            loadProblems.push_back (mc.name + ": unknown effect \"" + fx.type + "\"");
                         continue;
                     }
                     if (sampleRate > 0.0)
                         runtime->prepare (sampleRate, blockSize);
                 }
+                runtime->bypassed = isBypassed;
 
                 // Parameters: defaults, then the song's values (thread-safe stores).
                 if (runtime->builtIn != nullptr)
@@ -923,8 +949,8 @@ namespace ms::engine
                     }
                 }
 
-                Snapshot::EffectSlot slot { runtime.get(), -1 };
-                if (fx.sidechain > 0 && fx.sidechain < numMixer && graph.hasEdge (fx.sidechain, c))
+                Snapshot::EffectSlot slot { runtime.get(), -1, fxIndex, isBypassed, 0, nullptr };
+                if (fx.sidechain > 0 && fx.sidechain < numMixer && (c == 0 || graph.hasEdge (fx.sidechain, c)))
                 {
                     slot.sidechain = fx.sidechain;
                     snap->channels[static_cast<size_t> (fx.sidechain)].needsTap = true;
@@ -1073,14 +1099,23 @@ namespace ms::engine
                     (void) rt->plugin->takeLatencyChanged();
 
             std::vector<int> latency (static_cast<size_t> (numMixer), 0);
+            std::vector<std::vector<int>> effectLatencies (static_cast<size_t> (numMixer));
             for (int c = 0; c < numMixer; ++c)
+            {
+                effectLatencies[static_cast<size_t> (c)].assign (project.mixer[static_cast<size_t> (c)].effects.size(), 0);
                 for (const auto& slot : snap->channels[static_cast<size_t> (c)].effects)
                 {
+                    if (slot.bypassed)
+                        continue;
                     const auto& fx = *slot.runtime;
                     const auto l = fx.builtIn != nullptr ? fx.builtIn->latencySamples()
                                  : fx.plugin != nullptr && fx.prepared ? fx.plugin->info().latencySamples : 0;
-                    latency[static_cast<size_t> (c)] += std::clamp (l, 0, maxCompensation);
+                    const auto clamped = std::clamp (l, 0, maxCompensation);
+                    latency[static_cast<size_t> (c)] += clamped;
+                    if (slot.modelIndex < effectLatencies[static_cast<size_t> (c)].size())
+                        effectLatencies[static_cast<size_t> (c)][slot.modelIndex] = clamped;
                 }
+            }
             // Plugin instruments that report latency play late: count the slowest one on each channel
             // like an effect on that channel, so everything meeting it later waits for it (audit H5).
             // Other sources on the same channel are not shifted against it.
@@ -1097,9 +1132,9 @@ namespace ms::engine
             // What the latencies were, so latencyChanged() can tell when to redo this.
             latencyBasis.clear();
             for (const auto& [id, fx] : effectCache)
-                if (fx->builtIn != nullptr)
+                if (fx->builtIn != nullptr && ! fx->bypassed)
                     latencyBasis.emplace_back (fx.get(), fx->builtIn->latencySamples());
-            const auto dc = model::routing::delayCompensation (routed, graph, latency);
+            const auto dc = model::routing::delayCompensation (routed, graph, latency, effectLatencies);
             latencyReport.fill (0);
             for (int c = 0; c < numMixer; ++c)
                 latencyReport[static_cast<size_t> (c)] = latency[static_cast<size_t> (c)];
@@ -1125,9 +1160,24 @@ namespace ms::engine
                 return line.get();
             };
 
-            for (int c = 1; c < numMixer; ++c)
+            for (int c = 0; c < numMixer; ++c)
             {
                 auto& state = snap->channels[static_cast<size_t> (c)];
+                const auto inDelay = std::min (dc.arrival[static_cast<size_t> (c)], maxCompensation);
+                if (inDelay > 0)
+                {
+                    state.inputDelay = inDelay;
+                    state.inputLine = lineFor (c, 3, 0, inDelay);
+                }
+                const auto& scDelays = dc.sidechainDelay[static_cast<size_t> (c)];
+                for (auto& slot : state.effects)
+                    if (slot.sidechain > 0 && slot.modelIndex < scDelays.size() && scDelays[slot.modelIndex] > 0)
+                    {
+                        slot.sidechainDelay = std::min (scDelays[slot.modelIndex], maxCompensation);
+                        slot.sidechainLine = lineFor (c, 4, static_cast<int> (slot.modelIndex), slot.sidechainDelay);
+                    }
+                if (c == 0)
+                    continue;
                 if (state.delayMs > 0.0f)
                     state.trackDelay = lineFor (c, 0, 0, static_cast<int> (std::ceil (model::MixerChannel::maxDelayMs * 0.001 * maxDelayRate)));
                 const auto out = std::min (dc.outputDelay[static_cast<size_t> (c)], maxCompensation);
@@ -2197,12 +2247,16 @@ namespace ms::engine
         // 1. Transport requests
         if (pendingStopRelease.exchange (false))
         {
+            loopXfade.remaining = 0;
             releaseHeldNotes (snap);
             chaseControllers (snap, 0.0, 0, true);   // stopped: bends and pedals back to rest for previews
         }
 
         if (const auto seek = pendingSeek.exchange (-1.0); seek >= 0.0)
+        {
+            loopXfade.remaining = 0;
             releaseHeldNotes (snap);
+        }
 
         if (pendingPanic.exchange (false))
         {
@@ -2437,15 +2491,32 @@ namespace ms::engine
             if (songSamples > 0 && chasePending.exchange (false))
                 chaseControllers (snap, from, start);
 
+            auto renderAudioClipsLoop = [&] (double segBeat, int segOff, int segN, double segBps)
+            {
+                if (segN <= 0)
+                    return;
+                if (loopXfade.remaining <= 0 || loopXfade.total <= 0)
+                {
+                    renderAudioClips (snap, segBeat, segOff, segN, segBps, { 0, 0, false });
+                    return;
+                }
+                const auto done = loopXfade.total - loopXfade.remaining;
+                const auto xfN = std::min (segN, loopXfade.remaining);
+                renderAudioClips (snap, segBeat, segOff, segN, segBps, { done, loopXfade.total, false });
+                renderAudioClips (snap, loopXfade.tailBeat, segOff, xfN, loopXfade.tailBps, { done, loopXfade.total, true });
+                loopXfade.tailBeat += xfN * loopXfade.tailBps;
+                loopXfade.remaining -= xfN;
+            };
+
             if (songSamples <= 0)
             {
                 // Still counting in: the playhead waits.
             }
-            else if (snap.loop && from < snap.loopEnd && to > snap.loopEnd)
+            else if (snap.loop && from < snap.loopEnd && to >= snap.loopEnd - 1.0e-9)
             {
-                const auto firstSamples = std::clamp (static_cast<int> (std::ceil ((snap.loopEnd - from) / beatsPerSample)), 0, songSamples);
+                const auto firstSamples = std::clamp (static_cast<int> (std::ceil ((snap.loopEnd - from) / beatsPerSample - 1.0e-9)), 0, songSamples);
                 scheduleSegment (snap, from, snap.loopEnd, start, beatsPerSample);
-                renderAudioClips (snap, from, start, firstSamples, beatsPerSample);
+                renderAudioClipsLoop (from, start, firstSamples, beatsPerSample);
                 renderMetronome (from, snap.loopEnd, start, beatsPerSample, snap.beatsPerBar);
 
                 // Notes still sounding at the loop end stop exactly there.
@@ -2458,19 +2529,25 @@ namespace ms::engine
 
                 loopWraps.fetch_add (1, std::memory_order_relaxed);
                 chaseControllers (snap, snap.loopStart, std::min (start + firstSamples, n - 1));
+                // Short equal-sum crossfade across the loop wrap so continuous audio stems don't click (ADR-0126).
+                const auto xfadeLen = std::clamp (static_cast<int> (std::lround (0.003 * sampleRate)), 16, 256);
+                loopXfade = { xfadeLen, xfadeLen, snap.loopEnd, beatsPerSample };
                 // After the wrap the song runs at the loop start's tempo, not the loop end's (audit M2).
                 const auto rest = songSamples - firstSamples;
                 const auto wrapBeatsPerSample = snap.tempoAt (snap.loopStart) / 60.0 / sampleRate;
                 const auto restEnd = snap.loopStart + rest * wrapBeatsPerSample;
-                scheduleSegment (snap, snap.loopStart, restEnd, start + firstSamples, wrapBeatsPerSample);
-                renderAudioClips (snap, snap.loopStart, start + firstSamples, rest, wrapBeatsPerSample);
-                renderMetronome (snap.loopStart, restEnd, start + firstSamples, wrapBeatsPerSample, snap.beatsPerBar);
+                if (rest > 0)
+                {
+                    scheduleSegment (snap, snap.loopStart, restEnd, start + firstSamples, wrapBeatsPerSample);
+                    renderAudioClipsLoop (snap.loopStart, start + firstSamples, rest, wrapBeatsPerSample);
+                    renderMetronome (snap.loopStart, restEnd, start + firstSamples, wrapBeatsPerSample, snap.beatsPerBar);
+                }
                 from = restEnd;
             }
             else
             {
                 scheduleSegment (snap, from, to, start, beatsPerSample);
-                renderAudioClips (snap, from, start, songSamples, beatsPerSample);
+                renderAudioClipsLoop (from, start, songSamples, beatsPerSample);
                 renderMetronome (from, to, start, beatsPerSample, snap.beatsPerBar);
                 from = to;
             }
@@ -2486,6 +2563,7 @@ namespace ms::engine
         {
             // Stopped: the looper clock restarts with the next play. A recording that was
             // capturing is dropped; one only finishing its latency tail is complete.
+            loopXfade.remaining = 0;
             looperRunning = false;
             if (auto* rec = loopRecording.load (std::memory_order_acquire))
             {
@@ -2554,8 +2632,21 @@ namespace ms::engine
             bus.addFrom (1, 0, right, n, slot.gain.right);
         }
 
+        // Align direct sources (clips, instruments, monitored input, looper) with slower incoming
+        // buses, sends or sidechain keys before channels sum into each other (ADR-0126).
+        for (int c = 0; c < numChannels; ++c)
+        {
+            const auto& state = snap.channels[static_cast<size_t> (c)];
+            if (state.active && state.inputLine != nullptr && state.inputDelay > 0)
+            {
+                auto& bus = buses[static_cast<size_t> (c)];
+                state.inputLine->process (bus.getWritePointer (0), bus.getWritePointer (1), n, state.inputDelay);
+            }
+        }
+
         // 7. Channels in mixing order (sources before the buses they feed), then the master.
         static const juce::MidiBuffer noMidi;
+        const auto declickStep = 1.0f / std::max (1.0f, static_cast<float> (std::lround (0.005 * sampleRate)));
         auto processChannel = [&] (int c, float* destL, float* destR)
         {
             auto& state = snap.channels[static_cast<size_t> (c)];
@@ -2568,23 +2659,52 @@ namespace ms::engine
                 auto& fx = *slot.runtime;
                 if (! fx.prepared)
                     continue;
+                const float targetMix = slot.bypassed ? 0.0f : 1.0f;
+                if (! fx.bypassPrimed)
+                {
+                    fx.bypassMix = targetMix;
+                    fx.bypassPrimed = true;
+                }
+                if (slot.bypassed && fx.bypassMix <= 0.0f)
+                    continue;
+
+                const bool crossfading = (fx.bypassMix != targetMix) && bypassScratch.getNumSamples() >= n;
+                if (crossfading)
+                {
+                    bypassScratch.copyFrom (0, 0, l, n);
+                    bypassScratch.copyFrom (1, 0, r, n);
+                }
+
+                const float* keyL = nullptr;
+                const float* keyR = nullptr;
+                if (slot.sidechain > 0)
+                {
+                    const auto& keyTap = taps[static_cast<size_t> (slot.sidechain)];
+                    if (slot.sidechainLine != nullptr && slot.sidechainDelay > 0 && sidechainScratch.getNumSamples() >= n)
+                    {
+                        sidechainScratch.copyFrom (0, 0, keyTap, 0, 0, n);
+                        sidechainScratch.copyFrom (1, 0, keyTap, 1, 0, n);
+                        slot.sidechainLine->process (sidechainScratch.getWritePointer (0),
+                                                     sidechainScratch.getWritePointer (1), n, slot.sidechainDelay);
+                        keyL = sidechainScratch.getReadPointer (0);
+                        keyR = sidechainScratch.getReadPointer (1);
+                    }
+                    else
+                    {
+                        keyL = keyTap.getReadPointer (0);
+                        keyR = keyTap.getReadPointer (1);
+                    }
+                }
+
                 if (fx.builtIn != nullptr)
                 {
-                    const float* keyL = nullptr;
-                    const float* keyR = nullptr;
-                    if (slot.sidechain > 0)
-                    {
-                        keyL = taps[static_cast<size_t> (slot.sidechain)].getReadPointer (0);
-                        keyR = taps[static_cast<size_t> (slot.sidechain)].getReadPointer (1);
-                    }
                     fx.builtIn->process (l, r, n, keyL, keyR, snap.tempoAt (playhead.load()));
                 }
                 else
                 {
                     fx.plugin->setTransport (blockTransport);
                     if (slot.sidechain > 0)   // audit H6: plugin effects hear their key too
-                        fx.plugin->setSidechain (taps[static_cast<size_t> (slot.sidechain)].getReadPointer (0),
-                                                 taps[static_cast<size_t> (slot.sidechain)].getReadPointer (1));
+                        fx.plugin->setSidechain (keyL, keyR);
                     fx.plugin->process (bus.getArrayOfWritePointers(), 2, n, noMidi);
                 }
                 // Stop any NaN/Inf from one insert poisoning downstream inserts, sends or buses (audit C2).
@@ -2597,6 +2717,21 @@ namespace ms::engine
                     if (! std::isfinite (r[i]))      { r[i] = 0.0f; blockFaulted = true; }
                     else if (r[i] > fxCeiling)       { r[i] = fxCeiling; blockFaulted = true; }
                     else if (r[i] < -fxCeiling)      { r[i] = -fxCeiling; blockFaulted = true; }
+                }
+
+                if (crossfading)
+                {
+                    const auto* dryL = bypassScratch.getReadPointer (0);
+                    const auto* dryR = bypassScratch.getReadPointer (1);
+                    auto mix = fx.bypassMix;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        if (mix < targetMix)      mix = std::min (targetMix, mix + declickStep);
+                        else if (mix > targetMix) mix = std::max (targetMix, mix - declickStep);
+                        l[i] = dryL[i] + mix * (l[i] - dryL[i]);
+                        r[i] = dryR[i] + mix * (r[i] - dryR[i]);
+                    }
+                    fx.bypassMix = mix;
                 }
             }
 
@@ -2615,17 +2750,17 @@ namespace ms::engine
                 state.trackDelay->process (l, r, n, static_cast<int> (std::lround (state.delayMs * 0.001 * sampleRate)));
 
             // A send's copy, delayed for compensation when it needs it, into its target.
-            auto sendInto = [&] (const Snapshot::SendPlay& sd)
+            auto sendInto = [&] (const Snapshot::SendPlay& sd, const float* srcL, const float* srcR)
             {
                 auto& target = buses[static_cast<size_t> (sd.target)];
                 if (sd.line == nullptr || sd.delay <= 0 || sendScratch.getNumSamples() < n)
                 {
-                    target.addFrom (0, 0, l, n, sd.level);
-                    target.addFrom (1, 0, r, n, sd.level);
+                    target.addFrom (0, 0, srcL, n, sd.level);
+                    target.addFrom (1, 0, srcR, n, sd.level);
                     return;
                 }
-                sendScratch.copyFrom (0, 0, l, n);
-                sendScratch.copyFrom (1, 0, r, n);
+                sendScratch.copyFrom (0, 0, srcL, n);
+                sendScratch.copyFrom (1, 0, srcR, n);
                 sd.line->process (sendScratch.getWritePointer (0), sendScratch.getWritePointer (1), n, sd.delay);
                 target.addFrom (0, 0, sendScratch, 0, 0, n, sd.level);
                 target.addFrom (1, 0, sendScratch, 1, 0, n, sd.level);
@@ -2638,21 +2773,48 @@ namespace ms::engine
                 tap.copyFrom (1, 0, r, n);
             }
 
-            // Pre-fader sends (silent when the channel is muted or soloed out).
-            if (state.audible)
-                for (const auto& sd : state.sends)
-                    if (sd.preFader)
-                        sendInto (sd);
-
             const auto targetL = state.audible ? state.gain.left : 0.0f;
             const auto targetR = state.audible ? state.gain.right : 0.0f;
+            const auto targetPre = state.audible ? 1.0f : 0.0f;
             auto& gl = smoothedL[static_cast<size_t> (c)];
             auto& gr = smoothedR[static_cast<size_t> (c)];
+            auto& pre = smoothedPreFader[static_cast<size_t> (c)];
             if (! gainPrimed[static_cast<size_t> (c)])
             {
                 gl = targetL;   // no fade-in from silence on the first block
                 gr = targetR;
+                pre = targetPre;
                 gainPrimed[static_cast<size_t> (c)] = true;
+            }
+
+            // Pre-fader sends (ramped click-free when the channel is muted or soloed out, ADR-0126).
+            if (pre > 0.0f || targetPre > 0.0f)
+            {
+                const float* preL = l;
+                const float* preR = r;
+                if ((pre != targetPre || pre < 1.0f) && bypassScratch.getNumSamples() >= n)
+                {
+                    auto* dstL = bypassScratch.getWritePointer (0);
+                    auto* dstR = bypassScratch.getWritePointer (1);
+                    auto g = pre;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        if (g < targetPre)      g = std::min (targetPre, g + declickStep);
+                        else if (g > targetPre) g = std::max (targetPre, g - declickStep);
+                        dstL[i] = l[i] * g;
+                        dstR[i] = r[i] * g;
+                    }
+                    pre = g;
+                    preL = dstL;
+                    preR = dstR;
+                }
+                else
+                {
+                    pre = targetPre;
+                }
+                for (const auto& sd : state.sends)
+                    if (sd.preFader)
+                        sendInto (sd, preL, preR);
             }
             const auto stepL = (targetL - gl) / static_cast<float> (n);
             const auto stepR = (targetR - gr) / static_cast<float> (n);
@@ -2682,7 +2844,7 @@ namespace ms::engine
 
             for (const auto& sd : state.sends)
                 if (! sd.preFader)
-                    sendInto (sd);
+                    sendInto (sd, l, r);
 
             if (state.outputLine != nullptr)
                 state.outputLine->process (l, r, n, state.outputDelay);
@@ -3138,7 +3300,8 @@ namespace ms::engine
         }
     }
 
-    void ProjectPlayer::renderAudioClips (Snapshot& snap, double fromBeat, int sampleOffset, int numSamples, double beatsPerSample) noexcept
+    void ProjectPlayer::renderAudioClips (Snapshot& snap, double fromBeat, int sampleOffset, int numSamples,
+                                          double beatsPerSample, ClipRamp ramp) noexcept
     {
         if (numSamples <= 0)
             return;
@@ -3146,10 +3309,15 @@ namespace ms::engine
         const auto toBeat = fromBeat + numSamples * beatsPerSample;
         const auto chunkSeconds = snap.secondsAt (fromBeat);   // one tempo holds through the chunk
         const auto secondsPerSample = 60.0 / snap.tempoAt (fromBeat) * beatsPerSample;
+        const bool isTailFade = ramp.total > 0 && ramp.fadeOut;
 
         for (const auto& clip : snap.audioClips)
         {
-            if (clip.endBeat <= fromBeat || clip.startBeat >= toBeat || clip.asset == nullptr)
+            if (clip.asset == nullptr || clip.startBeat >= toBeat)
+                continue;
+            const bool endsAtWrap = isTailFade && clip.fadeOutBeats <= 0.0 && clip.crossfadeOutBeats <= 0.0
+                                    && clip.endBeat >= fromBeat - 1.0e-6 && clip.endBeat <= toBeat + 1.0e-6;
+            if (! endsAtWrap && clip.endBeat <= fromBeat)
                 continue;
             const auto& state = snap.channels[static_cast<size_t> (clip.channel)];
             if (! state.active)
@@ -3169,7 +3337,9 @@ namespace ms::engine
             // Half-open [start, end) in samples. The small tolerance stops rounding in beatsPerSample
             // from playing one extra sample at the end (for a looping clip, the next pass's first sample).
             const auto first = std::max (0, static_cast<int> (std::ceil ((clip.startBeat - fromBeat) / beatsPerSample - 1.0e-6)));
-            const auto last = std::min (numSamples, static_cast<int> (std::ceil ((clip.endBeat - fromBeat) / beatsPerSample - 1.0e-6)));
+            const auto last = endsAtWrap
+                                ? numSamples
+                                : std::min (numSamples, static_cast<int> (std::ceil ((clip.endBeat - fromBeat) / beatsPerSample - 1.0e-6)));
 
             for (int i = first; i < last; ++i)
             {
@@ -3196,6 +3366,19 @@ namespace ms::engine
                     gain *= model::crossfadeCurve ((beat - clip.startBeat) / clip.crossfadeInBeats);
                 if (clip.crossfadeOutBeats > 0.0 && beat > clip.endBeat - clip.crossfadeOutBeats)
                     gain *= model::crossfadeCurve ((clip.endBeat - beat) / clip.crossfadeOutBeats);
+                if (ramp.total > 0)
+                {
+                    const auto posInRamp = ramp.start + i;
+                    if (posInRamp < ramp.total)
+                    {
+                        const auto alpha = (static_cast<float> (posInRamp) + 0.5f) / static_cast<float> (ramp.total);
+                        gain *= ramp.fadeOut ? (1.0f - alpha) : alpha;
+                    }
+                    else if (ramp.fadeOut)
+                    {
+                        break;
+                    }
+                }
                 gain = std::max (0.0f, gain);
                 // A loop reads its last samples into its first; a one-shot reads silence past its ends.
                 // A mono file is read once for both sides (audit M3).

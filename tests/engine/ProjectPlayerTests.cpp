@@ -2200,3 +2200,273 @@ TEST_CASE ("ProjectPlayer stays small on the stack and plays the final sample of
     CHECK (outL[frames - 1] == Catch::Approx (0.75f).margin (1.0e-5f));
     folder.deleteRecursively();
 }
+
+TEST_CASE ("Sidechain delay compensation aligns a keyed compressor behind linear-phase inserts (ADR-0126)", "[player][mixer][pdc]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-sc-pdc-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+
+    // Target stem: steady 0.5 DC tone for 2.0 s; Key stem: 0.8 burst from 0.50 s to 0.70 s.
+    const auto toneWav = writeConstantWav (folder, "tone.wav", 2.0, 0.5f).getFullPathName().toStdString();
+    const auto keyFile = folder.getChildFile ("key.wav");
+    {
+        const int frames = static_cast<int> (2.0 * sr);
+        juce::AudioBuffer<float> buf (2, frames);
+        buf.clear();
+        const int b0 = static_cast<int> (0.5 * sr), b1 = static_cast<int> (0.7 * sr);
+        for (int i = b0; i < b1; ++i)
+        {
+            buf.setSample (0, i, 0.8f);
+            buf.setSample (1, i, 0.8f);
+        }
+        std::unique_ptr<juce::OutputStream> stream = keyFile.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat fmt;
+        auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+    }
+    const auto keyWav = keyFile.getFullPathName().toStdString();
+
+    auto makeSong = [&]
+    {
+        model::Project s;
+        s.bpm = 120.0;
+        s.mixer.resize (3);
+        s.mixer[0].volume = 1.0f;
+        s.mixer[1].volume = 1.0f;
+        s.mixer[2].volume = 1.0f;
+        s.mixer[2].muted = true;   // silent key
+        const auto t1 = s.addTrack ("Target", model::TrackKind::audio);
+        const auto t2 = s.addTrack ("Key", model::TrackKind::audio);
+        s.findTrack (t1)->mixerChannel = 1;
+        s.findTrack (t2)->mixerChannel = 2;
+        s.addAudioClip (t1, toneWav, 0.0, 4.0);
+        s.addAudioClip (t2, keyWav, 0.0, 4.0);
+        return s;
+    };
+
+    auto duckingOnset = [] (const Render& r) -> int
+    {
+        for (size_t i = static_cast<size_t> (0.25 * sr); i < r.left.size(); ++i)
+            if (std::abs (r.left[i]) < 0.35f)
+                return static_cast<int> (i);
+        return -1;
+    };
+
+    SECTION ("Linear-phase EQ ahead of sidechain compressor on target delays the key tap")
+    {
+        auto song = makeSong();
+        const auto eq = song.addEffect (1, "studioEq");
+        song.findEffect (eq)->params["linearPhase"] = 1.0f;
+        const auto comp = song.addEffect (1, "compressor");
+        auto& c = *song.findEffect (comp);
+        c.params["threshold"] = -30.0f;
+        c.params["ratio"] = 20.0f;
+        c.params["attack"] = 0.5f;
+        c.params["release"] = 20.0f;
+        c.sidechain = 2;
+
+        engine::ProjectPlayer player;
+        const auto r = playSong (song, 1.2, &player);
+        const auto lat = player.channelLatencySamples (1);
+        REQUIRE (lat >= 4000);
+        CHECK (player.outputLatencySamples() == lat);
+
+        const int expected = static_cast<int> (0.5 * sr) + lat;
+        const int actual = duckingOnset (r);
+        INFO ("expected=" << expected << ", actual=" << actual << ", lat=" << lat);
+        CHECK (actual == Approx (expected).margin (128));
+    }
+
+    SECTION ("Linear-phase EQ on key channel delays target input so key and target meet in time")
+    {
+        auto song = makeSong();
+        const auto eq = song.addEffect (2, "studioEq");
+        song.findEffect (eq)->params["linearPhase"] = 1.0f;
+        const auto comp = song.addEffect (1, "compressor");
+        auto& c = *song.findEffect (comp);
+        c.params["threshold"] = -30.0f;
+        c.params["ratio"] = 20.0f;
+        c.params["attack"] = 0.5f;
+        c.params["release"] = 20.0f;
+        c.sidechain = 2;
+
+        engine::ProjectPlayer player;
+        const auto r = playSong (song, 1.2, &player);
+        const auto lat = player.channelLatencySamples (2);
+        REQUIRE (lat >= 4000);
+        CHECK (player.outputLatencySamples() == lat);
+
+        const int expected = static_cast<int> (0.5 * sr) + lat;
+        const int actual = duckingOnset (r);
+        INFO ("expected=" << expected << ", actual=" << actual << ", lat=" << lat);
+        CHECK (actual == Approx (expected).margin (128));
+    }
+
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Bypass toggling, pre-fader mute, and transport loop wraps are click-free (ADR-0126)", "[player][declick]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-declick-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+    const auto dcWav = writeConstantWav (folder, "dc.wav", 4.0, 0.5f).getFullPathName().toStdString();
+
+    auto runBlocks = [] (engine::ProjectPlayer& player, int blocks, std::vector<float>& out)
+    {
+        std::vector<float> l (static_cast<size_t> (block)), r (static_cast<size_t> (block));
+        float* ptrs[2] { l.data(), r.data() };
+        for (int b = 0; b < blocks; ++b)
+        {
+            std::fill (l.begin(), l.end(), 0.0f);
+            std::fill (r.begin(), r.end(), 0.0f);
+            player.process (ptrs, 2, block, juce::MidiBuffer());
+            out.insert (out.end(), l.begin(), l.end());
+        }
+    };
+    auto maxJump = [] (const std::vector<float>& v, size_t from, size_t to) -> float
+    {
+        float best = 0.0f;
+        for (size_t i = std::max<size_t> (1, from); i < std::min (v.size(), to); ++i)
+            best = std::max (best, std::abs (v[i] - v[i - 1]));
+        return best;
+    };
+
+    SECTION ("Insert bypass toggle crossfades smoothly without a step discontinuity")
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (2);
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].volume = 1.0f;
+        const auto t = song.addTrack ("Audio", model::TrackKind::audio);
+        song.findTrack (t)->mixerChannel = 1;
+        song.addAudioClip (t, dcWav, 0.0, 8.0);
+        const auto fx = song.addEffect (1, "studioEq");
+        song.findEffect (fx)->params["output"] = -12.0f;   // wet ~0.125 vs dry 0.50
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+
+        std::vector<float> out;
+        runBlocks (player, 6, out);
+        const auto toggleOff = out.size();
+        CHECK (out.back() == Approx (0.125f).margin (0.02f));
+
+        song.findEffect (fx)->bypassed = true;
+        player.setProject (song);
+        runBlocks (player, 6, out);
+        const auto toggleOn = out.size();
+        CHECK (out.back() == Approx (0.5f).margin (0.01f));
+
+        song.findEffect (fx)->bypassed = false;
+        player.setProject (song);
+        runBlocks (player, 6, out);
+        CHECK (out.back() == Approx (0.125f).margin (0.02f));
+
+        const float jumpOff = maxJump (out, toggleOff - 2, toggleOff + 1024);
+        const float jumpOn = maxJump (out, toggleOn - 2, toggleOn + 1024);
+        INFO ("jumpOff=" << jumpOff << ", jumpOn=" << jumpOn);
+        CHECK (jumpOff < 0.005f);   // < -46 dBFS
+        CHECK (jumpOn < 0.005f);
+    }
+
+    SECTION ("Pre-fader send mute ramps smoothly instead of hard-cutting")
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (3);
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].volume = 0.0f;   // only the pre-fader send feeds the mix
+        song.mixer[2].volume = 1.0f;
+        song.mixer[1].sends.push_back ({ 2, 1.0f, true });
+        const auto t = song.addTrack ("Audio", model::TrackKind::audio);
+        song.findTrack (t)->mixerChannel = 1;
+        song.addAudioClip (t, dcWav, 0.0, 8.0);
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+
+        std::vector<float> out;
+        runBlocks (player, 6, out);
+        const auto muteAt = out.size();
+        CHECK (out.back() == Approx (0.5f).margin (0.01f));
+
+        song.mixer[1].muted = true;
+        player.setProject (song);
+        runBlocks (player, 6, out);
+        const auto unmuteAt = out.size();
+        CHECK (out.back() == Approx (0.0f).margin (1.0e-5f));
+
+        song.mixer[1].muted = false;
+        player.setProject (song);
+        runBlocks (player, 6, out);
+        CHECK (out.back() == Approx (0.5f).margin (0.01f));
+
+        const float jumpMute = maxJump (out, muteAt - 2, muteAt + 1024);
+        const float jumpUnmute = maxJump (out, unmuteAt - 2, unmuteAt + 1024);
+        INFO ("jumpMute=" << jumpMute << ", jumpUnmute=" << jumpUnmute);
+        CHECK (jumpMute < 0.005f);
+        CHECK (jumpUnmute < 0.005f);
+    }
+
+    SECTION ("Transport loop wrap crossfades continuous audio stems without a click")
+    {
+        // Write a 217 Hz sine wave whose phase flips across the 0.5 s loop boundary.
+        const auto sineFile = folder.getChildFile ("sine.wav");
+        {
+            const int frames = static_cast<int> (4.0 * sr);
+            juce::AudioBuffer<float> buf (2, frames);
+            for (int i = 0; i < frames; ++i)
+            {
+                const float s = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 217.0f * static_cast<float> (i) / static_cast<float> (sr));
+                buf.setSample (0, i, s);
+                buf.setSample (1, i, s);
+            }
+            std::unique_ptr<juce::OutputStream> stream = sineFile.createOutputStream();
+            REQUIRE (stream != nullptr);
+            juce::WavAudioFormat fmt;
+            auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                                           .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+            REQUIRE (writer != nullptr);
+            REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+        }
+
+        model::Project song;
+        song.bpm = 120.0;
+        song.loopEnabled = true;
+        song.loopStartBeat = 1.0;
+        song.loopEndBeat = 2.0;   // 0.5 s loop (108.5 cycles of 217 Hz -> worst-case 180-degree phase flip!)
+        song.mixer.resize (2);
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].volume = 1.0f;
+        const auto t = song.addTrack ("Tone", model::TrackKind::audio);
+        song.findTrack (t)->mixerChannel = 1;
+        song.addAudioClip (t, sineFile.getFullPathName().toStdString(), 0.0, 8.0);
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.setPlayheadBeat (1.0);
+        player.play();
+
+        std::vector<float> out;
+        runBlocks (player, 120, out);   // ~1.39 s -> crosses at least 2 loop wraps
+
+        // Natural peak slope of 0.5 * sin(2*pi*217*t) at 44.1 kHz is ~0.0155 per sample.
+        // Without crossfade, the 180-degree flip produces a jump > 0.35; with crossfade it stays near natural slope.
+        const float worstJump = maxJump (out, 64, out.size());
+        INFO ("worstJump across 180-deg loop wraps = " << worstJump);
+        CHECK (worstJump < 0.03f);
+    }
+
+    folder.deleteRecursively();
+}
