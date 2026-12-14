@@ -12,11 +12,11 @@ namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
     enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq,
-                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue };
+                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMultiComp };
 
-    inline constexpr std::array<EffectType, 23> allEffectTypes {
+    inline constexpr std::array<EffectType, 24> allEffectTypes {
         EffectType::eq, EffectType::studioEq, EffectType::mrToneEq, EffectType::filter, EffectType::compressor, EffectType::fetCompressor,
-        EffectType::optoLeveler, EffectType::mrGlue, EffectType::gate, EffectType::limiter,
+        EffectType::optoLeveler, EffectType::mrGlue, EffectType::mrMultiComp, EffectType::gate, EffectType::limiter,
         EffectType::deEsser, EffectType::transientShaper, EffectType::softClipper, EffectType::spaceReverb, EffectType::echoDelay, EffectType::reverb, EffectType::delay, EffectType::chorus, EffectType::phaser, EffectType::saturator,
         EffectType::pitchShift, EffectType::mrTuner, EffectType::mrUtility };
 

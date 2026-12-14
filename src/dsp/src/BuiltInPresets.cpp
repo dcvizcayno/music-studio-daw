@@ -272,6 +272,41 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrMultiCompPresets {
+            { "mrMultiCompMixControl", "Mix Bus 3-Band Control", "Mix Bus",
+              "Balanced 120 Hz / 2.5 kHz split for subtle full-mix dynamic leveling.",
+              "", { { "xoverLow", 120.0f }, { "xoverHigh", 2500.0f },
+                    { "b1Thresh", -20.0f }, { "b1Ratio", 3.0f }, { "b1Attack", 22.0f }, { "b1Release", 150.0f }, { "b1Makeup", 0.5f },
+                    { "b2Thresh", -18.0f }, { "b2Ratio", 2.2f }, { "b2Attack", 12.0f }, { "b2Release", 100.0f }, { "b2Makeup", 0.5f },
+                    { "b3Thresh", -22.0f }, { "b3Ratio", 2.0f }, { "b3Attack", 6.0f },  { "b3Release", 80.0f },  { "b3Makeup", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMultiCompTightBass", "Tight Sub & Bass Lock", "Bass",
+              "Locks everything below 140 Hz tightly while leaving mids and highs open.",
+              "", { { "xoverLow", 140.0f }, { "xoverHigh", 2500.0f },
+                    { "b1Thresh", -24.0f }, { "b1Ratio", 4.5f }, { "b1Attack", 15.0f }, { "b1Release", 120.0f }, { "b1Makeup", 1.5f },
+                    { "b2On", 0.0f }, { "b3On", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMultiCompVocalControl", "Vocal Low & Presence", "Vocals",
+              "Tames proximity mud below 220 Hz and smooths upper-mid bite above 3.2 kHz.",
+              "", { { "xoverLow", 220.0f }, { "xoverHigh", 3200.0f },
+                    { "b1Thresh", -24.0f }, { "b1Ratio", 3.5f }, { "b1Attack", 10.0f }, { "b1Release", 110.0f },
+                    { "b2Thresh", -16.0f }, { "b2Ratio", 2.0f }, { "b2Attack", 14.0f }, { "b2Release", 95.0f },
+                    { "b3Thresh", -22.0f }, { "b3Ratio", 3.5f }, { "b3Attack", 3.0f },  { "b3Release", 60.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMultiCompDeHarsh", "De-Harsh Highs", "Mastering",
+              "Leaves lows and mids untouched while catching shrill transients above 3.5 kHz.",
+              "", { { "xoverLow", 120.0f }, { "xoverHigh", 3500.0f },
+                    { "b1On", 0.0f }, { "b2On", 0.0f },
+                    { "b3Thresh", -24.0f }, { "b3Ratio", 3.0f }, { "b3Attack", 2.0f }, { "b3Release", 65.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMultiCompFlatNeutral", "Flat Crossover Neutral", "Utility",
+              "1:1 ratios across all bands to audition crossover splits with Solo.",
+              "", { { "xoverLow", 120.0f }, { "xoverHigh", 2500.0f },
+                    { "b1Ratio", 1.0f }, { "b2Ratio", 1.0f }, { "b3Ratio", 1.0f },
+                    { "b1Makeup", 0.0f }, { "b2Makeup", 0.0f }, { "b3Makeup", 0.0f }, { "output", 0.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -287,6 +322,7 @@ namespace ms::dsp
             case EffectType::mrTuner:       return mrTunerPresets;
             case EffectType::mrUtility:     return mrUtilityPresets;
             case EffectType::mrGlue:        return mrGluePresets;
+            case EffectType::mrMultiComp:   return mrMultiCompPresets;
             default:                        return none;
         }
     }
