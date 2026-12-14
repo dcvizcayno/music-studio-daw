@@ -20,11 +20,13 @@ namespace ms::app
         };
 
         /** Scanned plugin effects from `plugins` (when given) are listed after the built-in ones. */
-        explicit EffectPicker (std::function<void (Choice)> onPick, const engine::PluginCatalog* plugins = nullptr);
+        explicit EffectPicker (std::function<void (Choice)> onPick, const engine::PluginCatalog* plugins = nullptr,
+                               const engine::PluginPolicy* policy = nullptr);
         ~EffectPicker() override;
 
         static void open (juce::Component& anchor, juce::Rectangle<int> areaInAnchor, std::function<void (Choice)> onPick,
-                          const engine::PluginCatalog* plugins = nullptr);
+                          const engine::PluginCatalog* plugins = nullptr,
+                          const engine::PluginPolicy* policy = nullptr);
 
         static constexpr int maxPluginRows = 6;
 
@@ -50,6 +52,7 @@ namespace ms::app
         juce::TextEditor search;
         std::vector<dsp::EffectType> shown;
         const engine::PluginCatalog* catalog = nullptr;
+        const engine::PluginPolicy* pluginPolicy = nullptr;
         std::vector<engine::PluginEntry> shownPlugins;
         int pluginMatches = 0;   // all matches, shownPlugins holds the first few
         int selected = 0, hover = -1;

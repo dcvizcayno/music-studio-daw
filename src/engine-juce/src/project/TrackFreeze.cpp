@@ -50,7 +50,8 @@ namespace ms::engine
     }
 
     FreezeResult renderFrozenStems (const model::Project& song, model::Id trackId, double sampleRate,
-                                    const juce::File& folder, double tailSeconds, const std::function<bool()>& cancelled)
+                                    const juce::File& folder, double tailSeconds, const std::function<bool()>& cancelled,
+                                    const PluginLoadPolicy& pluginPolicy)
     {
         FreezeResult result;
         const auto found = std::find_if (song.tracks.begin(), song.tracks.end(), [trackId] (const auto& t) { return t.id == trackId; });
@@ -128,6 +129,7 @@ namespace ms::engine
             const auto file = folder.getChildFile (name);
 
             ProjectPlayer player;
+            player.setPluginLoadPolicy (pluginPolicy);
             player.prepare (sampleRate, renderBlock);
             player.setMetronome (false);
             player.setProject (pass);

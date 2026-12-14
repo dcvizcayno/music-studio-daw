@@ -81,6 +81,9 @@ namespace ms::app
 
         if (const auto r = plugins.load (engine::PluginCatalog::defaultCacheFile()); r.failed())
             applog::write ("Plugin cache: " + r.getErrorMessage());
+        if (const auto r = policy.load (engine::PluginPolicy::defaultPolicyFile()); r.failed())
+            applog::write ("Plugin policy: " + r.getErrorMessage());
+        applyPluginLoadPolicy();
         library = browser::Library::load (browserLibraryFile());
         samples = sampleLibrary::Library::load (sampleLibraryFile());
         previewFormats.registerBasicFormats();
@@ -244,9 +247,16 @@ namespace ms::app
 
     Studio::~Studio()
     {
+        studioAlive->store (false);
         chordJob.reset();
         stopTimer();
         scanner.reset();
+        if (retestThread != nullptr)
+        {
+            retestThread->signalThreadShouldExit();
+            retestThread->stopThread (10000);
+            retestThread.reset();
+        }
         sampleScanner.reset();
         if (isRecording())
             audio.stopRecording();
@@ -310,7 +320,223 @@ namespace ms::app
     }
 
     // Plugins ---------------------------------------------------------------------------
+    bool Studio::isPluginVisibleInPickers (const engine::PluginEntry& e) const
+    {
+        return e.usable() && policy.isVisibleInPickers (e.path, e.stableId);
+    }
+
+    engine::PluginLoadPolicy Studio::offlinePluginLoadPolicy() const
+    {
+        return policy.makeLoadPolicy (safeModeThirdParty, songTitle().toStdString());
+    }
+
+    void Studio::applyPluginLoadPolicy()
+    {
+        auto loadPolicy = policy.makeLoadPolicy (safeModeThirdParty, songTitle().toStdString());
+        const auto markerFile = engine::PluginLoadMarker::defaultMarkerFile();
+        loadPolicy.onBeforeStage = [markerFile] (const engine::PluginLoadTrace& trace)
+        {
+            engine::PendingPluginLoad pending;
+            pending.path = juce::String::fromUTF8 (trace.path.c_str());
+            pending.name = juce::String::fromUTF8 (trace.name.c_str());
+            pending.stage = juce::String::fromUTF8 (trace.stage.c_str());
+            pending.song = juce::String::fromUTF8 (trace.song.c_str());
+            (void) engine::PluginLoadMarker::write (markerFile, pending);
+        };
+        loadPolicy.onAfterStage = [markerFile] { engine::PluginLoadMarker::clear (markerFile); };
+        audio.projectPlayer().setPluginLoadPolicy (std::move (loadPolicy));
+    }
+
+    void Studio::savePluginPolicy()
+    {
+        if (const auto r = policy.save (engine::PluginPolicy::defaultPolicyFile()); r.failed())
+            applog::write ("Plugin policy: " + r.getErrorMessage());
+    }
+
+    juce::StringArray Studio::skippedThirdPartySlots() const
+    {
+        juce::StringArray out;
+        auto describe = [this, &out] (const juce::String& where, const std::string& pathStr, const juce::String& fallbackName)
+        {
+            if (pathStr.empty())
+                return;
+            const auto path = juce::String::fromUTF8 (pathStr.c_str());
+            const auto* entry = plugins.find (path);
+            const auto stableId = entry != nullptr ? entry->stableId : juce::String();
+            const auto name = entry != nullptr && entry->name.isNotEmpty() ? entry->name : fallbackName;
+            juce::String why;
+            if (policy.isQuarantined (path, stableId))      why = "quarantined";
+            else if (policy.isDisabled (path, stableId))    why = "disabled";
+            else if (safeModeThirdParty)                    why = "skipped in Safe Recovery Mode";
+            else if (! juce::File (path).exists())          why = "missing on disk";
+            if (why.isNotEmpty())
+                out.add (where + ": " + name + " (" + why + ")");
+        };
+        for (const auto& inst : song.instruments)
+            if (inst.kind == model::InstrumentKind::plugin)
+                describe ("Rack (" + juce::String::fromUTF8 (inst.name.c_str()) + ")", inst.pluginPath,
+                          juce::String::fromUTF8 (inst.name.c_str()));
+        for (const auto& ch : song.mixer)
+            for (const auto& fx : ch.effects)
+                if (fx.isPlugin() && ! fx.bypassed)
+                    describe (juce::String::fromUTF8 (ch.name.c_str()), fx.pluginPath,
+                              juce::File (juce::String::fromUTF8 (fx.pluginPath.c_str())).getFileNameWithoutExtension());
+        return out;
+    }
+
+    void Studio::setSafeModeThirdParty (bool on)
+    {
+        if (safeModeThirdParty == on)
+            return;
+        if (on)
+        {
+            syncPluginStates();
+            listeners.call ([] (Listener& l) { l.beforePluginsUnload(); });
+        }
+        safeModeThirdParty = on;
+        applyPluginLoadPolicy();
+        pushToEngine();
+        setMessage (on ? "Safe Recovery Mode active: third-party plugins are bypassed; saved settings are preserved."
+                       : "Third-party plugins re-enabled (quarantined and disabled plugins remain blocked).");
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        listeners.call ([] (Listener& l) { l.projectChanged(); });
+    }
+
+    std::optional<engine::PendingPluginLoad> Studio::checkPendingCrashMarker()
+    {
+        const auto markerFile = engine::PluginLoadMarker::defaultMarkerFile();
+        auto pending = engine::PluginLoadMarker::read (markerFile);
+        engine::PluginLoadMarker::clear (markerFile);
+        if (! pending)
+            return std::nullopt;
+
+        const auto* entry = plugins.find (pending->path);
+        const auto stableId = entry != nullptr ? entry->stableId : juce::String();
+        juce::int64 size = 0, modified = 0;
+        const juce::File f (pending->path);
+        if (f.exists())
+            engine::PluginCatalog::stampOf (f, size, modified);
+        const auto detail = engine::quarantineReasonLabel (pending->quarantineReason())
+                            + (pending->song.isNotEmpty() ? " in \"" + pending->song + "\"" : juce::String())
+                            + " (detected from load marker on restart).";
+        policy.quarantine (pending->path, pending->quarantineReason(), detail, stableId, modified, size);
+        savePluginPolicy();
+        applyPluginLoadPolicy();
+        applog::write ("Auto-quarantined after host crash: " + pending->path + " (" + pending->stage + ")");
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        return pending;
+    }
+
+    void Studio::setPluginHidden (const juce::String& path, bool on, const juce::String& stableId)
+    {
+        if (! policy.setHidden (path, on, stableId))
+            return;
+        savePluginPolicy();
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+    }
+
+    void Studio::setPluginDisabled (const juce::String& path, bool on, const juce::String& stableId)
+    {
+        if (on)
+        {
+            syncPluginStates();
+            listeners.call ([] (Listener& l) { l.beforePluginsUnload(); });
+        }
+        if (! policy.setDisabled (path, on, stableId))
+            return;
+        savePluginPolicy();
+        applyPluginLoadPolicy();
+        pushToEngine();
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        listeners.call ([] (Listener& l) { l.projectChanged(); });
+    }
+
+    void Studio::quarantinePlugin (const juce::String& path, engine::QuarantineReason reason, const juce::String& detail,
+                                   const juce::String& stableId)
+    {
+        syncPluginStates();
+        listeners.call ([] (Listener& l) { l.beforePluginsUnload(); });
+        juce::int64 size = 0, modified = 0;
+        if (const juce::File f (path); f.exists())
+            engine::PluginCatalog::stampOf (f, size, modified);
+        policy.quarantine (path, reason, detail, stableId, modified, size);
+        savePluginPolicy();
+        applyPluginLoadPolicy();
+        pushToEngine();
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        listeners.call ([] (Listener& l) { l.projectChanged(); });
+    }
+
+    void Studio::restoreQuarantinedPlugin (const juce::String& path, const juce::String& stableId)
+    {
+        if (! policy.clearQuarantine (path, stableId))
+            return;
+        savePluginPolicy();
+        applyPluginLoadPolicy();
+        pushToEngine();
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        listeners.call ([] (Listener& l) { l.projectChanged(); });
+    }
+
+    void Studio::addPluginCollection (const juce::String& name)
+    {
+        if (! policy.addCollection (name))
+            return;
+        savePluginPolicy();
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+    }
+
+    void Studio::renamePluginCollection (const juce::String& oldName, const juce::String& newName)
+    {
+        if (! policy.renameCollection (oldName, newName))
+            return;
+        savePluginPolicy();
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+    }
+
+    void Studio::removePluginCollection (const juce::String& name)
+    {
+        if (! policy.removeCollection (name))
+            return;
+        savePluginPolicy();
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+    }
+
+    void Studio::setPluginInCollection (const juce::String& path, const juce::String& collectionName, bool on, const juce::String& stableId)
+    {
+        if (! policy.setInCollection (path, collectionName, on, stableId))
+            return;
+        savePluginPolicy();
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+    }
+
+    void Studio::resetPluginCache()
+    {
+        stopPluginScan();
+        plugins.clear();
+        const auto cache = engine::PluginCatalog::defaultCacheFile();
+        if (cache.existsAsFile())
+            (void) cache.deleteFile();
+        setMessage ("Cleared the plugin scan cache. Stars, collections, hidden/disabled flags and quarantine were kept.");
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+    }
+
     void Studio::scanPlugins (bool everything)
+    {
+        startPluginScan (pluginFolders(), everything, false);
+    }
+
+    void Studio::scanPluginFolder (const juce::File& folder, bool everything)
+    {
+        if (! folder.isDirectory())
+        {
+            setMessage ("Folder is not available: " + folder.getFullPathName());
+            return;
+        }
+        startPluginScan ({ folder }, everything, true);
+    }
+
+    void Studio::startPluginScan (juce::Array<juce::File> roots, bool everything, bool partialRootsOnly)
     {
         if (scanner != nullptr)
         {
@@ -332,15 +558,30 @@ namespace ms::app
         };
         cb.found = [this] (engine::PluginEntry e)
         {
+            if (e.outcome == engine::ProbeOutcome::cancelled)
+                return;
             if (! e.usable())
-                applog::write ("Plugin scan: " + e.path + ": " + e.error);
+                applog::write ("Plugin scan: " + e.path + " [" + engine::probeOutcomeToString (e.outcome) + "]: " + e.error);
+            if (e.shouldAutoQuarantine())
+            {
+                const auto reason = e.outcome == engine::ProbeOutcome::timeout ? engine::QuarantineReason::probeTimeout
+                                                                               : engine::QuarantineReason::probeCrash;
+                policy.quarantine (e.path, reason, e.error, e.stableId, e.modified, e.fileSize);
+                savePluginPolicy();
+                applyPluginLoadPolicy();
+            }
             plugins.put (std::move (e));
             listeners.call ([] (Listener& l) { l.pluginsChanged(); });
         };
-        cb.finished = [this] (std::vector<juce::File> present, bool cancelled)
+        cb.finishedDetailed = [this, partialRootsOnly] (engine::ScanDiscoveryResult discovery, bool cancelled)
         {
+            if (! partialRootsOnly)
+            {
+                lastScanRoots = discovery.roots;
+                scanTruncated = discovery.truncated;
+            }
             if (! cancelled)
-                plugins.keepOnly (present);   // uninstalled plugins drop out
+                plugins.reconcilePresence (discovery, partialRootsOnly);
             if (const auto r = plugins.save (engine::PluginCatalog::defaultCacheFile()); r.failed())
                 applog::write ("Plugin cache: " + r.getErrorMessage());
             scanStatus.clear();
@@ -354,15 +595,83 @@ namespace ms::app
             listeners.call ([] (Listener& l) { l.pluginsChanged(); });
         };
         scanStatus = "Looking for plugins...";
-        scanner = std::make_unique<engine::PluginScanner> (pluginFolders(), plugins, everything, probe, std::move (cb));
+        scanner = std::make_unique<engine::PluginScanner> (std::move (roots), plugins, everything, probe, std::move (cb));
         scanner->start();
         listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+    }
+
+    void Studio::retestPluginInIsolation (const juce::File& file)
+    {
+        if (retestRunning.exchange (true))
+            return;
+        if (retestThread != nullptr)
+        {
+            retestThread->stopThread (2000);
+            retestThread.reset();
+        }
+        const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+        scanStatus = "Testing " + file.getFileName() + " in isolation...";
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+
+        struct RetestWorker final : juce::Thread
+        {
+            Studio& studio;
+            std::shared_ptr<std::atomic<bool>> alive;
+            juce::File exeFile, pluginFile;
+
+            RetestWorker (Studio& s, std::shared_ptr<std::atomic<bool>> a, juce::File e, juce::File p)
+                : juce::Thread ("Plugin retest"), studio (s), alive (std::move (a)), exeFile (std::move (e)), pluginFile (std::move (p)) {}
+
+            void run() override
+            {
+                auto entry = engine::probePluginInChild ({ exeFile.getFullPathName(), "--probe-plugin", pluginFile.getFullPathName() }, pluginFile);
+                juce::MessageManager::callAsync ([&s = studio, flag = alive, entry = std::move (entry)]() mutable
+                {
+                    if (! flag->load())
+                        return;
+                    s.retestRunning.store (false);
+                    s.scanStatus.clear();
+                    if (entry.outcome != engine::ProbeOutcome::cancelled)
+                    {
+                        if (entry.outcome == engine::ProbeOutcome::ok)
+                        {
+                            s.policy.clearQuarantine (entry.path, entry.stableId);
+                            s.savePluginPolicy();
+                            s.applyPluginLoadPolicy();
+                            s.setMessage (entry.name + " passed isolated validation and is Ready.");
+                        }
+                        else if (entry.shouldAutoQuarantine())
+                        {
+                            const auto reason = entry.outcome == engine::ProbeOutcome::timeout ? engine::QuarantineReason::probeTimeout
+                                                                                               : engine::QuarantineReason::probeCrash;
+                            s.policy.quarantine (entry.path, reason, entry.error, entry.stableId, entry.modified, entry.fileSize);
+                            s.savePluginPolicy();
+                            s.applyPluginLoadPolicy();
+                            s.setMessage (entry.name + " failed isolated retest and stays quarantined: " + entry.error);
+                        }
+                        else
+                        {
+                            s.setMessage (entry.name + " could not be validated: " + entry.error);
+                        }
+                        s.plugins.put (std::move (entry));
+                        (void) s.plugins.save (engine::PluginCatalog::defaultCacheFile());
+                        s.pushToEngine();
+                    }
+                    s.listeners.call ([] (Studio::Listener& l) { l.pluginsChanged(); });
+                });
+            }
+        };
+
+        retestThread = std::make_unique<RetestWorker> (*this, studioAlive, exe, file);
+        retestThread->startThread();
     }
 
     void Studio::stopPluginScan()
     {
         if (scanner != nullptr)
             scanner->cancel();
+        if (retestThread != nullptr)
+            retestThread->signalThreadShouldExit();
     }
 
     // Autosave and recovery -------------------------------------------------------------
@@ -421,7 +730,7 @@ namespace ms::app
         return recovery != nullptr ? recovery->orphans() : std::vector<SessionRecovery::Entry> {};
     }
 
-    core::Result Studio::recover (const SessionRecovery::Entry& e)
+    core::Result Studio::recover (const SessionRecovery::Entry& e, bool safeWithoutThirdParty)
     {
         model::Project p;
         juce::var extras;
@@ -429,12 +738,17 @@ namespace ms::app
         if (result.failed())
             return result;
 
+        safeModeThirdParty = safeWithoutThirdParty;
+        applyPluginLoadPolicy();
         replaceProject (std::move (p), extras["assistantChats"]);
         currentFile = e.original;
         dirty = true;  // the recovered work is not in any song file yet
         SessionRecovery::remove (e);
         autosaveNow();  // this session now owns the recovered work
-        setMessage ("Recovered unsaved work from " + e.savedAt.formatted ("%d %b %Y, %H:%M") + ". Save to keep it.");
+        setMessage (safeWithoutThirdParty
+                        ? "Recovered unsaved work in Safe Mode (third-party plugins bypassed, settings preserved). Save to keep it."
+                        : "Recovered unsaved work from " + e.savedAt.formatted ("%d %b %Y, %H:%M") + ". Save to keep it.");
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
         listeners.call ([] (Listener& l) { l.projectChanged(); });
         return result;
     }
@@ -528,9 +842,36 @@ namespace ms::app
             return result;
         };
 
+        // Block disabled, quarantined, AAX, or Safe Recovery third-party inserts with clear feedback.
+        const juce::File pluginFile (pluginPath);
+        if (engine::isDetectedOnlyPluginFormat (pluginFile))
+        {
+            result.message = pluginFile.getFileName() + ": AAX hosting is unavailable in Mr Music Studio.";
+            return result;
+        }
+        const auto* catalogEntry = plugins.find (pluginPath);
+        const auto stableId = catalogEntry != nullptr ? catalogEntry->stableId : juce::String();
+        if (safeModeThirdParty)
+        {
+            result.message = "Safe Recovery Mode is active. Re-enable third-party plugins in the top banner or Setup > Third-party plugins first.";
+            return result;
+        }
+        if (policy.isQuarantined (pluginPath, stableId))
+        {
+            result.message = (catalogEntry != nullptr ? catalogEntry->name : pluginFile.getFileNameWithoutExtension())
+                             + " is quarantined. Retest or restore it in Setup > Third-party plugins.";
+            return result;
+        }
+        if (policy.isDisabled (pluginPath, stableId))
+        {
+            result.message = (catalogEntry != nullptr ? catalogEntry->name : pluginFile.getFileNameWithoutExtension())
+                             + " is disabled in Setup > Third-party plugins.";
+            return result;
+        }
+
         // The scanned catalog already knows most plugins: refuse an instrument before loading it.
-        if (const auto* entry = plugins.find (pluginPath); entry != nullptr && entry->usable() && entry->isInstrument)
-            return refuse (entry->name);
+        if (catalogEntry != nullptr && catalogEntry->usable() && catalogEntry->isInstrument)
+            return refuse (catalogEntry->name);
 
         if (static_cast<int> (song.mixer[static_cast<size_t> (channel)].effects.size()) >= model::MixerChannel::maxEffects)
         {
@@ -2056,7 +2397,7 @@ namespace ms::app
         const auto rate = status.isOpen && status.sampleRate > 0.0 ? status.sampleRate : 48000.0;
 
         juce::MouseCursor::showWaitCursor();
-        const auto rendered = engine::renderFrozenStems (song, trackId, rate, freezeFolder());
+        const auto rendered = engine::renderFrozenStems (song, trackId, rate, freezeFolder(), 4.0, {}, offlinePluginLoadPolicy());
         juce::MouseCursor::hideWaitCursor();
         if (! rendered.ok())
         {
@@ -2094,7 +2435,7 @@ namespace ms::app
             return core::Result::failure ("Cannot create " + folder.getFullPathName().toStdString());
 
         juce::MouseCursor::showWaitCursor();
-        const auto rendered = engine::renderFrozenStems (song, trackId, rate, folder, 2.0);
+        const auto rendered = engine::renderFrozenStems (song, trackId, rate, folder, 2.0, {}, offlinePluginLoadPolicy());
         juce::MouseCursor::hideWaitCursor();
         if (! rendered.ok())
         {
@@ -2148,6 +2489,7 @@ namespace ms::app
         // 24-bit WAV of the loop range (when Loop is on) or the whole song, plus a 2 s tail.
         ExportOptions o;
         o.sampleRate = sampleRate;
+        o.pluginPolicy = offlinePluginLoadPolicy();
         if (song.loopEnabled && song.loopEndBeat > song.loopStartBeat)
         {
             o.fromBeat = song.loopStartBeat;
@@ -2177,6 +2519,7 @@ namespace ms::app
         patternSel = instrumentSel = trackSel = clipSel = model::invalidId;
         validateSelection();
         audio.projectPlayer().forgetRuntimes();   // a new song loads its plugins with their own settings
+        applyPluginLoadPolicy();
         pushToEngine();
         audio.projectPlayer().capturePluginStates (song);   // baseline, so opening never counts as a change
         audio.projectPlayer().setPlayheadBeat (0.0);
@@ -2263,7 +2606,7 @@ namespace ms::app
         return result;
     }
 
-    core::Result Studio::openFrom (const juce::File& f)
+    core::Result Studio::openFrom (const juce::File& f, bool safeWithoutThirdParty)
     {
         if (f.hasFileExtension (zippedProjectExtension))
             return openZipped (f);   // FL's zipped projects (ADR-0075): unpack next to the zip, then open
@@ -2273,12 +2616,17 @@ namespace ms::app
         if (result.ok())
         {
             currentFile = f;
+            safeModeThirdParty = safeWithoutThirdParty;
+            applyPluginLoadPolicy();
             replaceProject (std::move (p), extras["assistantChats"]);
-            setMessage ("Opened " + f.getFileName());
+            setMessage (safeWithoutThirdParty
+                            ? "Opened " + f.getFileName() + " without third-party plugins (Safe Recovery Mode)."
+                            : "Opened " + f.getFileName());
             const auto problems = audio.projectPlayer().problems();
-            if (! problems.empty())
+            if (! problems.empty() && ! safeWithoutThirdParty)
                 setMessage (juce::String (static_cast<int> (problems.size())) + " item(s) could not be loaded: "
                             + juce::String::fromUTF8 (problems.front().c_str()));
+            listeners.call ([] (Listener& l) { l.pluginsChanged(); });
         }
         return result;
     }

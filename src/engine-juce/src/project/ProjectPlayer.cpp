@@ -673,6 +673,18 @@ namespace ms::engine
         return loadProblems;
     }
 
+    std::vector<std::string> ProjectPlayer::skippedPlugins() const
+    {
+        const std::lock_guard lock (runtimeMutex);
+        return skippedPluginList;
+    }
+
+    void ProjectPlayer::setPluginLoadPolicy (PluginLoadPolicy policy)
+    {
+        const std::lock_guard lock (runtimeMutex);
+        pluginLoadPolicy = std::move (policy);
+    }
+
     HostedPlugin* ProjectPlayer::instrumentPlugin (model::Id instrument) const
     {
         const std::lock_guard lock (runtimeMutex);
@@ -806,6 +818,7 @@ namespace ms::engine
 
         const std::lock_guard lock (runtimeMutex);
         loadProblems.clear();
+        skippedPluginList.clear();
 
         snap->panLaw = project.panLaw;
         snap->bpm = std::clamp (project.bpm, 20.0, 999.0);
@@ -908,6 +921,17 @@ namespace ms::engine
                 const auto cached = effectCache.find (fx.id);
                 const bool haveCached = cached != effectCache.end() && cached->second->matches (fx)
                                         && newEffects.count (fx.id) == 0;
+                if (fx.isPlugin() && pluginLoadPolicy.isBlocked (fx.pluginPath))
+                {
+                    const auto label = core::pathToUtf8 (core::pathFromUtf8 (fx.pluginPath).stem());
+                    const auto why = pluginLoadPolicy.blockReason (fx.pluginPath);
+                    const auto msg = mc.name + ": " + label + " (" + (why.empty() ? std::string ("blocked") : why)
+                                     + ") — bypassed, settings preserved";
+                    skippedPluginList.push_back (msg);
+                    if (! isBypassed)
+                        loadProblems.push_back (msg);
+                    continue;
+                }
                 // Do not load an uncached third-party plugin while it starts bypassed.
                 if (isBypassed && fx.isPlugin() && ! haveCached)
                     continue;
@@ -933,10 +957,21 @@ namespace ms::engine
                     runtime->pluginPath = fx.pluginPath;
                     if (fx.isPlugin())
                     {
+                        const auto label = core::pathToUtf8 (core::pathFromUtf8 (fx.pluginPath).stem());
+                        auto guardStage = [this, &fx, &label] (const char* stage, auto&& fn)
+                        {
+                            if (pluginLoadPolicy.onBeforeStage)
+                                pluginLoadPolicy.onBeforeStage ({ fx.pluginPath, label, stage, pluginLoadPolicy.songName });
+                            const juce::ScopeGuard clearStage { [this] { if (pluginLoadPolicy.onAfterStage) pluginLoadPolicy.onAfterStage(); } };
+                            return fn();
+                        };
                         std::string error;
-                        runtime->plugin = loadPluginFile (core::pathFromUtf8 (fx.pluginPath),
-                                                          sampleRate > 0.0 ? sampleRate : 48000.0,
-                                                          blockSize > 0 ? blockSize : 512, error, PluginRole::effect);
+                        runtime->plugin = guardStage ("load", [&]
+                        {
+                            return loadPluginFile (core::pathFromUtf8 (fx.pluginPath),
+                                                   sampleRate > 0.0 ? sampleRate : 48000.0,
+                                                   blockSize > 0 ? blockSize : 512, error, PluginRole::effect);
+                        });
                         if (runtime->plugin == nullptr)
                         {
                             loadProblems.push_back (mc.name + ": " + error);
@@ -949,12 +984,17 @@ namespace ms::engine
                             newInstrumentInserts[fx.id] = fx.pluginPath;
                             continue;
                         }
-                        if (const auto problem = restoreState (*runtime->plugin, fx.pluginState); ! problem.empty())
+                        const auto problem = guardStage ("restoreState", [&] { return restoreState (*runtime->plugin, fx.pluginState); });
+                        if (! problem.empty())
                             loadProblems.push_back (mc.name + ": plugin effect loaded, but " + problem);
+                        if (sampleRate > 0.0)
+                            guardStage ("prepare", [&] { runtime->prepare (sampleRate, blockSize); return 0; });
                     }
                     else if (const auto type = dsp::effectTypeFromString (fx.type))
                     {
                         runtime->builtIn = dsp::createEffect (*type);
+                        if (sampleRate > 0.0)
+                            runtime->prepare (sampleRate, blockSize);
                     }
                     else
                     {
@@ -962,8 +1002,6 @@ namespace ms::engine
                             loadProblems.push_back (mc.name + ": unknown effect \"" + fx.type + "\"");
                         continue;
                     }
-                    if (sampleRate > 0.0)
-                        runtime->prepare (sampleRate, blockSize);
                 }
                 runtime->bypassed = isBypassed;
 
@@ -1043,9 +1081,11 @@ namespace ms::engine
             const bool sameSound = inst.kind != model::InstrumentKind::soundfont
                                    || (it != instrumentCache.end() && it->second->bank == inst.bank
                                        && it->second->program == inst.program && it->second->soundFont == inst.soundFont);
-            if (it != instrumentCache.end() && it->second->kind == inst.kind && sameSound
+            const bool pluginBlocked = inst.kind == model::InstrumentKind::plugin && pluginLoadPolicy.isBlocked (inst.pluginPath);
+            if (! pluginBlocked && it != instrumentCache.end() && it->second->kind == inst.kind && sameSound
                 && it->second->preset == inst.preset && it->second->pluginPath == inst.pluginPath
-                && it->second->samplerKey == samplerKeyOf (inst))
+                && it->second->samplerKey == samplerKeyOf (inst)
+                && (inst.kind != model::InstrumentKind::plugin || it->second->plugin != nullptr))
             {
                 runtime = it->second;
                 // An edited Studio Synth sound goes to the running synth, so playing notes carry on.
@@ -1089,14 +1129,41 @@ namespace ms::engine
                 }
                 else if (inst.kind == model::InstrumentKind::plugin)
                 {
-                    std::string error;
-                    runtime->plugin = loadPluginFile (core::pathFromUtf8 (inst.pluginPath),
-                                                      sampleRate > 0.0 ? sampleRate : 48000.0,
-                                                      blockSize > 0 ? blockSize : 512, error);
-                    if (runtime->plugin == nullptr)
-                        loadProblems.push_back (inst.name + ": " + error);
-                    else if (const auto problem = restoreState (*runtime->plugin, inst.pluginState); ! problem.empty())
-                        loadProblems.push_back (inst.name + ": plugin loaded, but " + problem);
+                    if (pluginBlocked)
+                    {
+                        const auto why = pluginLoadPolicy.blockReason (inst.pluginPath);
+                        const auto msg = inst.name + ": " + (why.empty() ? std::string ("blocked") : why)
+                                         + " — not loaded, settings preserved";
+                        skippedPluginList.push_back (msg);
+                        loadProblems.push_back (msg);
+                    }
+                    else
+                    {
+                        auto guardStage = [this, &inst] (const char* stage, auto&& fn)
+                        {
+                            if (pluginLoadPolicy.onBeforeStage)
+                                pluginLoadPolicy.onBeforeStage ({ inst.pluginPath, inst.name, stage, pluginLoadPolicy.songName });
+                            const juce::ScopeGuard clearStage { [this] { if (pluginLoadPolicy.onAfterStage) pluginLoadPolicy.onAfterStage(); } };
+                            return fn();
+                        };
+                        std::string error;
+                        runtime->plugin = guardStage ("load", [&]
+                        {
+                            return loadPluginFile (core::pathFromUtf8 (inst.pluginPath),
+                                                   sampleRate > 0.0 ? sampleRate : 48000.0,
+                                                   blockSize > 0 ? blockSize : 512, error);
+                        });
+                        if (runtime->plugin == nullptr)
+                            loadProblems.push_back (inst.name + ": " + error);
+                        else
+                        {
+                            const auto problem = guardStage ("restoreState", [&] { return restoreState (*runtime->plugin, inst.pluginState); });
+                            if (! problem.empty())
+                                loadProblems.push_back (inst.name + ": plugin loaded, but " + problem);
+                            if (sampleRate > 0.0)
+                                guardStage ("prepare", [&] { runtime->prepare (sampleRate, blockSize); return 0; });
+                        }
+                    }
                 }
                 else if (inst.kind == model::InstrumentKind::synth)
                 {
@@ -1108,7 +1175,7 @@ namespace ms::engine
                     runtime->builtIn = createBuiltInInstrument (inst.kind, inst.preset);
                 }
 
-                if (sampleRate > 0.0)
+                if (sampleRate > 0.0 && inst.kind != model::InstrumentKind::plugin)
                     runtime->prepare (sampleRate, blockSize);
             }
 

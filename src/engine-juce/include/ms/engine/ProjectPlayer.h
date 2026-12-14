@@ -2,6 +2,7 @@
 
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/HostedPlugin.h>
+#include <ms/engine/PluginPolicy.h>
 #include <ms/dsp/AudioLog.h>
 #include <ms/dsp/ChannelStrip.h>
 #include <ms/dsp/Effects.h>
@@ -278,6 +279,14 @@ namespace ms::engine
         /** Load errors from the last setProject(), for the UI (instrument or insert). */
         [[nodiscard]] std::vector<std::string> problems() const;
 
+        /** Third-party plugin slots skipped by policy (disabled, quarantined, or Safe Recovery)
+            at the last setProject(). Message thread. */
+        [[nodiscard]] std::vector<std::string> skippedPlugins() const;
+
+        /** Sets the third-party plugin load policy enforced by setProject() (disabled, quarantined,
+            Safe Song Recovery, and optional durable load-marker callbacks). Message thread. */
+        void setPluginLoadPolicy (PluginLoadPolicy policy);
+
         /** Frees snapshots the audio thread no longer uses. Call from a UI timer. */
         void collectGarbage();
 
@@ -441,6 +450,8 @@ namespace ms::engine
         std::array<int, numChannels> latencyReport {};
         int masterLatency = 0;
         std::vector<std::string> loadProblems;
+        std::vector<std::string> skippedPluginList;
+        PluginLoadPolicy pluginLoadPolicy;
         juce::AudioFormatManager formats;
 
         std::unique_ptr<Snapshot> owned;                                // the published snapshot

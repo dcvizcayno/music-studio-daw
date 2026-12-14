@@ -220,7 +220,8 @@ namespace ms::app
         lists any. `builtIn` gets (type, label); `plugin` gets (path, name). */
     void addEffectsBusItems (juce::PopupMenu&, const engine::PluginCatalog* plugins,
                              std::function<void (std::string type, std::string label)> builtIn,
-                             std::function<void (juce::String path, juce::String name)> plugin);
+                             std::function<void (juce::String path, juce::String name)> plugin,
+                             const engine::PluginPolicy* policy = nullptr);
 
     /** Asks for a new name for a pattern and applies it as one undo step (ADR-0087). Used by
         the rack's pattern box, the pattern clip menu and the picker panel. */

@@ -2,11 +2,11 @@
 
 **Repository:** `https://github.com/dcvizcayno/music-studio-daw` *(unchanged)*
 **Product Brand & Title:** **`Mr Music Studio (Ver 0.1.0)`** (`ADR-0135`)
-**Handoff Date:** `2026-12-15` (`00:35 UTC+8`)
+**Handoff Date:** `2026-12-15` (`03:18 UTC+8`)
 **Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app title, `--version`, Inno Setup, and CLAP host)
-**GitHub `origin/main` HEAD:** `9db6c51` (`ADR-0147` — PR `#140`, `D3 · Mr Solid-EQ` merged) — Pre-P2 `D4 · Mr Tape` (`feat/prep2-mr-tape`, `ADR-0148`) in progress
-**Latest Published Release:** `build-371-9db6c51`
-**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-mr-tape`)
+**GitHub `origin/main` HEAD:** `a84a2b8` (`ADR-0148` — PR `#141`, `D4 · Mr Tape` merged, completing 100% of Pre-P2 Batches A–D: `34/34` `"Mr "` built-ins) — Pre-P2 **Third-Party Plugins Manager** (`feat/prep2-third-party-plugins`, `ADR-0149`) ready for PR
+**Latest Published Release:** `build-372-a84a2b8`
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-third-party-plugins`)
 
 ---
 
@@ -298,9 +298,24 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 | 9-Stem Memory (`inRAM` / `streamedFromDisk`) | ~`508 MB` RAM | `1.89 MB` / `482.92 MB` | **`1.89 MB` / `482.92 MB`** (`0` leaked `.f32`) | **PASS** |
 | RT Playback (`buf=256` / `512`) | `0` xruns | `0` xruns | **`0` xruns (`21.98%` avg / `30.05%` peak @ 256 buf)** | **PASS** |
 
+### 4.13 Pre-P2 Third-Party Plugins Manager (`ADR-0149`, `feat/prep2-third-party-plugins`)
+
+- **ADDED (7 files):**
+  - `src/engine-juce/include/ms/engine/PluginPolicy.h`, `src/engine-juce/src/plugins/PluginPolicy.cpp` — durable `<appData>/Music Studio/plugin-policy.json` store with independent `hidden`/`disabled`/`quarantined` flags, quarantine reason & timestamp metadata, virtual collections, atomic writes, `.corrupt.bak` recovery, and immutable `PluginLoadPolicy` snapshot.
+  - `src/engine-juce/include/ms/engine/PluginLoadMarker.h`, `src/engine-juce/src/plugins/PluginLoadMarker.cpp` — durable `<appData>/Music Studio/plugin-load-active.json` RAII guard around live `load`/`restoreState`/`prepare`/`editor` stages.
+  - `src/app/views/ThirdPartyPluginsPage.h`, `src/app/views/ThirdPartyPluginsPage.cpp` — dedicated `Setup > Third-party plugins` UI with 4 sub-views (**Plugins**, **Scan & Paths**, **Collections**, **Quarantine**), responsive across `900×640` and `760×520` in all looks.
+  - `tests/engine/PluginManagerTests.cpp` — Catch2 suites covering `TP03`–`TP08` (`ProbeOutcome`, `.aaxplugin` detected-only, offline/truncated discovery, independent flags & collections, `PluginLoadMarker`, `ProjectPlayer` Safe Recovery & state preservation).
+- **MODIFIED (24 files):**
+  - `src/engine-api/include/ms/engine/AudioEngine.h`, `JucePluginHost.cpp`, `ClapPluginHost.cpp` — populated `PluginInfo::stableId` and `category`.
+  - `PluginCatalog.h/.cpp` — typed `ProbeOutcome`, `PlatformFormatCapability`, `.aaxplugin` detected-only (never probed), `discoverPluginFiles()`, and non-destructive `reconcilePresence()`.
+  - `ProjectPlayer.h/.cpp`, `TrackFreeze.h/.cpp`, `Export.h/.cpp`, `ExportDialog.cpp` — unified `PluginLoadPolicy` gate across live playback, offline export, and track freeze; pre-export skipped-plugin confirmation warning.
+  - `Studio.h/.cpp`, `SetupSettings.h`, `BrowserLibrary.cpp`, `MainComponent.h/.cpp` — startup crash marker auto-quarantine, Safe Song Recovery mode (`File > Open without third-party plugins...` + top banner), isolated single-plugin retest, per-folder scan, cache reset, atomic `browser.json` save, `Setup > Third-party plugins...` menu item, and headless screenshot `31b-setup-third-party-plugins.png`.
+  - `SetupWindow.h/.cpp`, `BrowserPanel.h/.cpp`, `PluginPicker.cpp`, `EffectPicker.h/.cpp`, `InstrumentPicker.cpp`, `MidiImportDialog.cpp`, `ViewUtils.h/.cpp`, `FloatingStrip.cpp`, `MixerView.cpp`, `RoutingView.cpp`, `AssistantPanel.cpp` — rail navigation, `Files` page summary + shortcut, compact `Browser > Plugins` collection filter + `Manage...` shortcut, and unified policy filtering across all 8 insertion surfaces.
+  - `docs/DECISIONS.md`, `docs/HANDOFF.md` — recorded `ADR-0149` and updated runbook.
+
 ### 5.2 Automated Test Suites Verified
-- **On `origin/main` (`7eb062d`, PR `#126`):** `782 / 782` local `ctest` passed (`0` failed) + all 7 GitHub CI jobs green + dark/light Starter UI screenshots visually verified.
-- **On `feat/starter-arrangement-5d` (Milestone 5D, `ADR-0134`):** `MusicStudio` Release built cleanly, `node tools/design/contrast.mjs` passed WCAG 2.2 AA across all looks, and full Windows Release `ctest` **`100%` passed (`784 / 784`, `0` failed)**.
+- **On `origin/main` (`a84a2b8`, PR `#141 · D4 Mr Tape`):** `819 / 819` local `ctest` passed + 7/7 GitHub CI jobs green (`34/34` `"Mr "` built-ins complete).
+- **On `feat/prep2-third-party-plugins` (`ADR-0149`):** `MusicStudio` Release built cleanly and full Windows Release `ctest` **`100%` passed (`824 / 824`, `0` failed in `12.72 s`)**.
 
 ---
 

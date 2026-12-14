@@ -515,6 +515,6 @@ namespace ms::app
                 st.setMessage (st.addPluginEffect (safe->channel, c.pluginPath).message);
             else
                 st.setMessage ("To add a plugin file, drop it on the channel in the mixer or pick it in the browser");
-        }, &studio.pluginCatalog());
+        }, &studio.pluginCatalog(), &studio.pluginPolicy());
     }
 }

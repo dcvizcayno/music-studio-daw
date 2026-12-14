@@ -48,12 +48,14 @@ namespace ms::app
         /** Plays [from, to) plus `total` samples through a private player, handing each block to
             `sink`. Returns false if `sink` asked to stop. */
         bool play (const model::Project& song, const Range& range, juce::int64 total, double sampleRate,
+                   const engine::PluginLoadPolicy& pluginPolicy,
                    const std::function<bool (juce::AudioBuffer<float>&, int)>& sink)
         {
             auto copy = song;
             copy.loopEnabled = false;   // once through, then let tails ring out
 
             auto player = std::make_unique<engine::ProjectPlayer>();
+            player->setPluginLoadPolicy (pluginPolicy);
             player->prepare (sampleRate, block);
             player->setProject (copy);
             player->setPlayheadBeat (range.from);
@@ -89,15 +91,16 @@ namespace ms::app
             Wrap plays the song twice: once to catch the ring-out after the range, once to write
             the range with that ring-out added onto its start. */
         bool render (const model::Project& song, const Range& range, double sampleRate,
+                     const engine::PluginLoadPolicy& pluginPolicy,
                      const std::function<bool (juce::AudioBuffer<float>&, int)>& sink)
         {
             if (range.mode != TailMode::wrap || range.tail <= 0 || range.samples <= 0)
-                return play (song, range, range.samples, sampleRate, sink);
+                return play (song, range, range.samples, sampleRate, pluginPolicy, sink);
 
             juce::AudioBuffer<float> ringOut (2, static_cast<int> (range.tail));
             ringOut.clear();
             juce::int64 at = 0;
-            play (song, range, range.samples + range.tail, sampleRate, [&] (juce::AudioBuffer<float>& b, int n)
+            play (song, range, range.samples + range.tail, sampleRate, pluginPolicy, [&] (juce::AudioBuffer<float>& b, int n)
             {
                 for (int i = 0; i < n; ++i, ++at)
                     if (at >= range.samples)
@@ -107,7 +110,7 @@ namespace ms::app
             });
 
             juce::int64 written = 0;
-            return play (song, range, range.samples, sampleRate, [&] (juce::AudioBuffer<float>& b, int n)
+            return play (song, range, range.samples, sampleRate, pluginPolicy, [&] (juce::AudioBuffer<float>& b, int n)
             {
                 // A ring-out longer than the range wraps round more than once.
                 for (int i = 0; i < n; ++i)
@@ -239,7 +242,7 @@ namespace ms::app
             const auto fullShort = static_cast<juce::int64> (3.0 * o.sampleRate);
             const auto fullMomentary = static_cast<juce::int64> (0.4 * o.sampleRate);
 
-            const auto finished = render (song, range, o.sampleRate, [&] (juce::AudioBuffer<float>& buffer, int n)
+            const auto finished = render (song, range, o.sampleRate, o.pluginPolicy, [&] (juce::AudioBuffer<float>& buffer, int n)
             {
                 buffer.applyGain (0, n, gain);
                 if (report != nullptr)
@@ -322,9 +325,10 @@ namespace ms::app
     }
 
     bool renderSong (const model::Project& song, double fromBeat, double toBeat, double tailSeconds, double sampleRate,
-                     const std::function<bool (juce::AudioBuffer<float>&, int)>& sink)
+                     const std::function<bool (juce::AudioBuffer<float>&, int)>& sink,
+                     const engine::PluginLoadPolicy& pluginPolicy)
     {
-        return render (song, makeRange (song, fromBeat, toBeat, tailSeconds, TailMode::leave, sampleRate), sampleRate, sink);
+        return render (song, makeRange (song, fromBeat, toBeat, tailSeconds, TailMode::leave, sampleRate), sampleRate, pluginPolicy, sink);
     }
 
     const char* extensionFor (ExportFormat f) noexcept
@@ -509,7 +513,7 @@ namespace ms::app
         {
             dsp::LoudnessMeter meter;
             meter.prepare (o.sampleRate);
-            if (! render (song, range, o.sampleRate, [&] (juce::AudioBuffer<float>& b, int n)
+            if (! render (song, range, o.sampleRate, o.pluginPolicy, [&] (juce::AudioBuffer<float>& b, int n)
                 {
                     meter.process (b.getReadPointer (0), b.getReadPointer (1), n);
                     return advance (n);

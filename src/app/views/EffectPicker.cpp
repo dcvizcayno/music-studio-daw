@@ -30,8 +30,9 @@ namespace ms::app
         return starts;
     }
 
-    EffectPicker::EffectPicker (std::function<void (Choice)> pickCallback, const engine::PluginCatalog* plugins)
-        : onPick (std::move (pickCallback)), catalog (plugins)
+    EffectPicker::EffectPicker (std::function<void (Choice)> pickCallback, const engine::PluginCatalog* plugins,
+                                const engine::PluginPolicy* policy)
+        : onPick (std::move (pickCallback)), catalog (plugins), pluginPolicy (policy)
     {
         search.setTextToShowWhenEmpty ("Search effects", colour::textFaint);
         search.setFont (font (type::body));
@@ -42,7 +43,7 @@ namespace ms::app
         addAndMakeVisible (search);
         refilter();
         // Room for every built-in effect, the most plugin rows, and the file row.
-        const auto pluginRows = catalog == nullptr ? 0 : std::min (maxPluginRows, static_cast<int> (catalog->search ({}, false).size()));
+        const auto pluginRows = std::min (maxPluginRows, pluginMatches);
         const auto rows = static_cast<int> (dsp::allEffectTypes.size()) + pluginRows + 1;
         setSize (width, pad * 2 + size::controlHeight + space::sm + rows * rowHeight);
     }
@@ -53,10 +54,10 @@ namespace ms::app
     }
 
     void EffectPicker::open (juce::Component& anchor, juce::Rectangle<int> areaInAnchor, std::function<void (Choice)> onPick,
-                             const engine::PluginCatalog* plugins)
+                             const engine::PluginCatalog* plugins, const engine::PluginPolicy* policy)
     {
         auto* top = anchor.getTopLevelComponent();
-        auto picker = std::make_unique<EffectPicker> (std::move (onPick), plugins);
+        auto picker = std::make_unique<EffectPicker> (std::move (onPick), plugins, policy);
         auto* raw = picker.get();
         juce::CallOutBox::launchAsynchronously (std::move (picker), top->getLocalArea (&anchor, areaInAnchor), top);
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<EffectPicker> (raw)]
@@ -74,10 +75,14 @@ namespace ms::app
         if (catalog != nullptr)
         {
             const auto found = catalog->search (search.getText(), false);
-            pluginMatches = static_cast<int> (found.size());
             for (const auto* e : found)
+            {
+                if (pluginPolicy != nullptr && ! pluginPolicy->isVisibleInPickers (e->path, e->stableId))
+                    continue;
+                ++pluginMatches;
                 if (static_cast<int> (shownPlugins.size()) < maxPluginRows)
                     shownPlugins.push_back (*e);
+            }
         }
         selected = std::clamp (selected, 0, std::max (0, rowCount() - 1));
         if (! shown.empty() && selected >= static_cast<int> (shown.size()))

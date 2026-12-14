@@ -117,6 +117,7 @@ target_sources(MusicStudio PRIVATE
     ui/InstrumentIcons.cpp
     views/ViewUtils.cpp
     views/FloatingStrip.cpp
+    views/ThirdPartyPluginsPage.cpp
     views/TempoImportDialog.cpp
     views/GroupDialog.cpp
     views/ArrangementView.cpp

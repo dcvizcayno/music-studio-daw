@@ -22,7 +22,7 @@ namespace ms::app
     class SetupWindow final : public juce::DocumentWindow
     {
     public:
-        enum class Page { audio, midi, files, localAi };
+        enum class Page { audio, midi, files, thirdPartyPlugins, localAi };
 
         struct Hooks
         {
@@ -34,6 +34,8 @@ namespace ms::app
         ~SetupWindow() override;
 
         void showPage (Page);
+        /** Opens Setup > Third-party plugins directly on a sub-tab (0 Plugins, 1 Scan, 2 Collections, 3 Quarantine). */
+        void showThirdPartyTab (int subTabIndex);
         void closeButtonPressed() override { setVisible (false); }
 
         /** For screenshots: the window's content at its current size. */

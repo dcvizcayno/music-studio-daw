@@ -41,6 +41,8 @@ namespace ms::engine
         std::string vendor;
         std::string version;
         std::string format;           ///< "VST3", "CLAP", "AudioUnit", "LV2"
+        std::string stableId;         ///< stable plugin identifier (CLAP descriptor id or JUCE identifier)
+        std::string category;         ///< optional vendor/host category
         bool isInstrument = false;
         bool hasEditor = false;
         int latencySamples = 0;

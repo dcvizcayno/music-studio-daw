@@ -63,7 +63,7 @@ namespace ms::app
 
         enum Command
         {
-            cmdNew = 1, cmdOpen, cmdSave, cmdSaveAs, cmdImportAudio, cmdImportMidi, cmdExport, cmdClearRecent, cmdQuit, cmdSongInfo,
+            cmdNew = 1, cmdOpen, cmdOpenSafe, cmdSave, cmdSaveAs, cmdImportAudio, cmdImportMidi, cmdExport, cmdClearRecent, cmdQuit, cmdSongInfo,
             cmdUndo = 20, cmdRedo, cmdDelete, cmdSplit, cmdAddMarker, cmdSplitHands, cmdSettings,
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
@@ -72,7 +72,7 @@ namespace ms::app
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
-            cmdSetupAudio = 85, cmdSetupMidi, cmdSetupFiles, cmdSetupLocalAi,
+            cmdSetupAudio = 85, cmdSetupMidi, cmdSetupFiles, cmdSetupThirdPartyPlugins, cmdSetupLocalAi,
             cmdImportVideo = 90, cmdVideoLane, cmdVideoPlayer, cmdRemoveVideo,
             cmdSaveNewVersion = 400, cmdKeysFl, cmdKeysClassic, cmdSongPatternMode, cmdNextEmptyPattern, cmdShowArrangement,
             cmdPluginPicker, cmdBrowserSearch,
@@ -264,6 +264,8 @@ namespace ms::app
         };
 
         browser.onShowInstrument = [this] (model::Id) { showDock (Dock::rack); };
+        browser.onOpenPluginManager = [this] { showSetup (SetupWindow::Page::thirdPartyPlugins); };
+        browser.onOpenQuarantine = [this] { showSetupThirdPartyTab (3); };
         pluginPicker.onAddInstrument = [this] (const juce::String& spec) { browser.onAddInstrument (spec); };
         pluginPicker.onAddEffect = [this] (const juce::String& path) { browser.onAddEffect (path); };
 
@@ -884,12 +886,52 @@ namespace ms::app
         g.drawText (studio.lastMessage(), status, juce::Justification::centredLeft, true);
     }
 
+    class MainComponent::SafeRecoveryBanner final : public juce::Component
+    {
+    public:
+        SafeRecoveryBanner (std::function<void()> openQuarantine, std::function<void()> enablePlugins)
+            : onQuarantine (std::move (openQuarantine)), onEnable (std::move (enablePlugins))
+        {
+            addAndMakeVisible (quarantineBtn);
+            addAndMakeVisible (enableBtn);
+            quarantineBtn.onClick = [this] { if (onQuarantine) onQuarantine(); };
+            enableBtn.onClick = [this] { if (onEnable) onEnable(); };
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (colour::warning.withAlpha (0.16f));
+            g.setColour (colour::warning);
+            g.fillRect (0, getHeight() - 1, getWidth(), 1);
+            auto text = getLocalBounds().reduced (space::md, 0).withTrimmedRight (370);
+            g.setColour (colour::text);
+            g.setFont (font (type::label, Weight::medium));
+            g.drawText ("Safe Recovery Mode: third-party plugins are bypassed (built-in Mr effects active; saved settings preserved).",
+                        text, juce::Justification::centredLeft, true);
+        }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (space::md, 4);
+            enableBtn.setBounds (r.removeFromRight (172));
+            r.removeFromRight (space::sm);
+            quarantineBtn.setBounds (r.removeFromRight (176));
+        }
+
+    private:
+        std::function<void()> onQuarantine, onEnable;
+        juce::TextButton quarantineBtn { "Open Quarantine Manager" };
+        juce::TextButton enableBtn { "Enable third-party plugins" };
+    };
+
     void MainComponent::resized()
     {
         auto r = getLocalBounds();
         if (menuBar != nullptr)
             menuBar->setBounds (r.removeFromTop (menuBarHeight));
         transport.setBounds (r.removeFromTop (size::transportHeight));
+        if (safeRecoveryBanner != nullptr && safeRecoveryBanner->isVisible())
+            safeRecoveryBanner->setBounds (r.removeFromTop (34));
         r.removeFromBottom (size::statusBarHeight);
         if (pluginPicker.isVisible())
             pluginPicker.setBounds (getLocalBounds());
@@ -1146,6 +1188,29 @@ namespace ms::app
         repaint (getLocalBounds().removeFromBottom (size::statusBarHeight));
     }
 
+    void MainComponent::pluginsChanged()
+    {
+        const bool safe = studio.isSafeModeThirdParty();
+        if (safe && safeRecoveryBanner == nullptr)
+        {
+            safeRecoveryBanner = std::make_unique<SafeRecoveryBanner> (
+                [this] { showSetupThirdPartyTab (3); },
+                [this] { studio.setSafeModeThirdParty (false); });
+            addAndMakeVisible (*safeRecoveryBanner);
+            resized();
+        }
+        else if (safeRecoveryBanner != nullptr && safeRecoveryBanner->isVisible() != safe)
+        {
+            safeRecoveryBanner->setVisible (safe);
+            resized();
+        }
+    }
+
+    void MainComponent::beforePluginsUnload()
+    {
+        closeAllPluginEditors();
+    }
+
     void MainComponent::timerCallback()
     {
         repaint (getLocalBounds().removeFromBottom (size::statusBarHeight));
@@ -1155,11 +1220,32 @@ namespace ms::app
     void MainComponent::startSession()
     {
         studio.enableAutosave();
-        studio.scanPlugins();   // new and changed plugins only; the cache covers the rest
-        offerRecovery();
+        const auto crashedLoad = studio.checkPendingCrashMarker();
+        const bool scanAtStart = appSettings == nullptr || appSettings->getBoolValue (setup::key::scanPluginsOnStartup, true);
+        if (scanAtStart)
+            studio.scanPlugins();   // new and changed plugins only; the cache covers the rest
+
+        if (crashedLoad)
+        {
+            auto msg = "Mr Music Studio closed unexpectedly while \"" + crashedLoad->name + "\" was in "
+                     + crashedLoad->stage + (crashedLoad->song.isNotEmpty() ? " (" + crashedLoad->song + ")" : juce::String()) + ".\n\n"
+                     + "That plugin has been quarantined so it will not crash your session again. "
+                       "All saved song slots and settings remain preserved.";
+            auto options = juce::MessageBoxOptions::makeOptionsOkCancel (
+                juce::MessageBoxIconType::WarningIcon, "Plugin quarantined after crash", msg,
+                "Open Quarantine Manager", "Continue", this);
+            juce::AlertWindow::showAsync (options, [this] (int r)
+            {
+                if (r == 1)
+                    showSetupThirdPartyTab (3);
+                offerRecovery (true);
+            });
+            return;
+        }
+        offerRecovery (false);
     }
 
-    void MainComponent::offerRecovery()
+    void MainComponent::offerRecovery (bool crashFromPlugin)
     {
         const auto sessions = studio.recoverableSessions();
         if (sessions.empty())
@@ -1169,27 +1255,33 @@ namespace ms::app
         const auto name = e.original == juce::File() ? juce::String ("a new song") : "\"" + e.original.getFileNameWithoutExtension() + "\"";
         auto text = "Mr Music Studio closed unexpectedly while " + name + " had unsaved changes.\n\n"
                   + "The last autosave is from " + e.savedAt.formatted ("%d %b %Y, %H:%M") + ".";
+        if (crashFromPlugin)
+            text << "\n\nYou can recover in Safe Mode (without third-party plugins) while preserving all plugin slots and settings.";
         if (sessions.size() > 1)
             text << "\n\n" << static_cast<int> (sessions.size() - 1) << " older autosave(s) will be offered if you discard this one.";
 
         // Escape or closing the box means "Later": nothing is deleted without an explicit Discard.
-        auto options = juce::MessageBoxOptions::makeOptionsYesNoCancel (juce::MessageBoxIconType::NoIcon, "Recover unsaved work?", text,
-                                                                        "Recover", "Discard", "Later", this);
-        juce::AlertWindow::showAsync (options, [this, e] (int result)
+        auto options = juce::MessageBoxOptions::makeOptionsYesNoCancel (
+            juce::MessageBoxIconType::NoIcon, "Recover unsaved work?", text,
+            crashFromPlugin ? "Recover (Safe Mode)" : "Recover",
+            crashFromPlugin ? "Recover normally" : "Discard",
+            "Later", this);
+        juce::AlertWindow::showAsync (options, [this, e, crashFromPlugin] (int result)
         {
-            if (result == 1)
+            if (result == 1 || (crashFromPlugin && result == 2))
             {
+                const bool safeMode = crashFromPlugin && result == 1;
                 closeAllPluginEditors();
                 EffectEditor::closeAll();
-                if (const auto r = studio.recover (e); r.failed())
+                if (const auto r = studio.recover (e, safeMode); r.failed())
                     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not recover",
                                                             juce::String::fromUTF8 (r.message().c_str()));
                 // Any older autosaves wait for the next start: one song per window.
             }
-            else if (result == 2)
+            else if (! crashFromPlugin && result == 2)
             {
                 studio.discardRecovered (e);
-                offerRecovery();
+                offerRecovery (false);
             }
         });
     }
@@ -1225,24 +1317,26 @@ namespace ms::app
         });
     }
 
-    void MainComponent::openSong()
+    void MainComponent::openSong (bool safeWithoutThirdParty)
     {
-        confirmDiscard ([this] (bool ok)
+        confirmDiscard ([this, safeWithoutThirdParty] (bool ok)
         {
             if (! ok)
                 return;
             const auto songs = studio.folders().songs;
-            chooser = std::make_unique<juce::FileChooser> ("Open a song", songs.isDirectory() ? songs : studio.userLibraryFolder(),
-                                                           juce::String ("*") + songFileExtension + ";*" + zippedProjectExtension);
+            chooser = std::make_unique<juce::FileChooser> (
+                safeWithoutThirdParty ? "Open a song without third-party plugins" : "Open a song",
+                songs.isDirectory() ? songs : studio.userLibraryFolder(),
+                juce::String ("*") + songFileExtension + ";*" + zippedProjectExtension);
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this] (const juce::FileChooser& fc)
+                                  [this, safeWithoutThirdParty] (const juce::FileChooser& fc)
                                   {
                                       const auto file = fc.getResult();
                                       if (file == juce::File())
                                           return;
                                       closeAllPluginEditors();
                                       EffectEditor::closeAll();
-                                      if (const auto result = studio.openFrom (file); result.failed())
+                                      if (const auto result = studio.openFrom (file, safeWithoutThirdParty); result.failed())
                                           juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not open the song",
                                                                                   juce::String::fromUTF8 (result.message().c_str()));
                                   });
@@ -1265,6 +1359,7 @@ namespace ms::app
             m.addItem (item (cmdNew, "New song...", keyText (keys::Action::newSong)));
             m.addItem (item (cmdSongInfo, "Song info..."));
             m.addItem (item (cmdOpen, "Open...", keyText (keys::Action::open)));
+            m.addItem (item (cmdOpenSafe, "Open without third-party plugins..."));
             juce::PopupMenu recent;
             for (int i = 0; i < recentSongs.size() && i < 10; ++i)
             {
@@ -1398,6 +1493,7 @@ namespace ms::app
             m.addItem (item (cmdSetupAudio, "Audio...", keyText (keys::Action::setup)));
             m.addItem (item (cmdSetupMidi, "MIDI..."));
             m.addItem (item (cmdSetupFiles, "Files..."));
+            m.addItem (item (cmdSetupThirdPartyPlugins, "Third-party plugins..."));
             m.addItem (item (cmdSetupLocalAi, "Local AI..."));
         }
         else if (index == 5)
@@ -1460,7 +1556,8 @@ namespace ms::app
             case cmdNextEmptyPattern: nextEmptyPattern(); break;
             case cmdShowArrangement: setArrangementShown (arrangementHidden ? 1 : 0); break;
             case cmdSongInfo:     SongInfoDialog::show (studio, appSettings.get(), SongInfoDialog::Mode::edit); break;
-            case cmdOpen:         openSong(); break;
+            case cmdOpen:         openSong (false); break;
+            case cmdOpenSafe:     openSong (true); break;
             case cmdSave:         saveSong (false); break;
             case cmdSaveAs:       saveSong (true); break;
             case cmdImportAudio:  importAudio(); break;
@@ -1508,6 +1605,7 @@ namespace ms::app
             case cmdSetupAudio:   showSetup (SetupWindow::Page::audio); break;
             case cmdSetupMidi:    showSetup (SetupWindow::Page::midi); break;
             case cmdSetupFiles:   showSetup (SetupWindow::Page::files); break;
+            case cmdSetupThirdPartyPlugins: showSetup (SetupWindow::Page::thirdPartyPlugins); break;
             case cmdSetupLocalAi: showSetup (SetupWindow::Page::localAi); break;
             case cmdBrowser:      toggleBrowser(); break;
             case cmdBrowserSearch: searchBrowser(); break;
@@ -1793,6 +1891,13 @@ namespace ms::app
             setupWindow = std::make_unique<SetupWindow> (studio, *appSettings, std::move (hooks));
         }
         setupWindow->showPage (page);
+    }
+
+    void MainComponent::showSetupThirdPartyTab (int subTabIndex)
+    {
+        showSetup (SetupWindow::Page::thirdPartyPlugins);
+        if (setupWindow != nullptr)
+            setupWindow->showThirdPartyTab (subTabIndex);
     }
 
     void MainComponent::saveDeviceState()
@@ -2792,6 +2897,7 @@ namespace ms::app
             shootSetup (SetupWindow::Page::audio, "29-setup-audio");
             shootSetup (SetupWindow::Page::midi, "30-setup-midi");
             shootSetup (SetupWindow::Page::files, "31-setup-files");
+            shootSetup (SetupWindow::Page::thirdPartyPlugins, "31b-setup-third-party-plugins");
             shootSetup (SetupWindow::Page::localAi, "32-setup-local-ai");
             const auto savedSetupLook = currentLook().id;
             for (const auto& look : shotLooks())

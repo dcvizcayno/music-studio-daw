@@ -1,4 +1,5 @@
 #include "ms/engine/PluginCatalog.h"
+#include "ms/engine/PluginPolicy.h"
 
 #include <ms/core/Paths.h>
 #include <ms/engine/HostedPlugin.h>
@@ -16,6 +17,83 @@ namespace ms::engine
         {
             return o.getProperty (key, {}).toString().substring (0, maxLength);
         }
+
+        juce::String utcNowIso8601()
+        {
+            return juce::Time::getCurrentTime().toISO8601 (true);
+        }
+
+        bool isUnderRoot (const juce::String& entryPath, const juce::File& root)
+        {
+            const juce::File f (entryPath);
+            return f == root || f.isAChildOf (root);
+        }
+    }
+
+    juce::String probeOutcomeToString (ProbeOutcome o)
+    {
+        switch (o)
+        {
+            case ProbeOutcome::ok:                  return "ok";
+            case ProbeOutcome::crash:               return "crash";
+            case ProbeOutcome::timeout:             return "timeout";
+            case ProbeOutcome::validationError:     return "validationError";
+            case ProbeOutcome::cancelled:           return "cancelled";
+            case ProbeOutcome::scannerLaunchFailed: return "scannerLaunchFailed";
+            case ProbeOutcome::unsupportedFormat:   return "unsupportedFormat";
+        }
+        return "validationError";
+    }
+
+    ProbeOutcome probeOutcomeFromString (const juce::String& s)
+    {
+        if (s == "ok")                  return ProbeOutcome::ok;
+        if (s == "crash")               return ProbeOutcome::crash;
+        if (s == "timeout")             return ProbeOutcome::timeout;
+        if (s == "cancelled")           return ProbeOutcome::cancelled;
+        if (s == "scannerLaunchFailed") return ProbeOutcome::scannerLaunchFailed;
+        if (s == "unsupportedFormat")   return ProbeOutcome::unsupportedFormat;
+        return ProbeOutcome::validationError;
+    }
+
+    std::vector<PlatformFormatCapability> platformFormatCapabilities()
+    {
+        std::vector<PlatformFormatCapability> list;
+        list.push_back ({ "VST3", "*.vst3",
+#if JUCE_PLUGINHOST_VST3
+                          true,
+#else
+                          false,
+#endif
+                          false, "Standard folders scanned on Windows, macOS and Linux." });
+
+        list.push_back ({ "CLAP", "*.clap", true, false,
+                          "Native CLAP host with note expressions on Windows, macOS and Linux." });
+
+        list.push_back ({ "AudioUnit", "*.component",
+#if JUCE_PLUGINHOST_AU
+                          true, false, "Hosted on macOS (system and user Components folders)."
+#else
+                          false, false, "Available on macOS only."
+#endif
+                        });
+
+        list.push_back ({ "LV2", "*.lv2",
+#if JUCE_PLUGINHOST_LV2
+                          true, false,
+ #if JUCE_LINUX
+                          "Standard LV2 folders scanned automatically on Linux."
+ #else
+                          "Hosted via custom LV2 folders (standard folders auto-scanned on Linux)."
+ #endif
+#else
+                          false, false, "Not compiled in this build."
+#endif
+                        });
+
+        list.push_back ({ "AAX", "*.aaxplugin", false, true,
+                          "AAX hosting unavailable. Detected for visibility only; never probed or executed." });
+        return list;
     }
 
     // ------------------------------------------------------------------------- entry
@@ -27,10 +105,15 @@ namespace ms::engine
         if (vendor.isNotEmpty()) o->setProperty ("vendor", vendor);
         if (version.isNotEmpty()) o->setProperty ("version", version);
         o->setProperty ("format", format);
+        if (stableId.isNotEmpty()) o->setProperty ("stableId", stableId);
+        if (category.isNotEmpty()) o->setProperty ("category", category);
+        if (lastScannedUtc.isNotEmpty()) o->setProperty ("lastScannedUtc", lastScannedUtc);
         o->setProperty ("instrument", isInstrument);
         o->setProperty ("editor", hasEditor);
         o->setProperty ("size", fileSize);
         o->setProperty ("modified", modified);
+        o->setProperty ("outcome", probeOutcomeToString (outcome));
+        if (! presentOnDisk) o->setProperty ("present", false);
         if (error.isNotEmpty()) o->setProperty ("error", error);
         return juce::var (o);
     }
@@ -47,11 +130,20 @@ namespace ms::engine
         e.vendor = text (v, "vendor", 200);
         e.version = text (v, "version", 60);
         e.format = text (v, "format", 20);
+        e.stableId = text (v, "stableId", 256);
+        e.category = text (v, "category", 120);
+        e.lastScannedUtc = text (v, "lastScannedUtc", 64);
         e.isInstrument = static_cast<bool> (v.getProperty ("instrument", false));
         e.hasEditor = static_cast<bool> (v.getProperty ("editor", false));
         e.fileSize = static_cast<juce::int64> (v.getProperty ("size", 0));
         e.modified = static_cast<juce::int64> (v.getProperty ("modified", 0));
+        e.presentOnDisk = static_cast<bool> (v.getProperty ("present", true));
         e.error = text (v, "error", 600);
+        const auto outcomeStr = text (v, "outcome", 40);
+        if (outcomeStr.isNotEmpty())
+            e.outcome = probeOutcomeFromString (outcomeStr);
+        else
+            e.outcome = e.error.isEmpty() ? ProbeOutcome::ok : ProbeOutcome::validationError;
         return e;
     }
 
@@ -88,56 +180,101 @@ namespace ms::engine
         if (f.hasFileExtension ("clap")) return "CLAP";
         if (f.hasFileExtension ("component")) return "AudioUnit";
         if (f.hasFileExtension ("lv2")) return "LV2";
+        if (f.hasFileExtension ("aaxplugin")) return "AAX";
         return {};
     }
 
-    std::vector<juce::File> findPluginFiles (const juce::Array<juce::File>& folders, int maxFiles)
+    bool isDetectedOnlyPluginFormat (const juce::File& f)
     {
-        std::vector<juce::File> out;
-        std::set<juce::String> seen;   // canonical paths
+        return f.hasFileExtension ("aaxplugin");
+    }
+
+    PluginEntry makeUnsupportedPluginEntry (const juce::File& file)
+    {
+        PluginEntry e;
+        e.path = file.getFullPathName();
+        e.name = file.getFileNameWithoutExtension();
+        e.format = pluginFormatOf (file);
+        if (e.format.isEmpty())
+            e.format = "Unsupported";
+        e.outcome = ProbeOutcome::unsupportedFormat;
+        e.presentOnDisk = file.exists();
+        e.lastScannedUtc = utcNowIso8601();
+        PluginCatalog::stampOf (file, e.fileSize, e.modified);
+        e.error = e.format == "AAX"
+            ? "AAX hosting unavailable (detected only; never probed or executed)"
+            : e.format + " hosting is unavailable on this system";
+        return e;
+    }
+
+    ScanDiscoveryResult discoverPluginFiles (const juce::Array<juce::File>& folders, int maxFiles)
+    {
+        ScanDiscoveryResult result;
+        std::set<juce::String> seen;   // normalized canonical paths
+        const auto limit = std::max (1, maxFiles);
         for (const auto& dir : folders)
         {
-            if (! dir.isDirectory())
+            ScanRootStatus st;
+            st.folder = dir;
+            st.exists = dir.isDirectory();
+            st.readable = st.exists && dir.hasReadAccess();
+            result.roots.push_back (st);
+            if (! st.readable)
                 continue;
-            for (const auto& entry : juce::RangedDirectoryIterator (dir, true, "*.vst3;*.clap;*.component;*.lv2",
+
+            for (const auto& entry : juce::RangedDirectoryIterator (dir, true, "*.vst3;*.clap;*.component;*.lv2;*.aaxplugin",
                                                                      juce::File::findFilesAndDirectories))
             {
                 const auto f = entry.getFile();
-                // Skip anything inside a bundle (a VST3 bundle holds a .vst3 file of its own).
+                // Skip anything inside a bundle (a VST3 or AAX bundle holds nested files of its own).
                 bool insideBundle = false;
                 for (auto parent = f.getParentDirectory(); parent != dir && parent.getFullPathName().length() > dir.getFullPathName().length();
                      parent = parent.getParentDirectory())
                     if (pluginFormatOf (parent).isNotEmpty()) { insideBundle = true; break; }
                 if (insideBundle)
                     continue;
-                const auto canonical = f.getLinkedTarget().getFullPathName();
+                const auto canonical = normalizePluginPathKey (f.getLinkedTarget().getFullPathName());
                 if (! seen.insert (canonical).second)
                     continue;
-                out.push_back (f);
-                if (static_cast<int> (out.size()) >= maxFiles)
+                if (static_cast<int> (result.files.size()) >= limit)
+                {
+                    result.truncated = true;
                     break;
+                }
+                result.files.push_back (f);
             }
-            if (static_cast<int> (out.size()) >= maxFiles)
+            if (result.truncated)
                 break;
         }
-        std::sort (out.begin(), out.end(), [] (const auto& a, const auto& b)
+        std::sort (result.files.begin(), result.files.end(), [] (const auto& a, const auto& b)
                    { return a.getFileName().compareIgnoreCase (b.getFileName()) < 0; });
-        return out;
+        return result;
+    }
+
+    std::vector<juce::File> findPluginFiles (const juce::Array<juce::File>& folders, int maxFiles)
+    {
+        return discoverPluginFiles (folders, maxFiles).files;
     }
 
     // ------------------------------------------------------------------------- probing
     PluginEntry probePluginHere (const juce::File& file)
     {
+        if (isDetectedOnlyPluginFormat (file))
+            return makeUnsupportedPluginEntry (file);
+
         PluginEntry e;
         e.path = file.getFullPathName();
         e.name = file.getFileNameWithoutExtension();
         e.format = pluginFormatOf (file);
+        e.lastScannedUtc = utcNowIso8601();
+        e.presentOnDisk = file.exists();
         PluginCatalog::stampOf (file, e.fileSize, e.modified);
 
         std::string error;
         auto plugin = loadPluginFile (core::pathFromUtf8 (file.getFullPathName().toStdString()), 48000.0, 512, error);
         if (plugin == nullptr)
         {
+            e.outcome = ProbeOutcome::validationError;
             e.error = juce::String::fromUTF8 (error.empty() ? "could not be loaded" : error.c_str());
             return e;
         }
@@ -146,8 +283,11 @@ namespace ms::engine
         e.vendor = juce::String::fromUTF8 (info.vendor.c_str());
         e.version = juce::String::fromUTF8 (info.version.c_str());
         if (! info.format.empty()) e.format = juce::String::fromUTF8 (info.format.c_str());
+        e.stableId = juce::String::fromUTF8 (info.stableId.c_str());
+        e.category = juce::String::fromUTF8 (info.category.c_str());
         e.isInstrument = info.isInstrument;
         e.hasEditor = info.hasEditor;
+        e.outcome = ProbeOutcome::ok;
         return e;
     }
 
@@ -158,10 +298,15 @@ namespace ms::engine
 
     PluginEntry probePluginInChild (const juce::StringArray& command, const juce::File& plugin, int timeoutMs)
     {
+        if (isDetectedOnlyPluginFormat (plugin))
+            return makeUnsupportedPluginEntry (plugin);
+
         PluginEntry failed;
         failed.path = plugin.getFullPathName();
         failed.name = plugin.getFileNameWithoutExtension();
         failed.format = pluginFormatOf (plugin);
+        failed.lastScannedUtc = utcNowIso8601();
+        failed.presentOnDisk = plugin.exists();
         PluginCatalog::stampOf (plugin, failed.fileSize, failed.modified);
 
         // The child writes its answer to a file of ours: stdout is unreliable for GUI apps on
@@ -174,6 +319,7 @@ namespace ms::engine
         juce::ChildProcess child;
         if (! child.start (args, 0))
         {
+            failed.outcome = ProbeOutcome::scannerLaunchFailed;
             failed.error = "the scanner could not start";
             return failed;
         }
@@ -183,13 +329,15 @@ namespace ms::engine
             if (juce::Thread::currentThreadShouldExit())
             {
                 child.kill();
+                failed.outcome = ProbeOutcome::cancelled;
                 failed.error = "the scan was stopped";
                 return failed;
             }
             if (juce::Time::getMillisecondCounter() > deadline)
             {
                 child.kill();
-                failed.error = "it did not answer within " + juce::String (timeoutMs / 1000) + " seconds";
+                failed.outcome = ProbeOutcome::timeout;
+                failed.error = "it did not answer within " + juce::String (std::max (1, timeoutMs / 1000)) + " seconds";
                 return failed;
             }
             juce::Thread::sleep (10);
@@ -205,11 +353,15 @@ namespace ms::engine
                     e->path = failed.path;   // trust our own path and stamp, not the child's
                     e->fileSize = failed.fileSize;
                     e->modified = failed.modified;
+                    e->presentOnDisk = failed.presentOnDisk;
+                    if (e->lastScannedUtc.isEmpty())
+                        e->lastScannedUtc = failed.lastScannedUtc;
                     return *e;
                 }
         }
         // No answer: the plugin took the scanner down (a signal may report exit code 0).
         const auto code = child.getExitCode();
+        failed.outcome = ProbeOutcome::crash;
         failed.error = "it crashed or quit while loading" + (code != 0 ? " (exit code " + juce::String (static_cast<int> (code)) + ")" : juce::String());
         return failed;
     }
@@ -226,8 +378,9 @@ namespace ms::engine
 
     const PluginEntry* PluginCatalog::find (const juce::String& path) const
     {
+        const auto key = normalizePluginPathKey (path);
         for (const auto& e : list)
-            if (e.path == path)
+            if (e.path == path || (key.isNotEmpty() && normalizePluginPathKey (e.path) == key))
                 return &e;
         return nullptr;
     }
@@ -237,6 +390,10 @@ namespace ms::engine
         const auto* e = find (file.getFullPathName());
         if (e == nullptr)
             return true;
+        if (! e->presentOnDisk)
+            return true;
+        if (e->outcome == ProbeOutcome::cancelled || e->outcome == ProbeOutcome::scannerLaunchFailed)
+            return true;
         juce::int64 size = 0, modified = 0;
         stampOf (file, size, modified);
         return size != e->fileSize || modified != e->modified;
@@ -244,8 +401,9 @@ namespace ms::engine
 
     void PluginCatalog::put (PluginEntry e)
     {
+        const auto key = normalizePluginPathKey (e.path);
         for (auto& existing : list)
-            if (existing.path == e.path)
+            if (existing.path == e.path || (key.isNotEmpty() && normalizePluginPathKey (existing.path) == key))
             {
                 existing = std::move (e);
                 return;
@@ -258,10 +416,62 @@ namespace ms::engine
     {
         std::set<juce::String> paths;
         for (const auto& f : present)
-            paths.insert (f.getFullPathName());
+            paths.insert (normalizePluginPathKey (f.getFullPathName()));
         const auto before = list.size();
-        list.erase (std::remove_if (list.begin(), list.end(), [&paths] (const PluginEntry& e) { return paths.count (e.path) == 0; }), list.end());
+        list.erase (std::remove_if (list.begin(), list.end(), [&paths] (const PluginEntry& e)
+                                    { return paths.count (normalizePluginPathKey (e.path)) == 0; }), list.end());
         return static_cast<int> (before - list.size());
+    }
+
+    int PluginCatalog::reconcilePresence (const ScanDiscoveryResult& discovery, bool partialRootsOnly)
+    {
+        std::set<juce::String> presentKeys;
+        for (const auto& f : discovery.files)
+            presentKeys.insert (normalizePluginPathKey (f.getFullPathName()));
+
+        int changed = 0;
+        for (auto& e : list)
+        {
+            const auto key = normalizePluginPathKey (e.path);
+            if (presentKeys.count (key) > 0)
+            {
+                if (! e.presentOnDisk)
+                {
+                    e.presentOnDisk = true;
+                    ++changed;
+                }
+                continue;
+            }
+
+            // Never mark entries missing if discovery hit its max-files cap.
+            if (discovery.truncated)
+                continue;
+
+            bool underAnyScannedRoot = false;
+            bool underOfflineRoot = false;
+            for (const auto& r : discovery.roots)
+                if (isUnderRoot (e.path, r.folder))
+                {
+                    underAnyScannedRoot = true;
+                    if (! r.exists || ! r.readable)
+                        underOfflineRoot = true;
+                }
+
+            if (partialRootsOnly && ! underAnyScannedRoot)
+                continue;
+
+            // Mark absent files as missing (preserving metadata/policy/stars) whether the
+            // file was removed from a connected folder or its root drive is currently offline.
+            if (underAnyScannedRoot || ! partialRootsOnly || underOfflineRoot)
+            {
+                if (e.presentOnDisk)
+                {
+                    e.presentOnDisk = false;
+                    ++changed;
+                }
+            }
+        }
+        return changed;
     }
 
     std::vector<const PluginEntry*> PluginCatalog::search (const juce::String& text, std::optional<bool> instruments, bool includeFailed) const
@@ -274,7 +484,11 @@ namespace ms::engine
         {
             if (! includeFailed && ! e.usable()) continue;
             if (instruments && e.usable() && e.isInstrument != *instruments) continue;
-            const auto hay = (e.name + " " + e.vendor + " " + e.format + " " + (e.usable() ? e.kindName() : juce::String ("failed"))
+            const auto statusWord = e.isUnsupportedFormat() ? juce::String ("unsupported")
+                                  : ! e.presentOnDisk       ? juce::String ("missing")
+                                  : e.usable()              ? e.kindName()
+                                                            : juce::String ("failed");
+            const auto hay = (e.name + " " + e.vendor + " " + e.format + " " + e.category + " " + statusWord
                               + " " + juce::File (e.path).getFileName()).toLowerCase();
             if (std::all_of (words.begin(), words.end(), [&hay] (const juce::String& w) { return hay.contains (w); }))
                 out.push_back (&e);
@@ -288,8 +502,9 @@ namespace ms::engine
         const auto wanted = nameOrPath.trim();
         if (wanted.isEmpty()) return nullptr;
         const auto fits = [&instruments] (const PluginEntry& e) { return e.usable() && (! instruments || e.isInstrument == *instruments); };
+        const auto wantedKey = normalizePluginPathKey (wanted);
         for (const auto& e : list)
-            if (fits (e) && e.path == wanted) return &e;
+            if (fits (e) && (e.path == wanted || normalizePluginPathKey (e.path) == wantedKey)) return &e;
         for (const auto& e : list)
             if (fits (e) && e.name.equalsIgnoreCase (wanted)) return &e;
         const PluginEntry* only = nullptr;
@@ -371,9 +586,9 @@ namespace ms::engine
             });
         };
 
-        auto files = findPluginFiles (folders);
+        auto discovery = discoverPluginFiles (folders);
         std::vector<juce::File> todo;
-        for (const auto& f : files)
+        for (const auto& f : discovery.files)
             if (all || known.needsProbe (f))
                 todo.push_back (f);
 
@@ -382,14 +597,31 @@ namespace ms::engine
         {
             if (threadShouldExit())
             {
-                post ([files] (Callbacks& c) { if (c.finished) c.finished (files, true); });
+                post ([discovery] (Callbacks& c)
+                {
+                    if (c.finishedDetailed) c.finishedDetailed (discovery, true);
+                    if (c.finished) c.finished (discovery.files, true);
+                });
                 return;
             }
             const auto file = todo[static_cast<size_t> (i)];
             post ([i, total, name = file.getFileName()] (Callbacks& c) { if (c.progress) c.progress (i, total, name); });
-            auto entry = probe (file);
+            auto entry = isDetectedOnlyPluginFormat (file) ? makeUnsupportedPluginEntry (file) : probe (file);
+            if (entry.outcome == ProbeOutcome::cancelled || threadShouldExit())
+            {
+                post ([discovery] (Callbacks& c)
+                {
+                    if (c.finishedDetailed) c.finishedDetailed (discovery, true);
+                    if (c.finished) c.finished (discovery.files, true);
+                });
+                return;
+            }
             post ([entry] (Callbacks& c) { if (c.found) c.found (entry); });
         }
-        post ([files] (Callbacks& c) { if (c.finished) c.finished (files, false); });
+        post ([discovery] (Callbacks& c)
+        {
+            if (c.finishedDetailed) c.finishedDetailed (discovery, false);
+            if (c.finished) c.finished (discovery.files, false);
+        });
     }
 }
