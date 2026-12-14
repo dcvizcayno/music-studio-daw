@@ -2186,7 +2186,6 @@ TEST_CASE ("ProjectPlayer stays small on the stack and plays the final sample of
     model::Project song;
     song.bpm = 120.0;
     const auto track = song.addTrack ("Audio");
-    song.mixer[1].volume = 1.0f;
     song.mixer[0].volume = 1.0f;
     song.addAudioClip (track, file.getFullPathName().toStdString(), 0.0, static_cast<double> (frames) / sr * 2.0);
     player->setProject (song);
