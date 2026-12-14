@@ -349,6 +349,25 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrDenoisePresets {
+            { "mrDenoiseLightHiss", "Light Room Hiss", "Vocals",
+              "Subtle 8 dB ceiling for quiet studio air and mic pre hiss without dulling transients.",
+              "", { { "reductionDb", 8.0f }, { "sensitivity", 0.0f }, { "smoothing", 0.50f }, { "outputDb", 0.0f }, { "learn", 0.0f }, { "noiseOnly", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDenoiseSteadyFan", "Steady Fan / AC", "Vocals",
+              "14 dB capped suppression tuned for laptop fans and steady room hum.",
+              "", { { "reductionDb", 14.0f }, { "sensitivity", 1.5f }, { "smoothing", 0.60f }, { "outputDb", 0.0f }, { "learn", 0.0f }, { "noiseOnly", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDenoiseGentleDialogue", "Gentle Dialogue", "Speech",
+              "Natural voiceover cleanup that preserves breaths and crisp sibilants.",
+              "", { { "reductionDb", 10.0f }, { "sensitivity", -1.0f }, { "smoothing", 0.40f }, { "outputDb", 0.0f }, { "learn", 0.0f }, { "noiseOnly", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDenoiseHeavyHiss", "Heavy Amp / Tape Hiss", "Restoration",
+              "Deeper 18 dB reduction with extra smoothing for noisy guitar amps or vintage tracks.",
+              "", { { "reductionDb", 18.0f }, { "sensitivity", 2.5f }, { "smoothing", 0.70f }, { "outputDb", 0.0f }, { "learn", 0.0f }, { "noiseOnly", 0.0f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -367,6 +386,7 @@ namespace ms::dsp
             case EffectType::mrMultiComp:   return mrMultiCompPresets;
             case EffectType::mrDoubler:     return mrDoublerPresets;
             case EffectType::mrAutoPitch:   return mrAutoPitchPresets;
+            case EffectType::mrDenoise:     return mrDenoisePresets;
             default:                        return none;
         }
     }

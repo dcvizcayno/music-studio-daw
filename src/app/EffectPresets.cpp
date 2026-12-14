@@ -16,6 +16,7 @@ namespace ms::app::effectPresets
         switch (type)
         {
             case dsp::EffectType::eq:              oldName = "EQ"; break;
+            case dsp::EffectType::compressor:      oldName = "Compressor"; break;
             case dsp::EffectType::gate:            oldName = "Gate"; break;
             case dsp::EffectType::limiter:         oldName = "Limiter"; break;
             case dsp::EffectType::reverb:          oldName = "Reverb"; break;
@@ -31,6 +32,7 @@ namespace ms::app::effectPresets
             case dsp::EffectType::softClipper:     oldName = "Soft clipper"; break;
             case dsp::EffectType::fetCompressor:   oldName = "FET compressor"; break;
             case dsp::EffectType::optoLeveler:     oldName = "Opto leveler"; break;
+            case dsp::EffectType::spaceReverb:     oldName = "Space reverb"; break;
             case dsp::EffectType::echoDelay:       oldName = "Echo delay"; break;
             case dsp::EffectType::mrToneEq:        oldName = "MrTone EQ"; break;
             default: break;

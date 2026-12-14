@@ -1652,3 +1652,28 @@ TEST_CASE ("saveProject writes folder-local media as relative paths so moving a 
     REQUIRE (s != nullptr);
     CHECK (juce::File (juce::String::fromUTF8 (s->sampler.file.c_str())) == externalSample);
 }
+
+TEST_CASE ("Mr Denoise versioned profile persists per instance and resets noiseOnly/learn on reopen (ADR-0141)", "[songfile][effects][mrDenoise]")
+{
+    model::Project original;
+    const auto id = original.addEffect (0, "mrDenoise");
+    auto* fx = original.findEffect (id);
+    REQUIRE (fx != nullptr);
+    fx->params["reductionDb"] = 14.0f;
+    fx->params["noiseOnly"] = 1.0f;
+    fx->params["learn"] = 1.0f;
+    fx->pluginState = "mrDenoise:v1:48000:48:-45.00,-44.50,-44.00,-43.50,-43.00,-42.50,-42.00,-41.50,-41.00,-40.50,-40.00,-39.50,-39.00,-38.50,-38.00,-37.50,-37.00,-36.50,-36.00,-35.50,-35.00,-34.50,-34.00,-33.50,-33.00,-32.50,-32.00,-31.50,-31.00,-30.50,-30.00,-29.50";
+
+    const auto json = app::projectToJson (original);
+    CHECK (json.contains ("mrDenoise:v1:48000:48:"));
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.mixer[0].effects.size() == 1);
+    const auto& lfx = loaded.mixer[0].effects[0];
+    CHECK (lfx.type == "mrDenoise");
+    CHECK (lfx.pluginState == fx->pluginState);
+    CHECK (lfx.params.at ("reductionDb") == Catch::Approx (14.0f));
+    CHECK (lfx.params.at ("noiseOnly") == 0.0f);
+    CHECK (lfx.params.at ("learn") == 0.0f);
+}
