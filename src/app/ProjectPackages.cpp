@@ -179,17 +179,8 @@ namespace ms::app
         juce::var extras;
         if (const auto r = loadProject (song, project, &extras); r.failed())
             return r;
-
-        // Relative media paths point into the folder now; full paths (files that were missing
-        // when the zip was made) stay as they were.
-        model::files::forEachPath (project, [&folder] (std::string& path)
-        {
-            const auto text = u (path);
-            if (! juce::File::isAbsolutePath (text) && isSafeEntryName (text))
-                path = folder.getChildFile (text.replaceCharacter ('\\', '/')).getFullPathName().toStdString();
-        });
-        if (const auto r = saveProject (project, song, extras); r.failed())
-            return r;
+        // Relative media paths stay portable inside the unpacked .mssong (loadProject resolves
+        // them against the song's folder on open, ADR-0128 / audit M3).
         songOut = song;
         return core::Result::success();
     }

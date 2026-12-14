@@ -71,6 +71,7 @@ add_subdirectory(fixtures/vst3-test-synth)
 
 # Engine tests: drive EngineProcessor and the plugin hosts offline, no audio device needed.
 add_executable(ms_engine_tests
+    engine/AudioFidelityRegressionTests.cpp
     engine/EngineProcessorTests.cpp
     engine/LooperTests.cpp
     engine/MidiInputQueueTests.cpp

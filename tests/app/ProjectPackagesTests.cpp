@@ -115,6 +115,11 @@ TEST_CASE ("A zipped project carries its media and opens on another machine (ADR
     juce::File opened;
     REQUIRE (app::unzipProject (zip, folder, opened).ok());
     CHECK (opened == folder.getChildFile ("My Song.mssong"));
+    // ADR-0128: unpacked .mssong keeps relative Samples/ paths on disk instead of hardcoding the unpack directory.
+    const auto unpackedJson = opened.loadFileAsString();
+    CHECK (unpackedJson.contains ("\"Samples/kick.wav\""));
+    CHECK (unpackedJson.contains ("\"Samples/vocal take.wav\""));
+    CHECK_FALSE (unpackedJson.contains (folder.getFullPathName()));
 
     model::Project loaded;
     REQUIRE (app::loadProject (opened, loaded).ok());
@@ -131,6 +136,14 @@ TEST_CASE ("A zipped project carries its media and opens on another machine (ADR
     CHECK (juce::File (u (vox->clips[0].audioFile)).isAChildOf (folder));
     CHECK (juce::File (u (vox->clips[0].audioFile)).loadFileAsString() == "RIFF vocal");
     CHECK (u (loaded.looper.pads[0].audioFile).endsWith ("gone.wav"));   // left as it was
+
+    // Moving the unpacked folder afterwards still loads every bundled sample cleanly.
+    const auto movedFolder = tmp.dir.getChildFile ("My Song Relocated");
+    REQUIRE (folder.moveFileTo (movedFolder));
+    model::Project movedLoaded;
+    REQUIRE (app::loadProject (movedFolder.getChildFile ("My Song.mssong"), movedLoaded).ok());
+    CHECK (juce::File (u (movedLoaded.findInstrument (s1)->sampler.file)).loadFileAsString() == "RIFF kick");
+    REQUIRE (movedFolder.moveFileTo (folder));
 
     // A second unpack goes into a new folder; an existing non-empty folder is refused.
     CHECK (app::unzipFolderFor (zip).getFileName() == "My Song (2)");

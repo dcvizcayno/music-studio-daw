@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -108,6 +109,59 @@ namespace ms::model
         static constexpr int maxCutGroup = 16;
     };
 
+    /** Copy-on-write immutable string blob for large opaque payloads such as pluginState (ADR-0128,
+        audit M7). Copying a Project onto the undo stack bumps one refcount instead of deep-copying
+        megabytes of base64 VST3/CLAP state; mutating allocates a fresh shared buffer. */
+    class SharedBlob
+    {
+    public:
+        SharedBlob() = default;
+        SharedBlob (const char* s) { assign (s != nullptr ? std::string (s) : std::string()); }
+        SharedBlob (std::string s) { assign (std::move (s)); }
+        SharedBlob& operator= (const char* s) { assign (s != nullptr ? std::string (s) : std::string()); return *this; }
+        SharedBlob& operator= (std::string s) { assign (std::move (s)); return *this; }
+
+        [[nodiscard]] bool empty() const noexcept { return data == nullptr || data->empty(); }
+        [[nodiscard]] size_t size() const noexcept { return data != nullptr ? data->size() : 0; }
+        [[nodiscard]] const char* c_str() const noexcept { return data != nullptr ? data->c_str() : ""; }
+        [[nodiscard]] const std::string& str() const noexcept
+        {
+            static const std::string blank;
+            return data != nullptr ? *data : blank;
+        }
+        [[nodiscard]] operator const std::string&() const noexcept { return str(); }
+        void clear() noexcept { data.reset(); }
+        [[nodiscard]] bool sharesStorageWith (const SharedBlob& other) const noexcept { return data != nullptr && data == other.data; }
+
+        [[nodiscard]] bool operator== (const SharedBlob& o) const noexcept { return data == o.data || str() == o.str(); }
+        [[nodiscard]] bool operator== (const std::string& s) const noexcept { return str() == s; }
+        [[nodiscard]] bool operator== (const char* s) const noexcept { return str() == (s != nullptr ? s : ""); }
+        [[nodiscard]] bool operator!= (const std::string& s) const noexcept { return ! (*this == s); }
+        [[nodiscard]] bool operator!= (const char* s) const noexcept { return ! (*this == s); }
+
+    private:
+        void assign (std::string s)
+        {
+            if (s.empty()) data.reset();
+            else           data = std::make_shared<const std::string> (std::move (s));
+        }
+
+        std::shared_ptr<const std::string> data;
+    };
+
+    /** Mixer stereo pan law (ADR-0128, audit M1). Default `linear0dB` preserves 0 dB center balance
+        for backward compatibility; `-3 dB`, `-4.5 dB` and `-6 dB` attenuate centre to keep perceived
+        loudness steady across pan moves. */
+    enum class PanLaw : int { linear0dB = 0, constantPower3dB = 1, compensated4_5dB = 2, equalGain6dB = 3 };
+    [[nodiscard]] const char* panLawName (PanLaw) noexcept;
+    [[nodiscard]] PanLaw panLawFromName (const std::string&) noexcept;
+
+    struct StereoGain
+    {
+        float left = 0.0f, right = 0.0f;
+    };
+    [[nodiscard]] StereoGain panLawGains (PanLaw law, float volume, float pan) noexcept;
+
     /** A sound source in the instrument rack. Each routes to one mixer channel. */
     struct Instrument
     {
@@ -116,7 +170,7 @@ namespace ms::model
         std::string name;
         InstrumentKind kind = InstrumentKind::synth;
         std::string pluginPath;     ///< UTF-8, only for InstrumentKind::plugin
-        std::string pluginState;    ///< the plugin's own saved state, base64 (empty = its defaults)
+        SharedBlob pluginState;     ///< the plugin's own saved state, base64 (COW, empty = its defaults)
         std::string preset = "keys";  ///< built-in synth sound: a synth::presets() id ("bass", "keys", "lead", "pad", "pluck" ...)
         /** Studio Synth (ADR-0081): the edited sound; empty = the preset as it ships. */
         std::optional<synth::Patch> synth;
@@ -369,7 +423,7 @@ namespace ms::model
         std::map<std::string, float> params; ///< missing ids use the effect's defaults
         bool bypassed = false;
         int sidechain = -1;                  ///< mixer channel that keys this effect, -1 = itself
-        std::string pluginState;             ///< the plugin's own saved state, base64
+        SharedBlob pluginState;              ///< the plugin's own saved state, base64 (COW)
         /** Where its editor window was last (ADR-0088), screen pixels; -1 = never opened. Saved with
             the song so editors reopen where they were. */
         int windowX = -1, windowY = -1;
@@ -797,6 +851,21 @@ namespace ms::model
         std::map<int, float> parkedLevels;
     };
 
+    /** A non-destructive VCA master (ADR-0128, audit M2): scales the post-fader gain (and post-fader
+        sends) of its assigned mixer channels proportionally in the audio engine without mutating member
+        faders or volume automation curves. Multiple VCAs stack multiplicatively. */
+    struct Vca
+    {
+        [[nodiscard]] bool operator== (const Vca&) const = default;
+        Id id = invalidId;
+        std::string name;
+        float gain = 1.0f;           ///< linear 0..maxGain (unity at 1.0)
+        bool muted = false;
+        std::vector<int> channels;   ///< mixer channels 1..N-1 controlled by this VCA
+
+        static constexpr float maxGain = 1.25f;
+    };
+
     /** How the mixer channels connect, after cycles are removed. */
     struct MixGraph
     {
@@ -821,6 +890,7 @@ namespace ms::model
         /** Main swing, 0..1 (FL's main swing, ADR-0075): every second 1/16 rack step plays late,
             by up to half a step at 1, scaled by each channel's swingMix. Notes are not moved. */
         double swing = 0.0;
+        PanLaw panLaw = PanLaw::linear0dB;   ///< stereo pan law across mixer and rack (ADR-0128)
         bool loopEnabled = true;
         double loopStartBeat = 0.0;
         double loopEndBeat = 16.0;
@@ -833,6 +903,7 @@ namespace ms::model
         std::vector<AutomationLane> automation;
         std::vector<AutomationClip> automationClips;   ///< curves placed by automation clips (ADR-0085)
         std::vector<TrackGroup> trackGroups;           ///< Ctrl+G groups (ADR-0090)
+        std::vector<Vca> vcas;                         ///< non-destructive VCA masters (ADR-0128)
         /** Articulation fallbacks learnt from the maps this song has used (ADR-0106 ART-07):
             canonical id -> the one to try instead when a newer map lacks it. */
         std::map<std::string, std::string> articulationFallbacks;
@@ -870,6 +941,7 @@ namespace ms::model
         static constexpr size_t maxChords = 4096;
         static constexpr size_t maxKeyChanges = 64;
         static constexpr size_t maxLyricLines = 2048;
+        static constexpr size_t maxVcas = 32;
         static constexpr int maxTranspose = 12;
 
         // Tempo map (ADR-0033): the song's bpm until the first point, then each point's.
@@ -987,6 +1059,16 @@ namespace ms::model
         [[nodiscard]] MixGraph mixGraph() const;
         /** Adds an effect at the end of a channel's chain. invalidId if the chain is full. */
         Id addEffect (int channel, std::string type, std::string pluginPath = {});
+
+        // Non-destructive VCA masters (ADR-0128)
+        Id addVca (std::string name, std::vector<int> channels = {});
+        [[nodiscard]] Vca* findVca (Id);
+        [[nodiscard]] const Vca* findVca (Id) const;
+        bool removeVca (Id);
+        /** Combined linear VCA gain for `channel` (1.0 when uncontrolled, 0.0 when any VCA mutes it). */
+        [[nodiscard]] float vcaGainForChannel (int channel) const noexcept;
+        /** True when at least one controlling VCA is muted on `channel`. */
+        [[nodiscard]] bool vcaMutesChannel (int channel) const noexcept;
 
         // Editing helpers (each calls changed())
         Id addInstrument (std::string name, InstrumentKind kind, std::string pluginPath = {});

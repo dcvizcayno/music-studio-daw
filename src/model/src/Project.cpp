@@ -6,6 +6,7 @@
 #include <array>
 #include <cstring>
 #include <limits>
+#include <numbers>
 
 namespace ms::model
 {
@@ -62,6 +63,52 @@ namespace ms::model
             if (s == name)
                 return kind;
         return std::nullopt;
+    }
+
+    const char* panLawName (PanLaw law) noexcept
+    {
+        switch (law)
+        {
+            case PanLaw::linear0dB:         return "linear0dB";
+            case PanLaw::constantPower3dB:  return "constantPower3dB";
+            case PanLaw::compensated4_5dB:  return "compensated4_5dB";
+            case PanLaw::equalGain6dB:      return "equalGain6dB";
+        }
+        return "linear0dB";
+    }
+
+    PanLaw panLawFromName (const std::string& s) noexcept
+    {
+        if (s == "constantPower3dB" || s == "-3dB")   return PanLaw::constantPower3dB;
+        if (s == "compensated4_5dB" || s == "-4.5dB") return PanLaw::compensated4_5dB;
+        if (s == "equalGain6dB" || s == "-6dB")       return PanLaw::equalGain6dB;
+        return PanLaw::linear0dB;
+    }
+
+    StereoGain panLawGains (PanLaw law, float volume, float pan) noexcept
+    {
+        pan = std::clamp (pan, -1.0f, 1.0f);
+        switch (law)
+        {
+            case PanLaw::linear0dB:
+                return { volume * std::min (1.0f, 1.0f - pan), volume * std::min (1.0f, 1.0f + pan) };
+            case PanLaw::constantPower3dB:
+            {
+                const double theta = (static_cast<double> (pan) + 1.0) * 0.25 * std::numbers::pi;
+                return { volume * static_cast<float> (std::cos (theta)), volume * static_cast<float> (std::sin (theta)) };
+            }
+            case PanLaw::compensated4_5dB:
+            {
+                const double theta = (static_cast<double> (pan) + 1.0) * 0.25 * std::numbers::pi;
+                const double linL = std::max (0.0, (1.0 - static_cast<double> (pan)) * 0.5);
+                const double linR = std::max (0.0, (1.0 + static_cast<double> (pan)) * 0.5);
+                return { volume * static_cast<float> (std::sqrt (std::max (0.0, std::cos (theta)) * linL)),
+                         volume * static_cast<float> (std::sqrt (std::max (0.0, std::sin (theta)) * linR)) };
+            }
+            case PanLaw::equalGain6dB:
+                return { volume * ((1.0f - pan) * 0.5f), volume * ((1.0f + pan) * 0.5f) };
+        }
+        return { volume, volume };
     }
 
     bool MixGraph::hasEdge (int from, int to) const noexcept
@@ -1509,5 +1556,72 @@ namespace ms::model
             p.findTrack (vocals)->mixerChannel = static_cast<int> (p.mixer.size()) - 1;
         }
         return p;
+    }
+
+    Id Project::addVca (std::string name, std::vector<int> channels)
+    {
+        if (vcas.size() >= maxVcas)
+            return invalidId;
+        Vca v;
+        v.id = newId();
+        v.name = name.empty() ? "VCA " + std::to_string (vcas.size() + 1) : std::move (name);
+        const auto maxCh = static_cast<int> (mixer.size());
+        for (const auto ch : channels)
+            if (ch > 0 && ch < maxCh && std::find (v.channels.begin(), v.channels.end(), ch) == v.channels.end())
+                v.channels.push_back (ch);
+        vcas.push_back (std::move (v));
+        changed();
+        return vcas.back().id;
+    }
+
+    Vca* Project::findVca (Id id)
+    {
+        for (auto& v : vcas)
+            if (v.id == id)
+                return &v;
+        return nullptr;
+    }
+
+    const Vca* Project::findVca (Id id) const
+    {
+        for (const auto& v : vcas)
+            if (v.id == id)
+                return &v;
+        return nullptr;
+    }
+
+    bool Project::removeVca (Id id)
+    {
+        const auto it = std::find_if (vcas.begin(), vcas.end(), [id] (const Vca& v) { return v.id == id; });
+        if (it == vcas.end())
+            return false;
+        vcas.erase (it);
+        changed();
+        return true;
+    }
+
+    bool Project::vcaMutesChannel (int channel) const noexcept
+    {
+        if (channel <= 0)
+            return false;
+        for (const auto& v : vcas)
+            if (v.muted && std::find (v.channels.begin(), v.channels.end(), channel) != v.channels.end())
+                return true;
+        return false;
+    }
+
+    float Project::vcaGainForChannel (int channel) const noexcept
+    {
+        if (channel <= 0)
+            return 1.0f;
+        float g = 1.0f;
+        for (const auto& v : vcas)
+            if (std::find (v.channels.begin(), v.channels.end(), channel) != v.channels.end())
+            {
+                if (v.muted)
+                    return 0.0f;
+                g *= std::clamp (v.gain, 0.0f, Vca::maxGain);
+            }
+        return g;
     }
 }

@@ -1608,6 +1608,24 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Eliminates remaining FX zipper spikes, cuts `Saturator` high-frequency fold-back aliasing by > 40 dB, replaces `Limiter`'s 1-sample attack step with a smooth 1.5 ms ramp, removes the `StudioEq` linear-phase audio-thread redesign spike, and makes `Space`/`Echo` consistent from 44.1 kHz to 192 kHz.
 - **Tests:** `tests/dsp/DspTests.cpp` (Saturator 4× OS aliasing & latency, Limiter smooth attack ramp, Compressor mix glide), `tests/dsp/SpaceTests.cpp` (Space mix glide, Echo feedback DC blocker, 96/192 kHz stability), `tests/dsp/StudioEqTests.cpp` (off-audio-thread linear-phase FIR redesign, tagged `[threads]` for TSan).
 
+## ADR-0128: Selectable pan laws, non-destructive VCAs, portable relative media paths, COW plugin state, and audio-fidelity CI regression gate (audit P1-C)
+
+- **Status:** Accepted (14 Dec 2026). Final Phase P1 remediation from the real-stem audio fidelity audit.
+- **Context:** The remaining Phase P1 ergonomics, session-safety, and quality-gate items were:
+  - **Pan law (`M1`):** `ProjectPlayer` only supported a 0 dB center linear balance law.
+  - **VCA scaling (`M2`):** `TrackGroup` linked member faders destructively rather than providing a non-destructive console VCA master that scales automated channels and post-fader sends without rewriting fader/curve values.
+  - **Portable media paths (`M3`):** Saving a `.mssong` or unpacking a `.zip` bundle wrote machine-specific absolute paths, breaking sessions moved to another folder or computer.
+  - **Undo `pluginState` memory (`M7`):** `Instrument::pluginState` and `Effect::pluginState` were plain `std::string`, deep-copying megabytes of base64 plugin state on every undo snapshot.
+  - **CI audio-fidelity gate (`P1.6`):** Quantitative audio-fidelity guarantees (unity null, parallel PDC null, pan laws, VCA scaling) needed permanent automated enforcement across all CI platforms and sanitizers.
+- **Decision:**
+  - **Selectable pan laws (`Project.h/.cpp`, `ProjectFile.cpp`, `ProjectPlayer.cpp`):** Added `model::PanLaw` (`linear0dB` default for backward compatibility, `constantPower3dB` `-3.01 dB`, `compensated4_5dB` `-4.52 dB`, `equalGain6dB` `-6.02 dB`) and `model::panLawGains()`, persisted as optional `"panLaw"` in `.mssong` and applied in `ProjectPlayer` across channels, automation, and instruments.
+  - **Non-destructive VCA masters (`Project.h/.cpp`, `ProjectFile.cpp`, `ProjectPlayer.cpp`):** Added `model::Vca` (`id`, `name`, `gain` `0..1.25`, `muted`, `channels`), `Project::vcas` helpers (`addVca`, `findVca`, `removeVca`, `vcaGainForChannel`, `vcaMutesChannel`), optional `"vcas"` serialization, and engine-level post-fader + post-fader-send proportional scaling (`state.vcaGain`) that stacks multiplicatively across overlapping VCAs and scales live volume automation without mutating member faders or curves.
+  - **Portable relative media paths (`ProjectFile.cpp`, `ProjectPackages.cpp`):** `saveProject()` converts media paths strictly inside the song's folder (`isAChildOf`) to forward-slash relative paths while leaving external paths absolute; `loadProject()` resolves safe relative paths against the song file's parent directory; `unzipProject()` leaves unpacked `.mssong` files portable instead of rewriting them with local machine paths.
+  - **Copy-on-write `SharedBlob` (`Project.h`, `ProjectPlayer.cpp`):** Replaced `std::string pluginState` on `Instrument` and `Effect` with `model::SharedBlob` (backed by `std::shared_ptr<const std::string>` with transparent `const std::string&` conversion), turning undo-stack copies into O(1) refcount increments with zero payload copying.
+  - **Audio-fidelity CI regression gate (`tests/engine/AudioFidelityRegressionTests.cpp`):** Registered in `ms_engine_tests` (runs on Windows, Linux, macOS, and ASan+UBSan CI) enforcing `< -120 dBFS` multitrack unity null (Cubic & Sinc), `< -120 dBFS` parallel Linear-Phase & 4× OS PDC null, exact pan-law curves, and non-destructive VCA scaling/stacking/mute.
+- **Consequences:** All Phase P1 audit items (`C1`, `H1`–`H4`, `H8`, `M1`–`M3`, `M7`, `M10`, `L4`, `P1.6`) are now closed with zero `.mssong` breaking changes and permanent CI regression protection.
+- **Tests:** `tests/engine/AudioFidelityRegressionTests.cpp`, `tests/app/ProjectFileTests.cpp` (PanLaw/VCA round-trip, COW `SharedBlob` sharing/detachment, relative media save + folder move), `tests/app/ProjectPackagesTests.cpp` (portable unpacked zip moved to a new directory).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
