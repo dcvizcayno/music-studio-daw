@@ -391,6 +391,29 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrTremoloPresets {
+            { "mrTremoloVintageAmp", "Vintage Amp Trem", "Guitar",
+              "Classic warm sine amplitude tremolo locked to 1/8 notes for guitar and Rhodes.",
+              "", { { "mode", 0.0f }, { "sync", 1.0f }, { "syncRate", 4.0f }, { "depth", 0.65f }, { "shape", 0.0f }, { "phaseDeg", 0.0f }, { "smooth", 0.25f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTremoloHelicopter", "1/16 Chop Gate", "Synth",
+              "Rhythmic soft-square 1/16 chopper with click-free smoothed edges.",
+              "", { { "mode", 0.0f }, { "sync", 1.0f }, { "syncRate", 2.0f }, { "depth", 0.92f }, { "shape", 2.0f }, { "phaseDeg", 0.0f }, { "smooth", 0.15f }, { "outputDb", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTremoloRhodesAutoPan", "Classic EP AutoPan", "Keys",
+              "Silky constant-power (-3 dB) sine AutoPan gliding left to right across half-notes.",
+              "", { { "mode", 1.0f }, { "sync", 1.0f }, { "syncRate", 7.0f }, { "depth", 0.80f }, { "shape", 0.0f }, { "phaseDeg", 0.0f }, { "smooth", 0.25f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTremoloWidePingPan", "1/4 Triangle Pan", "Percussion",
+              "Linear-motion triangle AutoPan sweeping shakers and hats across the stereo field.",
+              "", { { "mode", 1.0f }, { "sync", 1.0f }, { "syncRate", 6.0f }, { "depth", 0.85f }, { "shape", 1.0f }, { "phaseDeg", 0.0f }, { "smooth", 0.18f }, { "outputDb", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTremoloSidechainPump", "1/4 Saw Duck Pump", "Pads",
+              "Quarter-note saw modulation for musical pumping pads without needing a sidechain bus.",
+              "", { { "mode", 0.0f }, { "sync", 1.0f }, { "syncRate", 6.0f }, { "depth", 0.78f }, { "shape", 3.0f }, { "phaseDeg", 0.0f }, { "smooth", 0.30f }, { "outputDb", 0.5f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -411,6 +434,7 @@ namespace ms::dsp
             case EffectType::mrAutoPitch:   return mrAutoPitchPresets;
             case EffectType::mrDenoise:     return mrDenoisePresets;
             case EffectType::mrFlanger:     return mrFlangerPresets;
+            case EffectType::mrTremolo:     return mrTremoloPresets;
             default:                        return none;
         }
     }
