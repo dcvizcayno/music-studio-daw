@@ -1805,6 +1805,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `28 → 29` effects with all 20 legacy IDs untouched (`29/29` carry `"Mr "` display prefix).
 - **Tests:** `tests/dsp/MrTremoloTests.cpp` (0-smp registration & presets, bit-exact dry identity at `depth = 0%` in both modes, constant-power `-3 dB` stereo energy invariance across full AutoPan sweep, exact beat-grid phase lock across seeks via `setTransportBeat()`, all 4 waveforms + NaN resilience).
 
+## ADR-0144: Pre-P2 Batch C4 — Mr Amp (4× oversampled guitar amp & built-in cabinet simulator)
+
+- **Status:** Accepted (15 Dec 2026). Pre-P2 Built-in Plug-in Expansion — completes Batch C (`C1–C4`).
+- **Context:** Direct-input (DI) guitars and re-amped stems need a self-contained, zero-download guitar amplifier & speaker cabinet simulator with alias-free high gain, interactive tone shaping, and an independent Cabinet Bypass for external IR workflows.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrAmp`, `src/dsp/include/ms/dsp/MrAmp.h`, `src/dsp/src/MrAmp.cpp`):** `16`-sample APDC (`4x OS` via shared `detail::Oversampler4`, switchable to `1x` / `0` smp with state clear) guitar amp with 11 parameters (`mode` `Clean|Edge|Driven`, `inputDb` `±18 dB`, `drive` `0–100%`, `bass`/`mid`/`treble`/`presence` `0–10` passive-inspired tone stack, `cabModel` `1x12 Open|2x12 Tweed|4x12 Vintage|4x12 Tight`, `cabBypass` toggle, `oversample` toggle, `outputDb` `-24..+12 dB`). Multi-stage asymmetric triode waveshaping with inter-stage 18 Hz DC blockers (zero DC offset), 4 original built-in 6-biquad minimum-phase speaker cabinet filters (steep paper-cone HF rolloff eliminating fizz), and click-free `5 ms` Cab Bypass crossfade leaving the amp stage active.
+  - **Native scalable editor (`src/app/views/MrAmpView.h/.cpp`):** `620 × 256` logical base (`50%–200%` aspect-locked via `makeScalable`, persisted `mrAmpDefaultScale`), top Voicing (`CLEAN`/`EDGE`/`DRIVEN`) + Cabinet picker + `CAB: ON/OFF` + `4x OS: ON/1x` strip above 7 rotary amp controls, `Presets` (6 built-in presets in `BuiltInPresets.cpp`), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `29 → 30` effects with all 20 legacy IDs untouched (`30/30` carry `"Mr "` display prefix). Batch C (`Mr Flanger`, `Mr Tremolo / AutoPan`, `Mr Amp`) is 100% complete.
+- **Tests:** `tests/dsp/MrAmpTests.cpp` (16-smp 4× OS / 0-smp 1× APDC & presets, harmonic generation with `< 0.01` DC offset, `> 12 dB` 10 kHz cabinet rolloff vs active Cab Bypass, `> 20 dB` 6 kHz fold-back aliasing suppression under 4× OS, NaN resilience across `44.1/48/96 kHz`).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
