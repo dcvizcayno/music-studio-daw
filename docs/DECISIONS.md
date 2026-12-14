@@ -1498,6 +1498,13 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - M11: the spike-1 one-file player (`loadPlaybackFile`, `play`, `stop`, position and length on `AudioEngine`; the transport, reader and read-ahead in `EngineProcessor`) had no callers in the app and ran every block; it is removed and the processor clears the output itself. The spike-2 instrument slot stays: the plugin hosting tests drive plugins through it. `renderInstrument` returns at once when not prepared, instead of looping forever on a zero-size buffer.
 - **Consequences:** Very large sessions can still run out of memory; the meter warns first. Streaming stays possible later behind `AudioAsset`.
 
+## ADR-0120: Long audio files play from disk (audit M1)
+
+- **Status:** Accepted (14 Dec 2026). Daniel approved full disk streaming after ADR-0119's memory meter.
+- **Decision:** a file longer than 30 seconds (`ProjectPlayer::setStreamingThresholdSeconds`) is decoded once, in 64k-frame pieces, into one raw 32-bit float file per channel in the temp folder ("Music Studio audio cache"), and those files are memory-mapped. The asset's buffer points straight at the mapped pages (`AudioAsset::backing` keeps them open, `streamedBytes` says how big), so the arrangement, sampler, looper, audio editor, waveforms and analysis all keep reading it the same way. The operating system keeps only the pages in use and can drop them under pressure. A read-ahead thread (20 ms tick) touches the pages each streamed clip needs for the next 3 seconds from the playhead, including the wrap of looping clips, so the audio thread does not wait on the disk; it works from its own copy of the clip list and tempo map, never the snapshot. Cache files are unmapped and deleted when the last song or clip lets go of them; files older than a day are cleared at start (left by a crash). If the cache cannot be written or mapped, the file loads into memory as before. The transport bar tooltip shows memory and disk-played sizes separately; only memory counts toward the RAM warning.
+- **Why mapping, not a ring buffer per clip:** about 32 places read `AudioAsset::buffer` directly; mapping keeps every one of them working and keeps playback sample-identical (tested), where per-clip rings would mean rewriting each.
+- **Consequences:** The decoded audio takes the same space on disk that it used to take in memory. A jump to a part of a long file the read-ahead has not reached can make the first block wait on the disk (most likely on a slow hard drive); after 20 ms the read-ahead covers it. Offline export reads the same pages without a deadline.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

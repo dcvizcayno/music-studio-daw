@@ -2,6 +2,7 @@
 #include "ms/engine/ParamRanges.h"
 
 #include "BuiltInInstruments.h"
+#include "DiskAudio.h"
 #include "NoteExpression.h"
 #include "SamplerInstrument.h"
 #include "SoundFontInstrument.h"
@@ -397,6 +398,58 @@ namespace ms::engine
         }
     };
 
+    /** Touches the pages of streamed audio a few seconds ahead of the playhead (ADR-0120). */
+    class ProjectPlayer::Prefetcher final : public juce::Thread
+    {
+    public:
+        explicit Prefetcher (ProjectPlayer& p) : juce::Thread ("Music Studio audio read-ahead"), player (p) {}
+        ~Prefetcher() override { stopThread (2000); }
+
+        void run() override
+        {
+            while (! threadShouldExit())
+            {
+                player.prefetchOnce();
+                wait (20);
+            }
+        }
+
+    private:
+        ProjectPlayer& player;
+    };
+
+    void ProjectPlayer::prefetchOnce()
+    {
+        constexpr double aheadSeconds = 3.0;
+        PrefetchPlan plan;
+        {
+            const std::lock_guard lock (prefetchMutex);
+            if (prefetchPlan.clips.empty())
+                return;
+            plan = prefetchPlan;   // a copy: the touching below runs without the lock
+        }
+        const auto now = model::tempo::secondsAt (plan.bpm, plan.tempo, playhead.load (std::memory_order_relaxed));
+        for (const auto& clip : plan.clips)
+        {
+            const auto from = std::max (now, clip.startSeconds), to = std::min (now + aheadSeconds, clip.endSeconds);
+            if (to <= from || clip.asset == nullptr)
+                continue;
+            const auto rate = clip.asset->sampleRate;
+            const auto frames = static_cast<std::int64_t> (clip.asset->buffer.getNumSamples());
+            auto first = static_cast<std::int64_t> ((clip.offsetSeconds + from - clip.startSeconds) * rate) - 64;   // the resampler looks back too
+            const auto count = static_cast<std::int64_t> ((to - from) * rate) + 128;
+            if (clip.loop && frames > 1)
+            {
+                first = ((first % frames) + frames) % frames;
+                disk::touch (*clip.asset, first, count);
+                if (first + count > frames)
+                    disk::touch (*clip.asset, 0, first + count - frames);   // the next pass starts again
+            }
+            else
+                disk::touch (*clip.asset, first, count);
+        }
+    }
+
     ProjectPlayer::ProjectPlayer()
     {
         formats.registerBasicFormats();
@@ -405,6 +458,7 @@ namespace ms::engine
 
     ProjectPlayer::~ProjectPlayer()
     {
+        prefetcher.reset();   // stop the read-ahead before anything it reads goes away
         current.store (nullptr);
         loopRecording.store (nullptr);
         preview.store (nullptr);
@@ -644,6 +698,19 @@ namespace ms::engine
             asset->loopHint = meta.containsKey (juce::WavAudioFormat::acidOneShot)
                               && meta[juce::WavAudioFormat::acidOneShot].getIntValue() == 0;
         }
+        // Long files play from disk (ADR-0120); if the cache cannot be written, they load into memory.
+        if (static_cast<double> (frames) / reader->sampleRate > streamAfterSeconds)
+        {
+            std::string error;
+            if (auto streamed = disk::decodeToDisk (*reader, frames, channels, disk::cacheFolder(), error))
+            {
+                streamed->loopHint = asset->loopHint;
+                audioCache[utf8Path] = streamed;
+                return streamed;
+            }
+            juce::Logger::writeToLog ("Audio stays in memory: " + juce::String (error));
+        }
+
         asset->buffer.setSize (channels, frames);
         reader->read (&asset->buffer, 0, frames, 0, true, channels > 1);
 
@@ -1479,12 +1546,40 @@ namespace ms::engine
         for (auto it = audioCache.begin(); it != audioCache.end();)
             it = assets.count (it->first) != 0 ? std::next (it) : audioCache.erase (it);
         {
-            std::int64_t bytes = 0;
+            std::int64_t bytes = 0, streamed = 0;
             for (const auto& [path, asset] : audioCache)
                 if (asset != nullptr)
-                    bytes += static_cast<std::int64_t> (asset->buffer.getNumChannels()) * asset->buffer.getNumSamples() * static_cast<std::int64_t> (sizeof (float))
-                           + static_cast<std::int64_t> (asset->peaks.size() * sizeof (float));
+                {
+                    const auto samples = static_cast<std::int64_t> (asset->buffer.getNumChannels()) * asset->buffer.getNumSamples() * static_cast<std::int64_t> (sizeof (float));
+                    bytes += static_cast<std::int64_t> (asset->peaks.size() * sizeof (float)) + (asset->streamedBytes > 0 ? 0 : samples);
+                    streamed += asset->streamedBytes;
+                }
             audioBytes.store (bytes, std::memory_order_relaxed);
+            streamedTotal.store (streamed, std::memory_order_relaxed);
+        }
+
+        // Read-ahead plan for the clips that play from disk.
+        {
+            std::map<const AudioAsset*, std::shared_ptr<const AudioAsset>> owners;
+            for (const auto& [path, asset] : assets)
+                if (asset != nullptr && asset->streamedBytes > 0)
+                    owners[asset.get()] = asset;
+            PrefetchPlan plan;
+            plan.bpm = project.bpm;
+            plan.tempo = project.tempoPoints;
+            for (const auto& clip : snap->audioClips)
+                if (const auto it = owners.find (clip.asset); it != owners.end())
+                    plan.clips.push_back ({ it->second, clip.startSeconds, project.secondsAt (clip.endBeat), clip.offsetSeconds, clip.loop });
+            const bool any = ! plan.clips.empty();
+            {
+                const std::lock_guard prefetchLock (prefetchMutex);
+                prefetchPlan = std::move (plan);
+            }
+            if (any && prefetcher == nullptr)
+            {
+                prefetcher = std::make_unique<Prefetcher> (*this);
+                prefetcher->startThread (juce::Thread::Priority::high);
+            }
         }
 
         // Publish

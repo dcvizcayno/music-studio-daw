@@ -32,6 +32,10 @@ namespace ms::engine
         double sampleRate = 44100.0;
         std::vector<float> peaks;          ///< pairs of (min, max) per framesPerPeak, mono mix
         bool loopHint = false;             ///< the file says it is a loop (ACID or sampler loop chunk)
+        /** Long files are played from disk (ADR-0120): `buffer` then points at memory-mapped cache
+            files that `backing` keeps open, and this is their size. 0 for audio held in memory. */
+        std::int64_t streamedBytes = 0;
+        std::shared_ptr<void> backing;
 
         [[nodiscard]] double lengthSeconds() const noexcept
         {
@@ -192,6 +196,12 @@ namespace ms::engine
         /** Bytes of decoded audio the current song holds in memory (clips, stems, pads, samples);
             updated by setProject. Every file is held whole, decoded to 32-bit float (audit M1). */
         [[nodiscard]] std::int64_t audioMemoryBytes() const noexcept { return audioBytes.load (std::memory_order_relaxed); }
+        /** Bytes of decoded audio the current song plays from disk (files longer than the
+            streaming threshold, ADR-0120). The system keeps only the parts in use in memory. */
+        [[nodiscard]] std::int64_t audioStreamedBytes() const noexcept { return streamedTotal.load (std::memory_order_relaxed); }
+        /** Files longer than this play from disk; shorter ones are held in memory. 30 s by default.
+            Message thread; applies to files loaded after the call. */
+        void setStreamingThresholdSeconds (double seconds) noexcept { streamAfterSeconds = seconds; }
 
         /** The hosted plugin behind an instrument or insert, for opening its editor. */
         [[nodiscard]] HostedPlugin* instrumentPlugin (model::Id instrument) const;
@@ -413,7 +423,29 @@ namespace ms::engine
         juce::AbstractFifo logFifo { logCapacity };
         std::vector<LoggedMidi> logged = std::vector<LoggedMidi> (logCapacity);   // heap: keeps the player small enough for a stack (Windows has 1 MB)
         std::atomic<std::uint64_t> samplesDone { 0 };
-        std::atomic<std::int64_t> audioBytes { 0 };
+        std::atomic<std::int64_t> audioBytes { 0 }, streamedTotal { 0 };
+        double streamAfterSeconds = 30.0;   // message thread
+
+        /** Read-ahead for audio played from disk (ADR-0120): a background thread touches the pages
+            the next few seconds of each streamed clip need, so the audio thread does not wait on
+            the disk. It keeps its own copy of what it needs, never the snapshot. */
+        struct PrefetchClip
+        {
+            std::shared_ptr<const AudioAsset> asset;
+            double startSeconds = 0.0, endSeconds = 0.0, offsetSeconds = 0.0;
+            bool loop = false;
+        };
+        struct PrefetchPlan
+        {
+            std::vector<PrefetchClip> clips;
+            double bpm = 120.0;
+            std::vector<model::TempoPoint> tempo;
+        };
+        class Prefetcher;
+        std::mutex prefetchMutex;
+        PrefetchPlan prefetchPlan;   // guarded by prefetchMutex
+        std::unique_ptr<Prefetcher> prefetcher;
+        void prefetchOnce();
         static constexpr int tapCapacity = 256;
         std::atomic<bool> tapping { false };
         juce::AbstractFifo tapFifo { tapCapacity };

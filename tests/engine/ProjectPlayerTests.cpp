@@ -2058,3 +2058,101 @@ TEST_CASE ("The player reports how much decoded audio the song holds", "[player]
     CHECK (player.audioMemoryBytes() == 0);
     folder.deleteRecursively();
 }
+
+TEST_CASE ("A long file plays from disk exactly as it plays from memory", "[player][memory][streaming][threads]")
+{
+    // Audit M1, ADR-0120: files longer than the threshold are decoded to mapped cache files.
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-streaming-test");
+    folder.deleteRecursively();
+    folder.createDirectory();
+    const auto file = folder.getChildFile ("two-seconds.wav");
+    {
+        juce::AudioBuffer<float> audio (2, 96000);
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+        {
+            audio.setSample (0, i, 0.5f * std::sin (0.031f * static_cast<float> (i)));
+            audio.setSample (1, i, 0.25f * std::sin (0.017f * static_cast<float> (i)));
+        }
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (24));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()));
+    }
+
+    model::Project song;
+    song.mixer[0].effects.clear();
+    const auto track = song.addTrack ("Audio");
+    song.addAudioClip (track, file.getFullPathName().toStdString(), 0.5, 3.0);
+
+    auto play = [&song] (double threshold, std::int64_t& streamed, std::int64_t& inMemory)
+    {
+        engine::ProjectPlayer player;
+        player.setStreamingThresholdSeconds (threshold);
+        player.prepare (sr, block);
+        player.setProject (song);
+        streamed = player.audioStreamedBytes();
+        inMemory = player.audioMemoryBytes();
+        player.play();
+        return render (player, static_cast<int> (sr * 2.5 / block));
+    };
+    std::int64_t streamed = 0, inMemory = 0;
+    const auto memory = play (1000.0, streamed, inMemory);
+    CHECK (streamed == 0);
+    CHECK (inMemory >= 96000 * 2 * 4);
+    const auto disk = play (1.0, streamed, inMemory);
+    CHECK (streamed == 96000 * 2 * 4);
+    CHECK (inMemory < 4096);   // only the waveform overview
+
+    REQUIRE (memory.left.size() == disk.left.size());
+    bool same = true, sound = false;
+    for (size_t i = 0; i < memory.left.size(); ++i)
+    {
+        same = same && memory.left[i] == disk.left[i] && memory.right[i] == disk.right[i];
+        sound = sound || std::fabs (disk.left[i]) > 0.1f;
+    }
+    CHECK (sound);
+    CHECK (same);
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("The disk cache files go when the song lets go of them", "[player][memory][streaming][threads]")
+{
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-streaming-cache-test");
+    folder.deleteRecursively();
+    folder.createDirectory();
+    const auto file = folder.getChildFile ("long.wav");
+    {
+        juce::AudioBuffer<float> audio (1, 48000 * 2);
+        audio.clear();
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()));
+    }
+    const auto cache = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Music Studio audio cache");
+    auto cached = [&cache] { return cache.findChildFiles (juce::File::findFiles, false, "*.f32").size(); };
+    const auto before = cached();
+
+    engine::ProjectPlayer player;
+    player.setStreamingThresholdSeconds (1.0);
+    player.prepare (sr, block);
+    model::Project song;
+    const auto track = song.addTrack ("Audio");
+    song.addAudioClip (track, file.getFullPathName().toStdString(), 0.0, 4.0);
+    player.setProject (song);
+    CHECK (cached() == before + 1);   // one file per channel
+    song.findTrack (track)->clips.clear();
+    player.setProject (song);
+    for (int i = 0; i < 2; ++i)
+        player.process (nullptr, 0, 0, juce::MidiBuffer());   // two blocks later, retired snapshots may go
+    player.setProject (song);
+    // The read-ahead thread may hold the last copy for a moment.
+    for (int i = 0; i < 100 && cached() != before; ++i)
+        juce::Thread::sleep (10);
+    CHECK (cached() == before);
+    folder.deleteRecursively();
+}

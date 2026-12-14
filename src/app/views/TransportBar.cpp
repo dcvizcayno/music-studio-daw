@@ -701,8 +701,12 @@ namespace ms::app
             const auto size = gb >= 1.0 ? juce::String (gb, 1) + " GB"
                                         : juce::String (juce::roundToInt (gb * 1024.0)) + " MB";
             const auto ram = juce::String (juce::roundToInt (juce::SystemStats::getMemorySizeInMegabytes() / 1024.0)) + " GB";
+            const auto streamed = static_cast<double> (studio.engine().projectPlayer().audioStreamedBytes()) / (1024.0 * 1024.0 * 1024.0);
+            const auto fromDisk = streamed <= 0.0 ? juce::String()
+                                : ". Long files (" + (streamed >= 1.0 ? juce::String (streamed, 1) + " GB" : juce::String (juce::roundToInt (streamed * 1024.0)) + " MB")
+                                  + ") play from disk and use memory only while they play";
             return "Audio engine load: " + juce::String (juce::roundToInt (cpu * 100.0)) + "%. The song's audio uses "
-                 + size + " of memory (this computer has " + ram + ")"
+                 + size + " of memory (this computer has " + ram + ")" + fromDisk
                  + (memoryHigh ? ". That is over half of it, so close other programs if playback stutters" : juce::String());
         }
         return {};
