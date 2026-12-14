@@ -249,6 +249,29 @@ namespace ms::dsp
               std::nullopt, "", 0.0f },
         };
 
+        const std::vector<BuiltInPreset> mrGluePresets {
+            { "mrGlueMixBus2dB", "Mix Bus Glue", "Mix Bus",
+              "Classic 4:1 slow-attack Auto-release bus cohesion. Aim for 2 to 3 dB GR.",
+              "", { { "threshold", -14.0f }, { "ratio", 1.0f }, { "attack", 4.0f }, { "release", 4.0f }, { "scHpf", 80.0f }, { "makeup", 2.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrGlueDrumPunch", "Drum Bus Punch", "Drums",
+              "30 ms attack lets kick and snare transients pop before clamping down.",
+              "", { { "threshold", -16.0f }, { "ratio", 1.0f }, { "attack", 5.0f }, { "release", 0.0f }, { "scHpf", 100.0f }, { "makeup", 3.5f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrGlueParallelSmash", "Parallel Bus Smash", "Drums",
+              "Heavy 10:1 fast clamp blended at 35% underneath the dry kit.",
+              "", { { "threshold", -24.0f }, { "ratio", 2.0f }, { "attack", 1.0f }, { "release", 0.0f }, { "scHpf", 90.0f }, { "makeup", 6.0f }, { "mix", 0.35f } },
+              std::nullopt, "", 0.0f },
+            { "mrGlueVocalBus", "Vocal Bus Smooth", "Vocals",
+              "2:1 ratio with 3 ms attack and Auto release to knit lead and stacks together.",
+              "", { { "threshold", -15.0f }, { "ratio", 0.0f }, { "attack", 3.0f }, { "release", 4.0f }, { "scHpf", 120.0f }, { "makeup", 2.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrGlueMasterGentle", "Gentle Master 2:1", "Mastering",
+              "Transparent 2:1 gluing with high-passed sidechain for deep low-end clarity.",
+              "", { { "threshold", -10.0f }, { "ratio", 0.0f }, { "attack", 5.0f }, { "release", 4.0f }, { "scHpf", 95.0f }, { "makeup", 1.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+        };
+
         const std::vector<BuiltInPreset> none;
     }
 
@@ -263,6 +286,7 @@ namespace ms::dsp
             case EffectType::mrToneEq:      return mrTonePresets;
             case EffectType::mrTuner:       return mrTunerPresets;
             case EffectType::mrUtility:     return mrUtilityPresets;
+            case EffectType::mrGlue:        return mrGluePresets;
             default:                        return none;
         }
     }

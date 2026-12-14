@@ -2,11 +2,11 @@
 
 **Repository:** `https://github.com/dcvizcayno/music-studio-daw` *(unchanged)*
 **Product Brand & Title:** **`Mr Music Studio (Ver 0.1.0)`** (`ADR-0135`)
-**Handoff Date:** `2026-12-14` (`23:10 UTC+8`)
+**Handoff Date:** `2026-12-14` (`23:25 UTC+8`)
 **Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app title, `--version`, Inno Setup, and CLAP host)
-**GitHub `origin/main` HEAD:** `3d71ded` (`ADR-0135` — PR `#128`, Mr Music Studio rebrand, 18 renames & `A1 · Mr Tuner` merged) — Pre-P2 `R1+R2 · Mr Utility` (`feat/prep2-mr-utility`, `ADR-0136`) in progress
-**Latest Published Release:** `build-347-3d71ded`
-**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-mr-utility`)
+**GitHub `origin/main` HEAD:** `5d2c475` (`ADR-0136` — PR `#129`, `R1+R2 · Mr Utility` merged) — Pre-P2 `A2 · Mr Glue` (`feat/prep2-mr-glue`, `ADR-0137`) in progress
+**Latest Published Release:** `build-349-5d2c475`
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-mr-glue`)
 
 ---
 
@@ -105,7 +105,8 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 | **PR #126 (Milestone 5C: Interactive Starter & Rhythm Panel UI)** | MERGED | `2026-12-14 13:45Z` | `7eb062d` | `ADR-0133` | Self-contained `Starter` dock tab (`RhythmStarterView.h/.cpp`, `ui::icons::starter()`, `dockCount = 12`): Style/Key/Mode/BPM/Bars/Comp selectors, 6 rotary feel knobs, 5 per-part lock toggles, live multi-lane visual preview (chords, drum grid, Bass/Comp/Melody), isolated Listen/Stop audition, 1-undo-step Apply + auto-chain, and dark/light headless CI screenshots (`103-rhythm-starter-*`) visually verified. Verified `782/782` `ctest` & all 7 CI checks green. |
 | **PR #127 (Milestone 5D: Arrangement Builder & Transitions)** | MERGED | `2026-12-14 13:57Z` | `624d460` | `ADR-0134` | Multi-section `starter::buildArrangement()` across 3 song forms (`Pop standard 60b`, `Club build 40b`, `Compact sketch 24b`) with per-section energy/density ramps, hats-only drop-outs, contrasting Bridge/Pre-Chorus progressions, bar-end transition drum fills, dedicated part tracks, Chord Lane harmonic arc, and section markers — wired to `ARRANGEMENT FORM` + `Build arrangement` in `RhythmStarterView` (1-undo-step). Verified `784/784` `ctest`, all 7 CI checks green, + dark/light screenshots verified. |
 | **PR #128 (Pre-P2 Batch 0 + A1: Rebrand, 18 Renames & `Mr Tuner`)** | MERGED | `2026-12-14 14:43Z` | `3d71ded` | `ADR-0135` | Rebranded app to `Mr Music Studio (Ver 0.1.0)`, renamed 18 built-in plugin display names with immutable stored IDs + `EffectPresets` legacy folder fallback, and delivered `A1 · Mr Tuner` (`PitchDetector` YIN/FFT + `MrTuner` 0-smp SPSC DSP + `MrTunerView` 50–200% scalable editor + 4 presets + Catch2 tests). Registry `20 -> 21` effects; `788/788` `ctest` & 7/7 CI green. |
-| **Pre-P2 R1+R2 (`Mr Utility`)** | OPEN / CI | `2026-12-14` | `feat/prep2-mr-utility` | `ADR-0136` | Combined `R1+R2 · Mr Utility` (`mrUtility`, 0 smp): calibrated `±36 dB` trim, `0–200%` Mid/Side width, balance, click-free `5 ms` L/R polarity invert, mono collapse, L/R swap, live phase correlation meter, `MrUtilityView` (`500×204`, `50%–200%` scalable via refactored `EffectEditor::open` `makeScalable`), 6 built-in presets, and `MrUtilityTests.cpp`. Registry `21 -> 22` effects. |
+| **PR #129 (Pre-P2 R1+R2: `Mr Utility`)** | MERGED | `2026-12-14 15:19Z` | `5d2c475` | `ADR-0136` | Combined `R1+R2 · Mr Utility` (`mrUtility`, 0 smp): calibrated `±36 dB` trim, `0–200%` Mid/Side width, balance, click-free `5 ms` L/R polarity invert, mono collapse, L/R swap, live phase correlation meter, `MrUtilityView` (`500×204`, `50%–200%` scalable via refactored `EffectEditor::open` `makeScalable`), 6 built-in presets, and `MrUtilityTests.cpp`. Registry `21 -> 22` effects; `791/791` `ctest` & 7/7 CI green. |
+| **Pre-P2 A2 (`Mr Glue`)** | OPEN / CI | `2026-12-14` | `feat/prep2-mr-glue` | `ADR-0137` | Stereo-linked VCA bus compressor (`mrGlue`, 0 smp, sidechain key): stepped `2/4/10` ratios, stepped attack/release + dual-stage Auto, detector-only `scHpf`, makeup, aligned parallel mix, `MrGlueView` (`580×244`, `50%–200%` scalable), 5 built-in presets, and `MrGlueTests.cpp`. Registry `22 -> 23` effects. |
 
 ---
 

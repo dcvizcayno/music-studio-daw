@@ -1731,6 +1731,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Registry expands `21 → 22` effects with all 20 legacy IDs untouched. Refactored `EffectEditor::open` to use a generic `makeScalable` helper so all upcoming Pre-P2 custom scalable editors share identical resize-constrainer and scale-persistence behavior.
 - **Tests:** `tests/dsp/MrUtilityTests.cpp` (bit-transparent neutral passthrough at `44.1/48/96 kHz`, trim accuracy, width/mono math, unity-preserving balance, click-free polarity ramp, L/R swap, correlation `+1/-1/silence`, NaN/Inf safety, preset validation).
 
+## ADR-0137: Pre-P2 Batch A2 — Mr Glue (stereo-linked VCA bus compressor)
+
+- **Status:** Accepted (14 Dec 2026). Pre-P2 Built-in Plug-in Expansion — second approved device in Batch A.
+- **Context:** While `Mr FET` catches fast peaks and `Mr Opto` levels vocal/bass phrases, drum buses, vocal buses, and mix buses need a stereo-linked VCA bus compressor with stepped ratios (`2:1`, `4:1`, `10:1`), stepped SSL-style attack/release including program-dependent Auto release, detector-only sidechain HPF, external sidechain keying, and zero-latency parallel mix.
+- **Decision:**
+  - **Pure C++20 DSP (`EffectType::mrGlue`, `src/dsp/include/ms/dsp/MrGlue.h`, `src/dsp/src/MrGlue.cpp`):** `0`-sample latency insert with 7 parameters (`threshold` `-40..0 dB`, stepped `ratio` `2:1|4:1|10:1`, stepped `attack` `0.1..30 ms`, stepped `release` `0.1..1.2 s|Auto`, detector-only 2nd-order Butterworth `scHpf` `20 (Off)..250 Hz`, `makeup` `0..+20 dB`, `mix` `0..100%`). Stereo-linked `max(|kL|, |kR|)` detector applies an identical gain scalar to both channels (`0 dB` L/R image shift), smooth `4 dB` knee, dual-stage Auto release (`75 ms` fast transient stage + `90 ms / 750 ms` sustained stage), `5 ms` `Glide` smoothing on threshold/makeup/mix, exact dry identity at `mix == 0%`, external sidechain key (`supportsSidechain == true`), and live `gainReductionDb()` reporting.
+  - **Native scalable editor (`src/app/views/MrGlueView.h/.cpp`):** `580 × 244` logical base (`50%–200%` aspect-locked via `EffectEditor::open`'s `makeScalable` helper, persisted `mrGlueDefaultScale`), top `-20..0 dB` Gain Reduction meter with calibrated ticks & numeric readout, 7 bus-compressor knobs with stepped choice readouts, sidechain key picker (`Key: Int / Ch N`), `Presets` button (5 built-in presets in `BuiltInPresets.cpp`), and single host `ACTIVE/BYPASSED` pill.
+- **Consequences:** Registry expands `22 → 23` effects with all 20 legacy IDs untouched.
+- **Tests:** `tests/dsp/MrGlueTests.cpp` (dry mix identity, stereo-link L/R preservation, stepped `2/4/10` ratios, detector-only `scHpf` sub-bass rejection, dual-stage Auto release short-burst vs sustained hold recovery, external sidechain keying, NaN safety across `44.1/48/96 kHz`, preset validation).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

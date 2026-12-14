@@ -125,6 +125,7 @@ target_sources(MusicStudio PRIVATE
     views/BrowserPanel.cpp
     views/PluginPicker.cpp
     views/EffectEditor.cpp
+    views/MrGlueView.cpp
     views/MrToneEqView.cpp
     views/MrTunerView.cpp
     views/MrUtilityView.cpp
