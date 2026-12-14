@@ -79,6 +79,12 @@ namespace ms::model::palette
         return (x + 0.05) / (y + 0.05);
     }
 
+    Argb textOn (Argb bg, Argb darkInk, Argb lightInk) noexcept
+    {
+        const auto opaqueBg = 0xff000000u | (bg & 0x00ffffffu);
+        return contrast (darkInk, opaqueBg) >= contrast (lightInk, opaqueBg) ? darkInk : lightInk;
+    }
+
     Argb mix (Argb a, Argb b, double t) noexcept
     {
         t = std::clamp (t, 0.0, 1.0);

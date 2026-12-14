@@ -181,9 +181,20 @@ namespace ms::app
         return ui::contentColour (model::paletteColour (static_cast<int> (index % 8) + 2));
     }
 
-    /** Min/max waveform of the part of `asset` that `clip` plays, filling `area`. */
+    /** Display options for drawWaveform() (ADR-0129). */
+    struct WaveformOptions
+    {
+        double crossfadeInBeats = 0.0;
+        double crossfadeOutBeats = 0.0;
+        bool applyEnvelope = true;    ///< apply clip gain, fades and auto-crossfades visually
+        bool splitStereo = true;      ///< split L/R lanes when stereo and tall enough (>= 42 px)
+        bool showLoopSeams = true;    ///< vertical dashed seams at audio loop boundaries
+        bool showClipCaps = true;     ///< danger cap marks where gained peaks exceed 0 dBFS
+    };
+
+    /** Zoom-adaptive min/max + RMS waveform of the part of `asset` that `clip` plays, filling `area`. */
     void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,
-                       juce::Rectangle<float> area, juce::Colour c);
+                       juce::Rectangle<float> area, juce::Colour c, WaveformOptions options = {});
 
     /** Opens (or focuses) the editor window of a hosted plugin, with the preset bar when `studio`
         is given (`pluginPath` names the plugin file presets belong to). One window per plugin. */

@@ -170,4 +170,6 @@ namespace ms::ui
     /** The band colour token for band 0..6 (sub to air); other values clamp. */
     [[nodiscard]] const juce::Colour& bandColour (int band) noexcept;
     [[nodiscard]] juce::Colour contentColour (std::uint32_t argb);
+    /** High-contrast ink for text and icons drawn over a content colour (clip headers, badges, ADR-0129). */
+    [[nodiscard]] juce::Colour textOnColour (juce::Colour background) noexcept;
 }

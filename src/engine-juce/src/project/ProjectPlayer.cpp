@@ -728,23 +728,37 @@ namespace ms::engine
         reader->read (&asset->buffer, 0, frames, 0, true, channels > 1);
 
         const auto numPeaks = (frames + AudioAsset::framesPerPeak - 1) / AudioAsset::framesPerPeak;
-        asset->peaks.resize (static_cast<size_t> (numPeaks) * 2);
+        const bool stereo = channels > 1;
+        asset->channelPeaks[0].resize (static_cast<size_t> (numPeaks));
+        if (stereo)
+            asset->channelPeaks[1].resize (static_cast<size_t> (numPeaks));
+        const float* ch0 = asset->buffer.getReadPointer (0);
+        const float* ch1 = stereo ? asset->buffer.getReadPointer (1) : nullptr;
         for (int p = 0; p < numPeaks; ++p)
         {
-            float lo = 0.0f, hi = 0.0f;
+            float lo0 = 0.0f, hi0 = 0.0f, lo1 = 0.0f, hi1 = 0.0f;
+            double sumSq0 = 0.0, sumSq1 = 0.0;
             const auto start = p * AudioAsset::framesPerPeak;
             const auto end = std::min (frames, start + AudioAsset::framesPerPeak);
+            const auto count = std::max (1, end - start);
             for (int i = start; i < end; ++i)
             {
-                float s = 0.0f;
-                for (int ch = 0; ch < channels; ++ch)
-                    s += asset->buffer.getSample (ch, i);
-                s /= static_cast<float> (channels);
-                lo = std::min (lo, s);
-                hi = std::max (hi, s);
+                const float s0 = ch0[i];
+                lo0 = std::min (lo0, s0);
+                hi0 = std::max (hi0, s0);
+                sumSq0 += static_cast<double> (s0) * s0;
+                if (stereo)
+                {
+                    const float s1 = ch1[i];
+                    lo1 = std::min (lo1, s1);
+                    hi1 = std::max (hi1, s1);
+                    sumSq1 += static_cast<double> (s1) * s1;
+                }
             }
-            asset->peaks[static_cast<size_t> (p) * 2] = lo;
-            asset->peaks[static_cast<size_t> (p) * 2 + 1] = hi;
+            const auto idx = static_cast<size_t> (p);
+            asset->channelPeaks[0][idx] = AudioAsset::PeakStats::pack (lo0, hi0, static_cast<float> (std::sqrt (sumSq0 / count)));
+            if (stereo)
+                asset->channelPeaks[1][idx] = AudioAsset::PeakStats::pack (lo1, hi1, static_cast<float> (std::sqrt (sumSq1 / count)));
         }
 
         audioCache[utf8Path] = asset;
@@ -1603,7 +1617,9 @@ namespace ms::engine
                 if (asset != nullptr)
                 {
                     const auto samples = static_cast<std::int64_t> (asset->buffer.getNumChannels()) * asset->buffer.getNumSamples() * static_cast<std::int64_t> (sizeof (float));
-                    bytes += static_cast<std::int64_t> (asset->peaks.size() * sizeof (float)) + (asset->streamedBytes > 0 ? 0 : samples);
+                    const auto peakBytes = static_cast<std::int64_t> ((asset->channelPeaks[0].size() + asset->channelPeaks[1].size())
+                                                                      * sizeof (AudioAsset::PeakStats));
+                    bytes += peakBytes + (asset->streamedBytes > 0 ? 0 : samples);
                     streamed += asset->streamedBytes;
                 }
             audioBytes.store (bytes, std::memory_order_relaxed);

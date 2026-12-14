@@ -2470,3 +2470,76 @@ TEST_CASE ("Bypass toggling, pre-fader mute, and transport loop wraps are click-
 
     folder.deleteRecursively();
 }
+
+TEST_CASE ("AudioAsset populates per-channel and mono min/max/RMS peaks for RAM and disk-streamed audio (ADR-0129)", "[engine][waveform]")
+{
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("ms-peaks-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
+    REQUIRE (folder.createDirectory());
+
+    const auto wavFile = folder.getChildFile ("asym_stereo.wav");
+    constexpr double sr = 48000.0;
+    constexpr int frames = 4096;
+    {
+        juce::AudioBuffer<float> buf (2, frames);
+        for (int i = 0; i < frames; ++i)
+        {
+            // Left: +/- 0.8 square wave (lo=-0.8, hi=+0.8, rms=0.8); Right: constant +0.25 (lo=0, hi=+0.25, rms=0.25)
+            buf.setSample (0, i, (i & 1) == 0 ? 0.8f : -0.8f);
+            buf.setSample (1, i, 0.25f);
+        }
+        std::unique_ptr<juce::OutputStream> stream = wavFile.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat fmt;
+        auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+    }
+
+    auto verifyPeaks = [] (const engine::AudioAsset& asset)
+    {
+        const size_t expected = static_cast<size_t> (frames / engine::AudioAsset::framesPerPeak);
+        REQUIRE (asset.channelPeaks[0].size() == expected);
+        REQUIRE (asset.channelPeaks[1].size() == expected);
+
+        const auto& l = asset.channelPeaks[0][0];
+        const auto& r = asset.channelPeaks[1][0];
+
+        CHECK (l.lo() == Catch::Approx (-0.8f).margin (0.01f));
+        CHECK (l.hi() == Catch::Approx (0.8f).margin (0.01f));
+        CHECK (l.rms() == Catch::Approx (0.8f).margin (0.01f));
+
+        CHECK (r.lo() == Catch::Approx (0.0f).margin (0.01f));
+        CHECK (r.hi() == Catch::Approx (0.25f).margin (0.01f));
+        CHECK (r.rms() == Catch::Approx (0.25f).margin (0.01f));
+
+        // Hot sample above 0 dBFS preserves overload flag (> 1.0)
+        const auto hot = engine::AudioAsset::PeakStats::pack (-0.5f, 1.35f, 0.7f);
+        CHECK (hot.hi() > 1.0f);
+    };
+
+    SECTION ("RAM-loaded audio asset")
+    {
+        engine::ProjectPlayer player;
+        const auto asset = player.loadAudio (wavFile.getFullPathName().toStdString());
+        REQUIRE (asset != nullptr);
+        CHECK (asset->streamedBytes == 0);
+        verifyPeaks (*asset);
+    }
+
+    SECTION ("Disk-streamed audio asset (ADR-0120)")
+    {
+        engine::ProjectPlayer player;
+        const auto cacheDir = folder.getChildFile ("stream-cache");
+        REQUIRE (cacheDir.createDirectory());
+        player.setStreamingCacheFolder (cacheDir);
+        player.setStreamingThresholdSeconds (0.01);
+        const auto asset = player.loadAudio (wavFile.getFullPathName().toStdString());
+        REQUIRE (asset != nullptr);
+        CHECK (asset->streamedBytes > 0);
+        verifyPeaks (*asset);
+    }
+
+    folder.deleteRecursively();
+}

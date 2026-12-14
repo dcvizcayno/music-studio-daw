@@ -1722,8 +1722,10 @@ namespace ms::app
                     g.drawText ("Bus track: automation and routing for " + name, juce::Rectangle<int> (12, y, getWidth() - 24, h),
                                 juce::Justification::centredLeft, true);
                 }
-                for (const auto& clip : track.clips)
-                    drawClip (g, song, track, clip, clipBounds (clip, index));
+                const auto xfs = model::editing::autoCrossfades (track.clips);
+                for (size_t ci = 0; ci < track.clips.size(); ++ci)
+                    drawClip (g, song, track, track.clips[ci], clipBounds (track.clips[ci], index), xfs[ci]);
+                drawTrackCrossfades (g, track, xfs, index);
             }
 
             // Automation lanes, below the tracks
@@ -1782,6 +1784,8 @@ namespace ms::app
             const auto px = static_cast<float> (owner.beatToX (owner.studio.playhead()));
             g.setColour (colour::playhead.withAlpha (0.9f));
             g.fillRect (px - 0.5f, 0.0f, 1.0f, static_cast<float> (getHeight()));
+
+            drawDragReadout (g, song);
         }
 
         /** What is being recorded, drawn as it arrives (ADR-0034): the input level as a
@@ -2378,7 +2382,146 @@ namespace ms::app
             clearPointSelection();
         }
 
-        static constexpr float fadeHandleHit = 7.0f;
+        static constexpr float fadeHandleHit = 8.0f;
+        static constexpr float gainLineHit = 4.5f;
+
+        /** Vertical position of an audio clip's horizontal gain line inside `body` (ADR-0129).
+            Piecewise linear around 0 dB (28 % from top): +12 dB at top, -48 dB at bottom. */
+        static float gainLineY (float gain, juce::Rectangle<float> body) noexcept
+        {
+            const auto db = juce::Decibels::gainToDecibels (gain, -48.0f);
+            const auto frac = db >= 0.0f
+                                  ? 0.28f * (1.0f - std::clamp (db, 0.0f, 12.0f) / 12.0f)
+                                  : 0.28f + 0.72f * (std::clamp (-db, 0.0f, 48.0f) / 48.0f);
+            const auto pad = 3.0f;
+            const auto usable = std::max (1.0f, body.getHeight() - pad * 2.0f);
+            return body.getY() + pad + frac * usable;
+        }
+
+        static bool canShowGainLine (const model::Clip& clip, juce::Rectangle<float> body) noexcept
+        {
+            return clip.kind == model::ClipKind::audio && body.getHeight() >= 22.0f && body.getWidth() >= 24.0f;
+        }
+
+        static const char* fadeShapeLabel (model::FadeShape s) noexcept
+        {
+            switch (s)
+            {
+                case model::FadeShape::linear: return "Linear";
+                case model::FadeShape::fast:   return "Fast";
+                case model::FadeShape::slow:   return "Slow";
+                case model::FadeShape::sCurve: return "S-curve";
+            }
+            return "Linear";
+        }
+
+        /** Draws the equal-power X-crossfade curves over overlapping audio clips on one track (ADR-0129). */
+        void drawTrackCrossfades (juce::Graphics& g, const model::Track& track,
+                                  const std::vector<model::editing::Crossfade>& xfs, int row) const
+        {
+            for (size_t i = 0; i < track.clips.size() && i < xfs.size(); ++i)
+            {
+                if (xfs[i].inBeats <= 1.0e-6)
+                    continue;
+                const auto& clip = track.clips[i];
+                const auto clipRect = clipBounds (clip, row);
+                const auto x0 = clipRect.getX();
+                const auto x1 = static_cast<float> (owner.beatToX (clip.startBeat + xfs[i].inBeats));
+                if (x1 <= x0 + 1.0f || x1 < 0.0f || x0 > static_cast<float> (getWidth()))
+                    continue;
+                const auto body = clipRect.withTrimmedTop (static_cast<float> (clipTitleHeight));
+                const juce::Rectangle<float> zone (x0, body.getY(), x1 - x0, body.getHeight());
+
+                g.setColour (colour::accentSoft.withMultipliedAlpha (0.65f));
+                g.fillRect (zone);
+
+                constexpr int steps = 20;
+                juce::Path fadeIn, fadeOut;
+                for (int s = 0; s <= steps; ++s)
+                {
+                    const auto t = static_cast<float> (s) / steps;
+                    const auto x = zone.getX() + zone.getWidth() * t;
+                    const auto yIn = zone.getBottom() - zone.getHeight() * model::crossfadeCurve (t);
+                    const auto yOut = zone.getBottom() - zone.getHeight() * model::crossfadeCurve (1.0f - t);
+                    if (s == 0)
+                    {
+                        fadeIn.startNewSubPath (x, yIn);
+                        fadeOut.startNewSubPath (x, yOut);
+                    }
+                    else
+                    {
+                        fadeIn.lineTo (x, yIn);
+                        fadeOut.lineTo (x, yOut);
+                    }
+                }
+                g.setColour (colour::accent.withAlpha (0.9f));
+                g.strokePath (fadeIn, juce::PathStrokeType (1.35f));
+                g.setColour (colour::accent.withAlpha (0.65f));
+                g.strokePath (fadeOut, juce::PathStrokeType (1.25f));
+                g.setColour (colour::accent.withAlpha (0.45f));
+                g.fillRect (zone.getX(), zone.getY(), 1.0f, zone.getHeight());
+                g.fillRect (zone.getRight() - 1.0f, zone.getY(), 1.0f, zone.getHeight());
+            }
+        }
+
+        /** Floating value pill while dragging a clip's gain line/badge or fade handle (ADR-0129). */
+        void drawDragReadout (juce::Graphics& g, const model::Project& song) const
+        {
+            if (! dragging || dragClipId == model::invalidId)
+                return;
+            if (mode != Mode::gain && mode != Mode::fadeIn && mode != Mode::fadeOut)
+                return;
+            const model::Clip* clip = nullptr;
+            int row = -1;
+            for (size_t ti = 0; ti < song.tracks.size() && clip == nullptr; ++ti)
+                for (const auto& c : song.tracks[ti].clips)
+                    if (c.id == dragClipId)
+                    {
+                        clip = &c;
+                        row = static_cast<int> (ti);
+                        break;
+                    }
+            if (clip == nullptr || row < 0)
+                return;
+
+            const auto r = clipBounds (*clip, row);
+            juce::String text;
+            juce::Point<float> anchor;
+            if (mode == Mode::gain)
+            {
+                text = clip->gain <= 1.0e-5f ? juce::String ("-inf dB") : gainText (clip->gain);
+                const auto body = r.withTrimmedTop (static_cast<float> (clipTitleHeight) + 2.0f).reduced (2.0f, 2.0f);
+                anchor = { std::clamp (lastDragPos.x, r.getX() + 18.0f, r.getRight() - 18.0f),
+                           canShowGainLine (*clip, body) ? gainLineY (clip->gain, body) - 16.0f : r.getY() - 12.0f };
+            }
+            else
+            {
+                const bool isIn = mode == Mode::fadeIn;
+                const auto beats = isIn ? clip->fadeInBeats : clip->fadeOutBeats;
+                const auto shape = isIn ? clip->fadeInShape : clip->fadeOutShape;
+                const auto bpm = std::max (20.0, song.tempoAt (clip->startBeat));
+                const auto ms = juce::roundToInt (beats * 60000.0 / bpm);
+                text = (isIn ? juce::String ("Fade in  ") : juce::String ("Fade out  "))
+                       + juce::String (beats, 2) + " b (" + juce::String (ms) + " ms) · " + fadeShapeLabel (shape);
+                const auto [inH, outH] = fadeHandles (*clip, r);
+                anchor = (isIn ? inH : outH) + juce::Point<float> (0.0f, -16.0f);
+            }
+
+            const auto f = monoFont (type::caption);
+            const auto w = juce::GlyphArrangement::getStringWidth (f, text) + 14.0f;
+            const auto h = 20.0f;
+            const float x = std::clamp (anchor.x - w * 0.5f, 4.0f, std::max (4.0f, static_cast<float> (getWidth()) - w - 4.0f));
+            const float y = std::clamp (anchor.y - h * 0.5f, 4.0f, std::max (4.0f, static_cast<float> (getHeight()) - h - 4.0f));
+            const juce::Rectangle<float> pill (x, y, w, h);
+
+            g.setColour (colour::raised.withAlpha (0.96f));
+            g.fillRoundedRectangle (pill, size::radiusSmall);
+            g.setColour (colour::accent);
+            g.drawRoundedRectangle (pill.reduced (0.5f), size::radiusSmall, 1.2f);
+            g.setColour (colour::text);
+            g.setFont (f);
+            g.drawText (text, pill, juce::Justification::centred, false);
+        }
 
         /** Where the fade-in and fade-out handles sit: top edge of the clip body, at the
             end of each fade (at the clip's corners when there is no fade). */
@@ -2420,20 +2563,77 @@ namespace ms::app
                 addFade (body.getRight(), body.getRight() - static_cast<float> (clip.fadeOutBeats) * px, clip.fadeOutShape);
             g.setColour (colour::canvas.withAlpha (0.45f));
             g.fillPath (shade);
-            g.setColour (c.brighter (0.6f));
-            g.strokePath (line, juce::PathStrokeType (1.2f));
+            g.setColour (currentLook().dark ? c.brighter (0.6f) : c.darker (0.35f));
+            g.strokePath (line, juce::PathStrokeType (1.35f));
 
-            // Handles: shown on the selected clip, and wherever a fade exists.
+            // Handles: shown on hovered/selected clips, during fade drag, and wherever a fade exists (ADR-0129).
             const bool selected = owner.isClipSelected (clip.id);
+            const bool hovered = hoverClipId == clip.id;
             const auto [inHandle, outHandle] = fadeHandles (clip, r);
-            for (const auto& [pos, has] : { std::pair { inHandle, clip.fadeInBeats > 0.0 }, std::pair { outHandle, clip.fadeOutBeats > 0.0 } })
+            struct FadeHandleDraw { juce::Point<float> pos; bool has; int which; };
+            const std::array<FadeHandleDraw, 2> handles { {
+                { inHandle, clip.fadeInBeats > 0.0, 1 },
+                { outHandle, clip.fadeOutBeats > 0.0, 2 }
+            } };
+            for (const auto& hd : handles)
             {
-                if (! selected && ! has)
+                const auto& pos = hd.pos;
+                const bool has = hd.has;
+                const int which = hd.which;
+                const bool active = (which == 1 && mode == Mode::fadeIn && dragClipId == clip.id)
+                                    || (which == 2 && mode == Mode::fadeOut && dragClipId == clip.id);
+                const bool hot = active || (hovered && hoverFade == which);
+                if (! selected && ! hovered && ! has && ! active)
                     continue;
-                g.setColour (colour::canvas);
-                g.fillRect (juce::Rectangle<float> (9.0f, 9.0f).withCentre (pos));
-                g.setColour (selected ? colour::text : c.brighter (0.6f));
-                g.fillRect (juce::Rectangle<float> (7.0f, 7.0f).withCentre (pos));
+                const float outer = hot ? 11.0f : 9.0f;
+                const float inner = hot ? 8.0f : 6.5f;
+                g.setColour (colour::canvas.withAlpha (0.92f));
+                g.fillRoundedRectangle (juce::Rectangle<float> (outer, outer).withCentre (pos), 2.5f);
+                g.setColour (hot ? colour::accent : (selected ? colour::text : (currentLook().dark ? c.brighter (0.6f) : c.darker (0.35f))));
+                g.fillRoundedRectangle (juce::Rectangle<float> (inner, inner).withCentre (pos), 2.0f);
+            }
+        }
+
+        /** Horizontal on-clip gain line across the body of an audio clip (ADR-0129). */
+        void drawGainLine (juce::Graphics& g, const model::Clip& clip, juce::Rectangle<float> body, juce::Colour c) const
+        {
+            if (! canShowGainLine (clip, body))
+                return;
+            const bool selected = owner.isClipSelected (clip.id);
+            const bool hovered = hoverClipId == clip.id;
+            const bool active = mode == Mode::gain && dragClipId == clip.id;
+            const bool unity = std::abs (clip.gain - 1.0f) <= 0.001f;
+            if (unity && ! selected && ! hovered && ! active)
+                return;
+
+            const float y = gainLineY (clip.gain, body);
+            const float y0 = gainLineY (1.0f, body);
+            const bool hot = active || (hovered && hoverGain);
+
+            // Subtle 0 dB reference hairline whenever clip gain is moved off unity or actively dragged.
+            if (! unity || active)
+            {
+                g.setColour ((currentLook().dark ? colour::text : colour::onContent).withAlpha (0.22f));
+                for (float x = body.getX() + 3.0f; x < body.getRight() - 3.0f; x += 6.0f)
+                    g.fillRect (x, y0 - 0.5f, std::min (3.0f, body.getRight() - 3.0f - x), 1.0f);
+            }
+
+            // Main horizontal gain line.
+            const auto lineCol = hot ? colour::accent
+                                     : (currentLook().dark ? c.brighter (0.65f) : c.darker (0.45f)).withAlpha (unity ? 0.55f : 0.9f);
+            g.setColour (colour::canvas.withAlpha (0.45f));
+            g.fillRect (body.getX() + 2.0f, y - 1.0f, body.getWidth() - 4.0f, 2.5f);
+            g.setColour (lineCol);
+            g.fillRect (body.getX() + 2.0f, y - (hot ? 0.85f : 0.5f), body.getWidth() - 4.0f, hot ? 1.7f : 1.1f);
+
+            // Small centred grab notch when hovered or actively dragged.
+            if ((hot || hovered) && body.getWidth() >= 36.0f)
+            {
+                const juce::Rectangle<float> pill (body.getCentreX() - 9.0f, y - 2.5f, 18.0f, 5.0f);
+                g.setColour (colour::canvas.withAlpha (0.9f));
+                g.fillRoundedRectangle (pill.expanded (1.0f), 3.0f);
+                g.setColour (hot ? colour::accent : lineCol);
+                g.fillRoundedRectangle (pill, 2.5f);
             }
         }
 
@@ -2572,7 +2772,7 @@ namespace ms::app
         }
 
         void drawClip (juce::Graphics& g, const model::Project& song, const model::Track& track, const model::Clip& clip,
-                       juce::Rectangle<float> r)
+                       juce::Rectangle<float> r, model::editing::Crossfade xf = {})
         {
             if (r.getRight() < 0.0f || r.getX() > static_cast<float> (getWidth()))
                 return;
@@ -2594,19 +2794,22 @@ namespace ms::app
                 c = c.withMultipliedSaturation (0.4f);   // frozen: plays from rendered audio
             const bool selected = owner.isClipSelected (clip.id);
 
-            g.setColour (c.withAlpha (0.22f).overlaidWith (colour::canvas.withAlpha (0.0f)));
+            const float bodyAlpha = currentLook().dark ? 0.20f : 0.16f;
+            g.setColour (c.withAlpha (bodyAlpha));
             g.fillRoundedRectangle (r, size::radiusSmall);
 
+            const auto headerFill = c.withAlpha (0.88f);
+            const auto headerInk = textOnColour (headerFill);
             auto title = r.withHeight (static_cast<float> (clipTitleHeight));
             {
                 juce::Graphics::ScopedSaveState s (g);
                 g.reduceClipRegion (title.toNearestInt());
-                g.setColour (c.withAlpha (0.85f));
+                g.setColour (headerFill);
                 g.fillRoundedRectangle (r, size::radiusSmall);
             }
 
-            g.setColour (selected ? colour::text : c.withAlpha (0.9f));
-            g.drawRoundedRectangle (r.reduced (0.5f), size::radiusSmall, selected ? 1.6f : 1.0f);
+            g.setColour (selected ? colour::accent : c.withAlpha (0.85f));
+            g.drawRoundedRectangle (r.reduced (0.5f), size::radiusSmall, selected ? 1.8f : 1.0f);
 
             const auto label = clipLabel (song, clip);
 
@@ -2618,10 +2821,10 @@ namespace ms::app
                 const bool active = mode == Mode::gain && dragClipId == clip.id;
                 if (active)
                 {
-                    g.setColour (colour::canvas.withAlpha (0.35f));
+                    g.setColour (headerInk.withAlpha (0.20f));
                     g.fillRoundedRectangle (gainBox.reduced (0.0f, 2.0f), size::radiusSmall);
                 }
-                g.setColour (colour::canvas.withAlpha (0.9f));
+                g.setColour (headerInk.withAlpha (0.95f));
                 g.setFont (monoFont (type::caption));
                 g.drawText (gainText (clip.gain), gainBox.withTrimmedRight (2.0f), juce::Justification::centredRight, false);
                 titleText.setRight (gainBox.getX());
@@ -2632,7 +2835,7 @@ namespace ms::app
                 const auto mark = titleText.removeFromRight (14.0f).withSizeKeepingCentre (10.0f, 10.0f);
                 juce::Path loopMark;
                 loopMark.addCentredArc (mark.getCentreX(), mark.getCentreY(), 4.0f, 4.0f, 0.0f, 0.6f, 5.6f, true);
-                g.setColour (colour::canvas.withAlpha (0.9f));
+                g.setColour (headerInk.withAlpha (0.95f));
                 g.strokePath (loopMark, juce::PathStrokeType (1.3f));
             }
 
@@ -2643,11 +2846,11 @@ namespace ms::app
                 juce::Path chain;
                 chain.addRoundedRectangle (mark.getX(), mark.getY(), 7.0f, mark.getHeight(), 3.0f);
                 chain.addRoundedRectangle (mark.getRight() - 7.0f, mark.getY(), 7.0f, mark.getHeight(), 3.0f);
-                g.setColour (colour::canvas.withAlpha (0.9f));
+                g.setColour (headerInk.withAlpha (0.95f));
                 g.strokePath (chain, juce::PathStrokeType (1.2f));
             }
 
-            g.setColour (colour::canvas.withAlpha (0.9f));
+            g.setColour (headerInk);
             g.setFont (font (type::caption, Weight::semibold));
             g.drawText (label, titleText, juce::Justification::centredLeft, true);
 
@@ -2662,7 +2865,12 @@ namespace ms::app
                 else if (clip.kind == model::ClipKind::audio)
                 {
                     if (const auto asset = owner.studio.player().loadAudio (clip.audioFile))
-                        drawWaveform (g, *asset, clip, song.tempoAt (clip.startBeat), body, c);
+                    {
+                        WaveformOptions wf;
+                        wf.crossfadeInBeats = xf.inBeats;
+                        wf.crossfadeOutBeats = xf.outBeats;
+                        drawWaveform (g, *asset, clip, song.tempoAt (clip.startBeat), body, c, wf);
+                    }
                     else
                     {
                         g.setColour (colour::danger);
@@ -2677,6 +2885,7 @@ namespace ms::app
                 juce::Graphics::ScopedSaveState s (g);
                 g.reduceClipRegion (r.toNearestInt());
                 drawFades (g, clip, r, c);
+                drawGainLine (g, clip, body, c);
                 drawProcessingChips (g, clip, body, c);
             }
         }
@@ -2750,6 +2959,14 @@ namespace ms::app
                         if (inHandle.getDistanceFrom (p.toFloat()) <= fadeHandleHit) { h.fade = 1; return h; }
                         if (outHandle.getDistanceFrom (p.toFloat()) <= fadeHandleHit) { h.fade = 2; return h; }
                         if (gainArea (*it, r, clipLabel (song, *it)).contains (p.toFloat())) { h.gain = true; return h; }
+                        const auto body = r.withTrimmedTop (static_cast<float> (clipTitleHeight) + 2.0f).reduced (2.0f, 2.0f);
+                        if (canShowGainLine (*it, body)
+                            && static_cast<float> (p.x) >= body.getX() + 8.0f && static_cast<float> (p.x) <= body.getRight() - 8.0f
+                            && std::abs (static_cast<float> (p.y) - gainLineY (it->gain, body)) <= gainLineHit)
+                        {
+                            h.gain = true;
+                            return h;
+                        }
                     }
                     if (it->takeGroup == model::invalidId && r.getWidth() > 16.0f)
                     {
@@ -2766,12 +2983,26 @@ namespace ms::app
         {
             if (const auto li = owner.laneAtY (e.y); li >= 0)
             {
+                if (hoverClipId != model::invalidId || hoverFade != 0 || hoverGain)
+                {
+                    hoverClipId = model::invalidId;
+                    hoverFade = 0;
+                    hoverGain = false;
+                    repaint();
+                }
                 const auto& song = owner.studio.project();
                 const auto over = pointAt (song, song.automation[static_cast<size_t> (li)], li, e.position) >= 0;
                 setMouseCursor (over ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor);
                 return;
             }
             const auto h = hitTest (e.getPosition());
+            if (h.clipId != hoverClipId || h.fade != hoverFade || h.gain != hoverGain)
+            {
+                hoverClipId = h.clipId;
+                hoverFade = h.fade;
+                hoverGain = h.gain;
+                repaint();
+            }
             if (owner.tool == Tool::range || owner.tool == Tool::pen || (owner.tool == Tool::razor && h.clipId != model::invalidId))
             {
                 setMouseCursor (owner.tool == Tool::razor ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::CrosshairCursor);
@@ -2791,6 +3022,17 @@ namespace ms::app
                             : h.rightEdge || h.leftEdge || h.fade != 0 ? juce::MouseCursor::LeftRightResizeCursor
                             : h.clipId != model::invalidId ? juce::MouseCursor::DraggingHandCursor
                                                            : juce::MouseCursor::NormalCursor);
+        }
+
+        void mouseExit (const juce::MouseEvent&) override
+        {
+            if (hoverClipId != model::invalidId || hoverFade != 0 || hoverGain)
+            {
+                hoverClipId = model::invalidId;
+                hoverFade = 0;
+                hoverGain = false;
+                repaint();
+            }
         }
 
         void mouseDown (const juce::MouseEvent& e) override
@@ -2901,7 +3143,10 @@ namespace ms::app
                 owner.studio.selectClip (h.clipId);
             if (e.mods.isPopupMenu())
             {
-                showClipMenu (h.clipId);
+                if (h.fade != 0)
+                    showFadeMenu (h.clipId, h.fade == 1);
+                else
+                    showClipMenu (h.clipId);
                 return;
             }
 
@@ -2934,12 +3179,14 @@ namespace ms::app
             {
                 dragClipId = h.clipId;
                 mode = h.fade == 1 ? Mode::fadeIn : Mode::fadeOut;
+                lastDragPos = e.position;
                 return;
             }
 
             // Edges trim (Ctrl/Cmd on the right edge loops the file), Alt-drag slips the contents
             // under fixed edges, Ctrl/Cmd-drag leaves a copy behind, the gain readout drags up/down.
             dragClipId = h.clipId;
+            lastDragPos = e.position;
             copyOnDrag = commandHeld && ! h.rightEdge && ! h.leftEdge && ! h.gain;
             mode = h.gain ? Mode::gain
                  : h.rightEdge ? (commandHeld ? Mode::loopResize : Mode::resize)
@@ -3012,6 +3259,7 @@ namespace ms::app
             }
             dragging = true;
             pendingToggle = false;
+            lastDragPos = e.position;
 
             model::Track* owning = nullptr;
             auto* clip = song.findClip (dragClipId, &owning);
@@ -3095,9 +3343,9 @@ namespace ms::app
                 owner.toggleInSelection (dragClipId);
             pendingToggle = false;
             copyOnDrag = false;
-            const bool wasGain = mode == Mode::gain;
+            const bool wasOverlay = mode == Mode::gain || mode == Mode::fadeIn || mode == Mode::fadeOut;
             mode = Mode::move;
-            if (wasGain)
+            if (wasOverlay)
                 repaint();
             if (toolDrag.kind == ToolDrag::pen)
                 finishPen (e);
@@ -3411,6 +3659,47 @@ namespace ms::app
             }
         }
 
+        void showFadeMenu (model::Id clipId, bool isFadeIn)
+        {
+            auto& song = owner.studio.project();
+            auto* clip = song.findClip (clipId);
+            if (clip == nullptr || clip->kind != model::ClipKind::audio)
+                return;
+            juce::PopupMenu m;
+            m.addSectionHeader (isFadeIn ? "Fade-in shape" : "Fade-out shape");
+            const std::array shapes { model::FadeShape::linear, model::FadeShape::fast, model::FadeShape::slow, model::FadeShape::sCurve };
+            const std::array shapeNames { "Linear", "Fast", "Slow", "S-curve" };
+            const auto current = isFadeIn ? clip->fadeInShape : clip->fadeOutShape;
+            for (size_t i = 0; i < shapes.size(); ++i)
+                m.addItem (10 + static_cast<int> (i), shapeNames[i], true, current == shapes[i]);
+            m.addSeparator();
+            const bool hasFade = isFadeIn ? clip->fadeInBeats > 0.0 : clip->fadeOutBeats > 0.0;
+            m.addItem (20, isFadeIn ? "Remove fade-in" : "Remove fade-out", hasFade);
+            juce::Component::SafePointer<Lanes> safe (this);
+            m.showMenuAsync (juce::PopupMenu::Options(), [safe, clipId, isFadeIn] (int r)
+            {
+                if (safe == nullptr || r == 0)
+                    return;
+                auto& s = safe->owner.studio.project();
+                auto* c = s.findClip (clipId);
+                if (c == nullptr)
+                    return;
+                safe->owner.studio.checkpoint();
+                if (r >= 10 && r < 14)
+                {
+                    const auto shape = static_cast<model::FadeShape> (r - 10);
+                    if (isFadeIn) c->fadeInShape = shape;
+                    else c->fadeOutShape = shape;
+                }
+                else if (r == 20)
+                {
+                    if (isFadeIn) c->fadeInBeats = 0.0;
+                    else c->fadeOutBeats = 0.0;
+                }
+                safe->owner.studio.changed();
+            });
+        }
+
         void showClipMenu (model::Id clipId)
         {
             auto& song = owner.studio.project();
@@ -3671,6 +3960,10 @@ namespace ms::app
         int originalRow = -1;
         bool dragging = false, checkpointTaken = false;
         bool pendingToggle = false, copyOnDrag = false;
+        model::Id hoverClipId = model::invalidId;
+        int hoverFade = 0;
+        bool hoverGain = false;
+        juce::Point<float> lastDragPos;
     };
 
     // =================================================================================

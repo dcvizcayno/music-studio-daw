@@ -295,7 +295,13 @@ namespace ms::app
             if (splitChannels && asset->buffer.getNumChannels() > 1)
                 drawChannels (g, *c, areaF, tint);
             else
-                drawWaveform (g, *asset, view, song.tempoAt (c->startBeat), areaF.reduced (0.0f, 6.0f), tint);
+            {
+                WaveformOptions wf;
+                wf.applyEnvelope = false;
+                wf.showClipCaps = false;
+                wf.splitStereo = false;
+                drawWaveform (g, *asset, view, song.tempoAt (c->startBeat), areaF.reduced (0.0f, 6.0f), tint, wf);
+            }
 
             // Past the end of the recording: nothing plays there.
             const auto fileEnd = asset->lengthSeconds() - c->audioOffsetSeconds;
