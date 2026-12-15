@@ -145,6 +145,7 @@ namespace ms::app
         std::function<void()> onOpenChords;
 
     private:
+        class SongMapStrip;
         class Ruler;
         class Lanes;
         class Headers;
@@ -236,6 +237,8 @@ namespace ms::app
         ui::IconButton followButton { "Follow playhead", ui::icons::follow() };
         juce::ComboBox snapBox;
 
+        std::unique_ptr<SongMapStrip> songMap;
+        bool songMapShown = false;
         std::unique_ptr<Ruler> ruler;
         std::unique_ptr<Headers> headers;
         std::unique_ptr<Lanes> lanes;

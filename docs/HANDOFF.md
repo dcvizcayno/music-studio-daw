@@ -600,6 +600,10 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `tests/engine/PluginSandboxTests.cpp` (`[p2-5][plugins][sandbox]`) — out-of-process `MSTestSine.clap` synthesis, param get/set, state save/load, CPU telemetry, `--crash-after-blocks 2` mid-stream crash isolation, `--hang-on-process` watchdog termination, `PluginPolicy` persistence, and `ProjectPlayer` sandbox integration.
 - **MODIFIED:** `src/engine-juce/CMakeLists.txt`, `src/engine-juce/include/ms/engine/PluginPolicy.h`, `src/engine-juce/src/plugins/PluginPolicy.cpp` (`sandboxThirdParty` persistence, `QuarantineReason::sandboxCrash`, `PluginLoadPolicy::sandboxThirdParty` / `sandboxHelperExe` / `onSandboxCrash`), `src/engine-juce/src/project/ProjectPlayer.cpp` (sandboxed third-party instrument & effect loading with clean fallback), `src/app/Main.cpp` (`--plugin-host-worker` entry point), `tests/engine/ProbeHelper.cpp` (`--plugin-host-worker`, `--crash-after-blocks`, `--hang-on-process`), `src/app/Studio.h/.cpp` (`isSandboxThirdParty`, `setSandboxThirdParty`, auto-quarantine on sandbox crash), `src/app/views/ThirdPartyPluginsPage.h/.cpp` (`"Isolate third-party plugins in sandbox process (crash protection)"` checkbox), `tests/CMakeLists.txt`, `docs/DECISIONS.md` (`ADR-0179`), `docs/HANDOFF.md`.
 
+### 4.47 BL-4 · Interactive Song Map (`ADR-0184`, `feat/bl-4-interactive-song-map`)
+
+- **MODIFIED:** `src/model/include/ms/model/Arrangements.h`, `src/model/src/Arrangements.cpp` (`SongSection`, `songSections`, atomic `duplicateSection` & `moveSection` across clips, chords, lyrics, tempo points, key changes, markers, and automation), `src/app/Studio.h`, `src/app/Studio.cpp` (1-undo-step `moveSongSection` and `duplicateSongSection`), `src/app/views/ArrangementView.h`, `src/app/views/ArrangementView.cpp` (`ArrangementView::SongMapStrip` above the ruler with click-to-jump, horizontal drag-to-reorder boundary indicator, and right-click duplicate/move/loop menu), `tests/model/ArrangementsTests.cpp` (`[bl-4][arrangements]`), `docs/DECISIONS.md` (`ADR-0184`), `docs/HANDOFF.md`.
+
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

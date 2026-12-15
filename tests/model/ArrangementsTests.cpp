@@ -5,6 +5,12 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <set>
+
 using namespace ms::model;
 using Catch::Approx;
 
@@ -416,4 +422,295 @@ TEST_CASE ("Arrangements: merge blends, inserts or replaces another arrangement'
         CHECK (p.tracks == before);
         CHECK_FALSE (arrangements::merge (p, { 7, arrangements::MergeAt::end, arrangements::MergeMode::blend, 0.0 }).merged);
     }
+}
+
+TEST_CASE ("Song Map: songSections derives ordered sections from markers with clean empty fallback", "[bl-4][arrangements]")
+{
+    Project p;
+    const auto pat = p.addPattern ("Beat");
+    const auto drums = p.addTrack ("Drums", TrackKind::midi);
+    p.addPatternClip (drums, pat, 0.0);
+
+    // No markers -> clean empty fallback.
+    CHECK (arrangements::songSections (p).empty());
+
+    // Unsorted / duplicate beat markers still produce sorted, strictly positive sections.
+    p.markers.push_back (Marker { p.newId(), 16.0, "Chorus" });
+    p.markers.push_back (Marker { p.newId(), 0.0, "Intro" });
+    p.markers.push_back (Marker { p.newId(), 8.0, "Verse" });
+    p.markers.push_back (Marker { p.newId(), 8.0, "Duplicate" });
+    p.addPatternClip (drums, pat, 20.0);   // ends at beat 24
+
+    const auto sections = arrangements::songSections (p);
+    REQUIRE (sections.size() == 3);
+    CHECK (sections[0].index == 0);
+    CHECK (sections[0].name == "Intro");
+    CHECK (sections[0].startBeat == Approx (0.0));
+    CHECK (sections[0].endBeat == Approx (8.0));
+
+    CHECK (sections[1].index == 1);
+    CHECK (sections[1].name == "Verse");
+    CHECK (sections[1].startBeat == Approx (8.0));
+    CHECK (sections[1].endBeat == Approx (16.0));
+
+    CHECK (sections[2].index == 2);
+    CHECK (sections[2].name == "Chorus");
+    CHECK (sections[2].startBeat == Approx (16.0));
+    CHECK (sections[2].endBeat == Approx (24.0));
+    CHECK (sections[2].lengthBeats() == Approx (8.0));
+}
+
+TEST_CASE ("Song Map: duplicateSection copies clips, chords, lyrics, tempo, markers and automation cleanly", "[bl-4][arrangements]")
+{
+    Project p;
+    p.bpm = 120.0;
+    const auto pat = p.addPattern ("Groove");
+    const auto midiTrack = p.addTrack ("Drums", TrackKind::midi);
+    const auto audioTrack = p.addTrack ("Vocals", TrackKind::audio);
+
+    // Section 0: Intro [0, 8), Section 1: Chorus [8, 16)
+    p.addMarker (0.0, "Intro");
+    p.addMarker (8.0, "Chorus");
+
+    const auto introMidi = p.addPatternClip (midiTrack, pat, 0.0);     // [0, 4)
+    const auto chorusMidi = p.addPatternClip (midiTrack, pat, 8.0);    // [8, 12)
+    // Audio clip spans [4, 12), crossing the boundary at beat 8.
+    const auto spanningAudio = p.addAudioClip (audioTrack, "vox.wav", 4.0, 8.0);
+    (void) spanningAudio;
+
+    ChordSymbol cIntro;
+    cIntro.id = p.newId();
+    cIntro.beat = 0.0;
+    cIntro.lengthBeats = 4.0;
+    cIntro.degree = 0;
+    ChordSymbol cChorus;
+    cChorus.id = p.newId();
+    cChorus.beat = 8.0;
+    cChorus.lengthBeats = 8.0;
+    cChorus.degree = 4;
+    p.chords = { cIntro, cChorus };
+
+    p.lyrics = {
+        LyricLine { p.newId(), 0.0, 4.0, "First line" },
+        LyricLine { p.newId(), 8.0, 4.0, "Hook line" }
+    };
+
+    REQUIRE (p.setTempoPoint (4.0, 128.0));
+    REQUIRE (p.setTempoPoint (12.0, 136.0));
+
+    const auto laneId = p.addAutomationLane (AutomationTarget::volume, 0);
+    REQUIRE (laneId != invalidId);
+    auto* lane = p.findLane (laneId);
+    REQUIRE (lane != nullptr);
+    lane->setPoint (AutomationPoint { 2.0, 0.5f, 0.25f });
+    lane->setPoint (AutomationPoint { 10.0, 0.9f, -0.25f });
+
+    // Invalid calls leave project unchanged.
+    const auto beforeInvalid = p;
+    CHECK_FALSE (arrangements::duplicateSection (p, 8.0, 8.0, 16.0));
+    CHECK_FALSE (arrangements::duplicateSection (p, -1.0, 8.0, 16.0));
+    CHECK_FALSE (arrangements::duplicateSection (p, 0.0, 8.0, std::numeric_limits<double>::quiet_NaN()));
+    CHECK (p.tracks == beforeInvalid.tracks);
+
+    // Duplicate Intro [0, 8) immediately after Intro at beat 8.0.
+    REQUIRE (arrangements::duplicateSection (p, 0.0, 8.0, 8.0));
+
+    // Markers: Intro at 0, duplicated Intro at 8, shifted Chorus at 16.
+    REQUIRE (p.markers.size() == 3);
+    CHECK (p.markers[0].name == "Intro");
+    CHECK (p.markers[0].beat == Approx (0.0));
+    CHECK (p.markers[1].name == "Intro");
+    CHECK (p.markers[1].beat == Approx (8.0));
+    CHECK (p.markers[1].id != p.markers[0].id);
+    CHECK (p.markers[2].name == "Chorus");
+    CHECK (p.markers[2].beat == Approx (16.0));
+
+    // MIDI clips: original at 0, duplicate at 8 (new unique ID), Chorus shifted to 16.
+    const auto& mClips = p.findTrack (midiTrack)->clips;
+    REQUIRE (mClips.size() == 3);
+    CHECK (mClips[0].id == introMidi);
+    CHECK (mClips[0].startBeat == Approx (0.0));
+    CHECK (mClips[1].id != introMidi);
+    CHECK (mClips[1].id != chorusMidi);
+    CHECK (mClips[1].startBeat == Approx (8.0));
+    CHECK (mClips[2].id == chorusMidi);
+    CHECK (mClips[2].startBeat == Approx (16.0));
+
+    // Audio clips: [4, 8) kept, duplicated slice [12, 16), right half of spanning clip shifted to [16, 20).
+    const auto& aClips = p.findTrack (audioTrack)->clips;
+    REQUIRE (aClips.size() == 3);
+    CHECK (aClips[0].startBeat == Approx (4.0));
+    CHECK (aClips[0].lengthBeats == Approx (4.0));
+    CHECK (aClips[1].startBeat == Approx (12.0));
+    CHECK (aClips[1].lengthBeats == Approx (4.0));
+    CHECK (aClips[1].id != aClips[0].id);
+    CHECK (aClips[2].startBeat == Approx (16.0));
+    CHECK (aClips[2].lengthBeats == Approx (4.0));
+    CHECK (aClips[2].audioOffsetSeconds > 0.0);
+
+    // All clip IDs across all tracks are strictly unique.
+    std::set<Id> allClipIds;
+    for (const auto& t : p.tracks)
+        for (const auto& c : t.clips)
+            CHECK (allClipIds.insert (c.id).second);
+
+    // Chords: Intro chord at 0, duplicate at 8 (unique ID), Chorus chord shifted to 16.
+    REQUIRE (p.chords.size() == 3);
+    CHECK (p.chords[0].beat == Approx (0.0));
+    CHECK (p.chords[0].degree == 0);
+    CHECK (p.chords[1].beat == Approx (8.0));
+    CHECK (p.chords[1].degree == 0);
+    CHECK (p.chords[1].id != p.chords[0].id);
+    CHECK (p.chords[2].beat == Approx (16.0));
+    CHECK (p.chords[2].degree == 4);
+
+    // Lyrics: First line at 0, duplicate at 8 (unique ID), Hook line shifted to 16.
+    REQUIRE (p.lyrics.size() == 3);
+    CHECK (p.lyrics[0].beat == Approx (0.0));
+    CHECK (p.lyrics[0].text == "First line");
+    CHECK (p.lyrics[1].beat == Approx (8.0));
+    CHECK (p.lyrics[1].text == "First line");
+    CHECK (p.lyrics[1].id != p.lyrics[0].id);
+    CHECK (p.lyrics[2].beat == Approx (16.0));
+    CHECK (p.lyrics[2].text == "Hook line");
+
+    // Tempo points: 120 at 0, 128 at 4, 120 at 8 (restored for duplicate Intro), 128 at 12, 136 at 20.
+    CHECK (p.tempoAt (0.0) == Approx (120.0));
+    CHECK (p.tempoAt (4.0) == Approx (128.0));
+    CHECK (p.tempoAt (8.0) == Approx (120.0));
+    CHECK (p.tempoAt (12.0) == Approx (128.0));
+    CHECK (p.tempoAt (20.0) == Approx (136.0));
+
+    // Automation points: 2.0 (0.5), 10.0 (0.5, curve 0.25), 18.0 (0.9, curve -0.25).
+    const auto* updatedLane = p.findLane (laneId);
+    REQUIRE (updatedLane != nullptr);
+    REQUIRE (updatedLane->points.size() == 3);
+    CHECK (updatedLane->points[0].beat == Approx (2.0));
+    CHECK (updatedLane->points[0].value == Approx (0.5f));
+    CHECK (updatedLane->points[1].beat == Approx (10.0));
+    CHECK (updatedLane->points[1].value == Approx (0.5f));
+    CHECK (updatedLane->points[1].curve == Approx (0.25f));
+    CHECK (updatedLane->points[2].beat == Approx (18.0));
+    CHECK (updatedLane->points[2].value == Approx (0.9f));
+}
+
+TEST_CASE ("Song Map: moveSection reorders unequal sections atomically with zero data loss and Undo invariance", "[bl-4][arrangements]")
+{
+    Project p;
+    p.bpm = 110.0;
+    const auto patA = p.addPattern ("IntroBeat");
+    const auto patB = p.addPattern ("VerseBeat");
+    const auto patC = p.addPattern ("ChorusBeat");
+    const auto track = p.addTrack ("Drums", TrackKind::midi);
+
+    // Unequal sections: Intro [0, 8), Verse [8, 20), Chorus [20, 28)
+    p.addMarker (0.0, "Intro");
+    p.addMarker (8.0, "Verse");
+    p.addMarker (20.0, "Chorus");
+
+    const auto clipIntro = p.addPatternClip (track, patA, 0.0);
+    const auto clipVerse = p.addPatternClip (track, patB, 16.0);
+    const auto clipChorus = p.addPatternClip (track, patC, 22.0);
+
+    p.chords = {
+        ChordSymbol { p.newId(), 0.0, 4.0, 0 },
+        ChordSymbol { p.newId(), 8.0, 4.0, 3 },
+        ChordSymbol { p.newId(), 20.0, 4.0, 4 }
+    };
+    p.lyrics = {
+        LyricLine { p.newId(), 1.0, 2.0, "Intro line" },
+        LyricLine { p.newId(), 9.0, 2.0, "Verse line" },
+        LyricLine { p.newId(), 21.0, 2.0, "Chorus line" }
+    };
+    REQUIRE (p.setTempoPoint (8.0, 120.0));
+    REQUIRE (p.setTempoPoint (20.0, 132.0));
+
+    const auto laneId = p.addAutomationLane (AutomationTarget::pan, 0);
+    auto* lane = p.findLane (laneId);
+    lane->setPoint (AutomationPoint { 2.0, -0.5f, 0.0f });
+    lane->setPoint (AutomationPoint { 12.0, 0.0f, 0.0f });
+    lane->setPoint (AutomationPoint { 24.0, 0.75f, 0.0f });
+
+    // Snapshot for single-step Undo invariance verification.
+    auto undoSnapshot = p;
+    undoSnapshot.clearListeners();
+
+    // No-ops return false and leave song untouched.
+    CHECK_FALSE (arrangements::moveSection (p, 8.0, 20.0, 8.0));
+    CHECK_FALSE (arrangements::moveSection (p, 8.0, 20.0, 20.0));
+    CHECK_FALSE (arrangements::moveSection (p, 8.0, 20.0, 14.0));
+    CHECK (p.markers == undoSnapshot.markers);
+
+    // Move Chorus [20, 28) to the start (destBeat = 0.0).
+    // Expected order: Chorus [0, 8), Intro [8, 16), Verse [16, 28).
+    REQUIRE (arrangements::moveSection (p, 20.0, 28.0, 0.0));
+
+    const auto movedSections = arrangements::songSections (p);
+    REQUIRE (movedSections.size() == 3);
+    CHECK (movedSections[0].name == "Chorus");
+    CHECK (movedSections[0].startBeat == Approx (0.0));
+    CHECK (movedSections[0].endBeat == Approx (8.0));
+    CHECK (movedSections[1].name == "Intro");
+    CHECK (movedSections[1].startBeat == Approx (8.0));
+    CHECK (movedSections[1].endBeat == Approx (16.0));
+    CHECK (movedSections[2].name == "Verse");
+    CHECK (movedSections[2].startBeat == Approx (16.0));
+    CHECK (movedSections[2].endBeat == Approx (28.0));
+
+    // Verify all 3 clips moved cleanly with zero loss.
+    const auto& clips = p.findTrack (track)->clips;
+    REQUIRE (clips.size() == 3);
+    CHECK (clips[0].id == clipChorus);
+    CHECK (clips[0].startBeat == Approx (2.0));
+    CHECK (clips[1].id == clipIntro);
+    CHECK (clips[1].startBeat == Approx (8.0));
+    CHECK (clips[2].id == clipVerse);
+    CHECK (clips[2].startBeat == Approx (24.0));
+
+    // Verify chords, lyrics, tempo map, and automation moved cleanly.
+    REQUIRE (p.chords.size() == 3);
+    CHECK (p.chords[0].degree == 4);
+    CHECK (p.chords[0].beat == Approx (0.0));
+    CHECK (p.chords[1].degree == 0);
+    CHECK (p.chords[1].beat == Approx (8.0));
+    CHECK (p.chords[2].degree == 3);
+    CHECK (p.chords[2].beat == Approx (16.0));
+
+    REQUIRE (p.lyrics.size() == 3);
+    CHECK (p.lyrics[0].text == "Chorus line");
+    CHECK (p.lyrics[0].beat == Approx (1.0));
+    CHECK (p.lyrics[1].text == "Intro line");
+    CHECK (p.lyrics[1].beat == Approx (9.0));
+    CHECK (p.lyrics[2].text == "Verse line");
+    CHECK (p.lyrics[2].beat == Approx (17.0));
+
+    CHECK (p.tempoAt (0.0) == Approx (132.0));
+    CHECK (p.tempoAt (8.0) == Approx (110.0));
+    CHECK (p.tempoAt (16.0) == Approx (120.0));
+
+    const auto* movedLane = p.findLane (laneId);
+    REQUIRE (movedLane->points.size() == 3);
+    CHECK (movedLane->points[0].beat == Approx (4.0));
+    CHECK (movedLane->points[0].value == Approx (0.75f));
+    CHECK (movedLane->points[1].beat == Approx (10.0));
+    CHECK (movedLane->points[1].value == Approx (-0.5f));
+    CHECK (movedLane->points[2].beat == Approx (20.0));
+    CHECK (movedLane->points[2].value == Approx (0.0f));
+
+    // Move Chorus [0, 8) back to the end (destBeat = 28.0) -> exact original layout restored!
+    REQUIRE (arrangements::moveSection (p, 0.0, 8.0, 28.0));
+    CHECK (p.tracks == undoSnapshot.tracks);
+    CHECK (p.chords == undoSnapshot.chords);
+    CHECK (p.lyrics == undoSnapshot.lyrics);
+    CHECK (p.markers == undoSnapshot.markers);
+    CHECK (p.automation == undoSnapshot.automation);
+    CHECK (p.bpm == Approx (undoSnapshot.bpm));
+    CHECK (p.tempoPoints == undoSnapshot.tempoPoints);
+
+    // Verify 1-step Undo snapshot restoration after mutation.
+    REQUIRE (arrangements::duplicateSection (p, 0.0, 8.0, 28.0));
+    CHECK (p.markers.size() == 4);
+    p = undoSnapshot;
+    CHECK (p.markers.size() == 3);
+    CHECK (p.tracks == undoSnapshot.tracks);
 }

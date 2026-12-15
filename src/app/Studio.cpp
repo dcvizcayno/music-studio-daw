@@ -15,6 +15,7 @@
 #include "ProjectFile.h"
 
 #include <ms/engine/TrackFreeze.h>
+#include <ms/model/Arrangements.h>
 #include <ms/model/Patterns.h>
 #include <ms/model/Rack.h>
 #include <ms/model/Takes.h>
@@ -2321,6 +2322,26 @@ namespace ms::app
             return true;
         }
         setPlayhead (0.0);
+        return true;
+    }
+
+    bool Studio::moveSongSection (double fromBeat, double toBeat, double destBeat)
+    {
+        auto before = song;
+        if (! model::arrangements::moveSection (song, fromBeat, toBeat, destBeat))
+            return false;
+        checkpointFrom (std::move (before));
+        changed();
+        return true;
+    }
+
+    bool Studio::duplicateSongSection (double fromBeat, double toBeat, double insertAtBeat)
+    {
+        auto before = song;
+        if (! model::arrangements::duplicateSection (song, fromBeat, toBeat, insertAtBeat))
+            return false;
+        checkpointFrom (std::move (before));
+        changed();
         return true;
     }
 
