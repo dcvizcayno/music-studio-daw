@@ -1,6 +1,8 @@
 #include <ms/dsp/AudioLog.h>
 #include <ms/dsp/InputHistoryLog.h>
 
+#include <cmath>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
