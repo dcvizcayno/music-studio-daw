@@ -43,7 +43,10 @@ namespace ms::app
         void timerCallback() override;
         void refreshEnabled();
         void chooseFileAndStart();
-        void start (const juce::File&);
+        void start (const juce::File&, bool allowUnverifiedWrite = false);
+        void saveUnverifiedCopy();
+        void openSongInfo();
+        void updateMetadataDetailsVisibility();
         void saveChoices();
         [[nodiscard]] ExportOptions currentOptions() const;
         [[nodiscard]] ExportFormat format() const;
@@ -63,6 +66,10 @@ namespace ms::app
         ui::IconButton exportButton { "Export", ui::icons::exportAudio() };
         ui::IconButton cancelButton { "Cancel", ui::icons::stop() };
         ui::IconButton revealButton { "Show file", ui::icons::folder() };
+        juce::TextButton editSongInfoButton { "Edit Song Info..." };
+        juce::TextButton metadataDetailsButton { "Metadata details" };
+        juce::TextButton saveUnverifiedButton { "Save unverified copy..." };
+        juce::TextEditor metadataDetailsEditor;
         double progressValue = 0.0;
         juce::ProgressBar progressBar { progressValue };
 
@@ -70,7 +77,10 @@ namespace ms::app
         std::unique_ptr<juce::FileChooser> chooser;
         juce::StringArray reportLines, findings;
         bool lastOk = true;
+        bool lastMetadataVerificationFailed = false;
+        bool showMetadataDetails = false;
         juce::File lastFile;
+        juce::File lastFailedTarget;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ExportDialog)
     };

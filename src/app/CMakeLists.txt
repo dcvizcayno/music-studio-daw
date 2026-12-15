@@ -99,6 +99,38 @@ juce_add_binary_data(ms_app_fonts
         ${PROJECT_SOURCE_DIR}/resources/fonts/InstrumentSerif-Regular.ttf
         ${PROJECT_SOURCE_DIR}/resources/fonts/Bravura.otf)
 
+# Build identity (FIX-01 / ADR-0169): product version from root CMakeLists.txt + CI run number/attempt +
+# Git short revision refreshed on incremental local builds (works in source archives without .git too).
+set(MS_BUILD_ID "" CACHE STRING "Build identity (short Git commit); empty queries Git HEAD on each build")
+set(MS_BUILD_NUMBER "0" CACHE STRING "CI build number (GITHUB_RUN_NUMBER); 0 for local builds")
+set(MS_BUILD_ATTEMPT "0" CACHE STRING "CI run attempt (GITHUB_RUN_ATTEMPT); 0 for local builds")
+set(MS_BUILD_KIND "" CACHE STRING "Build type (CI, Release, or Local)")
+set(MS_MERGE_COMMIT "" CACHE STRING "Distinct merge-test commit when CI checks out a PR merge ref")
+
+set(_ms_build_id_cpp "${CMAKE_CURRENT_BINARY_DIR}/BuildId.cpp")
+set(_ms_gen_build_id_cmd
+    ${CMAKE_COMMAND}
+    "-DOUTPUT_FILE=${_ms_build_id_cpp}"
+    "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DVERSION_STRING=${PROJECT_VERSION}"
+    "-DMS_BUILD_ID=${MS_BUILD_ID}"
+    "-DMS_BUILD_NUMBER=${MS_BUILD_NUMBER}"
+    "-DMS_BUILD_ATTEMPT=${MS_BUILD_ATTEMPT}"
+    "-DMS_BUILD_KIND=${MS_BUILD_KIND}"
+    "-DMS_MERGE_COMMIT=${MS_MERGE_COMMIT}"
+    -P "${PROJECT_SOURCE_DIR}/cmake/GenerateBuildId.cmake")
+execute_process(COMMAND ${_ms_gen_build_id_cmd} RESULT_VARIABLE _ms_gen_rc)
+if(NOT _ms_gen_rc EQUAL 0)
+    message(FATAL_ERROR "GenerateBuildId.cmake failed")
+endif()
+add_custom_target(ms_generate_build_id ALL COMMAND ${_ms_gen_build_id_cmd} COMMENT "Checking build identity")
+
+add_library(ms_build_info STATIC BuildInfo.cpp "${_ms_build_id_cpp}")
+add_dependencies(ms_build_info ms_generate_build_id)
+target_include_directories(ms_build_info PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_build_info PUBLIC ms_juce)
+ms_enable_warnings(ms_build_info)
+
 # Shared Add Effect call-out picker (ADR-0042, ADR-0167), linked by MusicStudio and its UI regression tests.
 add_library(ms_effect_picker STATIC Theme.cpp views/EffectPicker.cpp)
 target_include_directories(ms_effect_picker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -204,27 +236,7 @@ target_sources(MusicStudio PRIVATE
     views/PluckedStringEditor.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
-
-# Build identity shown in About, the log and --version, so a tester can tell which build a
-# package holds. CI passes the commit; a local build asks git, or says "local".
-set(MS_BUILD_ID "" CACHE STRING "Build identity (commit) shown in About")
-set(_ms_build_id "${MS_BUILD_ID}")
-if(_ms_build_id STREQUAL "")
-    find_package(Git QUIET)
-    if(GIT_FOUND)
-        execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short=7 HEAD
-                        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
-                        OUTPUT_VARIABLE _ms_build_id OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    endif()
-    if(_ms_build_id STREQUAL "")
-        set(_ms_build_id "local")
-    endif()
-endif()
-# One generated file holds it, so a new commit recompiles that file only.
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/BuildId.cpp"
-     CONTENT "namespace ms::app { const char* buildId() { return \"@_ms_build_id@\"; } }\n" @ONLY)
-target_sources(MusicStudio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/BuildId.cpp")
+target_link_libraries(MusicStudio PRIVATE ms_build_info ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
 
 # Linux: carry the C++ runtime inside the binary, so the AppImage runs on distributions

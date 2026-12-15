@@ -1,0 +1,67 @@
+name: Propose Release Version
+
+# Reviewable release-preparation workflow (FIX-01 / ADR-0169).
+# Keeps everyday rolling CI builds independent of public semantic versions.
+# Never publishes a release or pushes a tag directly: opens or updates one
+# reviewable PR proposing the next semantic version and draft release notes.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Calculate proposal only (do not open or update a PR)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  propose:
+    name: Calculate release version proposal
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute proposal from commit history
+        id: calc
+        run: |
+          node scripts/propose-release.mjs --json > /tmp/proposal.json
+          cat /tmp/proposal.json
+          node -e '
+            const p = JSON.parse(require("fs").readFileSync("/tmp/proposal.json", "utf8"));
+            const fs = require("fs");
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `proposed=${p.proposedVersion}\n`);
+            fs.appendFileSync(out, `unchanged=${p.unchanged}\n`);
+            fs.appendFileSync(out, `requires_decision=${p.requiresReleaseDecision}\n`);
+            fs.writeFileSync("/tmp/release-notes.md", p.draftNotes, "utf8");
+          '
+
+      - name: Open or update reviewable release-proposal PR
+        if: ${{ !inputs.dry_run && steps.calc.outputs.unchanged == 'false' && steps.calc.outputs.requires_decision == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${{ steps.calc.outputs.proposed }}"
+          branch="release/propose-v${ver}"
+          node scripts/propose-release.mjs --apply
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          if git diff --quiet CMakeLists.txt; then
+            echo "CMakeLists.txt already at ${ver}; nothing to push."
+            exit 0
+          fi
+          git add CMakeLists.txt
+          git commit -m "chore(release): propose v${ver}"
+          git push --force-with-lease origin "$branch"
+          existing="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number')"
+          if [[ -n "$existing" ]]; then
+            gh pr edit "$existing" --title "chore(release): propose v${ver}" --body-file /tmp/release-notes.md
+          else
+            gh pr create --base main --head "$branch" --title "chore(release): propose v${ver}" --body-file /tmp/release-notes.md
+          fi

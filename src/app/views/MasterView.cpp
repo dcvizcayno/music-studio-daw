@@ -459,14 +459,21 @@ namespace ms::app
                 });
                 if (! result.result.ok())
                     work->lines.add (juce::String (info.name) + ": " + result.result.message());
-                else if (v == mm::Version::forMastering)
-                    work->lines.add (file.getFileName() + " (peaks " + db1 (result.report.samplePeakDbfs) + " dBFS)");
                 else
                 {
-                    const auto findings = releaseCheck (result.report, target);
-                    work->lines.add (file.getFileName() + ": " + db1 (result.report.integratedLufs) + " LUFS, "
-                                     + db1 (result.report.truePeakDbtp) + " dBTP"
-                                     + (findings.empty() ? juce::String() : ". " + juce::String::fromUTF8 (findings.front().c_str())));
+                    const juce::String metaTag = result.metadataReports.empty()
+                        ? juce::String()
+                        : " [" + juce::String::fromUTF8 (result.metadataReports.front().summaryText().c_str()) + "]";
+                    if (v == mm::Version::forMastering)
+                        work->lines.add (file.getFileName() + " (peaks " + db1 (result.report.samplePeakDbfs) + " dBFS)" + metaTag);
+                    else
+                    {
+                        const auto findings = releaseCheck (result.report, target);
+                        work->lines.add (file.getFileName() + ": " + db1 (result.report.integratedLufs) + " LUFS, "
+                                         + db1 (result.report.truePeakDbtp) + " dBTP"
+                                         + (findings.empty() ? juce::String() : ". " + juce::String::fromUTF8 (findings.front().c_str()))
+                                         + metaTag);
+                    }
                 }
                 ++index;
             }

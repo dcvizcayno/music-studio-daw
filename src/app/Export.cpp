@@ -149,7 +149,7 @@ namespace ms::app
                     else if (name == "LYRICIST") add (juce::WavAudioFormat::riffInfoWrittenBy, value);
                     else if (name == "PRODUCER") add (juce::WavAudioFormat::riffInfoProducedBy, value);
                     else if (name == "ENGINEER") add (juce::WavAudioFormat::riffInfoEngineer, value);
-                    else if (name == "COMMENT")  add (juce::WavAudioFormat::riffInfoComment, value);
+                    else if (name == "COMMENT")  add (juce::WavAudioFormat::riffInfoComment2, value);
                     else if (name == "ENCODER")  add (juce::WavAudioFormat::riffInfoSoftware, value);
                 }
                 else if (format == ExportFormat::ogg)
@@ -206,9 +206,153 @@ namespace ms::app
             return 0;
         }
 
-        /** Renders one file (the mix or a stem) with `gainDb`, measuring as it goes. */
+        /** Renders one file (the mix or a stem) with `gainDb`, measuring as it goes, then verifies
+            embedded Song Info on the temp file before replacing `target` and re-verifies `target`. */
+        /** Windows Explorer's WAV property handler only reads RIFF LIST/INFO metadata when the
+            LIST/INFO chunk appears after the audio data chunk (whereas JUCE's WavAudioFormat writes
+            LIST/INFO before data). Relocate LIST/INFO after data for standard RIFF WAVs while
+            copying all other chunks (including audio data) byte-for-byte. Skips RF64 (>4 GB). */
+        core::Result relocateWavInfoAfterData (const juce::File& file)
+        {
+            struct ChunkSpan
+            {
+                juce::int64 offset = 0;
+                juce::int64 paddedSize = 0;
+                bool isListInfo = false;
+                bool isData = false;
+            };
+
+            std::vector<ChunkSpan> chunks;
+            bool needsRelocate = false;
+            {
+                auto in = file.createInputStream();
+                if (in == nullptr)
+                    return core::Result::failure ("Could not open WAV file to order RIFF metadata.");
+                const auto fileSize = in->getTotalLength();
+                if (fileSize < 12 || fileSize > static_cast<juce::int64> (0xFFFFFFF0ULL))
+                    return core::Result::success();
+
+                char hdr[12] {};
+                if (in->read (hdr, 12) != 12)
+                    return core::Result::success();
+                if (std::memcmp (hdr, "RIFF", 4) != 0 || std::memcmp (hdr + 8, "WAVE", 4) != 0)
+                    return core::Result::success();   // RF64 or non-RIFF WAV: leave untouched
+
+                juce::int64 pos = 12;
+                int dataIdx = -1;
+                int firstListInfoIdx = -1;
+                while (pos + 8 <= fileSize)
+                {
+                    in->setPosition (pos);
+                    std::uint8_t chdr[8] {};
+                    if (in->read (chdr, 8) != 8)
+                        return core::Result::success();
+                    const auto payloadSize = static_cast<juce::int64> (
+                        static_cast<std::uint32_t> (chdr[4])
+                        | (static_cast<std::uint32_t> (chdr[5]) << 8)
+                        | (static_cast<std::uint32_t> (chdr[6]) << 16)
+                        | (static_cast<std::uint32_t> (chdr[7]) << 24));
+                    const juce::int64 paddedPayload = payloadSize + (payloadSize & 1);
+                    const juce::int64 chunkEnd = pos + 8 + paddedPayload;
+                    if (chunkEnd > fileSize)
+                    {
+                        // Handle unpadded final odd chunk if present at EOF.
+                        if (pos + 8 + payloadSize == fileSize)
+                        {
+                            ChunkSpan span { pos, 8 + payloadSize, false, std::memcmp (chdr, "data", 4) == 0 };
+                            if (span.isData && dataIdx < 0)
+                                dataIdx = static_cast<int> (chunks.size());
+                            chunks.push_back (span);
+                            break;
+                        }
+                        return core::Result::success();
+                    }
+
+                    bool isListInfo = false;
+                    if (std::memcmp (chdr, "LIST", 4) == 0 && payloadSize >= 4)
+                    {
+                        char listType[4] {};
+                        if (in->read (listType, 4) == 4 && std::memcmp (listType, "INFO", 4) == 0)
+                            isListInfo = true;
+                    }
+                    const bool isData = (std::memcmp (chdr, "data", 4) == 0);
+                    if (isListInfo && firstListInfoIdx < 0)
+                        firstListInfoIdx = static_cast<int> (chunks.size());
+                    if (isData && dataIdx < 0)
+                        dataIdx = static_cast<int> (chunks.size());
+
+                    chunks.push_back ({ pos, 8 + paddedPayload, isListInfo, isData });
+                    pos = chunkEnd;
+                }
+
+                needsRelocate = (firstListInfoIdx >= 0 && dataIdx >= 0 && firstListInfoIdx < dataIdx);
+            }
+
+            if (! needsRelocate)
+                return core::Result::success();
+
+            juce::TemporaryFile out (file);
+            {
+                auto in = file.createInputStream();
+                auto dest = out.getFile().createOutputStream();
+                if (in == nullptr || dest == nullptr)
+                    return core::Result::failure ("Could not rewrite WAV metadata trailer.");
+
+                // Ensure every relocated chunk has even alignment if an unpadded final chunk preceded it.
+                juce::int64 finalPayload = 4;
+                for (const auto& c : chunks)
+                    if (! c.isListInfo)
+                        finalPayload += c.paddedSize + (c.paddedSize & 1);
+                for (const auto& c : chunks)
+                    if (c.isListInfo)
+                        finalPayload += c.paddedSize + (c.paddedSize & 1);
+                if (finalPayload > static_cast<juce::int64> (0xFFFFFFFFULL))
+                    return core::Result::success();
+
+                dest->write ("RIFF", 4);
+                dest->writeInt (static_cast<int> (static_cast<std::uint32_t> (finalPayload)));
+                dest->write ("WAVE", 4);
+
+                std::vector<char> buf (65536);
+                auto copySpan = [&] (const ChunkSpan& span) -> bool
+                {
+                    if (! in->setPosition (span.offset))
+                        return false;
+                    juce::int64 remaining = span.paddedSize;
+                    while (remaining > 0)
+                    {
+                        const auto want = static_cast<int> (std::min<juce::int64> (remaining, static_cast<juce::int64> (buf.size())));
+                        const auto got = in->read (buf.data(), want);
+                        if (got != want)
+                            return false;
+                        if (! dest->write (buf.data(), static_cast<size_t> (got)))
+                            return false;
+                        remaining -= got;
+                    }
+                    if ((span.paddedSize & 1) != 0)
+                        if (! dest->writeByte (0))
+                            return false;
+                    return true;
+                };
+
+                for (const auto& c : chunks)
+                    if (! c.isListInfo && ! copySpan (c))
+                        return core::Result::failure ("Failed copying WAV audio chunks while relocating metadata.");
+                for (const auto& c : chunks)
+                    if (c.isListInfo && ! copySpan (c))
+                        return core::Result::failure ("Failed writing trailing WAV LIST/INFO metadata.");
+                dest->flush();
+            }
+
+            if (! out.overwriteTargetFileWithTemporary())
+                return core::Result::failure ("Could not finalize WAV metadata trailer.");
+            return core::Result::success();
+        }
+
         core::Result writeOne (const model::Project& song, const Range& range, const juce::File& target, const ExportOptions& o,
-                               float gainDb, LoudnessReport* report, const std::function<bool (juce::int64)>& advance)
+                               float gainDb, LoudnessReport* report, const std::string& outputLabel,
+                               MetadataTestFault effectiveFault, FileMetadataReport* metaOut, bool* metaFailedOut,
+                               const std::function<bool (juce::int64)>& advance)
         {
             target.getParentDirectory().createDirectory();
             const bool mp3 = o.format == ExportFormat::mp3;
@@ -221,7 +365,15 @@ namespace ms::app
             if (stream == nullptr)
                 return core::Result::failure ("Cannot write " + target.getFullPathName().toStdString());
             const auto bits = integerBits (o);
-            const auto tags = songTags (song.info);
+            const auto expectedInfo = model::sanitised (song.info);
+            auto tags = songTags (expectedInfo);
+            if (effectiveFault == MetadataTestFault::dropAllTags)
+                tags.clear();
+            else if (effectiveFault == MetadataTestFault::corruptTitle)
+                for (auto& [k, v] : tags)
+                    if (k == "TITLE")
+                        v = "CORRUPTED_TITLE_MISMATCH";
+
             auto writer = makeWriter (o.format, stream, o.sampleRate, o.format == ExportFormat::wav ? o.bitDepth : bits, o.oggQualityIndex,
                                       mp3 ? Metadata {} : writerMetadata (o.format, tags));
             if (writer == nullptr)
@@ -295,17 +447,60 @@ namespace ms::app
                 args.addArray (lameTagArguments (tags));
                 args.add (wavFile.getFullPathName());
                 args.add (temp.getFile().getFullPathName());
-                if (! lame.start (args, 0) || ! lame.waitForProcessToFinish (10 * 60 * 1000) || lame.getExitCode() != 0
+               #if JUCE_WINDOWS
+                const bool started = lame.start (formatWindowsCommandLine (args), 0);
+               #else
+                const bool started = lame.start (args, 0);
+               #endif
+                if (! started || ! lame.waitForProcessToFinish (10 * 60 * 1000) || lame.getExitCode() != 0
                     || temp.getFile().getSize() <= 0)
                     return core::Result::failure ("The LAME encoder failed to make the MP3.");
             }
+
+            if (o.format == ExportFormat::wav && ! tags.empty())
+                if (auto r = relocateWavInfoAfterData (temp.getFile()); r.failed())
+                    return r;
 
             if (o.format == ExportFormat::flac && ! tags.empty())
                 if (auto r = writeFlacTags (temp.getFile(), tags); r.failed())
                     return r;
 
+            if (effectiveFault == MetadataTestFault::corruptUnreadable)
+                temp.getFile().replaceWithData ("BAD!", 4);
+
+            // Stage 1 verification (off UI/audio threads, BEFORE overwriting any existing master!).
+            auto preCheck = verifyExportedFileMetadata (temp.getFile(), o.format, expectedInfo, outputLabel);
+            preCheck.file = target;
+            if ((preCheck.criticalMismatch || preCheck.status == MetadataVerificationStatus::unverified)
+                && ! o.allowUnverifiedWrite)
+            {
+                if (metaOut != nullptr)
+                    *metaOut = preCheck;
+                if (metaFailedOut != nullptr)
+                    *metaFailedOut = true;
+                const std::string reason = preCheck.status == MetadataVerificationStatus::unverified
+                    ? ("Metadata verification could not read back " + target.getFileName().toStdString()
+                       + (preCheck.readError.empty() ? "" : ": " + preCheck.readError))
+                    : ("Metadata verification failed for " + target.getFileName().toStdString()
+                       + ": required Title or Artist did not survive in the exported file.");
+                return core::Result::failure (reason + " Any existing file at the destination was preserved.");
+            }
+
             if (! temp.overwriteTargetFileWithTemporary())
                 return core::Result::failure ("Could not replace " + target.getFullPathName().toStdString());
+
+            // Stage 2 verification: reopen the actual delivered destination file to confirm delivery.
+            auto finalCheck = verifyExportedFileMetadata (target, o.format, expectedInfo, outputLabel);
+            if (metaOut != nullptr)
+                *metaOut = finalCheck;
+            if ((finalCheck.criticalMismatch || finalCheck.status == MetadataVerificationStatus::unverified)
+                && ! o.allowUnverifiedWrite)
+            {
+                if (metaFailedOut != nullptr)
+                    *metaFailedOut = true;
+                return core::Result::failure ("Delivered file " + target.getFileName().toStdString()
+                                              + " failed final metadata verification: " + finalCheck.summaryText());
+            }
 
             if (report != nullptr)
             {
@@ -546,8 +741,16 @@ namespace ms::app
 
         // The mix.
         LoudnessReport report;
-        if (auto r = writeOne (song, range, target, o, gainDb, &report, advance); r.failed())
+        FileMetadataReport mixMeta;
+        bool mixMetaFailed = false;
+        const auto mixFault = o.testFault == MetadataTestFault::dropFirstStemTags ? MetadataTestFault::none : o.testFault;
+        if (auto r = writeOne (song, range, target, o, gainDb, &report, "Mix", mixFault, &mixMeta, &mixMetaFailed, advance); r.failed())
         {
+            if (mixMetaFailed)
+            {
+                out.metadataReports.push_back (std::move (mixMeta));
+                out.metadataVerificationFailed = true;
+            }
             out.result = r;
             return out;
         }
@@ -557,6 +760,7 @@ namespace ms::app
                             && std::any_of (song.mixer[0].effects.begin(), song.mixer[0].effects.end(),
                                             [] (const model::Effect& e) { return e.type == "limiter" && ! e.bypassed; });
         out.files.push_back (target);
+        out.metadataReports.push_back (std::move (mixMeta));
         out.report = report;
 
         // Stems, with the mix's gain so they add up to it.
@@ -573,12 +777,24 @@ namespace ms::app
             auto& stemTitle = stem.song.info[model::SongField::title];
             if (! stemTitle.empty())
                 stemTitle = model::cleanSongText (stemTitle + " (" + stem.name + ")");
-            if (auto r = writeOne (stem.song, range, file, o, gainDb, nullptr, advance); r.failed())
+            FileMetadataReport stemMeta;
+            bool stemMetaFailed = false;
+            const auto stemFault = (o.testFault == MetadataTestFault::dropFirstStemTags && number == 1)
+                                       ? MetadataTestFault::dropAllTags
+                                       : MetadataTestFault::none;
+            if (auto r = writeOne (stem.song, range, file, o, gainDb, nullptr, "Stem: " + stem.name,
+                                   stemFault, &stemMeta, &stemMetaFailed, advance); r.failed())
             {
+                if (stemMetaFailed)
+                {
+                    out.metadataReports.push_back (std::move (stemMeta));
+                    out.metadataVerificationFailed = true;
+                }
                 out.result = core::Result::failure ("The mix was saved, but a stem failed: " + r.message());
                 return out;
             }
             out.files.push_back (file);
+            out.metadataReports.push_back (std::move (stemMeta));
         }
         return out;
     }
@@ -660,7 +876,7 @@ namespace ms::app
         return {};
     }
 
-    // Tags (ADR-0058) -------------------------------------------------------------------------
+    // Tags (ADR-0058, FIX-02) -----------------------------------------------------------------
     AudioTags songTags (const model::SongInfo& raw)
     {
         using F = model::SongField;
@@ -669,26 +885,34 @@ namespace ms::app
         if (info.empty())
             return tags;
 
-        auto add = [&tags] (const char* name, const std::string& value)
+        // Song title and Author are text values — never drop a real song titled "None".
+        auto addLiteral = [&tags] (const char* name, const std::string& value)
+        {
+            if (! value.empty())
+                tags.emplace_back (name, value);
+        };
+        auto addRole = [&tags] (const char* name, const std::string& value)
         {
             if (! value.empty() && ! model::isNobody (value))
                 tags.emplace_back (name, value);
         };
-        add ("TITLE", info[F::title]);
-        add ("ARTIST", info[F::author]);
-        add ("DATE", info[F::dateRecorded]);
-        add ("KEY", info[F::key]);
+        addLiteral ("TITLE", info[F::title]);
+        addLiteral ("ARTIST", info[F::author]);
+        addRole ("DATE", info[F::dateRecorded]);
+        addRole ("KEY", info[F::key]);
         if (const auto& r = info[F::released]; ! r.empty())
-            add ("RELEASETYPE", juce::String (r).toLowerCase().toStdString());
-        add ("COMPOSER", info[F::songwriter]);
-        add ("LYRICIST", info[F::lyrics]);
-        add ("PRODUCER", info[F::produced]);
-        add ("MIXER", info[F::mixed]);
-        add ("ENGINEER", info[F::recordingEngineer]);
+            addRole ("RELEASETYPE", juce::String (r).toLowerCase().toStdString());
+        addRole ("COMPOSER", info[F::songwriter]);
+        addRole ("LYRICIST", info[F::lyrics]);
+        addRole ("PRODUCER", info[F::produced]);
+        addRole ("MIXER", info[F::mixed]);
+        addRole ("ENGINEER", info[F::recordingEngineer]);
         for (const auto f : { F::vocal, F::backgroundVocals, F::acousticGuitar, F::electricGuitar, F::keyboard })
             if (const auto& who = info[f]; ! who.empty() && ! model::isNobody (who))
                 tags.emplace_back ("PERFORMER", who + " (" + juce::String (model::songFieldSpec (f).label).toLowerCase().toStdString() + ")");
-        add ("COMMENT", model::songCredits (info));
+        addRole ("COMMENT", model::songCredits (info));
+        if (tags.empty())
+            return tags;
         tags.emplace_back ("ENCODER", "Music Studio");
         return tags;
     }
@@ -814,24 +1038,62 @@ namespace ms::app
         return tags;
     }
 
+    juce::String formatWindowsCommandLine (const juce::StringArray& args)
+    {
+        juce::String out;
+        for (int i = 0; i < args.size(); ++i)
+        {
+            if (i > 0)
+                out << ' ';
+            const auto& arg = args[i];
+            if (arg.isNotEmpty() && ! arg.containsAnyOf (" \t\n\v\""))
+            {
+                out << arg;
+                continue;
+            }
+            out << '"';
+            int backslashes = 0;
+            for (auto ptr = arg.getCharPointer(); ! ptr.isEmpty(); ++ptr)
+            {
+                const auto ch = *ptr;
+                if (ch == '\\')
+                {
+                    ++backslashes;
+                }
+                else if (ch == '"')
+                {
+                    // Double all preceding backslashes, then escape the double quote itself.
+                    for (int b = 0; b < backslashes * 2 + 1; ++b)
+                        out << '\\';
+                    out << '"';
+                    backslashes = 0;
+                }
+                else
+                {
+                    for (int b = 0; b < backslashes; ++b)
+                        out << '\\';
+                    backslashes = 0;
+                    out << juce::String::charToString (ch);
+                }
+            }
+            // Double trailing backslashes so they do not escape the closing quote.
+            for (int b = 0; b < backslashes * 2; ++b)
+                out << '\\';
+            out << '"';
+        }
+        return out;
+    }
+
     juce::StringArray lameTagArguments (const AudioTags& tags)
     {
         juce::StringArray args;
         if (tags.empty())
             return args;
-        // A double quote or a trailing backslash would break the command line on Windows.
-        auto safe = [] (const std::string& v)
-        {
-            auto s = u (v).replaceCharacter ('"', '\'');
-            while (s.endsWithChar ('\\'))
-                s = s.dropLastCharacters (1);
-            return s;
-        };
-        args.addArray ({ "--add-id3v2", "--id3v2-utf16" });   // UTF-16 keeps names with accents intact
+        args.addArray ({ "--add-id3v2", "--id3v2-utf16" });   // UTF-16 keeps Unicode names intact
         juce::StringArray performers;
         for (const auto& [name, value] : tags)
         {
-            const auto v = safe (value);
+            const auto v = u (value);
             if (name == "TITLE")            args.addArray ({ "--tt", v });
             else if (name == "ARTIST")      args.addArray ({ "--ta", v });
             else if (name == "DATE")        args.addArray ({ "--ty", v.substring (0, 4), "--tv", "TRDA=" + v });
@@ -857,5 +1119,814 @@ namespace ms::app
         if (! performers.isEmpty())
             args.addArray ({ "--tv", "TXXX=PERFORMER=" + performers.joinIntoString ("; ") });
         return args;
+    }
+
+    // ------------------------------------------------------------------------- Independent container tag readers & verifier (FIX-02)
+    namespace
+    {
+        std::uint32_t readLE32 (const std::uint8_t* p) noexcept
+        {
+            return static_cast<std::uint32_t> (p[0])
+                 | (static_cast<std::uint32_t> (p[1]) << 8)
+                 | (static_cast<std::uint32_t> (p[2]) << 16)
+                 | (static_cast<std::uint32_t> (p[3]) << 24);
+        }
+
+        std::uint32_t readBE32 (const std::uint8_t* p) noexcept
+        {
+            return (static_cast<std::uint32_t> (p[0]) << 24)
+                 | (static_cast<std::uint32_t> (p[1]) << 16)
+                 | (static_cast<std::uint32_t> (p[2]) << 8)
+                 | static_cast<std::uint32_t> (p[3]);
+        }
+
+        std::uint32_t readSyncSafe32 (const std::uint8_t* p) noexcept
+        {
+            return ((static_cast<std::uint32_t> (p[0]) & 0x7fu) << 21)
+                 | ((static_cast<std::uint32_t> (p[1]) & 0x7fu) << 14)
+                 | ((static_cast<std::uint32_t> (p[2]) & 0x7fu) << 7)
+                 | (static_cast<std::uint32_t> (p[3]) & 0x7fu);
+        }
+
+        std::string trimNulls (std::string s)
+        {
+            while (! s.empty() && s.back() == '\0')
+                s.pop_back();
+            return s;
+        }
+
+        std::string upperAscii (std::string s)
+        {
+            for (auto& c : s)
+                if (c >= 'a' && c <= 'z')
+                    c = static_cast<char> (c - 'a' + 'A');
+            return s;
+        }
+
+        std::string normalizeNewlines (const std::string& s)
+        {
+            std::string out;
+            out.reserve (s.size());
+            for (size_t i = 0; i < s.size(); ++i)
+            {
+                if (s[i] == '\r')
+                {
+                    if (i + 1 < s.size() && s[i + 1] == '\n')
+                        continue;
+                    out.push_back ('\n');
+                }
+                else
+                {
+                    out.push_back (s[i]);
+                }
+            }
+            return out;
+        }
+
+        ReadFileTagsResult readFlacVorbisTags (const juce::File& file)
+        {
+            ReadFileTagsResult out;
+            auto in = file.createInputStream();
+            std::vector<FlacBlock> blocks;
+            if (in == nullptr || ! readFlacBlocks (*in, blocks))
+            {
+                out.error = "Not a valid FLAC container.";
+                return out;
+            }
+            out.detectedFormat = ExportFormat::flac;
+            int commentBlockCount = 0;
+            for (const auto& b : blocks)
+            {
+                if (b.type != flacVorbisComment)
+                    continue;
+                ++commentBlockCount;
+                if (commentBlockCount > 1)
+                {
+                    out.error = "Duplicate VORBIS_COMMENT blocks found in FLAC.";
+                    return out;
+                }
+                juce::MemoryInputStream c (b.data, false);
+                if (c.getNumBytesRemaining() < 8)
+                {
+                    out.error = "Malformed FLAC VORBIS_COMMENT header.";
+                    return out;
+                }
+                const auto vendorLen = static_cast<juce::int64> (static_cast<std::uint32_t> (c.readInt()));
+                if (vendorLen < 0 || vendorLen > c.getNumBytesRemaining() - 4)
+                {
+                    out.error = "Malformed FLAC VORBIS_COMMENT vendor length.";
+                    return out;
+                }
+                c.skipNextBytes (vendorLen);
+                const auto count = static_cast<std::uint32_t> (c.readInt());
+                for (std::uint32_t i = 0; i < count && ! c.isExhausted(); ++i)
+                {
+                    if (c.getNumBytesRemaining() < 4)
+                    {
+                        out.error = "Truncated FLAC VORBIS_COMMENT entry.";
+                        return out;
+                    }
+                    const auto length = static_cast<size_t> (static_cast<std::uint32_t> (c.readInt()));
+                    if (length > static_cast<size_t> (c.getNumBytesRemaining()))
+                    {
+                        out.error = "Truncated FLAC VORBIS_COMMENT entry payload.";
+                        return out;
+                    }
+                    std::string entry (length, '\0');
+                    c.read (entry.data(), static_cast<int> (length));
+                    if (const auto eq = entry.find ('='); eq != std::string::npos)
+                        out.tags.emplace_back (upperAscii (entry.substr (0, eq)), entry.substr (eq + 1));
+                }
+            }
+            out.ok = true;
+            return out;
+        }
+
+        ReadFileTagsResult readOggVorbisTags (const std::uint8_t* data, size_t size)
+        {
+            ReadFileTagsResult out;
+            if (size < 27 || std::memcmp (data, "OggS", 4) != 0)
+            {
+                out.error = "Not a valid Ogg container.";
+                return out;
+            }
+            out.detectedFormat = ExportFormat::ogg;
+
+            // Reassemble Ogg packets until we find the Vorbis comment header packet ("\x03vorbis").
+            std::vector<std::uint8_t> packet;
+            size_t pos = 0;
+            bool foundComment = false;
+
+            while (pos + 27 <= size && ! foundComment)
+            {
+                if (std::memcmp (data + pos, "OggS", 4) != 0)
+                    break;
+                const auto numSegs = static_cast<size_t> (data[pos + 26]);
+                if (pos + 27 + numSegs > size)
+                    break;
+                const std::uint8_t* segTable = data + pos + 27;
+                size_t dataPos = pos + 27 + numSegs;
+                size_t pageDataLen = 0;
+                for (size_t s = 0; s < numSegs; ++s)
+                    pageDataLen += segTable[s];
+                if (dataPos + pageDataLen > size)
+                    break;
+
+                size_t offset = dataPos;
+                for (size_t s = 0; s < numSegs; ++s)
+                {
+                    const size_t segLen = segTable[s];
+                    packet.insert (packet.end(), data + offset, data + offset + segLen);
+                    offset += segLen;
+                    if (segLen < 255)
+                    {
+                        // Packet boundary reached.
+                        if (packet.size() >= 15 && packet[0] == 0x03 && std::memcmp (packet.data() + 1, "vorbis", 6) == 0)
+                        {
+                            size_t p = 7;
+                            const auto vendorLen = static_cast<size_t> (readLE32 (packet.data() + p));
+                            p += 4;
+                            if (p + vendorLen + 4 > packet.size())
+                            {
+                                out.error = "Malformed Ogg Vorbis comment vendor header.";
+                                return out;
+                            }
+                            p += vendorLen;
+                            const auto count = readLE32 (packet.data() + p);
+                            p += 4;
+                            for (std::uint32_t i = 0; i < count; ++i)
+                            {
+                                if (p + 4 > packet.size())
+                                {
+                                    out.error = "Truncated Ogg Vorbis comment count.";
+                                    return out;
+                                }
+                                const auto len = static_cast<size_t> (readLE32 (packet.data() + p));
+                                p += 4;
+                                if (p + len > packet.size())
+                                {
+                                    out.error = "Truncated Ogg Vorbis comment entry.";
+                                    return out;
+                                }
+                                std::string entry (reinterpret_cast<const char*> (packet.data() + p), len);
+                                p += len;
+                                if (const auto eq = entry.find ('='); eq != std::string::npos)
+                                    out.tags.emplace_back (upperAscii (entry.substr (0, eq)), entry.substr (eq + 1));
+                            }
+                            foundComment = true;
+                            break;
+                        }
+                        packet.clear();
+                    }
+                }
+                pos = dataPos + pageDataLen;
+            }
+
+            if (! foundComment)
+            {
+                out.error = "Could not locate Vorbis comment header packet in Ogg stream.";
+                return out;
+            }
+            out.ok = true;
+            return out;
+        }
+
+        std::string decodeId3String (std::uint8_t encoding, const std::uint8_t* bytes, size_t len)
+        {
+            if (len == 0)
+                return {};
+            if (encoding == 0)
+            {
+                // ISO-8859-1 -> UTF-8
+                juce::String s;
+                for (size_t i = 0; i < len && bytes[i] != 0; ++i)
+                    s << juce::String::charToString (static_cast<juce::juce_wchar> (bytes[i]));
+                return s.toStdString();
+            }
+            if (encoding == 3)
+            {
+                // UTF-8
+                size_t end = 0;
+                while (end < len && bytes[end] != 0)
+                    ++end;
+                return std::string (reinterpret_cast<const char*> (bytes), end);
+            }
+            if (encoding == 1 || encoding == 2)
+            {
+                // UTF-16 (with BOM for encoding 1, or BE for encoding 2)
+                bool littleEndian = false;
+                size_t start = 0;
+                if (encoding == 1 && len >= 2)
+                {
+                    if (bytes[0] == 0xFF && bytes[1] == 0xFE) { littleEndian = true; start = 2; }
+                    else if (bytes[0] == 0xFE && bytes[1] == 0xFF) { littleEndian = false; start = 2; }
+                    else { littleEndian = true; }
+                }
+                std::vector<juce::CharPointer_UTF16::CharType> units;
+                for (size_t i = start; i + 1 < len; i += 2)
+                {
+                    const auto u16 = littleEndian
+                        ? static_cast<std::uint16_t> (bytes[i] | (static_cast<std::uint16_t> (bytes[i + 1]) << 8))
+                        : static_cast<std::uint16_t> ((static_cast<std::uint16_t> (bytes[i]) << 8) | bytes[i + 1]);
+                    if (u16 == 0)
+                        break;
+                    units.push_back (static_cast<juce::CharPointer_UTF16::CharType> (u16));
+                }
+                units.push_back (0);
+                return juce::String (juce::CharPointer_UTF16 (units.data())).toStdString();
+            }
+            return {};
+        }
+
+        size_t findId3Terminator (std::uint8_t encoding, const std::uint8_t* bytes, size_t len)
+        {
+            if (encoding == 1 || encoding == 2)
+            {
+                for (size_t i = 0; i + 1 < len; i += 2)
+                    if (bytes[i] == 0 && bytes[i + 1] == 0)
+                        return i;
+                return len;
+            }
+            for (size_t i = 0; i < len; ++i)
+                if (bytes[i] == 0)
+                    return i;
+            return len;
+        }
+
+        ReadFileTagsResult readMp3Id3v2Tags (const std::uint8_t* data, size_t size)
+        {
+            ReadFileTagsResult out;
+            if (size < 10)
+            {
+                out.error = "File too small to be an MP3.";
+                return out;
+            }
+            out.detectedFormat = ExportFormat::mp3;
+            if (std::memcmp (data, "ID3", 3) != 0)
+            {
+                // Valid MP3 audio without ID3v2 header? Check MPEG frame sync (0xFF 0xE0).
+                if (data[0] == 0xFF && (data[1] & 0xE0u) == 0xE0u)
+                {
+                    out.ok = true;
+                    return out;
+                }
+                out.error = "Not a valid MP3 / ID3v2 file.";
+                return out;
+            }
+
+            const std::uint8_t majorVer = data[3];
+            if (majorVer != 3 && majorVer != 4)
+            {
+                out.error = "Unsupported ID3v2 version (v2." + std::to_string (majorVer) + ").";
+                return out;
+            }
+            const std::uint8_t flags = data[5];
+            const auto tagSize = static_cast<size_t> (readSyncSafe32 (data + 6));
+            const size_t tagEnd = std::min (size, static_cast<size_t> (10) + tagSize);
+
+            size_t pos = 10;
+            if ((flags & 0x40u) != 0 && pos + 4 <= tagEnd)
+            {
+                // Skip extended header.
+                const auto extSize = majorVer == 4 ? static_cast<size_t> (readSyncSafe32 (data + pos))
+                                                   : static_cast<size_t> (readBE32 (data + pos)) + 4;
+                pos = std::min (tagEnd, pos + extSize);
+            }
+
+            while (pos + 10 <= tagEnd)
+            {
+                if (data[pos] == 0)
+                    break; // Padding
+                const std::string frameId (reinterpret_cast<const char*> (data + pos), 4);
+                const auto frameSize = majorVer == 4 ? static_cast<size_t> (readSyncSafe32 (data + pos + 4))
+                                                     : static_cast<size_t> (readBE32 (data + pos + 4));
+                pos += 10;
+                if (frameSize == 0 || frameSize > tagEnd - pos)
+                    break;
+
+                const std::uint8_t* payload = data + pos;
+                if (frameId == "TXXX" && frameSize >= 2)
+                {
+                    const auto enc = payload[0];
+                    const size_t term = findId3Terminator (enc, payload + 1, frameSize - 1);
+                    const auto desc = decodeId3String (enc, payload + 1, term);
+                    const size_t termBytes = (enc == 1 || enc == 2) ? 2 : 1;
+                    const size_t valStart = 1 + term + termBytes;
+                    const auto val = valStart < frameSize
+                        ? decodeId3String (enc, payload + valStart, frameSize - valStart)
+                        : std::string();
+                    out.tags.emplace_back ("TXXX:" + upperAscii (desc), val);
+                }
+                else if (frameId == "COMM" && frameSize >= 5)
+                {
+                    const auto enc = payload[0];
+                    // bytes 1..3 = 3-char language code, followed by short content descriptor + terminator + actual comment
+                    const size_t descStart = 4;
+                    const size_t term = findId3Terminator (enc, payload + descStart, frameSize - descStart);
+                    const size_t termBytes = (enc == 1 || enc == 2) ? 2 : 1;
+                    const size_t valStart = descStart + term + termBytes;
+                    const auto val = valStart < frameSize
+                        ? decodeId3String (enc, payload + valStart, frameSize - valStart)
+                        : std::string();
+                    out.tags.emplace_back ("COMM", val);
+                }
+                else if (frameId[0] == 'T' && frameSize >= 2)
+                {
+                    const auto enc = payload[0];
+                    out.tags.emplace_back (frameId, decodeId3String (enc, payload + 1, frameSize - 1));
+                }
+                pos += frameSize;
+            }
+            out.ok = true;
+            return out;
+        }
+    }
+
+    ReadFileTagsResult readExportedFileTags (const juce::File& file, std::optional<ExportFormat> expectedFormat)
+    {
+        ReadFileTagsResult out;
+        if (! file.existsAsFile())
+        {
+            out.error = "Exported file does not exist on disk.";
+            return out;
+        }
+        juce::MemoryBlock bytes;
+        // Read up to 16 MB for tag inspection (headers/tags sit at the start or end; for WAV/Ogg/FLAC/MP3
+        // small test/real exports or streamed chunks work cleanly; for huge WAVs with trailing LIST/INFO
+        // we parse via InputStream if > 16 MB).
+        const auto totalLen = file.getSize();
+        if (totalLen < 4)
+        {
+            out.error = "Exported file is empty or truncated.";
+            return out;
+        }
+
+        // Detect container by content magic bytes (never relying solely on extension).
+        std::uint8_t magic[12] {};
+        {
+            auto in = file.createInputStream();
+            if (in == nullptr || in->read (magic, static_cast<int> (std::min<juce::int64> (12, totalLen))) < 4)
+            {
+                out.error = "Could not open exported file for tag verification.";
+                return out;
+            }
+        }
+
+        std::optional<ExportFormat> detected;
+        if (totalLen >= 12 && std::memcmp (magic, "RIFF", 4) == 0 && std::memcmp (magic + 8, "WAVE", 4) == 0)
+            detected = ExportFormat::wav;
+        else if (std::memcmp (magic, "fLaC", 4) == 0)
+            detected = ExportFormat::flac;
+        else if (std::memcmp (magic, "OggS", 4) == 0)
+            detected = ExportFormat::ogg;
+        else if (std::memcmp (magic, "ID3", 3) == 0 || (magic[0] == 0xFF && (magic[1] & 0xE0u) == 0xE0u))
+            detected = ExportFormat::mp3;
+
+        if (! detected.has_value())
+        {
+            out.error = "Unrecognized audio container header.";
+            return out;
+        }
+        if (expectedFormat.has_value() && *detected != *expectedFormat)
+        {
+            out.error = "Container header does not match expected export format.";
+            return out;
+        }
+
+        if (*detected == ExportFormat::flac)
+            return readFlacVorbisTags (file);
+
+        if (*detected == ExportFormat::wav)
+        {
+            // Stream-walk RIFF chunks so multi-GB WAV masters never allocate large buffers.
+            auto in = file.createInputStream();
+            if (in == nullptr)
+            {
+                out.error = "Could not reopen WAV file.";
+                return out;
+            }
+            out.detectedFormat = ExportFormat::wav;
+            in->setPosition (12);
+            while (! in->isExhausted() && in->getPosition() + 8 <= totalLen)
+            {
+                std::uint8_t hdr[8] {};
+                if (in->read (hdr, 8) != 8)
+                    break;
+                const std::string id (reinterpret_cast<const char*> (hdr), 4);
+                const auto chunkSize = static_cast<juce::int64> (readLE32 (hdr + 4));
+                const auto chunkStart = in->getPosition();
+                if (chunkSize < 0 || chunkStart + chunkSize > totalLen)
+                {
+                    out.error = "Truncated WAV RIFF chunk (" + id + ").";
+                    return out;
+                }
+                if (id == "LIST" && chunkSize >= 4 && chunkSize <= 4 * 1024 * 1024)
+                {
+                    juce::MemoryBlock listData;
+                    if (in->readIntoMemoryBlock (listData, static_cast<juce::pointer_sized_int> (chunkSize)) == static_cast<size_t> (chunkSize)
+                        && std::memcmp (listData.getData(), "INFO", 4) == 0)
+                    {
+                        const auto* p = static_cast<const std::uint8_t*> (listData.getData());
+                        size_t sub = 4;
+                        const size_t listEnd = listData.getSize();
+                        while (sub + 8 <= listEnd)
+                        {
+                            const std::string subId (reinterpret_cast<const char*> (p + sub), 4);
+                            const auto subSize = static_cast<size_t> (readLE32 (p + sub + 4));
+                            sub += 8;
+                            if (subSize > listEnd - sub)
+                            {
+                                out.error = "Truncated WAV LIST/INFO subchunk (" + subId + ").";
+                                return out;
+                            }
+                            std::string val (reinterpret_cast<const char*> (p + sub), subSize);
+                            out.tags.emplace_back (upperAscii (subId), trimNulls (std::move (val)));
+                            sub += subSize + (subSize & 1u);
+                        }
+                    }
+                }
+                in->setPosition (chunkStart + chunkSize + (chunkSize & 1));
+            }
+            out.ok = true;
+            return out;
+        }
+
+        // Ogg Vorbis comment header and MP3 ID3v2 header both live at the very start of the file (<= 2 MB).
+        auto in = file.createInputStream();
+        if (in == nullptr)
+        {
+            out.error = "Could not open file for metadata inspection.";
+            return out;
+        }
+        const auto readBytes = static_cast<juce::pointer_sized_int> (std::min<juce::int64> (totalLen, 2 * 1024 * 1024));
+        if (in->readIntoMemoryBlock (bytes, readBytes) == 0)
+        {
+            out.error = "Could not read metadata header bytes.";
+            return out;
+        }
+
+        const auto* ptr = static_cast<const std::uint8_t*> (bytes.getData());
+        if (*detected == ExportFormat::ogg)
+            return readOggVorbisTags (ptr, bytes.getSize());
+        return readMp3Id3v2Tags (ptr, bytes.getSize());
+    }
+
+    std::string FileMetadataReport::summaryText() const
+    {
+        switch (status)
+        {
+            case MetadataVerificationStatus::verified:                    return "Metadata verified";
+            case MetadataVerificationStatus::verifiedWithCommentFallback: return "Some credits stored in Comments";
+            case MetadataVerificationStatus::incomplete:                  return "Metadata incomplete";
+            case MetadataVerificationStatus::unverified:                  return "Metadata unverified";
+            case MetadataVerificationStatus::noSongInfo:                  return "No Song Info supplied";
+        }
+        return "Metadata unverified";
+    }
+
+    std::string FileMetadataReport::detailedText() const
+    {
+        std::string out = (outputLabel.empty() ? file.getFileName().toStdString() : outputLabel + " (" + file.getFileName().toStdString() + ")")
+                        + " - " + summaryText() + "\n";
+        if (! readError.empty())
+            out += "  Read error: " + readError + "\n";
+        if (! dedicatedTagsRead.empty())
+        {
+            out += "  Dedicated tags verified: ";
+            for (size_t i = 0; i < dedicatedTagsRead.size(); ++i)
+                out += (i > 0 ? ", " : "") + dedicatedTagsRead[i];
+            out += "\n";
+        }
+        if (! creditsInComments.empty())
+        {
+            out += "  Credits preserved in Comments: ";
+            for (size_t i = 0; i < creditsInComments.size(); ++i)
+                out += (i > 0 ? ", " : "") + creditsInComments[i];
+            out += "\n";
+        }
+        for (const auto& f : fields)
+        {
+            if (! f.matched)
+            {
+                out += "  MISMATCH " + f.fieldName + " [" + f.targetTag + "]: expected \"" + f.expectedValue
+                    + "\", got \"" + (f.actualValue.empty() ? "<missing>" : f.actualValue) + "\"\n";
+            }
+        }
+        return out;
+    }
+
+    MetadataVerificationStatus ExportResult::overallMetadataStatus() const noexcept
+    {
+        if (metadataReports.empty())
+            return MetadataVerificationStatus::noSongInfo;
+        bool anyUnverified = false;
+        bool anyIncomplete = false;
+        bool anyCommentFallback = false;
+        bool anyVerified = false;
+        for (const auto& r : metadataReports)
+        {
+            switch (r.status)
+            {
+                case MetadataVerificationStatus::unverified:                  anyUnverified = true; break;
+                case MetadataVerificationStatus::incomplete:                  anyIncomplete = true; break;
+                case MetadataVerificationStatus::verifiedWithCommentFallback: anyCommentFallback = true; break;
+                case MetadataVerificationStatus::verified:                    anyVerified = true; break;
+                case MetadataVerificationStatus::noSongInfo:                  break;
+            }
+        }
+        if (anyIncomplete)      return MetadataVerificationStatus::incomplete;
+        if (anyUnverified)      return MetadataVerificationStatus::unverified;
+        if (anyCommentFallback) return MetadataVerificationStatus::verifiedWithCommentFallback;
+        if (anyVerified)        return MetadataVerificationStatus::verified;
+        return MetadataVerificationStatus::noSongInfo;
+    }
+
+    FileMetadataReport verifyExportedFileMetadata (const juce::File& file,
+                                                   ExportFormat format,
+                                                   const model::SongInfo& expectedRaw,
+                                                   const std::string& outputLabel)
+    {
+        using F = model::SongField;
+        FileMetadataReport rep;
+        rep.file = file;
+        rep.format = format;
+        rep.outputLabel = outputLabel;
+
+        const auto info = model::sanitised (expectedRaw);
+        const auto expectedTags = songTags (info);
+        if (expectedTags.empty())
+        {
+            rep.status = MetadataVerificationStatus::noSongInfo;
+            return rep;
+        }
+
+        const auto read = readExportedFileTags (file, format);
+        if (! read.ok)
+        {
+            rep.status = MetadataVerificationStatus::unverified;
+            rep.readError = read.error;
+            return rep;
+        }
+
+        auto findFirst = [&read] (const std::string& key) -> std::string
+        {
+            const auto up = upperAscii (key);
+            for (const auto& [k, v] : read.tags)
+                if (upperAscii (k) == up)
+                    return v;
+            return {};
+        };
+        auto findAll = [&read] (const std::string& key) -> std::vector<std::string>
+        {
+            std::vector<std::string> vals;
+            const auto up = upperAscii (key);
+            for (const auto& [k, v] : read.tags)
+                if (upperAscii (k) == up)
+                    vals.push_back (v);
+            return vals;
+        };
+
+        const std::string commentText = [&]
+        {
+            switch (format)
+            {
+                case ExportFormat::wav:  return normalizeNewlines (findFirst ("ICMT"));
+                case ExportFormat::flac: return normalizeNewlines (findFirst ("COMMENT"));
+                case ExportFormat::ogg:  return normalizeNewlines (findFirst ("COMMENT"));
+                case ExportFormat::mp3:  return normalizeNewlines (findFirst ("COMM"));
+            }
+            return std::string();
+        }();
+
+        auto checkDedicated = [&] (const std::string& fieldName, const std::string& expected,
+                                   const std::string& tagKey, bool critical)
+        {
+            if (expected.empty())
+                return;
+            MetadataFieldCheck c;
+            c.fieldName = fieldName;
+            c.expectedValue = expected;
+            c.targetTag = tagKey;
+            c.actualValue = normalizeNewlines (findFirst (tagKey));
+            c.matched = (c.actualValue == normalizeNewlines (expected));
+            c.critical = critical;
+            if (c.matched)
+                rep.dedicatedTagsRead.push_back (fieldName + " (" + tagKey + ")");
+            else
+            {
+                rep.missingOrMismatched.push_back (fieldName);
+                if (critical)
+                    rep.criticalMismatch = true;
+            }
+            rep.fields.push_back (std::move (c));
+        };
+
+        auto checkInComments = [&] (const std::string& fieldName, const std::string& labelPrefix, const std::string& expected)
+        {
+            if (expected.empty())
+                return;
+            const std::string needle = labelPrefix + ": " + expected;
+            MetadataFieldCheck c;
+            c.fieldName = fieldName;
+            c.expectedValue = expected;
+            c.targetTag = "COMMENT";
+            c.viaCommentFallback = true;
+            c.matched = commentText.find (needle) != std::string::npos;
+            c.actualValue = c.matched ? expected : std::string();
+            if (c.matched)
+                rep.creditsInComments.push_back (fieldName);
+            else
+                rep.missingOrMismatched.push_back (fieldName);
+            rep.fields.push_back (std::move (c));
+        };
+
+        const auto& title = info[F::title];
+        const auto& artist = info[F::author];
+        const auto& date = info[F::dateRecorded];
+        const auto& key = info[F::key];
+        const auto& released = info[F::released];
+        const auto roleOrEmpty = [&info] (F f) -> std::string
+        {
+            const auto& v = info[f];
+            return (! v.empty() && ! model::isNobody (v)) ? v : std::string();
+        };
+        const auto composer = roleOrEmpty (F::songwriter);
+        const auto lyricist = roleOrEmpty (F::lyrics);
+        const auto producer = roleOrEmpty (F::produced);
+        const auto beat = roleOrEmpty (F::beat);
+        const auto mixed = roleOrEmpty (F::mixed);
+        const auto mastered = roleOrEmpty (F::mastered);
+        const auto engineer = roleOrEmpty (F::recordingEngineer);
+
+        if (format == ExportFormat::wav)
+        {
+            checkDedicated ("Song title", title, "INAM", true);
+            checkDedicated ("Author", artist, "IART", true);
+            checkDedicated ("Date recorded", date, "ICRD", false);
+            checkDedicated ("Songwriter / composer", composer, "IMUS", false);
+            checkDedicated ("Lyrics", lyricist, "IWRI", false);
+            checkDedicated ("Produced", producer, "IPRO", false);
+            checkDedicated ("Recording engineer", engineer, "IENG", false);
+            checkInComments ("Key", "Key", key);
+            checkInComments ("Released", "Released", released);
+            checkInComments ("Beat", "Beat", beat);
+            checkInComments ("Mixed", "Mixed", mixed);
+            checkInComments ("Mastered", "Mastered", mastered);
+            for (const auto pf : { F::vocal, F::backgroundVocals, F::acousticGuitar, F::electricGuitar, F::keyboard })
+                checkInComments (model::songFieldSpec (pf).label, model::songFieldSpec (pf).label, roleOrEmpty (pf));
+        }
+        else if (format == ExportFormat::flac)
+        {
+            checkDedicated ("Song title", title, "TITLE", true);
+            checkDedicated ("Author", artist, "ARTIST", true);
+            checkDedicated ("Date recorded", date, "DATE", false);
+            checkDedicated ("Key", key, "KEY", false);
+            if (! released.empty())
+                checkDedicated ("Released", juce::String (released).toLowerCase().toStdString(), "RELEASETYPE", false);
+            checkDedicated ("Songwriter / composer", composer, "COMPOSER", false);
+            checkDedicated ("Lyrics", lyricist, "LYRICIST", false);
+            checkDedicated ("Produced", producer, "PRODUCER", false);
+            checkDedicated ("Mixed", mixed, "MIXER", false);
+            checkDedicated ("Recording engineer", engineer, "ENGINEER", false);
+            checkInComments ("Beat", "Beat", beat);
+            checkInComments ("Mastered", "Mastered", mastered);
+
+            const auto performersRead = findAll ("PERFORMER");
+            for (const auto pf : { F::vocal, F::backgroundVocals, F::acousticGuitar, F::electricGuitar, F::keyboard })
+            {
+                const auto who = roleOrEmpty (pf);
+                if (who.empty())
+                    continue;
+                const std::string expectedPerf = who + " (" + juce::String (model::songFieldSpec (pf).label).toLowerCase().toStdString() + ")";
+                MetadataFieldCheck c;
+                c.fieldName = model::songFieldSpec (pf).label;
+                c.expectedValue = expectedPerf;
+                c.targetTag = "PERFORMER";
+                c.matched = std::find (performersRead.begin(), performersRead.end(), expectedPerf) != performersRead.end();
+                c.actualValue = c.matched ? expectedPerf : std::string();
+                if (c.matched)
+                    rep.dedicatedTagsRead.push_back (c.fieldName + " (PERFORMER)");
+                else
+                    rep.missingOrMismatched.push_back (c.fieldName);
+                rep.fields.push_back (std::move (c));
+            }
+        }
+        else if (format == ExportFormat::ogg)
+        {
+            checkDedicated ("Song title", title, "TITLE", true);
+            checkDedicated ("Author", artist, "ARTIST", true);
+            checkDedicated ("Date recorded", date, "DATE", false);
+            checkInComments ("Key", "Key", key);
+            checkInComments ("Released", "Released", released);
+            checkInComments ("Songwriter / composer", "Songwriter / composer", composer);
+            checkInComments ("Lyrics", "Lyrics", lyricist);
+            checkInComments ("Produced", "Produced", producer);
+            checkInComments ("Beat", "Beat", beat);
+            checkInComments ("Mixed", "Mixed", mixed);
+            checkInComments ("Mastered", "Mastered", mastered);
+            checkInComments ("Recording engineer", "Recording engineer", engineer);
+            for (const auto pf : { F::vocal, F::backgroundVocals, F::acousticGuitar, F::electricGuitar, F::keyboard })
+                checkInComments (model::songFieldSpec (pf).label, model::songFieldSpec (pf).label, roleOrEmpty (pf));
+        }
+        else if (format == ExportFormat::mp3)
+        {
+            checkDedicated ("Song title", title, "TIT2", true);
+            checkDedicated ("Author", artist, "TPE1", true);
+            checkDedicated ("Date recorded", date, "TRDA", false);
+            if (! key.empty())
+            {
+                const auto parsedKey = model::scale::parseSongKey (key);
+                const bool isModal = parsedKey && parsedKey->mode != model::scale::Mode::major && parsedKey->mode != model::scale::Mode::minor;
+                if (isModal)
+                {
+                    checkDedicated ("Key", key, "TXXX:KEY", false);
+                    const std::string shortKey = model::scale::songKeyText ({ parsedKey->tonic,
+                        model::scale::hasMinorThird (parsedKey->mode) ? model::scale::Mode::minor : model::scale::Mode::major });
+                    checkDedicated ("Key (ID3 TKEY)", shortKey, "TKEY", false);
+                }
+                else
+                {
+                    checkDedicated ("Key", key, "TKEY", false);
+                }
+            }
+            if (! released.empty())
+                checkDedicated ("Released", juce::String (released).toLowerCase().toStdString(), "TXXX:RELEASETYPE", false);
+            checkDedicated ("Songwriter / composer", composer, "TCOM", false);
+            checkDedicated ("Lyrics", lyricist, "TEXT", false);
+            checkDedicated ("Produced", producer, "TXXX:PRODUCER", false);
+            checkDedicated ("Mixed", mixed, "TXXX:MIXER", false);
+            checkDedicated ("Recording engineer", engineer, "TXXX:ENGINEER", false);
+            checkInComments ("Beat", "Beat", beat);
+            checkInComments ("Mastered", "Mastered", mastered);
+
+            const auto perfJoined = findFirst ("TXXX:PERFORMER");
+            for (const auto pf : { F::vocal, F::backgroundVocals, F::acousticGuitar, F::electricGuitar, F::keyboard })
+            {
+                const auto who = roleOrEmpty (pf);
+                if (who.empty())
+                    continue;
+                const std::string expectedPerf = who + " (" + juce::String (model::songFieldSpec (pf).label).toLowerCase().toStdString() + ")";
+                MetadataFieldCheck c;
+                c.fieldName = model::songFieldSpec (pf).label;
+                c.expectedValue = expectedPerf;
+                c.targetTag = "TXXX:PERFORMER";
+                c.matched = perfJoined.find (expectedPerf) != std::string::npos;
+                c.actualValue = c.matched ? expectedPerf : perfJoined;
+                if (c.matched)
+                    rep.dedicatedTagsRead.push_back (c.fieldName + " (TXXX:PERFORMER)");
+                else
+                    rep.missingOrMismatched.push_back (c.fieldName);
+                rep.fields.push_back (std::move (c));
+            }
+        }
+
+        if (! rep.missingOrMismatched.empty())
+            rep.status = MetadataVerificationStatus::incomplete;
+        else if (! rep.creditsInComments.empty())
+            rep.status = MetadataVerificationStatus::verifiedWithCommentFallback;
+        else
+            rep.status = MetadataVerificationStatus::verified;
+
+        return rep;
     }
 }

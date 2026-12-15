@@ -6,6 +6,9 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#ifndef BuildNumber
+  #define BuildNumber "0"
+#endif
 #ifndef BuildId
   #define BuildId "local"
 #endif
@@ -20,7 +23,13 @@
 AppId={{6F1B6C1E-7B57-4C1D-9C55-3E0D3F5A2B71}
 AppName=Music Studio
 AppVersion={#AppVersion}
-AppVerName=Music Studio {#AppVersion} (build {#BuildId})
+#if BuildNumber != "0"
+AppVerName=Mr Music Studio v{#AppVersion} (Build {#BuildNumber}, {#BuildId})
+#else
+AppVerName=Mr Music Studio v{#AppVersion} (Local build, {#BuildId})
+#endif
+VersionInfoVersion={#AppVersion}.0
+VersionInfoTextVersion={#AppVersion} (Build {#BuildNumber}, {#BuildId})
 AppPublisher=Danyel OZ
 AppCopyright=Copyright (c) 2026 Daniel Vizcayno. Free software under the GNU AGPL-3.0-only.
 DefaultDirName={autopf}\Music Studio

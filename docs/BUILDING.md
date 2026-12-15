@@ -89,3 +89,10 @@ in Program Files with its own entry; uninstall it from Settings > Apps if you no
   on Windows the script asks you to close it.
 - The new app is copied to a temporary folder, checked, and only then swapped in, so a failed
   build or copy never leaves you without a working app.
+
+## Build identification and release proposals (ADR-0169)
+
+- **Single version source:** Root `CMakeLists.txt` (`project(MusicStudio VERSION ...)`) is the sole semantic product version.
+- **Automatic build identity:** `cmake/GenerateBuildId.cmake` refreshes the short Git revision (`MS_BUILD_ID`) on every incremental build without requiring a CMake reconfigure, and falls back cleanly to `unknown` when built from a source archive without `.git`. CI builds additionally embed `MS_BUILD_NUMBER` (`GITHUB_RUN_NUMBER`), `MS_BUILD_ATTEMPT` (`GITHUB_RUN_ATTEMPT`), `MS_BUILD_KIND` (`CI` or `Release`), and `MS_MERGE_COMMIT` (when distinct from the PR head).
+- **Consistent display:** Window titles, **Help > About Mr Music Studio** (with **Copy build info**), session logs, and `--version` all format through `ms_build_info`. CI verifies that Linux, macOS, and Windows artifacts agree on version, build number, and commit before publishing.
+- **Reviewable release proposals:** Run `node scripts/propose-release.mjs` (or trigger the manual **Propose Release Version** workflow in GitHub Actions) to inspect commits since the last semantic tag and open a reviewable version-bump PR. Use `node scripts/propose-release.mjs --check-tag vX.Y.Z` to validate a tag against `CMakeLists.txt` before tagging. Release proposals never push tags or publish releases automatically.

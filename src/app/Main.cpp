@@ -45,7 +45,7 @@ namespace
         const juce::String getApplicationName() override    { return "Mr Music Studio"; }
         const juce::String getApplicationVersion() override { return MS_VERSION_STRING; }
         bool moreThanOneInstanceAllowed() override          { return true; }
-        static juce::String buildDescription()              { return ms::app::applog::describeBuild (MS_VERSION_STRING, ms::app::buildId()); }
+        static juce::String buildDescription()              { return ms::app::buildinfo::describeBuild (ms::app::applog::currentBuildInfo()); }
 
         void initialise (const juce::String& commandLine) override
         {
@@ -72,7 +72,7 @@ namespace
                 // checks use the file form, since a Windows GUI app has no console.
                 if (const auto v = args.indexOf ("--version"); v >= 0)
                 {
-                    const auto text = "Mr Music Studio " + buildDescription() + "\n";
+                    const auto text = ms::app::buildinfo::cliVersionLine (ms::app::applog::currentBuildInfo()) + "\n";
                     if (v + 1 < args.size() && ! args[v + 1].startsWith ("-"))
                         juce::File::getCurrentWorkingDirectory().getChildFile (args[v + 1].unquoted()).replaceWithText (text);
                     else
@@ -96,17 +96,40 @@ namespace
                 juce::Timer::callAfterDelay (1500, [] { volatile int* nowhere = nullptr; *nowhere = 1; });
             juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
             content = new ms::app::MainComponent();
-            mainWindow = std::make_unique<MainWindow> ("Untitled song  -  Mr Music Studio (Ver " + juce::String (MS_VERSION_STRING) + ")", content);
+            mainWindow = std::make_unique<MainWindow> (
+                ms::app::buildinfo::windowTitle ("Untitled song", false, ms::app::applog::currentBuildInfo()), content);
 
             // --screenshots <folder>: save one PNG per view and quit (docs, reviews, CI).
             const auto args = juce::StringArray::fromTokens (commandLine, true);
 
-            // --render <file.wav>: export the demo song offline and quit.
+            // --render <file.wav>: export the demo song (or a given .mssong file) offline and quit.
             if (const auto r = args.indexOf ("--render"); r >= 0 && r + 1 < args.size())
             {
                 const juce::File target (juce::File::getCurrentWorkingDirectory().getChildFile (args[r + 1].unquoted()));
-                juce::MessageManager::callAsync ([this, target]
+                juce::File songArg;
+                for (int idx = 0; idx < args.size(); ++idx)
                 {
+                    if (idx == r || idx == r + 1)
+                        continue;
+                    const auto& a = args[idx];
+                    const juce::File candidate (juce::File::getCurrentWorkingDirectory().getChildFile (a.unquoted()));
+                    if (! a.startsWith ("-") && candidate.hasFileExtension ("mssong") && candidate.existsAsFile())
+                    {
+                        songArg = candidate;
+                        break;
+                    }
+                }
+                juce::MessageManager::callAsync ([this, target, songArg]
+                {
+                    if (songArg.existsAsFile())
+                    {
+                        if (const auto opened = content->getStudio().openFrom (songArg); opened.failed())
+                        {
+                            std::fprintf (stderr, "Open failed: %s\n", opened.message().c_str());
+                            quit();
+                            return;
+                        }
+                    }
                     const auto result = content->getStudio().exportWav (target);
                     if (result.failed())
                         std::fprintf (stderr, "Render failed: %s\n", result.message().c_str());

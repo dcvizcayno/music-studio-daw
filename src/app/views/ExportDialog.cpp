@@ -1,4 +1,5 @@
 #include "ExportDialog.h"
+#include "SongInfoDialog.h"
 
 namespace ms::app
 {
@@ -8,9 +9,10 @@ namespace ms::app
     {
         constexpr int rowHeight = 28;
         constexpr int labelWidth = 120;
-        constexpr int dialogWidth = 520;
+        constexpr int dialogWidth = 560;
         constexpr int formHeight = 9 * (rowHeight + space::sm) + 3 * (rowHeight + space::xs);
-        constexpr int reportHeight = 240;
+        constexpr int reportHeight = 250;
+        constexpr int detailsHeight = 140;
         constexpr int reportTop = formHeight + rowHeight + 2 * space::lg;   // below the form and the button row
 
         const int sampleRates[] { 44100, 48000, 88200, 96000 };
@@ -142,9 +144,38 @@ namespace ms::app
         revealButton.setLabel ("Show file");
         revealButton.setFlat (true);
         revealButton.onClick = [this] { if (lastFile.exists()) lastFile.revealToUser(); };
+        editSongInfoButton.setTooltip ("Edit Song title, Author and credits before exporting");
+        editSongInfoButton.onClick = [this] { openSongInfo(); };
+        metadataDetailsButton.setTooltip ("Show per-file verified tags, comment-fallback credits and any mismatches");
+        metadataDetailsButton.onClick = [this]
+        {
+            showMetadataDetails = ! showMetadataDetails;
+            updateMetadataDetailsVisibility();
+        };
+        saveUnverifiedButton.setTooltip ("Export audio to a separate copy without overwriting any existing master");
+        saveUnverifiedButton.onClick = [this] { saveUnverifiedCopy(); };
+
+        metadataDetailsEditor.setMultiLine (true, true);
+        metadataDetailsEditor.setReadOnly (true);
+        metadataDetailsEditor.setScrollbarsShown (true);
+        metadataDetailsEditor.setFont (monoFont (type::caption));
+        metadataDetailsEditor.setColour (juce::TextEditor::backgroundColourId, colour::panel);
+        metadataDetailsEditor.setColour (juce::TextEditor::textColourId, colour::textDim);
+        metadataDetailsEditor.setColour (juce::TextEditor::outlineColourId, colour::line);
+
+        for (auto* b : { &editSongInfoButton, &metadataDetailsButton, &saveUnverifiedButton })
+        {
+            b->setColour (juce::TextButton::buttonColourId, colour::control);
+            b->setColour (juce::TextButton::textColourOffId, colour::text);
+        }
+
         addAndMakeVisible (exportButton);
+        addAndMakeVisible (editSongInfoButton);
         addChildComponent (cancelButton);
         addChildComponent (revealButton);
+        addChildComponent (metadataDetailsButton);
+        addChildComponent (saveUnverifiedButton);
+        addChildComponent (metadataDetailsEditor);
         addChildComponent (progressBar);
 
         refreshEnabled();
@@ -203,9 +234,12 @@ namespace ms::app
             ditherToggle.setEnabled (false);
         }
         exportButton.setVisible (! busy);
+        editSongInfoButton.setEnabled (! busy);
         cancelButton.setVisible (busy);
         progressBar.setVisible (busy);
         revealButton.setVisible (! busy && lastFile.exists());
+        metadataDetailsButton.setVisible (! busy && metadataDetailsEditor.getText().isNotEmpty());
+        saveUnverifiedButton.setVisible (! busy && lastMetadataVerificationFailed && lastFailedTarget != juce::File());
     }
 
     ExportOptions ExportDialog::currentOptions() const
@@ -297,7 +331,37 @@ namespace ms::app
         launchChooser();
     }
 
-    void ExportDialog::start (const juce::File& file)
+    void ExportDialog::openSongInfo()
+    {
+        SongInfoDialog::show (studio, settings, SongInfoDialog::Mode::edit);
+        repaint();
+    }
+
+    void ExportDialog::updateMetadataDetailsVisibility()
+    {
+        metadataDetailsButton.setButtonText (showMetadataDetails ? "Hide details" : "Metadata details");
+        metadataDetailsEditor.setVisible (showMetadataDetails && metadataDetailsEditor.getText().isNotEmpty());
+        const int extra = metadataDetailsEditor.isVisible() ? (detailsHeight + space::sm) : 0;
+        setSize (dialogWidth, reportTop + reportHeight + extra + 2 * space::lg);
+        if (auto* w = findParentComponentOfClass<juce::DialogWindow>())
+            w->setContentComponentSize (getWidth(), getHeight());
+        resized();
+        repaint();
+    }
+
+    void ExportDialog::saveUnverifiedCopy()
+    {
+        if (lastFailedTarget == juce::File())
+            return;
+        const auto ext = juce::String (extensionFor (format()));
+        const auto base = lastFailedTarget.getFileNameWithoutExtension() + " (unverified)";
+        auto candidate = lastFailedTarget.getSiblingFile (base + ext);
+        for (int n = 2; candidate.existsAsFile(); ++n)
+            candidate = lastFailedTarget.getSiblingFile (base + " " + juce::String (n) + ext);
+        start (candidate, true);
+    }
+
+    void ExportDialog::start (const juce::File& file, bool allowUnverifiedWrite)
     {
         if (job != nullptr)
             return;
@@ -305,11 +369,20 @@ namespace ms::app
         job = std::make_shared<Job>();
         job->target = file;
         job->options = currentOptions();
+        job->options.allowUnverifiedWrite = allowUnverifiedWrite;
         job->song = studio.project();
         reportLines.clear();
         findings.clear();
+        lastMetadataVerificationFailed = false;
+        showMetadataDetails = false;
+        metadataDetailsEditor.clear();
+        metadataDetailsEditor.setVisible (false);
         progressValue = 0.0;
         refreshEnabled();
+        setSize (dialogWidth, reportTop + reportHeight + 2 * space::lg);
+        if (auto* w = findParentComponentOfClass<juce::DialogWindow>())
+            w->setContentComponentSize (getWidth(), getHeight());
+        resized();
         repaint();
 
         auto work = job;
@@ -342,8 +415,18 @@ namespace ms::app
         const auto finished = job;
         job.reset();
         lastOk = finished->result.result.ok();
+        lastMetadataVerificationFailed = finished->result.metadataVerificationFailed;
+        if (lastMetadataVerificationFailed)
+            lastFailedTarget = finished->target;
         reportLines.clear();
         findings.clear();
+
+        // Build per-file verified metadata details from actual bytes read back from each file.
+        juce::String detailsText;
+        for (const auto& rep : finished->result.metadataReports)
+            detailsText << juce::String::fromUTF8 (rep.detailedText().c_str());
+        metadataDetailsEditor.setText (detailsText.trimEnd(), false);
+
         if (lastOk)
         {
             const auto& r = finished->result.report;
@@ -357,19 +440,48 @@ namespace ms::app
             reportLines.add ("Peaks " + db (r.truePeakDbtp) + " dBTP true, " + db (r.samplePeakDbfs) + " dBFS sample");
             if (std::abs (r.gainDb) > 0.05f)
                 reportLines.add ("Normalizing gain " + juce::String (r.gainDb > 0 ? "+" : "") + db (r.gainDb) + " dB");
-            const auto& info = finished->song.info;
-            reportLines.add (info.empty() ? juce::String ("No song info to tag the file with (File > Song info)")
-                           : model::isSongInfoComplete (info) ? juce::String ("Tagged with the song info")
-                                                              : juce::String ("Tagged with the song info so far (File > Song info to finish it)"));
+
+            // Truthful metadata status read back from the actual exported file(s), never guessed from project state.
+            const auto overall = finished->result.overallMetadataStatus();
+            juce::String metaLine;
+            switch (overall)
+            {
+                case MetadataVerificationStatus::verified:
+                    metaLine = "Metadata verified";
+                    break;
+                case MetadataVerificationStatus::verifiedWithCommentFallback:
+                    metaLine = "Some credits stored in Comments";
+                    break;
+                case MetadataVerificationStatus::incomplete:
+                    metaLine = "Metadata incomplete (click Metadata details)";
+                    break;
+                case MetadataVerificationStatus::unverified:
+                    metaLine = "Metadata unverified (click Metadata details)";
+                    break;
+                case MetadataVerificationStatus::noSongInfo:
+                    metaLine = "No Song Info supplied (click Edit Song Info...)";
+                    break;
+            }
+            if (finished->result.metadataReports.size() > 1 && overall != MetadataVerificationStatus::noSongInfo)
+                metaLine << " (" << static_cast<int> (finished->result.metadataReports.size()) << " files checked)";
+            reportLines.add (metaLine);
+
             for (const auto& f : releaseCheck (r, target()))
                 findings.add (juce::String::fromUTF8 (f.c_str()));
-            studio.setMessage ("Exported " + lastFile.getFileName() + ", " + db (r.integratedLufs) + " LUFS, " + db (r.truePeakDbtp) + " dBTP");
+            studio.setMessage ("Exported " + lastFile.getFileName() + ", " + db (r.integratedLufs) + " LUFS, "
+                               + db (r.truePeakDbtp) + juce::String::fromUTF8 (" dBTP \xc2\xb7 ") + metaLine);
         }
         else
         {
+            if (! finished->result.metadataReports.empty())
+            {
+                const auto& rep = finished->result.metadataReports.back();
+                reportLines.add (juce::String::fromUTF8 (rep.summaryText().c_str()) + ": " + rep.file.getFileName());
+            }
             findings.add (juce::String::fromUTF8 (finished->result.result.message().c_str()));
         }
         refreshEnabled();
+        resized();
         repaint();
     }
 
@@ -391,9 +503,15 @@ namespace ms::app
         {
             g.setFont (font (type::body));
             g.setColour (colour::textFaint);
-            g.drawFittedText (job != nullptr ? juce::String ("Rendering...")
-                                             : juce::String ("After exporting, the loudness, peaks and clipping are checked against the release target here."),
-                              inner, juce::Justification::topLeft, 3);
+            const auto& info = studio.project().info;
+            const bool missingCore = model::cleanSongText (info[model::SongField::title]).empty()
+                                  || model::cleanSongText (info[model::SongField::author]).empty();
+            const juce::String prompt = job != nullptr
+                ? juce::String ("Rendering and verifying exported metadata...")
+                : missingCore
+                    ? juce::String ("Song title or Author is empty. Click Edit Song Info... before exporting so your credits travel with the finished audio.")
+                    : juce::String ("After exporting, loudness, peaks, clipping and embedded Song Info tags are verified from the exported files here.");
+            g.drawFittedText (prompt, inner, juce::Justification::topLeft, 3);
             return;
         }
 
@@ -452,11 +570,23 @@ namespace ms::app
             form.removeFromTop (space::xs);
         }
 
-        // Buttons in their own row under the form, right-aligned.
+        // Buttons in their own row under the form.
         auto buttons = getLocalBounds().reduced (space::lg).withTrimmedTop (formHeight + space::lg).removeFromTop (rowHeight);
-        exportButton.setBounds (buttons.removeFromRight (120));
+        editSongInfoButton.setBounds (buttons.removeFromLeft (118));
+        buttons.removeFromLeft (space::xs);
+        exportButton.setBounds (buttons.removeFromRight (110));
         cancelButton.setBounds (exportButton.getBounds());
-        revealButton.setBounds (buttons.removeFromRight (120 + space::sm).withTrimmedRight (space::sm));
-        progressBar.setBounds (buttons.removeFromRight (160).withTrimmedRight (space::sm).reduced (0, 6));
+        revealButton.setBounds (buttons.removeFromRight (96 + space::xs).withTrimmedRight (space::xs));
+        if (saveUnverifiedButton.isVisible())
+            saveUnverifiedButton.setBounds (buttons.removeFromRight (152 + space::xs).withTrimmedRight (space::xs));
+        else if (metadataDetailsButton.isVisible())
+            metadataDetailsButton.setBounds (buttons.removeFromRight (118 + space::xs).withTrimmedRight (space::xs));
+        progressBar.setBounds (buttons.removeFromRight (140).withTrimmedRight (space::xs).reduced (0, 6));
+
+        if (metadataDetailsEditor.isVisible())
+        {
+            auto detailArea = getLocalBounds().reduced (space::lg).removeFromBottom (detailsHeight);
+            metadataDetailsEditor.setBounds (detailArea);
+        }
     }
 }

@@ -56,7 +56,7 @@
     {
       "id": "export",
       "title": "Export and run the Release Check",
-      "body": "Keep an uncompressed master (WAV, 24-bit) and make the versions you need from it. Use dither only when you lower the bit depth, for example to 16-bit for CD. The Release Check compares each file with its target. Export versions in the Master tab writes the master, an instrumental, an a cappella and a mix for mastering in one go.",
+      "body": "Keep an uncompressed master (WAV, 24-bit) and make the versions you need from it. Use dither only when you lower the bit depth, for example to 16-bit for CD. Before exporting, check Song Info (Author is the performing artist; Songwriter / composer is the legal credit). Mr Music Studio embeds your Song Info into WAV, FLAC, Ogg and MP3 (with LAME), places full credits in Comments where a format lacks dedicated credit fields (WAV and Ogg), and reads every exported mix and stem back to verify its metadata before reporting success. The Release Check compares each file with its target. Export versions in the Master tab writes the master, an instrumental, an a cappella and a mix for mastering in one go.",
       "showMe": "master",
       "check": "manual",
       "actions": [ { "id": "openExport", "label": "Open Export" } ]
