@@ -105,6 +105,7 @@ namespace ms::app
         juce::TextButton fullRescanBtn { "Full rescan" };
         juce::TextButton stopScanBtn { "Stop scan" };
         juce::Label scanStatusLabel;
+        juce::ToggleButton sandboxToggle { "Isolate third-party plugins in sandbox process (crash protection)" };
 
         // Sub-tab 0: Plugins
         juce::TextEditor searchBox;

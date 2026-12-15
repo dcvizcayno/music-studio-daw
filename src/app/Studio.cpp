@@ -403,6 +403,23 @@ namespace ms::app
             (void) engine::PluginLoadMarker::write (markerFile, pending);
         };
         loadPolicy.onAfterStage = [markerFile] { engine::PluginLoadMarker::clear (markerFile); };
+        loadPolicy.onSandboxCrash = [this, alive = studioAlive] (const std::string& pluginPath, const std::string& reason)
+        {
+            juce::MessageManager::callAsync ([this, alive, pluginPath, reason]
+            {
+                if (! alive->load())
+                    return;
+                const auto path = juce::String::fromUTF8 (pluginPath.c_str());
+                const auto detail = juce::String ("Isolated sandbox fault: ")
+                                    + juce::String::fromUTF8 (reason.empty() ? "worker crashed or timed out" : reason.c_str());
+                const auto* entry = plugins.find (path);
+                const auto stableId = entry != nullptr ? entry->stableId : juce::String();
+                applog::write ("Plugin sandbox fault: " + path + " (" + detail + ")");
+                quarantinePlugin (path, engine::QuarantineReason::sandboxCrash, detail, stableId);
+                setMessage ("Sandboxed plugin crashed and was quarantined safely: "
+                            + juce::File (path).getFileNameWithoutExtension());
+            });
+        };
         audio.projectPlayer().setPluginLoadPolicy (std::move (loadPolicy));
     }
 
@@ -457,6 +474,23 @@ namespace ms::app
         pushToEngine();
         setMessage (on ? "Safe Recovery Mode active: third-party plugins are bypassed; saved settings are preserved."
                        : "Third-party plugins re-enabled (quarantined and disabled plugins remain blocked).");
+        listeners.call ([] (Listener& l) { l.pluginsChanged(); });
+        listeners.call ([] (Listener& l) { l.projectChanged(); });
+    }
+
+    void Studio::setSandboxThirdParty (bool on)
+    {
+        if (policy.sandboxThirdParty == on)
+            return;
+        syncPluginStates();
+        listeners.call ([] (Listener& l) { l.beforePluginsUnload(); });
+        policy.sandboxThirdParty = on;
+        savePluginPolicy();
+        applyPluginLoadPolicy();
+        audio.projectPlayer().forgetRuntimes();
+        pushToEngine();
+        setMessage (on ? "Third-party plugin sandbox enabled: external plugins now run in isolated worker processes."
+                       : "Third-party plugin sandbox disabled: external plugins now run in-process.");
         listeners.call ([] (Listener& l) { l.pluginsChanged(); });
         listeners.call ([] (Listener& l) { l.projectChanged(); });
     }
