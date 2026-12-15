@@ -302,6 +302,8 @@ namespace ms::app
         // Mr Vocal PitchTune Note Editor & Hybrid Audition (ADR-0150, Stage B)
         /** Opens the expandable Note Editor window for `clipId` (optional `preferredLiveEffectId`). */
         std::function<void (model::Id clipId, model::Id preferredLiveEffectId)> onOpenVocalPitchEditor;
+        /** Opens the F03 Harmony Builder companion window for `clipId` (ADR-0154). */
+        std::function<void (model::Id clipId)> onOpenVocalHarmonyBuilder;
         /** Commits a rendered Vocal PitchTune edit to `clipId` as one undo step. Validates clip,
             source file identity, and monotonic `expectedRevision` to reject stale background renders. */
         core::Result applyPitchTuneEdit (model::Id clipId, model::PitchTuneEdit edit,

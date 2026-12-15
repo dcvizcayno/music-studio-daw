@@ -49,7 +49,8 @@ add_executable(ms_model_tests
     model/FretboardTests.cpp
     model/RhythmEngineTests.cpp
     model/SongStarterTests.cpp
-    model/VocalRiderModelTests.cpp)
+    model/VocalRiderModelTests.cpp
+    model/VocalHarmonyTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
@@ -145,7 +146,7 @@ target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 catch_discover_tests(ms_dsp_tests)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
-add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp)
+add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp)
 target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools ms_songfile ms_audioedit Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
 

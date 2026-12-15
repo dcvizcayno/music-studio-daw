@@ -43,6 +43,7 @@
 #include "views/MrAutoPitchView.h"
 #include "views/MrVocalRiderView.h"
 #include "views/StudioEqView.h"
+#include "views/VocalHarmonyView.h"
 #include "views/VocalPitchEditorView.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -277,6 +278,10 @@ namespace ms::app
                 EffectEditor::open (studio, liveId, mixer);
             });
         };
+        studio.onOpenVocalHarmonyBuilder = [this] (model::Id cId)
+        {
+            VocalHarmonyView::open (studio, cId, this);
+        };
         pluginPicker.onAddInstrument = [this] (const juce::String& spec) { browser.onAddInstrument (spec); };
         pluginPicker.onAddEffect = [this] (const juce::String& path) { browser.onAddEffect (path); };
 
@@ -402,9 +407,11 @@ namespace ms::app
         FloatingStrip::onShowInMixer = nullptr;
         studio.onAudioImported = nullptr;
         studio.onOpenVocalPitchEditor = nullptr;
+        studio.onOpenVocalHarmonyBuilder = nullptr;
         TempoImportDialog::setSettings (nullptr);
         FloatingStrip::closeAll();
         VocalPitchEditorView::closeWindow();
+        VocalHarmonyView::closeWindow();
         closeAllPluginEditors();
         EffectEditor::closeAll();
     }
@@ -4544,6 +4551,73 @@ namespace ms::app
             {
                 setLook (id, false);
                 shoot (juce::String ("111-spectral-repair-") + id);
+            }
+
+            tmpWav.deleteFile();
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // F03 · Harmony Builder (ADR-0154): C major with C -> Am chord lane and E4 held vocal generating G4 -> A4.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            const auto tmpWav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms_f03_shot_lead.wav");
+            {
+                constexpr double sr = 48000.0;
+                constexpr int total = static_cast<int> (sr * 2.0); // 4 beats at 120 BPM
+                juce::AudioBuffer<float> buf (1, total);
+                const double f0 = 329.6275569128699; // E4 (MIDI 64)
+                for (int i = 0; i < total; ++i)
+                {
+                    const double t = static_cast<double> (i) / sr;
+                    const double env = (t < 0.04 ? t / 0.04 : (t > 1.94 ? (2.0 - t) / 0.06 : 1.0));
+                    const double s = 0.42 * std::sin (2.0 * 3.1415926535 * f0 * t)
+                                   + 0.22 * std::sin (2.0 * 3.1415926535 * 2.0 * f0 * t)
+                                   + 0.10 * std::sin (2.0 * 3.1415926535 * 3.0 * f0 * t);
+                    buf.setSample (0, i, static_cast<float> (env * s));
+                }
+                tmpWav.deleteFile();
+                juce::WavAudioFormat wav;
+                if (auto out = tmpWav.createOutputStream())
+                    if (auto writer = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (out.release(), sr, 1, 24, {}, 0)))
+                        writer->writeFromAudioSampleBuffer (buf, 0, total);
+            }
+
+            studio.project() = model::Project();
+            studio.project().bpm = 120.0;
+            studio.project().info[model::SongField::key] = "C";
+            {
+                model::ChordSymbol cMaj;
+                cMaj.id = studio.project().newId();
+                cMaj.beat = 0.0;
+                cMaj.lengthBeats = 2.0;
+                cMaj.degree = 0; // C
+                studio.project().chords.push_back (cMaj);
+
+                model::ChordSymbol aMin;
+                aMin.id = studio.project().newId();
+                aMin.beat = 2.0;
+                aMin.lengthBeats = 2.0;
+                aMin.degree = 5; // Am
+                studio.project().chords.push_back (aMin);
+            }
+            const auto tr = studio.project().addTrack ("Lead Vocal", model::TrackKind::audio);
+            const auto clipId = studio.project().addAudioClip (tr, tmpWav.getFullPathName().toStdString(), 0.0, 4.0);
+            studio.selectClip (clipId);
+            studio.changed();
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                VocalHarmonyView view (studio, clipId);
+                view.setSize (VocalHarmonyView::defaultWidth, VocalHarmonyView::defaultHeight);
+                view.analyzeSynchronouslyForPreview();
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot (juce::String ("112-harmony-builder-") + id);
+                removeChildComponent (&view);
             }
 
             tmpWav.deleteFile();

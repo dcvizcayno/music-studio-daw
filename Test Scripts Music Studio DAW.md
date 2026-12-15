@@ -1032,6 +1032,36 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Boundary selections reconstruct cleanly with finite output and zero edge droop, empty and stale selections are rejected with clear messages, copy-on-write leaves the original WAV bit-for-bit untouched, and repeated Undo/Redo restores the exact original recording.
 
+## HB Harmony Builder (F03)
+
+### HB-01 · Chord-follow split, Song Info key sync and explicit fallback banners
+
+**P0 | Setup.** Song in **C major** (`Song Info → Key = C`) with chord lane `C` (beats `0–2`) followed by `Am` (beats `2–4`) and a lead vocal holding **E4** across all 4 beats. Open **Harmony Builder...** from PitchTune Note Editor, Audio Editor `Clip` menu, or Arrangement clip menu.
+
+1. Set Voice 1 to `Chord` mode, `+1` (next higher chord tone), and verify the preview splits the held E4 at beat 2 into **G4** over `C` and **A4** over `Am`.
+2. Change `Song Info → Key` from `C` to `Cm` (mode-only change) and to `F#m`; verify Harmony Builder refreshes automatically (including via `Ctrl+Z` / `Ctrl+Y`).
+3. Clear `Song Info → Key` (unset) and clear the chord lane; verify the explicit fallback banner states that Chromatic intervals are used and never invents C major.
+
+**Pass when** Held E4 yields `G4` then `A4` across `C → Am`, mode-only and tonic changes refresh immediately, and unset key/chords display an explicit fallback banner without inventing C major.
+
+### HB-02 · Two-step workflow (MIDI guides → 4 backing vocal tracks), chorus-only range and non-destructive lead
+
+**P0 | Setup.** Lead vocal clip spanning verse (`0–2` beats) and chorus (`2–4` beats) without Mr Vocal PitchTune inserted (and separately with accepted PitchTune edits). Enable all 4 voices, mute Voice 2 independently, and restrict range to the Chorus loop (`2–4` beats).
+
+1. Click **Build MIDI Guides** and verify 4 editable MIDI guide tracks/patterns are created (with Voice 2 mixer channel muted) and editable in Piano Roll.
+2. Click **Render Backing Vocals** and verify 4 separate backing vocal audio tracks/WAVs + panned/leveled mixer channels are created, Voice 2 stays muted independently, verse (`0–2` beats) is silent on harmony tracks, and the original lead clip (and any accepted PitchTune edits) stays untouched.
+3. Repeat the render with the same configuration/seed and verify identical deterministic output; test single-step `Ctrl+Z` undo.
+
+**Pass when** Both PitchTune-present and PitchTune-absent leads work through the shared analyzer/renderer, MIDI guides and 4 backing vocal audio tracks match the plan, chorus-only range leaves verse silent, lead audio/PitchTune edits are untouched, and repeated renders match bit-for-bit.
+
+### HB-03 · Ambiguous pitch, sibilants and silence handling
+
+**P1 | Setup.** Lead vocal clip containing voiced notes, low-confidence ambiguous sections, unvoiced `'s'` sibilants, and silent pauses.
+
+1. Open **Harmony Builder** and inspect generated notes and rendered backing vocal WAVs.
+
+**Pass when** Ambiguous pitch, unvoiced sibilants and silent pauses are skipped cleanly without pitching noise bursts or leaving clicks at voiced boundaries.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

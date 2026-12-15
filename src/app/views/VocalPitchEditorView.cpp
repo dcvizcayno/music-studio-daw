@@ -341,6 +341,11 @@ namespace ms::app
         configureBtn (joinBtn, "Join the selected note with the next note", [this] { joinSelectedWithNext(); });
         configureBtn (resetNoteBtn, "Reset selected note pitch, timing, gain and formant edits", [this] { resetSelectedNote(); });
         configureBtn (audioToMidiBtn, "Convert analyzed vocal notes into a MIDI track or export a .mid file (Stage C4)", [this] { showAudioToMidiMenu(); });
+        configureBtn (harmonyBtn, "Open Harmony Builder to generate editable MIDI guides and backing vocal tracks (F03)", [this]
+        {
+            if (studio.onOpenVocalHarmonyBuilder)
+                studio.onOpenVocalHarmonyBuilder (clipId);
+        });
         configureBtn (revertBtn, "Revert entire clip back to the untouched original vocal recording", [this] { revertToOriginal(); });
 
         auto setupNoteSlider = [this] (juce::Slider& sl, double lo, double hi, double step, double def)
@@ -1260,7 +1265,8 @@ namespace ms::app
         snapBtn.setBounds (tb.removeFromLeft (100));      tb.removeFromLeft (4);
         joinBtn.setBounds (tb.removeFromLeft (50));       tb.removeFromLeft (4);
         resetNoteBtn.setBounds (tb.removeFromLeft (82));  tb.removeFromLeft (8);
-        audioToMidiBtn.setBounds (tb.removeFromLeft (104));
+        audioToMidiBtn.setBounds (tb.removeFromLeft (104)); tb.removeFromLeft (4);
+        harmonyBtn.setBounds (tb.removeFromLeft (126));
         revertBtn.setBounds (tb.removeFromRight (112));
 
         auto insp = inspectorArea().reduced (space::md, space::sm);
