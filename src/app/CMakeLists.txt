@@ -14,6 +14,12 @@ if(WIN32)
 endif()
 ms_enable_warnings(ms_setup)
 
+# Named Co-Producer AI connection profiles, v1->v2 migration & secret storage (ADR-0168).
+add_library(ms_assistant_store STATIC AssistantConnectionsStore.cpp)
+target_include_directories(ms_assistant_store PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_assistant_store PUBLIC ms_assistant ms_setup ms_juce)
+ms_enable_warnings(ms_assistant_store)
+
 # Offline export (formats, stems, normalizing, Release Check), separate so tests can use it.
 add_library(ms_export STATIC Export.cpp PdfWriter.cpp MixAnalysis.cpp MasterAnalysis.cpp FrequencyAnalysis.cpp VocalRiderOffline.cpp VocalHarmonyService.cpp DawProjectExchange.cpp PlayableInstrument.cpp)
 target_include_directories(ms_export PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -98,6 +104,12 @@ add_library(ms_effect_picker STATIC Theme.cpp views/EffectPicker.cpp)
 target_include_directories(ms_effect_picker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_effect_picker PUBLIC ms_dsp ms_engine_juce ms_model ms_juce PRIVATE ms_app_fonts)
 ms_enable_warnings(ms_effect_picker)
+
+# Shared Co-Producer AI Connections editor (ADR-0168), linked by MusicStudio and headless UI tests.
+add_library(ms_ai_connections_ui STATIC views/AiConnectionsDialog.cpp)
+target_include_directories(ms_ai_connections_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_ai_connections_ui PUBLIC ms_assistant_store ms_effect_picker ms_juce)
+ms_enable_warnings(ms_ai_connections_ui)
 
 juce_add_gui_app(MusicStudio
     PRODUCT_NAME "Music Studio"
@@ -192,7 +204,7 @@ target_sources(MusicStudio PRIVATE
     views/PluckedStringEditor.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_effect_picker ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
+target_link_libraries(MusicStudio PRIVATE ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
 
 # Build identity shown in About, the log and --version, so a tester can tell which build a
 # package holds. CI passes the commit; a local build asks git, or says "local".

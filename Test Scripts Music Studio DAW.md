@@ -1300,27 +1300,96 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Muted eighths separate cleanly, open chords sustain and decay smoothly with bounded CPU, `CC 64` sustain holds and releases accurately, 32-note stress stays bounded (`<= 16` voices, finite, click-free), and MIDI Panic silences all voices within `< 25 ms`.
 
-## CP Co-Producer Google Gemini Provider (ADR-0166)
+## CP Co-Producer Reliable AI Connections & Providers (ADR-0166, ADR-0168)
 
-### CP-01 · Gemini settings, encrypted key storage, and Setup reflection
+### CP-01 · Manual model IDs for Claude & Gemini, prefix normalization, and Provider-default options
 
-**P0 | Setup.** Open **Co-producer** (`Ctrl+Shift+Space`) and click **Settings** (gear icon).
+**P0 | Setup.** Open **Co-Producer → Settings** (or **Setup → Co-Producer → Manage AI connections...**). Automated offline coverage: `ms_ai_connections_tests "[cp01]"` and `ms_assistant_tests "[connections]"`.
 
-1. Select **Gemini (your Google AI Studio API key)**, verify model choices (`Gemini 4 Neon`, `Gemini 4 Carbon`, `Gemini 4 Hydrogen`) and thinking levels (`Low`, `Medium`, `High`, `Extra`), enter a test key (or set `GEMINI_API_KEY`), and save.
-2. Open **Setup > Local AI** and confirm it reads `Gemini (gemini-4-neon), on Google's servers` with GPU status `Not used: Gemini runs on Google's servers.`.
-3. Inspect the settings XML file on disk and verify `geminiApiKey` is stored encrypted (not plain text). Click **Remove key** in Co-producer Settings and verify only the active provider's stored key is cleared.
+1. Enter a custom/future Claude model ID absent from compiled lists (e.g. `claude-future-2027-preview`) with **Effort = Provider default**, save, restart, and verify the exact ID persists and outgoing requests omit `output_config`, `fallbacks`, and `anthropic-beta`.
+2. Enter a custom Gemini model ID with a leading `models/` prefix (e.g. `models/gemini-future-ultra-001`) with **Thinking level = Provider default**, save, restart, and verify single-prefix normalization (`gemini-future-ultra-001`) and omitted `thinkingConfig`. Confirm double `models/models/...` is rejected clearly.
 
-**Pass when** Provider selection persists across restart, `geminiApiKey` is encrypted at rest, `GEMINI_API_KEY` env fallback works when no stored key exists, and Setup reflects the active Gemini provider accurately.
+**Pass when** Manual Claude and Gemini IDs survive restart verbatim (with single `models/` normalization for Gemini), and Provider-default optional flags are omitted from wire payloads.
 
-### CP-02 · Streaming tool calling, cancellation, and mid-chat provider switching
+### CP-02 · Refresh models failure modes, catalog parsing, and manual-ID preservation
 
-**P0 | Setup.** Active song with Co-producer configured for **Gemini 4 Neon** (manual live check with user `GEMINI_API_KEY`; offline protocol/wire-safety verified in `ms_assistant_tests "[gemini]"`).
+**P0 | Setup.** Mock/custom server scenarios in `ms_ai_connections_tests "[cp02]"` and `"[acceptance]"`.
 
-1. Send a multi-step song/mix request (e.g., `"Set tempo to 106 BPM and inspect track levels"`), observe streaming text output, hidden internal thoughts, tool execution, and single-step Undo (`Ctrl+Z`).
-2. Start a second request and click **Stop** mid-stream; verify prompt control returns cleanly without hanging.
-3. Switch Co-producer Settings between **Gemini** and **Claude** (or a local model) inside the same song chat and send a follow-up prompt.
+1. Test **Refresh models** against endpoints returning: empty catalog (`{"data":[]}`), HTTP `404`, malformed JSON, HTTP `200` HTML portal, multi-page pagination, and interrupted pagination.
+2. Verify each case displays a distinct, accurate diagnostic summary and recovery hint, while the user's manually entered model ID (`studio/voice:v2`) remains editable, preserved, saveable, and testable.
 
-**Pass when** Responses stream cleanly, tool calls execute with verbatim `thoughtSignature` preservation, Stop cancels promptly, HTTP/safety errors report clear messages, and switching providers mid-chat never fails with cross-provider schema errors.
+**Pass when** Failed or empty discovery never clears or replaces the user's manual model ID, and `/models 404` still allows saving and running **Test model & tools** against `/chat/completions`.
+
+### CP-03 · Async race safety & stale-response protection
+
+**P0 | Setup.** Two saved profiles (Profile A slow refresh, Profile B fast switch) in `ms_ai_connections_tests "[cp03]"`.
+
+1. Start **Refresh models** on Profile A, immediately switch to Profile B before A completes, and confirm A's slow request is cancelled and late responses cannot overwrite B's model list, status, or manual model ID.
+2. Close the AI Connections dialog while a background refresh/test is in flight.
+
+**Pass when** Stale responses are discarded via `(profileId, draftRevision, requestGen)` guards and closing mid-I/O never crashes or leaks.
+
+### CP-04 · Separated verification states (`Reachable` vs `Text only` vs `Tools verified`)
+
+**P0 | Setup.** Isolated synthetic probe verification in `ms_ai_connections_tests "[cp04]"`.
+
+1. Run **Test connection** and **Test model & tools** against: (a) a server where `/models` returns `200` but `/chat/completions` returns `500`, (b) a model returning plain text without tool calls, and (c) a model completing the synthetic `ping_tool` round trip.
+2. Inspect outbound test payloads and verify only `ping_tool` is declared—zero live song tools, project metadata, or chat history.
+
+**Pass when** Reachability, `Text only`, and `Tools verified` are reported distinctly and zero song data or live tools are touched during testing.
+
+### CP-05 · Secret isolation, origin binding, environment precedence, and safe diagnostics
+
+**P0 | Setup.** Multiple custom server profiles + `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` checks in `ms_ai_connections_tests "[cp05]"`.
+
+1. Store distinct keys for two custom servers; change Server 1's host/port origin and verify sending the prior key is blocked until re-confirmed/replaced.
+2. Click **Remove key** on Server 1 and verify Server 2's key stays intact. Duplicate Server 2 and verify no stored or session secret is copied.
+3. Verify environment-backed keys work without being persisted to `assistant.settings` on disk, and verify **Copy diagnostics** outputs strictly allowlisted fields with zero API keys, hosts, file paths, or song names.
+
+**Pass when** Credentials stay isolated per profile and origin, env keys never hit disk, and diagnostics contain zero sensitive data.
+
+### CP-06 · Idempotent legacy v1 → v2 migration, disk write rollback, and Cancel safety
+
+**P0 | Setup.** Legacy v1 `assistant.settings` fixture + failing-save hook in `ms_ai_connections_tests "[cp06]"`.
+
+1. Load a legacy v1 file twice and verify schema v2 produces 3 named profiles with zero duplicates while preserving `confirmRemovals`, `showToolDetails`, and legacy encrypted secret references.
+2. Simulate a disk write failure on save and verify an explicit error is shown, unsaved draft edits stay intact, and on-disk config is preserved. Confirm **Cancel** discards edits cleanly.
+
+**Pass when** Migration is idempotent, failed saves never corrupt prior settings, and Cancel leaves persisted state unchanged.
+
+### CP-07 · HTTP/network failure classification and recovery guidance
+
+**P0 | Setup.** Scripted transport responses in `ms_ai_connections_tests "[cp07]"`.
+
+1. Verify distinct classification and actionable recovery text for HTTP `401`, `403`, `429` (honoring `Retry-After`), `503`, TLS errors, timeouts, and cross-origin redirect blocks.
+
+**Pass when** Every failure class yields clear recovery guidance, Stop cancels promptly, and the app never auto-switches providers or replays edits.
+
+### CP-08 · Responsive AI Connections UI & 1,000-model scale at 1280 × 720 and high DPI
+
+**P0 | Setup.** `ms_ai_connections_tests "[cp08]"` + headless screenshots (`27-co-producer-local-model.png`, `28-co-producer-claude.png`, `125-ai-connections-{studio-night,paper-atelier}.png`).
+
+1. Populate `1,000` models including very long IDs and duplicate display labels, resize to compact (`640 × 520`), standard (`760 × 620`), and wide (`960 × 680`) viewports, filter by search, select a row, type an unlisted manual ID, and verify pinned header/footer controls remain visible and non-overlapping.
+
+**Pass when** All controls stay within bounds at `1280 × 720` and high DPI, 1,000-entry search/selection works smoothly, and screenshots show zero credentials.
+
+### CP-09 · Shared entry points (`Co-Producer → Settings` & `Setup → Co-Producer`) and audio non-interference
+
+**P1 | Setup.** Open both **Co-Producer** panel and **Setup → Co-Producer** during playback.
+
+1. Switch active profile or edit settings from either entry point and verify the other entry point updates live via `AssistantConnectionsStore::Listener`.
+2. Verify connection edits and tests perform zero audio-thread work and never alter the active song.
+
+**Pass when** Both entry points stay live-synchronized without restart and playback remains glitch-free.
+
+### CP-10 · End-to-end reversible song edit with verified profile + single-step Undo
+
+**P0 | Setup.** Disposable song at `120 BPM` with verified mock profile (`studio/voice:v2`, `ms_ai_connections_tests "[cp10]"` and `"[acceptance]"`), plus optional live provider check when user credentials are available.
+
+1. Send a small reversible edit (`"Set tempo to 128 BPM"`), verify the outgoing request uses exact `studio/voice:v2`, confirm `set_song` executes exactly once (`128 BPM`), and verify single-step Undo (`Ctrl+Z`) restores `120 BPM`.
+2. Switch back to Profile A in one selection and verify Profile A's original configuration is unchanged and zero prior chat/song data went to Profile B during setup.
+
+**Pass when** Verified profile executes the edit once with exact model ID, Undo restores the original song cleanly, and profile switching isolates conversation wire state.
 
 ## EP Add Effect Picker (ADR-0167)
 

@@ -634,3 +634,20 @@ TEST_CASE ("A key is never sent over plain http to another computer", "[assistan
     s.apiKey = {};                              // nothing secret to send
     CHECK (s.checkUrl().isEmpty());
 }
+
+TEST_CASE ("CP-02 baseline: listModels rejects HTTP 200 HTML/malformed JSON and chatUrl avoids duplicating endpoint", "[assistant][local][connections]")
+{
+    MockServer htmlServer ([] (const MockServer::Request&) -> MockServer::Reply
+    {
+        return { 200, "text/html", "<html><body>Welcome</body></html>" };
+    });
+    LocalModelSettings s;
+    s.baseUrl = htmlServer.baseUrl();
+    juce::StringArray models;
+    CHECK (LocalModelClient::listModels (s, models).isNotEmpty());
+
+    LocalModelSettings pasted;
+    pasted.baseUrl = "http://localhost:11434/v1/chat/completions";
+    CHECK (pasted.chatUrl() == "http://localhost:11434/v1/chat/completions");
+    CHECK (pasted.modelsUrl() == "http://localhost:11434/v1/models");
+}

@@ -187,6 +187,11 @@ add_executable(ms_effect_picker_tests app/EffectPickerTests.cpp)
 target_link_libraries(ms_effect_picker_tests PRIVATE ms_effect_picker Catch2::Catch2WithMain)
 catch_discover_tests(ms_effect_picker_tests)
 
+# Co-Producer AI Connections: profiles, manual model IDs, mock server acceptance, race safety & UI (ADR-0168).
+add_executable(ms_ai_connections_tests app/AiConnectionsTests.cpp)
+target_link_libraries(ms_ai_connections_tests PRIVATE ms_ai_connections_ui ms_assistant_store ms_assistant ms_model Catch2::Catch2WithMain)
+catch_discover_tests(ms_ai_connections_tests)
+
 # Measured checks for "Test Scripts Music Studio DAW.md", one test per script case (tag [qa]).
 # Video cases read fixtures from $MS_QA_VIDEO and skip without FFmpeg; MS_QA_OUT collects measurements.
 add_executable(ms_qa_tests qa/QaScriptTests.cpp)

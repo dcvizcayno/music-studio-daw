@@ -252,3 +252,16 @@ TEST_CASE ("Mid-chat provider switching strips foreign wire blocks safely betwee
         REQUIRE_FALSE (assistantContent[0].hasProperty ("thoughtSignature"));
     }
 }
+
+TEST_CASE ("CP-01 baseline: Gemini normalizes single models/ prefix and omits provider-default thinkingConfig", "[assistant][gemini][connections]")
+{
+    GeminiSettings s;
+    s.model = "models/gemini-2.5-pro-preview";
+    s.thinkingLevel = {};   // Provider default
+    CHECK (s.streamUrl() == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro-preview:streamGenerateContent?alt=sse");
+
+    ModelRequest req;
+    req.messages = { { Message::Role::user, { Block::makeText ("hi") } } };
+    const auto json = juce::JSON::parse (GeminiClient::buildRequestBody (req, s));
+    CHECK_FALSE (json["generationConfig"].hasProperty ("thinkingConfig"));
+}

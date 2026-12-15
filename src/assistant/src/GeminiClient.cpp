@@ -84,19 +84,8 @@ namespace ms::assistant
 
         juce::String sanitizeModelId (const juce::String& raw)
         {
-            const auto trimmed = raw.trim();
-            if (trimmed.isEmpty() || trimmed.contains (".."))
-                return "gemini-4-neon";
-            juce::String clean;
-            for (const auto ch : trimmed)
-            {
-                const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-                             || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.';
-                if (! ok)
-                    return "gemini-4-neon";
-                clean << ch;
-            }
-            return clean.isNotEmpty() ? clean : juce::String ("gemini-4-neon");
+            const auto norm = GeminiSettings::normalizedModelId (raw);
+            return norm.isNotEmpty() ? norm : juce::String ("gemini-4-neon");
         }
 
         var toolResultResponseObject (const Block& b)
@@ -115,12 +104,44 @@ namespace ms::assistant
         }
     }
 
-    juce::String GeminiSettings::streamUrl() const
+    juce::String GeminiSettings::normalizedModelId (const juce::String& raw)
+    {
+        auto m = raw.trim();
+        if (m.startsWith ("models/"))
+            m = m.substring (7);
+        if (m.isEmpty() || m.contains (".."))
+            return {};
+        for (const auto ch : m)
+        {
+            const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+                         || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == ':';
+            if (! ok)
+                return {};
+        }
+        return m;
+    }
+
+    juce::String GeminiSettings::validateModelId (const juce::String& raw)
+    {
+        const auto trimmed = raw.trim();
+        if (trimmed.isEmpty())
+            return "Enter a Gemini model ID (for example gemini-4-neon or models/gemini-2.5-pro).";
+        if (normalizedModelId (trimmed).isEmpty())
+            return "Gemini model ID contains invalid characters or an extra path segment.";
+        return {};
+    }
+
+    juce::String GeminiSettings::modelsUrl() const
     {
         auto root = baseUrl.trim().trimCharactersAtEnd ("/");
         if (root.isEmpty())
             root = "https://generativelanguage.googleapis.com/v1beta/models";
-        return root + "/" + sanitizeModelId (model) + ":streamGenerateContent?alt=sse";
+        return root;
+    }
+
+    juce::String GeminiSettings::streamUrl() const
+    {
+        return modelsUrl() + "/" + sanitizeModelId (model) + ":streamGenerateContent?alt=sse";
     }
 
     // ------------------------------------------------------------------------- SSE stream parser
@@ -449,10 +470,13 @@ namespace ms::assistant
         put (body, "contents", contents);
 
         auto genConfig = obj();
-        put (genConfig, "maxOutputTokens", maxOutputTokens);
-        auto thinking = obj();
-        put (thinking, "thinkingLevel", normalizedThinkingLevel (s.thinkingLevel));
-        put (genConfig, "thinkingConfig", thinking);
+        put (genConfig, "maxOutputTokens", s.maxOutputTokensOverride > 0 ? s.maxOutputTokensOverride : maxOutputTokens);
+        if (s.thinkingLevel.trim().isNotEmpty())
+        {
+            auto thinking = obj();
+            put (thinking, "thinkingLevel", normalizedThinkingLevel (s.thinkingLevel));
+            put (genConfig, "thinkingConfig", thinking);
+        }
         put (body, "generationConfig", genConfig);
 
         return juce::JSON::toString (body, true);
@@ -476,8 +500,13 @@ namespace ms::assistant
         if (safeKey.isEmpty())
             return { {}, false, false, "Add your Gemini API key in Assistant settings first." };
 
+        if (const auto modelErr = GeminiSettings::validateModelId (settings.model); modelErr.isNotEmpty())
+            return { {}, false, false, modelErr };
+
         const auto endpoint = settings.streamUrl();
-        if (! endpoint.startsWithIgnoreCase ("https://"))
+        const bool loopbackTest = settings.allowLoopbackHttpForTests
+                               && (endpoint.startsWithIgnoreCase ("http://127.0.0.1") || endpoint.startsWithIgnoreCase ("http://localhost"));
+        if (! endpoint.startsWithIgnoreCase ("https://") && ! loopbackTest)
             return { {}, false, false, "Gemini API requests require an https:// address so your API key is encrypted in transit." };
 
         const auto body = buildRequestBody (request, settings);
@@ -486,6 +515,7 @@ namespace ms::assistant
         headers << "Content-Type: application/json\r\n"
                 << "x-goog-api-key: " << safeKey;
 
+        const int timeout = settings.timeoutMs > 0 ? settings.timeoutMs : 120000;
         constexpr int attempts = 3;
         ModelResponse last;
         for (int attempt = 0; attempt < attempts; ++attempt)
@@ -498,7 +528,7 @@ namespace ms::assistant
                               .withPOSTData (body)
                               .createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
                                                       .withExtraHeaders (headers)
-                                                      .withConnectionTimeoutMs (120000)
+                                                      .withConnectionTimeoutMs (timeout)
                                                       .withStatusCode (&status)
                                                       .withProgressCallback ([&cancel] (int, int) { return ! cancel.load(); }));
 
