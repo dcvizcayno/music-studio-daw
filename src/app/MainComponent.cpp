@@ -42,6 +42,7 @@
 #include "views/FrequencyView.h"
 #include "views/MrAutoPitchView.h"
 #include "views/MrVocalRiderView.h"
+#include "views/MrAmpView.h"
 #include "views/StudioEqView.h"
 #include "views/VocalHarmonyView.h"
 #include "views/VocalPitchEditorView.h"
@@ -4875,6 +4876,65 @@ namespace ms::app
             }
             (void) tempDir.deleteRecursively();
             setLook (lookBefore, false);
+        }
+
+        // F07 · Cabinet IR A/B (ADR-0159): Mr Amp in User IR A/B mode with two loaded WAV IR slots, alignment shift & A/B blend.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            const auto irDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-f07-shot-irs");
+            (void) irDir.deleteRecursively();
+            (void) irDir.createDirectory();
+            auto writeShotIr = [&irDir] (const juce::String& name, int impulseAt)
+            {
+                const auto f = irDir.getChildFile (name);
+                juce::AudioBuffer<float> buf (1, 256);
+                buf.clear();
+                buf.setSample (0, impulseAt, 1.0f);
+                juce::WavAudioFormat wav;
+                if (std::unique_ptr<juce::OutputStream> out = f.createOutputStream())
+                    if (auto w = wav.createWriterFor (out, juce::AudioFormatWriterOptions {}.withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (24)))
+                        w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
+                return f;
+            };
+            const auto irA = writeShotIr ("4x12_V30_SM57_CapEdge.wav", 6);
+            const auto irB = writeShotIr ("4x12_Greenback_R121.wav", 24);
+
+            studio.project() = model::Project();
+            studio.project().bpm = 120.0;
+            const auto trId = studio.project().addTrack ("Rhythm Guitar", model::TrackKind::audio);
+            const auto* tr = studio.project().findTrack (trId);
+            const int ch = tr != nullptr ? tr->mixerChannel : 0;
+            const auto ampId = studio.project().addEffect (ch, "mrAmp");
+            if (auto* fx = studio.project().findEffect (ampId))
+            {
+                fx->params["mode"]       = 1.0f;
+                fx->params["drive"]      = 0.58f;
+                fx->params["cabMode"]    = 1.0f;
+                fx->params["irBlend"]    = 0.35f;
+                fx->params["irAlign"]    = 1.0f;
+                fx->params["irTrimDb"]   = 1.5f;
+                fx->params["oversample"] = 1.0f;
+                fx->irPathA = irA.getFullPathName().toStdString();
+                fx->irPathB = irB.getFullPathName().toStdString();
+            }
+            studio.changed();
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                MrAmpView view (studio, ampId);
+                view.setSize (MrAmpView::baseWidth, MrAmpView::baseHeight);
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot (juce::String ("117-cabinet-ir-ab-") + id);
+                removeChildComponent (&view);
+            }
+
+            (void) irDir.deleteRecursively();
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
         }
 
         if (offline)

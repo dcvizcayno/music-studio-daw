@@ -481,6 +481,8 @@ namespace ms::model
         /** Editor GUI scale factor (0.5..2.0) for scalable built-in editors such as MrTone EQ
             (ADR-0123); 0 = use default scale. Preserved when duplicating an effect. */
         float windowScale = 0.0f;
+        /** Optional user cabinet WAV impulse response paths for Mr Amp User IR A/B (ADR-0159). */
+        std::string irPathA, irPathB;
 
         [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
     };

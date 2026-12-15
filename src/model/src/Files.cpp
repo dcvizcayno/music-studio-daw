@@ -62,6 +62,12 @@ namespace ms::model::files
         }
         if (p.video)
             visitPath (p.video->file, visit);
+        for (auto& ch : p.mixer)
+            for (auto& fx : ch.effects)
+            {
+                visitPath (fx.irPathA, visit);
+                visitPath (fx.irPathB, visit);
+            }
     }
 
     std::vector<std::string> paths (const Project& p)

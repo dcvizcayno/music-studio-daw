@@ -1,3 +1,4 @@
+#include <ms/dsp/MrAmp.h>
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
@@ -2540,6 +2541,77 @@ TEST_CASE ("AudioAsset populates per-channel and mono min/max/RMS peaks for RAM 
         CHECK (asset->streamedBytes > 0);
         verifyPeaks (*asset);
     }
+
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("F07 Mr Amp User IR A/B loads WAV off the audio thread, reports missing IR, and relinks cleanly", "[player][mrAmp][f07]")
+{
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-f07-ir-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+
+    auto writeImpulseWav = [&folder] (const juce::String& name, int impulseAt, double wavSr)
+    {
+        const auto f = folder.getChildFile (name);
+        juce::AudioBuffer<float> buf (1, 256);
+        buf.clear();
+        buf.setSample (0, impulseAt, 1.0f);
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> out = f.createOutputStream();
+        REQUIRE (out != nullptr);
+        auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions {}.withSampleRate (wavSr).withNumChannels (1).withBitsPerSample (24));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples()));
+        return f;
+    };
+
+    const auto irA = writeImpulseWav ("ir_a.wav", 4, 48000.0);
+    const auto irB = writeImpulseWav ("ir_b_shifted.wav", 18, 48000.0);
+
+    model::Project song;
+    song.mixer.emplace_back();
+    song.mixer.back().name = "Guitar";
+    const int ch = static_cast<int> (song.mixer.size()) - 1;
+    const auto ampId = song.addEffect (ch, "mrAmp");
+    auto* amp = song.findEffect (ampId);
+    REQUIRE (amp != nullptr);
+    amp->params["cabMode"] = 1.0f;
+    amp->params["irBlend"] = 0.5f;
+    amp->params["irAlign"] = 1.0f;
+    amp->irPathA = folder.getChildFile ("missing_ir_a.wav").getFullPathName().toStdString();
+    amp->irPathB = irB.getFullPathName().toStdString();
+
+    engine::ProjectPlayer player;
+    player.prepare (48000.0, 256);
+    player.setProject (song);
+
+    // Missing Slot A is reported cleanly and does not crash or prevent playback.
+    const auto problems = player.problems();
+    bool reportedMissing = false;
+    for (const auto& p : problems)
+        if (p.find ("User IR A is missing") != std::string::npos)
+            reportedMissing = true;
+    CHECK (reportedMissing);
+    const auto* running = player.builtInEffect (ampId);
+    REQUIRE (running != nullptr);
+    auto info = dsp::mrAmp::installedBankInfo (*running);
+    CHECK (! info.hasA);
+    CHECK (info.hasB);
+
+    // Render audio while missing -> stays finite and safe.
+    player.play();
+    const auto safeRender = render (player, 4);
+    for (float s : safeRender.left)
+        CHECK (std::isfinite (s));
+
+    // Relink Slot A to valid WAV -> off-audio-thread preparation aligns shifted Slot B (+14 smp) immediately!
+    amp->irPathA = irA.getFullPathName().toStdString();
+    player.setProject (song);
+    CHECK (player.problems().empty());
+    info = dsp::mrAmp::installedBankInfo (*running);
+    CHECK (info.hasA);
+    CHECK (info.hasB);
+    CHECK (info.alignmentShiftSamples == 14);
 
     folder.deleteRecursively();
 }

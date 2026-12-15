@@ -6,13 +6,225 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <mutex>
 
 namespace ms::dsp::mrAmp
 {
+    struct PreparedIrBank
+    {
+        IrBankInfo info {};
+        std::array<bool, 2> hasSlot { false, false };
+        std::array<int, 2> numParts { 0, 0 };
+        std::array<int, 2> part0Len { 0, 0 };
+        // [slot][ch][tap]
+        std::array<std::array<std::array<float, irPartSize>, 2>, 2> part0 {};
+        // [slot][ch][part][2*k] (partitions 1..irMaxParts-1)
+        std::array<std::array<std::array<std::array<float, irFftSize * 2>, irMaxParts>, 2>, 2> partSpec {};
+    };
+
     namespace
     {
+        constexpr double kPi    = 3.14159265358979323846;
         constexpr double kTwoPi = 6.28318530717958647692;
+
+        /** Zero-allocation iterative radix-2 FFT / IFFT of fixed length irFftSize (512).
+            `buf` holds 512 interleaved complex pairs [re0, im0, re1, im1, ...]. */
+        void fft512 (std::array<float, irFftSize * 2>& buf, bool inverse) noexcept
+        {
+            constexpr int N = irFftSize;
+            for (int i = 1, j = 0; i < N; ++i)
+            {
+                int bit = N >> 1;
+                for (; (j & bit) != 0; bit >>= 1)
+                    j ^= bit;
+                j ^= bit;
+                if (i < j)
+                {
+                    std::swap (buf[static_cast<size_t> (2 * i)],     buf[static_cast<size_t> (2 * j)]);
+                    std::swap (buf[static_cast<size_t> (2 * i + 1)], buf[static_cast<size_t> (2 * j + 1)]);
+                }
+            }
+
+            const double dir = inverse ? 1.0 : -1.0;
+            for (int len = 2; len <= N; len <<= 1)
+            {
+                const int half = len >> 1;
+                const double ang = dir * kTwoPi / static_cast<double> (len);
+                const float wLenRe = static_cast<float> (std::cos (ang));
+                const float wLenIm = static_cast<float> (std::sin (ang));
+
+                for (int i = 0; i < N; i += len)
+                {
+                    float wRe = 1.0f;
+                    float wIm = 0.0f;
+                    for (int j = 0; j < half; ++j)
+                    {
+                        const size_t u = static_cast<size_t> (2 * (i + j));
+                        const size_t v = static_cast<size_t> (2 * (i + j + half));
+                        const float vRe = buf[v] * wRe - buf[v + 1] * wIm;
+                        const float vIm = buf[v] * wIm + buf[v + 1] * wRe;
+                        const float uRe = buf[u];
+                        const float uIm = buf[u + 1];
+                        buf[u]     = uRe + vRe;
+                        buf[u + 1] = uIm + vIm;
+                        buf[v]     = uRe - vRe;
+                        buf[v + 1] = uIm - vIm;
+
+                        const float nextRe = wRe * wLenRe - wIm * wLenIm;
+                        wIm = wRe * wLenIm + wIm * wLenRe;
+                        wRe = nextRe;
+                    }
+                }
+            }
+
+            if (inverse)
+            {
+                constexpr float scale = 1.0f / static_cast<float> (N);
+                for (auto& v : buf)
+                    v *= scale;
+            }
+        }
+
+        /** Windowed-sinc resampler preserving unity impulse energy (scales by srcSr / dstSr). */
+        std::vector<float> resampleIrChannel (const std::vector<float>& src, double srcSr, double dstSr)
+        {
+            if (src.empty())
+                return {};
+            if (srcSr <= 0.0) srcSr = dstSr;
+            if (dstSr <= 0.0) dstSr = 48000.0;
+
+            if (std::abs (srcSr - dstSr) < 1.0e-3)
+            {
+                const size_t n = std::min (src.size(), static_cast<size_t> (maxIrSamples));
+                std::vector<float> out (n);
+                for (size_t i = 0; i < n; ++i)
+                    out[i] = std::isfinite (src[i]) ? std::clamp (src[i], -32.0f, 32.0f) : 0.0f;
+                return out;
+            }
+
+            const double ratio = dstSr / srcSr;
+            const size_t outLen = std::min<size_t> (
+                static_cast<size_t> (maxIrSamples),
+                std::max<size_t> (1, static_cast<size_t> (std::ceil (static_cast<double> (src.size()) * ratio))));
+
+            constexpr int halfWidth = 8;
+            const double cutoff = std::min (1.0, ratio);   // anti-alias when downsampling
+            const double gainScale = (srcSr / dstSr) * cutoff;
+
+            std::vector<float> out (outLen, 0.0f);
+            for (size_t i = 0; i < outLen; ++i)
+            {
+                const double srcPos = static_cast<double> (i) / ratio;
+                const int centre = static_cast<int> (std::floor (srcPos));
+                double sum = 0.0;
+                for (int k = centre - halfWidth + 1; k <= centre + halfWidth; ++k)
+                {
+                    if (k < 0 || k >= static_cast<int> (src.size()))
+                        continue;
+                    const double d = srcPos - static_cast<double> (k);
+                    const double x = d * cutoff;
+                    const double sinc = std::abs (x) < 1.0e-9 ? 1.0 : std::sin (kPi * x) / (kPi * x);
+                    const double u = (d + static_cast<double> (halfWidth)) / static_cast<double> (2 * halfWidth);
+                    const double win = (u >= 0.0 && u <= 1.0)
+                        ? (0.42 - 0.5 * std::cos (kTwoPi * u) + 0.08 * std::cos (2.0 * kTwoPi * u))
+                        : 0.0;
+                    const float s = src[static_cast<size_t> (k)];
+                    if (std::isfinite (s))
+                        sum += static_cast<double> (s) * sinc * win;
+                }
+                out[i] = static_cast<float> (std::clamp (sum * gainScale, -32.0, 32.0));
+            }
+            return out;
+        }
+
+        int measureAlignmentLag (const std::vector<float>& aL, const std::vector<float>& aR,
+                                 const std::vector<float>& bL, const std::vector<float>& bR)
+        {
+            const size_t lenA = std::max (aL.size(), aR.size());
+            const size_t lenB = std::max (bL.size(), bR.size());
+            if (lenA == 0 || lenB == 0)
+                return 0;
+
+            auto monoAt = [] (const std::vector<float>& l, const std::vector<float>& r, size_t i) -> double
+            {
+                const double lv = i < l.size() ? static_cast<double> (l[i]) : 0.0;
+                const double rv = i < r.size() ? static_cast<double> (r[i]) : lv;
+                return 0.5 * (lv + rv);
+            };
+
+            const int maxLag = std::min<int> (512, static_cast<int> (std::max (lenA, lenB)) - 1);
+            if (maxLag <= 0)
+                return 0;
+
+            int bestLag = 0;
+            double bestCorr = -1.0e30;
+            for (int lag = -maxLag; lag <= maxLag; ++lag)
+            {
+                double corr = 0.0;
+                const int startN = std::max (0, -lag);
+                const int endN = std::min (static_cast<int> (lenA), static_cast<int> (lenB) - lag);
+                for (int n = startN; n < endN; ++n)
+                    corr += monoAt (aL, aR, static_cast<size_t> (n))
+                          * monoAt (bL, bR, static_cast<size_t> (n + lag));
+                if (corr > bestCorr + 1.0e-12
+                    || (std::abs (corr - bestCorr) <= 1.0e-12 && std::abs (lag) < std::abs (bestLag)))
+                {
+                    bestCorr = corr;
+                    bestLag = lag;
+                }
+            }
+            return bestCorr > 1.0e-9 ? bestLag : 0;
+        }
+
+        std::vector<float> shiftChannel (const std::vector<float>& src, int lag)
+        {
+            if (src.empty() || lag == 0)
+                return src;
+            const int n = static_cast<int> (src.size());
+            const int outN = std::min (maxIrSamples, std::max (n, n - lag));
+            std::vector<float> out (static_cast<size_t> (std::max (1, outN)), 0.0f);
+            for (int i = 0; i < static_cast<int> (out.size()); ++i)
+            {
+                const int srcIdx = i + lag;
+                if (srcIdx >= 0 && srcIdx < n)
+                    out[static_cast<size_t> (i)] = src[static_cast<size_t> (srcIdx)];
+            }
+            return out;
+        }
+
+        void populateSlot (PreparedIrBank& bank, int slot,
+                           const std::vector<float>& chL, const std::vector<float>& chR)
+        {
+            const size_t len = std::min<size_t> (static_cast<size_t> (maxIrSamples), std::max (chL.size(), chR.size()));
+            if (len == 0)
+                return;
+
+            bank.hasSlot[static_cast<size_t> (slot)] = true;
+            bank.part0Len[static_cast<size_t> (slot)] = static_cast<int> (std::min<size_t> (len, static_cast<size_t> (irPartSize)));
+            const int parts = static_cast<int> ((len + static_cast<size_t> (irPartSize) - 1) / static_cast<size_t> (irPartSize));
+            bank.numParts[static_cast<size_t> (slot)] = std::min (parts, irMaxParts);
+
+            const std::vector<float>* chans[2] = { &chL, chR.empty() ? &chL : &chR };
+            for (size_t c = 0; c < 2; ++c)
+            {
+                const auto& src = *chans[c];
+                for (int k = 0; k < bank.part0Len[static_cast<size_t> (slot)]; ++k)
+                    bank.part0[static_cast<size_t> (slot)][c][static_cast<size_t> (k)] =
+                        static_cast<size_t> (k) < src.size() ? src[static_cast<size_t> (k)] : 0.0f;
+
+                for (int p = 1; p < bank.numParts[static_cast<size_t> (slot)]; ++p)
+                {
+                    std::array<float, irFftSize * 2> buf {};
+                    const size_t base = static_cast<size_t> (p * irPartSize);
+                    for (int k = 0; k < irPartSize && base + static_cast<size_t> (k) < src.size(); ++k)
+                        buf[static_cast<size_t> (2 * k)] = src[base + static_cast<size_t> (k)];
+                    fft512 (buf, false);
+                    bank.partSpec[static_cast<size_t> (slot)][c][static_cast<size_t> (p)] = buf;
+                }
+            }
+        }
 
         [[nodiscard]] float sanitize (float x) noexcept
         {
@@ -73,6 +285,9 @@ namespace ms::dsp::mrAmp
                 driveGlide.prepare (sampleRate, 5.0f);
                 outGlide.prepare (sampleRate, 5.0f);
                 cabMixGlide.prepare (sampleRate, 5.0f);
+                irModeGlide.prepare (sampleRate, 5.0f);
+                irBlendGlide.prepare (sampleRate, 5.0f);
+                irTrimGlide.prepare (sampleRate, 5.0f);
                 cachedMode = -1;
                 cachedCab = -1;
                 cachedBass = cachedMid = cachedTreble = cachedPres = -1.0e6f;
@@ -90,10 +305,44 @@ namespace ms::dsp::mrAmp
                 for (auto& ch : postDc) ch.reset();
                 for (auto& ch : toneStack) for (auto& b : ch) b.clear();
                 for (auto& ch : cabFilters) for (auto& b : ch) b.clear();
+                for (auto& xf : irXFrame) xf.fill (0.0f);
+                for (auto& chFdl : irFdl) for (auto& f : chFdl) f.fill (0.0f);
+                for (auto& slotOut : irTailOut) for (auto& chOut : slotOut) chOut.fill (0.0f);
+                irBlockPos = 0;
+                irFdlHead = 0;
                 inGlide.reset();
                 driveGlide.reset();
                 outGlide.reset();
                 cabMixGlide.reset();
+                irModeGlide.reset();
+                irBlendGlide.reset();
+                irTrimGlide.reset();
+            }
+
+            void installIrBank (std::shared_ptr<const PreparedIrBank> bank)
+            {
+                const std::lock_guard<std::mutex> g (irPublishMutex);
+                const PreparedIrBank* ptr = bank.get();
+                if (bank != nullptr)
+                    ownedBanks.push_back (std::move (bank));
+                activeBank.store (ptr, std::memory_order_release);
+                // Safe retirement: keep the active bank plus any bank still seen by the audio thread.
+                const PreparedIrBank* ack = audioAckBank.load (std::memory_order_acquire);
+                if (ownedBanks.size() > 8)
+                {
+                    ownedBanks.erase (
+                        std::remove_if (ownedBanks.begin(), ownedBanks.end(),
+                                        [ptr, ack] (const std::shared_ptr<const PreparedIrBank>& b)
+                                        {
+                                            return b.get() != ptr && b.get() != ack;
+                                        }),
+                        ownedBanks.end());
+                }
+            }
+
+            [[nodiscard]] IrBankInfo currentBankInfo() const noexcept
+            {
+                return bankInfo (activeBank.load (std::memory_order_acquire));
             }
 
             int latencySamples() const noexcept override
@@ -110,6 +359,13 @@ namespace ms::dsp::mrAmp
                 const bool useOs = param (oversampleIndex) >= 0.5f;
                 const int cabModel = std::clamp (static_cast<int> (std::lround (param (cabModelIndex))), 0, 3);
                 const float cabMixTarget = param (cabBypassIndex) >= 0.5f ? 0.0f : 1.0f;
+                const float irModeTarget = param (cabModeIndex) >= 0.5f ? 1.0f : 0.0f;
+                const float irBlendTarget = std::clamp (param (irBlendIndex), 0.0f, 1.0f);
+                const float irTrimTarget = dbToGain (std::clamp (param (irTrimIndex), -18.0f, 18.0f));
+
+                const PreparedIrBank* bank = activeBank.load (std::memory_order_acquire);
+                audioAckBank.store (bank, std::memory_order_release);
+                const bool hasAnyIr = bank != nullptr && (bank->hasSlot[0] || bank->hasSlot[1]);
 
                 if (useOs != lastOversample)
                 {
@@ -135,6 +391,12 @@ namespace ms::dsp::mrAmp
                     const float drive = driveGlide.next (driveTarget);
                     const float outGain = outGlide.next (outTarget);
                     const float cabMix = cabMixGlide.next (cabMixTarget);
+                    const float irMode = irModeGlide.next (irModeTarget);
+                    const float irBlend = irBlendGlide.next (irBlendTarget);
+                    const float irTrim = irTrimGlide.next (irTrimTarget);
+
+                    const int pos = irBlockPos;
+                    const bool runIr = hasAnyIr && (irMode > 1.0e-5f || irModeTarget > 0.5f);
 
                     for (int c = 0; c < 2; ++c)
                     {
@@ -166,18 +428,120 @@ namespace ms::dsp::mrAmp
                         for (auto& b : toneStack[ch])
                             x = b.run (x);
 
-                        // Original built-in speaker cabinet filter with click-free Cab Bypass crossfade
-                        float cabOut = x;
+                        // Built-in speaker cabinet filter (always kept warm so switching is click-free,
+                        // and weighted strictly 0 when User IR mode is active to prevent double cabinet processing).
+                        float builtInCab = x;
                         for (auto& b : cabFilters[ch])
-                            cabOut = b.run (cabOut);
+                            builtInCab = b.run (builtInCab);
 
-                        const float finalSample = (x * (1.0f - cabMix) + cabOut * cabMix) * outGain;
+                        // Zero-latency User Cabinet IR A/B convolver (always fed xFrame so transitions are clean).
+                        irXFrame[ch][static_cast<size_t> (irPartSize + pos)] = x;
+                        float userCab = x;
+                        if (runIr)
+                        {
+                            float yA = 0.0f;
+                            float yB = 0.0f;
+                            if (bank->hasSlot[0])
+                            {
+                                const int p0 = bank->part0Len[0];
+                                const auto& taps = bank->part0[0][ch];
+                                const auto& xf = irXFrame[ch];
+                                float acc = irTailOut[0][ch][static_cast<size_t> (pos)];
+                                for (int k = 0; k < p0; ++k)
+                                    acc += taps[static_cast<size_t> (k)] * xf[static_cast<size_t> (irPartSize + pos - k)];
+                                yA = acc;
+                            }
+                            if (bank->hasSlot[1])
+                            {
+                                const int p0 = bank->part0Len[1];
+                                const auto& taps = bank->part0[1][ch];
+                                const auto& xf = irXFrame[ch];
+                                float acc = irTailOut[1][ch][static_cast<size_t> (pos)];
+                                for (int k = 0; k < p0; ++k)
+                                    acc += taps[static_cast<size_t> (k)] * xf[static_cast<size_t> (irPartSize + pos - k)];
+                                yB = acc;
+                            }
+                            if (bank->hasSlot[0] && bank->hasSlot[1])
+                                userCab = (yA * (1.0f - irBlend) + yB * irBlend) * irTrim;
+                            else if (bank->hasSlot[0])
+                                userCab = yA * irTrim;
+                            else if (bank->hasSlot[1])
+                                userCab = yB * irTrim;
+                        }
+
+                        // Select Built-in OR User IR (never cascaded -> zero double cabinet processing).
+                        const float activeCab = builtInCab * (1.0f - irMode) + userCab * irMode;
+                        const float finalSample = (x * (1.0f - cabMix) + activeCab * cabMix) * outGain;
                         io[c][i] = sanitize (finalSample);
+                    }
+
+                    ++irBlockPos;
+                    if (irBlockPos == irPartSize)
+                    {
+                        advanceIrFftBlock (runIr ? bank : nullptr);
+                        irBlockPos = 0;
                     }
                 }
             }
 
         private:
+            void advanceIrFftBlock (const PreparedIrBank* bank) noexcept
+            {
+                const int head = irFdlHead;
+                const bool needFft = bank != nullptr && (bank->numParts[0] > 1 || bank->numParts[1] > 1);
+
+                for (size_t ch = 0; ch < 2; ++ch)
+                {
+                    if (needFft)
+                    {
+                        auto& spec = irFdl[ch][static_cast<size_t> (head)];
+                        for (int k = 0; k < irFftSize; ++k)
+                        {
+                            spec[static_cast<size_t> (2 * k)]     = irXFrame[ch][static_cast<size_t> (k)];
+                            spec[static_cast<size_t> (2 * k + 1)] = 0.0f;
+                        }
+                        fft512 (spec, false);
+
+                        for (size_t slot = 0; slot < 2; ++slot)
+                        {
+                            const int parts = bank->numParts[slot];
+                            if (! bank->hasSlot[slot] || parts <= 1)
+                            {
+                                irTailOut[slot][ch].fill (0.0f);
+                                continue;
+                            }
+                            irFftScratch.fill (0.0f);
+                            for (int p = 1; p < parts; ++p)
+                            {
+                                const int idx = (head - (p - 1) + irMaxParts) % irMaxParts;
+                                const auto& xSpec = irFdl[ch][static_cast<size_t> (idx)];
+                                const auto& hSpec = bank->partSpec[slot][ch][static_cast<size_t> (p)];
+                                for (int k = 0; k < irFftSize; ++k)
+                                {
+                                    const size_t re = static_cast<size_t> (2 * k);
+                                    const size_t im = re + 1;
+                                    irFftScratch[re] += xSpec[re] * hSpec[re] - xSpec[im] * hSpec[im];
+                                    irFftScratch[im] += xSpec[re] * hSpec[im] + xSpec[im] * hSpec[re];
+                                }
+                            }
+                            fft512 (irFftScratch, true);
+                            for (int r = 0; r < irPartSize; ++r)
+                                irTailOut[slot][ch][static_cast<size_t> (r)] = irFftScratch[static_cast<size_t> (2 * (irPartSize + r))];
+                        }
+                    }
+                    else
+                    {
+                        irTailOut[0][ch].fill (0.0f);
+                        irTailOut[1][ch].fill (0.0f);
+                    }
+
+                    // Shift upper 256 samples to lower half for next overlap-save frame & direct FIR window.
+                    for (int k = 0; k < irPartSize; ++k)
+                        irXFrame[ch][static_cast<size_t> (k)] = irXFrame[ch][static_cast<size_t> (irPartSize + k)];
+                }
+
+                irFdlHead = (head + 1) % irMaxParts;
+            }
             float runAmpCore (float x, int mode, float drive, size_t ch) noexcept
             {
                 if (mode == 0)
@@ -318,7 +682,81 @@ namespace ms::dsp::mrAmp
             detail::Glide driveGlide {};
             detail::Glide outGlide {};
             detail::Glide cabMixGlide {};
+            detail::Glide irModeGlide {};
+            detail::Glide irBlendGlide {};
+            detail::Glide irTrimGlide {};
+
+            // Zero-allocation partitioned User IR A/B convolver state (ADR-0159)
+            std::array<std::array<float, irFftSize>, 2> irXFrame {};
+            std::array<std::array<std::array<float, irFftSize * 2>, irMaxParts>, 2> irFdl {};
+            std::array<std::array<std::array<float, irPartSize>, 2>, 2> irTailOut {};
+            std::array<float, irFftSize * 2> irFftScratch {};
+            int irBlockPos = 0;
+            int irFdlHead = 0;
+
+            std::mutex irPublishMutex;
+            std::vector<std::shared_ptr<const PreparedIrBank>> ownedBanks;
+            std::atomic<const PreparedIrBank*> activeBank { nullptr };
+            std::atomic<const PreparedIrBank*> audioAckBank { nullptr };
         };
+    }
+
+    std::shared_ptr<const PreparedIrBank> prepareUserIrPair (const RawIr& slotA,
+                                                             const RawIr& slotB,
+                                                             double targetSampleRate,
+                                                             bool autoAlign)
+    {
+        auto bank = std::make_shared<PreparedIrBank>();
+        const double sr = std::max (8000.0, targetSampleRate);
+        bank->info.sampleRate = sr;
+
+        std::vector<float> aL = resampleIrChannel (slotA.left, slotA.sampleRate, sr);
+        std::vector<float> aR = slotA.right.empty() ? aL : resampleIrChannel (slotA.right, slotA.sampleRate, sr);
+        std::vector<float> bL = resampleIrChannel (slotB.left, slotB.sampleRate, sr);
+        std::vector<float> bR = slotB.right.empty() ? bL : resampleIrChannel (slotB.right, slotB.sampleRate, sr);
+
+        int lag = 0;
+        if (autoAlign && ! aL.empty() && ! bL.empty())
+        {
+            lag = measureAlignmentLag (aL, aR, bL, bR);
+            if (lag != 0)
+            {
+                bL = shiftChannel (bL, lag);
+                bR = shiftChannel (bR, lag);
+            }
+        }
+
+        populateSlot (*bank, 0, aL, aR);
+        populateSlot (*bank, 1, bL, bR);
+
+        bank->info.hasA = bank->hasSlot[0];
+        bank->info.hasB = bank->hasSlot[1];
+        bank->info.lengthA = static_cast<int> (std::min<size_t> (aL.size(), static_cast<size_t> (maxIrSamples)));
+        bank->info.lengthB = static_cast<int> (std::min<size_t> (bL.size(), static_cast<size_t> (maxIrSamples)));
+        bank->info.alignmentShiftSamples = lag;
+        return bank;
+    }
+
+    IrBankInfo bankInfo (const PreparedIrBank* bank) noexcept
+    {
+        return bank != nullptr ? bank->info : IrBankInfo {};
+    }
+
+    void setUserIrBank (Effect& fx, std::shared_ptr<const PreparedIrBank> bank)
+    {
+        if (fx.type() != EffectType::mrAmp)
+            return;
+        if (auto* amp = dynamic_cast<MrAmp*> (&fx))
+            amp->installIrBank (std::move (bank));
+    }
+
+    IrBankInfo installedBankInfo (const Effect& fx) noexcept
+    {
+        if (fx.type() != EffectType::mrAmp)
+            return {};
+        if (const auto* amp = dynamic_cast<const MrAmp*> (&fx))
+            return amp->currentBankInfo();
+        return {};
     }
 
     const std::vector<ParamSpec>& specs()
@@ -335,7 +773,11 @@ namespace ms::dsp::mrAmp
                         "1x12 Open|2x12 Tweed|4x12 Vintage|4x12 Tight" },
             ParamSpec { "cabBypass",  "Cab bypass",      "",   0.0f,   1.0f,  0.0f, false, true },
             ParamSpec { "oversample", "4x oversampling", "",   0.0f,   1.0f,  1.0f, false, true },
-            ParamSpec { "outputDb",   "Output",          "dB", -24.0f, 12.0f, 0.0f }
+            ParamSpec { "outputDb",   "Output",          "dB", -24.0f, 12.0f, 0.0f },
+            ParamSpec { "cabMode",    "Cab mode",        "",   0.0f,   1.0f,  0.0f, false, false, "Built-in|User IR A/B" },
+            ParamSpec { "irBlend",    "IR A/B blend",    "%",  0.0f,   1.0f,  0.5f },
+            ParamSpec { "irAlign",    "IR align",        "",   0.0f,   1.0f,  1.0f, false, true },
+            ParamSpec { "irTrimDb",   "IR trim",         "dB", -18.0f, 18.0f, 0.0f }
         };
         return list;
     }

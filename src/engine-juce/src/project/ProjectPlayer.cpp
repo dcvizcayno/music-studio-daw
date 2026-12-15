@@ -10,6 +10,7 @@
 #include <ms/core/Paths.h>
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Interpolation.h>
+#include <ms/dsp/MrAmp.h>
 #include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/VocalRider.h>
 #include <ms/model/Articulations.h>
@@ -39,6 +40,42 @@ namespace ms::engine
 
         constexpr int midiBytesPerRuntime = 32768;   // dense chords, CCs and a panic fit without allocating (audit L2)
         constexpr double maxAudioFileSeconds = 30.0 * 60.0;
+        constexpr double maxIrFileSeconds = 2.0;
+
+        /** Reads a user cabinet WAV IR off the audio thread (F07, ADR-0159). */
+        dsp::mrAmp::RawIr loadRawIrFile (juce::AudioFormatManager& formats, const std::string& utf8Path, bool& missingOut)
+        {
+            missingOut = false;
+            dsp::mrAmp::RawIr out;
+            if (utf8Path.empty())
+                return out;
+            const juce::File file (juce::String::fromUTF8 (utf8Path.c_str()));
+            if (! file.existsAsFile())
+            {
+                missingOut = true;
+                return out;
+            }
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+            if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0 || reader->numChannels == 0)
+            {
+                missingOut = true;
+                return out;
+            }
+            const auto maxFrames = static_cast<juce::int64> (std::ceil (maxIrFileSeconds * reader->sampleRate));
+            const int frames = static_cast<int> (std::min<juce::int64> (reader->lengthInSamples, maxFrames));
+            const int channels = static_cast<int> (std::min<unsigned int> (2u, reader->numChannels));
+            juce::AudioBuffer<float> buf (channels, frames);
+            if (! reader->read (&buf, 0, frames, 0, true, channels > 1))
+            {
+                missingOut = true;
+                return out;
+            }
+            out.sampleRate = reader->sampleRate;
+            out.left.assign (buf.getReadPointer (0), buf.getReadPointer (0) + frames);
+            if (channels > 1)
+                out.right.assign (buf.getReadPointer (1), buf.getReadPointer (1) + frames);
+            return out;
+        }
 
         using StereoGain = model::StereoGain;
 
@@ -187,6 +224,11 @@ namespace ms::engine
         std::string type, pluginPath;
         std::unique_ptr<dsp::Effect> builtIn;
         std::string lastBuiltInState;
+        std::string irPathA, irPathB;
+        bool irAlign = true;
+        double irPreparedRate = 0.0;
+        dsp::mrAmp::RawIr cachedIrA, cachedIrB;
+        bool irMissingA = false, irMissingB = false;
         std::unique_ptr<HostedPlugin> plugin;
         bool prepared = false;
         bool bypassed = false;       // message thread (under runtimeMutex): latest bypass state
@@ -202,6 +244,13 @@ namespace ms::engine
             if (builtIn != nullptr)
             {
                 builtIn->prepare (sr, block);
+                if (builtIn->type() == dsp::EffectType::mrAmp
+                    && std::abs (irPreparedRate - sr) > 1.0e-3
+                    && (! cachedIrA.empty() || ! cachedIrB.empty()))
+                {
+                    dsp::mrAmp::setUserIrBank (*builtIn, dsp::mrAmp::prepareUserIrPair (cachedIrA, cachedIrB, sr, irAlign));
+                    irPreparedRate = sr;
+                }
                 prepared = true;
                 return;
             }
@@ -1059,6 +1108,45 @@ namespace ms::engine
                         && runtime->builtIn->type() == dsp::EffectType::mrVocalRider)
                     {
                         runtime->builtIn->setParam (dsp::vocalRider::modeIndex, 0.0f);
+                    }
+                    // Mr Amp User Cabinet IR A/B (F07, ADR-0159): load, resample & align strictly off the audio thread.
+                    if (runtime->builtIn->type() == dsp::EffectType::mrAmp)
+                    {
+                        const auto alignIt = fx.params.find ("irAlign");
+                        const bool alignNow = alignIt != fx.params.end() ? (alignIt->second >= 0.5f) : true;
+                        const auto cabModeIt = fx.params.find ("cabMode");
+                        const bool userIrMode = cabModeIt != fx.params.end() && cabModeIt->second >= 0.5f;
+                        const double targetSr = sampleRate > 0.0 ? sampleRate : 48000.0;
+                        const bool recoveredA = runtime->irMissingA && ! fx.irPathA.empty()
+                                             && juce::File (juce::String::fromUTF8 (fx.irPathA.c_str())).existsAsFile();
+                        const bool recoveredB = runtime->irMissingB && ! fx.irPathB.empty()
+                                             && juce::File (juce::String::fromUTF8 (fx.irPathB.c_str())).existsAsFile();
+
+                        if (fx.irPathA != runtime->irPathA || fx.irPathB != runtime->irPathB
+                            || alignNow != runtime->irAlign
+                            || std::abs (targetSr - runtime->irPreparedRate) > 1.0e-3
+                            || recoveredA || recoveredB)
+                        {
+                            if (fx.irPathA != runtime->irPathA || recoveredA)
+                            {
+                                runtime->irPathA = fx.irPathA;
+                                runtime->cachedIrA = loadRawIrFile (formats, fx.irPathA, runtime->irMissingA);
+                            }
+                            if (fx.irPathB != runtime->irPathB || recoveredB)
+                            {
+                                runtime->irPathB = fx.irPathB;
+                                runtime->cachedIrB = loadRawIrFile (formats, fx.irPathB, runtime->irMissingB);
+                            }
+                            runtime->irAlign = alignNow;
+                            runtime->irPreparedRate = targetSr;
+                            dsp::mrAmp::setUserIrBank (*runtime->builtIn,
+                                                       dsp::mrAmp::prepareUserIrPair (runtime->cachedIrA, runtime->cachedIrB,
+                                                                                      targetSr, alignNow));
+                        }
+                        if (userIrMode && runtime->irMissingA)
+                            loadProblems.push_back (mc.name + ": Mr Amp User IR A is missing (" + fx.irPathA + ")");
+                        if (userIrMode && runtime->irMissingB)
+                            loadProblems.push_back (mc.name + ": Mr Amp User IR B is missing (" + fx.irPathB + ")");
                     }
                 }
 

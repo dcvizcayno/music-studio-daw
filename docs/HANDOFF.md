@@ -406,7 +406,19 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `src/app/MainComponent.cpp` (`116-find-similar-sounds-*` screenshots).
   - `tests/CMakeLists.txt`, `tests/model/SampleLibraryTests.cpp`, `tests/app/SampleLibraryFileTests.cpp` (gain-scaled snares with randomized filenames, category filter, 1,000-entry deterministic ranking, concurrent audio block rendering during background indexing, cache persistence/invalidation, missing target/candidate handling, cooperative cancellation, stars & tags preservation).
   - `README.md`, `Test Scripts Music Studio DAW.md` (`FS-01..FS-02`), `docs/DECISIONS.md` (`ADR-0158`), `docs/HANDOFF.md`.
-- **Verified (`feat/f08-find-similar-sounds`):** `MusicStudio` Release & all test targets built cleanly, **`868 / 868` local `ctest` passed**, contrast PASS, scripts `22/22` PASS, `--render` demo smoke PASS (`6.59 MB`), and live screenshots `116-find-similar-sounds-studio-night.png` / `116-find-similar-sounds-paper-atelier.png` visually verified.
+- **Verified (`feat/f08-find-similar-sounds` → `main` `e9a24e1`, PR `#152`):** `MusicStudio` Release & all test targets built cleanly, **`868 / 868` local `ctest` passed**, pre-merge CI `49480551817` (7/7 PASS), post-merge `main` CI `49481578555` PASS (including `Publish latest build` & `Install latest build on macOS`), and live screenshots `116-find-similar-sounds-*` visually verified.
+
+### 4.23 Batch B · F07 Cabinet IR A/B in Mr Amp (`ADR-0159`, `feat/f07-cabinet-ir-ab`)
+
+- **MODIFIED:**
+  - `src/model/include/ms/model/Project.h`, `src/model/src/Files.cpp`, `src/app/ProjectFile.cpp` — added optional `irPathA` / `irPathB` WAV paths to `model::Effect`, serialized in `.mssong` JSON (omitted when empty), and visited in `model::files::forEachPath()` for automatic relative-path persistence, `.mszip` `Samples/` packaging, and missing-media relink detection.
+  - `src/dsp/include/ms/dsp/MrAmp.h`, `src/dsp/src/MrAmp.cpp` — appended 4 backward-compatible parameters (`cabMode`, `irBlend`, `irAlign`, `irTrimDb`; legacy default `cabMode = 0` Built-in); added off-audio-thread `prepareUserIrPair()` (16-tap Blackman-windowed-sinc sample-rate compensation, `±512`-sample cross-correlation alignment, zero-latency `256`-tap FIR + `512`-pt FFT overlap-save up to `4096` samples); lock-free atomic bank publish; built-in cabinet auto-bypassed in User IR mode to prevent double cabinet processing.
+  - `src/engine-juce/src/project/ProjectPlayer.cpp` — off-audio-thread WAV IR loading/resampling/alignment on `setProject()` and `prepare()`, clean `loadProblems` reporting on missing IRs without crashing playback, and automatic relink recovery.
+  - `src/app/views/MrAmpView.h`, `src/app/views/MrAmpView.cpp` — expanded scalable `640×342` front panel with `BUILT-IN` / `USER IR` mode toggle, Slot A & B WAV loader/relink/clear controls, `ALIGN: ON/OFF` + shift readout, `A/B BLEND` slider, and `IR TRIM` while keeping all 4 original built-in cabinet models.
+  - `src/app/MainComponent.cpp` (`117-cabinet-ir-ab-*` screenshots).
+  - `tests/dsp/MrAmpTests.cpp`, `tests/app/ProjectPackagesTests.cpp`, `tests/engine/ProjectPlayerTests.cpp` (unit impulse unity & zero double cab, multi-partition tap `700` accuracy, identical pair `< 0.05 dB` blend stability, `+27 smp` shifted pair auto-alignment vs `> 12 dB` comb notch, `44.1 → 48/96 kHz` SR compensation, `+6 dB` IR trim & Cab Bypass, all 4 built-in cabs & presets, `.mszip` packaging, missing IR safe fallback + relink).
+  - `README.md`, `Test Scripts Music Studio DAW.md` (`IR-01..IR-02`), `docs/DECISIONS.md` (`ADR-0159`), `docs/HANDOFF.md`.
+- **Verified (`feat/f07-cabinet-ir-ab`):** `MusicStudio` Release & all test targets built cleanly, **`871 / 871` local `ctest` passed** (`ms_dsp_tests "[mrAmp]"`: `3,346` assertions in 4 cases; `ms_songfile_tests "[f07]"`: `18` assertions; `ms_engine_tests "[f07]"`: `1,040` assertions), contrast PASS, scripts `22/22` PASS, `--render` demo smoke PASS (`6.59 MB`), and live screenshots `117-cabinet-ir-ab-studio-night.png` / `117-cabinet-ir-ab-paper-atelier.png` visually verified.
 
 ---
 
