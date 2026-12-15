@@ -1255,6 +1255,28 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Tempo changes glide click-free with finite bounded feedback decay, `reset()` produces exact `0.0` silence, `Clear on Stop` fades and clears stale echoes on stop/seek while `Natural Decay` lets them ring, and live vs offline renders match within `< 1e-5`.
 
+## GR Live Granular Texture - Mr Granular (F13)
+
+### GR-01 · Frozen vowel hold, muted input, persisted capture and bit-identical seeded exports
+
+**P0 | Setup.** Vocal channel with **Mr Granular** inserted (`Grain Size: 95 ms`, `Density: 14 Hz`, `Pitch: +5 st`, `Position: 35%`, `Spread: 60%`, `Mix: 100%`, `Seed: 2026`).
+
+1. Feed `1.2 s` of a sustained sung vowel, click **HOLD (Freeze)**, and mute the incoming vocal track.
+2. Save the song, reopen it (including testing a `96 kHz` reopen), and render two lossless exports with the same held capture and seed (`2026`).
+3. Change `Seed` to `7777` (or click **New Seed**) and compare.
+
+**Pass when** The frozen granular texture continues playing cleanly with input muted, the held capture persists across save/reopen, both exports with seed `2026` match bit-for-bit (`0.0` max delta), and changing the seed produces a distinct deterministic texture.
+
+### GR-02 · Buffer wrap, long playback, parameter extremes, transport restart and capture-missing warning
+
+**P0 | Setup.** Channel with **Mr Granular** in live mode (`HOLD` off) and a fresh instance with `HOLD` enabled and no captured audio.
+
+1. Stream `> 10 s` (`> 5×` the `2.0 s` ring buffer capacity) at parameter extremes (`400 ms` grain, `40 Hz` density, `+24 st` / `-24 st` pitch, `100%` spread/position) and verify finite bounded output with active voices strictly `<= 16`.
+2. Restart transport (`reset()`) in live mode and verify clean buffer reset.
+3. Open an instance with `HOLD` enabled and an empty/stripped capture state and verify the explicit **Capture missing** status warning appears cleanly without crashing or producing noise.
+
+**Pass when** Long buffer wrap stays finite and bounded (`<= 16` voices), parameter extremes produce zero NaN/Inf or runaway gain, transport restart resets cleanly, and an uncaptured Hold state explicitly reports **Capture missing**.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

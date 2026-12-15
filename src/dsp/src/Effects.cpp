@@ -11,6 +11,7 @@
 #include <ms/dsp/MrSolidEq.h>
 #include <ms/dsp/MrTape.h>
 #include <ms/dsp/MrSpectralDelay.h>
+#include <ms/dsp/MrGranular.h>
 #include <ms/dsp/VocalRider.h>
 #include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/MrToneShaper.h>
@@ -1265,6 +1266,7 @@ namespace ms::dsp
             case EffectType::mrTape:       return "mrTape";
             case EffectType::mrVocalRider: return "mrVocalRider";
             case EffectType::mrSpectralDelay: return "mrSpectralDelay";
+            case EffectType::mrGranular: return "mrGranular";
         }
         return "eq";
     }
@@ -1309,6 +1311,7 @@ namespace ms::dsp
             case EffectType::mrTape:       return "Mr Tape";
             case EffectType::mrVocalRider: return "Mr Vocal Rider";
             case EffectType::mrSpectralDelay: return "Mr Spectral Delay";
+            case EffectType::mrGranular: return "Mr Granular";
         }
         return "Mr EQ";
     }
@@ -1353,6 +1356,7 @@ namespace ms::dsp
             case EffectType::mrTape:       return "4x oversampled magnetic tape machine (7.5/15/30 IPS, head bump, HF roll-off, hysteresis saturation, deterministic wow/flutter, silent-by-default hiss).";
             case EffectType::mrVocalRider: return "Offline phrase-aware vocal gain rider and zero-latency real-time sidechain rider with pause hold, breath guard and automation commit.";
             case EffectType::mrSpectralDelay: return "Zero-latency 3-region multiband spectral delay with independent Low, Mid and High delay times (ms or tempo sync), bounded feedback, region gain, smooth glide and tail policy.";
+            case EffectType::mrGranular: return "Bounded-memory live granular texture cloud with Capture Hold, persisted held buffer, deterministic random seed, pitch, grain size, density, position and stereo spread.";
         }
         return "";
     }
@@ -1411,6 +1415,7 @@ namespace ms::dsp
             case EffectType::mrTape:       return mrTape::specs();
             case EffectType::mrVocalRider: return vocalRider::specs();
             case EffectType::mrSpectralDelay: return spectralDelay::specs();
+            case EffectType::mrGranular: return granular::specs();
         }
         return eqSpecs;
     }
@@ -1504,6 +1509,7 @@ namespace ms::dsp
             case EffectType::mrTape:       return mrTape::create();
             case EffectType::mrVocalRider: return vocalRider::create();
             case EffectType::mrSpectralDelay: return spectralDelay::create();
+            case EffectType::mrGranular: return granular::create();
         }
         return nullptr;
     }

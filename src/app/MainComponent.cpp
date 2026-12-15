@@ -41,6 +41,7 @@
 #include "views/EffectEditor.h"
 #include "views/FrequencyView.h"
 #include "views/MrAutoPitchView.h"
+#include "views/MrGranularView.h"
 #include "views/MrSpectralDelayView.h"
 #include "views/MrVocalRiderView.h"
 #include "DawProjectExchange.h"
@@ -5350,6 +5351,59 @@ namespace ms::app
                 addAndMakeVisible (view);
                 view.setCentrePosition (getLocalBounds().getCentre());
                 shoot (juce::String ("121-spectral-delay-") + id);
+                removeChildComponent (&view);
+            }
+
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // F13 · Live Granular Texture (ADR-0164): Frozen vowel capture cloud with position/spread window & saved seed.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            studio.project() = model::Project();
+            model::MixerChannel ch;
+            ch.name = "Vocal Texture";
+            studio.project().mixer.push_back (ch);
+            const auto fxId = studio.project().addEffect (1, "mrGranular");
+            if (auto* fx = studio.project().findEffect (fxId))
+            {
+                fx->params["hold"] = 1.0f;
+                fx->params["grainMs"] = 125.0f;
+                fx->params["density"] = 16.0f;
+                fx->params["pitch"] = 12.0f;
+                fx->params["position"] = 38.0f;
+                fx->params["spread"] = 62.0f;
+                fx->params["mix"] = 56.0f;
+                fx->params["seed"] = 2026.0f;
+            }
+            studio.changed();
+
+            dsp::granular::Telemetry previewTel;
+            previewTel.holding = true;
+            previewTel.hasCapture = true;
+            previewTel.captureMissing = false;
+            previewTel.activeVoices = 10;
+            previewTel.capturedSeconds = 2.0f;
+            previewTel.bufferSeconds = 2.0f;
+            for (int i = 0; i < dsp::granular::waveformBins; ++i)
+            {
+                const double t = static_cast<double> (i) / static_cast<double> (dsp::granular::waveformBins - 1);
+                const double env = 0.25 + 0.65 * std::abs (std::sin (t * 3.14159265 * 2.5)) * (0.65 + 0.35 * std::cos (t * 17.0));
+                previewTel.envelope[static_cast<size_t> (i)] = static_cast<float> (std::clamp (env, 0.12, 0.94));
+            }
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                MrGranularView view (studio, fxId);
+                view.setSize (MrGranularView::defaultWidth, MrGranularView::defaultHeight);
+                view.setPreviewTelemetry (previewTel);
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot (juce::String ("122-live-granular-") + id);
                 removeChildComponent (&view);
             }
 

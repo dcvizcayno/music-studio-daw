@@ -6,6 +6,7 @@
 #include "MrDoublerView.h"
 #include "MrFlangerView.h"
 #include "MrGlueView.h"
+#include "MrGranularView.h"
 #include "MrMultiCompView.h"
 #include "MrPoorManTecView.h"
 #include "MrSolidEqView.h"
@@ -407,6 +408,14 @@ namespace ms::app
             resizeSpec.resizable = true;
             resizeSpec.minWidth = MrSpectralDelayView::minWidth;
             resizeSpec.minHeight = MrSpectralDelayView::minHeight;
+        }
+        else if (*type == dsp::EffectType::mrGranular)
+        {
+            content = std::make_unique<MrGranularView> (studio, effectId);
+            content->setSize (MrGranularView::defaultWidth, MrGranularView::defaultHeight);
+            resizeSpec.resizable = true;
+            resizeSpec.minWidth = MrGranularView::minWidth;
+            resizeSpec.minHeight = MrGranularView::minHeight;
         }
         else
             content = std::make_unique<EffectEditor> (studio, effectId);

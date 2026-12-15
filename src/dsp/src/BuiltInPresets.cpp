@@ -2295,6 +2295,40 @@ namespace ms::dsp
                     { "glideMs", 30.0f }, { "mix", 38.0f }, { "tailPolicy", 0.0f } },
               std::nullopt, "", 0.0f },
         };
+
+        // Mr Granular (6)
+        const std::vector<BuiltInPreset> mrGranularPresets {
+            { "mrGranularFrozenVocalCloud", "Frozen Vocal Cloud", "Vocals",
+              "Smooth 140 ms Hann grains with lush 14 Hz density and wide stereo scatter for frozen vocal pads.",
+              "", { { "hold", 0.0f }, { "grainMs", 140.0f }, { "density", 14.0f }, { "pitch", 0.0f },
+                    { "position", 35.0f }, { "spread", 55.0f }, { "mix", 58.0f }, { "seed", 1337.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrGranularShimmerOctavePad", "Shimmer Octave Pad", "Ambient",
+              "Up-an-octave (+12 st) crystalline clouds that float gently behind pianos, guitars or vocals.",
+              "", { { "hold", 0.0f }, { "grainMs", 120.0f }, { "density", 16.0f }, { "pitch", 12.0f },
+                    { "position", 25.0f }, { "spread", 70.0f }, { "mix", 42.0f }, { "seed", 2048.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrGranularMicroSparkle", "Micro Sparkle", "Creative",
+              "Short 32 ms high-density micro-grains (+7 st fifth) adding shimmering granular motion.",
+              "", { { "hold", 0.0f }, { "grainMs", 32.0f }, { "density", 28.0f }, { "pitch", 7.0f },
+                    { "position", 18.0f }, { "spread", 80.0f }, { "mix", 36.0f }, { "seed", 4096.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrGranularSubOctaveDrone", "Sub-Octave Drone", "Ambient",
+              "Long 260 ms grains pitched down one octave (-12 st) to build a dark harmonic bed.",
+              "", { { "hold", 0.0f }, { "grainMs", 260.0f }, { "density", 8.0f }, { "pitch", -12.0f },
+                    { "position", 50.0f }, { "spread", 40.0f }, { "mix", 46.0f }, { "seed", 777.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrGranularRhythmicFlutter", "Rhythmic Flutter", "Creative",
+              "Crisp 55 ms grains at moderate density with tight scatter for stuttering textural accents.",
+              "", { { "hold", 0.0f }, { "grainMs", 55.0f }, { "density", 11.0f }, { "pitch", 0.0f },
+                    { "position", 15.0f }, { "spread", 30.0f }, { "mix", 50.0f }, { "seed", 5150.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrGranularSubtleAirWash", "Subtle Air Wash", "Vocals",
+              "Low-mix 24% granular halo at neutral pitch for organic studio air without reverb mud.",
+              "", { { "hold", 0.0f }, { "grainMs", 110.0f }, { "density", 10.0f }, { "pitch", 0.0f },
+                    { "position", 30.0f }, { "spread", 60.0f }, { "mix", 24.0f }, { "seed", 3141.0f } },
+              std::nullopt, "", 0.0f },
+        };
         const std::vector<BuiltInPreset> none;
     }
 
@@ -2337,6 +2371,7 @@ namespace ms::dsp
             case EffectType::filter: return mrFilterPresets;
             case EffectType::mrVocalRider: return mrVocalRiderPresets;
             case EffectType::mrSpectralDelay: return mrSpectralDelayPresets;
+            case EffectType::mrGranular: return mrGranularPresets;
             default:                        return none;
         }
     }
