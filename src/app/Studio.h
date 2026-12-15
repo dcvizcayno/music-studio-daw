@@ -490,6 +490,11 @@ namespace ms::app
         bool goToMarker (int index);
         bool goToNextMarker();
         bool goToPreviousMarker();
+        /** Interactive Song Map (BL-4, ADR-0184): atomically moves or duplicates a song section
+            [fromBeat, toBeat) across all tracks, chords, lyrics, tempo points, markers and
+            automation in a single undo step. */
+        bool moveSongSection (double fromBeat, double toBeat, double destBeat);
+        bool duplicateSongSection (double fromBeat, double toBeat, double insertAtBeat);
 
         // Recording options (ADR-0017, ADR-0034)
         /** Metronome clicks before recording starts from a stop. */

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <set>
 
@@ -806,5 +807,658 @@ namespace ms::model::arrangements
         copy.looper = {};
         copy.otherArrangements.clear();
         return copy;
+    }
+
+    // ---- Interactive Song Map (BL-4, ADR-0184) -------------------------------------------
+
+    namespace
+    {
+        constexpr double sectionEps = 1.0e-6;
+
+        struct CapturedClip
+        {
+            Clip clip;
+            bool wasTrimmed = false;
+        };
+
+        struct CapturedChord
+        {
+            ChordSymbol chord;
+            bool wasTrimmed = false;
+        };
+
+        struct CapturedLyric
+        {
+            LyricLine lyric;
+            bool wasTrimmed = false;
+        };
+
+        struct SectionSnapshot
+        {
+            double lengthBeats = 0.0;
+            std::map<Id, std::vector<CapturedClip>> trackClips;
+            std::vector<CapturedChord> chords;
+            std::vector<CapturedLyric> lyrics;
+            std::vector<TempoPoint> tempoPoints;
+            std::vector<KeyChange> keyChanges;
+            std::vector<Marker> markers;
+            std::map<Id, std::vector<AutomationPoint>> automationPoints;
+        };
+
+        void splitTrackClipsAtBeat (Project& p, Id trackId, double beat)
+        {
+            auto* track = p.findTrack (trackId);
+            if (track == nullptr || ! track->holdsClips())
+                return;
+            std::vector<Id> crossing;
+            for (const auto& c : track->clips)
+                if (c.takeGroup == invalidId && c.startBeat < beat - sectionEps && c.endBeat() > beat + sectionEps)
+                    crossing.push_back (c.id);
+            for (const auto id : crossing)
+                (void) p.splitClip (id, beat);
+        }
+
+        SectionSnapshot captureSection (const Project& p, double fromBeat, double toBeat)
+        {
+            SectionSnapshot snap;
+            snap.lengthBeats = toBeat - fromBeat;
+
+            for (const auto& t : p.tracks)
+            {
+                if (! t.holdsClips())
+                    continue;
+                std::vector<CapturedClip> clips;
+                for (const auto& c : t.clips)
+                {
+                    if (c.takeGroup != invalidId)
+                        continue;
+                    if (c.endBeat() <= fromBeat + sectionEps || c.startBeat >= toBeat - sectionEps)
+                        continue;
+                    Clip copy = c;
+                    const bool trimmed = (c.startBeat < fromBeat - sectionEps) || (c.endBeat() > toBeat + sectionEps);
+                    if (! editing::trimTo (p, copy, fromBeat, toBeat))
+                        continue;
+                    copy.startBeat = std::max (0.0, copy.startBeat - fromBeat);
+                    copy.takeGroup = invalidId;
+                    copy.sourceTake = invalidId;
+                    clips.push_back ({ std::move (copy), trimmed });
+                }
+                if (! clips.empty())
+                    snap.trackClips.emplace (t.id, std::move (clips));
+            }
+
+            for (const auto& c : p.chords)
+            {
+                const auto end = c.beat + c.lengthBeats;
+                if (end <= fromBeat + sectionEps || c.beat >= toBeat - sectionEps)
+                    continue;
+                const auto s = std::max (c.beat, fromBeat);
+                const auto e = std::min (end, toBeat);
+                if (e - s <= sectionEps)
+                    continue;
+                ChordSymbol copy = c;
+                const bool trimmed = (c.beat < fromBeat - sectionEps) || (end > toBeat + sectionEps);
+                copy.beat = std::max (0.0, s - fromBeat);
+                copy.lengthBeats = e - s;
+                snap.chords.push_back ({ std::move (copy), trimmed });
+            }
+
+            for (const auto& l : p.lyrics)
+            {
+                const auto end = l.beat + l.lengthBeats;
+                if (end <= fromBeat + sectionEps || l.beat >= toBeat - sectionEps)
+                    continue;
+                const auto s = std::max (l.beat, fromBeat);
+                const auto e = std::min (end, toBeat);
+                if (e - s <= sectionEps)
+                    continue;
+                LyricLine copy = l;
+                const bool trimmed = (l.beat < fromBeat - sectionEps) || (end > toBeat + sectionEps);
+                copy.beat = std::max (0.0, s - fromBeat);
+                copy.lengthBeats = e - s;
+                snap.lyrics.push_back ({ std::move (copy), trimmed });
+            }
+
+            if (! p.tempoPoints.empty() && fromBeat <= sectionEps)
+                snap.tempoPoints.push_back (TempoPoint { 0.0, p.bpm });
+            for (const auto& tp : p.tempoPoints)
+                if (tp.beat >= fromBeat - sectionEps && tp.beat < toBeat - sectionEps)
+                    snap.tempoPoints.push_back (TempoPoint { std::max (0.0, tp.beat - fromBeat), tp.bpm });
+
+            for (const auto& kc : p.keyChanges)
+                if (kc.beat >= fromBeat - sectionEps && kc.beat < toBeat - sectionEps)
+                {
+                    KeyChange copy = kc;
+                    copy.beat = std::max (0.0, kc.beat - fromBeat);
+                    snap.keyChanges.push_back (std::move (copy));
+                }
+
+            for (const auto& m : p.markers)
+                if (m.beat >= fromBeat - sectionEps && m.beat < toBeat - sectionEps)
+                {
+                    Marker copy = m;
+                    copy.beat = std::max (0.0, m.beat - fromBeat);
+                    snap.markers.push_back (std::move (copy));
+                }
+
+            for (const auto& lane : p.automation)
+            {
+                std::vector<AutomationPoint> pts;
+                for (const auto& pt : lane.points)
+                    if (pt.beat >= fromBeat - sectionEps && pt.beat < toBeat - sectionEps)
+                    {
+                        AutomationPoint copy = pt;
+                        copy.beat = std::max (0.0, pt.beat - fromBeat);
+                        pts.push_back (copy);
+                    }
+                if (! pts.empty())
+                    snap.automationPoints.emplace (lane.id, std::move (pts));
+            }
+
+            return snap;
+        }
+
+        void openTimeGap (Project& p, double atBeat, double gapLen)
+        {
+            std::vector<Id> trackIds;
+            trackIds.reserve (p.tracks.size());
+            for (const auto& t : p.tracks)
+                trackIds.push_back (t.id);
+            for (const auto id : trackIds)
+                splitTrackClipsAtBeat (p, id, atBeat);
+            for (auto& t : p.tracks)
+                shiftFrom (t, atBeat, gapLen);
+
+            // Chords: split any crossing atBeat, then shift >= atBeat right by gapLen.
+            std::vector<ChordSymbol> nextChords;
+            nextChords.reserve (p.chords.size() + 1);
+            for (const auto& c : p.chords)
+            {
+                const auto end = c.beat + c.lengthBeats;
+                if (c.beat < atBeat - sectionEps && end > atBeat + sectionEps)
+                {
+                    ChordSymbol left = c;
+                    left.lengthBeats = atBeat - c.beat;
+                    nextChords.push_back (std::move (left));
+                    if (nextChords.size() < Project::maxChords)
+                    {
+                        ChordSymbol right = c;
+                        right.id = p.newId();
+                        right.beat = atBeat + gapLen;
+                        right.lengthBeats = end - atBeat;
+                        nextChords.push_back (std::move (right));
+                    }
+                }
+                else
+                {
+                    ChordSymbol copy = c;
+                    if (copy.beat >= atBeat - sectionEps)
+                        copy.beat += gapLen;
+                    nextChords.push_back (std::move (copy));
+                }
+            }
+            p.chords = std::move (nextChords);
+
+            // Lyrics: split any crossing atBeat, then shift >= atBeat right by gapLen.
+            std::vector<LyricLine> nextLyrics;
+            nextLyrics.reserve (p.lyrics.size() + 1);
+            for (const auto& l : p.lyrics)
+            {
+                const auto end = l.beat + l.lengthBeats;
+                if (l.beat < atBeat - sectionEps && end > atBeat + sectionEps)
+                {
+                    LyricLine left = l;
+                    left.lengthBeats = atBeat - l.beat;
+                    nextLyrics.push_back (std::move (left));
+                    if (nextLyrics.size() < Project::maxLyricLines)
+                    {
+                        LyricLine right = l;
+                        right.id = p.newId();
+                        right.beat = atBeat + gapLen;
+                        right.lengthBeats = end - atBeat;
+                        nextLyrics.push_back (std::move (right));
+                    }
+                }
+                else
+                {
+                    LyricLine copy = l;
+                    if (copy.beat >= atBeat - sectionEps)
+                        copy.beat += gapLen;
+                    nextLyrics.push_back (std::move (copy));
+                }
+            }
+            p.lyrics = std::move (nextLyrics);
+
+            // Tempo points: if opening at beat 0 while tempo changes exist, carry base bpm forward.
+            if (atBeat <= sectionEps && ! p.tempoPoints.empty() && p.tempoPoints.size() < Project::maxTempoPoints)
+                p.tempoPoints.insert (p.tempoPoints.begin(), TempoPoint { 0.0, p.bpm });
+            for (auto& tp : p.tempoPoints)
+                if (tp.beat >= atBeat - sectionEps)
+                    tp.beat += gapLen;
+
+            for (auto& kc : p.keyChanges)
+                if (kc.beat >= atBeat - sectionEps)
+                    kc.beat += gapLen;
+
+            for (auto& m : p.markers)
+                if (m.beat >= atBeat - sectionEps)
+                    m.beat += gapLen;
+
+            for (auto& lane : p.automation)
+                for (auto& pt : lane.points)
+                    if (pt.beat >= atBeat - sectionEps)
+                        pt.beat += gapLen;
+        }
+
+        void closeTimeRange (Project& p, double fromBeat, double toBeat)
+        {
+            const auto len = toBeat - fromBeat;
+
+            std::vector<Id> trackIds;
+            trackIds.reserve (p.tracks.size());
+            for (const auto& t : p.tracks)
+                trackIds.push_back (t.id);
+            for (const auto id : trackIds)
+            {
+                splitTrackClipsAtBeat (p, id, fromBeat);
+                splitTrackClipsAtBeat (p, id, toBeat);
+            }
+
+            for (auto& t : p.tracks)
+            {
+                t.clips.erase (std::remove_if (t.clips.begin(), t.clips.end(),
+                                               [fromBeat, toBeat] (const Clip& c)
+                                               {
+                                                   return c.takeGroup == invalidId
+                                                       && c.startBeat >= fromBeat - sectionEps
+                                                       && c.startBeat < toBeat - sectionEps;
+                                               }),
+                               t.clips.end());
+                for (auto& c : t.clips)
+                    if (c.startBeat >= toBeat - sectionEps)
+                        c.startBeat = std::max (0.0, c.startBeat - len);
+
+                t.takeGroups.erase (std::remove_if (t.takeGroups.begin(), t.takeGroups.end(),
+                                                    [fromBeat, toBeat] (const TakeGroup& g)
+                                                    {
+                                                        return g.fromBeat >= fromBeat - sectionEps
+                                                            && g.toBeat <= toBeat + sectionEps;
+                                                    }),
+                                    t.takeGroups.end());
+                for (auto& g : t.takeGroups)
+                {
+                    if (g.fromBeat < toBeat - sectionEps)
+                        continue;
+                    g.fromBeat = std::max (0.0, g.fromBeat - len);
+                    g.toBeat = std::max (g.fromBeat, g.toBeat - len);
+                    for (auto& seg : g.comp)
+                    {
+                        seg.fromBeat = std::max (0.0, seg.fromBeat - len);
+                        seg.toBeat = std::max (seg.fromBeat, seg.toBeat - len);
+                    }
+                    for (auto& take : g.takes)
+                        for (auto& c : take.clips)
+                            c.startBeat = std::max (0.0, c.startBeat - len);
+                }
+            }
+
+            // Chords: erase interior, trim edges, shift downstream left by len.
+            std::vector<ChordSymbol> nextChords;
+            nextChords.reserve (p.chords.size());
+            for (const auto& c : p.chords)
+            {
+                const auto end = c.beat + c.lengthBeats;
+                if (end <= fromBeat + sectionEps)
+                {
+                    nextChords.push_back (c);
+                }
+                else if (c.beat >= toBeat - sectionEps)
+                {
+                    ChordSymbol copy = c;
+                    copy.beat = std::max (0.0, copy.beat - len);
+                    nextChords.push_back (std::move (copy));
+                }
+                else
+                {
+                    const bool hasLeft = c.beat < fromBeat - sectionEps;
+                    const bool hasRight = end > toBeat + sectionEps;
+                    if (hasLeft)
+                    {
+                        ChordSymbol left = c;
+                        left.lengthBeats = fromBeat - c.beat;
+                        nextChords.push_back (std::move (left));
+                    }
+                    if (hasRight && nextChords.size() < Project::maxChords)
+                    {
+                        ChordSymbol right = c;
+                        if (hasLeft)
+                            right.id = p.newId();
+                        right.beat = fromBeat;
+                        right.lengthBeats = end - toBeat;
+                        nextChords.push_back (std::move (right));
+                    }
+                }
+            }
+            p.chords = std::move (nextChords);
+
+            // Lyrics: erase interior, trim edges, shift downstream left by len.
+            std::vector<LyricLine> nextLyrics;
+            nextLyrics.reserve (p.lyrics.size());
+            for (const auto& l : p.lyrics)
+            {
+                const auto end = l.beat + l.lengthBeats;
+                if (end <= fromBeat + sectionEps)
+                {
+                    nextLyrics.push_back (l);
+                }
+                else if (l.beat >= toBeat - sectionEps)
+                {
+                    LyricLine copy = l;
+                    copy.beat = std::max (0.0, copy.beat - len);
+                    nextLyrics.push_back (std::move (copy));
+                }
+                else
+                {
+                    const bool hasLeft = l.beat < fromBeat - sectionEps;
+                    const bool hasRight = end > toBeat + sectionEps;
+                    if (hasLeft)
+                    {
+                        LyricLine left = l;
+                        left.lengthBeats = fromBeat - l.beat;
+                        nextLyrics.push_back (std::move (left));
+                    }
+                    if (hasRight && nextLyrics.size() < Project::maxLyricLines)
+                    {
+                        LyricLine right = l;
+                        if (hasLeft)
+                            right.id = p.newId();
+                        right.beat = fromBeat;
+                        right.lengthBeats = end - toBeat;
+                        nextLyrics.push_back (std::move (right));
+                    }
+                }
+            }
+            p.lyrics = std::move (nextLyrics);
+
+            // Tempo points: remove inside [fromBeat, toBeat), shift >= toBeat left; a point landing on beat 0 updates p.bpm.
+            std::vector<TempoPoint> nextTempo;
+            nextTempo.reserve (p.tempoPoints.size());
+            for (const auto& tp : p.tempoPoints)
+            {
+                if (tp.beat >= fromBeat - sectionEps && tp.beat < toBeat - sectionEps)
+                    continue;
+                TempoPoint copy = tp;
+                if (copy.beat >= toBeat - sectionEps)
+                    copy.beat = std::max (0.0, copy.beat - len);
+                if (copy.beat <= sectionEps)
+                    p.bpm = std::clamp (copy.bpm, 20.0, 999.0);
+                else
+                    nextTempo.push_back (copy);
+            }
+            p.tempoPoints = std::move (nextTempo);
+
+            // Key changes: remove inside [fromBeat, toBeat), shift >= toBeat left, keep invariant beat > 0.
+            std::vector<KeyChange> nextKeys;
+            nextKeys.reserve (p.keyChanges.size());
+            for (const auto& kc : p.keyChanges)
+            {
+                if (kc.beat >= fromBeat - sectionEps && kc.beat < toBeat - sectionEps)
+                    continue;
+                KeyChange copy = kc;
+                if (copy.beat >= toBeat - sectionEps)
+                    copy.beat = std::max (0.0, copy.beat - len);
+                if (copy.beat > sectionEps)
+                    nextKeys.push_back (std::move (copy));
+            }
+            p.keyChanges = std::move (nextKeys);
+
+            // Markers
+            p.markers.erase (std::remove_if (p.markers.begin(), p.markers.end(),
+                                             [fromBeat, toBeat] (const Marker& m)
+                                             { return m.beat >= fromBeat - sectionEps && m.beat < toBeat - sectionEps; }),
+                             p.markers.end());
+            for (auto& m : p.markers)
+                if (m.beat >= toBeat - sectionEps)
+                    m.beat = std::max (0.0, m.beat - len);
+
+            // Automation lanes
+            for (auto& lane : p.automation)
+            {
+                lane.points.erase (std::remove_if (lane.points.begin(), lane.points.end(),
+                                                   [fromBeat, toBeat] (const AutomationPoint& pt)
+                                                   { return pt.beat >= fromBeat - sectionEps && pt.beat < toBeat - sectionEps; }),
+                                   lane.points.end());
+                for (auto& pt : lane.points)
+                    if (pt.beat >= toBeat - sectionEps)
+                        pt.beat = std::max (0.0, pt.beat - len);
+            }
+        }
+
+        void pasteSection (Project& p, const SectionSnapshot& snap, double atBeat, bool freshItemIds)
+        {
+            std::vector<Id> insertedClipIds;
+            for (const auto& [trackId, clips] : snap.trackClips)
+            {
+                auto* track = p.findTrack (trackId);
+                if (track == nullptr || ! track->holdsClips())
+                    continue;
+                for (const auto& entry : clips)
+                {
+                    Clip c = entry.clip;
+                    if (freshItemIds || entry.wasTrimmed || c.id == invalidId)
+                        c.id = p.newId();
+                    c.startBeat = std::max (0.0, atBeat + c.startBeat);
+                    insertedClipIds.push_back (c.id);
+                    track->clips.push_back (std::move (c));
+                }
+                std::stable_sort (track->clips.begin(), track->clips.end(),
+                                  [] (const Clip& a, const Clip& b) { return a.startBeat < b.startBeat; });
+                p.updateTrackKind (*track);
+            }
+            if (freshItemIds && ! insertedClipIds.empty())
+                regroupCopies (p, insertedClipIds);
+
+            for (const auto& entry : snap.chords)
+            {
+                if (p.chords.size() >= Project::maxChords)
+                    break;
+                ChordSymbol c = entry.chord;
+                if (freshItemIds || entry.wasTrimmed || c.id == invalidId)
+                    c.id = p.newId();
+                c.beat = std::max (0.0, atBeat + c.beat);
+                p.chords.push_back (std::move (c));
+            }
+            std::stable_sort (p.chords.begin(), p.chords.end(),
+                              [] (const ChordSymbol& a, const ChordSymbol& b) { return a.beat < b.beat; });
+
+            for (const auto& entry : snap.lyrics)
+            {
+                if (p.lyrics.size() >= Project::maxLyricLines)
+                    break;
+                LyricLine l = entry.lyric;
+                if (freshItemIds || entry.wasTrimmed || l.id == invalidId)
+                    l.id = p.newId();
+                l.beat = std::max (0.0, atBeat + l.beat);
+                p.lyrics.push_back (std::move (l));
+            }
+            std::stable_sort (p.lyrics.begin(), p.lyrics.end(),
+                              [] (const LyricLine& a, const LyricLine& b) { return a.beat < b.beat; });
+
+            for (const auto& tp : snap.tempoPoints)
+            {
+                const auto dest = std::max (0.0, atBeat + tp.beat);
+                const auto clampedBpm = std::clamp (tp.bpm, 20.0, 999.0);
+                if (dest <= sectionEps)
+                {
+                    p.bpm = clampedBpm;
+                }
+                else
+                {
+                    auto it = std::find_if (p.tempoPoints.begin(), p.tempoPoints.end(),
+                                            [dest] (const TempoPoint& x) { return std::abs (x.beat - dest) <= sectionEps; });
+                    if (it != p.tempoPoints.end())
+                        it->bpm = clampedBpm;
+                    else if (p.tempoPoints.size() < Project::maxTempoPoints)
+                        p.tempoPoints.push_back (TempoPoint { dest, clampedBpm });
+                }
+            }
+            p.sortTempoPoints();
+            // Remove redundant leading/duplicate tempo points that match the preceding tempo.
+            {
+                std::vector<TempoPoint> dedup;
+                double curBpm = p.bpm;
+                for (const auto& tp : p.tempoPoints)
+                {
+                    if (tp.beat <= sectionEps)
+                        continue;
+                    if (! dedup.empty() && std::abs (dedup.back().beat - tp.beat) <= sectionEps)
+                    {
+                        dedup.back().bpm = tp.bpm;
+                        curBpm = tp.bpm;
+                        continue;
+                    }
+                    if (std::abs (tp.bpm - curBpm) > 1.0e-6)
+                    {
+                        dedup.push_back (tp);
+                        curBpm = tp.bpm;
+                    }
+                }
+                p.tempoPoints = std::move (dedup);
+            }
+
+            for (const auto& kc : snap.keyChanges)
+            {
+                const auto dest = std::max (0.0, atBeat + kc.beat);
+                if (dest <= sectionEps || p.keyChanges.size() >= Project::maxKeyChanges)
+                    continue;
+                KeyChange copy = kc;
+                if (freshItemIds || copy.id == invalidId)
+                    copy.id = p.newId();
+                copy.beat = dest;
+                p.keyChanges.push_back (std::move (copy));
+            }
+            std::stable_sort (p.keyChanges.begin(), p.keyChanges.end(),
+                              [] (const KeyChange& a, const KeyChange& b) { return a.beat < b.beat; });
+
+            for (const auto& m : snap.markers)
+            {
+                if (p.markers.size() >= Project::maxMarkers)
+                    break;
+                Marker copy = m;
+                if (freshItemIds || copy.id == invalidId)
+                    copy.id = p.newId();
+                copy.beat = std::max (0.0, atBeat + copy.beat);
+                p.markers.push_back (std::move (copy));
+            }
+            p.sortMarkers();
+
+            for (const auto& [laneId, pts] : snap.automationPoints)
+            {
+                auto* lane = p.findLane (laneId);
+                if (lane == nullptr)
+                    continue;
+                for (const auto& pt : pts)
+                {
+                    if (lane->points.size() >= AutomationLane::maxPoints)
+                        break;
+                    AutomationPoint copy = pt;
+                    copy.beat = std::max (0.0, atBeat + copy.beat);
+                    lane->points.push_back (copy);
+                }
+                lane->sortPoints();
+            }
+        }
+    }
+
+    std::vector<SongSection> songSections (const Project& p)
+    {
+        if (p.markers.empty())
+            return {};
+
+        auto sorted = p.markers;
+        std::stable_sort (sorted.begin(), sorted.end(),
+                          [] (const Marker& a, const Marker& b) { return a.beat < b.beat; });
+
+        std::vector<Marker> uniqueMarkers;
+        uniqueMarkers.reserve (sorted.size());
+        for (const auto& m : sorted)
+        {
+            if (! std::isfinite (m.beat))
+                continue;
+            if (! uniqueMarkers.empty() && std::abs (m.beat - uniqueMarkers.back().beat) <= sectionEps)
+                continue;
+            uniqueMarkers.push_back (m);
+        }
+        if (uniqueMarkers.empty())
+            return {};
+
+        const auto bpb = std::max (1.0e-6, p.beatsPerBar());
+        double songEnd = p.contentEndBeat();
+        for (const auto& c : p.chords)
+            songEnd = std::max (songEnd, c.beat + c.lengthBeats);
+        for (const auto& l : p.lyrics)
+            songEnd = std::max (songEnd, l.beat + l.lengthBeats);
+        for (const auto& tp : p.tempoPoints)
+            songEnd = std::max (songEnd, tp.beat + bpb);
+        for (const auto& lane : p.automation)
+            for (const auto& pt : lane.points)
+                songEnd = std::max (songEnd, pt.beat);
+        songEnd = roundUpToBar (p, songEnd);
+        songEnd = std::max (songEnd, uniqueMarkers.back().beat + bpb);
+
+        std::vector<SongSection> out;
+        out.reserve (uniqueMarkers.size());
+        for (size_t i = 0; i < uniqueMarkers.size(); ++i)
+        {
+            SongSection s;
+            s.index = static_cast<int> (i);
+            s.name = uniqueMarkers[i].name.empty() ? ("Section " + std::to_string (i + 1)) : uniqueMarkers[i].name;
+            s.startBeat = std::max (0.0, uniqueMarkers[i].beat);
+            s.endBeat = (i + 1 < uniqueMarkers.size()) ? std::max (s.startBeat, uniqueMarkers[i + 1].beat) : songEnd;
+            out.push_back (std::move (s));
+        }
+        return out;
+    }
+
+    bool duplicateSection (Project& p, double fromBeat, double toBeat, double insertAtBeat)
+    {
+        if (! std::isfinite (fromBeat) || ! std::isfinite (toBeat) || ! std::isfinite (insertAtBeat))
+            return false;
+        if (fromBeat < -sectionEps || insertAtBeat < -sectionEps || toBeat - fromBeat <= sectionEps)
+            return false;
+        fromBeat = std::max (0.0, fromBeat);
+        insertAtBeat = std::max (0.0, insertAtBeat);
+
+        const auto snap = captureSection (p, fromBeat, toBeat);
+        openTimeGap (p, insertAtBeat, snap.lengthBeats);
+        pasteSection (p, snap, insertAtBeat, true);
+        p.changed();
+        return true;
+    }
+
+    bool moveSection (Project& p, double fromBeat, double toBeat, double destBeat)
+    {
+        if (! std::isfinite (fromBeat) || ! std::isfinite (toBeat) || ! std::isfinite (destBeat))
+            return false;
+        if (fromBeat < -sectionEps || destBeat < -sectionEps || toBeat - fromBeat <= sectionEps)
+            return false;
+        fromBeat = std::max (0.0, fromBeat);
+        destBeat = std::max (0.0, destBeat);
+
+        // Dropping onto the section's own span or edges is a no-op.
+        if (destBeat >= fromBeat - sectionEps && destBeat <= toBeat + sectionEps)
+            return false;
+
+        const auto len = toBeat - fromBeat;
+        const auto insertAt = std::max (0.0, destBeat > toBeat ? destBeat - len : destBeat);
+        if (std::abs (insertAt - fromBeat) <= sectionEps)
+            return false;
+
+        const auto snap = captureSection (p, fromBeat, toBeat);
+        closeTimeRange (p, fromBeat, toBeat);
+        openTimeGap (p, insertAt, len);
+        pasteSection (p, snap, insertAt, false);
+        p.changed();
+        return true;
     }
 }

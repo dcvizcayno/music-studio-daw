@@ -166,4 +166,37 @@ namespace ms::model::arrangements
     /** A copy of the song that plays only `clips` (every other clip in the shown arrangement
         removed, the looper emptied), for rendering a consolidation offline. */
     [[nodiscard]] Project onlyClips (const Project&, const std::vector<Id>& clips);
+
+    // ---- Interactive Song Map (BL-4, ADR-0184) -------------------------------------------
+
+    /** One named section of the song, derived from sorted markers (each spanning to the next
+        marker or the end of the song). */
+    struct SongSection
+    {
+        int index = 0;
+        std::string name;
+        double startBeat = 0.0;
+        double endBeat = 0.0;
+
+        [[nodiscard]] double lengthBeats() const noexcept { return endBeat - startBeat; }
+        [[nodiscard]] bool operator== (const SongSection&) const = default;
+    };
+
+    /** Returns the song's sections in timeline order from sorted markers (empty when the song
+        has no markers). Each marker spans to the next strictly later marker, or to the song
+        end (at least one bar past the last marker). */
+    [[nodiscard]] std::vector<SongSection> songSections (const Project&);
+
+    /** Atomically duplicates all musical content inside [fromBeat, toBeat) — every track's
+        clips (trimmed cleanly at section edges with fresh unique ids), chords, lyrics, tempo
+        points, key changes, markers and automation points — and inserts it at `insertAtBeat`,
+        shifting downstream content right by (toBeat - fromBeat) so nothing collides.
+        Calls changed() and returns true on success. */
+    bool duplicateSection (Project&, double fromBeat, double toBeat, double insertAtBeat);
+
+    /** Atomically relocates all musical content inside [fromBeat, toBeat) to `destBeat` (a
+        boundary in the pre-move timeline), closing the source gap and shifting intervening
+        content so sections never collide. Returns false if the range is invalid or `destBeat`
+        lies within [fromBeat, toBeat]. Calls changed() on success. */
+    bool moveSection (Project&, double fromBeat, double toBeat, double destBeat);
 }

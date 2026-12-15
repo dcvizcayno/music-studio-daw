@@ -47,6 +47,7 @@ namespace ms::app
     namespace
     {
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
+        constexpr int songMapHeight = 24;      // interactive Song Map strip above the ruler (BL-4, ADR-0184)
         constexpr int loopStripHeight = 10;
         constexpr int tempoStripHeight = 16;   // tempo map strip under the bar numbers (ADR-0033)
         constexpr int rulerTotalHeight = size::rulerHeight + tempoStripHeight;
@@ -144,6 +145,278 @@ namespace ms::app
             (void) song;
         }
     }
+
+    // =================================================================================
+    // Interactive Song Map strip (BL-4, ADR-0184): section chips aligned with the
+    // arrangement timeline above the ruler. Click to jump, drag horizontally to reorder
+    // sections atomically, right-click to duplicate, move, or loop.
+    class ArrangementView::SongMapStrip final : public juce::Component, public juce::TooltipClient
+    {
+    public:
+        explicit SongMapStrip (ArrangementView& o) : owner (o) {}
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& song = owner.studio.project();
+            const auto sections = model::arrangements::songSections (song);
+            g.fillAll (colour::panel);
+
+            const auto w = static_cast<float> (getWidth());
+            const auto h = static_cast<float> (getHeight());
+            const auto playhead = owner.studio.playhead();
+            const auto bpb = std::max (1.0e-6, song.beatsPerBar());
+
+            g.setFont (font (type::caption, Weight::semibold));
+            for (const auto& s : sections)
+            {
+                const auto x0 = static_cast<float> (owner.beatToX (s.startBeat));
+                const auto x1 = static_cast<float> (owner.beatToX (s.endBeat));
+                if (x1 < 0.0f || x0 > w)
+                    continue;
+
+                const auto chipX = x0 + 1.0f;
+                const auto chipW = std::max (8.0f, x1 - x0 - 2.0f);
+                const juce::Rectangle<float> chip (chipX, 3.0f, chipW, h - 6.0f);
+
+                const auto baseCol = ui::bandColour (s.index % 7);
+                const bool isDragged = (draggedIndex == s.index && dragMoved);
+                const bool isHovered = (hoveredIndex == s.index);
+                const bool isActive = (playhead >= s.startBeat - 1.0e-6 && playhead < s.endBeat - 1.0e-6);
+
+                g.setColour (baseCol.withAlpha (isDragged ? 0.52f : (isHovered ? 0.36f : (isActive ? 0.30f : 0.22f))));
+                g.fillRoundedRectangle (chip, 4.0f);
+
+                // Crisp left accent bar and subtle outline
+                g.setColour (baseCol.withAlpha (isActive || isHovered || isDragged ? 0.95f : 0.65f));
+                g.fillRoundedRectangle (chip.withWidth (std::min (3.0f, chipW)), 1.5f);
+                g.drawRoundedRectangle (chip.reduced (0.5f), 4.0f, isActive ? 1.25f : 1.0f);
+
+                // Keep label readable even when the left edge is scrolled past x = 0.
+                const auto visibleLeft = std::max (chip.getX() + 6.0f, 6.0f);
+                const auto visibleRight = std::min (chip.getRight() - 4.0f, w - 4.0f);
+                if (visibleRight - visibleLeft > 14.0f)
+                {
+                    const auto labelRect = juce::Rectangle<float> (visibleLeft, chip.getY(), visibleRight - visibleLeft, chip.getHeight());
+                    const auto bars = s.lengthBeats() / bpb;
+                    const auto barSuffix = (std::abs (bars - std::round (bars)) < 0.01)
+                                               ? ("  " + juce::String (static_cast<int> (std::round (bars))) + "b")
+                                               : juce::String();
+                    auto title = juce::String::fromUTF8 (s.name.c_str());
+                    if (barSuffix.isNotEmpty() && labelRect.getWidth() >= 76.0f)
+                        title += barSuffix;
+
+                    g.setColour (colour::text);
+                    g.drawText (title, labelRect, juce::Justification::centredLeft, true);
+                }
+            }
+
+            // Playhead tick through the song map
+            const auto px = static_cast<float> (owner.beatToX (playhead));
+            if (px >= -2.0f && px <= w + 2.0f)
+            {
+                g.setColour (colour::playhead);
+                g.fillRect (px - 0.5f, 0.0f, 1.5f, h);
+            }
+
+            // Drop boundary indicator while dragging a section chip
+            if (draggedIndex >= 0 && dragMoved && hasDropTarget)
+            {
+                const auto dx = static_cast<float> (owner.beatToX (dropTargetBeat));
+                g.setColour (colour::accent);
+                g.fillRect (dx - 1.5f, 1.0f, 3.0f, h - 2.0f);
+                juce::Path cap;
+                cap.addTriangle (dx - 4.5f, 1.0f, dx + 4.5f, 1.0f, dx, 6.0f);
+                g.fillPath (cap);
+            }
+
+            g.setColour (colour::hairline);
+            g.fillRect (0, getHeight() - 1, getWidth(), 1);
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            const auto idx = sectionIndexAt (e.x);
+            if (idx != hoveredIndex)
+            {
+                hoveredIndex = idx;
+                setMouseCursor (idx >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+                repaint();
+            }
+        }
+
+        void mouseExit (const juce::MouseEvent&) override
+        {
+            if (hoveredIndex >= 0)
+            {
+                hoveredIndex = -1;
+                setMouseCursor (juce::MouseCursor::NormalCursor);
+                repaint();
+            }
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const auto sections = model::arrangements::songSections (owner.studio.project());
+            const auto idx = sectionIndexAt (e.x, sections);
+            draggedIndex = -1;
+            dragMoved = false;
+            hasDropTarget = false;
+            if (idx < 0 || idx >= static_cast<int> (sections.size()))
+                return;
+
+            if (e.mods.isPopupMenu())
+            {
+                showSectionMenu (idx, sections);
+                return;
+            }
+
+            draggedIndex = idx;
+            draggedSection = sections[static_cast<size_t> (idx)];
+            repaint();
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (draggedIndex < 0)
+                return;
+            if (! dragMoved && std::abs (e.getDistanceFromDragStartX()) < 5)
+                return;
+
+            dragMoved = true;
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+            const auto sections = model::arrangements::songSections (owner.studio.project());
+            const auto beat = owner.xToBeat (e.x);
+
+            // Candidate boundaries: every section's startBeat plus the final section's endBeat.
+            std::vector<double> boundaries;
+            boundaries.reserve (sections.size() + 1);
+            for (const auto& s : sections)
+                boundaries.push_back (s.startBeat);
+            if (! sections.empty())
+                boundaries.push_back (sections.back().endBeat);
+
+            double bestBeat = 0.0;
+            double bestDist = 1.0e30;
+            bool found = false;
+            for (const auto b : boundaries)
+            {
+                if (b >= draggedSection.startBeat - 1.0e-6 && b <= draggedSection.endBeat + 1.0e-6)
+                    continue;
+                const auto d = std::abs (b - beat);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestBeat = b;
+                    found = true;
+                }
+            }
+            hasDropTarget = found;
+            dropTargetBeat = bestBeat;
+            repaint();
+        }
+
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (draggedIndex < 0)
+                return;
+            const bool didDrag = dragMoved;
+            const bool validDrop = hasDropTarget;
+            const auto section = draggedSection;
+            const auto target = dropTargetBeat;
+
+            draggedIndex = -1;
+            dragMoved = false;
+            hasDropTarget = false;
+            setMouseCursor (hoveredIndex >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+
+            if (! didDrag)
+            {
+                owner.studio.setPlayhead (section.startBeat);
+            }
+            else if (validDrop)
+            {
+                owner.studio.moveSongSection (section.startBeat, section.endBeat, target);
+            }
+            repaint();
+        }
+
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            owner.zoomBy (w.deltaY > 0 ? 1.15 : 1.0 / 1.15, owner.xToBeat (e.x));
+        }
+
+        juce::String getTooltip() override
+        {
+            return "Song Map: click a section to jump the playhead, drag horizontally to reorder sections, "
+                   "or right-click to duplicate, move left/right, or loop.";
+        }
+
+    private:
+        int sectionIndexAt (int x, const std::vector<model::arrangements::SongSection>& sections) const
+        {
+            const auto beat = owner.xToBeat (x);
+            for (const auto& s : sections)
+                if (beat >= s.startBeat - 1.0e-6 && beat < s.endBeat - 1.0e-6)
+                    return s.index;
+            return -1;
+        }
+
+        int sectionIndexAt (int x) const
+        {
+            return sectionIndexAt (x, model::arrangements::songSections (owner.studio.project()));
+        }
+
+        void showSectionMenu (int index, const std::vector<model::arrangements::SongSection>& sections)
+        {
+            if (index < 0 || index >= static_cast<int> (sections.size()))
+                return;
+            const auto s = sections[static_cast<size_t> (index)];
+            const auto songEnd = sections.back().endBeat;
+            const bool canMoveLeft = index > 0;
+            const bool canMoveRight = index + 1 < static_cast<int> (sections.size());
+            const auto leftTarget = canMoveLeft ? sections[static_cast<size_t> (index - 1)].startBeat : 0.0;
+            const auto rightTarget = canMoveRight ? sections[static_cast<size_t> (index + 1)].endBeat : songEnd;
+
+            juce::PopupMenu menu;
+            menu.addItem (1, "Duplicate section after");
+            menu.addItem (2, "Duplicate section at end");
+            menu.addSeparator();
+            menu.addItem (3, "Move section left", canMoveLeft);
+            menu.addItem (4, "Move section right", canMoveRight);
+            menu.addSeparator();
+            menu.addItem (5, "Loop section");
+
+            menu.showMenuAsync (juce::PopupMenu::Options(),
+                                [this, s, songEnd, leftTarget, rightTarget, canMoveLeft, canMoveRight] (int choice)
+                                {
+                                    if (choice == 1)
+                                        owner.studio.duplicateSongSection (s.startBeat, s.endBeat, s.endBeat);
+                                    else if (choice == 2)
+                                        owner.studio.duplicateSongSection (s.startBeat, s.endBeat, songEnd);
+                                    else if (choice == 3 && canMoveLeft)
+                                        owner.studio.moveSongSection (s.startBeat, s.endBeat, leftTarget);
+                                    else if (choice == 4 && canMoveRight)
+                                        owner.studio.moveSongSection (s.startBeat, s.endBeat, rightTarget);
+                                    else if (choice == 5)
+                                    {
+                                        owner.studio.checkpoint();
+                                        auto& proj = owner.studio.project();
+                                        proj.loopStartBeat = s.startBeat;
+                                        proj.loopEndBeat = s.endBeat;
+                                        proj.loopEnabled = true;
+                                        owner.studio.changed();
+                                    }
+                                });
+        }
+
+        ArrangementView& owner;
+        int hoveredIndex = -1;
+        int draggedIndex = -1;
+        bool dragMoved = false;
+        bool hasDropTarget = false;
+        double dropTargetBeat = 0.0;
+        model::arrangements::SongSection draggedSection {};
+    };
 
     // =================================================================================
     class ArrangementView::Ruler final : public juce::Component, public juce::TooltipClient
@@ -4331,6 +4604,8 @@ namespace ms::app
     {
         picker = std::make_unique<Picker> (*this);
         addChildComponent (*picker);
+        songMap = std::make_unique<SongMapStrip> (*this);
+        addChildComponent (*songMap);
         ruler = std::make_unique<Ruler> (*this);
         headers = std::make_unique<Headers> (*this);
         lanes = std::make_unique<Lanes> (*this);
@@ -5223,6 +5498,7 @@ namespace ms::app
         headers->layout();
         headers->repaint();
         lanes->repaint();
+        if (songMap != nullptr) songMap->repaint();
         ruler->repaint();
         repaint();
     }
@@ -5480,13 +5756,30 @@ namespace ms::app
         auto top = getLocalBounds().removeFromTop (headerBarHeight);
         drawPanelHeader (g, top, "Arrangement");
 
+        auto body = getLocalBounds().withTrimmedTop (headerBarHeight);
+        if (pickerShown)
+            body.removeFromLeft (pickerWidth);
+        const auto leftX = body.getX();
+
+        if (songMapShown)
+        {
+            auto mapCorner = body.removeFromTop (songMapHeight).removeFromLeft (size::trackHeaderWidth);
+            g.setColour (colour::panel);
+            g.fillRect (mapCorner);
+            g.setColour (colour::hairline);
+            g.fillRect (mapCorner.removeFromBottom (1));
+            g.setColour (colour::textFaint);
+            g.setFont (font (type::caption, Weight::semibold));
+            g.drawText ("SONG MAP", mapCorner.reduced (space::md, 0), juce::Justification::centredLeft);
+        }
+
         // Corner above the track headers, left of the ruler.
-        auto corner = getLocalBounds().withTrimmedTop (headerBarHeight).removeFromTop (rulerTotalHeight).removeFromLeft (size::trackHeaderWidth);
+        auto corner = body.removeFromTop (rulerTotalHeight).removeFromLeft (size::trackHeaderWidth);
         g.setColour (colour::raised);
         g.fillRect (corner);
         g.setColour (colour::hairline);
         g.fillRect (corner.removeFromBottom (1));
-        g.fillRect (size::trackHeaderWidth - 1, headerBarHeight, 1, getHeight());
+        g.fillRect (leftX + size::trackHeaderWidth - 1, headerBarHeight, 1, getHeight());
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption, Weight::semibold));
         g.drawText (juce::String (static_cast<int> (studio.project().tracks.size())) + " TRACKS",
@@ -5522,6 +5815,16 @@ namespace ms::app
         picker->setVisible (pickerShown);
         if (pickerShown)
             picker->setBounds (r.removeFromLeft (pickerWidth));
+
+        songMapShown = ! model::arrangements::songSections (studio.project()).empty();
+        songMap->setVisible (songMapShown);
+        if (songMapShown)
+        {
+            auto mapRow = r.removeFromTop (songMapHeight);
+            mapRow.removeFromLeft (size::trackHeaderWidth);
+            mapRow.removeFromRight (10);
+            songMap->setBounds (mapRow);
+        }
 
         auto rulerRow = r.removeFromTop (rulerTotalHeight);
         rulerRow.removeFromLeft (size::trackHeaderWidth);
@@ -5573,6 +5876,7 @@ namespace ms::app
         headers->layout();
         headers->repaint();
         lanes->repaint();
+        if (songMap != nullptr) songMap->repaint();
         ruler->repaint();
         videoLane->repaint();
         if (chordLane != nullptr) chordLane->repaint(); if (lyricsLane != nullptr) lyricsLane->repaint();
@@ -5601,11 +5905,13 @@ namespace ms::app
             picker->refresh();
         if (const auto& video = studio.project().video; (video && video->laneShown) != videoLaneShown
                                                          || studio.project().chordLaneShown != chordLaneShown
-                                                         || studio.project().lyricsLaneShown != lyricsLaneShown)
-            resized();   // the video or chord lane came or went
+                                                         || studio.project().lyricsLaneShown != lyricsLaneShown
+                                                         || (! model::arrangements::songSections (studio.project()).empty()) != songMapShown)
+            resized();   // the video, chord, lyrics, or song map strip came or went
         updateScrollBars();
         repaint();
         lanes->repaint();
+        if (songMap != nullptr) songMap->repaint();
         ruler->repaint();
         videoLane->repaint();
         if (chordLane != nullptr) chordLane->repaint(); if (lyricsLane != nullptr) lyricsLane->repaint();
@@ -5625,6 +5931,7 @@ namespace ms::app
 
     void ArrangementView::transportChanged()
     {
+        if (songMap != nullptr) songMap->repaint();
         ruler->repaint();
         videoLane->repaint();
         if (chordLane != nullptr) chordLane->repaint(); if (lyricsLane != nullptr) lyricsLane->repaint();
@@ -5643,13 +5950,10 @@ namespace ms::app
                 updateScrollBars();
                 repaint();
                 lanes->repaint();
+                if (songMap != nullptr) songMap->repaint();
                 ruler->repaint();
                 videoLane->repaint();
                 if (chordLane != nullptr) chordLane->repaint(); if (lyricsLane != nullptr) lyricsLane->repaint();
-        videoLane->repaint();
-        if (chordLane != nullptr) chordLane->repaint(); if (lyricsLane != nullptr) lyricsLane->repaint();
-            videoLane->repaint();
-            if (chordLane != nullptr) chordLane->repaint(); if (lyricsLane != nullptr) lyricsLane->repaint();
                 lastPlayheadX = beatToX (beat);
                 return;
             }
@@ -5671,6 +5975,8 @@ namespace ms::app
             lanes->repaint (ix - 2, 0, 5, lanes->getHeight());
             ruler->repaint (ix - 6, 0, 13, ruler->getHeight());
         }
+        if (songMap != nullptr && songMapShown)
+            songMap->repaint();
         lastPlayheadX = x;
         if (! studio.project().automation.empty())
             headers->repaintLaneHeaders();
