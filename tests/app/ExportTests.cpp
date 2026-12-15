@@ -1,5 +1,6 @@
 #include "Export.h"
 
+#include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Loudness.h>
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -645,4 +646,58 @@ TEST_CASE ("A groove audition renders sound while the song's own clips stay sile
     auto silent = copy;
     silent.tracks.pop_back();
     CHECK (peakOf (silent, beats) < 1.0e-4f);
+}
+
+TEST_CASE ("Offline WAV export with Mr Limiter factory presets stays finite and enforces ceiling", "[export][limiter][presets]")
+{
+    TempDir tmp;
+    struct Case { const char* id; float ceilingDb; };
+    for (const auto& c : { Case { "mrLimiterPreMasterCheck", -6.0f },
+                           Case { "mrLimiterAcousticPop", -1.2f },
+                           Case { "mrLimiterStreamingDynamic", -2.0f },
+                           Case { "mrLimiterLoudnessStressTest", -1.0f } })
+    {
+        INFO (c.id);
+        auto song = shortDemo();
+        const auto limId = song.addEffect (0, "limiter");
+        auto* fx = song.findEffect (limId);
+        REQUIRE (fx != nullptr);
+
+        dsp::EffectType resolved {};
+        const auto* preset = dsp::findBuiltInPreset (c.id, &resolved);
+        REQUIRE (preset != nullptr);
+        REQUIRE (resolved == dsp::EffectType::limiter);
+        const auto vals = dsp::valuesFor (dsp::EffectType::limiter, *preset);
+        const auto& specs = dsp::paramSpecs (dsp::EffectType::limiter);
+        for (size_t i = 0; i < specs.size(); ++i)
+            fx->params[specs[i].id] = vals[i];
+
+        auto o = twoBars();
+        const auto wavFile = tmp.dir.getChildFile (juce::String (c.id) + ".wav");
+        const auto out = app::exportSong (song, wavFile, o);
+        INFO (out.result.message());
+        REQUIRE (out.result.ok());
+
+        const auto r = readBack (wavFile);
+        REQUIRE (r.audio.getNumChannels() == 2);
+        REQUIRE (r.audio.getNumSamples() > 48000);
+
+        bool allFinite = true;
+        float peak = 0.0f;
+        for (int ch = 0; ch < r.audio.getNumChannels(); ++ch)
+        {
+            const float* ptr = r.audio.getReadPointer (ch);
+            for (int i = 0; i < r.audio.getNumSamples(); ++i)
+            {
+                if (! std::isfinite (ptr[i]))
+                    allFinite = false;
+                peak = std::max (peak, std::abs (ptr[i]));
+            }
+        }
+        CHECK (allFinite);
+        CHECK (peak > 0.01f);
+        const float samplePeakDb = 20.0f * std::log10 (std::max (peak, 1.0e-12f));
+        CHECK (samplePeakDb <= c.ceilingDb + 0.05f);
+        CHECK (out.report.truePeakDbtp <= c.ceilingDb + 0.35f);
+    }
 }

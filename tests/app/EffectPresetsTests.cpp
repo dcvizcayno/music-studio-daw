@@ -118,3 +118,40 @@ TEST_CASE ("User presets stay separate from factory banks across all 14 newly po
 
     root.deleteRecursively();
 }
+
+TEST_CASE ("Mr Limiter user presets coexist with 40 factory presets and preserve legacy Limiter folder", "[effectPresets][limiter]")
+{
+    REQUIRE (dsp::builtInPresets (dsp::EffectType::limiter).size() == 40);
+
+    const auto root = juce::File::createTempFile ("ms-limiter-presets");
+    const auto folder = app::effectPresets::folderFor (root, dsp::EffectType::limiter);
+    const auto legacy = app::effectPresets::legacyFolderFor (root, dsp::EffectType::limiter);
+    CHECK (folder.getFileName() == "Mr Limiter");
+    CHECK (legacy.getFileName() == "Limiter");
+
+    app::effectPresets::UserPreset custom;
+    custom.type = dsp::EffectType::limiter;
+    custom.name = "My Custom Master";
+    custom.description = "User saved limiter setting";
+    custom.params = { { "ceiling", -0.8f }, { "gain", 2.2f }, { "release", 95.0f } };
+    REQUIRE (app::effectPresets::save (folder, custom).wasOk());
+
+    app::effectPresets::UserPreset oldUser;
+    oldUser.type = dsp::EffectType::limiter;
+    oldUser.name = "Old Limiter Favorite";
+    oldUser.params = { { "ceiling", -1.5f }, { "gain", 1.0f }, { "release", 120.0f } };
+    REQUIRE (app::effectPresets::save (legacy, oldUser).wasOk());
+
+    const auto merged = app::effectPresets::listFor (root, dsp::EffectType::limiter);
+    REQUIRE (merged.size() == 2);
+    CHECK (merged[0].name == "My Custom Master");
+    CHECK (merged[0].params.at ("ceiling") == Approx (-0.8f));
+    CHECK (merged[0].params.at ("gain") == Approx (2.2f));
+    CHECK (merged[0].params.at ("release") == Approx (95.0f));
+    CHECK (merged[1].name == "Old Limiter Favorite");
+    CHECK (merged[1].params.at ("ceiling") == Approx (-1.5f));
+
+    // Factory registry stays strictly read-only and intact.
+    CHECK (dsp::builtInPresets (dsp::EffectType::limiter).size() == 40);
+    root.deleteRecursively();
+}

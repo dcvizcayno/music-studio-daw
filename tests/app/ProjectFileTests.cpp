@@ -1,5 +1,6 @@
 #include <ArticulationMapFile.h>
 #include <ProjectFile.h>
+#include <ms/dsp/BuiltInPresets.h>
 #include <ms/model/Harmony.h>
 #include <ms/model/Lyrics.h>
 #include <ms/model/Takes.h>
@@ -1676,4 +1677,59 @@ TEST_CASE ("Mr Denoise versioned profile persists per instance and resets noiseO
     CHECK (lfx.params.at ("reductionDb") == Catch::Approx (14.0f));
     CHECK (lfx.params.at ("noiseOnly") == 0.0f);
     CHECK (lfx.params.at ("learn") == 0.0f);
+}
+
+TEST_CASE ("Mr Limiter factory preset state and automation lanes survive project save and reopen", "[songfile][effects][limiter][presets]")
+{
+    model::Project original = model::Project::createDemo();
+    const auto limId = original.addEffect (0, "limiter");
+    auto* fx = original.findEffect (limId);
+    REQUIRE (fx != nullptr);
+
+    // Apply Mr Limiter factory preset ("Acoustic Pop").
+    dsp::EffectType resolved {};
+    const auto* preset = dsp::findBuiltInPreset ("mrLimiterAcousticPop", &resolved);
+    REQUIRE (preset != nullptr);
+    REQUIRE (resolved == dsp::EffectType::limiter);
+    const auto vals = dsp::valuesFor (dsp::EffectType::limiter, *preset);
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::limiter);
+    REQUIRE (vals.size() == specs.size());
+    for (size_t i = 0; i < specs.size(); ++i)
+        fx->params[specs[i].id] = vals[i];
+
+    // Add an automation lane on limiter input gain to confirm automation compatibility.
+    const auto gainLaneId = original.addAutomationLane (model::AutomationTarget::effectParam, 0, limId, "gain");
+    auto* lane = original.findLane (gainLaneId);
+    REQUIRE (lane != nullptr);
+    lane->setPoint ({ 0.0, 0.5f });
+    lane->setPoint ({ 8.0, 2.5f });
+
+    const auto json = app::projectToJson (original);
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+
+    REQUIRE (! loaded.mixer[0].effects.empty());
+    const auto& reloadedLim = loaded.mixer[0].effects.back();
+    CHECK (reloadedLim.type == "limiter");
+    CHECK (reloadedLim.params.at ("ceiling") == Catch::Approx (-1.2f));
+    CHECK (reloadedLim.params.at ("gain") == Catch::Approx (0.5f));
+    CHECK (reloadedLim.params.at ("release") == Catch::Approx (135.0f));
+
+    const auto* reloadedLane = loaded.findLaneFor (model::AutomationTarget::effectParam, 0, reloadedLim.id, "gain");
+    REQUIRE (reloadedLane != nullptr);
+    REQUIRE (reloadedLane->points.size() == 2);
+    CHECK (reloadedLane->points[0].value == Catch::Approx (0.5f));
+    CHECK (reloadedLane->points[1].value == Catch::Approx (2.5f));
+
+    // Legacy project containing a manual limiter without preset metadata must keep loading identically.
+    const juce::String legacyJson = R"({"format":"music-studio-song","version":2,"nextId":"10","bpm":120,
+        "mixer":[{"name":"Master","effects":[{"type":"limiter","params":{"ceiling":-0.7,"gain":3.0,"release":85}}]}]})";
+    model::Project legacyLoaded;
+    REQUIRE (app::projectFromJson (legacyJson, legacyLoaded).ok());
+    REQUIRE (legacyLoaded.mixer[0].effects.size() == 1);
+    const auto& legacyLim = legacyLoaded.mixer[0].effects[0];
+    CHECK (legacyLim.type == "limiter");
+    CHECK (legacyLim.params.at ("ceiling") == Catch::Approx (-0.7f));
+    CHECK (legacyLim.params.at ("gain") == Catch::Approx (3.0f));
+    CHECK (legacyLim.params.at ("release") == Catch::Approx (85.0f));
 }
