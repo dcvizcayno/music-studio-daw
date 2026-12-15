@@ -1,14 +1,17 @@
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Dynamics.h>
+#include <ms/dsp/Loudness.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace ms::dsp;
@@ -292,5 +295,227 @@ TEST_CASE ("Lead vocal pair lands near its reduction targets", "[dsp][dynamics][
         outputPeakDb (*fx, 0.25f);
         CHECK (fx->gainReductionDb() < -1.0f);
         CHECK (fx->gainReductionDb() > -7.0f);
+    }
+}
+
+TEST_CASE ("Mr Limiter built-in presets: 40 unique presets across 5 groups, valid pre-clamp ranges", "[dsp][limiter][presets]")
+{
+    const auto& presets = builtInPresets (EffectType::limiter);
+    REQUIRE (presets.size() == 40);
+
+    // Global ID uniqueness across all built-in effects (no cross-effect collisions).
+    std::set<std::string> globalIds;
+    for (const auto type : allEffectTypes)
+        for (const auto& p : builtInPresets (type))
+        {
+            INFO (std::string (toString (type)) + ":" + p.id);
+            CHECK (globalIds.insert (p.id).second);
+        }
+
+    std::map<std::string, int> groupCounts;
+    std::set<std::string> limiterNames;
+    std::set<std::tuple<int, int, int>> distinctTriples;
+
+    const auto& specs = paramSpecs (EffectType::limiter);
+    REQUIRE (specs.size() == 3);
+    const int ceilingIdx = paramIndex (EffectType::limiter, "ceiling");
+    const int gainIdx = paramIndex (EffectType::limiter, "gain");
+    const int releaseIdx = paramIndex (EffectType::limiter, "release");
+    REQUIRE (ceilingIdx >= 0);
+    REQUIRE (gainIdx >= 0);
+    REQUIRE (releaseIdx >= 0);
+
+    for (const auto& p : presets)
+    {
+        INFO (p.id);
+        CHECK_FALSE (p.id.empty());
+        CHECK_FALSE (p.name.empty());
+        CHECK (limiterNames.insert (p.name).second);
+        CHECK_FALSE (p.group.empty());
+        CHECK_FALSE (p.description.empty());
+        CHECK (p.description.find ("\xe2\x80\x94") == std::string::npos);   // no em dashes
+        CHECK (p.pairWith.empty());
+        CHECK (p.feedsInto.empty());
+        CHECK_FALSE (p.sendDb.has_value());
+
+        ++groupCounts[p.group];
+
+        EffectType resolved {};
+        const auto* found = findBuiltInPreset (p.id, &resolved);
+        REQUIRE (found == &p);
+        CHECK (resolved == EffectType::limiter);
+
+        REQUIRE (p.params.size() == 3);
+        std::set<std::string> seenKeys;
+        float rawCeiling = 0.0f, rawGain = 0.0f, rawRelease = 0.0f;
+        for (const auto& [paramId, rawVal] : p.params)
+        {
+            CHECK (seenKeys.insert (paramId).second);
+            const int idx = paramIndex (EffectType::limiter, paramId);
+            REQUIRE (idx >= 0);
+            const auto& spec = specs[static_cast<size_t> (idx)];
+            CHECK (std::isfinite (rawVal));
+            // Verify raw preset values are in-range BEFORE valuesFor() clamping.
+            CHECK (rawVal >= spec.min);
+            CHECK (rawVal <= spec.max);
+            if (paramId == "ceiling")      rawCeiling = rawVal;
+            else if (paramId == "gain")    rawGain = rawVal;
+            else if (paramId == "release") rawRelease = rawVal;
+        }
+        CHECK (seenKeys == std::set<std::string> { "ceiling", "gain", "release" });
+
+        const auto values = valuesFor (EffectType::limiter, p);
+        REQUIRE (values.size() == 3);
+        CHECK (values[static_cast<size_t> (ceilingIdx)] == Approx (rawCeiling));
+        CHECK (values[static_cast<size_t> (gainIdx)] == Approx (rawGain));
+        CHECK (values[static_cast<size_t> (releaseIdx)] == Approx (rawRelease));
+
+        // All 40 presets must define distinct (ceiling, gain, release) combinations.
+        const auto key = std::make_tuple (static_cast<int> (std::lround (rawCeiling * 100.0f)),
+                                          static_cast<int> (std::lround (rawGain * 100.0f)),
+                                          static_cast<int> (std::lround (rawRelease * 100.0f)));
+        CHECK (distinctTriples.insert (key).second);
+    }
+
+    CHECK (groupCounts.size() == 5);
+    CHECK (groupCounts["Master"] == 8);
+    CHECK (groupCounts["Genre"] == 10);
+    CHECK (groupCounts["Vocals"] == 6);
+    CHECK (groupCounts["Bus"] == 8);
+    CHECK (groupCounts["Utility"] == 8);
+
+    // Default Clean must match stock Mr Limiter defaults exactly.
+    {
+        EffectType t {};
+        const auto* defClean = findBuiltInPreset ("mrLimiterDefaultClean", &t);
+        REQUIRE (defClean != nullptr);
+        CHECK (t == EffectType::limiter);
+        const auto vals = valuesFor (EffectType::limiter, *defClean);
+        for (size_t i = 0; i < specs.size(); ++i)
+            CHECK (vals[i] == Approx (specs[i].defaultValue));
+    }
+
+    // Recall & switch-back checks: switching across presets leaves zero stale state.
+    {
+        auto fx = createEffect (EffectType::limiter);
+        auto loadById = [&] (const char* id)
+        {
+            EffectType t {};
+            const auto* p = findBuiltInPreset (id, &t);
+            REQUIRE (p != nullptr);
+            REQUIRE (t == EffectType::limiter);
+            const auto vals = valuesFor (EffectType::limiter, *p);
+            for (size_t i = 0; i < vals.size(); ++i)
+                fx->setParam (static_cast<int> (i), vals[i]);
+        };
+
+        loadById ("mrLimiterAcousticPop");
+        CHECK (fx->param (ceilingIdx) == Approx (-1.2f));
+        CHECK (fx->param (gainIdx) == Approx (0.5f));
+        CHECK (fx->param (releaseIdx) == Approx (135.0f));
+
+        loadById ("mrLimiterLoudnessStressTest");
+        CHECK (fx->param (ceilingIdx) == Approx (-1.0f));
+        CHECK (fx->param (gainIdx) == Approx (5.0f));
+        CHECK (fx->param (releaseIdx) == Approx (65.0f));
+
+        loadById ("mrLimiterAcousticPop");
+        CHECK (fx->param (ceilingIdx) == Approx (-1.2f));
+        CHECK (fx->param (gainIdx) == Approx (0.5f));
+        CHECK (fx->param (releaseIdx) == Approx (135.0f));
+    }
+}
+
+TEST_CASE ("Mr Limiter presets match manual DSP, hold true-peak ceiling and keep 87-sample latency", "[dsp][limiter][presets]")
+{
+    const auto& presets = builtInPresets (EffectType::limiter);
+    REQUIRE (presets.size() == 40);
+
+    const int ceilingIdx = paramIndex (EffectType::limiter, "ceiling");
+    const int gainIdx = paramIndex (EffectType::limiter, "gain");
+    const int releaseIdx = paramIndex (EffectType::limiter, "release");
+
+    // 0.5 s stereo multi-tone + sharp spikes (+6 dBFS nominal peaks) to exercise limiting across all presets.
+    constexpr int totalSamples = 24000;
+    constexpr int blockSize = 512;
+    std::vector<float> srcL (totalSamples), srcR (totalSamples);
+    const double twoPi = 2.0 * std::numbers::pi;
+    for (int i = 0; i < totalSamples; ++i)
+    {
+        const double t = static_cast<double> (i) / sr;
+        srcL[static_cast<size_t> (i)] = static_cast<float> (0.9 * std::sin (twoPi * 220.0 * t)
+                                                            + 0.6 * std::sin (twoPi * 997.0 * t)
+                                                            + 0.35 * std::sin (twoPi * 6000.0 * t));
+        srcR[static_cast<size_t> (i)] = static_cast<float> (0.85 * std::sin (twoPi * 330.0 * t)
+                                                            + 0.6 * std::sin (twoPi * 1493.0 * t)
+                                                            + 0.35 * std::sin (twoPi * 8000.0 * t));
+        if (i % 4000 == 1200)
+        {
+            srcL[static_cast<size_t> (i)] = 3.0f;
+            srcR[static_cast<size_t> (i)] = -3.0f;
+        }
+    }
+
+    for (const auto& p : presets)
+    {
+        INFO (p.id);
+        auto fxPreset = createEffect (EffectType::limiter);
+        auto fxManual = createEffect (EffectType::limiter);
+
+        const auto values = valuesFor (EffectType::limiter, p);
+        for (size_t i = 0; i < values.size(); ++i)
+            fxPreset->setParam (static_cast<int> (i), values[i]);
+
+        float ceilingDb = -1.0f, gainDb = 0.0f, releaseMs = 60.0f;
+        for (const auto& [k, v] : p.params)
+        {
+            if (k == "ceiling")      ceilingDb = v;
+            else if (k == "gain")    gainDb = v;
+            else if (k == "release") releaseMs = v;
+        }
+        fxManual->setParam (ceilingIdx, ceilingDb);
+        fxManual->setParam (gainIdx, gainDb);
+        fxManual->setParam (releaseIdx, releaseMs);
+
+        fxPreset->prepare (sr, blockSize);
+        fxManual->prepare (sr, blockSize);
+
+        // Latency must stay bit-exact at 87 samples (72 look-ahead + 15 true-peak interpolator reach).
+        CHECK (fxPreset->latencySamples() == 87);
+        CHECK (fxManual->latencySamples() == 87);
+
+        auto lA = srcL, rA = srcR;
+        auto lB = srcL, rB = srcR;
+        for (int pos = 0; pos < totalSamples; pos += blockSize)
+        {
+            const int n = std::min (blockSize, totalSamples - pos);
+            fxPreset->process (lA.data() + pos, rA.data() + pos, n, nullptr, nullptr, 120.0);
+            fxManual->process (lB.data() + pos, rB.data() + pos, n, nullptr, nullptr, 120.0);
+        }
+
+        float maxSample = 0.0f;
+        bool allFinite = true;
+        bool exactMatch = true;
+        for (int i = 0; i < totalSamples; ++i)
+        {
+            const float la = lA[static_cast<size_t> (i)];
+            const float ra = rA[static_cast<size_t> (i)];
+            if (! std::isfinite (la) || ! std::isfinite (ra))
+                allFinite = false;
+            if (la != lB[static_cast<size_t> (i)] || ra != rB[static_cast<size_t> (i)])
+                exactMatch = false;
+            maxSample = std::max ({ maxSample, std::abs (la), std::abs (ra) });
+        }
+        CHECK (allFinite);
+        CHECK (exactMatch);
+
+        const float samplePeakDb = 20.0f * std::log10 (std::max (maxSample, 1.0e-12f));
+        CHECK (samplePeakDb <= ceilingDb + 0.02f);
+
+        LoudnessMeter meter;
+        meter.prepare (sr);
+        meter.process (lA.data(), rA.data(), totalSamples);
+        CHECK (meter.reading().truePeakDb <= ceilingDb + 0.25f);
+        CHECK (fxPreset->gainReductionDb() < 0.0f);
     }
 }
