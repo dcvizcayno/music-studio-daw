@@ -21,6 +21,7 @@ namespace ms::engine
         hostCrashOnStateRestore,
         hostCrashOnPrepare,
         hostCrashOnEditor,
+        sandboxCrash,
         manual
     };
 
@@ -91,9 +92,12 @@ namespace ms::engine
         std::set<std::string> blockedKeys;                     ///< normalized UTF-8 path keys
         std::map<std::string, std::string> blockedReasons;     ///< key -> short reason ("disabled", "quarantined")
         bool skipAllThirdParty = false;                        ///< Safe Song Recovery mode
+        bool sandboxThirdParty = false;                        ///< Isolate third-party plugins in worker processes (ADR-0179)
+        juce::File sandboxHelperExe;                           ///< Optional worker helper override (defaults to current executable)
         std::string songName;                                  ///< current song label for load marker
         std::function<void (const PluginLoadTrace&)> onBeforeStage;
         std::function<void()> onAfterStage;
+        std::function<void (const std::string& pluginPath, const std::string& reason)> onSandboxCrash;
 
         [[nodiscard]] bool isBlocked (const std::string& pluginPath) const;
         [[nodiscard]] std::string blockReason (const std::string& pluginPath) const;
@@ -105,6 +109,9 @@ namespace ms::engine
     {
     public:
         static constexpr int fileVersion = 1;
+
+        /** When true, third-party plugins run in isolated out-of-process sandbox workers (ADR-0179). */
+        bool sandboxThirdParty = false;
 
         [[nodiscard]] const PluginPolicyEntry* find (const juce::String& path, const juce::String& stableId = {}) const;
         [[nodiscard]] PluginPolicyEntry entryFor (const juce::String& path, const juce::String& stableId = {}) const;

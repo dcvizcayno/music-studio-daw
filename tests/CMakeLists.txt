@@ -83,6 +83,7 @@ add_executable(ms_engine_tests
     engine/PluginCatalogTests.cpp
     engine/PluginHostingTests.cpp
     engine/PluginManagerTests.cpp
+    engine/PluginSandboxTests.cpp
     engine/PluginTransportTests.cpp
     engine/ProjectPlayerTests.cpp
     engine/RealTimeSafetyTests.cpp

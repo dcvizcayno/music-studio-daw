@@ -4,6 +4,7 @@
 #include "views/ViewUtils.h"
 
 #include <ms/engine/PluginCatalog.h>
+#include <ms/engine/PluginSandbox.h>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -61,6 +62,28 @@ namespace
                     const auto entry = ms::engine::probePluginHere (juce::File (args[p + 1].unquoted()));
                     const bool written = juce::File (args[o + 1].unquoted()).replaceWithText (ms::engine::probeAnswer (entry));
                     setApplicationReturnValue (written ? 0 : 3);
+                    quit();
+                    return;
+                }
+            }
+
+            // --plugin-host-worker <pipe> --plugin-file <path> [--role effect|instrument]:
+            // out-of-process plugin hosting sandbox worker (P2-5, ADR-0179).
+            {
+                const auto args = juce::StringArray::fromTokens (commandLine, true);
+                const auto pipeIdx = args.indexOf ("--plugin-host-worker");
+                const auto fileIdx = args.indexOf ("--plugin-file");
+                if (pipeIdx >= 0 && pipeIdx + 1 < args.size() && fileIdx >= 0 && fileIdx + 1 < args.size())
+                {
+                    auto role = ms::engine::PluginRole::instrument;
+                    if (const auto roleIdx = args.indexOf ("--role"); roleIdx >= 0 && roleIdx + 1 < args.size())
+                        if (args[roleIdx + 1].unquoted().equalsIgnoreCase ("effect"))
+                            role = ms::engine::PluginRole::effect;
+                    const int code = ms::engine::runPluginHostWorker (
+                        args[pipeIdx + 1].unquoted(),
+                        juce::File (args[fileIdx + 1].unquoted()),
+                        role);
+                    setApplicationReturnValue (code);
                     quit();
                     return;
                 }

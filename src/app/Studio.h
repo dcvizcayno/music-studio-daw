@@ -92,6 +92,10 @@ namespace ms::app
         [[nodiscard]] bool isSafeModeThirdParty() const noexcept { return safeModeThirdParty; }
         void setSafeModeThirdParty (bool on);
 
+        /** Out-of-process third-party plugin sandbox isolation (P2-5, ADR-0179). */
+        [[nodiscard]] bool isSandboxThirdParty() const noexcept { return policy.sandboxThirdParty; }
+        void setSandboxThirdParty (bool on);
+
         /** Checks for an un-cleared plugin-load-active.json left by a previous host crash.
             Auto-quarantines that plugin, saves plugin-policy.json, clears the marker, and
             returns the crash details if one was found. Call once at startup. */

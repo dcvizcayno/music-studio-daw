@@ -28,6 +28,7 @@ namespace ms::engine
             case QuarantineReason::hostCrashOnStateRestore: return "hostCrashOnStateRestore";
             case QuarantineReason::hostCrashOnPrepare:      return "hostCrashOnPrepare";
             case QuarantineReason::hostCrashOnEditor:       return "hostCrashOnEditor";
+            case QuarantineReason::sandboxCrash:            return "sandboxCrash";
             case QuarantineReason::manual:                  return "manual";
         }
         return {};
@@ -41,6 +42,7 @@ namespace ms::engine
         if (s == "hostCrashOnStateRestore") return QuarantineReason::hostCrashOnStateRestore;
         if (s == "hostCrashOnPrepare")      return QuarantineReason::hostCrashOnPrepare;
         if (s == "hostCrashOnEditor")       return QuarantineReason::hostCrashOnEditor;
+        if (s == "sandboxCrash")            return QuarantineReason::sandboxCrash;
         if (s == "manual")                  return QuarantineReason::manual;
         return QuarantineReason::none;
     }
@@ -56,6 +58,7 @@ namespace ms::engine
             case QuarantineReason::hostCrashOnStateRestore: return "Crashed Mr Music Studio while restoring settings";
             case QuarantineReason::hostCrashOnPrepare:      return "Crashed Mr Music Studio while preparing audio";
             case QuarantineReason::hostCrashOnEditor:       return "Crashed Mr Music Studio while opening its editor";
+            case QuarantineReason::sandboxCrash:            return "Crashed or timed out in isolated sandbox worker";
             case QuarantineReason::manual:                  return "Quarantined manually";
         }
         return {};
@@ -394,6 +397,7 @@ namespace ms::engine
     {
         PluginLoadPolicy out;
         out.skipAllThirdParty = skipAllThirdParty;
+        out.sandboxThirdParty = sandboxThirdParty;
         out.songName = songName;
         for (const auto& [k, e] : map)
         {
@@ -411,6 +415,7 @@ namespace ms::engine
     {
         auto* root = new juce::DynamicObject();
         root->setProperty ("version", fileVersion);
+        root->setProperty ("sandboxThirdParty", sandboxThirdParty);
         juce::Array<juce::var> colArr;
         for (const auto& c : collections)
             colArr.add (c);
@@ -475,6 +480,7 @@ namespace ms::engine
         PluginPolicy p;
         if (! v.isObject())
             return p;
+        p.sandboxThirdParty = static_cast<bool> (v.getProperty ("sandboxThirdParty", false));
         if (const auto* cols = v["collections"].getArray())
             for (const auto& c : *cols)
                 if (c.isString())
@@ -547,6 +553,7 @@ namespace ms::engine
 
     juce::Result PluginPolicy::load (const juce::File& file)
     {
+        sandboxThirdParty = false;
         collections.clear();
         map.clear();
         history.clear();

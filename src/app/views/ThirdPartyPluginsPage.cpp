@@ -276,9 +276,12 @@ namespace ms::app
         addAndMakeVisible (fullRescanBtn);
         addAndMakeVisible (stopScanBtn);
         addAndMakeVisible (scanStatusLabel);
+        addAndMakeVisible (sandboxToggle);
         scanNewBtn.onClick = [this] { studio.scanPlugins (false); };
         fullRescanBtn.onClick = [this] { studio.scanPlugins (true); };
         stopScanBtn.onClick = [this] { studio.stopPluginScan(); };
+        sandboxToggle.setTooltip ("Host third-party VST3/CLAP/AU/LV2 plugins in isolated worker processes so a plugin crash or hang outputs silence instead of crashing Mr Music Studio (ADR-0179).");
+        sandboxToggle.onClick = [this] { studio.setSandboxThirdParty (sandboxToggle.getToggleState()); };
         scanStatusLabel.setFont (font (type::caption));
         scanStatusLabel.setColour (juce::Label::textColourId, colour::textDim);
 
@@ -534,6 +537,7 @@ namespace ms::app
                 status << "  |  scan limit reached (some folders truncated)";
         }
         scanStatusLabel.setText (status, juce::dontSendNotification);
+        sandboxToggle.setToggleState (studio.isSandboxThirdParty(), juce::dontSendNotification);
 
         syncFilterMenus();
         rebuildRows();
@@ -1158,7 +1162,11 @@ namespace ms::app
             statusX += 94;
         }
         scanStatusLabel.setBounds (statusX, y, std::max (80, padX + innerW - statusX), btnH);
-        y += btnH + 10;
+        y += btnH + 8;
+
+        // Sandbox isolation toggle (P2-5, ADR-0179)
+        sandboxToggle.setBounds (padX, y, innerW, 26);
+        y += 32;
 
         // Sub-tabs
         subTabs.setBounds (padX, y, innerW, 30);

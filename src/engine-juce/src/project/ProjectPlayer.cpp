@@ -1,5 +1,6 @@
 #include "ms/engine/ProjectPlayer.h"
 #include "ms/engine/ParamRanges.h"
+#include "ms/engine/PluginSandbox.h"
 
 #include "BuiltInInstruments.h"
 #include "DiskAudio.h"
@@ -128,6 +129,52 @@ namespace ms::engine
         {
             return static_cast<std::uint8_t> (std::clamp (static_cast<int> (std::lround (v * 127.0f)), 1, 127));
         }
+
+        std::unique_ptr<HostedPlugin> loadThirdPartyPlugin (const PluginLoadPolicy& policy,
+                                                            const std::string& pluginPath,
+                                                            double sr, int bs,
+                                                            std::string& error,
+                                                            PluginRole prefer,
+                                                            bool& usedSandboxOut)
+        {
+            usedSandboxOut = false;
+            const auto filePath = core::pathFromUtf8 (pluginPath);
+            if (policy.sandboxThirdParty)
+            {
+                auto helper = policy.sandboxHelperExe;
+                if (! helper.existsAsFile())
+                    helper = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+                if (helper.existsAsFile())
+                {
+                    SandboxCrashCallback crashCb;
+                    if (policy.onSandboxCrash)
+                    {
+                        auto cb = policy.onSandboxCrash;
+                        crashCb = [cb = std::move (cb), pluginPath] (const std::string& reason)
+                        {
+                            cb (pluginPath, reason);
+                        };
+                    }
+                    std::string sandboxError;
+                    bool launchFailed = false;
+                    auto sandboxed = loadPluginFileSandboxed (helper, filePath, sr, bs, sandboxError, prefer,
+                                                              std::move (crashCb), {},
+                                                              SandboxedHostedPlugin::defaultBlockWatchdogMs,
+                                                              &launchFailed);
+                    if (sandboxed != nullptr)
+                    {
+                        usedSandboxOut = true;
+                        return sandboxed;
+                    }
+                    if (! launchFailed)
+                    {
+                        error = sandboxError.empty() ? "sandboxed plugin could not be loaded" : sandboxError;
+                        return nullptr;
+                    }
+                }
+            }
+            return loadPluginFile (filePath, sr, bs, error, prefer);
+        }
     }
 
     // ---------------------------------------------------------------------------------
@@ -146,6 +193,7 @@ namespace ms::engine
         std::unique_ptr<BuiltInInstrument> builtIn;
         std::unique_ptr<HostedPlugin> plugin;
         bool pluginPrepared = false;
+        bool pluginSandboxed = false;
 
         juce::MidiBuffer midi;
         juce::MidiBuffer channelScratch;   // audio thread: midi moved to the plugin's MIDI channel
@@ -232,6 +280,7 @@ namespace ms::engine
         bool irMissingA = false, irMissingB = false;
         std::unique_ptr<HostedPlugin> plugin;
         bool prepared = false;
+        bool pluginSandboxed = false;
         bool bypassed = false;       // message thread (under runtimeMutex): latest bypass state
         float bypassMix = 1.0f;      // audio thread: 0 = dry (bypassed), 1 = wet (active) (ADR-0126)
         bool bypassPrimed = false;   // audio thread: false until first block sets initial bypassMix
@@ -1041,6 +1090,7 @@ namespace ms::engine
                     isBypassed = ! mc.effectsOn;
                 const auto cached = effectCache.find (fx.id);
                 const bool haveCached = cached != effectCache.end() && cached->second->matches (fx)
+                                        && (! fx.isPlugin() || cached->second->pluginSandboxed == pluginLoadPolicy.sandboxThirdParty)
                                         && newEffects.count (fx.id) == 0;
                 if (fx.isPlugin() && pluginLoadPolicy.isBlocked (fx.pluginPath))
                 {
@@ -1087,12 +1137,15 @@ namespace ms::engine
                             return fn();
                         };
                         std::string error;
+                        bool usedSandbox = false;
                         runtime->plugin = guardStage ("load", [&]
                         {
-                            return loadPluginFile (core::pathFromUtf8 (fx.pluginPath),
-                                                   sampleRate > 0.0 ? sampleRate : 48000.0,
-                                                   blockSize > 0 ? blockSize : 512, error, PluginRole::effect);
+                            return loadThirdPartyPlugin (pluginLoadPolicy, fx.pluginPath,
+                                                         sampleRate > 0.0 ? sampleRate : 48000.0,
+                                                         blockSize > 0 ? blockSize : 512, error,
+                                                         PluginRole::effect, usedSandbox);
                         });
+                        runtime->pluginSandboxed = usedSandbox;
                         if (runtime->plugin == nullptr)
                         {
                             loadProblems.push_back (mc.name + ": " + error);
@@ -1381,7 +1434,8 @@ namespace ms::engine
             if (! pluginBlocked && it != instrumentCache.end() && it->second->kind == inst.kind && sameSound
                 && it->second->preset == inst.preset && it->second->pluginPath == inst.pluginPath
                 && it->second->samplerKey == samplerKeyOf (inst)
-                && (inst.kind != model::InstrumentKind::plugin || it->second->plugin != nullptr))
+                && (inst.kind != model::InstrumentKind::plugin
+                    || (it->second->plugin != nullptr && it->second->pluginSandboxed == pluginLoadPolicy.sandboxThirdParty)))
             {
                 runtime = it->second;
                 // An edited Studio Synth sound goes to the running synth, so playing notes carry on.
@@ -1462,12 +1516,15 @@ namespace ms::engine
                             return fn();
                         };
                         std::string error;
+                        bool usedSandbox = false;
                         runtime->plugin = guardStage ("load", [&]
                         {
-                            return loadPluginFile (core::pathFromUtf8 (inst.pluginPath),
-                                                   sampleRate > 0.0 ? sampleRate : 48000.0,
-                                                   blockSize > 0 ? blockSize : 512, error);
+                            return loadThirdPartyPlugin (pluginLoadPolicy, inst.pluginPath,
+                                                         sampleRate > 0.0 ? sampleRate : 48000.0,
+                                                         blockSize > 0 ? blockSize : 512, error,
+                                                         PluginRole::instrument, usedSandbox);
                         });
+                        runtime->pluginSandboxed = usedSandbox;
                         if (runtime->plugin == nullptr)
                             loadProblems.push_back (inst.name + ": " + error);
                         else
