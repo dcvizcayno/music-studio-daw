@@ -1186,7 +1186,7 @@ namespace ms::app
 
                 model.setSingleLine (false);
                 gpu.setSingleLine (false);
-                styleButton (openButton, "Co-producer settings...", "Choose Claude or a local model, the server and the model name");
+                styleButton (openButton, "Co-producer settings...", "Choose Claude, Gemini or a local model, the server and the model name");
                 openButton.onClick = [this] { if (open) open(); };
                 styleButton (check, "Check GPU use", "Ask Ollama which models it has loaded and where");
                 check.onClick = [this] { runCheck(); };
@@ -1204,13 +1204,16 @@ namespace ms::app
             {
                 settings = AssistantSettingsStore().load();
                 const bool local = settings.provider == AssistantSettings::Provider::local;
-                model.setText (local ? "Local model: " + settings.local.model + "\nServer: " + settings.local.baseUrl
-                                     : "Claude (" + juce::String (settings.claude.model) + "), on Anthropic's servers");
+                const bool gemini = settings.provider == AssistantSettings::Provider::gemini;
+                model.setText (local  ? "Local model: " + settings.local.model + "\nServer: " + settings.local.baseUrl
+                             : gemini ? "Gemini (" + juce::String (settings.gemini.model) + "), on Google's servers"
+                                      : "Claude (" + juce::String (settings.claude.model) + "), on Anthropic's servers");
                 check.setEnabled (local && ! busy);
                 if (! local)
                 {
                     gpu.setColourToken (colour::textDim);
-                    gpu.setText ("Not used: Claude runs on Anthropic's servers.");
+                    gpu.setText (gemini ? "Not used: Gemini runs on Google's servers."
+                                        : "Not used: Claude runs on Anthropic's servers.");
                 }
                 else if (! assistant::LocalModelClient::isOllama (settings.local))
                 {

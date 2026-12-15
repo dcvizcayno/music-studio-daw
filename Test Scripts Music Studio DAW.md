@@ -1300,6 +1300,28 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Muted eighths separate cleanly, open chords sustain and decay smoothly with bounded CPU, `CC 64` sustain holds and releases accurately, 32-note stress stays bounded (`<= 16` voices, finite, click-free), and MIDI Panic silences all voices within `< 25 ms`.
 
+## CP Co-Producer Google Gemini Provider (ADR-0166)
+
+### CP-01 · Gemini settings, encrypted key storage, and Setup reflection
+
+**P0 | Setup.** Open **Co-producer** (`Ctrl+Shift+Space`) and click **Settings** (gear icon).
+
+1. Select **Gemini (your Google AI Studio API key)**, verify model choices (`Gemini 4 Neon`, `Gemini 4 Carbon`, `Gemini 4 Hydrogen`) and thinking levels (`Low`, `Medium`, `High`, `Extra`), enter a test key (or set `GEMINI_API_KEY`), and save.
+2. Open **Setup > Local AI** and confirm it reads `Gemini (gemini-4-neon), on Google's servers` with GPU status `Not used: Gemini runs on Google's servers.`.
+3. Inspect the settings XML file on disk and verify `geminiApiKey` is stored encrypted (not plain text). Click **Remove key** in Co-producer Settings and verify only the active provider's stored key is cleared.
+
+**Pass when** Provider selection persists across restart, `geminiApiKey` is encrypted at rest, `GEMINI_API_KEY` env fallback works when no stored key exists, and Setup reflects the active Gemini provider accurately.
+
+### CP-02 · Streaming tool calling, cancellation, and mid-chat provider switching
+
+**P0 | Setup.** Active song with Co-producer configured for **Gemini 4 Neon** (manual live check with user `GEMINI_API_KEY`; offline protocol/wire-safety verified in `ms_assistant_tests "[gemini]"`).
+
+1. Send a multi-step song/mix request (e.g., `"Set tempo to 106 BPM and inspect track levels"`), observe streaming text output, hidden internal thoughts, tool execution, and single-step Undo (`Ctrl+Z`).
+2. Start a second request and click **Stop** mid-stream; verify prompt control returns cleanly without hanging.
+3. Switch Co-producer Settings between **Gemini** and **Claude** (or a local model) inside the same song chat and send a follow-up prompt.
+
+**Pass when** Responses stream cleanly, tool calls execute with verbatim `thoughtSignature` preservation, Stop cancels promptly, HTTP/safety errors report clear messages, and switching providers mid-chat never fails with cross-provider schema errors.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

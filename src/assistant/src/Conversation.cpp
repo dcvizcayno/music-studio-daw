@@ -169,7 +169,7 @@ namespace ms::assistant
 
                 if (cancel.load())
                 {
-                    results.push_back (Block::makeToolResult (b.toolId, "Error: cancelled by the user", true));
+                    results.push_back (Block::makeToolResult (b.toolId, "Error: cancelled by the user", true, b.toolName));
                     continue;
                 }
 
@@ -195,7 +195,7 @@ namespace ms::assistant
                 {
                     report ({ Activity::Kind::toolFailed, b.toolName + ": " + result.error });
                 }
-                results.push_back (Block::makeToolResult (b.toolId, result.toModelText(), ! result.ok));
+                results.push_back (Block::makeToolResult (b.toolId, result.toModelText(), ! result.ok, b.toolName));
             }
 
             if (results.empty())

@@ -3,6 +3,7 @@
 #include "ViewUtils.h"
 
 #include <ms/assistant/AnthropicClient.h>
+#include <ms/assistant/GeminiClient.h>
 #include <ms/assistant/LocalModelClient.h>
 
 #include <map>
@@ -10,17 +11,18 @@
 
 namespace ms::app
 {
-    /** Which model the co-producer runs on, and the settings for each (ADR-0055). Claude stays
-        the default; a local model is chosen in the settings dialog. */
+    /** Which model the co-producer runs on, and the settings for each (ADR-0055, ADR-0166). Claude
+        stays the default; Gemini or a local model can be chosen in the settings dialog. */
     struct AssistantSettings
     {
-        enum class Provider { claude, local };
+        enum class Provider { claude, gemini, local };
 
         Provider provider = Provider::claude;
         assistant::AnthropicSettings claude;
+        assistant::GeminiSettings gemini;
         assistant::LocalModelSettings local;
 
-        /** Ready to send: Claude has a key, or a local model has a server and a model name. */
+        /** Ready to send: Claude/Gemini has a key, or a local model has a server and a model name. */
         [[nodiscard]] bool ready() const;
         [[nodiscard]] std::unique_ptr<assistant::ModelClient> makeClient() const;
         /** The caption under the prompt box: model, and where the song's structure goes. */
@@ -38,6 +40,7 @@ namespace ms::app
         [[nodiscard]] AssistantSettings load() const;
         void save (const AssistantSettings&);
         [[nodiscard]] bool keyFromEnvironment() const;
+        [[nodiscard]] bool geminiKeyFromEnvironment() const;
         [[nodiscard]] juce::File file() const;
 
         /** Panel options: "showToolDetails" (off) and "confirmRemovals" (on). */
@@ -122,7 +125,7 @@ namespace ms::app
         ui::IconButton historyButton { "Earlier chats for this song", ui::icons::history() };
         ui::IconButton detailsButton { "Show the tool calls behind each change", ui::icons::details() };
         ui::IconButton newChatButton { "New chat (the current one stays in this song's history)", ui::icons::plus() };
-        ui::IconButton settingsButton { "Co-producer settings: Claude or a local model", ui::icons::gear() };
+        ui::IconButton settingsButton { "Co-producer settings: Claude, Gemini or a local model", ui::icons::gear() };
         std::unique_ptr<Log> log;
         juce::Viewport viewport;
         std::unique_ptr<Composer> composer;

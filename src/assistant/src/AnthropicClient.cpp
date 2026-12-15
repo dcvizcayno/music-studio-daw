@@ -13,10 +13,17 @@ namespace ms::assistant
             return o;
         }
 
+        bool isAnthropicWireBlock (const var& v)
+        {
+            const auto* d = v.getDynamicObject();
+            return d != nullptr && d->hasProperty ("type") && d->getProperty ("type").toString().isNotEmpty();
+        }
+
         var toWire (const Block& b)
         {
-            // Blocks that came from the API are echoed byte-for-byte as received.
-            if (! b.raw.isVoid())
+            // Blocks that came from Anthropic's API are echoed byte-for-byte as received.
+            // Ignore foreign provider raw blocks (e.g. Gemini thoughtSignature parts) when switching providers mid-chat.
+            if (isAnthropicWireBlock (b.raw))
                 return b.raw;
 
             auto o = obj();
@@ -39,7 +46,7 @@ namespace ms::assistant
                     if (b.isError) put (o, "is_error", true);
                     break;
                 case Block::Type::opaque:
-                    break;
+                    return {};
             }
             return o;
         }
@@ -334,9 +341,16 @@ namespace ms::assistant
             put (msg, "role", m.role == Message::Role::user ? "user" : "assistant");
             juce::Array<var> content;
             for (const auto& b : m.content)
-                content.add (toWire (b));
-            put (msg, "content", content);
-            messages.add (msg);
+            {
+                const auto wired = toWire (b);
+                if (! wired.isVoid())
+                    content.add (wired);
+            }
+            if (! content.isEmpty())
+            {
+                put (msg, "content", content);
+                messages.add (msg);
+            }
         }
         put (body, "messages", messages);
 

@@ -23,7 +23,7 @@ namespace ms::app
 
         // Keys an earlier version wrote as plain text are encrypted on first start (audit H8).
         bool moved = false;
-        for (const auto* key : { "apiKey", "localApiKey" })
+        for (const auto* key : { "apiKey", "geminiApiKey", "localApiKey" })
             if (secrets::needsMigration (*props, key))
             {
                 secrets::write (*props, key, props->getValue (key));
@@ -41,10 +41,18 @@ namespace ms::app
             && juce::SystemStats::getEnvironmentVariable ("ANTHROPIC_API_KEY", {}).isNotEmpty();
     }
 
+    bool AssistantSettingsStore::geminiKeyFromEnvironment() const
+    {
+        return secrets::read (*props, "geminiApiKey").isEmpty()
+            && juce::SystemStats::getEnvironmentVariable ("GEMINI_API_KEY", {}).isNotEmpty();
+    }
+
     bool AssistantSettings::ready() const
     {
         if (provider == Provider::local)
             return local.baseUrl.trim().isNotEmpty() && local.model.trim().isNotEmpty();
+        if (provider == Provider::gemini)
+            return gemini.apiKey.isNotEmpty();
         return claude.apiKey.isNotEmpty();
     }
 
@@ -52,6 +60,8 @@ namespace ms::app
     {
         if (provider == Provider::local)
             return std::make_unique<as::LocalModelClient> (local);
+        if (provider == Provider::gemini)
+            return std::make_unique<as::GeminiClient> (gemini);
         return std::make_unique<as::AnthropicClient> (claude);
     }
 
@@ -60,13 +70,21 @@ namespace ms::app
         if (provider == Provider::local)
             return as::LocalModelClient (local).displayName()
                  + (local.checkUrl().isEmpty() && ! local.allowRemote ? "  ·  stays on this computer" : "  ·  song structure only, no audio");
+        if (provider == Provider::gemini)
+            return as::GeminiClient (gemini).displayName() + "  ·  song structure only, no audio";
         return as::AnthropicClient (claude).displayName() + "  ·  song structure only, no audio";
     }
 
     AssistantSettings AssistantSettingsStore::load() const
     {
         AssistantSettings all;
-        all.provider = props->getValue ("provider") == "local" ? AssistantSettings::Provider::local : AssistantSettings::Provider::claude;
+        const auto prov = props->getValue ("provider");
+        if (prov == "local")
+            all.provider = AssistantSettings::Provider::local;
+        else if (prov == "gemini")
+            all.provider = AssistantSettings::Provider::gemini;
+        else
+            all.provider = AssistantSettings::Provider::claude;
 
         auto& s = all.claude;
         s.apiKey = secrets::read (*props, "apiKey");
@@ -76,6 +94,15 @@ namespace ms::app
         if (as::AnthropicSettings::models().contains (model)) s.model = model;
         const auto effort = props->getValue ("effort", s.effort);
         if (as::AnthropicSettings::efforts().contains (effort)) s.effort = effort;
+
+        auto& g = all.gemini;
+        g.apiKey = secrets::read (*props, "geminiApiKey");
+        if (g.apiKey.isEmpty())
+            g.apiKey = juce::SystemStats::getEnvironmentVariable ("GEMINI_API_KEY", {});
+        const auto gModel = props->getValue ("geminiModel", g.model);
+        if (as::GeminiSettings::models().contains (gModel)) g.model = gModel;
+        const auto gThinking = props->getValue ("geminiThinking", g.thinkingLevel);
+        if (as::GeminiSettings::thinkingLevels().contains (gThinking)) g.thinkingLevel = gThinking;
 
         auto& l = all.local;
         l.baseUrl = props->getValue ("localBaseUrl", l.baseUrl);
@@ -88,10 +115,16 @@ namespace ms::app
     void AssistantSettingsStore::save (const AssistantSettings& all)
     {
         const auto& s = all.claude;
-        props->setValue ("provider", all.provider == AssistantSettings::Provider::local ? "local" : "claude");
+        const juce::String provName = all.provider == AssistantSettings::Provider::local  ? "local"
+                                    : all.provider == AssistantSettings::Provider::gemini ? "gemini"
+                                                                                          : "claude";
+        props->setValue ("provider", provName);
         secrets::write (*props, "apiKey", s.apiKey.trim());
         props->setValue ("model", s.model);
         props->setValue ("effort", s.effort);
+        secrets::write (*props, "geminiApiKey", all.gemini.apiKey.trim());
+        props->setValue ("geminiModel", all.gemini.model);
+        props->setValue ("geminiThinking", all.gemini.thinkingLevel);
         props->setValue ("localBaseUrl", all.local.baseUrl.trim());
         props->setValue ("localModel", all.local.model.trim());
         secrets::write (*props, "localApiKey", all.local.apiKey.trim());
@@ -1246,9 +1279,10 @@ namespace ms::app
             s.setJustification (juce::Justification::centred);
             s.append ("Ask for a beat, a bass line, chords or a mix change, and the co-producer makes the edits for you. "
                       "One request is one undo step.\n\n"
-                      "It runs on Claude with your own Anthropic API key, or on a model on this computer (Ollama, LM Studio "
-                      "or llama.cpp). Nothing is sent until you set it up and send a request. With Claude, the song's structure "
-                      "(names, notes, steps, mixer settings) goes to Anthropic; audio never does. A local model keeps everything here.",
+                      "It runs on Claude with your own Anthropic API key, on Google Gemini with your own Google AI Studio key, "
+                      "or on a model on this computer (Ollama, LM Studio or llama.cpp). Nothing is sent until you set it up "
+                      "and send a request. Cloud providers receive the song's structure (names, notes, steps, mixer settings); "
+                      "audio never leaves your computer. A local model keeps everything here.",
                       font (type::label), colour::textDim);
             juce::TextLayout layout;
             layout.createLayout (s, static_cast<float> (body.getWidth()));
@@ -1335,10 +1369,17 @@ namespace ms::app
             {
                 const auto all = store.load();
                 const auto& s = all.claude;
+                const auto& g = all.gemini;
                 const auto fromEnv = store.keyFromEnvironment();
+                const auto geminiFromEnv = store.geminiKeyFromEnvironment();
 
-                provider.addItemList ({ "Claude (your Anthropic API key)", "Local model on this computer (Ollama, LM Studio, llama.cpp)" }, 1);
-                provider.setSelectedItemIndex (all.provider == AssistantSettings::Provider::local ? 1 : 0, juce::dontSendNotification);
+                provider.addItemList ({ "Claude (your Anthropic API key)",
+                                        "Gemini (your Google AI Studio API key)",
+                                        "Local model on this computer (Ollama, LM Studio, llama.cpp)" }, 1);
+                const int initialIndex = all.provider == AssistantSettings::Provider::local  ? 2
+                                       : all.provider == AssistantSettings::Provider::gemini ? 1
+                                                                                             : 0;
+                provider.setSelectedItemIndex (initialIndex, juce::dontSendNotification);
                 provider.onChange = [this] { showProvider(); };
 
                 // Claude
@@ -1352,7 +1393,20 @@ namespace ms::app
                 effort.setSelectedItemIndex (juce::jmax (0, as::AnthropicSettings::efforts().indexOf (s.effort)), juce::dontSendNotification);
                 getKey.setURL (juce::URL ("https://console.anthropic.com/settings/keys"));
                 getKey.setFont (font (type::label), false, juce::Justification::centredLeft);
-                removeKey.setEnabled (! fromEnv && s.apiKey.isNotEmpty());
+
+                // Gemini
+                geminiKey.setPasswordCharacter (static_cast<juce::juce_wchar> (0x2022));
+                geminiKey.setText (geminiFromEnv ? juce::String() : g.apiKey, false);
+                geminiKey.setTextToShowWhenEmpty (geminiFromEnv ? "Using GEMINI_API_KEY from the environment" : "AIza...", colour::textFaint);
+                const juce::StringArray geminiModelNames { "Gemini 4 Neon (flagship reasoning)", "Gemini 4 Carbon (frontier)", "Gemini 4 Hydrogen (fast)" };
+                geminiModel.addItemList (geminiModelNames, 1);
+                geminiModel.setSelectedItemIndex (juce::jmax (0, as::GeminiSettings::models().indexOf (g.model)), juce::dontSendNotification);
+                geminiThinking.addItemList ({ "Low", "Medium (Balanced)", "High (Thorough)", "Extra (Deepest)" }, 1);
+                geminiThinking.setSelectedItemIndex (juce::jmax (0, as::GeminiSettings::thinkingLevels().indexOf (g.thinkingLevel)), juce::dontSendNotification);
+                getGeminiKey.setURL (juce::URL ("https://aistudio.google.com/apikey"));
+                getGeminiKey.setFont (font (type::label), false, juce::Justification::centredLeft);
+                hasStoredClaudeKey = ! fromEnv && s.apiKey.isNotEmpty();
+                hasStoredGeminiKey = ! geminiFromEnv && g.apiKey.isNotEmpty();
 
                 // Local
                 const auto& presets = as::LocalModelSettings::presets();
@@ -1377,7 +1431,7 @@ namespace ms::app
                 status.setJustificationType (juce::Justification::topLeft);
                 status.setMinimumHorizontalScale (1.0f);
 
-                for (auto* e : { &key, &baseUrl, &localKey })
+                for (auto* e : { &key, &geminiKey, &baseUrl, &localKey })
                 {
                     e->setFont (monoFont (type::label));
                     e->setIndents (space::sm, space::sm);
@@ -1388,8 +1442,10 @@ namespace ms::app
                 cancel.onClick = [this] { close(); };
                 confirmRemovals.setToggleState (store.option ("confirmRemovals", true), juce::dontSendNotification);
 
-                for (juce::Component* c : std::initializer_list<juce::Component*> { &provider, &key, &model, &effort, &getKey, &server, &baseUrl,
-                                                                                    &localModel, &checkServer, &status, &localKey, &allowRemote,
+                for (juce::Component* c : std::initializer_list<juce::Component*> { &provider, &key, &model, &effort, &getKey,
+                                                                                    &geminiKey, &geminiModel, &geminiThinking, &getGeminiKey,
+                                                                                    &server, &baseUrl, &localModel, &checkServer, &status,
+                                                                                    &localKey, &allowRemote,
                                                                                     &confirmRemovals, &save, &removeKey, &cancel })
                     addChildComponent (c);
                 for (juce::Component* c : std::initializer_list<juce::Component*> { &provider, &confirmRemovals, &save, &cancel })
@@ -1410,7 +1466,7 @@ namespace ms::app
             /** Screenshots: show one provider's fields without saving anything. */
             void preview (bool local)
             {
-                provider.setSelectedItemIndex (local ? 1 : 0, juce::dontSendNotification);
+                provider.setSelectedItemIndex (local ? 2 : 0, juce::dontSendNotification);
                 showProvider();
             }
 
@@ -1423,12 +1479,17 @@ namespace ms::app
                     g.drawText (text, area, juce::Justification::centredLeft);
 
                 juce::AttributedString s;
-                s.append (isLocal() ? "Requests go only to the server above. With a server on this computer, nothing leaves it. "
-                                      "Settings are stored in " + store.file().getFileName() + ". Requests send the song's structure, never audio."
-                                    : "The key is stored only on this computer, in " + store.file().getFileName()
-                                          + ", and is sent only to api.anthropic.com. Usage is billed to your Anthropic account. "
-                                            "Requests send the song's structure, never audio.",
-                          font (type::caption), colour::textFaint);
+                const auto note = isLocal()
+                                      ? "Requests go only to the server above. With a server on this computer, nothing leaves it. "
+                                        "Settings are stored in " + store.file().getFileName() + ". Requests send the song's structure, never audio."
+                                  : isGemini()
+                                      ? "The key is stored only on this computer, in " + store.file().getFileName()
+                                            + ", and is sent only to generativelanguage.googleapis.com. Usage is billed to your Google AI account. "
+                                              "Requests send the song's structure, never audio."
+                                      : "The key is stored only on this computer, in " + store.file().getFileName()
+                                            + ", and is sent only to api.anthropic.com. Usage is billed to your Anthropic account. "
+                                              "Requests send the song's structure, never audio.";
+                s.append (note, font (type::caption), colour::textFaint);
                 juce::TextLayout layout;
                 layout.createLayout (s, static_cast<float> (noteArea.getWidth()));
                 layout.draw (g, noteArea.toFloat());
@@ -1449,7 +1510,7 @@ namespace ms::app
                 provider.setBounds (x, y, w, row);
                 y += row + space::lg;
 
-                if (! isLocal())
+                if (isClaude())
                 {
                     label ("Anthropic API key", x, 300);
                     y += 20;
@@ -1462,6 +1523,21 @@ namespace ms::app
                     y += 20;
                     model.setBounds (x, y, 212, row);
                     effort.setBounds (248, y, 188, row);
+                    y += row + space::md;
+                }
+                else if (isGemini())
+                {
+                    label ("Gemini API key", x, 300);
+                    y += 20;
+                    geminiKey.setBounds (x, y, w, 32);
+                    y += 32 + space::xs;
+                    getGeminiKey.setBounds (x - 4, y, 300, 22);
+                    y += 22 + space::md;
+                    label ("Model", x, 200);
+                    label ("Thinking", 248, 180);
+                    y += 20;
+                    geminiModel.setBounds (x, y, 212, row);
+                    geminiThinking.setBounds (248, y, 188, row);
                     y += row + space::md;
                 }
                 else
@@ -1500,16 +1576,24 @@ namespace ms::app
             }
 
         private:
-            bool isLocal() const { return provider.getSelectedItemIndex() == 1; }
+            bool isClaude() const { return provider.getSelectedItemIndex() == 0; }
+            bool isGemini() const { return provider.getSelectedItemIndex() == 1; }
+            bool isLocal() const  { return provider.getSelectedItemIndex() == 2; }
 
             void showProvider()
             {
+                const auto claude = isClaude();
+                const auto gemini = isGemini();
                 const auto local = isLocal();
-                for (juce::Component* c : std::initializer_list<juce::Component*> { &key, &model, &effort, &getKey, &removeKey })
-                    c->setVisible (! local);
+                for (juce::Component* c : std::initializer_list<juce::Component*> { &key, &model, &effort, &getKey })
+                    c->setVisible (claude);
+                for (juce::Component* c : std::initializer_list<juce::Component*> { &geminiKey, &geminiModel, &geminiThinking, &getGeminiKey })
+                    c->setVisible (gemini);
                 for (juce::Component* c : std::initializer_list<juce::Component*> { &server, &baseUrl, &localModel, &checkServer, &status,
                                                                                     &localKey, &allowRemote })
                     c->setVisible (local);
+                removeKey.setVisible (claude || gemini);
+                removeKey.setEnabled (claude ? hasStoredClaudeKey : hasStoredGeminiKey);
                 if (local && status.getText().isEmpty())
                     status.setText ("Start your model server, then press Check server to list its models.", juce::dontSendNotification);
                 if (getWidth() == 0)
@@ -1602,13 +1686,23 @@ namespace ms::app
             void apply (bool forget)
             {
                 auto all = store.load();
+                all.provider = isLocal()  ? AssistantSettings::Provider::local
+                             : isGemini() ? AssistantSettings::Provider::gemini
+                                          : AssistantSettings::Provider::claude;
+
                 auto& s = all.claude;
-                all.provider = isLocal() ? AssistantSettings::Provider::local : AssistantSettings::Provider::claude;
-                s.apiKey = forget ? juce::String() : key.getText().trim();
-                if (! forget && s.apiKey.isEmpty() && store.keyFromEnvironment())
+                s.apiKey = (forget && isClaude()) ? juce::String() : key.getText().trim();
+                if (! (forget && isClaude()) && s.apiKey.isEmpty() && store.keyFromEnvironment())
                     s.apiKey = {};   // keep using the environment variable
                 s.model = as::AnthropicSettings::models()[juce::jmax (0, model.getSelectedItemIndex())];
                 s.effort = as::AnthropicSettings::efforts()[juce::jmax (0, effort.getSelectedItemIndex())];
+
+                auto& g = all.gemini;
+                g.apiKey = (forget && isGemini()) ? juce::String() : geminiKey.getText().trim();
+                if (! (forget && isGemini()) && g.apiKey.isEmpty() && store.geminiKeyFromEnvironment())
+                    g.apiKey = {};   // keep using the environment variable
+                g.model = as::GeminiSettings::models()[juce::jmax (0, geminiModel.getSelectedItemIndex())];
+                g.thinkingLevel = as::GeminiSettings::thinkingLevels()[juce::jmax (0, geminiThinking.getSelectedItemIndex())];
 
                 if (isLocal())
                 {
@@ -1643,11 +1737,17 @@ namespace ms::app
             std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
             std::vector<std::pair<juce::String, juce::Rectangle<int>>> labels;
             juce::Rectangle<int> noteArea;
+            bool hasStoredClaudeKey = false;
+            bool hasStoredGeminiKey = false;
 
             juce::ComboBox provider;
             juce::TextEditor key;
             juce::ComboBox model, effort;
             juce::HyperlinkButton getKey { "Get a key in the Anthropic Console", {} };
+
+            juce::TextEditor geminiKey;
+            juce::ComboBox geminiModel, geminiThinking;
+            juce::HyperlinkButton getGeminiKey { "Get a key in Google AI Studio", {} };
 
             juce::ComboBox server, localModel;
             juce::TextEditor baseUrl, localKey;
