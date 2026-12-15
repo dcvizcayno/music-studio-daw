@@ -1704,9 +1704,9 @@ namespace ms::app
         return result;
     }
 
-    void Studio::automationGesture (model::AutomationTarget target, int channel, model::Id effectId, const std::string& param, bool begin)
+    void Studio::automationGesture (model::AutomationTarget target, int channel, model::Id effectId, const std::string& param, bool begin, int sendTarget)
     {
-        const auto* lane = song.findLaneFor (target, channel, effectId, param);
+        const auto* lane = song.findLaneFor (target, channel, effectId, param, sendTarget);
         if (lane == nullptr)
             return;
         if (begin)
@@ -1740,13 +1740,15 @@ namespace ms::app
                                                                : ". Play and move the control to write."));
     }
 
-    std::optional<float> Studio::automatedValue (model::AutomationTarget target, int channel, model::Id effectId, const std::string& param) const
+    std::optional<float> Studio::automatedValue (model::AutomationTarget target, int channel, model::Id effectId, const std::string& param, int sendTarget) const
     {
         // The control's lane, with automation clips written in (ADR-0085).
         model::AutomationLane control;
         bool hasLane = false;
         for (const auto& lane : song.automation)
-            if (lane.target == target && lane.channel == channel && lane.effectId == effectId && (param.empty() || lane.param == param))
+            if (lane.target == target && lane.channel == channel
+                && (target != model::AutomationTarget::effectParam || (lane.effectId == effectId && (param.empty() || lane.param == param)))
+                && (target != model::AutomationTarget::sendLevel || lane.sendTarget == sendTarget))
             {
                 control = lane;
                 hasLane = true;
@@ -1760,7 +1762,10 @@ namespace ms::app
             control.channel = channel;
             control.effectId = effectId;
             control.param = param;
+            control.sendTarget = sendTarget;
             if (target == model::AutomationTarget::effectParam && param.empty())
+                return std::nullopt;
+            if (target == model::AutomationTarget::sendLevel && sendTarget <= 0)
                 return std::nullopt;
         }
         if (hasLane && control.mode == model::AutomationMode::trim && touchedLanes.count (control.id) > 0)

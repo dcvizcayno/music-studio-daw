@@ -726,7 +726,7 @@ namespace ms::app
     // ---- Automation clips (ADR-0085) ---------------------------------------------------------
 
     model::Id Studio::addAutomationClip (model::AutomationTarget target, int channel, model::Id effectId, const std::string& param,
-                                         const std::string& label)
+                                         const std::string& label, int sendTarget)
     {
         model::AutomationLane control;
         control.target = target;
@@ -734,6 +734,7 @@ namespace ms::app
         control.effectId = effectId;
         control.param = param;
         control.label = label;
+        control.sendTarget = sendTarget;
         if (! automation::isPlayable (song, control))
             return model::invalidId;
         if (song.automationClips.size() >= model::Project::maxAutomationClips)

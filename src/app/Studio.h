@@ -272,12 +272,12 @@ namespace ms::app
         // Automation writing (ADR-0040)
         /** A control (fader, pan knob, effect knob) is grabbed or let go. Lanes in Touch or
             Latch for that control start or stop writing while the song plays. */
-        void automationGesture (model::AutomationTarget, int channel, model::Id effectId, const std::string& param, bool begin);
+        void automationGesture (model::AutomationTarget, int channel, model::Id effectId, const std::string& param, bool begin, int sendTarget = -1);
         void setLaneMode (model::Id laneId, model::AutomationMode);
         /** The value a control has now under its lane (read from the curve at the playhead),
             or nothing when no enabled lane drives it or the lane is being written. */
         [[nodiscard]] std::optional<float> automatedValue (model::AutomationTarget, int channel, model::Id effectId = model::invalidId,
-                                                           const std::string& param = {}) const;
+                                                           const std::string& param = {}, int sendTarget = -1) const;
         /** Tempo matching: the clip's file is at `sourceBpm`; it is stretched to the song tempo
             (pitch kept) and again whenever the tempo changes. 0 turns it off. */
         core::Result setClipSourceTempo (model::Id clipId, double sourceBpm);
@@ -703,7 +703,8 @@ namespace ms::app
         // Automation clips (ADR-0085), each one undo step
         /** A new automation clip for a control: a flat curve at the control's value now, four bars
             long, at the playhead's bar on the "Automation" track. Returns the clip. */
-        model::Id addAutomationClip (model::AutomationTarget, int channel, model::Id effectId, const std::string& param, const std::string& label);
+        model::Id addAutomationClip (model::AutomationTarget, int channel, model::Id effectId, const std::string& param,
+                                     const std::string& label, int sendTarget = -1);
         /** Moves a lane's points into an automation clip (autoclips::fromLane). Returns the clip. */
         model::Id convertLaneToClip (model::Id laneId);
         /** Gives an automation clip a curve of its own. Returns the new curve. */

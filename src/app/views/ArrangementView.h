@@ -111,7 +111,7 @@ namespace ms::app
         /** Moves a track to another row as one undo step. */
         void moveTrack (model::Id trackId, int newIndex);
         /** Adds (or reveals) the automation lane for a control. Lanes sit below the tracks. */
-        void addAutomationLane (model::AutomationTarget, int channel, model::Id effectId, std::string param, std::string label = {});
+        void addAutomationLane (model::AutomationTarget, int channel, model::Id effectId, std::string param, std::string label = {}, int sendTarget = -1);
         void showAutomationMenu();
 
         // FL playlist workflows (ADR-0072)

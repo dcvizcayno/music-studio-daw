@@ -69,7 +69,8 @@ namespace ms::model::autoclips
         bool sameControl (const AutomationLane& a, const AutomationLane& b)
         {
             return a.target == b.target && a.channel == b.channel
-                && (a.target != AutomationTarget::effectParam || (a.effectId == b.effectId && a.param == b.param));
+                && (a.target != AutomationTarget::effectParam || (a.effectId == b.effectId && a.param == b.param))
+                && (a.target != AutomationTarget::sendLevel || a.sendTarget == b.sendTarget);
         }
     }
 
@@ -86,6 +87,7 @@ namespace ms::model::autoclips
         a.effectId = control.effectId;
         a.param = control.param;
         a.label = control.label;
+        a.sendTarget = control.sendTarget;
         a.lengthBeats = std::max (0.25, lengthBeats);
         a.points = std::move (points);
         tidy (a.points, a.lengthBeats);
@@ -360,7 +362,8 @@ namespace ms::model
 
     bool canTrim (const AutomationLane& l, const ParamRange* range) noexcept
     {
-        return l.target == AutomationTarget::volume || l.target == AutomationTarget::pan || isPluginParam (l)
+        return l.target == AutomationTarget::volume || l.target == AutomationTarget::pan
+            || l.target == AutomationTarget::sendLevel || isPluginParam (l)
             || (isBuiltInParam (l) && usableRange (range));
     }
 
@@ -370,6 +373,8 @@ namespace ms::model
             return v;
         if (l.target == AutomationTarget::volume)
             return std::clamp (v * std::pow (10.0f, std::clamp (l.trim, -AutomationLane::maxTrimDb, AutomationLane::maxTrimDb) / 20.0f), 0.0f, 1.25f);
+        if (l.target == AutomationTarget::sendLevel)
+            return std::clamp (v * std::pow (10.0f, std::clamp (l.trim, -AutomationLane::maxTrimDb, AutomationLane::maxTrimDb) / 20.0f), 0.0f, Send::maxLevel);
         if (l.target == AutomationTarget::pan)
             return std::clamp (v + l.trim, -1.0f, 1.0f);
         if (isBuiltInParam (l))
@@ -386,7 +391,7 @@ namespace ms::model
     {
         if (! canTrim (l, range))
             return 0.0f;
-        if (l.target == AutomationTarget::volume)
+        if (l.target == AutomationTarget::volume || l.target == AutomationTarget::sendLevel)
         {
             if (curveValue <= 1.0e-6f || wanted <= 1.0e-6f)
                 return wanted <= 1.0e-6f ? -AutomationLane::maxTrimDb : l.trim;

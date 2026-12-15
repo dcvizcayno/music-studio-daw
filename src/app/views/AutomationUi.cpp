@@ -75,6 +75,13 @@ namespace ms::app::automation
             }
             case model::AutomationTarget::pan:
                 return std::clamp ((v + 1.0f) * 0.5f, 0.0f, 1.0f);
+            case model::AutomationTarget::sendLevel:
+            {
+                if (v <= 0.0f)
+                    return 0.0f;
+                const auto db = std::clamp (20.0f * std::log10 (v), floorDb, model::Send::maxLevelDb);
+                return (db - floorDb) / (model::Send::maxLevelDb - floorDb);
+            }
             case model::AutomationTarget::effectParam:
             {
                 const auto* s = specFor (p, l);
@@ -105,6 +112,13 @@ namespace ms::app::automation
             }
             case model::AutomationTarget::pan:
                 return n * 2.0f - 1.0f;
+            case model::AutomationTarget::sendLevel:
+            {
+                if (n <= 0.001f)
+                    return 0.0f;
+                const auto db = floorDb + n * (model::Send::maxLevelDb - floorDb);
+                return std::min (model::Send::maxLevel, std::pow (10.0f, db / 20.0f));
+            }
             case model::AutomationTarget::effectParam:
             {
                 const auto* s = specFor (p, l);
@@ -134,6 +148,13 @@ namespace ms::app::automation
         {
             case model::AutomationTarget::volume: return mc.volume;
             case model::AutomationTarget::pan:    return mc.pan;
+            case model::AutomationTarget::sendLevel:
+            {
+                for (const auto& sd : mc.sends)
+                    if (sd.target == l.sendTarget)
+                        return sd.level;
+                return 0.0f;
+            }
             case model::AutomationTarget::effectParam:
             {
                 const model::Effect* e = nullptr;
@@ -154,6 +175,7 @@ namespace ms::app::automation
         switch (l.target)
         {
             case model::AutomationTarget::volume:
+            case model::AutomationTarget::sendLevel:
                 return v <= 0.001f ? juce::String ("-inf dB") : juce::String (20.0f * std::log10 (v), 1) + " dB";
             case model::AutomationTarget::pan:
             {
@@ -190,6 +212,12 @@ namespace ms::app::automation
         {
             case model::AutomationTarget::volume: return ch + "  Volume";
             case model::AutomationTarget::pan:    return ch + "  Pan";
+            case model::AutomationTarget::sendLevel:
+            {
+                if (! isPlayable (p, l))
+                    return ch + "  (send removed)";
+                return ch + juce::String::fromUTF8 ("  Send \xe2\x86\x92 ") + channelName (p, l.sendTarget);
+            }
             case model::AutomationTarget::effectParam:
             {
                 const model::Effect* e = nullptr;
@@ -210,25 +238,46 @@ namespace ms::app::automation
             return false;
         if (isPluginLane (l))
             return pluginEffect (p, l) != nullptr;
+        if (l.target == model::AutomationTarget::sendLevel)
+        {
+            if (l.channel <= 0 || l.sendTarget <= 0 || l.sendTarget >= static_cast<int> (p.mixer.size()))
+                return false;
+            const auto& sends = p.mixer[static_cast<size_t> (l.channel)].sends;
+            return std::any_of (sends.begin(), sends.end(), [&l] (const model::Send& s) { return s.target == l.sendTarget; });
+        }
         return l.target != model::AutomationTarget::effectParam || specFor (p, l) != nullptr;
     }
 
     juce::PopupMenu targetsMenu (const model::Project& p, AddLane add, PluginParams pluginParams)
     {
         juce::PopupMenu menu;
-        auto has = [&p] (model::AutomationTarget t, int ch, model::Id fx = model::invalidId, const std::string& param = {})
+        auto has = [&p] (model::AutomationTarget t, int ch, model::Id fx = model::invalidId, const std::string& param = {}, int sendTarget = -1)
         {
-            return p.findLaneFor (t, ch, fx, param) != nullptr;
+            return p.findLaneFor (t, ch, fx, param, sendTarget) != nullptr;
         };
 
         for (int ch = 0; ch < static_cast<int> (p.mixer.size()); ++ch)
         {
             juce::PopupMenu sub;
             sub.addItem ("Volume", true, has (model::AutomationTarget::volume, ch),
-                         [add, ch] { add (model::AutomationTarget::volume, ch, model::invalidId, {}, {}); });
+                         [add, ch] { add (model::AutomationTarget::volume, ch, model::invalidId, {}, {}, -1); });
             if (ch > 0)
                 sub.addItem ("Pan", true, has (model::AutomationTarget::pan, ch),
-                             [add, ch] { add (model::AutomationTarget::pan, ch, model::invalidId, {}, {}); });
+                             [add, ch] { add (model::AutomationTarget::pan, ch, model::invalidId, {}, {}, -1); });
+
+            if (const auto& sends = p.mixer[static_cast<size_t> (ch)].sends; ch > 0 && ! sends.empty())
+            {
+                juce::PopupMenu sendSub;
+                for (const auto& sd : sends)
+                {
+                    const auto tgt = sd.target;
+                    sendSub.addItem (juce::String::fromUTF8 ("Send \xe2\x86\x92 ") + channelName (p, tgt), true,
+                                     has (model::AutomationTarget::sendLevel, ch, model::invalidId, {}, tgt),
+                                     [add, ch, tgt] { add (model::AutomationTarget::sendLevel, ch, model::invalidId, {}, {}, tgt); });
+                }
+                sub.addSeparator();
+                sub.addSubMenu ("Sends", sendSub);
+            }
 
             for (const auto& e : p.mixer[static_cast<size_t> (ch)].effects)
             {
@@ -253,7 +302,7 @@ namespace ms::app::automation
                             const auto id = "plugin:" + list[i].first;
                             const auto label = list[i].second;
                             chunk.addItem (juce::String::fromUTF8 (label.c_str()), true, has (model::AutomationTarget::effectParam, ch, e.id, id),
-                                           [add, ch, fxId = e.id, id, label] { add (model::AutomationTarget::effectParam, ch, fxId, id, label); });
+                                           [add, ch, fxId = e.id, id, label] { add (model::AutomationTarget::effectParam, ch, fxId, id, label, -1); });
                         }
                         if (list.size() <= page)
                             params = chunk;
@@ -271,7 +320,7 @@ namespace ms::app::automation
                 {
                     const std::string id = spec.id;
                     params.addItem (spec.name, true, has (model::AutomationTarget::effectParam, ch, e.id, id),
-                                    [add, ch, fxId = e.id, id] { add (model::AutomationTarget::effectParam, ch, fxId, id, {}); });
+                                    [add, ch, fxId = e.id, id] { add (model::AutomationTarget::effectParam, ch, fxId, id, {}, -1); });
                 }
                 sub.addSeparator();
                 sub.addSubMenu (dsp::displayName (*type), params);

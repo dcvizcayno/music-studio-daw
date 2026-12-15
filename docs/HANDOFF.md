@@ -573,6 +573,10 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 
 - **MODIFIED:** `src/engine-juce/include/ms/engine/MidiInputQueue.h`, `src/engine-juce/include/ms/engine/EngineProcessor.h/.cpp` (hardware MIDI timestamp preservation & intra-block sample offset stamping), `src/model/include/ms/model/Articulations.h/.cpp` (`maxNegativeLookaheadMs`, `requiredPreRollMs`, `render(..., lookaheadMs)`), `src/engine-juce/src/project/ProjectPlayer.cpp` (bar-1 articulation negative-delay PDC lookahead integration), `tests/engine/MidiInputQueueTests.cpp`, `tests/engine/EngineProcessorTests.cpp`, `tests/model/ArticulationsTests.cpp`, `docs/DECISIONS.md` (`ADR-0177`), `docs/HANDOFF.md`.
 
+### 4.44 Backlog · BL-1 Send-Level Automation (`ADR-0181`, `feat/bl-1-send-automation`)
+
+- **MODIFIED:** `src/model/include/ms/model/Project.h`, `src/model/src/Project.cpp`, `src/model/src/AutomationClips.cpp`, `src/model/src/Routing.cpp` (`AutomationTarget::sendLevel`, `sendTarget` on `AutomationLane`/`AutomationClip`, validation, dB trim, pruning, and channel move/remove/retarget remapping), `src/app/ProjectFile.cpp` (`"sendLevel"` & `sendTarget` JSON round-trip), `src/engine-juce/include/ms/engine/ProjectPlayer.h`, `src/engine-juce/src/project/ProjectPlayer.cpp` (32-sample sub-block send evaluation, per-sample smoothed send gains, pre/post-fader + PDC-aligned send automation), `src/app/Studio.h/.cpp`, `src/app/StudioWorkflows.cpp`, `src/app/views/AutomationUi.h/.cpp`, `src/app/views/ArrangementView.h/.cpp`, `src/app/views/MixerView.cpp`, `src/app/views/RoutingView.cpp`, `src/assistant/src/SongTools.cpp`, `tests/model/AutomationTests.cpp`, `tests/app/ProjectFileTests.cpp`, `tests/app/ExportTests.cpp` (`[bl-1]`), `docs/DECISIONS.md` (`ADR-0181`), `docs/HANDOFF.md`.
+
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

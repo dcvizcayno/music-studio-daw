@@ -835,10 +835,22 @@ namespace ms::app
                 if (effectIndex < 0)
                     continue;
             }
+            if (l.target == model::AutomationTarget::sendLevel)
+            {
+                if (l.channel <= 0 || l.channel >= static_cast<int> (p.mixer.size())
+                    || l.sendTarget <= 0 || l.sendTarget >= static_cast<int> (p.mixer.size()))
+                    continue;
+                const auto& sends = p.mixer[static_cast<size_t> (l.channel)].sends;
+                if (std::none_of (sends.begin(), sends.end(), [&l] (const model::Send& s) { return s.target == l.sendTarget; }))
+                    continue;
+            }
             auto o = obj();
             set (o, "target", l.target == model::AutomationTarget::volume ? "volume"
-                            : l.target == model::AutomationTarget::pan ? "pan" : "effect");
+                            : l.target == model::AutomationTarget::pan ? "pan"
+                            : l.target == model::AutomationTarget::sendLevel ? "sendLevel" : "effect");
             set (o, "channel", l.channel);
+            if (l.target == model::AutomationTarget::sendLevel)
+                set (o, "sendTarget", l.sendTarget);
             if (effectIndex >= 0)
             {
                 set (o, "effect", effectIndex);
@@ -873,7 +885,8 @@ namespace ms::app
             set (o, "name", utf8 (a.name));
             if (a.colour != 0) set (o, "colour", colourText (a.colour));
             set (o, "target", a.target == model::AutomationTarget::volume ? "volume"
-                            : a.target == model::AutomationTarget::pan ? "pan" : "effect");
+                            : a.target == model::AutomationTarget::pan ? "pan"
+                            : a.target == model::AutomationTarget::sendLevel ? "sendLevel" : "effect");
             int effectIndex = -1;
             if (a.target == model::AutomationTarget::effectParam && a.channel >= 0 && a.channel < static_cast<int> (p.mixer.size()))
             {
@@ -882,9 +895,23 @@ namespace ms::app
                     if (chain[i].id == a.effectId)
                         effectIndex = static_cast<int> (i);
             }
+            bool sendPlayable = true;
+            if (a.target == model::AutomationTarget::sendLevel)
+            {
+                sendPlayable = false;
+                if (a.channel > 0 && a.channel < static_cast<int> (p.mixer.size())
+                    && a.sendTarget > 0 && a.sendTarget < static_cast<int> (p.mixer.size()))
+                {
+                    const auto& sends = p.mixer[static_cast<size_t> (a.channel)].sends;
+                    sendPlayable = std::any_of (sends.begin(), sends.end(), [&a] (const model::Send& s) { return s.target == a.sendTarget; });
+                }
+            }
             const bool playable = a.channel >= 0 && a.channel < static_cast<int> (p.mixer.size())
-                               && (a.target != model::AutomationTarget::effectParam || effectIndex >= 0);
+                               && (a.target != model::AutomationTarget::effectParam || effectIndex >= 0)
+                               && (a.target != model::AutomationTarget::sendLevel || sendPlayable);
             set (o, "channel", playable ? a.channel : -1);
+            if (a.target == model::AutomationTarget::sendLevel && playable)
+                set (o, "sendTarget", a.sendTarget);
             if (effectIndex >= 0)
                 set (o, "effect", effectIndex);
             if (a.target == model::AutomationTarget::effectParam)
@@ -1771,12 +1798,22 @@ namespace ms::app
                 const auto target = v["target"].toString();
                 l.target = target == "pan" ? model::AutomationTarget::pan
                          : target == "effect" ? model::AutomationTarget::effectParam
-                                              : model::AutomationTarget::volume;
-                if (target != "volume" && target != "pan" && target != "effect")
+                         : target == "sendLevel" ? model::AutomationTarget::sendLevel
+                                                 : model::AutomationTarget::volume;
+                if (target != "volume" && target != "pan" && target != "effect" && target != "sendLevel")
                     continue;
                 l.channel = static_cast<int> (num (v["channel"], -1.0));
                 if (l.channel < 0 || l.channel >= channels)
                     continue;
+                if (l.target == model::AutomationTarget::sendLevel)
+                {
+                    l.sendTarget = static_cast<int> (num (v["sendTarget"], -1.0));
+                    if (l.channel <= 0 || l.sendTarget <= 0 || l.sendTarget >= channels || l.sendTarget == l.channel)
+                        continue;
+                    const auto& sends = p.mixer[static_cast<size_t> (l.channel)].sends;
+                    if (std::none_of (sends.begin(), sends.end(), [&l] (const model::Send& s) { return s.target == l.sendTarget; }))
+                        continue;
+                }
                 if (l.target == model::AutomationTarget::effectParam)
                 {
                     const auto index = static_cast<int> (num (v["effect"], -1.0));
@@ -1808,7 +1845,7 @@ namespace ms::app
                                                       static_cast<float> (juce::jlimit (-1.0, 1.0, curve)) });
                         }
                 l.sortPoints();
-                if (p.findLaneFor (l.target, l.channel, l.effectId, l.param) != nullptr)
+                if (p.findLaneFor (l.target, l.channel, l.effectId, l.param, l.sendTarget) != nullptr)
                     continue;   // one lane per control
                 l.id = p.newId();
                 p.automation.push_back (std::move (l));
@@ -1828,17 +1865,33 @@ namespace ms::app
                 if (a.id == model::invalidId || p.findAutomationClip (a.id) != nullptr)
                     continue;
                 const auto target = v["target"].toString();
-                if (target != "volume" && target != "pan" && target != "effect")
+                if (target != "volume" && target != "pan" && target != "effect" && target != "sendLevel")
                     continue;
                 a.target = target == "pan" ? model::AutomationTarget::pan
                          : target == "effect" ? model::AutomationTarget::effectParam
-                                              : model::AutomationTarget::volume;
+                         : target == "sendLevel" ? model::AutomationTarget::sendLevel
+                                                 : model::AutomationTarget::volume;
                 a.name = str (v["name"]).substr (0, 128);
                 if (v.hasProperty ("colour"))
                     a.colour = colourFrom (v["colour"], 0);
                 a.channel = static_cast<int> (num (v["channel"], -1.0));
                 if (a.channel < 0 || a.channel >= channels)
                     a.channel = -1;
+                if (a.target == model::AutomationTarget::sendLevel)
+                {
+                    a.sendTarget = static_cast<int> (num (v["sendTarget"], -1.0));
+                    bool ok = false;
+                    if (a.channel > 0 && a.sendTarget > 0 && a.sendTarget < channels && a.sendTarget != a.channel)
+                    {
+                        const auto& sends = p.mixer[static_cast<size_t> (a.channel)].sends;
+                        ok = std::any_of (sends.begin(), sends.end(), [&a] (const model::Send& s) { return s.target == a.sendTarget; });
+                    }
+                    if (! ok)
+                    {
+                        a.channel = -1;
+                        a.sendTarget = -1;
+                    }
+                }
                 if (a.target == model::AutomationTarget::effectParam)
                 {
                     a.param = str (v["param"]);

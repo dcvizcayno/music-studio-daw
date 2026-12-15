@@ -336,6 +336,8 @@ namespace ms::engine
         {
             int target = 0;
             float level = 0.0f;
+            float baseLevel = 0.0f;                // static signed level, before automation (ADR-0181)
+            float sign = 1.0f;                     // +1 or -1 (polarity inversion)
             bool preFader = false;
             int delay = 0;                         // delay compensation, samples
             dsp::StereoDelay* line = nullptr;      // set when delay > 0
@@ -346,6 +348,7 @@ namespace ms::engine
             model::AutomationLane lane;          // a copy: points read on the audio thread
             EffectRuntime* effect = nullptr;     // effectParam only
             int paramIndex = -1;                 // built-in parameter, or plugin parameter index
+            int sendIndex = -1;                  // sendLevel only: index into channels[lane.channel].sends
             float lastSent = -1.0f;              // plugin lanes: only changes are sent
         };
 
@@ -567,6 +570,8 @@ namespace ms::engine
         smoothedR.fill (0.0f);
         smoothedPreFader.fill (0.0f);
         gainPrimed.fill (false);
+        smoothedSendLevel.assign (static_cast<size_t> (numChannels) * static_cast<size_t> (numChannels), 0.0f);
+        sendGainPrimed.assign (static_cast<size_t> (numChannels) * static_cast<size_t> (numChannels), 0);
         loopXfade = {};
 
         prepareRuntimesLocked();
@@ -971,6 +976,15 @@ namespace ms::engine
         for (const auto c : graph.order)
             snap->order.push_back (c);
 
+        // Compute effective automation lanes up front so sends at static level 0 still enter the
+        // mix snapshot when driven by a sendLevel automation lane or clip (ADR-0181).
+        const auto effectiveAutoLanes = model::autoclips::effectiveLanes (project, [&project] (const model::AutomationLane& l) { return builtInRange (project, l); });
+        std::set<std::pair<int, int>> automatedSends;
+        for (const auto& lane : effectiveAutoLanes)
+            if (lane.enabled && ! lane.points.empty() && lane.target == model::AutomationTarget::sendLevel
+                && lane.channel > 0 && lane.channel < numMixer && lane.sendTarget > 0 && lane.sendTarget < numMixer)
+                automatedSends.insert ({ lane.channel, lane.sendTarget });
+
         std::map<model::Id, std::shared_ptr<EffectRuntime>> newEffects;
         std::map<model::Id, std::string> newInstrumentInserts;
         for (int c = 0; c < numMixer; ++c)
@@ -998,9 +1012,18 @@ namespace ms::engine
             state.delayMs = std::isfinite (mc.delayMs) ? std::clamp (mc.delayMs, 0.0f, model::MixerChannel::maxDelayMs) : 0.0f;
 
             for (const auto& sd : mc.sends)
-                if (c > 0 && graph.hasEdge (c, sd.target) && sd.level > 0.0f && ! sd.muted)
+                if (c > 0 && graph.hasEdge (c, sd.target) && ! sd.muted
+                    && (sd.level > 0.0f || automatedSends.count ({ c, sd.target }) > 0))
                 {
-                    state.sends.push_back ({ sd.target, std::clamp (sd.level, 0.0f, 2.0f) * (sd.inverted ? -1.0f : 1.0f), sd.preFader });
+                    const auto sign = sd.inverted ? -1.0f : 1.0f;
+                    const auto base = std::clamp (sd.level, 0.0f, model::Send::maxLevel) * sign;
+                    Snapshot::SendPlay sp;
+                    sp.target = sd.target;
+                    sp.level = base;
+                    sp.baseLevel = base;
+                    sp.sign = sign;
+                    sp.preFader = sd.preFader;
+                    state.sends.push_back (sp);
                     if (sd.preFader)
                         state.needsTap = true;
                 }
@@ -1257,10 +1280,10 @@ namespace ms::engine
         effectCache = std::move (newEffects);
         instrumentInserts = std::move (newInstrumentInserts);
 
-        // Automation lanes that point at something playable: volume, pan, built-in effect
+        // Automation lanes that point at something playable: volume, pan, send levels, built-in effect
         // parameters and plugin parameters ("plugin:<id>", values normalized 0..1).
         // Lanes come with the shown arrangement's automation clips written in (ADR-0085).
-        for (const auto& lane : model::autoclips::effectiveLanes (project, [&project] (const model::AutomationLane& l) { return builtInRange (project, l); }))
+        for (const auto& lane : effectiveAutoLanes)
         {
             if (! lane.enabled || lane.points.empty() || lane.channel < 0 || lane.channel >= numMixer)
                 continue;
@@ -1270,7 +1293,8 @@ namespace ms::engine
                 && lane.effectId == activeRiderPreview.effectId
                 && lane.param == "rideGain")
                 continue;
-            Snapshot::AutomationPlay play { lane, nullptr, -1 };
+            Snapshot::AutomationPlay play;
+            play.lane = lane;
             if (lane.target == model::AutomationTarget::effectParam)
             {
                 const auto it = effectCache.find (lane.effectId);
@@ -1283,6 +1307,22 @@ namespace ms::engine
                     play.paramIndex = pluginParameterIndex (*play.effect->plugin, lane.param);
                 if (play.paramIndex < 0)
                     continue;
+            }
+            else if (lane.target == model::AutomationTarget::sendLevel)
+            {
+                if (lane.channel <= 0 || lane.sendTarget <= 0 || lane.sendTarget >= numMixer)
+                    continue;
+                const auto& sends = snap->channels[static_cast<size_t> (lane.channel)].sends;
+                int found = -1;
+                for (size_t i = 0; i < sends.size(); ++i)
+                    if (sends[i].target == lane.sendTarget)
+                    {
+                        found = static_cast<int> (i);
+                        break;
+                    }
+                if (found < 0)
+                    continue;
+                play.sendIndex = found;
             }
             snap->automation.push_back (std::move (play));
         }
@@ -1302,7 +1342,11 @@ namespace ms::engine
                 previewLane.enabled = true;
                 previewLane.mode = model::AutomationMode::read;
                 previewLane.points = activeRiderPreview.points;
-                snap->automation.push_back ({ std::move (previewLane), it->second.get(), dsp::vocalRider::rideGainIndex });
+                Snapshot::AutomationPlay riderPlay;
+                riderPlay.lane = std::move (previewLane);
+                riderPlay.effect = it->second.get();
+                riderPlay.paramIndex = dsp::vocalRider::rideGainIndex;
+                snap->automation.push_back (std::move (riderPlay));
             }
         }
 
@@ -2949,14 +2993,31 @@ namespace ms::engine
             const auto beat = playhead.load();
             for (auto& a : snap.automation)
             {
-                if (isAutomationOverridden (a.lane.id))
-                    continue;
-                const auto v = a.lane.valueAt (beat);
                 const auto c = static_cast<size_t> (a.lane.channel);
+                if (isAutomationOverridden (a.lane.id))
+                {
+                    if (a.lane.target == model::AutomationTarget::sendLevel
+                        && c < static_cast<size_t> (numChannels) && a.sendIndex >= 0
+                        && static_cast<size_t> (a.sendIndex) < snap.channels[c].sends.size())
+                    {
+                        auto& sd = snap.channels[c].sends[static_cast<size_t> (a.sendIndex)];
+                        sd.level = sd.baseLevel;
+                    }
+                    continue;
+                }
+                const auto v = a.lane.valueAt (beat);
                 switch (a.lane.target)
                 {
                     case model::AutomationTarget::volume: autoVolume[c] = std::clamp (v, 0.0f, 2.0f); hasVolume[c] = true; break;
                     case model::AutomationTarget::pan:    autoPan[c] = std::clamp (v, -1.0f, 1.0f); hasPan[c] = true; break;
+                    case model::AutomationTarget::sendLevel:
+                        if (c < static_cast<size_t> (numChannels) && a.sendIndex >= 0
+                            && static_cast<size_t> (a.sendIndex) < snap.channels[c].sends.size())
+                        {
+                            auto& sd = snap.channels[c].sends[static_cast<size_t> (a.sendIndex)];
+                            sd.level = std::clamp (v, 0.0f, model::Send::maxLevel) * sd.sign;
+                        }
+                        break;
                     case model::AutomationTarget::effectParam:
                         if (a.effect->builtIn != nullptr)
                             a.effect->builtIn->setParam (a.paramIndex, v);
@@ -3306,21 +3367,82 @@ namespace ms::engine
             if (state.trackDelay != nullptr)
                 state.trackDelay->process (l, r, n, static_cast<int> (std::lround (state.delayMs * 0.001 * sampleRate)));
 
-            // A send's copy, delayed for compensation when it needs it, into its target.
+            // A send's copy, smoothed per-sample for click-free automation (ADR-0181) and delayed
+            // for compensation when needed (applied after send gain so automation stays sample-aligned with PDC).
             auto sendInto = [&] (const Snapshot::SendPlay& sd, const float* srcL, const float* srcR)
             {
                 auto& target = buses[static_cast<size_t> (sd.target)];
-                if (sd.line == nullptr || sd.delay <= 0 || sendScratch.getNumSamples() < n)
+                const float targetGain = sd.level;
+                const size_t key = static_cast<size_t> (c) * static_cast<size_t> (numChannels) + static_cast<size_t> (sd.target);
+                float g = targetGain;
+                if (key < smoothedSendLevel.size() && key < sendGainPrimed.size())
                 {
-                    target.addFrom (0, 0, srcL, n, sd.level);
-                    target.addFrom (1, 0, srcR, n, sd.level);
+                    if (sendGainPrimed[key] == 0)
+                    {
+                        smoothedSendLevel[key] = targetGain;
+                        sendGainPrimed[key] = 1;
+                    }
+                    g = smoothedSendLevel[key];
+                }
+                const bool delayed = sd.line != nullptr && sd.delay > 0 && sendScratch.getNumSamples() >= n;
+                if (std::abs (targetGain - g) <= 1.0e-7f)
+                {
+                    if (key < smoothedSendLevel.size())
+                        smoothedSendLevel[key] = targetGain;
+                    if (! delayed)
+                    {
+                        if (targetGain != 0.0f)
+                        {
+                            target.addFrom (0, 0, srcL, n, targetGain);
+                            target.addFrom (1, 0, srcR, n, targetGain);
+                        }
+                        return;
+                    }
+                    auto* sL = sendScratch.getWritePointer (0);
+                    auto* sR = sendScratch.getWritePointer (1);
+                    if (targetGain != 0.0f)
+                    {
+                        juce::FloatVectorOperations::copyWithMultiply (sL, srcL, targetGain, n);
+                        juce::FloatVectorOperations::copyWithMultiply (sR, srcR, targetGain, n);
+                    }
+                    else
+                    {
+                        juce::FloatVectorOperations::clear (sL, n);
+                        juce::FloatVectorOperations::clear (sR, n);
+                    }
+                    sd.line->process (sL, sR, n, sd.delay);
+                    target.addFrom (0, 0, sL, n);
+                    target.addFrom (1, 0, sR, n);
                     return;
                 }
-                sendScratch.copyFrom (0, 0, srcL, n);
-                sendScratch.copyFrom (1, 0, srcR, n);
-                sd.line->process (sendScratch.getWritePointer (0), sendScratch.getWritePointer (1), n, sd.delay);
-                target.addFrom (0, 0, sendScratch, 0, 0, n, sd.level);
-                target.addFrom (1, 0, sendScratch, 1, 0, n, sd.level);
+                const float step = (targetGain - g) / static_cast<float> (n);
+                if (! delayed)
+                {
+                    auto* dstL = target.getWritePointer (0);
+                    auto* dstR = target.getWritePointer (1);
+                    for (int i = 0; i < n; ++i)
+                    {
+                        g += step;
+                        dstL[i] += srcL[i] * g;
+                        dstR[i] += srcR[i] * g;
+                    }
+                }
+                else
+                {
+                    auto* sL = sendScratch.getWritePointer (0);
+                    auto* sR = sendScratch.getWritePointer (1);
+                    for (int i = 0; i < n; ++i)
+                    {
+                        g += step;
+                        sL[i] = srcL[i] * g;
+                        sR[i] = srcR[i] * g;
+                    }
+                    sd.line->process (sL, sR, n, sd.delay);
+                    target.addFrom (0, 0, sL, n);
+                    target.addFrom (1, 0, sR, n);
+                }
+                if (key < smoothedSendLevel.size())
+                    smoothedSendLevel[key] = targetGain;
             };
 
             if (state.needsTap)

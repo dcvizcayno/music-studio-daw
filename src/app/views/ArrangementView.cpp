@@ -1410,11 +1410,12 @@ namespace ms::app
             juce::String shown = l->points.empty() ? juce::String ("No points yet") : automation::valueText (song, *l, model::trimmed (*l, value, pr));
             if (l->trim != 0.0f && model::canTrim (*l, pr))
             {
+                const bool dbTrim = l->target == model::AutomationTarget::volume || l->target == model::AutomationTarget::sendLevel;
                 if (pr != nullptr)   // built-in settings keep their trim as a share of the range
                     shown << "  trim " << (l->trim > 0.0f ? "+" : "") << juce::roundToInt (l->trim * 100.0f) << "%";
                 else
-                    shown << "  trim " << (l->trim > 0.0f ? "+" : "") << juce::String (l->trim, l->target == model::AutomationTarget::volume ? 1 : 2)
-                          << (l->target == model::AutomationTarget::volume ? " dB" : "");
+                    shown << "  trim " << (l->trim > 0.0f ? "+" : "") << juce::String (l->trim, dbTrim ? 1 : 2)
+                          << (dbTrim ? " dB" : "");
             }
             g.drawText (shown, text.removeFromTop (16), juce::Justification::centredLeft, true);
         }
@@ -4888,10 +4889,10 @@ namespace ms::app
         return -1;
     }
 
-    void ArrangementView::addAutomationLane (model::AutomationTarget target, int channel, model::Id effectId, std::string param, std::string label)
+    void ArrangementView::addAutomationLane (model::AutomationTarget target, int channel, model::Id effectId, std::string param, std::string label, int sendTarget)
     {
         auto& song = studio.project();
-        if (const auto* existing = song.findLaneFor (target, channel, effectId, param))
+        if (const auto* existing = song.findLaneFor (target, channel, effectId, param, sendTarget))
         {
             // Already automated: scroll its row into view.
             for (size_t i = 0; i < song.automation.size(); ++i)
@@ -4906,7 +4907,7 @@ namespace ms::app
         }
         studio.checkpoint();
         const auto paramId = param;
-        const auto laneId = song.addAutomationLane (target, channel, effectId, std::move (param));
+        const auto laneId = song.addAutomationLane (target, channel, effectId, std::move (param), sendTarget);
         if (auto* lane = song.findLane (laneId); lane != nullptr && automation::isPluginLane (*lane))
         {
             // Plugins live in the engine: keep the name and the value the lane starts from.
@@ -4923,9 +4924,9 @@ namespace ms::app
 
     void ArrangementView::showAutomationMenu()
     {
-        auto menu = automation::targetsMenu (studio.project(), [this] (model::AutomationTarget t, int ch, model::Id fx, std::string param, std::string label)
+        auto menu = automation::targetsMenu (studio.project(), [this] (model::AutomationTarget t, int ch, model::Id fx, std::string param, std::string label, int sendTarget)
         {
-            addAutomationLane (t, ch, fx, std::move (param), std::move (label));
+            addAutomationLane (t, ch, fx, std::move (param), std::move (label), sendTarget);
         },
         [this] (model::Id effectId)
         {
@@ -4935,9 +4936,9 @@ namespace ms::app
                     list.emplace_back (p.id, p.name);
             return list;
         });
-        auto clips = automation::targetsMenu (studio.project(), [this] (model::AutomationTarget t, int ch, model::Id fx, std::string param, std::string label)
+        auto clips = automation::targetsMenu (studio.project(), [this] (model::AutomationTarget t, int ch, model::Id fx, std::string param, std::string label, int sendTarget)
         {
-            if (const auto clip = studio.addAutomationClip (t, ch, fx, param, label); clip != model::invalidId)
+            if (const auto clip = studio.addAutomationClip (t, ch, fx, param, label, sendTarget); clip != model::invalidId)
                 if (const auto* c = studio.project().findClip (clip))
                 {
                     const auto row = studio.project().trackIndex (lanes->ownerTrackOf (clip));

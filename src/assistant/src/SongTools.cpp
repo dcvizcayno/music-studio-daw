@@ -1192,11 +1192,12 @@ namespace ms::assistant
         {
             if (l.target == model::AutomationTarget::volume) return channelLabel (p, l.channel) + " volume";
             if (l.target == model::AutomationTarget::pan) return channelLabel (p, l.channel) + " pan";
+            if (l.target == model::AutomationTarget::sendLevel) return channelLabel (p, l.channel) + " send -> " + channelLabel (p, l.sendTarget);
             auto* e = const_cast<model::Project&> (p).findEffect (l.effectId);
             return channelLabel (p, l.channel) + " " + (e != nullptr ? utf8 (e->type) : juce::String ("effect")) + " " + utf8 (l.param);
         }
 
-        /** Tool values: volume in dB, pan -1..1, an effect parameter in its own units. */
+        /** Tool values: volume/sendLevel in dB, pan -1..1, an effect parameter in its own units. */
         juce::String toLaneValue (const model::Project& p, const model::AutomationLane& l, double v, float& out)
         {
             if (! std::isfinite (v)) return "values must be numbers";
@@ -1204,6 +1205,10 @@ namespace ms::assistant
             {
                 case model::AutomationTarget::volume:
                     if (v > 1.9) return "volume values are in dB, at most +1.9";
+                    out = v <= -60.0 ? 0.0f : static_cast<float> (std::pow (10.0, v / 20.0));
+                    return {};
+                case model::AutomationTarget::sendLevel:
+                    if (v > model::Send::maxLevelDb) return "send level values are in dB, at most +6.0";
                     out = v <= -60.0 ? 0.0f : static_cast<float> (std::pow (10.0, v / 20.0));
                     return {};
                 case model::AutomationTarget::pan:
@@ -1234,7 +1239,7 @@ namespace ms::assistant
 
         double fromLaneValue (const model::AutomationLane& l, float v)
         {
-            if (l.target == model::AutomationTarget::volume)
+            if (l.target == model::AutomationTarget::volume || l.target == model::AutomationTarget::sendLevel)
                 return v <= 0.001f ? -60.0 : round2 (20.0 * std::log10 (static_cast<double> (v)));
             return round2 (v);
         }
@@ -1783,6 +1788,7 @@ namespace ms::assistant
             {
                 if (it == sends.end()) return ToolResult::failure ("there is no send from " + juce::String (*ch) + " to " + juce::String (*target));
                 sends.erase (it);
+                p.pruneAutomation();
                 p.changed();
                 return ToolResult::success (var ("ok"), "Removed the send from " + channelLabel (p, *ch) + " to " + channelLabel (p, *target));
             }
@@ -2701,7 +2707,10 @@ namespace ms::assistant
                 put (o, "controls", targetName (p, l));
                 put (o, "channel", l.channel);
                 put (o, "target", l.target == model::AutomationTarget::volume ? "volume"
-                                 : l.target == model::AutomationTarget::pan ? "pan" : "effect");
+                                 : l.target == model::AutomationTarget::pan ? "pan"
+                                 : l.target == model::AutomationTarget::sendLevel ? "sendLevel" : "effect");
+                if (l.target == model::AutomationTarget::sendLevel)
+                    put (o, "send_target", l.sendTarget);
                 if (l.target == model::AutomationTarget::effectParam)
                 {
                     put (o, "effect_id", idVar (l.effectId));

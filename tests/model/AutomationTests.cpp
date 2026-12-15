@@ -3,7 +3,9 @@
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -259,4 +261,72 @@ TEST_CASE ("Trim works on built-in effect settings as a share of their range", "
     REQUIRE (withRange.size() == 1);
     CHECK_THAT (withRange[0].points[0].value, WithinAbs (0.6, 1.0e-6));
     CHECK_THAT (withRange[0].points[1].value, WithinAbs (0.8, 1.0e-6));
+}
+
+TEST_CASE ("BL-1 sendLevel automation lanes validate, trim, prune, and remap across channel edits", "[bl-1][automation]")
+{
+    Project p;
+    p.tracks.clear();
+    p.mixer.resize (5); // 0=Master, 1=Src, 2=Unused, 3=VerbBus, 4=DelayBus
+    p.mixer[1].name = "Vocal";
+    p.mixer[3].name = "Verb";
+    p.mixer[4].name = "Delay";
+    REQUIRE (routing::addSend (p, 1, 3, 0.0f, false));
+    REQUIRE (routing::addSend (p, 1, 4, 0.5f, true));
+
+    // Master has no sends; non-existent send fails.
+    CHECK (p.addAutomationLane (AutomationTarget::sendLevel, 0, invalidId, {}, 3) == invalidId);
+    CHECK (p.addAutomationLane (AutomationTarget::sendLevel, 1, invalidId, {}, 2) == invalidId);
+    CHECK (p.addAutomationLane (AutomationTarget::sendLevel, 1, invalidId, {}, 1) == invalidId);
+
+    // Distinct sends on the same channel get distinct lanes; duplicate returns existing id.
+    const auto verbLane = p.addAutomationLane (AutomationTarget::sendLevel, 1, invalidId, {}, 3);
+    const auto delayLane = p.addAutomationLane (AutomationTarget::sendLevel, 1, invalidId, {}, 4);
+    REQUIRE (verbLane != invalidId);
+    REQUIRE (delayLane != invalidId);
+    CHECK (verbLane != delayLane);
+    CHECK (p.addAutomationLane (AutomationTarget::sendLevel, 1, invalidId, {}, 3) == verbLane);
+    CHECK (p.findLaneFor (AutomationTarget::sendLevel, 1, invalidId, {}, 3)->id == verbLane);
+    CHECK (p.findLaneFor (AutomationTarget::sendLevel, 1, invalidId, {}, 4)->id == delayLane);
+
+    // Trim works in dB up to Send::maxLevel (+6 dB = 2.0 linear).
+    auto* vl = p.findLane (verbLane);
+    REQUIRE (vl != nullptr);
+    CHECK (canTrim (*vl));
+    vl->trim = 6.0206f;
+    CHECK_THAT (trimmed (*vl, 1.0f), WithinAbs (2.0, 1.0e-3));
+    vl->trim = 24.0f;
+    CHECK (trimmed (*vl, 1.0f) == Send::maxLevel);
+    CHECK_THAT (trimFor (*vl, 0.5f, 1.0f), WithinAbs (6.0206, 1.0e-3));
+    vl->trim = 0.0f;
+
+    // Removing an earlier unrelated channel (2) shifts sendTarget indices cleanly (3->2, 4->3).
+    REQUIRE (routing::removeChannel (p, 2));
+    REQUIRE (p.findLane (verbLane) != nullptr);
+    REQUIRE (p.findLane (delayLane) != nullptr);
+    CHECK (p.findLane (verbLane)->sendTarget == 2);
+    CHECK (p.findLane (delayLane)->sendTarget == 3);
+
+    // Moving a bus channel remaps sendTarget cleanly.
+    REQUIRE (routing::moveChannel (p, 2, 3)); // Verb moves 2->3, Delay shifts 3->2
+    CHECK (p.findLane (verbLane)->sendTarget == 3);
+    CHECK (p.findLane (delayLane)->sendTarget == 2);
+
+    // Retargeting a send updates its sendLevel lane target.
+    const auto extraBus = routing::addBus (p, "Plate");
+    REQUIRE (extraBus == 4);
+    REQUIRE (routing::retargetSend (p, 1, 0, extraBus)); // Verb send (index 0) -> Plate (4)
+    CHECK (p.findLane (verbLane)->sendTarget == 4);
+
+    // Removing a bus channel removes the sendLevel lane targeting it, leaving other sends intact.
+    REQUIRE (routing::removeChannel (p, 4));
+    CHECK (p.findLane (verbLane) == nullptr);
+    REQUIRE (p.findLane (delayLane) != nullptr);
+    CHECK (p.findLane (delayLane)->sendTarget == 2);
+
+    // Removing the send itself and pruning removes the orphaned sendLevel lane.
+    p.mixer[1].sends.clear();
+    p.pruneAutomation();
+    CHECK (p.findLane (delayLane) == nullptr);
+    CHECK (p.automation.empty());
 }
