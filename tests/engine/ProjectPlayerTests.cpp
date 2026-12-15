@@ -1993,6 +1993,49 @@ TEST_CASE ("Articulation maps move a plugin's notes by their timing offset (ADR-
     CHECK (onsetSeconds (song) == Catch::Approx (0.25).margin (0.01));
 }
 
+TEST_CASE ("P2-3: Bar-1 negative articulation timing offset adds PDC lookahead for companion tracks", "[player][plugins][articulation][p2-3]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+
+    auto song = pluginSong ({});
+    song.mixer[0].effects.clear();
+    song.loopEnabled = false;
+    if (song.mixer.size() < 3)
+        song.mixer.resize (3);
+
+    const int pluginCh = song.instruments.back().mixerChannel;
+    REQUIRE (pluginCh > 0);
+    auto& pattern = song.patterns.back();
+    auto& notes = pattern.notes.begin()->second;
+    notes.front().startBeat = 0.0;
+    notes.front().articulation = "test.legato";
+
+    model::articulation::Map map;
+    map.name = "Test";
+    map.groups = { { "technique", true } };
+    model::articulation::Articulation legato;
+    legato.id = "test.legato";
+    legato.group = "technique";
+    legato.timingOffsetMs = -100.0;
+    legato.on = { { model::articulation::Step::Kind::cc, 32, 10 } };
+    map.articulations = { legato };
+    song.instruments.back().articulationMap = map;
+
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (song);
+
+    const int expectedSamples = static_cast<int> (std::llround (0.100 * sr));
+    CHECK (player.channelLatencySamples (pluginCh) >= expectedSamples - 2);
+    CHECK (player.outputLatencySamples() >= expectedSamples - 2);
+
+    // Moving the note to beat 1.0 (500 ms headroom at 120 BPM) needs zero bar-1 pre-roll.
+    notes.front().startBeat = 1.0;
+    player.setProject (song);
+    CHECK (player.channelLatencySamples (pluginCh) == 0);
+    CHECK (player.outputLatencySamples() == 0);
+}
+
 TEST_CASE ("A live note lands at its own sample when a tempo change cuts the block", "[player][midi]")
 {
     // Audit M2: a block cut at a tempo change gave the live MIDI to its first part only, so a

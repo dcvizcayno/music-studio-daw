@@ -1897,12 +1897,26 @@ namespace ms::engine
             }
         }
 
-        // Articulated notes: switches ahead of their notes, timing offsets, channels (ADR-0106).
+        // Articulated notes: switches ahead of their notes, timing offsets, channels (ADR-0106)
+        // + automatic bar-1 Articulation PDC Negative-Delay Lookahead (P2-3, ADR-0177).
         snap->keySwitchChases.clear();
+        const auto bpsFn = [&project] (double beat) { return 1.0 / std::max (1.0e-6, project.secondsBetween (beat, beat + 1.0)); };
+        std::vector<int> articulationLookaheadByChannel (static_cast<size_t> (numMixer), 0);
         for (auto& [id, a] : articulated)
         {
-            const auto rendered = model::articulation::render (*a.map, std::move (a.notes), project.articulationFallbacks,
-                                                               [&project] (double beat) { return 1.0 / std::max (1.0e-6, project.secondsBetween (beat, beat + 1.0)); });
+            const double preRollMs = model::articulation::requiredPreRollMs (*a.map, a.notes, project.articulationFallbacks, bpsFn);
+            if (preRollMs > 0.0)
+            {
+                const auto* inst = project.findInstrument (id);
+                if (inst != nullptr)
+                {
+                    const int ch = validChannel (inst->mixerChannel);
+                    const double srNow = sampleRate > 0.0 ? sampleRate : 48000.0;
+                    const int preRollSamples = std::clamp (static_cast<int> (std::llround (preRollMs * 0.001 * srNow)), 0, maxCompensation);
+                    articulationLookaheadByChannel[static_cast<size_t> (ch)] = std::max (articulationLookaheadByChannel[static_cast<size_t> (ch)], preRollSamples);
+                }
+            }
+            const auto rendered = model::articulation::render (*a.map, std::move (a.notes), project.articulationFallbacks, bpsFn, preRollMs);
             for (const auto& e : rendered.events)
             {
                 const auto kind = static_cast<std::uint8_t> (e.status & 0xf0);
@@ -1925,6 +1939,91 @@ namespace ms::engine
             }
             if (! chase.points.empty())
                 snap->keySwitchChases.push_back (std::move (chase));
+        }
+
+        // If any articulated channel required bar-1 negative-delay lookahead (P2-3, ADR-0177),
+        // add it to that channel's reported PDC latency and recompute delay lines so all faster
+        // tracks wait in exact phase with bar-1 slow-attack notes.
+        bool anyArticLookahead = false;
+        for (int c = 0; c < numMixer; ++c)
+            if (articulationLookaheadByChannel[static_cast<size_t> (c)] > 0)
+                anyArticLookahead = true;
+        if (anyArticLookahead)
+        {
+            std::vector<int> adjLatency (static_cast<size_t> (numMixer), 0);
+            std::vector<std::vector<int>> adjEffectLatencies (static_cast<size_t> (numMixer));
+            for (int c = 0; c < numMixer; ++c)
+            {
+                adjLatency[static_cast<size_t> (c)] = std::min (
+                    latencyReport[static_cast<size_t> (c)] + articulationLookaheadByChannel[static_cast<size_t> (c)],
+                    maxCompensation);
+                adjEffectLatencies[static_cast<size_t> (c)].assign (project.mixer[static_cast<size_t> (c)].effects.size(), 0);
+                for (const auto& slot : snap->channels[static_cast<size_t> (c)].effects)
+                {
+                    if (slot.bypassed || slot.runtime == nullptr) continue;
+                    const auto l = slot.runtime->builtIn != nullptr ? slot.runtime->builtIn->latencySamples()
+                                 : slot.runtime->plugin != nullptr && slot.runtime->prepared ? slot.runtime->plugin->info().latencySamples : 0;
+                    if (slot.modelIndex < adjEffectLatencies[static_cast<size_t> (c)].size())
+                        adjEffectLatencies[static_cast<size_t> (c)][slot.modelIndex] = std::clamp (l, 0, maxCompensation);
+                }
+            }
+            const auto dc = model::routing::delayCompensation (routed, graph, adjLatency, adjEffectLatencies);
+            for (int c = 0; c < numMixer; ++c)
+                latencyReport[static_cast<size_t> (c)] = adjLatency[static_cast<size_t> (c)];
+            masterLatency = std::min (dc.masterLatency, maxCompensation);
+
+            auto lineFor = [&] (int c, int kind, int target, int needed) -> dsp::StereoDelay*
+            {
+                const std::array<int, 3> key { c, kind, target };
+                auto found = delayCache.find (key);
+                std::shared_ptr<dsp::StereoDelay> line;
+                if (found != delayCache.end() && found->second->capacity() >= needed)
+                    line = found->second;
+                else
+                {
+                    line = std::make_shared<dsp::StereoDelay>();
+                    int capacity = 64;
+                    while (capacity < needed) capacity *= 2;
+                    line->allocate (capacity);
+                    delayCache[key] = line;
+                }
+                snap->keepDelays.push_back (line);
+                return line.get();
+            };
+
+            for (int c = 0; c < numMixer; ++c)
+            {
+                auto& state = snap->channels[static_cast<size_t> (c)];
+                const auto inDelay = std::min (dc.arrival[static_cast<size_t> (c)], maxCompensation);
+                state.inputDelay = inDelay;
+                if (inDelay > 0)
+                    state.inputLine = lineFor (c, 3, 0, inDelay);
+
+                const auto& scDelays = dc.sidechainDelay[static_cast<size_t> (c)];
+                for (auto& slot : state.effects)
+                    if (slot.sidechain > 0 && slot.modelIndex < scDelays.size() && scDelays[slot.modelIndex] > 0)
+                    {
+                        slot.sidechainDelay = std::min (scDelays[slot.modelIndex], maxCompensation);
+                        slot.sidechainLine = lineFor (c, 4, static_cast<int> (slot.modelIndex), slot.sidechainDelay);
+                    }
+                if (c == 0)
+                    continue;
+                const auto out = std::min (dc.outputDelay[static_cast<size_t> (c)], maxCompensation);
+                state.outputDelay = (out > 0 && state.directOut == 0) ? out : 0;
+                if (state.outputDelay > 0)
+                    state.outputLine = lineFor (c, 1, state.output, state.outputDelay);
+
+                const auto& songSends = project.mixer[static_cast<size_t> (c)].sends;
+                const auto& delays = dc.sendDelay[static_cast<size_t> (c)];
+                for (auto& sd : state.sends)
+                    for (size_t i = 0; i < songSends.size() && i < delays.size(); ++i)
+                        if (songSends[i].target == sd.target && delays[i] > 0)
+                        {
+                            sd.delay = std::min (delays[i], maxCompensation);
+                            sd.line = lineFor (c, 2, sd.target, sd.delay);
+                            break;
+                        }
+            }
         }
 
         // Instruments that only frozen tracks play have nothing to do: they sleep (saving

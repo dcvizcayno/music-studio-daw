@@ -2197,6 +2197,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - **Arrangement UI (`ArrangementView.cpp`):** Adds right-click **`Clip FX`** submenu on audio clips (add any of the 37 built-in `Mr ` effects, open `EffectEditor`, bypass, remove, and set tail length `0 / 1 / 2 / 4 / 8 s`), fully undoable.
 - **Tests:** `tests/app/ExportTests.cpp` (`[p2-2][clipfx][export]`: verifies `Mr Reverb` tail ring-out past `clip.endBeat()`, `Mr Tone EQ` 16-sample pre-read PDC impulse alignment within `<= 1` sample of dry, `.mssong` save/reopen round-trip, and byte-identical source WAV).
 
+## ADR-0177: Phase P2-3 — Sample-Accurate Hardware MIDI Timestamps & Articulation PDC Negative-Delay Lookahead
+
+- **Status:** Accepted (16 Dec 2026). Third architectural subsystem of **Phase P2 · Next-Gen DAW Architecture** (`M6`, `M8`).
+- **Context:** Live hardware MIDI events were previously stamped at sample offset `0` in `EngineProcessor::process()`, introducing buffer-boundary quantization jitter (up to `10.7 ms` at 512 samples). Meanwhile, orchestral articulations with negative attack offsets (e.g., `-75 ms` legato strings) placed at bar 1 beat 1 were clamped to beat `0 + switchLead`, causing bar-1 slow-attack notes to speak late relative to instant articulations and companion tracks.
+- **Decision:**
+  - **Sample-Accurate Hardware MIDI Timestamps (`MidiInputQueue.h`, `EngineProcessor.h/.cpp`):** `MidiInputQueue::Event` now preserves `message.getTimeStamp()` (falling back to `Time::getMillisecondCounterHiRes() * 0.001` for unstamped virtual-keyboard input). `EngineProcessor` anchors each callback block period (`lastBlockEndSeconds`, plus deterministic `processWithBlockTime()` for exact testing) and stamps every drained MIDI event at its clamped intra-block sample offset `[0, numSamples - 1]` via `MidiInputQueue::sampleOffsetForTimestamp()`.
+  - **Articulation PDC Negative-Delay Lookahead (`Articulations.h/.cpp`, `ProjectPlayer.cpp`):** Adds `maxNegativeLookaheadMs(map)` and `requiredPreRollMs(map, notes, ...)` computing the exact bar-1 underrun pre-roll needed ONLY when negative-offset notes would clip against beat `0` (adding zero latency when notes already have headroom after beat `0`). `ProjectPlayer` passes `preRollMs` into `articulation::render(..., preRollMs)` and adds `preRollSamples` to that channel's PDC latency, automatically delaying faster tracks into exact sample-locked phase with bar-1 slow-attack notes.
+- **Tests:** `tests/engine/MidiInputQueueTests.cpp` (`[p2-3][engine][midi]`), `tests/engine/EngineProcessorTests.cpp` (`[p2-3][engine][midi]`: exact sample offsets `73` and `189` delivered to hosted instrument), and `tests/model/ArticulationsTests.cpp` (`[p2-3][articulation]`: bar-1 `-75 ms` legato vs `0 ms` pizzicato separation preserved at exact `0.15` beats while beat-1 notes incur `0 ms` pre-roll).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

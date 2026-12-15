@@ -445,3 +445,45 @@ TEST_CASE ("P2-1 Control Room mutes and EQs live speakers while leaving Master A
         masterPeak = std::max ({ masterPeak, std::abs (masterL[i]), std::abs (masterR[i]) });
     CHECK (masterPeak > 0.01f);
 }
+
+TEST_CASE ("P2-3 EngineProcessor delivers hardware MIDI messages at their exact intra-block sample timestamp",
+           "[p2-3][engine][midi]")
+{
+    struct TimestampProbePlugin final : engine::HostedPlugin
+    {
+        std::vector<int> seenOffsets;
+        engine::PluginInfo info() const override { engine::PluginInfo i; i.name = "Probe"; i.isInstrument = true; return i; }
+        bool prepare (double, int, std::string&) override { return true; }
+        void release() override {}
+        void process (float* const*, int, int, const juce::MidiBuffer& midi) noexcept override
+        {
+            for (const auto meta : midi)
+                seenOffsets.push_back (meta.samplePosition);
+        }
+        std::unique_ptr<juce::Component> createEditor() override { return nullptr; }
+        bool saveState (std::vector<std::uint8_t>&) override { return false; }
+        bool loadState (const std::vector<std::uint8_t>&) override { return false; }
+    };
+
+    Fixture f;
+    f.processor.prepare (sampleRate, blockSize, 2, 2);
+    auto probe = std::make_unique<TimestampProbePlugin>();
+    auto* probePtr = probe.get();
+    REQUIRE (f.processor.setInstrument (std::move (probe)).ok());
+
+    constexpr double blockStart = 42.0;
+    auto mA = juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100);
+    mA.setTimeStamp (blockStart + 73.0 / sampleRate);
+    auto mB = juce::MidiMessage::noteOn (1, 67, (juce::uint8) 100);
+    mB.setTimeStamp (blockStart + 189.0 / sampleRate);
+    REQUIRE (f.processor.queueMidi (mA));
+    REQUIRE (f.processor.queueMidi (mB));
+
+    const float* ins[2] { f.inL.data(), f.inR.data() };
+    float* outs[2] { f.outL.data(), f.outR.data() };
+    f.processor.processWithBlockTime (ins, 2, outs, 2, blockSize, blockStart);
+
+    REQUIRE (probePtr->seenOffsets.size() == 2);
+    CHECK (probePtr->seenOffsets[0] == 73);
+    CHECK (probePtr->seenOffsets[1] == 189);
+}

@@ -108,8 +108,45 @@ namespace ms::model::articulation
         return out;
     }
 
+    double maxNegativeLookaheadMs (const Map& map) noexcept
+    {
+        double maxNeg = 0.0;
+        for (const auto& a : map.articulations)
+            if (a.timingOffsetMs < 0.0)
+                maxNeg = std::max (maxNeg, -a.timingOffsetMs);
+        return std::clamp (maxNeg, 0.0, 2000.0);
+    }
+
+    double requiredPreRollMs (const Map& map, const std::vector<NoteIn>& notes,
+                              const std::map<std::string, std::string>& learnt,
+                              const std::function<double (double beat)>& beatsPerSecondAt)
+    {
+        std::vector<NoteIn> sorted = notes;
+        std::stable_sort (sorted.begin(), sorted.end(), [] (const NoteIn& a, const NoteIn& b) { return a.on < b.on; });
+        std::string technique;
+        double maxUnderrunMs = 0.0;
+        for (const auto& n : sorted)
+        {
+            if (! n.wanted.technique.empty())
+            {
+                const auto* a = resolve (map, n.wanted.technique, learnt);
+                technique = (a != nullptr && ! map.isAddOn (a->id)) ? a->id : std::string();
+            }
+            const auto* tech = technique.empty() ? nullptr : map.find (technique);
+            if (tech == nullptr || tech->timingOffsetMs >= 0.0)
+                continue;
+            const double bps = beatsPerSecondAt ? std::max (1.0e-6, beatsPerSecondAt (n.on)) : 2.0;
+            const double availMs = std::max (0.0, (n.on - switchLeadBeats) / bps * 1000.0);
+            const double neededMs = -tech->timingOffsetMs - availMs;
+            if (neededMs > maxUnderrunMs)
+                maxUnderrunMs = neededMs;
+        }
+        return std::clamp (maxUnderrunMs, 0.0, 2000.0);
+    }
+
     Rendered render (const Map& map, std::vector<NoteIn> notes, const std::map<std::string, std::string>& learnt,
-                     const std::function<double (double)>& beatsPerSecondAt)
+                     const std::function<double (double)>& beatsPerSecondAt,
+                     double lookaheadMs)
     {
         Rendered result;
         std::stable_sort (notes.begin(), notes.end(), [] (const NoteIn& a, const NoteIn& b) { return a.on < b.on; });
@@ -150,7 +187,8 @@ namespace ms::model::articulation
             const auto* tech = nextTechnique.empty() ? nullptr : map.find (nextTechnique);
             const auto noteChannel = tech != nullptr && tech->channel > 0 ? static_cast<std::uint8_t> (tech->channel - 1) : n.channel;
             const auto bps = beatsPerSecondAt ? std::max (1.0e-6, beatsPerSecondAt (n.on)) : 2.0;
-            const auto shift = tech != nullptr ? tech->timingOffsetMs * 0.001 * bps : 0.0;
+            const auto offsetMs = (tech != nullptr ? tech->timingOffsetMs : 0.0) + std::max (0.0, lookaheadMs);
+            const auto shift = offsetMs * 0.001 * bps;
             const auto on = std::max (switchLeadBeats, n.on + shift);
             const auto switchAt = on - switchLeadBeats;
 
