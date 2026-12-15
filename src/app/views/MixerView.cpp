@@ -1326,6 +1326,24 @@ namespace ms::app
                                   [this, id = std::string (r.id)] { editFlag ([id] (model::MixerChannel& mc) { mc.role = id; }); });
                 menu.addSubMenu ("Role", role);
             }
+            if (channel > 0)
+            {
+                menu.addItem ("Vocal Rider...", [this]
+                {
+                    model::Id riderId = model::invalidId;
+                    if (const auto* ch = mixerChannel())
+                        for (const auto& fx : ch->effects)
+                            if (fx.type == "mrVocalRider") { riderId = fx.id; break; }
+                    if (riderId == model::invalidId)
+                    {
+                        owner.studio.checkpoint();
+                        riderId = owner.studio.project().addEffect (channel, "mrVocalRider");
+                        owner.studio.changed();
+                    }
+                    if (riderId != model::invalidId)
+                        EffectEditor::open (owner.studio, riderId, *this);
+                });
+            }
             menu.addItem (m->effectsOn ? "Turn all effects off" : "Turn all effects on", [this] { toggleEffects(); });
             menu.addSeparator();
             menu.addItem ("Save channel state...", [this] { ChannelPanel::saveState (owner.studio, channel, *this); });

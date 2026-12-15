@@ -11,6 +11,7 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Interpolation.h>
 #include <ms/dsp/MrAutoPitch.h>
+#include <ms/dsp/VocalRider.h>
 #include <ms/model/Articulations.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Controls.h>
@@ -797,11 +798,13 @@ namespace ms::engine
     {
         auto snap = std::make_unique<Snapshot>();
 
-        // Snapshot transient PitchTune audition state before loading audio files.
+        // Snapshot transient PitchTune audition & Vocal Rider preview state before loading audio files.
         PitchTuneAudition activeAudition;
+        VocalRiderPreview activeRiderPreview;
         {
             const std::lock_guard lock (runtimeMutex);
             activeAudition = pitchAudition;
+            activeRiderPreview = riderPreview;
         }
 
         // Load audio first (takes the lock itself).
@@ -1049,6 +1052,14 @@ namespace ms::engine
                                                               sk ? static_cast<int> (sk->mode) : 0,
                                                               mask);
                     }
+                    // Transient Vocal Rider offline preview (ADR-0152): force Written Curve mode so RT ride
+                    // never double-applies on top of the preview envelope.
+                    if (activeRiderPreview.active()
+                        && fx.id == activeRiderPreview.effectId
+                        && runtime->builtIn->type() == dsp::EffectType::mrVocalRider)
+                    {
+                        runtime->builtIn->setParam (dsp::vocalRider::modeIndex, 0.0f);
+                    }
                 }
 
                 Snapshot::EffectSlot slot { runtime.get(), -1, fxIndex, isBypassed, 0, nullptr };
@@ -1073,6 +1084,12 @@ namespace ms::engine
         {
             if (! lane.enabled || lane.points.empty() || lane.channel < 0 || lane.channel >= numMixer)
                 continue;
+            // While transiently previewing a Vocal Rider offline curve, supersede its existing rideGain lane
+            if (activeRiderPreview.active()
+                && lane.target == model::AutomationTarget::effectParam
+                && lane.effectId == activeRiderPreview.effectId
+                && lane.param == "rideGain")
+                continue;
             Snapshot::AutomationPlay play { lane, nullptr, -1 };
             if (lane.target == model::AutomationTarget::effectParam)
             {
@@ -1088,6 +1105,25 @@ namespace ms::engine
                     continue;
             }
             snap->automation.push_back (std::move (play));
+        }
+        // Inject transient Vocal Rider preview lane (identical code path to committed automation)
+        if (activeRiderPreview.active() && activeRiderPreview.channel < numMixer)
+        {
+            if (const auto it = effectCache.find (activeRiderPreview.effectId);
+                it != effectCache.end() && it->second->builtIn != nullptr
+                && it->second->builtIn->type() == dsp::EffectType::mrVocalRider)
+            {
+                model::AutomationLane previewLane;
+                previewLane.id = static_cast<model::Id> (0x7ffffffffffffff0ULL); // non-zero sentinel so automationOverrides (0-initialized) never matches it
+                previewLane.target = model::AutomationTarget::effectParam;
+                previewLane.channel = activeRiderPreview.channel;
+                previewLane.effectId = activeRiderPreview.effectId;
+                previewLane.param = "rideGain";
+                previewLane.enabled = true;
+                previewLane.mode = model::AutomationMode::read;
+                previewLane.points = activeRiderPreview.points;
+                snap->automation.push_back ({ std::move (previewLane), it->second.get(), dsp::vocalRider::rideGainIndex });
+            }
         }
 
         // Instruments
@@ -1805,6 +1841,24 @@ namespace ms::engine
     {
         const std::lock_guard lock (runtimeMutex);
         return pitchAudition;
+    }
+
+    void ProjectPlayer::setVocalRiderPreview (VocalRiderPreview previewIn)
+    {
+        const std::lock_guard lock (runtimeMutex);
+        riderPreview = std::move (previewIn);
+    }
+
+    void ProjectPlayer::clearVocalRiderPreview()
+    {
+        const std::lock_guard lock (runtimeMutex);
+        riderPreview = {};
+    }
+
+    ProjectPlayer::VocalRiderPreview ProjectPlayer::vocalRiderPreview() const
+    {
+        const std::lock_guard lock (runtimeMutex);
+        return riderPreview;
     }
 
     bool ProjectPlayer::latencyChanged()

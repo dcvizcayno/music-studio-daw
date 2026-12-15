@@ -312,8 +312,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 34);
-    REQUIRE (effectsWithPresets == 34);
+    REQUIRE (allEffectTypes.size() == 35);
+    REQUIRE (effectsWithPresets == 35);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -322,9 +322,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // On main (2dd4d3d, after Mr Vocal PitchTune added its 5th character preset), pre-existing
-    // banks total 146 (123 shared + 23 Studio EQ), so 146 + 380 = 526 across all 34 effects.
-    REQUIRE (sharedTotal == 503);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 526);
-    REQUIRE (allGlobalIds.size() == 526);
+    // 35/35 built-in effects covered: 509 shared (503 + 6 Mr Vocal Rider) + 23 Studio EQ = 532 total.
+    REQUIRE (sharedTotal == 509);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 532);
+    REQUIRE (allGlobalIds.size() == 532);
 }

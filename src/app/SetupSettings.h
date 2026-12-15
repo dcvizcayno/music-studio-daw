@@ -38,6 +38,7 @@ namespace ms::app::setup
         inline constexpr const char* mrPoorManTecDefaultScale = "mrPoorManTecDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr PoorMan Tec instances (ADR-0146)
         inline constexpr const char* mrSolidEqDefaultScale = "mrSolidEqDefaultScale";       ///< default GUI scale 0.5..2.0 for new Mr Solid-EQ instances (ADR-0147)
         inline constexpr const char* mrTapeDefaultScale = "mrTapeDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr Tape instances (ADR-0148)
+        inline constexpr const char* mrVocalRiderDefaultScale = "mrVocalRiderDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Vocal Rider instances (ADR-0152)
     }
 
     /** The audio logger's lengths: 1, 2, 5 or 10 minutes. Anything else becomes the nearest. */

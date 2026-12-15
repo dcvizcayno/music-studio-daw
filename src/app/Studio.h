@@ -312,6 +312,10 @@ namespace ms::app
         void setPitchTuneAudition (engine::ProjectPlayer::PitchTuneAudition audition);
         void clearPitchTuneAudition();
         [[nodiscard]] engine::ProjectPlayer::PitchTuneAudition pitchTuneAudition() const;
+        /** Transient non-destructive preview override for F01 Mr Vocal Rider (ADR-0152). */
+        void setVocalRiderPreview (engine::ProjectPlayer::VocalRiderPreview preview);
+        void clearVocalRiderPreview();
+        [[nodiscard]] engine::ProjectPlayer::VocalRiderPreview vocalRiderPreview() const;
         [[nodiscard]] ScopedRenderJob beginPitchTuneRenderJob() noexcept { return ScopedRenderJob (&activePitchTuneRenders); }
         [[nodiscard]] bool isPitchTuneRendering() const noexcept { return activePitchTuneRenders.load (std::memory_order_relaxed) > 0; }
         /** Stage C4: Converts analyzed/edited PitchTune notes on `clipId` into a tempo-map-aligned

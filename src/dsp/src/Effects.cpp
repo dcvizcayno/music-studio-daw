@@ -10,6 +10,7 @@
 #include <ms/dsp/MrPoorManTec.h>
 #include <ms/dsp/MrSolidEq.h>
 #include <ms/dsp/MrTape.h>
+#include <ms/dsp/VocalRider.h>
 #include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/MrToneShaper.h>
 #include <ms/dsp/MrTremolo.h>
@@ -1261,6 +1262,7 @@ namespace ms::dsp
             case EffectType::mrPoorManTec: return "mrPoorManTec";
             case EffectType::mrSolidEq:    return "mrSolidEq";
             case EffectType::mrTape:       return "mrTape";
+            case EffectType::mrVocalRider: return "mrVocalRider";
         }
         return "eq";
     }
@@ -1303,6 +1305,7 @@ namespace ms::dsp
             case EffectType::mrPoorManTec: return "Mr PoorMan Tec";
             case EffectType::mrSolidEq:    return "Mr Solid-EQ";
             case EffectType::mrTape:       return "Mr Tape";
+            case EffectType::mrVocalRider: return "Mr Vocal Rider";
         }
         return "Mr EQ";
     }
@@ -1345,6 +1348,7 @@ namespace ms::dsp
             case EffectType::mrPoorManTec: return "Zero-latency Passive Program Equalizer (no oversampling): simultaneous LF boost/atten shelves, shared HF selector, TP Drive line amp and clean Output.";
             case EffectType::mrSolidEq:    return "4-band console channel EQ (Brown/Black proportional-Q curves, 18 dB/oct HPF, 12 dB/oct LPF, LF/HF Bell switches, compensated Drive, Mr 1x/4x OS).";
             case EffectType::mrTape:       return "4x oversampled magnetic tape machine (7.5/15/30 IPS, head bump, HF roll-off, hysteresis saturation, deterministic wow/flutter, silent-by-default hiss).";
+            case EffectType::mrVocalRider: return "Offline phrase-aware vocal gain rider and zero-latency real-time sidechain rider with pause hold, breath guard and automation commit.";
         }
         return "";
     }
@@ -1360,7 +1364,7 @@ namespace ms::dsp
     bool supportsSidechain (EffectType t) noexcept
     {
         return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler
-            || t == EffectType::mrGlue || t == EffectType::spaceReverb || t == EffectType::echoDelay;
+            || t == EffectType::mrGlue || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay;
     }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
@@ -1401,6 +1405,7 @@ namespace ms::dsp
             case EffectType::mrPoorManTec: return mrPoorManTec::specs();
             case EffectType::mrSolidEq:    return mrSolidEq::specs();
             case EffectType::mrTape:       return mrTape::specs();
+            case EffectType::mrVocalRider: return vocalRider::specs();
         }
         return eqSpecs;
     }
@@ -1492,6 +1497,7 @@ namespace ms::dsp
             case EffectType::mrPoorManTec: return mrPoorManTec::create();
             case EffectType::mrSolidEq:    return mrSolidEq::create();
             case EffectType::mrTape:       return mrTape::create();
+            case EffectType::mrVocalRider: return vocalRider::create();
         }
         return nullptr;
     }

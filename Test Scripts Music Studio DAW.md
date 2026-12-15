@@ -980,6 +980,36 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Each panel receives only its intended command. Editing a name cannot remove clips and a pitch/marking shortcut cannot change a loop. Cancel keeps the current session and saving retains its edits.
 
+## VR Vocal Rider (F01)
+
+### VR-01 · Offline analysis, backing bus exclusion, bounds, pause hold and breath guard
+
+**P0 | Setup.** Stereo vocal track with a quiet verse (−24 dBFS), silent gap, unvoiced breath inhale and loud chorus (−12 dBFS), routed through a Vocal Bus, plus an Instrumental track on a separate bus. Open **Mr Vocal Rider** from the Mixer channel menu (`Vocal Rider...`) with defaults (`±3 dB`, Breath Guard ON).
+
+1. Inspect the Backing Bus selector and confirm neither the lead vocal channel nor any bus fed by it is offered.
+2. Run **Analyze** against `Auto Instrumental (excl. lead)`, then against `None (Solo voice)` and against a muted/silent backing bus.
+3. Toggle individual phrase pills (`P1 ON/OFF`) and compare **Preview** against the unprocessed vocal and against **Cancel**.
+
+**Pass when** Gain stays strictly within `[-maxDown, +maxUp]`, silent gaps and breaths receive no upward lift (`<= 0.05 dB`), voiced voice-to-music spread drops measurably, silent backing falls back cleanly to the solo anchor, skipping a phrase leaves it at `0.0 dB`, and **Cancel** restores the untouched song with zero leftover preview state.
+
+### VR-02 · Preview-to-commit parity, overlap protection, undo and double-application prevention
+
+**P0 | Setup.** Analyzed **Mr Vocal Rider** region from VR-01, plus pre-existing manual automation points outside and inside the region on the `Ride gain` lane. Switch **Mr Vocal Rider** to `Real-Time Ride` before committing.
+
+1. Click **Apply** and verify the overlap prompt offers `Merge accepted phrases`, `Replace region` and `Cancel`. Choose `Cancel` first and confirm zero edits.
+2. Click **Apply** again and choose `Merge accepted phrases`. Compare playback of the committed curve against the **Preview** render, verify manual points outside accepted phrases are preserved, verify **Mr Vocal Rider** switched automatically to `Written Curve (RT Off)`, and test `Ctrl+Z` / `Ctrl+Y` and save/reopen.
+3. Draw a manual `+4 dB` ride on the `Ride gain` lane and render offline.
+
+**Pass when** Preview and committed curve match (`< 1e-5` peak sample delta on isolated vocal), existing manual automation is never silently overwritten, RT riding is disabled on commit to prevent double application, one Undo reverts the entire commit, manually drawn rides render accurately, and `.mssong` save/reopen preserves all settings and curve points.
+
+### VR-03 · Real-Time sidechain riding across sample rates
+
+**P1 | Setup.** Vocal track with **Mr Vocal Rider** in `Real-Time Ride` mode keyed from a lead-free Instrumental bus across 44.1, 48 and 96 kHz sessions (small and large buffers, mono and stereo).
+
+1. Play quiet verse, silent pause and loud chorus passages and observe the live Ride Meter, `PAUSE HOLD` / `BREATH GUARD` badges, and audio output.
+
+**Pass when** Real-time riding stays bounded within `[-maxDown, +maxUp]`, settles cleanly without lifting gaps, produces zero latency (`0` samples), finite click-free output, and zero audio-thread dropouts.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)
