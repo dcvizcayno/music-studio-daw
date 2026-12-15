@@ -75,11 +75,10 @@ namespace ms::app
         setup (spectralButton, "Toggle zoomable Spectrogram & Spectral Repair (F02)", [this]
         {
             spectralMode = ! spectralMode;
-            if (spectralMode && deReverbMode)
+            if (spectralMode)
             {
-                deReverbMode = false;
-                deReverbButton.setToggleState (false, juce::dontSendNotification);
-                stopDeReverbPreview();
+                if (deReverbMode) { deReverbMode = false; deReverbButton.setToggleState (false, juce::dontSendNotification); stopDeReverbPreview(); }
+                if (mouthMode)    { mouthMode = false;    mouthButton.setToggleState (false, juce::dontSendNotification);    stopMouthPreview(); }
             }
             spectralButton.setToggleState (spectralMode, juce::dontSendNotification);
             if (! spectralMode)
@@ -93,11 +92,10 @@ namespace ms::app
         setup (deReverbButton, "Toggle Mr DeReverb room-tail reduction panel (F04)", [this]
         {
             deReverbMode = ! deReverbMode;
-            if (deReverbMode && spectralMode)
+            if (deReverbMode)
             {
-                spectralMode = false;
-                spectralButton.setToggleState (false, juce::dontSendNotification);
-                stopSpectralPreview();
+                if (spectralMode) { spectralMode = false; spectralButton.setToggleState (false, juce::dontSendNotification); stopSpectralPreview(); }
+                if (mouthMode)    { mouthMode = false;    mouthButton.setToggleState (false, juce::dontSendNotification);    stopMouthPreview(); }
             }
             deReverbButton.setToggleState (deReverbMode, juce::dontSendNotification);
             if (! deReverbMode)
@@ -109,6 +107,57 @@ namespace ms::app
             repaint();
         });
         deReverbButton.setClickingTogglesState (false);
+
+        setup (mouthButton, "Toggle Mouth Click & Plosive Repair review panel (F05)", [this]
+        {
+            mouthMode = ! mouthMode;
+            if (mouthMode)
+            {
+                if (spectralMode) { spectralMode = false; spectralButton.setToggleState (false, juce::dontSendNotification); stopSpectralPreview(); }
+                if (deReverbMode) { deReverbMode = false; deReverbButton.setToggleState (false, juce::dontSendNotification); stopDeReverbPreview(); }
+            }
+            mouthButton.setToggleState (mouthMode, juce::dontSendNotification);
+            if (! mouthMode)
+                stopMouthPreview();
+            else
+                scanMouthEvents();
+            resized();
+            updateButtons();
+            repaint();
+        });
+        mouthButton.setClickingTogglesState (false);
+
+        setup (mouthScanBtn, "Scan clip for suspected mouth clicks and P/B plosives", [this] { scanMouthEvents(); });
+        setup (mouthPrevEvBtn, "Select previous detected click/plosive marker", [this]
+        {
+            if (! mouthEvents.empty())
+                selectMouthEvent (selectedMouthIdx <= 0 ? static_cast<int> (mouthEvents.size()) - 1 : selectedMouthIdx - 1);
+        });
+        setup (mouthNextEvBtn, "Select next detected click/plosive marker", [this]
+        {
+            if (! mouthEvents.empty())
+                selectMouthEvent ((selectedMouthIdx + 1) % static_cast<int> (mouthEvents.size()));
+        });
+        setup (mouthToggleBtn, "Accept or skip/reject the currently selected marker (rejected events stay untouched)", [this]
+        {
+            toggleCurrentMouthEventAccepted();
+        });
+        setup (mouthPreviewBtn, "Preview before/after repair for accepted markers (original recording untouched)", [this]
+        {
+            if (mouthPreviewActive && ! mouthPreviewRemoved)
+                stopMouthPreview();
+            else
+                previewMouthRepair (false);
+        });
+        setup (mouthRemBtn, "Audition ONLY the removed click/plosive artifacts (dry - processed)", [this]
+        {
+            if (mouthPreviewActive && mouthPreviewRemoved)
+                stopMouthPreview();
+            else
+                previewMouthRepair (true);
+        });
+        setup (mouthApplyOneBtn, "Repair only the currently selected marker (1 Undo step)", [this] { applyMouthRepair (true); });
+        setup (mouthApplyAllBtn, "Repair all accepted markers together in 1 single Undo step", [this] { applyMouthRepair (false); });
 
         for (const int pct : { 25, 40, 50, 65, 80, 100 })
             deRevRedBox.addItem ("Reduction: " + juce::String (pct) + "%", pct);
@@ -235,6 +284,7 @@ namespace ms::app
     {
         stopSpectralPreview();
         stopDeReverbPreview();
+        stopMouthPreview();
         studio.removeListener (this);
     }
 
@@ -277,6 +327,14 @@ namespace ms::app
             deReverbEstimate = {};
             deReverbEstimateFile.clear();
             deReverbStatus.clear();
+        }
+        if (c == nullptr || (! mouthScanFile.empty() && mouthScanFile != c->audioFile))
+        {
+            stopMouthPreview();
+            mouthEvents.clear();
+            mouthScanFile.clear();
+            selectedMouthIdx = -1;
+            mouthStatus.clear();
         }
         const auto length = clipSeconds();
         selFrom = juce::jlimit (0.0, length, selFrom);
@@ -331,7 +389,7 @@ namespace ms::app
         for (auto* comp : std::initializer_list<juce::Component*> { &cutButton, &copyButton, &pasteButton, &deleteButton, &silenceButton,
                                                                     &cropButton, &fadeInButton, &fadeOutButton, &normalizeButton,
                                                                     &reverseButton, &invertButton, &gainButton, &fitButton, &curveBox,
-                                                                    &processButton, &clipButton, &playButton, &splitButton, &spectralButton, &deReverbButton, &snapBox })
+                                                                    &processButton, &clipButton, &playButton, &splitButton, &spectralButton, &deReverbButton, &mouthButton, &snapBox })
             comp->setVisible (c != nullptr);
 
         const bool showSpec = (c != nullptr && spectralMode);
@@ -357,6 +415,27 @@ namespace ms::app
         deRevApplyBtn.setEnabled (showDeRev && editable);
         deRevPrevBtn.setButtonText (deReverbPreviewActive && ! deReverbPreviewRemoved ? "Stop Prev" : "Preview");
         deRevRemBtn.setButtonText (deReverbPreviewActive && deReverbPreviewRemoved ? "Stop Rem" : "Removed");
+
+        const bool showMouth = (c != nullptr && mouthMode);
+        int acceptedCount = 0;
+        for (const auto& ev : mouthEvents)
+            if (ev.accepted) ++acceptedCount;
+        const bool hasSelEv = selectedMouthIdx >= 0 && selectedMouthIdx < static_cast<int> (mouthEvents.size());
+        for (auto* comp : std::initializer_list<juce::Component*> { &mouthScanBtn, &mouthPrevEvBtn, &mouthNextEvBtn, &mouthToggleBtn,
+                                                                    &mouthPreviewBtn, &mouthRemBtn, &mouthApplyOneBtn, &mouthApplyAllBtn })
+            comp->setVisible (showMouth);
+        mouthScanBtn.setEnabled (showMouth && editable);
+        mouthPrevEvBtn.setEnabled (showMouth && ! mouthEvents.empty());
+        mouthNextEvBtn.setEnabled (showMouth && ! mouthEvents.empty());
+        mouthToggleBtn.setEnabled (showMouth && hasSelEv);
+        mouthToggleBtn.setButtonText (hasSelEv && mouthEvents[static_cast<size_t> (selectedMouthIdx)].accepted ? "Skip" : "Accept");
+        mouthPreviewBtn.setEnabled (showMouth && editable && acceptedCount > 0);
+        mouthRemBtn.setEnabled (showMouth && editable && acceptedCount > 0);
+        mouthApplyOneBtn.setEnabled (showMouth && editable && hasSelEv);
+        mouthApplyAllBtn.setEnabled (showMouth && editable && acceptedCount > 0);
+        mouthPreviewBtn.setButtonText (mouthPreviewActive && ! mouthPreviewRemoved ? "Stop Prev" : "Preview");
+        mouthRemBtn.setButtonText (mouthPreviewActive && mouthPreviewRemoved ? "Stop Rem" : "Removed");
+        mouthApplyAllBtn.setButtonText ("Apply (" + juce::String (acceptedCount) + ")");
     }
 
     bool AudioEditorView::hasSpectralSelection() const noexcept
@@ -442,9 +521,16 @@ namespace ms::app
         return getLocalBounds().withTrimmedTop (headerBarHeight + toolbarHeight).removeFromTop (spectralBarHeight);
     }
 
+    juce::Rectangle<int> AudioEditorView::mouthBarArea() const
+    {
+        if (! mouthMode)
+            return {};
+        return getLocalBounds().withTrimmedTop (headerBarHeight + toolbarHeight).removeFromTop (spectralBarHeight);
+    }
+
     juce::Rectangle<int> AudioEditorView::waveArea() const
     {
-        const auto extraTop = (spectralMode || deReverbMode) ? spectralBarHeight : 0;
+        const auto extraTop = (spectralMode || deReverbMode || mouthMode) ? spectralBarHeight : 0;
         auto r = getLocalBounds().withTrimmedTop (headerBarHeight + toolbarHeight + extraTop + rulerHeight)
                                  .withTrimmedBottom (footerHeight)
                                  .reduced (space::lg, 0);
@@ -506,13 +592,6 @@ namespace ms::app
         auto& song = studio.project();
         const auto area = waveArea();
         const auto areaF = area.toFloat();
-        if (c == nullptr || (! deReverbEstimateFile.empty() && deReverbEstimateFile != c->audioFile))
-        {
-            stopDeReverbPreview();
-            deReverbEstimate = {};
-            deReverbEstimateFile.clear();
-            deReverbStatus.clear();
-        }
         const auto length = clipSeconds();
 
         g.setColour (colour::hairline);
@@ -643,6 +722,43 @@ namespace ms::app
                 g.drawFittedText ("The recording for this clip is missing.", area.reduced (space::lg), juce::Justification::centred, 2);
             }
 
+            // F05 · Mouth Click & Plosive separate markers on waveform
+            if (mouthMode && ! mouthEvents.empty() && mouthScanSampleRate > 0.0)
+            {
+                for (size_t i = 0; i < mouthEvents.size(); ++i)
+                {
+                    const auto& ev = mouthEvents[i];
+                    const double t0 = static_cast<double> (ev.startSample) / mouthScanSampleRate - c->audioOffsetSeconds;
+                    const double t1 = static_cast<double> (ev.endSample) / mouthScanSampleRate - c->audioOffsetSeconds;
+                    const float x0 = secondsToX (t0);
+                    const float x1 = std::max (x0 + 6.0f, secondsToX (t1));
+                    if (x1 < areaF.getX() || x0 > areaF.getRight())
+                        continue;
+
+                    const bool isClick = ev.kind == dsp::mouthRepair::EventKind::mouthClick;
+                    const bool isSel = static_cast<int> (i) == selectedMouthIdx;
+                    const juce::Colour baseCol = isClick ? juce::Colour (0xff38bdf8) : colour::warning;
+                    const float alpha = ev.accepted ? (isSel ? 0.32f : 0.18f) : 0.07f;
+
+                    const auto spanRect = juce::Rectangle<float> (std::max (areaF.getX(), x0), areaF.getY(),
+                                                                  std::max (6.0f, std::min (areaF.getRight(), x1) - std::max (areaF.getX(), x0)),
+                                                                  areaF.getHeight());
+                    g.setColour (baseCol.withAlpha (alpha));
+                    g.fillRect (spanRect);
+                    g.setColour (baseCol.withAlpha (ev.accepted ? (isSel ? 1.0f : 0.75f) : 0.35f));
+                    g.drawRect (spanRect, isSel ? 2.0f : 1.0f);
+
+                    // Distinct C (Click) / P (Plosive) pill tag at top of marker
+                    const auto tagRect = juce::Rectangle<float> (spanRect.getX(), areaF.getY() + 3.0f, 36.0f, 16.0f);
+                    g.setColour (ev.accepted ? baseCol : colour::control);
+                    g.fillRoundedRectangle (tagRect, 3.0f);
+                    g.setColour (ev.accepted ? juce::Colours::black : colour::textDim);
+                    g.setFont (monoFont (10.5f));
+                    g.drawText (isClick ? (ev.accepted ? "CLK" : "skip") : (ev.accepted ? "PLO" : "skip"),
+                                tagRect.toNearestInt(), juce::Justification::centred, false);
+                }
+            }
+
             // Selection or cursor.
             if (hasRange())
             {
@@ -703,6 +819,29 @@ namespace ms::app
             }
         }
 
+        if (mouthMode)
+        {
+            const auto mbar = mouthBarArea();
+            g.setColour (colour::panel);
+            g.fillRect (mbar);
+            g.setColour (colour::hairline);
+            g.fillRect (mbar.withTop (mbar.getBottom() - 1));
+
+            auto badge = mbar.reduced (space::lg, 4);
+            badge.removeFromLeft (648);
+            if (badge.getWidth() > 80)
+            {
+                g.setColour (colour::control);
+                g.fillRoundedRectangle (badge.toFloat(), 5.0f);
+                g.setColour (colour::textDim);
+                g.setFont (monoFont (type::caption));
+                const juce::String txt = mouthStatus.isEmpty()
+                                             ? juce::String ("Click Scan to mark clicks (CLK) & plosives (PLO)")
+                                             : mouthStatus;
+                g.drawText (txt, badge.reduced (8, 0), juce::Justification::centredLeft, true);
+            }
+        }
+
         // Footer: what is selected, and how to use it.
         auto footer = getLocalBounds().removeFromBottom (footerHeight).reduced (space::lg, 0);
         g.setFont (monoFont (type::caption));
@@ -711,9 +850,11 @@ namespace ms::app
                               ? specStatus
                               : ((deReverbMode && deReverbStatus.isNotEmpty())
                                      ? deReverbStatus
-                                     : (hasRange() ? "Selection " + formatSeconds (selFrom) + " to " + formatSeconds (selTo)
-                                                         + "  (" + juce::String (selTo - selFrom, 3) + " s)"
-                                                   : "Cursor " + formatSeconds (selFrom) + "   Clip " + formatSeconds (length)));
+                                     : ((mouthMode && mouthStatus.isNotEmpty())
+                                            ? mouthStatus
+                                            : (hasRange() ? "Selection " + formatSeconds (selFrom) + " to " + formatSeconds (selTo)
+                                                                + "  (" + juce::String (selTo - selFrom, 3) + " s)"
+                                                          : "Cursor " + formatSeconds (selFrom) + "   Clip " + formatSeconds (length))));
         g.drawText (info, footer, juce::Justification::centredLeft);
         g.setFont (font (type::caption));
         g.setColour (colour::textFaint);
@@ -721,7 +862,9 @@ namespace ms::app
                         ? "Drag to select time & frequency. Ctrl+wheel zooms time, Shift+wheel zooms Hz. Preview or monitor Removed before Apply."
                         : (deReverbMode
                                ? "Mr DeReverb estimates post-syllable decay (RT60). Dry/uncertain takes stay unchanged by default. Preview or Removed before Apply."
-                               : "Drag to select. Ctrl+wheel zooms. Edits keep the original recording, so Undo restores it."),
+                               : (mouthMode
+                                      ? "CLK = mouth click (interpolated), PLO = P/B plosive (localized LF cut). Breaths & pick attacks preserved. 1-step Undo."
+                                      : "Drag to select. Ctrl+wheel zooms. Edits keep the original recording, so Undo restores it.")),
                     footer, juce::Justification::centredRight);
     }
 
@@ -730,6 +873,8 @@ namespace ms::app
         auto bar = getLocalBounds().removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         fitButton.setBounds (bar.removeFromRight (56));
+        bar.removeFromRight (space::xs);
+        mouthButton.setBounds (bar.removeFromRight (64));
         bar.removeFromRight (space::xs);
         deReverbButton.setBounds (bar.removeFromRight (78));
         bar.removeFromRight (space::xs);
@@ -803,6 +948,24 @@ namespace ms::app
             placeD (deRevPrevBtn, 76);
             placeD (deRevRemBtn, 80);
             placeD (deRevApplyBtn, 66);
+        }
+        else if (mouthMode)
+        {
+            auto mbar = mouthBarArea().reduced (space::lg, 4);
+            const auto placeM = [&mbar] (juce::Component& comp, int width)
+            {
+                comp.setBounds (mbar.removeFromLeft (width));
+                mbar.removeFromLeft (space::xs);
+            };
+            placeM (mouthScanBtn, 56);
+            placeM (mouthPrevEvBtn, 52);
+            placeM (mouthNextEvBtn, 52);
+            placeM (mouthToggleBtn, 64);
+            mbar.removeFromLeft (space::xs);
+            placeM (mouthPreviewBtn, 76);
+            placeM (mouthRemBtn, 78);
+            placeM (mouthApplyOneBtn, 86);
+            placeM (mouthApplyAllBtn, 94);
         }
     }
 
@@ -1170,6 +1333,7 @@ namespace ms::app
         m.addSubMenu ("Crossfade at the cursor", crossfade, ! hasRange());
         m.addSeparator();
         m.addItem (4, "Mr DeReverb (Room Tail Reduction)...");
+        m.addItem (5, "Mouth Click & Plosive Repair...");
         juce::Component::SafePointer<AudioEditorView> safe (this);
         const auto range = selTo - selFrom;
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (processButton), [safe, range] (int r)
@@ -1197,6 +1361,11 @@ namespace ms::app
                 v.resized();
                 v.updateButtons();
                 v.repaint();
+                return;
+            }
+            if (r == 5)
+            {
+                v.openMouthRepairForPreview();
                 return;
             }
             AudioEditRequest req;
@@ -1809,6 +1978,207 @@ namespace ms::app
         deReverbEstimate = rep.estimate;
         deReverbStatus = juce::String::fromUTF8 (deReverbOperationLabel (req).c_str())
                          + " applied | Avg tail atten " + juce::String (rep.avgTailAttenDb, 1) + " dB (Ctrl+Z undoes)";
+        refresh();
+    }
+
+    // F05 · Mouth Click & Plosive Repair helpers (ADR-0156) ---------------------------
+    void AudioEditorView::openMouthRepairForPreview()
+    {
+        if (spectralMode)
+        {
+            spectralMode = false;
+            spectralButton.setToggleState (false, juce::dontSendNotification);
+            stopSpectralPreview();
+        }
+        if (deReverbMode)
+        {
+            deReverbMode = false;
+            deReverbButton.setToggleState (false, juce::dontSendNotification);
+            stopDeReverbPreview();
+        }
+        mouthMode = true;
+        mouthButton.setToggleState (true, juce::dontSendNotification);
+        zoomToFit();
+        scanMouthEvents();
+        resized();
+        updateButtons();
+        repaint();
+    }
+
+    void AudioEditorView::scanMouthEvents()
+    {
+        const auto* c = clip();
+        if (c == nullptr)
+            return;
+        stopMouthPreview();
+
+        juce::AudioBuffer<float> audio;
+        double rate = 0.0;
+        const juce::File srcFile (juce::String::fromUTF8 (c->audioFile.c_str()));
+        if (auto r = readAudioFile (srcFile, audio, rate); ! r.ok())
+        {
+            mouthStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+
+        dsp::mouthRepair::DetectOptions opts;
+        opts.fromSample = static_cast<int> (std::floor (c->audioOffsetSeconds * rate));
+        opts.toSample   = static_cast<int> (std::ceil  ((c->audioOffsetSeconds + clipSeconds()) * rate));
+        std::vector<const float*> ptrs (static_cast<size_t> (audio.getNumChannels()));
+        for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+            ptrs[static_cast<size_t> (ch)] = audio.getReadPointer (ch);
+
+        mouthEvents = dsp::mouthRepair::detect (ptrs, audio.getNumSamples(), rate, opts);
+        mouthScanSampleRate = rate;
+        mouthScanFile = c->audioFile;
+        selectedMouthIdx = mouthEvents.empty() ? -1 : 0;
+
+        int clicks = 0, plosives = 0;
+        for (const auto& ev : mouthEvents)
+        {
+            if (ev.kind == dsp::mouthRepair::EventKind::mouthClick) ++clicks;
+            else ++plosives;
+        }
+        mouthStatus = juce::String (clicks) + (clicks == 1 ? " click, " : " clicks, ")
+                      + juce::String (plosives) + (plosives == 1 ? " plosive" : " plosives")
+                      + (mouthEvents.empty() ? " (clean)" : " | review Prev/Next & Skip/Accept");
+        updateButtons();
+        repaint();
+    }
+
+    void AudioEditorView::selectMouthEvent (int index)
+    {
+        if (index < 0 || index >= static_cast<int> (mouthEvents.size()))
+            return;
+        selectedMouthIdx = index;
+        const auto* c = clip();
+        if (c != nullptr && mouthScanSampleRate > 0.0)
+        {
+            const auto& ev = mouthEvents[static_cast<size_t> (index)];
+            const double t0 = std::max (0.0, static_cast<double> (ev.startSample) / mouthScanSampleRate - c->audioOffsetSeconds);
+            const double t1 = std::min (clipSeconds(), static_cast<double> (ev.endSample) / mouthScanSampleRate - c->audioOffsetSeconds);
+            selFrom = t0;
+            selTo = t1;
+            const juce::String kind = ev.kind == dsp::mouthRepair::EventKind::mouthClick ? "Click" : "Plosive";
+            mouthStatus = "#" + juce::String (index + 1) + "/" + juce::String (static_cast<int> (mouthEvents.size()))
+                          + " " + kind + " @ " + juce::String (t0, 3) + " s ("
+                          + (ev.accepted ? "Accepted" : "Skipped") + ")";
+        }
+        updateButtons();
+        repaint();
+    }
+
+    void AudioEditorView::toggleCurrentMouthEventAccepted()
+    {
+        if (selectedMouthIdx < 0 || selectedMouthIdx >= static_cast<int> (mouthEvents.size()))
+            return;
+        stopMouthPreview();
+        mouthEvents[static_cast<size_t> (selectedMouthIdx)].accepted = ! mouthEvents[static_cast<size_t> (selectedMouthIdx)].accepted;
+        selectMouthEvent (selectedMouthIdx);
+    }
+
+    void AudioEditorView::stopMouthPreview()
+    {
+        if (mouthPreviewActive)
+        {
+            mouthPreviewActive = false;
+            mouthPreviewRemoved = false;
+            studio.clearPitchTuneAudition();
+            if (mouthPreviewFile.existsAsFile())
+                mouthPreviewFile.deleteFile();
+            mouthPreviewFile = juce::File();
+            updateButtons();
+            repaint();
+        }
+    }
+
+    void AudioEditorView::previewMouthRepair (bool removedOnly)
+    {
+        const auto* c = clip();
+        if (c == nullptr || mouthEvents.empty())
+            return;
+        stopMouthPreview();
+
+        juce::AudioBuffer<float> audio;
+        double rate = 0.0;
+        const juce::File srcFile (juce::String::fromUTF8 (c->audioFile.c_str()));
+        if (auto r = readAudioFile (srcFile, audio, rate); ! r.ok())
+        {
+            mouthStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+
+        dsp::mouthRepair::ApplyRequest req;
+        req.events = mouthEvents;
+        req.removedOnly = removedOnly;
+
+        juce::AudioBuffer<float> processed;
+        dsp::mouthRepair::ApplyReport rep;
+        if (auto r = ms::app::applyMouthRepair (audio, rate, req, processed, &rep); ! r.ok())
+        {
+            mouthStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+
+        mouthPreviewFile = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                               .getNonexistentChildFile ("ms_mouth_preview", ".wav", false);
+        if (auto r = writeFloatWav (mouthPreviewFile, processed, rate); ! r.ok())
+        {
+            mouthStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+
+        mouthPreviewActive = true;
+        mouthPreviewRemoved = removedOnly;
+        engine::ProjectPlayer::PitchTuneAudition aud;
+        aud.clipId = clipId;
+        aud.fileOverride = mouthPreviewFile.getFullPathName().toStdString();
+        studio.setPitchTuneAudition (std::move (aud));
+        mouthStatus = (removedOnly ? "Monitoring REMOVED clicks/plosives" : "Previewing accepted repairs")
+                      + juce::String (" (") + juce::String (rep.clicksRepaired) + " clicks, "
+                      + juce::String (rep.plosivesRepaired) + " plosives, "
+                      + juce::String (rep.eventsSkipped) + " skipped)";
+        updateButtons();
+        repaint();
+    }
+
+    void AudioEditorView::applyMouthRepair (bool selectedOnly)
+    {
+        const auto* c = clip();
+        if (c == nullptr || mouthEvents.empty())
+            return;
+        stopMouthPreview();
+
+        dsp::mouthRepair::ApplyRequest req;
+        if (selectedOnly)
+        {
+            if (selectedMouthIdx < 0 || selectedMouthIdx >= static_cast<int> (mouthEvents.size()))
+                return;
+            auto ev = mouthEvents[static_cast<size_t> (selectedMouthIdx)];
+            ev.accepted = true;
+            req.events.push_back (ev);
+        }
+        else
+        {
+            req.events = mouthEvents;
+        }
+
+        dsp::mouthRepair::ApplyReport rep;
+        const auto res = studio.applyMouthRepair (clipId, req, false, &rep);
+        if (! res.ok())
+        {
+            mouthStatus = juce::String::fromUTF8 (res.message().c_str());
+            repaint();
+            return;
+        }
+        mouthEvents.clear();
+        selectedMouthIdx = -1;
+        mouthStatus = juce::String::fromUTF8 (mouthRepairOperationLabel (rep).c_str())
+                      + " applied (" + juce::String (rep.eventsSkipped) + " skipped | 1-step Ctrl+Z undoes)";
         refresh();
     }
 }

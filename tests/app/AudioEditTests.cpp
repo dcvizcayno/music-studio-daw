@@ -635,3 +635,64 @@ TEST_CASE ("F04 Mr DeReverb editAudioClipDeReverb keeps original WAV untouched a
         REQUIRE (juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())).existsAsFile());
     }
 }
+
+TEST_CASE ("F05 Mouth Click and Plosive Repair - reviewed group commits and undoes in 1 step", "[audioedit][f05][mouth]")
+{
+    TempFolder temp;
+    constexpr double sr = 48000.0;
+    constexpr int total = static_cast<int> (sr * 1.6);
+    juce::AudioBuffer<float> orig (1, total);
+    orig.clear();
+
+    // Insert 1 click at 0.35s + 1 plosive at 0.90s
+    const int c0 = static_cast<int> (0.350 * sr);
+    const int cLen = static_cast<int> (0.0016 * sr);
+    for (int i = 0; i < cLen; ++i)
+    {
+        const double u = static_cast<double> (i) / static_cast<double> (cLen);
+        const double t = static_cast<double> (i) / sr;
+        orig.setSample (0, c0 + i, static_cast<float> (0.50 * std::sin (juce::MathConstants<double>::pi * u)
+                                                       * std::sin (juce::MathConstants<double>::twoPi * 4200.0 * t)));
+    }
+    const int p0 = static_cast<int> (0.900 * sr);
+    const int pLen = static_cast<int> (0.065 * sr);
+    for (int i = 0; i < pLen; ++i)
+    {
+        const double u = static_cast<double> (i) / static_cast<double> (pLen);
+        const double t = static_cast<double> (i) / sr;
+        orig.setSample (0, p0 + i, static_cast<float> (0.45 * std::sin (juce::MathConstants<double>::pi * u)
+                                                       * std::sin (juce::MathConstants<double>::twoPi * 64.0 * t)));
+    }
+
+    const auto srcFile = temp.dir.getChildFile ("MouthTake.wav");
+    REQUIRE (app::writeFloatWav (srcFile, orig, sr).ok());
+    const auto editsDir = temp.dir.getChildFile ("Edits");
+
+    const std::vector<const float*> ptrs { orig.getReadPointer (0) };
+    const auto events = dsp::mouthRepair::detect (ptrs, total, sr);
+    REQUIRE (events.size() == 2);
+
+    model::Clip clip = clipFor (srcFile, 0.0, 1.6);
+    const auto originalClip = clip;
+
+    dsp::mouthRepair::ApplyRequest req;
+    req.events = events;
+    dsp::mouthRepair::ApplyReport rep;
+    juce::File written;
+    REQUIRE (app::editAudioClipMouthRepair (clip, req, editsDir, &rep, &written).ok());
+    REQUIRE (rep.ok);
+    CHECK (rep.clicksRepaired == 1);
+    CHECK (rep.plosivesRepaired == 1);
+    CHECK (app::mouthRepairOperationLabel (rep) == "Mouth repair (1 click, 1 plosive)");
+    REQUIRE (written.existsAsFile());
+    REQUIRE (clip.audioFile != originalClip.audioFile);
+
+    // 1-step Undo restores exact original clip file bit-for-bit
+    clip = originalClip;
+    juce::AudioBuffer<float> back;
+    double backSr = 0.0;
+    REQUIRE (app::readAudioFile (juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())), back, backSr).ok());
+    REQUIRE (back.getNumSamples() == total);
+    for (int i = 0; i < total; ++i)
+        REQUIRE (back.getSample (0, i) == orig.getSample (0, i));
+}

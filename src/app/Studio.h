@@ -257,6 +257,10 @@ namespace ms::app
         core::Result applyDeReverb (model::Id clipId, const dsp::deReverb::Request&,
                                     bool everyClipOfFile = false,
                                     dsp::deReverb::Report* reportOut = nullptr);
+        /** F05 · Mouth Click & Plosive Repair (ADR-0156): commits the entire accepted group in 1 Undo step. */
+        core::Result applyMouthRepair (model::Id clipId, const dsp::mouthRepair::ApplyRequest&,
+                                       bool everyClipOfFile = false,
+                                       dsp::mouthRepair::ApplyReport* reportOut = nullptr);
         /** How many other audio clips play this clip's file. */
         [[nodiscard]] int otherClipsUsingFile (model::Id clipId) const;
         /** Writes the clip gain or its fades into a new file and resets them (one undo step). */

@@ -3,6 +3,7 @@
 #include "ViewUtils.h"
 
 #include <ms/dsp/DeReverb.h>
+#include <ms/dsp/MouthRepair.h>
 #include <ms/dsp/SpectralRepair.h>
 
 namespace ms::app
@@ -34,6 +35,8 @@ namespace ms::app
         void openSpectralRepairForPreview (double fromSeconds, double toSeconds, float lowHz, float highHz);
         /** Opens Mr DeReverb room-tail reduction bar and estimates decay (for screenshots and tests). */
         void openDeReverbForPreview();
+        /** Opens Mouth Click & Plosive Repair review mode and scans events (for screenshots and tests). */
+        void openMouthRepairForPreview();
 
     private:
         void projectChanged() override { refresh(); }
@@ -68,6 +71,15 @@ namespace ms::app
         void previewDeReverb (bool removedOnly);
         void stopDeReverbPreview();
         void applyDeReverb();
+
+        // F05 · Mouth Click & Plosive Repair (ADR-0156)
+        [[nodiscard]] juce::Rectangle<int> mouthBarArea() const;
+        void scanMouthEvents();
+        void selectMouthEvent (int index);
+        void toggleCurrentMouthEventAccepted();
+        void previewMouthRepair (bool removedOnly);
+        void stopMouthPreview();
+        void applyMouthRepair (bool selectedOnly);
 
         void run (AudioEdit op, float amount = 0.0f);
         void cut();
@@ -110,7 +122,7 @@ namespace ms::app
                          normalizeButton { "Normalize" }, reverseButton { "Reverse" }, invertButton { "Invert" },
                          gainButton { "Gain" }, fitButton { "Fit" },
                          processButton { "Process" }, clipButton { "Clip" }, playButton { "Play" }, splitButton { "L/R" },
-                         spectralButton { "Spectral" }, deReverbButton { "DeReverb" };
+                         spectralButton { "Spectral" }, deReverbButton { "DeReverb" }, mouthButton { "Mouth" };
         juce::ComboBox curveBox, snapBox;
 
         // F02 · Spectral Repair controls & state (ADR-0153)
@@ -149,6 +161,20 @@ namespace ms::app
         juce::ComboBox deRevRedBox, deRevDryBox;
         juce::TextButton deRevEstBtn { "Estimate" }, deRevPrevBtn { "Preview" },
                          deRevRemBtn { "Removed" }, deRevApplyBtn { "Apply" };
+
+        // F05 · Mouth Click & Plosive Repair controls & state (ADR-0156)
+        bool mouthMode = false;
+        bool mouthPreviewActive = false;
+        bool mouthPreviewRemoved = false;
+        juce::File mouthPreviewFile;
+        std::vector<dsp::mouthRepair::Event> mouthEvents;
+        double mouthScanSampleRate = 48000.0;
+        std::string mouthScanFile;
+        int selectedMouthIdx = -1;
+        juce::String mouthStatus;
+        juce::TextButton mouthScanBtn { "Scan" }, mouthPrevEvBtn { "Prev" }, mouthNextEvBtn { "Next" },
+                         mouthToggleBtn { "Skip" }, mouthPreviewBtn { "Preview" }, mouthRemBtn { "Removed" },
+                         mouthApplyOneBtn { "Apply One" }, mouthApplyAllBtn { "Apply Accepted" };
 
         juce::String emptyText;
 
