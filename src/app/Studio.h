@@ -590,6 +590,21 @@ namespace ms::app
                                       const PhaseAlignTargetSnapshot* baseline = nullptr);
         core::Result resetPhaseAlign (const PhaseAlignTargetSnapshot& baseline);
 
+        // Monophonic Lead-to-Double Vocal Align (P3-D01, ADR-0174): non-destructive local
+        // pitch-preserving time alignment applied to one or more selected Doubles in 1 undo step.
+        // Strictly separate from fixed microphone Phase Align (P3-E03); preserves Lead & raw WAVs.
+        struct VocalAlignRenderTarget
+        {
+            model::Id doubleTrackId = model::invalidId;
+            juce::AudioBuffer<float> alignedBuffer;
+            double sampleRate = 48000.0;
+            double fromBeat = 0.0;
+            double toBeat = 0.0;
+            double strength = 1.0;
+        };
+        core::Result applyVocalAlign (model::Id leadTrackId,
+                                      const std::vector<VocalAlignRenderTarget>& targets);
+
         /** The audio logger (ADR-0084, FL's audio logger): the last minutes of what the master
             played, kept in memory only (never saved, gone when the app closes), so a take nobody
             recorded can still be kept. Settings live in app.settings. */

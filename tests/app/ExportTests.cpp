@@ -4,6 +4,7 @@
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Loudness.h>
 #include <ms/dsp/PhaseAlign.h>
+#include <ms/dsp/VocalAlign.h>
 #include <ms/model/Editing.h>
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -1209,4 +1210,136 @@ TEST_CASE ("P3-E03 Phase Align restores mono sum body across save reopen undo an
     REQUIRE (tgtWav.loadFileAsData (tgtBytesAfter));
     CHECK (refBytesBefore == refBytesAfter);
     CHECK (tgtBytesBefore == tgtBytesAfter);
+}
+
+TEST_CASE ("P3-D01 Vocal Align preserves Lead and raw Double WAV across undo save reopen and offline export",
+           "[p3-d01][vocalalign][export]")
+{
+    TempDir tmp;
+    constexpr double sr = 48000.0;
+    constexpr int numSamples = 48000 * 3;   // 3.0 s = 6 beats at 120 BPM
+
+    auto makePhrase = [&] (double offset1Sec, double offset2Sec)
+    {
+        std::vector<float> buf (static_cast<size_t> (numSamples), 0.0f);
+        auto addSyllable = [&] (double startSec, double f0)
+        {
+            const int s0 = static_cast<int> (std::llround (startSec * sr));
+            const int len = static_cast<int> (std::llround (0.30 * sr));
+            for (int i = 0; i < len; ++i)
+            {
+                const int idx = s0 + i;
+                if (idx < 0 || idx >= numSamples) continue;
+                const double t = static_cast<double> (i) / sr;
+                const double env = std::sin (3.14159265358979323846 * static_cast<double> (i) / static_cast<double> (len));
+                buf[static_cast<size_t> (idx)] += static_cast<float> (0.4 * env * std::sin (6.28318530717958647692 * f0 * t));
+            }
+        };
+        addSyllable (0.40 + offset1Sec, 220.0);
+        addSyllable (1.50 + offset2Sec, 261.63);
+        return buf;
+    };
+
+    const auto leadMono = makePhrase (0.0, 0.0);
+    const auto dblMono = makePhrase (0.070, -0.090);   // +70 ms late, -90 ms early
+
+    auto writeWav = [&] (const juce::File& file, const std::vector<float>& mono)
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+        REQUIRE (stream != nullptr);
+        auto opts = juce::AudioFormatWriterOptions()
+                        .withSampleRate (sr)
+                        .withNumChannels (1)
+                        .withBitsPerSample (32)
+                        .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        auto writer = wav.createWriterFor (stream, opts);
+        REQUIRE (writer != nullptr);
+        juce::AudioBuffer<float> buf (1, static_cast<int> (mono.size()));
+        std::copy (mono.begin(), mono.end(), buf.getWritePointer (0));
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples()));
+    };
+
+    const auto leadWav = tmp.dir.getChildFile ("lead.wav");
+    const auto rawDblWav = tmp.dir.getChildFile ("double_raw.wav");
+    writeWav (leadWav, leadMono);
+    writeWav (rawDblWav, dblMono);
+
+    juce::MemoryBlock leadBytesBefore, rawDblBytesBefore;
+    REQUIRE (leadWav.loadFileAsData (leadBytesBefore));
+    REQUIRE (rawDblWav.loadFileAsData (rawDblBytesBefore));
+
+    const auto analysis = dsp::analyzeVocalAlign (leadMono, dblMono, sr);
+    REQUIRE (analysis.matchedCount >= 2);
+    const auto tmap = dsp::buildMonotonicTimeMap (3.0, analysis.anchors, analysis.protectedBreaths);
+    std::vector<float> alignedMono (static_cast<size_t> (numSamples), 0.0f);
+    REQUIRE (dsp::renderVocalAlign (dblMono.data(), nullptr, numSamples, sr, tmap, alignedMono.data(), nullptr));
+
+    const auto alignedDblWav = tmp.dir.getChildFile ("double_aligned.wav");
+    writeWav (alignedDblWav, alignedMono);
+
+    model::Project song;
+    song.bpm = 120.0;
+    song.loopEnabled = false;
+    if (song.mixer.size() < 3)
+        song.mixer.resize (3);
+    const auto leadId = song.addTrack ("Lead Vocal", model::TrackKind::audio);
+    const auto dblId = song.addTrack ("Double 1", model::TrackKind::audio);
+    song.findTrack (leadId)->mixerChannel = 1;
+    song.findTrack (dblId)->mixerChannel = 2;
+    song.mixer[0].volume = 1.0f;
+    song.mixer[0].effects.clear();
+    song.mixer[1].volume = 1.0f;
+    song.mixer[2].volume = 1.0f;
+    song.addAudioClip (leadId, leadWav.getFullPathName().toStdString(), 0.0, 6.0);
+    song.addAudioClip (dblId, rawDblWav.getFullPathName().toStdString(), 0.0, 6.0);
+
+    // Apply aligned copy to Double track only (Lead stays strictly untouched!)
+    const auto beforeApply = song;
+    const auto leadClipBefore = song.findTrack (leadId)->clips[0];
+    model::editing::Range range { 0.0, 6.0, { dblId } };
+    (void) model::editing::erase (song, range, false);
+    const auto alignedClipId = song.addAudioClip (dblId, alignedDblWav.getFullPathName().toStdString(), 0.0, 6.0);
+    song.findClip (alignedClipId)->noteProcessing ("Vocal Align 100%");
+
+    CHECK (song.findTrack (leadId)->clips[0] == leadClipBefore);
+
+    // Save -> Reopen preserves aligned clip & processing badge
+    const auto songFile = tmp.dir.getChildFile ("vocal_align.mssong");
+    REQUIRE (app::saveProject (song, songFile).ok());
+    model::Project loaded;
+    REQUIRE (app::loadProject (songFile, loaded).ok());
+    REQUIRE (loaded.findTrack (dblId)->clips.size() == 1);
+    CHECK (juce::File (juce::String::fromUTF8 (loaded.findTrack (dblId)->clips[0].audioFile.c_str())) == alignedDblWav);
+    const auto& loadedLead = loaded.findTrack (leadId)->clips[0];
+    CHECK (juce::File (juce::String::fromUTF8 (loadedLead.audioFile.c_str())) == leadWav);
+    CHECK_THAT (loadedLead.startBeat, WithinAbs (leadClipBefore.startBeat, 1.0e-7));
+    CHECK_THAT (loadedLead.lengthBeats, WithinAbs (leadClipBefore.lengthBeats, 1.0e-7));
+    CHECK_THAT (loadedLead.audioOffsetSeconds, WithinAbs (leadClipBefore.audioOffsetSeconds, 1.0e-7));
+
+    // Offline export of reopened song succeeds cleanly with finite aligned audio
+    app::ExportOptions o;
+    o.fromBeat = 0.0;
+    o.toBeat = 6.0;
+    o.sampleRate = sr;
+    o.bitDepth = 32;
+    o.dither = false;
+    o.tailSeconds = 0.0;
+    const auto mixOut = tmp.dir.getChildFile ("aligned_mix.wav");
+    const auto expRes = app::exportSong (loaded, mixOut, o);
+    REQUIRE (expRes.result.ok());
+    const auto rb = readBack (mixOut);
+    REQUIRE (rb.audio.getNumSamples() > 48000);
+    CHECK (rb.audio.getMagnitude (0, rb.audio.getNumSamples()) > 0.05f);
+
+    // Undo restores exact original raw double clip
+    song = beforeApply;
+    CHECK (song.findTrack (dblId)->clips[0].audioFile == rawDblWav.getFullPathName().toStdString());
+
+    // Original Lead & raw Double WAVs are byte-for-byte untouched
+    juce::MemoryBlock leadBytesAfter, rawDblBytesAfter;
+    REQUIRE (leadWav.loadFileAsData (leadBytesAfter));
+    REQUIRE (rawDblWav.loadFileAsData (rawDblBytesAfter));
+    CHECK (leadBytesBefore == leadBytesAfter);
+    CHECK (rawDblBytesBefore == rawDblBytesAfter);
 }

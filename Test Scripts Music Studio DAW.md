@@ -1494,9 +1494,21 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 3. Repeat **Analyze** on silence, unrelated sources, and a pure periodic sine wave. Confirm explicit warning status and **zero** automatic shift or polarity change.
 4. Audition **Play Original (A)** vs **Play Aligned (B)** in **Mono A/B** (default) and **Stereo A/B** at matched RMS levels; verify independent Shift B and Invert polarity controls.
 5. Click **Apply** and verify one-step Undo/Redo, **Reset**, Reference A immutability, linked channel preservation, zero `delayMs` stacking, byte-identical source WAVs, `.mssong` save/reopen, track freeze, and offline mono-sum export body restoration.
-6. Confirm `P3-D01 · Vocal Align` remains **Deferred by choice** (manual nudge preserved; no Vocal Align controls or tests present).
+6. Confirm `P3-D01 · Vocal Align` remains strictly separate from fixed two-mic Phase Align.
 
 **Pass when** Broadband offsets recover within 1 sample with accurate polarity, uncertain material receives no automatic change, Mono A/B restores body at matched level, and Apply/Reset/Undo/Save/Reopen/Export keep Reference A and source WAVs untouched.
+
+### P3-D01 · Vocal Align (Lead to Doubles, ADR-0174)
+
+**P0 | Setup.** One mono Lead vocal track and one or more mono Double vocal tracks containing `30`, `70`, and `120 ms` phrase timing offsets, a natural inhalation breath, and one omitted word across `44.1 / 48 / 96 kHz`.
+
+1. Open **Vocal Align...** from the **Takes** tab (confirming it preloads the active Takes beat range) or via **Edit > Vocal Align (lead to doubles)...**. Confirm it is strictly separate from **Phase Align (two mics)...**.
+2. Click **Analyze**. Confirm phrase starts and consonants are matched, timing differences are displayed, the omitted word is flagged as **Missing word (unforced)**, and the breath is shaded as **Protected**.
+3. Add and drag a manual anchor in the anchor lane (and attempt to drag across an adjacent anchor); confirm anchors never cross and right-click removes a manual anchor cleanly.
+4. Set **Align strength** to `100%` and audition **Preview Original (A)** vs **Preview Aligned (B)** in memory (zero disk writes). Verify median timing residual is `<= 10 ms` on confident matched words, pitch stays preserved, missing word stays unforced, and breaths remain natural.
+5. Click **Apply to checked** across one or multiple doubles. Verify one-step Undo/Redo, `.mssong` save/reopen, offline export, and that both the Lead track and all original raw Double WAV files stay byte-for-byte untouched.
+
+**Pass when** `30 / 70 / 120 ms` offsets align to `<= 10 ms` median residual with preserved pitch and natural breaths, anchors never cross, missing words stay unforced, and Lead/raw WAVs survive Undo, reopen, and export untouched.
 
 ## Assistant tool coverage
 

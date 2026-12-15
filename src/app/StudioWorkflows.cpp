@@ -983,4 +983,70 @@ namespace ms::app
         setMessage ("Phase Align reset on Target B");
         return core::Result::success();
     }
+
+    // ---- Monophonic Lead-to-Double Vocal Align (P3-D01, ADR-0174) --------------------------
+
+    core::Result Studio::applyVocalAlign (model::Id leadTrackId,
+                                          const std::vector<VocalAlignRenderTarget>& targets)
+    {
+        if (leadTrackId == model::invalidId || song.findTrack (leadTrackId) == nullptr)
+            return core::Result::failure ("Select a valid Lead vocal track.");
+        if (targets.empty())
+            return core::Result::failure ("Select at least one Double track to align.");
+
+        // Validate and render new WAV files before mutating song state (atomic copy-on-write).
+        struct PreparedFile
+        {
+            model::Id trackId = model::invalidId;
+            juce::File file;
+            double fromBeat = 0.0;
+            double toBeat = 0.0;
+            int strengthPct = 100;
+        };
+        std::vector<PreparedFile> prepared;
+        prepared.reserve (targets.size());
+
+        const auto folder = audioEditsFolder().getChildFile ("VocalAlign");
+        for (const auto& t : targets)
+        {
+            if (t.doubleTrackId == model::invalidId || t.doubleTrackId == leadTrackId)
+                return core::Result::failure ("Double track must be distinct from the Lead vocal track.");
+            const auto* tr = song.findTrack (t.doubleTrackId);
+            if (tr == nullptr || tr->kind != model::TrackKind::audio)
+                return core::Result::failure ("Each Double target must be an audio track.");
+            if (t.alignedBuffer.getNumSamples() <= 0 || t.sampleRate < 8000.0 || t.toBeat <= t.fromBeat + 1.0e-6)
+                return core::Result::failure ("Invalid aligned audio buffer or range for Vocal Align.");
+
+            const auto stem = juce::File::createLegalFileName (
+                tr->name.empty() ? ("Double-" + std::to_string (t.doubleTrackId)) : text (tr->name));
+            const auto outFile = folder.getNonexistentChildFile (
+                stem + " aligned " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
+            if (const auto res = writeFloatWav (outFile, t.alignedBuffer, t.sampleRate); res.failed())
+                return res;
+
+            prepared.push_back ({ t.doubleTrackId, outFile, t.fromBeat, t.toBeat,
+                                  static_cast<int> (std::llround (std::clamp (t.strength, 0.0, 1.0) * 100.0)) });
+        }
+
+        auto before = song;
+        for (const auto& p : prepared)
+        {
+            model::editing::Range range;
+            range.fromBeat = p.fromBeat;
+            range.toBeat = p.toBeat;
+            range.tracks = { p.trackId };
+            (void) model::editing::erase (song, range, false);
+
+            const auto clipId = song.addAudioClip (p.trackId, p.file.getFullPathName().toStdString(),
+                                                   p.fromBeat, p.toBeat - p.fromBeat);
+            if (auto* clip = song.findClip (clipId))
+                clip->noteProcessing ("Vocal Align " + std::to_string (p.strengthPct) + "%");
+        }
+
+        checkpointFrom (std::move (before));
+        changed();
+        setMessage ("Vocal Align applied to " + juce::String (static_cast<int> (prepared.size()))
+                    + (prepared.size() == 1 ? " double" : " doubles") + " (1 undo step; Lead untouched)");
+        return core::Result::success();
+    }
 }
