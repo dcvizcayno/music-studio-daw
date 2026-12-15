@@ -4694,6 +4694,77 @@ namespace ms::app
             studio.changed();
         }
 
+        // F05 · Mouth Click & Plosive Repair (ADR-0156): vocal with marked clicks (cyan) & P/B plosives (amber).
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            const auto tmpWav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms_f05_shot_mouth.wav");
+            {
+                constexpr double sr = 48000.0;
+                constexpr int total = static_cast<int> (sr * 2.2);
+                juce::AudioBuffer<float> buf (1, total);
+                buf.clear();
+                const double twoPi = 6.283185307179586;
+                // Gentle voiced vowel segments with 2 mouth clicks and 2 P/B plosives
+                for (int i = 0; i < total; ++i)
+                {
+                    const double t = static_cast<double> (i) / sr;
+                    float v = 0.0f;
+                    if ((t >= 0.15 && t <= 0.90) || (t >= 1.15 && t <= 1.95))
+                        v += static_cast<float> (0.14 * std::sin (twoPi * 230.0 * t) + 0.07 * std::sin (twoPi * 460.0 * t));
+                    // Mouth click 1 at 0.35 s (1.5 ms HF impulse)
+                    if (t >= 0.350 && t < 0.3518)
+                    {
+                        const double u = (t - 0.350) / 0.0018;
+                        v += static_cast<float> (0.55 * std::sin (3.1415926535 * u) * std::sin (twoPi * 4200.0 * (t - 0.350)));
+                    }
+                    // Plosive 1 ('P' wind burst) at 0.72..0.78 s (65 Hz sub-bass puff)
+                    if (t >= 0.72 && t < 0.78)
+                    {
+                        const double u = (t - 0.72) / 0.06;
+                        v += static_cast<float> (0.48 * std::sin (3.1415926535 * u) * std::sin (twoPi * 65.0 * (t - 0.72)));
+                    }
+                    // Mouth click 2 at 1.32 s
+                    if (t >= 1.320 && t < 1.3216)
+                    {
+                        const double u = (t - 1.320) / 0.0016;
+                        v += static_cast<float> (0.50 * std::sin (3.1415926535 * u) * std::sin (twoPi * 3800.0 * (t - 1.320)));
+                    }
+                    // Plosive 2 ('B' wind burst) at 1.65..1.72 s (72 Hz sub-bass puff)
+                    if (t >= 1.65 && t < 1.72)
+                    {
+                        const double u = (t - 1.65) / 0.07;
+                        v += static_cast<float> (0.44 * std::sin (3.1415926535 * u) * std::sin (twoPi * 72.0 * (t - 1.65)));
+                    }
+                    buf.setSample (0, i, std::clamp (v, -0.98f, 0.98f));
+                }
+                tmpWav.deleteFile();
+                juce::WavAudioFormat wav;
+                if (auto out = tmpWav.createOutputStream())
+                    if (auto writer = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (out.release(), sr, 1, 24, {}, 0)))
+                        writer->writeFromAudioSampleBuffer (buf, 0, total);
+            }
+
+            studio.project() = model::Project();
+            studio.project().bpm = 120.0;
+            const auto tr = studio.project().addTrack ("Lead Vocal", model::TrackKind::audio);
+            const auto clipId = studio.project().addAudioClip (tr, tmpWav.getFullPathName().toStdString(), 0.0, 4.4);
+            studio.selectClip (clipId);
+            studio.changed();
+            showDock (Dock::audio);
+            audioEditor.openMouthRepairForPreview();
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                shoot (juce::String ("114-mouth-repair-") + id);
+            }
+
+            tmpWav.deleteFile();
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }

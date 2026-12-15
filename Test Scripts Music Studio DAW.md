@@ -1083,6 +1083,27 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Already-dry takes and stationary noise are flagged `Dry / uncertain` and left unchanged (`0.0` delta), held vowels (`< 0.8 dB`) and soft consonants (`< 1.5 dB`) survive intact, clipped/boundary selections reconstruct cleanly with finite values, and samples outside a sub-range selection remain bit-identical.
 
+## MC Mouth Click and Plosive Repair (F05)
+
+### MC-01 · Separate click/plosive detection and negative-control preservation (FP/FN record)
+
+**P0 | Setup.** Vocal/instrument test clip containing inserted mouth clicks (`1.4–1.6 ms` HF spikes), `'P'` and `'B'` plosive wind bursts (`60–72 Hz`, `65–70 ms`), `'T'` consonant fricatives (`35 ms`), vocal breaths (`220 ms`), guitar pick attacks followed by sustained chord body, and clean vowel passages. Open **Audio Editor** and click **Mouth** (or **Process > Mouth Click & Plosive Repair...**).
+
+1. Click **Scan** and verify separate `CLK` (cyan) and `PLO` (amber) markers appear over each click and plosive.
+2. Record False Negatives (missed clicks/plosives) and False Positives (any markers over `'T'`, breaths, pick attacks, or clean vowels).
+
+**Pass when** Clicks and plosives are marked separately (`0` missed clicks/plosives on calibrated fixtures) and `'T'` sounds, breaths, guitar pick attacks, and clean vowels produce `0` false positives.
+
+### MC-02 · Review, skip/reject preservation, before/after preview and 1-step group Undo
+
+**P0 | Setup.** Same scanned clip with 2 clicks and 2 plosives marked in **Audio Editor > Mouth**.
+
+1. Navigate markers with **Prev / Next**, click **Skip** on one click and one plosive (verify markers dim to `skip`), and toggle **Preview** and **Removed**.
+2. Click **Apply (N)** to commit the accepted group; verify accepted clicks drop `> 16 dB` peak, accepted plosives drop `> 10 dB` sub-130 Hz RMS, and rejected markers remain bit-for-bit untouched.
+3. Press `Ctrl+Z` once and confirm the entire accepted group reverts to the exact original recording in one Undo step.
+
+**Pass when** Rejected events remain bit-for-bit untouched (`0.0` delta), `processed + removed == dry` (`< 1e-6`), single-event **Apply One** and group **Apply (N)** both work cleanly, and one `Ctrl+Z` undoes the entire accepted group.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

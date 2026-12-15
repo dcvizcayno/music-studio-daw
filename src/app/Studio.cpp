@@ -1368,6 +1368,50 @@ namespace ms::app
         return result;
     }
 
+    core::Result Studio::applyMouthRepair (model::Id clipId, const dsp::mouthRepair::ApplyRequest& request,
+                                           bool everyClipOfFile, dsp::mouthRepair::ApplyReport* reportOut)
+    {
+        const auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip for Mouth Click & Plosive Repair.");
+        if (clip->takeGroup != model::invalidId)
+            return core::Result::failure ("Flatten takes (Takes tab) before applying Mouth Click & Plosive Repair.");
+
+        const auto oldFile = clip->audioFile;
+        auto edited = *clip;
+        dsp::mouthRepair::ApplyReport localRep;
+        auto result = editAudioClipMouthRepair (edited, request, audioEditsFolder(), &localRep);
+        if (reportOut != nullptr)
+            *reportOut = localRep;
+        if (! result.ok())
+        {
+            setMessage (juce::String::fromUTF8 (result.message().c_str()));
+            return result;
+        }
+        keepTempoMatchAfterEdit (edited);
+        const auto step = mouthRepairOperationLabel (localRep);
+        edited.noteProcessing (step);
+        checkpoint(); // Single Undo step for the entire reviewed accepted group
+        *song.findClip (clipId) = edited;
+        int others = 0;
+        if (everyClipOfFile)
+            for (auto& track : song.tracks)
+                for (auto& c : track.clips)
+                    if (c.id != clipId && c.kind == model::ClipKind::audio && c.takeGroup == model::invalidId && c.audioFile == oldFile)
+                    {
+                        c.audioFile = edited.audioFile;
+                        c.noteProcessing (step);
+                        keepTempoMatchAfterEdit (c);
+                        ++others;
+                    }
+        clearPitchTuneAudition();
+        changed();
+        setMessage (juce::String::fromUTF8 (step.c_str()) + " applied"
+                    + (others > 0 ? " (" + juce::String (others + 1) + " clips)" : juce::String())
+                    + ". Original audio preserved (1-step Ctrl+Z undoes entire group).");
+        return result;
+    }
+
     juce::File Studio::pitchAnalysisCacheFolder()
     {
         return SessionRecovery::defaultFolder().getSiblingFile ("Cache").getChildFile ("pitch-analysis");

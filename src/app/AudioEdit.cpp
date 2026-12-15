@@ -842,4 +842,84 @@ namespace ms::app
             *written = target;
         return core::Result::success();
     }
+
+    // F05 · Mouth Click and Plosive Repair (ADR-0156) ---------------------------------
+    core::Result applyMouthRepair (const juce::AudioBuffer<float>& source, double sampleRate,
+                                   const dsp::mouthRepair::ApplyRequest& request,
+                                   juce::AudioBuffer<float>& output,
+                                   dsp::mouthRepair::ApplyReport* reportOut,
+                                   const std::atomic<bool>* cancel)
+    {
+        const int ch = source.getNumChannels();
+        const int n = source.getNumSamples();
+        if (ch <= 0 || n <= 0)
+            return core::Result::failure ("Audio buffer is empty.");
+
+        output.setSize (ch, n, false, true, true);
+        std::vector<const float*> inPtrs (static_cast<size_t> (ch));
+        std::vector<float*> outPtrs (static_cast<size_t> (ch));
+        for (int c = 0; c < ch; ++c)
+        {
+            inPtrs[static_cast<size_t> (c)] = source.getReadPointer (c);
+            outPtrs[static_cast<size_t> (c)] = output.getWritePointer (c);
+        }
+
+        const auto rep = dsp::mouthRepair::apply (inPtrs, outPtrs, n, sampleRate, request, cancel);
+        if (reportOut != nullptr)
+            *reportOut = rep;
+        if (! rep.ok)
+            return core::Result::failure (rep.error.empty() ? "Mouth repair failed." : rep.error);
+        return core::Result::success();
+    }
+
+    std::string mouthRepairOperationLabel (const dsp::mouthRepair::ApplyReport& report)
+    {
+        const int c = report.clicksRepaired;
+        const int p = report.plosivesRepaired;
+        if (c > 0 && p > 0)
+            return "Mouth repair (" + std::to_string (c) + (c == 1 ? " click, " : " clicks, ")
+                   + std::to_string (p) + (p == 1 ? " plosive)" : " plosives)");
+        if (c > 0)
+            return "Mouth click repair (" + std::to_string (c) + ")";
+        if (p > 0)
+            return "Plosive repair (" + std::to_string (p) + ")";
+        return "Mouth repair";
+    }
+
+    core::Result editAudioClipMouthRepair (model::Clip& clip, const dsp::mouthRepair::ApplyRequest& request,
+                                           const juce::File& folder,
+                                           dsp::mouthRepair::ApplyReport* reportOut,
+                                           juce::File* written)
+    {
+        if (clip.kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip.");
+        const juce::File source (juce::String::fromUTF8 (clip.audioFile.c_str()));
+        if (! source.existsAsFile())
+            return core::Result::failure ("Source audio file is missing.");
+
+        int acceptedCount = 0;
+        for (const auto& ev : request.events)
+            if (ev.accepted)
+                ++acceptedCount;
+        if (acceptedCount == 0)
+            return core::Result::failure ("No accepted click or plosive events to repair.");
+
+        juce::AudioBuffer<float> audio;
+        double rate = 0.0;
+        if (auto r = readAudioFile (source, audio, rate); ! r.ok())
+            return r;
+
+        juce::AudioBuffer<float> processed;
+        if (auto r = applyMouthRepair (audio, rate, request, processed, reportOut); ! r.ok())
+            return r;
+
+        const auto target = folder.getNonexistentChildFile (editBaseName (source) + "_mouthrepair", ".wav", true);
+        if (auto r = writeFloatWav (target, processed, rate); ! r.ok())
+            return r;
+
+        clip.audioFile = target.getFullPathName().toStdString();
+        if (written != nullptr)
+            *written = target;
+        return core::Result::success();
+    }
 }

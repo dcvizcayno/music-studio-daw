@@ -2,6 +2,7 @@
 
 #include <ms/core/Result.h>
 #include <ms/dsp/DeReverb.h>
+#include <ms/dsp/MouthRepair.h>
 #include <ms/dsp/SpectralRepair.h>
 #include <ms/model/Project.h>
 
@@ -160,4 +161,22 @@ namespace ms::app
 
     /** Human-readable processing chip label for Mr DeReverb (e.g. "Mr DeReverb 50%"). */
     [[nodiscard]] std::string deReverbOperationLabel (const dsp::deReverb::Request& request);
+
+    /** F05 · Mouth Click and Plosive Repair (ADR-0156): repairs accepted click/plosive events
+        on an in-memory buffer, leaving rejected events and untouched samples bit-identical. */
+    [[nodiscard]] core::Result applyMouthRepair (const juce::AudioBuffer<float>& source, double sampleRate,
+                                                 const dsp::mouthRepair::ApplyRequest& request,
+                                                 juce::AudioBuffer<float>& output,
+                                                 dsp::mouthRepair::ApplyReport* reportOut = nullptr,
+                                                 const std::atomic<bool>* cancel = nullptr);
+
+    /** Writes a copy-on-write 32-bit float WAV for a reviewed group of click/plosive repairs
+        in one atomic operation (enabling single-step Undo across the entire accepted group). */
+    [[nodiscard]] core::Result editAudioClipMouthRepair (model::Clip& clip, const dsp::mouthRepair::ApplyRequest& request,
+                                                         const juce::File& folder,
+                                                         dsp::mouthRepair::ApplyReport* reportOut = nullptr,
+                                                         juce::File* written = nullptr);
+
+    /** Human-readable processing chip label (e.g. "Mouth repair (2 clicks, 1 plosive)"). */
+    [[nodiscard]] std::string mouthRepairOperationLabel (const dsp::mouthRepair::ApplyReport& report);
 }

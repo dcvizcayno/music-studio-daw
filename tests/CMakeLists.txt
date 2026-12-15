@@ -136,6 +136,7 @@ add_executable(ms_dsp_tests
     dsp/VocalRiderTests.cpp
     dsp/SpectralRepairTests.cpp
     dsp/DeReverbTests.cpp
+    dsp/MouthRepairTests.cpp
     dsp/StudioEqTests.cpp
     dsp/StudioEqPresetsTests.cpp
     dsp/AudioLogTests.cpp
