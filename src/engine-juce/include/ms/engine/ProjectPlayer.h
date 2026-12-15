@@ -571,6 +571,7 @@ namespace ms::engine
         juce::AudioBuffer<float> sendScratch;                       // a send's copy while it is delayed
         juce::AudioBuffer<float> sidechainScratch;                  // a sidechain tap's copy while it is delayed (ADR-0126)
         juce::AudioBuffer<float> bypassScratch;                     // dry copy during bypass crossfades & pre-fader mute ramps (ADR-0126)
+        juce::AudioBuffer<float> clipFxScratch;                     // per-item clip FX chain buffer (P2-2, ADR-0176)
         dsp::LoudnessMeter loudness;
         std::atomic<int> deviceOutputs { 2 };
         std::array<std::atomic<model::Id>, maxOverrides> automationOverrides {};

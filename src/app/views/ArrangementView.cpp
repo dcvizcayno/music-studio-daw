@@ -1,4 +1,6 @@
 #include "ArrangementView.h"
+#include "EffectEditor.h"
+#include <ms/dsp/Effects.h>
 
 #include <ms/engine/ParamRanges.h>
 #include "../ui/InstrumentIcons.h"
@@ -3733,6 +3735,71 @@ namespace ms::app
             {
                 m.addItem (17, "Open in Mr Vocal PitchTune...");
                 m.addItem (18, "Harmony Builder...");
+                // Non-destructive Per-Item (Clip) FX submenu (P2-2, ADR-0176)
+                {
+                    juce::PopupMenu clipFxMenu;
+                    for (const auto& fx : clip->effects)
+                    {
+                        const auto t = dsp::effectTypeFromString (fx.type);
+                        const juce::String name = t ? juce::String (dsp::displayName (*t)) : juce::String (fx.type);
+                        juce::PopupMenu itemMenu;
+                        const auto fxId = fx.id;
+                        itemMenu.addItem ("Open editor...", [this, fxId] { EffectEditor::open (owner.studio, fxId, *this); });
+                        itemMenu.addItem (fx.bypassed ? "Enable" : "Bypass", [this, fxId]
+                        {
+                            owner.studio.checkpoint();
+                            if (auto* e = owner.studio.project().findEffect (fxId))
+                                e->bypassed = ! e->bypassed;
+                            owner.studio.changed();
+                        });
+                        itemMenu.addItem ("Remove", [this, clipId, fxId]
+                        {
+                            owner.studio.checkpoint();
+                            owner.studio.project().removeClipEffect (clipId, fxId);
+                            owner.studio.changed();
+                        });
+                        clipFxMenu.addSubMenu (name + (fx.bypassed ? " (bypassed)" : ""), itemMenu);
+                    }
+                    if (! clip->effects.empty())
+                        clipFxMenu.addSeparator();
+
+                    juce::PopupMenu addFx;
+                    for (const auto type : dsp::allEffectTypes)
+                    {
+                        const std::string typeId = dsp::toString (type);
+                        addFx.addItem (dsp::displayName (type),
+                                       static_cast<int> (clip->effects.size()) < model::Clip::maxClipEffects, false,
+                                       [this, clipId, typeId]
+                                       {
+                                           owner.studio.checkpoint();
+                                           const auto fxId = owner.studio.project().addClipEffect (clipId, typeId);
+                                           owner.studio.changed();
+                                           if (fxId != model::invalidId)
+                                               EffectEditor::open (owner.studio, fxId, *this);
+                                       });
+                    }
+                    clipFxMenu.addSubMenu ("Add Clip FX", addFx);
+
+                    juce::PopupMenu tailMenu;
+                    for (const double sec : { 0.0, 1.0, 2.0, 4.0, 8.0 })
+                    {
+                        const bool sel = std::abs (clip->fxTailSeconds - sec) < 0.05;
+                        tailMenu.addItem (juce::String (static_cast<int> (sec)) + " s", true, sel,
+                                          [this, clipId, sec]
+                                          {
+                                              owner.studio.checkpoint();
+                                              if (auto* c = owner.studio.project().findClip (clipId))
+                                                  c->fxTailSeconds = sec;
+                                              owner.studio.changed();
+                                          });
+                    }
+                    clipFxMenu.addSubMenu ("FX tail length", tailMenu);
+
+                    const juce::String fxLabel = clip->effects.empty()
+                                                     ? "Clip FX"
+                                                     : ("Clip FX (" + juce::String (static_cast<int> (clip->effects.size())) + ")");
+                    m.addSubMenu (fxLabel, clipFxMenu);
+                }
             }
             if (clip->kind == model::ClipKind::audio)
             {

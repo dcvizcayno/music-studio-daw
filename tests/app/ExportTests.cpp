@@ -1343,3 +1343,140 @@ TEST_CASE ("P3-D01 Vocal Align preserves Lead and raw Double WAV across undo sav
     CHECK (leadBytesBefore == leadBytesAfter);
     CHECK (rawDblBytesBefore == rawDblBytesAfter);
 }
+
+TEST_CASE ("P2-2 Per-Item Clip FX renders tails past clip end compensates clip FX latency via pre-read PDC and survives save reopen",
+           "[p2-2][clipfx][export]")
+{
+    TempDir tmp;
+    constexpr double sr = 48000.0;
+    constexpr int clipSamples = 24000;   // 0.5 s = 1 beat at 120 BPM
+
+    // Synthesize a short impulse + tone burst inside the 0.5 s clip
+    std::vector<float> clipMono (static_cast<size_t> (clipSamples), 0.0f);
+    clipMono[1200] = 0.85f;   // sharp transient impulse at 25 ms into the clip for exact PDC measurement
+    for (int i = 2000; i < 12000; ++i)
+    {
+        const double t = static_cast<double> (i - 2000) / sr;
+        const double env = std::exp (-t * 14.0);
+        clipMono[static_cast<size_t> (i)] += static_cast<float> (0.35 * env * std::sin (6.28318530717958647692 * 440.0 * t));
+    }
+
+    const auto srcWav = tmp.dir.getChildFile ("clip_src.wav");
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream (srcWav.createOutputStream());
+        REQUIRE (stream != nullptr);
+        auto opts = juce::AudioFormatWriterOptions()
+                        .withSampleRate (sr)
+                        .withNumChannels (1)
+                        .withBitsPerSample (32)
+                        .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        auto writer = wav.createWriterFor (stream, opts);
+        REQUIRE (writer != nullptr);
+        juce::AudioBuffer<float> buf (1, clipSamples);
+        std::copy (clipMono.begin(), clipMono.end(), buf.getWritePointer (0));
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, clipSamples));
+    }
+
+    juce::MemoryBlock srcBytesBefore;
+    REQUIRE (srcWav.loadFileAsData (srcBytesBefore));
+
+    auto makeSong = [&] ()
+    {
+        model::Project s;
+        s.bpm = 120.0;
+        s.loopEnabled = false;
+        if (s.mixer.size() < 2)
+            s.mixer.resize (2);
+        s.mixer[0].volume = 1.0f;
+        s.mixer[0].effects.clear();
+        s.mixer[1].volume = 1.0f;
+        const auto tid = s.addTrack ("Audio 1", model::TrackKind::audio);
+        s.findTrack (tid)->mixerChannel = 1;
+        const auto cid = s.addAudioClip (tid, srcWav.getFullPathName().toStdString(), 1.0, 1.0);   // 0.5 s .. 1.0 s
+        return std::tuple { std::move (s), tid, cid };
+    };
+
+    auto exportRange = [&] (const model::Project& s, const char* fname)
+    {
+        app::ExportOptions o;
+        o.fromBeat = 0.0;
+        o.toBeat = 4.0;   // 0.0 s .. 2.0 s (leaves 1.0 s after clip end at 1.0 s)
+        o.sampleRate = sr;
+        o.bitDepth = 32;
+        o.dither = false;
+        o.tailSeconds = 0.0;
+        const auto f = tmp.dir.getChildFile (fname);
+        const auto r = app::exportSong (s, f, o);
+        REQUIRE (r.result.ok());
+        return readBack (f);
+    };
+
+    // 1. Tail rendering: Clip with Mr Reverb rings out past clip.endBeat (1.0 s .. 1.8 s)!
+    {
+        auto [song, tid, cid] = makeSong();
+        const auto dry = exportRange (song, "clipfx_dry.wav");
+        float dryTailPeak = 0.0f;
+        for (int i = static_cast<int> (sr * 1.10); i < std::min (dry.audio.getNumSamples(), static_cast<int> (sr * 1.70)); ++i)
+            dryTailPeak = std::max (dryTailPeak, std::abs (dry.audio.getSample (0, i)));
+        CHECK (dryTailPeak < 1.0e-5f);
+
+        const auto fxId = song.addClipEffect (cid, "reverb");
+        REQUIRE (fxId != model::invalidId);
+        auto* fx = song.findEffect (fxId);
+        REQUIRE (fx != nullptr);
+        fx->params["mix"] = 1.0f;
+        fx->params["size"] = 0.85f;
+        song.findClip (cid)->fxTailSeconds = 2.0;
+
+        // Save -> Reopen preserves clip FX & tail length
+        const auto songFile = tmp.dir.getChildFile ("clipfx_reverb.mssong");
+        REQUIRE (app::saveProject (song, songFile).ok());
+        model::Project loaded;
+        REQUIRE (app::loadProject (songFile, loaded).ok());
+        REQUIRE (loaded.tracks.size() == 1);
+        REQUIRE (loaded.tracks[0].clips.size() == 1);
+        REQUIRE (loaded.tracks[0].clips[0].effects.size() == 1);
+        CHECK (loaded.tracks[0].clips[0].effects[0].type == "reverb");
+        CHECK (loaded.findEffect (loaded.tracks[0].clips[0].effects[0].id) != nullptr);
+
+        const auto wet = exportRange (loaded, "clipfx_reverb.wav");
+        float wetTailPeak = 0.0f;
+        for (int i = static_cast<int> (sr * 1.10); i < std::min (wet.audio.getNumSamples(), static_cast<int> (sr * 1.70)); ++i)
+            wetTailPeak = std::max (wetTailPeak, std::abs (wet.audio.getSample (0, i)));
+        INFO ("wetTailPeak=" << wetTailPeak);
+        CHECK (wetTailPeak > 0.005f);
+    }
+
+    // 2. Per-clip Pre-Read PDC: 16-sample latency Mr Tone EQ aligns impulse peak within <= 1 sample of dry!
+    {
+        auto [song, tid, cid] = makeSong();
+        const auto dry = exportRange (song, "clipfx_pdc_dry.wav");
+        const auto fxId = song.addClipEffect (cid, "mrToneEq");
+        REQUIRE (fxId != model::invalidId);
+        const auto wet = exportRange (song, "clipfx_pdc_tone.wav");
+
+        auto findPeakIndex = [&] (const juce::AudioBuffer<float>& b) -> int
+        {
+            int best = 0;
+            float bestVal = -1.0f;
+            const int s0 = static_cast<int> (sr * 0.50);
+            const int s1 = std::min (b.getNumSamples(), static_cast<int> (sr * 0.56));
+            for (int i = s0; i < s1; ++i)
+            {
+                const float v = std::abs (b.getSample (0, i));
+                if (v > bestVal) { bestVal = v; best = i; }
+            }
+            return best;
+        };
+        const int dryIdx = findPeakIndex (dry.audio);
+        const int wetIdx = findPeakIndex (wet.audio);
+        INFO ("dryIdx=" << dryIdx << " wetIdx=" << wetIdx);
+        CHECK (std::abs (wetIdx - dryIdx) <= 1);
+    }
+
+    // 3. Original WAV untouched byte-for-byte
+    juce::MemoryBlock srcBytesAfter;
+    REQUIRE (srcWav.loadFileAsData (srcBytesAfter));
+    CHECK (srcBytesBefore == srcBytesAfter);
+}

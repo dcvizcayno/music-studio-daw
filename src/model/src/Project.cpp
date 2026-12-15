@@ -239,6 +239,15 @@ namespace ms::model
                         *channel = static_cast<int> (c);
                     return &e;
                 }
+        for (auto& t : tracks)
+            for (auto& clip : t.clips)
+                for (auto& e : clip.effects)
+                    if (e.id == effectId)
+                    {
+                        if (channel != nullptr)
+                            *channel = t.mixerChannel;
+                        return &e;
+                    }
         return nullptr;
     }
 
@@ -258,6 +267,39 @@ namespace ms::model
         m.effects.push_back (std::move (e));
         changed();
         return m.effects.back().id;
+    }
+
+    Id Project::addClipEffect (Id clipId, std::string type, std::string pluginPath)
+    {
+        auto* clip = findClip (clipId);
+        if (clip == nullptr || clip->kind != ClipKind::audio)
+            return invalidId;
+        if (static_cast<int> (clip->effects.size()) >= Clip::maxClipEffects)
+            return invalidId;
+        Effect e;
+        e.id = newId();
+        e.type = std::move (type);
+        e.pluginPath = std::move (pluginPath);
+        if (e.type == "mrAutoPitch")
+            e.params["followSongKey"] = 1.0f;
+        clip->effects.push_back (std::move (e));
+        changed();
+        return clip->effects.back().id;
+    }
+
+    bool Project::removeClipEffect (Id clipId, Id effectId)
+    {
+        auto* clip = findClip (clipId);
+        if (clip == nullptr)
+            return false;
+        const auto prev = clip->effects.size();
+        clip->effects.erase (std::remove_if (clip->effects.begin(), clip->effects.end(),
+                                             [effectId] (const Effect& e) { return e.id == effectId; }),
+                             clip->effects.end());
+        if (clip->effects.size() == prev)
+            return false;
+        changed();
+        return true;
     }
 
     namespace

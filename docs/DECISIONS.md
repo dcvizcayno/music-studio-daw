@@ -2187,6 +2187,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - **Per-Machine Persistence & UI (`SetupSettings.h`, `Studio.h/.cpp`, `StudioWorkflows.cpp`, `ControlRoomDialog.h/.cpp`, `MixerView.h/.cpp`, `MainComponent.cpp`):** Saved per workstation in `app.settings` (`controlRoomJson`) so local studio speaker calibration never pollutes shared `.mssong` project files. Accessible via Mixer header **Monitor** button and **View > Control Room / Monitor Bus...**.
 - **Tests:** `tests/dsp/ControlRoomTests.cpp` (`[p2-1][controlroom][dsp][threads]`: bit-exact disabled passthrough, Dim/Mute, Mono/Invert-L cancellation, Speaker B Out 3-4 routing + `+9 dB` Room-EQ isolated from unity pre-EQ Cue Mix on Out 5-6, 2-ch hardware fallback, and concurrent TSan thread stress).
 
+## ADR-0176: Phase P2-2 — Non-Destructive Per-Item (Clip) FX Chains with Tail Handling & PDC
+
+- **Status:** Accepted (16 Dec 2026). Second architectural subsystem of **Phase P2 · Next-Gen DAW Architecture**.
+- **Context:** Producers frequently want to apply EQ, saturation, pitch correction, reverb, or delay to a single vocal phrase or guitar fill without dedicating an entire mixer channel or rendering destructive audio copies — while preserving reverb/delay ring-out past the clip edge and keeping latency-inducing clip FX sample-aligned.
+- **Decision:**
+  - **Model & Serialization (`Project.h`, `Project.cpp`, `ProjectFile.cpp`):** Adds optional `std::vector<Effect> effects` (up to `Clip::maxClipEffects = 6`) and `double fxTailSeconds = 2.0` (`0..12 s`) directly to `model::Clip`, omitted from `.mssong` JSON when empty for 100% backward compatibility. `Project::findEffect(...)` searches mixer inserts and clip inserts alike so `EffectEditor` opens any clip FX with zero duplicated UI.
+  - **Pre-Read Per-Clip PDC & Tail Rendering (`ProjectPlayer.h/.cpp`):** Reuses `effectCache` lifecycle and a single preallocated `clipFxScratch` (`2 × blockSize`, zero audio-thread allocations). In `renderAudioClips(...)`, clips with active FX pre-read `clip.fxLatencySamples` early so latency-inducing clip FX (e.g., 16-sample `Mr Tone EQ`, linear-phase `Mr Studio EQ`) align sample-accurately to `clip.startBeat` without adding latency to any other track, and feed `0.0` during `[endBeat, tailEndBeat)` so reverbs/delays ring out naturally in both live playback and offline export.
+  - **Arrangement UI (`ArrangementView.cpp`):** Adds right-click **`Clip FX`** submenu on audio clips (add any of the 37 built-in `Mr ` effects, open `EffectEditor`, bypass, remove, and set tail length `0 / 1 / 2 / 4 / 8 s`), fully undoable.
+- **Tests:** `tests/app/ExportTests.cpp` (`[p2-2][clipfx][export]`: verifies `Mr Reverb` tail ring-out past `clip.endBeat()`, `Mr Tone EQ` 16-sample pre-read PDC impulse alignment within `<= 1` sample of dry, `.mssong` save/reopen round-trip, and byte-identical source WAV).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
