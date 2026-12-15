@@ -2371,6 +2371,48 @@ namespace ms::dsp
                     { "dc_bias", 7.0f }, { "output_gain", 1.5f }, { "ext_sc", 1.0f }, { "mix", 1.0f } },
               std::nullopt, "", 0.0f },
         };
+        const std::vector<BuiltInPreset> mrDiodeCrushPresets {
+            { "mrDiodeCrushInitClean", "Init / Clean", "Default",
+              "Unity starting point with threshold at 0 dB for clean diode-bridge headroom and gentle transformer warmth.",
+              "", { { "ratio", 1.0f }, { "threshold", 0.0f }, { "attack", 2.0f }, { "release", 4.0f },
+                    { "sc_filter", 10.0f }, { "makeup_gain", 0.0f }, { "mix", 1.0f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDiodeCrushDrumBusPunch", "Drum Bus Punch", "Drums",
+              "Classic 3:1 diode-bridge punch with slow 30 ms attack, Auto 1 recovery, and 90 Hz sidechain filter for kick weight.",
+              "", { { "ratio", 2.0f }, { "threshold", -16.0f }, { "attack", 3.0f }, { "release", 4.0f },
+                    { "sc_filter", 90.0f }, { "makeup_gain", 4.0f }, { "mix", 1.0f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDiodeCrushParallelSmash", "Parallel Smash", "Drums",
+              "Heavy 6:1 fast-attack crush blended at 35% parallel mix for explosive drum density without losing transient snap.",
+              "", { { "ratio", 4.0f }, { "threshold", -32.0f }, { "attack", 0.0f }, { "release", 0.0f },
+                    { "sc_filter", 120.0f }, { "makeup_gain", 12.0f }, { "mix", 0.35f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDiodeCrushRoomMicExplode", "Room Mic Explode", "Drums",
+              "Aggressive 6:1 deep-threshold pumping that brings drum room ambience and cymbal sustain forward with vintage grit.",
+              "", { { "ratio", 4.0f }, { "threshold", -38.0f }, { "attack", 1.0f }, { "release", 0.0f },
+                    { "sc_filter", 80.0f }, { "makeup_gain", 15.0f }, { "mix", 1.0f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDiodeCrushBassCrush", "Bass Crush", "Bass",
+              "Firm 4:1 compression with 10 ms attack and 400 ms release to lock bass fundamentals with rich diode harmonics.",
+              "", { { "ratio", 3.0f }, { "threshold", -22.0f }, { "attack", 2.0f }, { "release", 1.0f },
+                    { "sc_filter", 60.0f }, { "makeup_gain", 5.5f }, { "mix", 1.0f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDiodeCrushVocalGrit", "Vocal Grit", "Vocals",
+              "Present 3:1 diode-bridge attitude with fast 1 ms transient catch, Auto 1 recovery, and 85% blend for forward vocals.",
+              "", { { "ratio", 2.0f }, { "threshold", -18.0f }, { "attack", 1.0f }, { "release", 4.0f },
+                    { "sc_filter", 110.0f }, { "makeup_gain", 4.5f }, { "mix", 0.85f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDiodeCrushGuitarBite", "Guitar Bite", "Guitars",
+              "Midrange-focused 3:1 compression with 140 Hz sidechain filter for crunchy rhythm guitars that cut through the mix.",
+              "", { { "ratio", 2.0f }, { "threshold", -20.0f }, { "attack", 2.0f }, { "release", 1.0f },
+                    { "sc_filter", 140.0f }, { "makeup_gain", 4.0f }, { "mix", 1.0f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDiodeCrushMixBusGlue", "Mix Bus Glue", "Mastering",
+              "Gentle 1.5:1 ratio with 30 ms attack and smooth Auto 2 dual-stage recovery for cohesive stereo bus sheen.",
+              "", { { "ratio", 0.0f }, { "threshold", -10.0f }, { "attack", 3.0f }, { "release", 5.0f },
+                    { "sc_filter", 100.0f }, { "makeup_gain", 1.5f }, { "mix", 1.0f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+        };
         const std::vector<BuiltInPreset> none;
     }
 
@@ -2387,6 +2429,7 @@ namespace ms::dsp
             case EffectType::mrUtility:     return mrUtilityPresets;
             case EffectType::mrGlue:        return mrGluePresets;
             case EffectType::mrMuComp:      return mrMuCompPresets;
+            case EffectType::mrDiodeCrush:  return mrDiodeCrushPresets;
             case EffectType::mrMultiComp:   return mrMultiCompPresets;
             case EffectType::mrDoubler:     return mrDoublerPresets;
             case EffectType::mrAutoPitch:   return mrAutoPitchPresets;

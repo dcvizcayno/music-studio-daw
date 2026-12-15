@@ -183,6 +183,7 @@ target_sources(MusicStudio PRIVATE
     views/PlayableInstrumentView.cpp
     views/VocalHarmonyView.cpp
     views/MrDenoiseView.cpp
+    views/MrDiodeCrushView.cpp
     views/MrDoublerView.cpp
     views/MrFlangerView.cpp
     views/MrGlueView.cpp
