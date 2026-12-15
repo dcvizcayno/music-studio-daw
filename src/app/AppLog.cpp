@@ -80,16 +80,28 @@ namespace ms::app::applog
        #if JUCE_WINDOWS
         if (appFolder.getChildFile ("unins000.exe").existsAsFile())
             return "installed";
+       #elif JUCE_MAC
+        if (appFolder.getFileName() == "MacOS"
+            && appFolder.getParentDirectory().getFileName() == "Contents"
+            && appFolder.getParentDirectory().getParentDirectory().hasFileExtension (".app"))
+            return "bundle";
        #endif
         return {};
     }
 
-    juce::String describeBuild (const juce::String& appVersion, const juce::String& buildId)
+    BuildInfo currentBuildInfo()
     {
-        juce::String text = appVersion + " (build " + buildId;
-        if (const auto kind = packageKind(); kind.isNotEmpty())
-            text << ", " << kind;
-        return text + ")";
+        return buildinfo::current (packageKind());
+    }
+
+    juce::String describeBuild (const juce::String& appVersion, const juce::String& buildIdOverride)
+    {
+        auto info = currentBuildInfo();
+        if (appVersion.trim().isNotEmpty())
+            info.productVersion = appVersion.trim();
+        if (buildIdOverride.trim().isNotEmpty())
+            info.revision = buildIdOverride.trim();
+        return buildinfo::describeBuild (info);
     }
 
     juce::File currentLog()   { return folder().getChildFile ("Music Studio.log"); }

@@ -1486,7 +1486,7 @@ namespace ms::app
         closePluginEditorsExcept (studio.player().plugins());
         repaint (getLocalBounds().removeFromBottom (size::statusBarHeight));
         if (auto* window = findParentComponentOfClass<juce::DocumentWindow>())
-            window->setName (studio.songTitle() + (studio.isDirty() ? " *" : "") + "  -  Mr Music Studio (Ver " + juce::String (MS_VERSION_STRING) + ")");
+            window->setName (buildinfo::windowTitle (studio.songTitle(), studio.isDirty(), applog::currentBuildInfo()));
     }
 
     void MainComponent::transportChanged()
@@ -1959,24 +1959,36 @@ namespace ms::app
 
     void MainComponent::showAbout()
     {
+        const auto info = applog::currentBuildInfo();
+        const auto osDetails = juce::SystemStats::getOperatingSystemName();
+        const auto copyText = buildinfo::copyableBuildInfo (info, osDetails);
+
         juce::String text;
-        text << "Version " << applog::describeBuild (juce::JUCEApplication::getInstance()->getApplicationVersion(), ms::app::buildId()) << "\n"
-             << juce::SystemStats::getOperatingSystemName() << "\n\n"
+        text << copyText << "\n\n"
              << "Copyright (C) 2026 Daniel Vizcayno.\n"
              << "Free software under the GNU Affero General Public License v3 (AGPL-3.0-only), with NO WARRANTY. "
              << "See LICENSE.txt and THIRD_PARTY_NOTICES.md in the Licences folder next to the app. "
              << "Source: github.com/dcvizcayno/music-studio-daw\n\n"
-             << "Built with JUCE (AGPLv3). Uses the VST3 SDK (GPLv3), the CLAP headers and TinySoundFont (MIT), "
+             << "Built with JUCE (AGPLv3). Uses the VST3 SDK (MIT), the CLAP headers and TinySoundFont (MIT), "
              << "GeneralUser GS (its own licence), and the Inter, JetBrains Mono, Instrument Serif and Bravura fonts "
              << "(SIL Open Font License 1.1).\n\n"
              << "Logs: " << applog::folder().getFullPathName();
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::NoIcon)
-                                          .withTitle ("Mr Music Studio (Ver " + juce::String (MS_VERSION_STRING) + ")")
+                                          .withTitle (buildinfo::aboutTitle (info))
                                           .withMessage (text)
                                           .withButton ("OK")
+                                          .withButton ("Copy build info")
                                           .withAssociatedComponent (this),
-                                      nullptr);
+                                      [safe = juce::Component::SafePointer<MainComponent> (this), copyText] (int result)
+                                      {
+                                          if (result == 2)
+                                          {
+                                              juce::SystemClipboard::copyTextToClipboard (copyText);
+                                              if (auto* mc = safe.getComponent())
+                                                  mc->studio.setMessage ("Build info copied to clipboard");
+                                          }
+                                      });
     }
 
     void MainComponent::showShortcuts()

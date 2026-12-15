@@ -182,6 +182,11 @@ add_executable(ms_audioedit_tests app/AudioEditTests.cpp)
 target_link_libraries(ms_audioedit_tests PRIVATE ms_audioedit Catch2::Catch2WithMain)
 catch_discover_tests(ms_audioedit_tests)
 
+# Build identity, window title formatter, About diagnostics & CLI version tokens (FIX-01 / ADR-0169).
+add_executable(ms_build_info_tests app/BuildInfoTests.cpp)
+target_link_libraries(ms_build_info_tests PRIVATE ms_build_info Catch2::Catch2WithMain)
+catch_discover_tests(ms_build_info_tests)
+
 # Add Effect call-out picker: bounds, scrolling, policy filtering, keyboard/mouse navigation (ADR-0167).
 add_executable(ms_effect_picker_tests app/EffectPickerTests.cpp)
 target_link_libraries(ms_effect_picker_tests PRIVATE ms_effect_picker Catch2::Catch2WithMain)
