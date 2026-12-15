@@ -1104,6 +1104,27 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Rejected events remain bit-for-bit untouched (`0.0` delta), `processed + removed == dry` (`< 1e-6`), single-event **Apply One** and group **Apply (N)** both work cleanly, and one `Ctrl+Z` undoes the entire accepted group.
 
+## AR Adaptive Resonance Control - Mr Studio EQ (F06)
+
+### AR-01 · Sweeping narrow resonance vs fixed notch, reduction cap and consonant/pick/vibrato survival
+
+**P0 | Setup.** Vocal/guitar track with **Mr Studio EQ** inserted. Feed a signal containing a narrow harsh resonance sweeping `1.5 -> 4.5 kHz`, vocal vibrato (`240 Hz ± 5.5 Hz`), broadband `'s'` consonants, and guitar pick attacks.
+
+1. Enable **Resonance** (`Low: 500 Hz`, `High: 10 kHz`, `Sens: 80%`, `Cap: 6 dB`, `Atk: 15 ms`, `Rel: 100 ms`, `Trans: 85%`) and compare attenuation of the sweeping peak against a static fixed notch at `1.8 kHz`.
+2. Toggle **Listen Removed** to audition the isolated resonance energy (`dryDelayed - wet`).
+3. Measure vocal vibrato, broadband consonant, and guitar pick attack preservation.
+
+**Pass when** Adaptive mode tracks and suppresses the sweeping peak across `3.0–4.35 kHz` (`> 3 dB` more reduction than the fixed notch) without exceeding the `6 dB` cap, `Listen Removed` equals `dryDelayed - wet` (`< 1e-4`), live cyan reduction curve draws inside `[Low, High]`, and vocal vibrato (`< 0.5 dB`), broadband consonants (`< 1.5 dB`), and guitar pick transients (`< 2.0 dB`) survive intact.
+
+### AR-02 · Legacy session inactivity and APDC on enable/bypass
+
+**P0 | Setup.** Existing `.mssong` saved before F06 with **Mr Studio EQ** bands configured, plus a parallel dry/wet impulse test.
+
+1. Open the legacy song and verify **Resonance** defaults to OFF, all existing EQ band IDs/curves recall identically, and reported latency is `0` samples (when Linear Phase is off).
+2. Enable **Resonance**, verify `latencySamples()` reports `1024` samples (and `linearPhaseLatency + 1024` with Linear Phase on) and that an impulse lands at exact sample `1024`; disable/bypass **Resonance** and verify latency returns to `0`.
+
+**Pass when** Legacy sessions open with Adaptive Resonance inactive and unchanged tone, and APDC matches actual impulse delay to the exact sample on enable and bypass.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

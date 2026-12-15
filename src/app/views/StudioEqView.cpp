@@ -15,7 +15,7 @@ namespace ms::app
     namespace
     {
         constexpr double lowHz = 20.0, highHz = 20000.0;
-        constexpr int headerHeight = 52, stripHeight = 64, gutter = 36, freqRow = 18;
+        constexpr int headerHeight = 52, resBarHeight = 36, stripHeight = 64, gutter = 36, freqRow = 18;
         constexpr int amountLabelWidth = 104;
         constexpr float spectrumFloor = -96.0f;
         constexpr float ranges[] { 3.0f, 6.0f, 12.0f, 24.0f };
@@ -80,8 +80,70 @@ namespace ms::app
         linearButton.setTooltip ("Linear phase: the stereo bands change level without shifting timing, at the cost of about 90 ms of delay "
                                  "(the mixer makes up for it). Mid, side, hits and tails bands stay as they are");
         linearButton.setClickingTogglesState (true);
-        linearButton.onClick = [this] { setValue (eq::linearPhaseIndex, linearButton.getToggleState() ? 1.0f : 0.0f); edited (true); };
+        linearButton.onClick = [this] { studio.checkpoint(); setValue (eq::linearPhaseIndex, linearButton.getToggleState() ? 1.0f : 0.0f); edited (true); };
         addAndMakeVisible (linearButton);
+
+        resonanceButton.setTooltip ("Adaptive Resonance Control (F06): dynamically suppresses moving narrow peaks while protecting consonants, "
+                                    "pick attacks and vibrato (adds 1024-sample APDC when enabled; off by default)");
+        resonanceButton.setClickingTogglesState (true);
+        resonanceButton.onClick = [this]
+        {
+            studio.checkpoint();
+            setValue (eq::resEnabledIndex, resonanceButton.getToggleState() ? 1.0f : 0.0f);
+            edited (true);
+            resized();
+        };
+        addAndMakeVisible (resonanceButton);
+
+        auto setupResBox = [this] (juce::ComboBox& box, const juce::String& tip, int paramIdx, const std::vector<std::pair<juce::String, int>>& opts)
+        {
+            for (const auto& [label, id] : opts)
+                box.addItem (label, id);
+            box.setTooltip (tip);
+            box.setWantsKeyboardFocus (false);
+            box.onChange = [this, &box, paramIdx]
+            {
+                const int sel = box.getSelectedId();
+                if (sel > 0)
+                {
+                    studio.checkpoint();
+                    setValue (paramIdx, static_cast<float> (sel - 1));
+                    edited (true);
+                }
+            };
+            addAndMakeVisible (box);
+        };
+        // Store exact values as (val + 1) IDs so 0% is valid JUCE ComboBox ID 1
+        setupResBox (resLowBox,   "Lower frequency limit for adaptive resonance tracking", eq::resLowHzIndex,
+                     { { "Low: 200 Hz", 201 }, { "Low: 350 Hz", 351 }, { "Low: 500 Hz", 501 },
+                       { "Low: 800 Hz", 801 }, { "Low: 1.5 kHz", 1501 }, { "Low: 3 kHz", 3001 } });
+        setupResBox (resHighBox,  "Upper frequency limit for adaptive resonance tracking", eq::resHighHzIndex,
+                     { { "High: 4 kHz", 4001 }, { "High: 6 kHz", 6001 }, { "High: 8 kHz", 8001 },
+                       { "High: 10 kHz", 10001 }, { "High: 14 kHz", 14001 }, { "High: 18 kHz", 18001 } });
+        setupResBox (resSensBox,  "Sensitivity to narrow spectral resonances", eq::resSensIndex,
+                     { { "Sens: 20%", 21 }, { "Sens: 40%", 41 }, { "Sens: 50%", 51 },
+                       { "Sens: 70%", 71 }, { "Sens: 85%", 86 }, { "Sens: 100%", 101 } });
+        setupResBox (resCapBox,   "Maximum attenuation cap per resonance bin (strictly bounded)", eq::resMaxCutIndex,
+                     { { "Cap: 3 dB", 4 }, { "Cap: 6 dB", 7 }, { "Cap: 9 dB", 10 },
+                       { "Cap: 12 dB", 13 }, { "Cap: 15 dB", 16 }, { "Cap: 18 dB", 19 } });
+        setupResBox (resAtkBox,   "Attack time for tracking narrow resonances", eq::resAttackIndex,
+                     { { "Atk: 5 ms", 6 }, { "Atk: 15 ms", 16 }, { "Atk: 25 ms", 26 },
+                       { "Atk: 50 ms", 51 }, { "Atk: 100 ms", 101 } });
+        setupResBox (resRelBox,   "Release time when resonance subsides", eq::resReleaseIndex,
+                     { { "Rel: 40 ms", 41 }, { "Rel: 80 ms", 81 }, { "Rel: 140 ms", 141 },
+                       { "Rel: 250 ms", 251 }, { "Rel: 400 ms", 401 } });
+        setupResBox (resTransBox, "Transient protection preserving consonants and guitar pick attacks", eq::resTransientIndex,
+                     { { "Trans: 0%", 1 }, { "Trans: 40%", 41 }, { "Trans: 70%", 71 }, { "Trans: 100%", 101 } });
+
+        resListenButton.setTooltip ("Audition ONLY the narrow resonance energy being removed (dry - wet)");
+        resListenButton.setClickingTogglesState (true);
+        resListenButton.onClick = [this]
+        {
+            studio.checkpoint();
+            setValue (eq::resListenIndex, resListenButton.getToggleState() ? 1.0f : 0.0f);
+            edited (true);
+        };
+        addAndMakeVisible (resListenButton);
 
         std::vector<ui::Segmented::Item> items;
         for (const auto r : ranges)
@@ -176,6 +238,38 @@ namespace ms::app
         hearButton.setToggleState (settings.hearChange, juce::dontSendNotification);
         matchButton.setToggleState (settings.matchLevel, juce::dontSendNotification);
         linearButton.setToggleState (settings.linearPhase, juce::dontSendNotification);
+        const bool wasResVisible = resLowBox.isVisible();
+        resonanceButton.setToggleState (settings.resEnabled, juce::dontSendNotification);
+        resListenButton.setToggleState (settings.resListen, juce::dontSendNotification);
+
+        auto selectNearestId = [] (juce::ComboBox& box, float val)
+        {
+            const int target = juce::roundToInt (val) + 1;
+            int bestId = box.getItemId (0);
+            int bestDist = std::abs (bestId - target);
+            for (int i = 1; i < box.getNumItems(); ++i)
+            {
+                const int id = box.getItemId (i);
+                const int d = std::abs (id - target);
+                if (d < bestDist) { bestDist = d; bestId = id; }
+            }
+            box.setSelectedId (bestId, juce::dontSendNotification);
+        };
+        selectNearestId (resLowBox, settings.resLowHz);
+        selectNearestId (resHighBox, settings.resHighHz);
+        selectNearestId (resSensBox, settings.resSens);
+        selectNearestId (resCapBox, settings.resMaxCutDb);
+        selectNearestId (resAtkBox, settings.resAttackMs);
+        selectNearestId (resRelBox, settings.resReleaseMs);
+        selectNearestId (resTransBox, settings.resTransientProtect);
+
+        for (auto* comp : std::initializer_list<juce::Component*> { &resLowBox, &resHighBox, &resSensBox, &resCapBox,
+                                                                    &resAtkBox, &resRelBox, &resTransBox, &resListenButton })
+            comp->setVisible (settings.resEnabled);
+        if (settings.resEnabled && ! isTimerRunning())
+            startTimerHz (30);
+        if (wasResVisible != settings.resEnabled)
+            resized();
         if (! amountSlider.isMouseButtonDown())
             amountSlider.setValue (settings.amount * 100.0, juce::dontSendNotification);
         rebuildCurves();
@@ -304,10 +398,17 @@ namespace ms::app
     }
 
     // ---------------------------------------------------------------------------------
+    juce::Rectangle<int> StudioEqView::resonanceBarArea() const
+    {
+        if (! settings.resEnabled)
+            return {};
+        return getLocalBounds().reduced (space::lg, 0).withTrimmedTop (headerHeight).removeFromTop (resBarHeight);
+    }
+
     juce::Rectangle<float> StudioEqView::plotArea() const
     {
         auto r = getLocalBounds().reduced (space::lg, 0);
-        r.removeFromTop (headerHeight);
+        r.removeFromTop (headerHeight + (settings.resEnabled ? resBarHeight : 0));
         r.removeFromBottom (stripHeight + space::sm);
         r.removeFromBottom (freqRow);
         r.removeFromRight (gutter);
@@ -521,10 +622,32 @@ namespace ms::app
         repaint();
     }
 
+    void StudioEqView::setPreviewResonanceCurve (const std::vector<float>& curveDb)
+    {
+        resCurveDb.fill (0.0f);
+        for (size_t i = 0; i < resCurveDb.size() && i < curveDb.size(); ++i)
+            resCurveDb[i] = curveDb[i];
+        resPreviewOverride = true;
+        repaint();
+    }
+
     void StudioEqView::timerCallback()
     {
+        bool anyRepaint = false;
+        if (settings.resEnabled && ! resPreviewOverride && studio.isPlaying())
+        {
+            if (const auto* fx = studio.player().builtInEffect (effectId))
+            {
+                if (eq::readResonanceCurve (*fx, resCurveDb.data(), static_cast<int> (resCurveDb.size())) > 0)
+                    anyRepaint = true;
+            }
+        }
         if (! watching)
+        {
+            if (anyRepaint)
+                repaint (plotArea().expanded (4.0f).toNearestInt());
             return;
+        }
         if (studio.isPlaying())
             if (const auto* fx = studio.player().builtInEffect (effectId))
             {
@@ -550,24 +673,44 @@ namespace ms::app
     void StudioEqView::resized()
     {
         auto header = getLocalBounds().reduced (space::lg, 0).removeFromTop (headerHeight).withSizeKeepingCentre (getWidth() - 2 * space::lg, size::controlHeight);
-        // The title takes what the controls leave, up to 220 px; the Amount slider narrows first.
-        const auto controls = 84 + 132 + 112 + 176 + amountLabelWidth + 104 + 92 + 4 * space::sm + 2 * space::md;
-        const auto sliderWidth = std::clamp (header.getWidth() - controls - 120, 90, 150);
-        header.removeFromLeft (std::clamp (header.getWidth() - controls - sliderWidth, 0, 220));   // title
-        presetsButton.setBounds (header.removeFromRight (92));
+        // The title takes what the controls leave, up to 190 px; the Amount slider narrows first.
+        const auto controls = 76 + 116 + 102 + 94 + 160 + amountLabelWidth + 96 + 82 + 5 * space::sm + 2 * space::md;
+        const auto sliderWidth = std::clamp (header.getWidth() - controls - 110, 76, 130);
+        header.removeFromLeft (std::clamp (header.getWidth() - controls - sliderWidth, 0, 190));   // title
+        presetsButton.setBounds (header.removeFromRight (82));
         header.removeFromRight (space::sm);
-        matchButton.setBounds (header.removeFromRight (104));
+        matchButton.setBounds (header.removeFromRight (96));
         header.removeFromRight (space::sm);
         amountSlider.setBounds (header.removeFromRight (sliderWidth));
         header.removeFromRight (amountLabelWidth);   // "AMOUNT 100%" label
         header.removeFromRight (space::md);
-        rangeBar->setBounds (header.removeFromRight (176));
+        rangeBar->setBounds (header.removeFromRight (160));
         header.removeFromRight (space::md);
-        linearButton.setBounds (header.removeFromRight (112));
+        resonanceButton.setBounds (header.removeFromRight (94));
         header.removeFromRight (space::sm);
-        hearButton.setBounds (header.removeFromRight (132));
+        linearButton.setBounds (header.removeFromRight (102));
         header.removeFromRight (space::sm);
-        watchButton.setBounds (header.removeFromRight (84));
+        hearButton.setBounds (header.removeFromRight (116));
+        header.removeFromRight (space::sm);
+        watchButton.setBounds (header.removeFromRight (76));
+
+        if (settings.resEnabled)
+        {
+            auto rbar = resonanceBarArea().reduced (0, 4);
+            const auto placeR = [&rbar] (juce::Component& comp, int width)
+            {
+                comp.setBounds (rbar.removeFromLeft (width));
+                rbar.removeFromLeft (space::xs);
+            };
+            placeR (resLowBox,   118);
+            placeR (resHighBox,  122);
+            placeR (resSensBox,  106);
+            placeR (resCapBox,   104);
+            placeR (resAtkBox,   104);
+            placeR (resRelBox,   108);
+            placeR (resTransBox, 114);
+            resListenButton.setBounds (rbar.removeFromRight (122));
+        }
     }
 
     void StudioEqView::paint (juce::Graphics& g)
@@ -692,6 +835,41 @@ namespace ms::app
                 else curve.lineTo (xAt (i), yFor (totalCurve[static_cast<size_t> (i)]));
             g.setColour (colour::text);
             g.strokePath (curve, juce::PathStrokeType (2.0f));
+        }
+
+        // F06 · Adaptive Resonance Control: frequency window limits + live attenuation curve
+        if (settings.resEnabled)
+        {
+            const float xLo = xFor (std::min (settings.resLowHz, settings.resHighHz));
+            const float xHi = xFor (std::max (settings.resLowHz, settings.resHighHz));
+            g.setColour (colour::canvas.withAlpha (0.42f));
+            if (xLo > p.getX())
+                g.fillRect (juce::Rectangle<float> (p.getX(), p.getY(), xLo - p.getX(), p.getHeight()));
+            if (xHi < p.getRight())
+                g.fillRect (juce::Rectangle<float> (xHi, p.getY(), p.getRight() - xHi, p.getHeight()));
+            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.55f));
+            g.drawVerticalLine (juce::roundToInt (xLo), p.getY(), p.getBottom());
+            g.drawVerticalLine (juce::roundToInt (xHi), p.getY(), p.getBottom());
+
+            juce::Path resFill, resStroke;
+            resFill.startNewSubPath (p.getX(), yFor (0.0f));
+            for (int i = 0; i < eq::resCurvePoints; ++i)
+            {
+                const double frac = static_cast<double> (i) / static_cast<double> (eq::resCurvePoints - 1);
+                const double hz = lowHz * std::pow (highHz / lowHz, frac);
+                const float x = xFor (hz);
+                const float y = yFor (resCurveDb[static_cast<size_t> (i)]);
+                resFill.lineTo (x, y);
+                if (i == 0) resStroke.startNewSubPath (x, y);
+                else resStroke.lineTo (x, y);
+            }
+            resFill.lineTo (p.getRight(), yFor (0.0f));
+            resFill.closeSubPath();
+            const juce::Colour resCol = settings.resListen ? colour::warning : juce::Colour (0xff38bdf8);
+            g.setColour (resCol.withAlpha (0.24f));
+            g.fillPath (resFill);
+            g.setColour (resCol.withAlpha (0.95f));
+            g.strokePath (resStroke, juce::PathStrokeType (1.8f));
         }
 
         // Nodes.

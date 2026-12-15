@@ -106,8 +106,315 @@ namespace ms::dsp::studioEq
             for (size_t b = 0; b < static_cast<size_t> (freeBandCount); ++b)
                 s.push_back ({ timing[b * 2].c_str(), timing[b * 2 + 1].c_str(), "", 0.0f, 2.0f, 0.0f, false, false, "Always|Hits|Tails" });
             s.push_back ({ "linearPhase", "Linear phase", "", 0.0f, 1.0f, 0.0f, false, true });
+            // F06 · Adaptive Resonance Control (ADR-0157): appended after linearPhase; inactive by default.
+            s.push_back ({ "resEnabled",   "Adaptive resonance",    "",   0.0f, 1.0f, 0.0f, false, true });
+            s.push_back ({ "resLowHz",     "Resonance low",         "Hz", 80.0f, 12000.0f, 500.0f, true });
+            s.push_back ({ "resHighHz",    "Resonance high",        "Hz", 200.0f, 20000.0f, 10000.0f, true });
+            s.push_back ({ "resSens",      "Resonance sensitivity", "%",  0.0f, 100.0f, 50.0f });
+            s.push_back ({ "resMaxCut",    "Resonance cap",         "dB", 1.0f, 18.0f, 6.0f });
+            s.push_back ({ "resAttack",    "Resonance attack",      "ms", 5.0f, 200.0f, 25.0f, true });
+            s.push_back ({ "resRelease",   "Resonance release",     "ms", 20.0f, 600.0f, 140.0f, true });
+            s.push_back ({ "resTransient", "Transient protect",     "%",  0.0f, 100.0f, 70.0f });
+            s.push_back ({ "resListen",    "Resonance listen",      "",   0.0f, 1.0f, 0.0f, false, true });
             return s;
         }
+
+        /** Zero-allocation, lock-free real-time STFT Adaptive Resonance suppressor (F06, ADR-0157).
+            4x sqrt-Hann COLA (1024-pt FFT, 256-sample hop) with exact 1024-sample end-to-end latency.
+            All buffers are fixed-size arrays: zero heap allocation and zero locks on the audio thread. */
+        struct AdaptiveResonanceStage
+        {
+            static constexpr int N = resFftSize;
+            static constexpr int H = resHopSize;
+            static constexpr int bins = N / 2 + 1;
+
+            void prepare (double sr) noexcept
+            {
+                sampleRate = sr > 1000.0 ? sr : 48000.0;
+                for (int i = 0; i < N; ++i)
+                {
+                    const double hann = 0.5 * (1.0 - std::cos (2.0 * std::numbers::pi * static_cast<double> (i) / static_cast<double> (N)));
+                    win[static_cast<size_t> (i)] = static_cast<float> (std::sqrt (std::max (0.0, hann)));
+                }
+                for (int p = 0; p < resCurvePoints; ++p)
+                {
+                    const double frac = static_cast<double> (p) / static_cast<double> (resCurvePoints - 1);
+                    const double hz = 20.0 * std::pow (1000.0, frac);
+                    curveBinMap[static_cast<size_t> (p)] = std::clamp (static_cast<int> (std::lround (hz * static_cast<double> (N) / sampleRate)), 1, bins - 1);
+                }
+                reset();
+            }
+
+            void reset() noexcept
+            {
+                for (auto& ch : inRing)   ch.fill (0.0f);
+                for (auto& ch : outAccum) ch.fill (0.0f);
+                for (auto& ch : dryDelay) ch.fill (0.0f);
+                binCutDb.fill (0.0f);
+                for (auto& c : liveCurveDb) c.store (0.0f, std::memory_order_relaxed);
+                ringPos = 0;
+                dryPos = 0;
+                hopCount = 0;
+                fastEnergy = 0.0f;
+                slowEnergy = 0.0f;
+                lastMaxCutDb = 0.0f;
+            }
+
+            void process (float* l, float* r, int count, const Settings& s) noexcept
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    const float inL = std::isfinite (l[i]) ? l[i] : 0.0f;
+                    const float inR = std::isfinite (r[i]) ? r[i] : 0.0f;
+
+                    const float dL = dryDelay[0][static_cast<size_t> (dryPos)];
+                    const float dR = dryDelay[1][static_cast<size_t> (dryPos)];
+                    dryDelay[0][static_cast<size_t> (dryPos)] = inL;
+                    dryDelay[1][static_cast<size_t> (dryPos)] = inR;
+                    dryPos = (dryPos + 1) % N;
+
+                    inRing[0][static_cast<size_t> (ringPos)] = inL;
+                    inRing[1][static_cast<size_t> (ringPos)] = inR;
+
+                    // 4x sqrt-Hann sum of squares == 2.0 everywhere -> multiply by 0.5 for exact unity gain
+                    const float wetL = outAccum[0][static_cast<size_t> (ringPos)] * 0.5f;
+                    const float wetR = outAccum[1][static_cast<size_t> (ringPos)] * 0.5f;
+                    outAccum[0][static_cast<size_t> (ringPos)] = 0.0f;
+                    outAccum[1][static_cast<size_t> (ringPos)] = 0.0f;
+
+                    ringPos = (ringPos + 1) % N;
+                    if (++hopCount >= H)
+                    {
+                        hopCount = 0;
+                        processHop (s);
+                    }
+
+                    if (s.resListen)
+                    {
+                        // Exact removed-signal audition: dryDelayed - wet
+                        l[i] = dL - wetL;
+                        r[i] = dR - wetR;
+                    }
+                    else
+                    {
+                        l[i] = wetL;
+                        r[i] = wetR;
+                    }
+                }
+            }
+
+            int copyCurve (float* destDb, int count) const noexcept
+            {
+                const int n = std::min (count, resCurvePoints);
+                for (int i = 0; i < n; ++i)
+                    destDb[i] = liveCurveDb[static_cast<size_t> (i)].load (std::memory_order_relaxed);
+                return n;
+            }
+
+            float currentMaxCutDb() const noexcept { return lastMaxCutDb; }
+
+        private:
+            static void fftInPlace (std::array<float, N>& re, std::array<float, N>& im, bool inverse) noexcept
+            {
+                // Bit-reversal permutation
+                for (int i = 1, j = 0; i < N; ++i)
+                {
+                    int bit = N >> 1;
+                    for (; j & bit; bit >>= 1)
+                        j ^= bit;
+                    j ^= bit;
+                    if (i < j)
+                    {
+                        std::swap (re[static_cast<size_t> (i)], re[static_cast<size_t> (j)]);
+                        std::swap (im[static_cast<size_t> (i)], im[static_cast<size_t> (j)]);
+                    }
+                }
+                const double sign = inverse ? 1.0 : -1.0;
+                for (int len = 2; len <= N; len <<= 1)
+                {
+                    const double ang = sign * 2.0 * std::numbers::pi / static_cast<double> (len);
+                    const float wRe = static_cast<float> (std::cos (ang));
+                    const float wIm = static_cast<float> (std::sin (ang));
+                    const int half = len >> 1;
+                    for (int i = 0; i < N; i += len)
+                    {
+                        float uRe = 1.0f, uIm = 0.0f;
+                        for (int j = 0; j < half; ++j)
+                        {
+                            const size_t a = static_cast<size_t> (i + j);
+                            const size_t b = static_cast<size_t> (i + j + half);
+                            const float tRe = re[b] * uRe - im[b] * uIm;
+                            const float tIm = re[b] * uIm + im[b] * uRe;
+                            re[b] = re[a] - tRe;
+                            im[b] = im[a] - tIm;
+                            re[a] += tRe;
+                            im[a] += tIm;
+                            const float nextRe = uRe * wRe - uIm * wIm;
+                            uIm = uRe * wIm + uIm * wRe;
+                            uRe = nextRe;
+                        }
+                    }
+                }
+                if (inverse)
+                {
+                    const float invN = 1.0f / static_cast<float> (N);
+                    for (int i = 0; i < N; ++i)
+                    {
+                        re[static_cast<size_t> (i)] *= invN;
+                        im[static_cast<size_t> (i)] *= invN;
+                    }
+                }
+            }
+
+            void processHop (const Settings& s) noexcept
+            {
+                // Forward FFT both channels from inRing (oldest at ringPos, newest at ringPos-1)
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    for (int i = 0; i < N; ++i)
+                    {
+                        const int idx = (ringPos + i) % N;
+                        fftRe[ch][static_cast<size_t> (i)] = inRing[ch][static_cast<size_t> (idx)] * win[static_cast<size_t> (i)];
+                        fftIm[ch][static_cast<size_t> (i)] = 0.0f;
+                    }
+                    fftInPlace (fftRe[ch], fftIm[ch], false);
+                }
+
+                // Stereo-linked power spectrum & broadband energy for transient protection
+                double frameE = 0.0;
+                for (int k = 0; k < bins; ++k)
+                {
+                    const size_t uk = static_cast<size_t> (k);
+                    const float pL = fftRe[0][uk] * fftRe[0][uk] + fftIm[0][uk] * fftIm[0][uk];
+                    const float pR = fftRe[1][uk] * fftRe[1][uk] + fftIm[1][uk] * fftIm[1][uk];
+                    const float p = 0.5f * (pL + pR);
+                    powerDb[uk] = static_cast<float> (10.0 * std::log10 (static_cast<double> (p) + 1.0e-12));
+                    if (k >= 1)
+                        frameE += static_cast<double> (p);
+                }
+
+                const double hopSec = static_cast<double> (H) / sampleRate;
+                const float sAtk = static_cast<float> (1.0 - std::exp (-hopSec / 0.085));
+                const float curE = static_cast<float> (frameE);
+                const float fluxDb = static_cast<float> (10.0 * std::log10 ((static_cast<double> (curE) + 1.0e-10)
+                                                                          / (static_cast<double> (slowEnergy) + 1.0e-10)));
+                slowEnergy += (curE - slowEnergy) * sAtk;
+                const float transWeight = std::clamp ((fluxDb - 1.8f) / 5.5f, 0.0f, 1.0f);
+                const float protAmt = std::clamp (s.resTransientProtect / 100.0f, 0.0f, 1.0f);
+                const float protScale = 1.0f - protAmt * transWeight;
+
+                const float loHz = std::min (s.resLowHz, s.resHighHz);
+                const float hiHz = std::max (s.resLowHz, s.resHighHz);
+                const int lowBin  = std::clamp (static_cast<int> (std::floor (static_cast<double> (loHz) * N / sampleRate)), 3, bins - 2);
+                const int highBin = std::clamp (static_cast<int> (std::ceil  (static_cast<double> (hiHz) * N / sampleRate)), lowBin, bins - 2);
+
+                const float sens = std::clamp (s.resSens / 100.0f, 0.0f, 1.0f);
+                const float maxCut = std::clamp (s.resMaxCutDb, 1.0f, 18.0f);
+                // Prominent narrow peaks stand out > threshDb above surrounding +/-3..10 bin baseline
+                const float threshDb = 16.5f - sens * 11.0f; // sens 0%->16.5 dB, 50%->11 dB, 100%->5.5 dB
+
+                const float atkCoeff = static_cast<float> (std::exp (-hopSec / std::max (0.004, static_cast<double> (s.resAttackMs) * 0.001)));
+                const float relCoeff = static_cast<float> (std::exp (-hopSec / std::max (0.015, static_cast<double> (s.resReleaseMs) * 0.001)));
+
+                float maxActiveCut = 0.0f;
+
+                for (int k = 0; k < bins; ++k)
+                {
+                    const size_t uk = static_cast<size_t> (k);
+                    float targetCutDb = 0.0f;
+
+                    if (k >= lowBin && k <= highBin && powerDb[uk] > -42.0f)
+                    {
+                        // Local spectral baseline from surrounding bins [k-10..k-3] U [k+3..k+10]
+                        float sumDb = 0.0f;
+                        int cnt = 0;
+                        for (int d = -10; d <= 10; ++d)
+                        {
+                            if (std::abs (d) < 3)
+                                continue;
+                            const int j = k + d;
+                            if (j >= 1 && j < bins)
+                            {
+                                sumDb += powerDb[static_cast<size_t> (j)];
+                                ++cnt;
+                            }
+                        }
+                        const float baseDb = cnt > 0 ? (sumDb / static_cast<float> (cnt)) : powerDb[uk];
+                        const float excess = powerDb[uk] - baseDb;
+                        if (excess > threshDb)
+                        {
+                            const float desired = (excess - threshDb) * (0.65f + 0.55f * sens) * protScale;
+                            targetCutDb = -std::min (maxCut, std::max (0.0f, desired));
+                        }
+                    }
+
+                    // Asymmetric attack (cutting deeper) vs release (returning to 0 dB)
+                    const float prev = binCutDb[uk];
+                    const float coeff = (targetCutDb < prev) ? atkCoeff : relCoeff;
+                    const float smoothed = std::clamp (coeff * prev + (1.0f - coeff) * targetCutDb, -maxCut, 0.0f);
+                    binCutDb[uk] = smoothed;
+                    maxActiveCut = std::min (maxActiveCut, smoothed);
+                }
+
+                lastMaxCutDb = maxActiveCut;
+
+                // Publish lock-free 64-point curve for StudioEqView
+                for (int p = 0; p < resCurvePoints; ++p)
+                    liveCurveDb[static_cast<size_t> (p)].store (binCutDb[static_cast<size_t> (curveBinMap[static_cast<size_t> (p)])],
+                                                                std::memory_order_relaxed);
+
+                // Smooth gain across 3 bins (0.25, 0.50, 0.25) and enforce strict reduction cap
+                const float minLinGain = std::pow (10.0f, -maxCut / 20.0f);
+                for (int k = 0; k < bins; ++k)
+                {
+                    const int km = std::max (0, k - 1);
+                    const int kp = std::min (bins - 1, k + 1);
+                    const float cutDb = 0.25f * binCutDb[static_cast<size_t> (km)]
+                                      + 0.50f * binCutDb[static_cast<size_t> (k)]
+                                      + 0.25f * binCutDb[static_cast<size_t> (kp)];
+                    binGain[static_cast<size_t> (k)] = std::clamp (std::pow (10.0f, cutDb / 20.0f), minLinGain, 1.0f);
+                }
+
+                // Apply gain and overlap-add back into outAccum
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    for (int k = 0; k < bins; ++k)
+                    {
+                        const size_t uk = static_cast<size_t> (k);
+                        const float g = binGain[uk];
+                        fftRe[ch][uk] *= g;
+                        fftIm[ch][uk] *= g;
+                        if (k > 0 && k < N / 2)
+                        {
+                            const size_t mirror = static_cast<size_t> (N - k);
+                            fftRe[ch][mirror] =  fftRe[ch][uk];
+                            fftIm[ch][mirror] = -fftIm[ch][uk];
+                        }
+                    }
+                    fftInPlace (fftRe[ch], fftIm[ch], true);
+                    for (int i = 0; i < N; ++i)
+                    {
+                        const int idx = (ringPos + i) % N;
+                        outAccum[ch][static_cast<size_t> (idx)] += fftRe[ch][static_cast<size_t> (i)] * win[static_cast<size_t> (i)];
+                    }
+                }
+            }
+
+            double sampleRate = 48000.0;
+            std::array<float, N> win {};
+            std::array<std::array<float, N>, 2> inRing {};
+            std::array<std::array<float, N>, 2> outAccum {};
+            std::array<std::array<float, N>, 2> dryDelay {};
+            std::array<std::array<float, N>, 2> fftRe {};
+            std::array<std::array<float, N>, 2> fftIm {};
+            std::array<float, bins> powerDb {};
+            std::array<float, bins> binCutDb {};
+            std::array<float, bins> binGain {};
+            std::array<int, resCurvePoints> curveBinMap {};
+            std::array<std::atomic<float>, resCurvePoints> liveCurveDb {};
+            int ringPos = 0, dryPos = 0, hopCount = 0;
+            float fastEnergy = 0.0f, slowEnergy = 0.0f, lastMaxCutDb = 0.0f;
+        };
 
         /** The filters one channel runs, designed from the settings. */
         struct Design
@@ -371,6 +678,8 @@ namespace ms::dsp::studioEq
                 std::fill (cached.begin(), cached.end(), -1.0e9f);
                 settings.dynFreq = -1.0f;   // the next update designs the detector at this rate
                 outputGlide.prepare (sr);
+                resStage.prepare (sr);
+                wasResEnabled = false;
                 reset();
             }
             void reset() noexcept override
@@ -391,16 +700,23 @@ namespace ms::dsp::studioEq
                 for (auto& line : dryLine) std::fill (line.begin(), line.end(), 0.0f);
                 dryPos = 0;
                 outputGlide.reset();
+                resStage.reset();
             }
 
-            int latencySamples() const noexcept override { return param (linearPhaseIndex) >= 0.5f ? linearPhaseLatency : 0; }
+            int latencySamples() const noexcept override
+            {
+                const int lp  = param (linearPhaseIndex) >= 0.5f ? linearPhaseLatency : 0;
+                const int res = param (resEnabledIndex)  >= 0.5f ? resLatency : 0;
+                return lp + res;
+            }
 
             void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
             {
                 updateDesign();
                 for (int start = 0; start < n; start += chunk)
                     processChunk (l + start, r + start, std::min (chunk, n - start));
-                reduction.store (dynamicGain, std::memory_order_relaxed);
+                const float gr = settings.resEnabled ? std::min (dynamicGain, resStage.currentMaxCutDb()) : dynamicGain;
+                reduction.store (gr, std::memory_order_relaxed);
             }
 
         private:
@@ -522,6 +838,9 @@ namespace ms::dsp::studioEq
                         }
                     }
                 }
+                // F06 · Adaptive Resonance Control (ADR-0157): runs post-EQ when enabled (adds exact resLatency = 1024 smp).
+                if (settings.resEnabled)
+                    resStage.process (l, r, n, settings);
             }
 
             /** The free bands: stereo ones on each side, then mid and side ones on the middle and the
@@ -714,6 +1033,9 @@ namespace ms::dsp::studioEq
                     firDirty = true;
                 }
                 wasLinear = settings.linearPhase;
+                if (settings.resEnabled && ! wasResEnabled)
+                    resStage.reset();
+                wasResEnabled = settings.resEnabled;
                 matchGain = settings.matchLevel ? std::pow (10.0f, matchGainDb (settings, sampleRate) / 20.0f) : 1.0f;
             }
 
@@ -733,8 +1055,15 @@ namespace ms::dsp::studioEq
             std::array<std::array<float, chunk>, 2> delayedDry {};
             int dryPos = 0, samplesSinceFir = 0;
             bool firDirty = false, wasLinear = false;
+            AdaptiveResonanceStage resStage;
+            bool wasResEnabled = false;
 
         public:
+            int copyResonanceCurve (float* destDb, int count) const noexcept
+            {
+                return settings.resEnabled ? resStage.copyCurve (destDb, count) : 0;
+            }
+
             int copyInput (float* dest, int count) const noexcept
             {
                 const auto filled = inputFilled.load (std::memory_order_relaxed);
@@ -775,7 +1104,7 @@ namespace ms::dsp::studioEq
 
     static_assert (dynFreqIndex == 4 + 2 * 2 + 3 * (bandCount - 2), "the dynamic band follows the seven bands");
     static_assert (freeBaseIndex == dynReleaseIndex + 1, "the free bands follow the dynamic band");
-    static_assert (linearPhaseIndex + 1 <= maxParams, "every Studio EQ parameter fits");
+    static_assert (resListenIndex + 1 <= maxParams, "every Studio EQ parameter fits");
 
     Settings Settings::fromValues (const std::vector<float>& values)
     {
@@ -818,6 +1147,15 @@ namespace ms::dsp::studioEq
         s.matchLevel = value (matchLevelIndex) >= 0.5f;
         s.hearChange = value (hearChangeIndex) >= 0.5f;
         s.linearPhase = value (linearPhaseIndex) >= 0.5f;
+        s.resEnabled = value (resEnabledIndex) >= 0.5f;
+        s.resLowHz = value (resLowHzIndex);
+        s.resHighHz = value (resHighHzIndex);
+        s.resSens = value (resSensIndex);
+        s.resMaxCutDb = value (resMaxCutIndex);
+        s.resAttackMs = value (resAttackIndex);
+        s.resReleaseMs = value (resReleaseIndex);
+        s.resTransientProtect = value (resTransientIndex);
+        s.resListen = value (resListenIndex) >= 0.5f;
         return s;
     }
 
@@ -924,5 +1262,11 @@ namespace ms::dsp::studioEq
     {
         const auto* eq = dynamic_cast<const StudioEqEffect*> (&fx);
         return eq != nullptr && dest != nullptr && count > 0 ? eq->copyInput (dest, count) : 0;
+    }
+
+    int readResonanceCurve (const Effect& fx, float* destDb, int count) noexcept
+    {
+        const auto* eq = dynamic_cast<const StudioEqEffect*> (&fx);
+        return eq != nullptr && destDb != nullptr && count > 0 ? eq->copyResonanceCurve (destDb, count) : 0;
     }
 }

@@ -4765,6 +4765,62 @@ namespace ms::app
             studio.changed();
         }
 
+        // F06 · Adaptive Resonance Control (ADR-0157): Studio EQ with active resonance mode & live dynamic notch curve.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            studio.project() = model::Project();
+            studio.project().bpm = 120.0;
+            const auto trId = studio.project().addTrack ("Lead Vocal", model::TrackKind::audio);
+            const auto* tr = studio.project().findTrack (trId);
+            const int ch = tr != nullptr ? tr->mixerChannel : 0;
+            const auto eqId = studio.project().addEffect (ch, "studioEq", "Mr Studio EQ");
+            if (auto* fx = studio.project().findEffect (eqId))
+            {
+                fx->params["b1Shape"] = 1.0f; // Bell
+                fx->params["b1Freq"]  = 250.0f;
+                fx->params["b1Gain"]  = -2.5f;
+                fx->params["b1Q"]     = 1.4f;
+                fx->params["resEnabled"]   = 1.0f;
+                fx->params["resLowHz"]     = 500.0f;
+                fx->params["resHighHz"]    = 10000.0f;
+                fx->params["resSens"]      = 70.0f;
+                fx->params["resMaxCut"]    = 9.0f;
+                fx->params["resAttack"]    = 25.0f;
+                fx->params["resRelease"]   = 140.0f;
+                fx->params["resTransient"] = 70.0f;
+            }
+            studio.changed();
+
+            // Simulate narrow sweeping resonance peaks around 2.8 kHz and 5.4 kHz for preview curve
+            std::vector<float> curve (static_cast<size_t> (dsp::studioEq::resCurvePoints), 0.0f);
+            for (int i = 0; i < dsp::studioEq::resCurvePoints; ++i)
+            {
+                const double frac = static_cast<double> (i) / static_cast<double> (dsp::studioEq::resCurvePoints - 1);
+                const double hz = 20.0 * std::pow (1000.0, frac);
+                const double d1 = std::log2 (hz / 2800.0);
+                const double d2 = std::log2 (hz / 5400.0);
+                curve[static_cast<size_t> (i)] = static_cast<float> (-8.2 * std::exp (-d1 * d1 / 0.015)
+                                                                     -5.4 * std::exp (-d2 * d2 / 0.012));
+            }
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                StudioEqView view (studio, eqId);
+                view.setSize (StudioEqView::defaultWidth, StudioEqView::defaultHeight);
+                view.setPreviewResonanceCurve (curve);
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot (juce::String ("115-adaptive-resonance-") + id);
+                removeChildComponent (&view);
+            }
+
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }

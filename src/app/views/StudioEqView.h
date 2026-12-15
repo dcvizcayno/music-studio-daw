@@ -54,6 +54,7 @@ namespace ms::app
         void selectBand (int slot) { selected = slot; repaint(); }
         void setHover (juce::Point<float> p) { hoverPoint = p; repaint(); }
         void setRange (int index);
+        void setPreviewResonanceCurve (const std::vector<float>& curveDb);
         [[nodiscard]] const std::vector<HotSpot>& hotSpots() const { return spots; }
         /** Adds a dip at a hot spot as a new free band; false when every band is in use. */
         bool addDipAt (const HotSpot&);
@@ -83,6 +84,7 @@ namespace ms::app
         void edited (bool checkpointFirst);
 
         [[nodiscard]] juce::Rectangle<float> plotArea() const;
+        [[nodiscard]] juce::Rectangle<int> resonanceBarArea() const;
         [[nodiscard]] juce::Rectangle<int> stripArea() const;
         [[nodiscard]] float xFor (double hz) const;
         [[nodiscard]] double hzFor (float x) const;
@@ -116,7 +118,13 @@ namespace ms::app
 
         // Header controls
         ui::PillToggle watchButton { "Watch", ui::colour::accent }, hearButton { "Hear the change", ui::colour::warning },
-                       matchButton { "Match level", ui::colour::accent }, linearButton { "Linear phase", ui::colour::accent };
+                       matchButton { "Match level", ui::colour::accent }, linearButton { "Linear phase", ui::colour::accent },
+                       resonanceButton { "Resonance", ui::colour::accent };
+        // F06 · Adaptive Resonance Control bar (visible when resEnabled is ON)
+        juce::ComboBox resLowBox, resHighBox, resSensBox, resCapBox, resAtkBox, resRelBox, resTransBox;
+        ui::PillToggle resListenButton { "Listen Removed", ui::colour::warning };
+        std::array<float, dsp::studioEq::resCurvePoints> resCurveDb {};
+        bool resPreviewOverride = false;
         std::unique_ptr<ui::Segmented> rangeBar;
         juce::Slider amountSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
         juce::TextButton presetsButton { "Presets" };

@@ -42,7 +42,7 @@ namespace
 TEST_CASE ("Studio EQ parameters: layout, ids and ranges", "[dsp][studioEq]")
 {
     const auto& specs = studioEq::specs();
-    REQUIRE (specs.size() == 89);
+    REQUIRE (specs.size() == 98);
     CHECK (std::string (specs[static_cast<size_t> (studioEq::freeTimingIndex (0))].id) == "b1Timing");
     CHECK (std::string (specs[static_cast<size_t> (studioEq::linearPhaseIndex)].id) == "linearPhase");
     CHECK (specs[static_cast<size_t> (studioEq::linearPhaseIndex)].defaultValue == 0.0f);   // off in old songs
@@ -483,4 +483,212 @@ TEST_CASE ("Studio EQ linear phase re-designs off the audio thread and installs 
     }
 
     CHECK (sineGainDb (*fx, 1000.0) == Approx (9.0f).margin (0.5));
+}
+
+TEST_CASE ("F06 Adaptive Resonance - legacy defaults inactive, APDC exact on enable/bypass, removed signal complement", "[dsp][studioEq][f06]")
+{
+    // 1. Existing sessions without new params open with resEnabled = false and zero extra latency
+    const auto legacyValues = std::vector<float> (static_cast<size_t> (studioEq::linearPhaseIndex + 1), 0.0f);
+    const auto legacySettings = studioEq::Settings::fromValues (legacyValues);
+    CHECK_FALSE (legacySettings.resEnabled);
+    CHECK_FALSE (legacySettings.resListen);
+    CHECK (studioEq::specs()[static_cast<size_t> (studioEq::lowCutIndex)].id == std::string ("lowCut"));
+    CHECK (studioEq::specs()[static_cast<size_t> (studioEq::linearPhaseIndex)].id == std::string ("linearPhase"));
+    CHECK (studioEq::specs()[static_cast<size_t> (studioEq::resEnabledIndex)].id == std::string ("resEnabled"));
+
+    auto fx = eqWith (defaults());
+    CHECK (fx->latencySamples() == 0);
+
+    // 2. Enabling resEnabled reports exact resLatency (1024 smp); disabling returns to 0
+    fx->setParam (studioEq::resEnabledIndex, 1.0f);
+    CHECK (fx->latencySamples() == studioEq::resLatency);
+    fx->setParam (studioEq::linearPhaseIndex, 1.0f);
+    CHECK (fx->latencySamples() == studioEq::linearPhaseLatency + studioEq::resLatency);
+    fx->setParam (studioEq::linearPhaseIndex, 0.0f);
+    CHECK (fx->latencySamples() == studioEq::resLatency);
+
+    // Impulse alignment verification: peak lands at exact latencySamples() = 1024!
+    {
+        fx->setParam (studioEq::resSensIndex, 0.0f); // No cut on flat broadband impulse -> unity delay check
+        fx->reset();
+        constexpr int n = studioEq::resLatency * 3;
+        std::vector<float> l (n, 0.0f), r (n, 0.0f);
+        l[0] = r[0] = 1.0f;
+        for (int s = 0; s < n; s += 256)
+            fx->process (l.data() + s, r.data() + s, std::min (256, n - s), nullptr, nullptr, 120.0);
+        const auto peakIdx = std::max_element (l.begin(), l.end(), [] (float a, float b) { return std::fabs (a) < std::fabs (b); }) - l.begin();
+        CHECK (peakIdx == studioEq::resLatency);
+        CHECK (l[static_cast<size_t> (peakIdx)] == Approx (1.0f).margin (0.02f));
+    }
+
+    // 3. Removed-signal audition complement: processed + removed == dryDelayed (< 1e-4)
+    {
+        auto vWet = defaults();
+        vWet[static_cast<size_t> (studioEq::resEnabledIndex)] = 1.0f;
+        vWet[static_cast<size_t> (studioEq::resSensIndex)] = 85.0f;
+        vWet[static_cast<size_t> (studioEq::resMaxCutIndex)] = 9.0f;
+        auto vRem = vWet;
+        vRem[static_cast<size_t> (studioEq::resListenIndex)] = 1.0f;
+
+        auto fxWet = eqWith (vWet);
+        auto fxRem = eqWith (vRem);
+
+        constexpr double sr = 48000.0;
+        constexpr int n = 24000;
+        std::vector<float> inL (n), inR (n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            const float x = static_cast<float> (0.20 * std::sin (2.0 * std::numbers::pi * 300.0 * t)
+                                              + 0.35 * std::sin (2.0 * std::numbers::pi * 2800.0 * t));
+            inL[static_cast<size_t> (i)] = x;
+            inR[static_cast<size_t> (i)] = x;
+        }
+        auto wetL = inL, wetR = inR;
+        auto remL = inL, remR = inR;
+        for (int s = 0; s < n; s += 256)
+        {
+            const int cnt = std::min (256, n - s);
+            fxWet->process (wetL.data() + s, wetR.data() + s, cnt, nullptr, nullptr, 120.0);
+            fxRem->process (remL.data() + s, remR.data() + s, cnt, nullptr, nullptr, 120.0);
+        }
+
+        float maxErr = 0.0f;
+        for (int i = studioEq::resLatency; i < n; ++i)
+        {
+            const float expected = inL[static_cast<size_t> (i - studioEq::resLatency)];
+            const float sum = wetL[static_cast<size_t> (i)] + remL[static_cast<size_t> (i)];
+            maxErr = std::max (maxErr, std::abs (sum - expected));
+        }
+        CHECK (maxErr < 1.0e-4f);
+
+        // Lock-free telemetry curve reflects active attenuation around 2.8 kHz
+        std::array<float, studioEq::resCurvePoints> curve {};
+        REQUIRE (studioEq::readResonanceCurve (*fxWet, curve.data(), static_cast<int> (curve.size())) == studioEq::resCurvePoints);
+        const float minCurveDb = *std::min_element (curve.begin(), curve.end());
+        CHECK (minCurveDb < -2.0f);
+        CHECK (minCurveDb >= -9.05f); // Strictly within 9 dB cap
+    }
+
+    // Disabling returns latency to 0
+    fx->setParam (studioEq::resEnabledIndex, 0.0f);
+    CHECK (fx->latencySamples() == 0);
+}
+
+TEST_CASE ("F06 Adaptive Resonance - tracks sweeping narrow peak better than fixed notch, honors cap, preserves consonants/pick/vibrato", "[dsp][studioEq][f06]")
+{
+    constexpr double sr = 48000.0;
+    constexpr int n = static_cast<int> (sr * 2.0);
+
+    // Build vocal/guitar signal with narrow harsh resonance sweeping continuously 1500 Hz -> 4500 Hz
+    std::vector<float> base (n, 0.0f), resTone (n, 0.0f), mixed (n, 0.0f);
+    double phase = 0.0;
+    for (int i = 0; i < n; ++i)
+    {
+        const double t = static_cast<double> (i) / sr;
+        // Vocal fundamental with 5.5 Hz vibrato (±4%) at 240 Hz (below resLowHz = 500 Hz)
+        const double vibPhase = 2.0 * std::numbers::pi * 240.0 * t + 0.6 * std::sin (2.0 * std::numbers::pi * 5.5 * t);
+        base[static_cast<size_t> (i)] = static_cast<float> (0.14 * std::sin (vibPhase));
+        // Sweeping harsh peak 1500 -> 4500 Hz
+        const double fSweep = 1500.0 + 3000.0 * (t / 2.0);
+        phase += 2.0 * std::numbers::pi * fSweep / sr;
+        resTone[static_cast<size_t> (i)] = static_cast<float> (0.35 * std::sin (phase));
+        mixed[static_cast<size_t> (i)] = base[static_cast<size_t> (i)] + resTone[static_cast<size_t> (i)];
+    }
+
+    // 1. Adaptive Resonance (cap = 6 dB, low = 500 Hz, high = 10 kHz, sens = 80%)
+    auto vAdap = defaults();
+    vAdap[static_cast<size_t> (studioEq::resEnabledIndex)]   = 1.0f;
+    vAdap[static_cast<size_t> (studioEq::resLowHzIndex)]     = 500.0f;
+    vAdap[static_cast<size_t> (studioEq::resHighHzIndex)]    = 10000.0f;
+    vAdap[static_cast<size_t> (studioEq::resSensIndex)]      = 80.0f;
+    vAdap[static_cast<size_t> (studioEq::resMaxCutIndex)]    = 6.0f;
+    vAdap[static_cast<size_t> (studioEq::resAttackIndex)]    = 15.0f;
+    vAdap[static_cast<size_t> (studioEq::resReleaseIndex)]   = 100.0f;
+    vAdap[static_cast<size_t> (studioEq::resTransientIndex)] = 85.0f;
+    auto fxAdap = eqWith (vAdap);
+
+    // 2. Static fixed notch at 1800 Hz for comparison
+    auto vNotch = withFree (0, studioEq::Shape::notch, 1800.0f, -12.0f, 8.0f);
+    auto fxNotch = eqWith (vNotch);
+
+    auto adapL = mixed, adapR = mixed;
+    auto notchL = mixed, notchR = mixed;
+    for (int s = 0; s < n; s += 256)
+    {
+        const int cnt = std::min (256, n - s);
+        fxAdap->process (adapL.data() + s, adapR.data() + s, cnt, nullptr, nullptr, 120.0);
+        fxNotch->process (notchL.data() + s, notchR.data() + s, cnt, nullptr, nullptr, 120.0);
+    }
+
+    // Measure late sweep (1.0..1.9 s, where peak has swept across 3000..4350 Hz, far past the static 1800 Hz notch)
+    auto rmsWindow = [] (const std::vector<float>& x, int a, int b)
+    {
+        double s = 0.0;
+        for (int i = a; i < b; ++i) s += static_cast<double> (x[static_cast<size_t> (i)]) * static_cast<double> (x[static_cast<size_t> (i)]);
+        return static_cast<float> (std::sqrt (s / static_cast<double> (b - a)));
+    };
+    const int w0 = static_cast<int> (1.0 * sr) + studioEq::resLatency;
+    const int w1 = static_cast<int> (1.9 * sr);
+    const float dryRms   = rmsWindow (mixed,  w0 - studioEq::resLatency, w1 - studioEq::resLatency);
+    const float adapRms  = rmsWindow (adapL,  w0, w1);
+    const float notchRms = rmsWindow (notchL, w0 - studioEq::resLatency, w1 - studioEq::resLatency);
+
+    const float adapDropDb  = 20.0f * std::log10 ((dryRms + 1.0e-7f) / (adapRms + 1.0e-7f));
+    const float notchDropDb = 20.0f * std::log10 ((dryRms + 1.0e-7f) / (notchRms + 1.0e-7f));
+
+    // Adaptive tracks the moving peak far better than the fixed notch, and strictly obeys the 6 dB cap!
+    CHECK (adapDropDb > 3.5f);
+    CHECK (adapDropDb > notchDropDb + 3.0f);
+    CHECK (adapDropDb <= 6.3f);
+
+    // 3. Broadband consonant ('s' noise) + guitar pick attack + vocal vibrato survive cleanly (< 1.5 dB change)
+    {
+        auto fxClean = eqWith (vAdap);
+        std::vector<float> testSig (static_cast<size_t> (sr * 1.2), 0.0f);
+        std::uint32_t rng = 0xF06123u;
+        // Vibrato vowel 0.0..0.4 s
+        for (int i = 0; i < static_cast<int> (0.4 * sr); ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            testSig[static_cast<size_t> (i)] = static_cast<float> (0.25 * std::sin (2.0 * std::numbers::pi * 240.0 * t + 0.6 * std::sin (2.0 * std::numbers::pi * 5.5 * t)));
+        }
+        // Broadband consonant 's' 0.45..0.65 s
+        float prev = 0.0f;
+        for (int i = static_cast<int> (0.45 * sr); i < static_cast<int> (0.65 * sr); ++i)
+        {
+            rng = rng * 1664525u + 1013904223u;
+            const float wn = (static_cast<float> ((rng >> 8) & 0xFFFFu) / 32768.0f) - 1.0f;
+            const float hp = wn - 0.85f * prev;
+            prev = wn;
+            testSig[static_cast<size_t> (i)] = 0.20f * hp;
+        }
+        // Guitar pick attack transient at 0.80 s (20 ms sharp burst)
+        for (int i = 0; i < static_cast<int> (0.020 * sr); ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            const double env = std::exp (-t * 150.0);
+            testSig[static_cast<size_t> (static_cast<int> (0.80 * sr) + i)] = static_cast<float> (0.50 * env * std::sin (2.0 * std::numbers::pi * 2600.0 * t));
+        }
+
+        auto outL = testSig, outR = testSig;
+        for (size_t s = 0; s < testSig.size(); s += 256)
+        {
+            const int cnt = static_cast<int> (std::min<size_t> (256, testSig.size() - s));
+            fxClean->process (outL.data() + s, outR.data() + s, cnt, nullptr, nullptr, 120.0);
+        }
+
+        auto checkPreserved = [&] (double t0, double t1, float maxDropDb)
+        {
+            const int a = static_cast<int> (t0 * sr);
+            const int b = static_cast<int> (t1 * sr);
+            const float rIn  = rmsWindow (testSig, a, b);
+            const float rOut = rmsWindow (outL, a + studioEq::resLatency, b + studioEq::resLatency);
+            const float diffDb = std::abs (20.0f * std::log10 ((rOut + 1.0e-7f) / (rIn + 1.0e-7f)));
+            CHECK (diffDb < maxDropDb);
+        };
+        checkPreserved (0.10, 0.35, 0.5f);  // Vocal vibrato preserved
+        checkPreserved (0.47, 0.62, 1.5f);  // Broadband consonant preserved
+        checkPreserved (0.80, 0.818, 2.0f); // Guitar pick transient preserved
+    }
 }
