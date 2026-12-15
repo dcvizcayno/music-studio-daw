@@ -1062,6 +1062,27 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Ambiguous pitch, unvoiced sibilants and silent pauses are skipped cleanly without pitching noise bursts or leaving clicks at voiced boundaries.
 
+## DR Room Tail Reduction - Mr DeReverb (F04)
+
+### DR-01 · Decay estimation, late tail reduction, direct-sound preservation and removed-sound audition
+
+**P0 | Setup.** Stereo vocal phrase (`44.1 / 48 / 96 kHz`) with a known simulated room tail (`RT60 ~ 0.70 s`). Open **Audio Editor** and click **DeReverb** (or **Process > Mr DeReverb...**).
+
+1. Verify automatic decay estimation reports the room tail (`Est. RT60` in seconds and confidence percentage) without using stationary noise profiling.
+2. Preview **Mr DeReverb** (`Reduction`, `Dry blend`) and click **Removed** to audition the isolated room tail. Measure late tail attenuation vs direct syllable change and verify `processed + removed == dry`.
+3. Click **Apply** and cycle `Ctrl+Z` / `Ctrl+Y` three times.
+
+**Pass when** Late room tail energy drops measurably (`> 5.5 dB` at high reduction) while direct syllables stay within `1.5 dB`, `processed + removed == dry` (`< 1e-5`), `Dry blend = 100%` is bit-identical to input, copy-on-write leaves the original WAV untouched, and Undo/Redo restores the exact original recording.
+
+### DR-02 · Dry/uncertain invariance, held vowels, soft consonants and clipped boundaries
+
+**P0 | Setup.** Four fixtures: (a) already-dry vocal phrase, (b) stationary broadband noise, (c) sustained held vowel + soft consonant burst, and (d) phrase with hard-clipped peaks touching sample `0` and end-of-file.
+
+1. Run **Mr DeReverb** with conservative defaults on (a) and (b), and with active reduction on (c) and (d).
+2. Listen for metallic or hollow artifacts on held vowels and consonants (human listening check recommended in addition to automated RMS/null metrics).
+
+**Pass when** Already-dry takes and stationary noise are flagged `Dry / uncertain` and left unchanged (`0.0` delta), held vowels (`< 0.8 dB`) and soft consonants (`< 1.5 dB`) survive intact, clipped/boundary selections reconstruct cleanly with finite values, and samples outside a sub-range selection remain bit-identical.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

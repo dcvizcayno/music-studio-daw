@@ -253,6 +253,10 @@ namespace ms::app
         core::Result applySpectralRepair (model::Id clipId, const dsp::spectralRepair::Request&,
                                           bool everyClipOfFile = false,
                                           dsp::spectralRepair::Report* reportOut = nullptr);
+        /** F04 · Room Tail Reduction — Mr DeReverb (ADR-0155): reversible copy-on-write room tail edit with 1-step Undo. */
+        core::Result applyDeReverb (model::Id clipId, const dsp::deReverb::Request&,
+                                    bool everyClipOfFile = false,
+                                    dsp::deReverb::Report* reportOut = nullptr);
         /** How many other audio clips play this clip's file. */
         [[nodiscard]] int otherClipsUsingFile (model::Id clipId) const;
         /** Writes the clip gain or its fades into a new file and resets them (one undo step). */

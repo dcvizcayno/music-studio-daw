@@ -775,4 +775,71 @@ namespace ms::app
             *written = target;
         return core::Result::success();
     }
+
+    // F04 · Room Tail Reduction — Mr DeReverb (ADR-0155) ------------------------------
+    core::Result applyDeReverb (const juce::AudioBuffer<float>& source, double sampleRate,
+                                const dsp::deReverb::Request& request,
+                                juce::AudioBuffer<float>& output,
+                                dsp::deReverb::Report* reportOut,
+                                const std::atomic<bool>* cancel)
+    {
+        const int ch = source.getNumChannels();
+        const int n = source.getNumSamples();
+        if (ch <= 0 || n <= 0)
+            return core::Result::failure ("Audio buffer is empty.");
+
+        output.setSize (ch, n, false, true, true);
+        std::vector<const float*> inPtrs (static_cast<size_t> (ch));
+        std::vector<float*> outPtrs (static_cast<size_t> (ch));
+        for (int c = 0; c < ch; ++c)
+        {
+            inPtrs[static_cast<size_t> (c)] = source.getReadPointer (c);
+            outPtrs[static_cast<size_t> (c)] = output.getWritePointer (c);
+        }
+
+        const auto rep = dsp::deReverb::process (inPtrs, outPtrs, n, sampleRate, request, cancel);
+        if (reportOut != nullptr)
+            *reportOut = rep;
+        if (! rep.ok)
+            return core::Result::failure (rep.error.empty() ? "Mr DeReverb failed." : rep.error);
+        return core::Result::success();
+    }
+
+    std::string deReverbOperationLabel (const dsp::deReverb::Request& request)
+    {
+        if (request.removedOnly)
+            return "Mr DeReverb removed tail";
+        const int pct = static_cast<int> (std::lround (std::clamp (request.reduction, 0.0f, 1.0f) * 100.0f));
+        return "Mr DeReverb " + std::to_string (pct) + "%";
+    }
+
+    core::Result editAudioClipDeReverb (model::Clip& clip, const dsp::deReverb::Request& request,
+                                        const juce::File& folder,
+                                        dsp::deReverb::Report* reportOut,
+                                        juce::File* written)
+    {
+        if (clip.kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip.");
+        const juce::File source (juce::String::fromUTF8 (clip.audioFile.c_str()));
+        if (! source.existsAsFile())
+            return core::Result::failure ("Source audio file is missing.");
+
+        juce::AudioBuffer<float> audio;
+        double rate = 0.0;
+        if (auto r = readAudioFile (source, audio, rate); ! r.ok())
+            return r;
+
+        juce::AudioBuffer<float> processed;
+        if (auto r = applyDeReverb (audio, rate, request, processed, reportOut); ! r.ok())
+            return r;
+
+        const auto target = folder.getNonexistentChildFile (editBaseName (source) + "_dereverb", ".wav", true);
+        if (auto r = writeFloatWav (target, processed, rate); ! r.ok())
+            return r;
+
+        clip.audioFile = target.getFullPathName().toStdString();
+        if (written != nullptr)
+            *written = target;
+        return core::Result::success();
+    }
 }

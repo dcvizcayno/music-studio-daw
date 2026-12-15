@@ -1327,6 +1327,47 @@ namespace ms::app
         return result;
     }
 
+    core::Result Studio::applyDeReverb (model::Id clipId, const dsp::deReverb::Request& request,
+                                        bool everyClipOfFile, dsp::deReverb::Report* reportOut)
+    {
+        const auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip for Mr DeReverb.");
+        if (clip->takeGroup != model::invalidId)
+            return core::Result::failure ("Flatten takes (Takes tab) before applying Mr DeReverb.");
+
+        const auto oldFile = clip->audioFile;
+        auto edited = *clip;
+        auto result = editAudioClipDeReverb (edited, request, audioEditsFolder(), reportOut);
+        if (! result.ok())
+        {
+            setMessage (juce::String::fromUTF8 (result.message().c_str()));
+            return result;
+        }
+        keepTempoMatchAfterEdit (edited);
+        const auto step = deReverbOperationLabel (request);
+        edited.noteProcessing (step);
+        checkpoint();
+        *song.findClip (clipId) = edited;
+        int others = 0;
+        if (everyClipOfFile)
+            for (auto& track : song.tracks)
+                for (auto& c : track.clips)
+                    if (c.id != clipId && c.kind == model::ClipKind::audio && c.takeGroup == model::invalidId && c.audioFile == oldFile)
+                    {
+                        c.audioFile = edited.audioFile;
+                        c.noteProcessing (step);
+                        keepTempoMatchAfterEdit (c);
+                        ++others;
+                    }
+        clearPitchTuneAudition();
+        changed();
+        setMessage (juce::String::fromUTF8 (step.c_str()) + " applied"
+                    + (others > 0 ? " (" + juce::String (others + 1) + " clips)" : juce::String())
+                    + ". Original audio preserved (Ctrl+Z undoes).");
+        return result;
+    }
+
     juce::File Studio::pitchAnalysisCacheFolder()
     {
         return SessionRecovery::defaultFolder().getSiblingFile ("Cache").getChildFile ("pitch-analysis");

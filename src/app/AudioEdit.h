@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ms/core/Result.h>
+#include <ms/dsp/DeReverb.h>
 #include <ms/dsp/SpectralRepair.h>
 #include <ms/model/Project.h>
 
@@ -141,4 +142,22 @@ namespace ms::app
 
     /** Human-readable processing chip label for a spectral repair operation (e.g. "Spectral attenuate -24 dB"). */
     [[nodiscard]] std::string spectralOperationLabel (const dsp::spectralRepair::Request& request);
+
+    /** F04 · Room Tail Reduction — Mr DeReverb (ADR-0155): applies reversible room-tail
+        reduction (or exact removed-sound audition) to an in-memory buffer with stereo alignment. */
+    [[nodiscard]] core::Result applyDeReverb (const juce::AudioBuffer<float>& source, double sampleRate,
+                                              const dsp::deReverb::Request& request,
+                                              juce::AudioBuffer<float>& output,
+                                              dsp::deReverb::Report* reportOut = nullptr,
+                                              const std::atomic<bool>* cancel = nullptr);
+
+    /** Writes a copy-on-write 32-bit float WAV for a Mr DeReverb treatment and points `clip` at it
+        (preserving the original recording, clip offset, length, and fades). */
+    [[nodiscard]] core::Result editAudioClipDeReverb (model::Clip& clip, const dsp::deReverb::Request& request,
+                                                      const juce::File& folder,
+                                                      dsp::deReverb::Report* reportOut = nullptr,
+                                                      juce::File* written = nullptr);
+
+    /** Human-readable processing chip label for Mr DeReverb (e.g. "Mr DeReverb 50%"). */
+    [[nodiscard]] std::string deReverbOperationLabel (const dsp::deReverb::Request& request);
 }

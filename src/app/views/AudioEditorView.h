@@ -2,6 +2,7 @@
 
 #include "ViewUtils.h"
 
+#include <ms/dsp/DeReverb.h>
 #include <ms/dsp/SpectralRepair.h>
 
 namespace ms::app
@@ -31,6 +32,8 @@ namespace ms::app
         void setSelection (double fromSeconds, double toSeconds);
         /** Opens Spectral Repair spectrogram mode with a rectangular selection (for screenshots and tests). */
         void openSpectralRepairForPreview (double fromSeconds, double toSeconds, float lowHz, float highHz);
+        /** Opens Mr DeReverb room-tail reduction bar and estimates decay (for screenshots and tests). */
+        void openDeReverbForPreview();
 
     private:
         void projectChanged() override { refresh(); }
@@ -57,6 +60,14 @@ namespace ms::app
         void stopSpectralPreview();
         void applySpectral();
         void clearSpectralSelection();
+
+        // F04 · Room Tail Reduction — Mr DeReverb (ADR-0155)
+        [[nodiscard]] juce::Rectangle<int> deReverbBarArea() const;
+        [[nodiscard]] dsp::deReverb::Request buildDeReverbRequest (bool removedOnly) const;
+        void estimateDeReverb();
+        void previewDeReverb (bool removedOnly);
+        void stopDeReverbPreview();
+        void applyDeReverb();
 
         void run (AudioEdit op, float amount = 0.0f);
         void cut();
@@ -99,7 +110,7 @@ namespace ms::app
                          normalizeButton { "Normalize" }, reverseButton { "Reverse" }, invertButton { "Invert" },
                          gainButton { "Gain" }, fitButton { "Fit" },
                          processButton { "Process" }, clipButton { "Clip" }, playButton { "Play" }, splitButton { "L/R" },
-                         spectralButton { "Spectral" };
+                         spectralButton { "Spectral" }, deReverbButton { "DeReverb" };
         juce::ComboBox curveBox, snapBox;
 
         // F02 · Spectral Repair controls & state (ADR-0153)
@@ -126,6 +137,18 @@ namespace ms::app
         juce::ComboBox specToolBox, specOpBox, specAttenBox, specFeatherBox;
         juce::TextButton specPreviewBtn { "Preview" }, specRemovedBtn { "Removed" },
                          specApplyBtn { "Apply" }, specClearBtn { "Clear" };
+
+        // F04 · Room Tail Reduction — Mr DeReverb controls & state (ADR-0155)
+        bool deReverbMode = false;
+        bool deReverbPreviewActive = false;
+        bool deReverbPreviewRemoved = false;
+        juce::File deReverbPreviewFile;
+        dsp::deReverb::DecayEstimate deReverbEstimate;
+        std::string deReverbEstimateFile;
+        juce::String deReverbStatus;
+        juce::ComboBox deRevRedBox, deRevDryBox;
+        juce::TextButton deRevEstBtn { "Estimate" }, deRevPrevBtn { "Preview" },
+                         deRevRemBtn { "Removed" }, deRevApplyBtn { "Apply" };
 
         juce::String emptyText;
 
