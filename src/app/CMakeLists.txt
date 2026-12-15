@@ -93,6 +93,12 @@ juce_add_binary_data(ms_app_fonts
         ${PROJECT_SOURCE_DIR}/resources/fonts/InstrumentSerif-Regular.ttf
         ${PROJECT_SOURCE_DIR}/resources/fonts/Bravura.otf)
 
+# Shared Add Effect call-out picker (ADR-0042, ADR-0167), linked by MusicStudio and its UI regression tests.
+add_library(ms_effect_picker STATIC Theme.cpp views/EffectPicker.cpp)
+target_include_directories(ms_effect_picker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_effect_picker PUBLIC ms_dsp ms_engine_juce ms_model ms_juce PRIVATE ms_app_fonts)
+ms_enable_warnings(ms_effect_picker)
+
 juce_add_gui_app(MusicStudio
     PRODUCT_NAME "Music Studio"
     COMPANY_NAME "Danyel OZ"
@@ -111,7 +117,6 @@ target_sources(MusicStudio PRIVATE
     StudioLaunch.cpp
     StudioProject.cpp
     StudioChains.cpp
-    Theme.cpp
     ui/LookAndFeel.cpp
     ui/Widgets.cpp
     ui/InstrumentIcons.cpp
@@ -146,7 +151,6 @@ target_sources(MusicStudio PRIVATE
     views/MrUtilityView.cpp
     views/MrVocalRiderView.cpp
     views/StudioEqView.cpp
-    views/EffectPicker.cpp
     views/InstrumentPicker.cpp
     views/ExportDialog.cpp
     views/SongInfoDialog.cpp
@@ -188,7 +192,7 @@ target_sources(MusicStudio PRIVATE
     views/PluckedStringEditor.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
+target_link_libraries(MusicStudio PRIVATE ms_effect_picker ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
 
 # Build identity shown in About, the log and --version, so a tester can tell which build a
 # package holds. CI passes the commit; a local build asks git, or says "local".
