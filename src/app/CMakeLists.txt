@@ -174,6 +174,7 @@ target_sources(MusicStudio PRIVATE
     views/AssistantPanel.cpp
     views/AudioEditorView.cpp
     views/BrowserPanel.cpp
+    views/CommandPaletteDialog.cpp
     views/PluginPicker.cpp
     views/EffectEditor.cpp
     views/MrAmpView.cpp
@@ -234,6 +235,7 @@ target_sources(MusicStudio PRIVATE
     views/VideoViews.cpp
     views/ScoreView.cpp
     views/SetupWindow.cpp
+    views/ShortcutsPage.cpp
     views/TakesView.cpp
     views/TransportBar.cpp
     views/MrSpectralDelayView.cpp

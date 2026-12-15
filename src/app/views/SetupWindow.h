@@ -22,12 +22,13 @@ namespace ms::app
     class SetupWindow final : public juce::DocumentWindow
     {
     public:
-        enum class Page { audio, midi, files, thirdPartyPlugins, localAi };
+        enum class Page { audio, midi, files, thirdPartyPlugins, localAi, shortcuts };
 
         struct Hooks
         {
             std::function<void()> foldersChanged;           ///< rescan the Browser and plugins
             std::function<void()> openCoProducerSettings;   ///< the co-producer's own dialog
+            std::function<void()> shortcutsChanged;         ///< refresh menus, tooltips and status bar (ADR-0182)
         };
 
         SetupWindow (Studio&, juce::PropertiesFile& settings, Hooks);

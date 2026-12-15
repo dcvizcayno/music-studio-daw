@@ -573,6 +573,11 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 
 - **MODIFIED:** `src/engine-juce/include/ms/engine/MidiInputQueue.h`, `src/engine-juce/include/ms/engine/EngineProcessor.h/.cpp` (hardware MIDI timestamp preservation & intra-block sample offset stamping), `src/model/include/ms/model/Articulations.h/.cpp` (`maxNegativeLookaheadMs`, `requiredPreRollMs`, `render(..., lookaheadMs)`), `src/engine-juce/src/project/ProjectPlayer.cpp` (bar-1 articulation negative-delay PDC lookahead integration), `tests/engine/MidiInputQueueTests.cpp`, `tests/engine/EngineProcessorTests.cpp`, `tests/model/ArticulationsTests.cpp`, `docs/DECISIONS.md` (`ADR-0177`), `docs/HANDOFF.md`.
 
+### 4.45 BL-2 · Command Palette (`Ctrl+K`) & Keyboard Shortcut Editor (`ADR-0182`, `feat/bl-2-command-palette-shortcuts`)
+
+- **ADDED (4 files):** `src/app/views/CommandPaletteDialog.h/.cpp` (searchable `Ctrl+K` / `Cmd+K` modal overlay with category pills, fuzzy title match highlighting, and live shortcut badges), `src/app/views/ShortcutsPage.h/.cpp` (`Setup > Shortcuts` editor with filter/scope boxes, live `"Rebind..."` key capture, live conflict warning banner, per-action `"Reset"`, and `"Reset All to Defaults"`).
+- **MODIFIED:** `src/app/KeyMap.h/.cpp` (customizable override layer with `detectConflict`, `setOverride`, `clearOverride`, `resetAllOverrides`, JSON `shortcuts.json` persistence, `Action::commandPalette` on `Ctrl+K`/`Cmd+K`, and fuzzy palette search/ranking engine), `src/app/SetupSettings.h/.cpp` (`shortcutsOverridesFile()`), `src/app/views/SetupWindow.h/.cpp` (`Page::shortcuts` rail entry and `shortcutsChanged` hook), `src/app/views/TransportBar.h` (`refreshShortcuts()`), `src/app/MainComponent.h/.cpp` (`Ctrl+K` wiring, `View`/`Help > Command Palette...`, `Setup > Shortcuts...`, full command catalog dispatch), `src/app/CMakeLists.txt`, `tests/app/KeyMapTests.cpp` (`[bl-2][keys]`), `docs/DECISIONS.md` (`ADR-0182`), `docs/HANDOFF.md`.
+
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)
