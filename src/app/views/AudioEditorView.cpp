@@ -1390,7 +1390,7 @@ namespace ms::app
             studio.clearPitchTuneAudition();
             if (specPreviewFile.existsAsFile())
                 specPreviewFile.deleteFile();
-            specPreviewFile = {};
+            specPreviewFile = juce::File();
             updateButtons();
             repaint();
         }
