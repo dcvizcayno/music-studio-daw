@@ -116,6 +116,8 @@ namespace ms::app
         void nextEmptyPattern();
         void saveNewVersion();
         void saveZipped();
+        void exportDawProjectFile();
+        void importDawProjectFile();
         [[nodiscard]] juce::PopupMenu historyMenu();
         void saveTemplate();
         bool arrangementHidden = false, arrangementFull = false;
