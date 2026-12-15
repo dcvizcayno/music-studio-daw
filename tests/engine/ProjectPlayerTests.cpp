@@ -1,5 +1,6 @@
 #include <ms/dsp/MrAmp.h>
 #include <ms/dsp/MrMuComp.h>
+#include <ms/dsp/MrDiodeCrush.h>
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
@@ -2820,6 +2821,109 @@ TEST_CASE ("Mr MUComp external sidechain bus, disconnected fallback, automation 
         const float rmsBypass = measureRmsLate (rBypass);
         CHECK (rmsBypass == Catch::Approx (0.05f / std::sqrt (2.0f)).margin (0.008f));
     }
+
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Mr Di-ODECrush zero-latency playback, automation, and clickless power bypass in ProjectPlayer", "[player][diodecrush]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-diode-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+
+    // Write a 2-second 440 Hz stereo sine WAV at 0.7 amplitude (-3.1 dBFS)
+    const auto wavFile = folder.getChildFile ("tone440.wav");
+    {
+        constexpr int numFrames = static_cast<int> (sr * 2.0);
+        juce::AudioBuffer<float> buf (2, numFrames);
+        for (int i = 0; i < numFrames; ++i)
+        {
+            const float s = 0.7f * std::sin (2.0f * 3.14159265358979323846f * 440.0f * static_cast<float> (i) / static_cast<float> (sr));
+            buf.setSample (0, i, s);
+            buf.setSample (1, i, s);
+        }
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> out = wavFile.createOutputStream();
+        REQUIRE (out != nullptr);
+        auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions {}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (24));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, numFrames));
+    }
+
+    model::Project song;
+    song.bpm = 120.0;
+    song.loopEnabled = false;
+    song.mixer.resize (2);
+    song.mixer[0].volume = 1.0f;
+    song.mixer[1].name = "Drums";
+    song.mixer[1].volume = 1.0f;
+    const auto track = song.addTrack ("Drums");
+    song.findTrack (track)->mixerChannel = 1;
+    song.addAudioClip (track, wavFile.getFullPathName().toStdString(), 0.0, 4.0);
+
+    const auto fxId = song.addEffect (1, "mrDiodeCrush");
+    auto* fx = song.findEffect (fxId);
+    REQUIRE (fx != nullptr);
+    fx->params["ratio"]       = 4.0f;   // 6:1
+    fx->params["threshold"]   = -28.0f;
+    fx->params["attack"]      = 0.0f;   // 0.1 ms
+    fx->params["release"]     = 0.0f;   // 100 ms
+    fx->params["sc_filter"]   = 10.0f;
+    fx->params["makeup_gain"] = 0.0f;
+    fx->params["mix"]         = 1.0f;
+    fx->params["power"]       = 1.0f;
+
+    // Automate power Off at beat 1.0 (0.5 s) -> verify smooth de-click, VU reset to 0 dB, and dry level recovery
+    model::AutomationLane powerLane;
+    powerLane.id       = song.newId();
+    powerLane.target   = model::AutomationTarget::effectParam;
+    powerLane.channel  = 1;
+    powerLane.effectId = fxId;
+    powerLane.param    = "power";
+    powerLane.setPoint ({ 0.0,  1.0f });
+    powerLane.setPoint ({ 0.99, 1.0f });
+    powerLane.setPoint ({ 1.0,  0.0f });
+    song.automation.push_back (powerLane);
+
+    engine::ProjectPlayer player;
+    player.prepare (sr, block);
+    player.setProject (song);
+    REQUIRE (player.channelLatencySamples (1) == 0);
+    REQUIRE (player.outputLatencySamples() == 0);
+
+    const auto* liveFx = player.builtInEffect (fxId);
+    REQUIRE (liveFx != nullptr);
+    REQUIRE (liveFx->latencySamples() == 0);
+
+    player.setPlayheadBeat (0.0);
+    player.play();
+
+    // First 0.45 s: Power is On -> strong compression active
+    const auto activePart = render (player, static_cast<int> (0.45 * sr / block));
+    REQUIRE (activePart.finite());
+    const float grActive = liveFx->gainReductionDb();
+    CHECK (grActive < -10.0f);
+
+    // Cross beat 1.0 (0.5 s) through 0.9 s: Power automates Off -> smooth transition & VU resets to 0.0 dB
+    const auto bypassPart = render (player, static_cast<int> (0.45 * sr / block));
+    REQUIRE (bypassPart.finite());
+    CHECK (liveFx->gainReductionDb() == 0.0f);
+
+    // Measure peak in active compressed tail vs bypassed dry tail (bypassed dry is significantly louder)
+    float activePeak = 0.0f;
+    for (size_t i = activePart.left.size() / 2; i < activePart.left.size(); ++i)
+        activePeak = std::max (activePeak, std::fabs (activePart.left[i]));
+    float bypassPeak = 0.0f;
+    for (size_t i = bypassPart.left.size() / 2; i < bypassPart.left.size(); ++i)
+        bypassPeak = std::max (bypassPeak, std::fabs (bypassPart.left[i]));
+    CHECK (bypassPeak > activePeak * 1.8f);
+    CHECK (bypassPeak == Approx (0.7f).margin (0.05f));
+
+    // Check de-click across the power-off automation boundary (no hard step jump)
+    float maxJump = 0.0f;
+    for (size_t i = 1; i < bypassPart.left.size(); ++i)
+        maxJump = std::max (maxJump, std::fabs (bypassPart.left[i] - bypassPart.left[i - 1]));
+    CHECK (maxJump < 0.09f);
 
     folder.deleteRecursively();
 }

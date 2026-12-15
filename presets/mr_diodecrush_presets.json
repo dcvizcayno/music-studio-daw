@@ -1,0 +1,144 @@
+{
+  "plugin": "mrDiodeCrush",
+  "displayName": "Mr Di-ODECrush",
+  "schemaVersion": 1,
+  "readOnly": true,
+  "presets": [
+    {
+      "id": "mrDiodeCrushInitClean",
+      "name": "Init / Clean",
+      "group": "Default",
+      "readOnly": true,
+      "description": "Unity starting point with threshold at 0 dB for clean diode-bridge headroom and gentle transformer warmth.",
+      "params": {
+        "ratio": 1.0,
+        "threshold": 0.0,
+        "attack": 2.0,
+        "release": 4.0,
+        "sc_filter": 10.0,
+        "makeup_gain": 0.0,
+        "mix": 1.0,
+        "power": 1.0
+      }
+    },
+    {
+      "id": "mrDiodeCrushDrumBusPunch",
+      "name": "Drum Bus Punch",
+      "group": "Drums",
+      "readOnly": true,
+      "description": "Classic 3:1 diode-bridge punch with slow 30 ms attack, Auto 1 recovery, and 90 Hz sidechain filter for kick weight.",
+      "params": {
+        "ratio": 2.0,
+        "threshold": -16.0,
+        "attack": 3.0,
+        "release": 4.0,
+        "sc_filter": 90.0,
+        "makeup_gain": 4.0,
+        "mix": 1.0,
+        "power": 1.0
+      }
+    },
+    {
+      "id": "mrDiodeCrushParallelSmash",
+      "name": "Parallel Smash",
+      "group": "Drums",
+      "readOnly": true,
+      "description": "Heavy 6:1 fast-attack crush blended at 35% parallel mix for explosive drum density without losing transient snap.",
+      "params": {
+        "ratio": 4.0,
+        "threshold": -32.0,
+        "attack": 0.0,
+        "release": 0.0,
+        "sc_filter": 120.0,
+        "makeup_gain": 12.0,
+        "mix": 0.35,
+        "power": 1.0
+      }
+    },
+    {
+      "id": "mrDiodeCrushRoomMicExplode",
+      "name": "Room Mic Explode",
+      "group": "Drums",
+      "readOnly": true,
+      "description": "Aggressive 6:1 deep-threshold pumping that brings drum room ambience and cymbal sustain forward with vintage grit.",
+      "params": {
+        "ratio": 4.0,
+        "threshold": -38.0,
+        "attack": 1.0,
+        "release": 0.0,
+        "sc_filter": 80.0,
+        "makeup_gain": 15.0,
+        "mix": 1.0,
+        "power": 1.0
+      }
+    },
+    {
+      "id": "mrDiodeCrushBassCrush",
+      "name": "Bass Crush",
+      "group": "Bass",
+      "readOnly": true,
+      "description": "Firm 4:1 compression with 10 ms attack and 400 ms release to lock bass fundamentals with rich diode harmonics.",
+      "params": {
+        "ratio": 3.0,
+        "threshold": -22.0,
+        "attack": 2.0,
+        "release": 1.0,
+        "sc_filter": 60.0,
+        "makeup_gain": 5.5,
+        "mix": 1.0,
+        "power": 1.0
+      }
+    },
+    {
+      "id": "mrDiodeCrushVocalGrit",
+      "name": "Vocal Grit",
+      "group": "Vocals",
+      "readOnly": true,
+      "description": "Present 3:1 diode-bridge attitude with fast 1 ms transient catch, Auto 1 recovery, and 85% blend for forward vocals.",
+      "params": {
+        "ratio": 2.0,
+        "threshold": -18.0,
+        "attack": 1.0,
+        "release": 4.0,
+        "sc_filter": 110.0,
+        "makeup_gain": 4.5,
+        "mix": 0.85,
+        "power": 1.0
+      }
+    },
+    {
+      "id": "mrDiodeCrushGuitarBite",
+      "name": "Guitar Bite",
+      "group": "Guitars",
+      "readOnly": true,
+      "description": "Midrange-focused 3:1 compression with 140 Hz sidechain filter for crunchy rhythm guitars that cut through the mix.",
+      "params": {
+        "ratio": 2.0,
+        "threshold": -20.0,
+        "attack": 2.0,
+        "release": 1.0,
+        "sc_filter": 140.0,
+        "makeup_gain": 4.0,
+        "mix": 1.0,
+        "power": 1.0
+      }
+    },
+    {
+      "id": "mrDiodeCrushMixBusGlue",
+      "name": "Mix Bus Glue",
+      "group": "Mastering",
+      "readOnly": true,
+      "description": "Gentle 1.5:1 ratio with 30 ms attack and smooth Auto 2 dual-stage recovery for cohesive stereo bus sheen.",
+      "params": {
+        "ratio": 0.0,
+        "threshold": -10.0,
+        "attack": 3.0,
+        "release": 5.0,
+        "sc_filter": 100.0,
+        "makeup_gain": 1.5,
+        "mix": 1.0,
+        "power": 1.0
+      }
+    }
+  ]
+}

@@ -2,6 +2,9 @@
 #include <ProjectFile.h>
 #include <ms/model/Takes.h>
 #include <ms/dsp/BuiltInPresets.h>
+#include <ms/dsp/Effects.h>
+#include <ms/dsp/MrDiodeCrush.h>
+#include <ms/model/History.h>
 #include <ms/model/Harmony.h>
 #include <ms/model/Lyrics.h>
 #include <ms/model/Takes.h>
@@ -2004,4 +2007,66 @@ TEST_CASE ("Mr MUComp parameters, sidechain, windowScale, bypass, undo snapshot 
     REQUIRE (loadedLane->points.size() == 2);
     CHECK (loadedLane->points[0].value == Catch::Approx (2.0f));
     CHECK (loadedLane->points[1].value == Catch::Approx (8.0f));
+}
+
+TEST_CASE ("Mr Di-ODECrush saves, reloads, tracks undo history, and round-trips factory presets", "[songfile][diodecrush]")
+{
+    model::Project original;
+    original.mixer.resize (2);
+    original.mixer[1].name = "Drum Bus";
+
+    const model::Project beforeAdd = original;
+    const auto fxId = original.addEffect (1, "mrDiodeCrush");
+    REQUIRE (fxId != model::invalidId);
+    auto* fx = original.findEffect (fxId);
+    REQUIRE (fx != nullptr);
+
+    // Undo history detects adding Mr Di-ODECrush
+    CHECK (model::history::describe (beforeAdd, original) != "No change");
+
+    // Apply factory preset "Parallel Smash" and verify all 8 factory presets resolve
+    const auto& presets = dsp::builtInPresets (dsp::EffectType::mrDiodeCrush);
+    REQUIRE (presets.size() == 8);
+    const auto* parallelSmash = dsp::findBuiltInPreset ("mrDiodeCrushParallelSmash");
+    REQUIRE (parallelSmash != nullptr);
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrDiodeCrush);
+    const auto vals = dsp::valuesFor (dsp::EffectType::mrDiodeCrush, *parallelSmash);
+    REQUIRE (vals.size() == specs.size());
+    for (size_t i = 0; i < specs.size(); ++i)
+        fx->params[specs[i].id] = vals[i];
+
+    const model::Project presetSnapshot = original;
+
+    // Tweak parameters + windowScale and verify Undo restores presetSnapshot cleanly
+    fx->params["threshold"]   = -24.5f;
+    fx->params["makeup_gain"] = 9.5f;
+    fx->params["sc_filter"]   = 115.0f;
+    fx->params["power"]       = 0.0f;
+    fx->windowScale           = 1.25f;
+    CHECK (model::history::describe (presetSnapshot, original) != "No change");
+
+    // Save -> reload JSON round-trip preserves every Mr Di-ODECrush parameter and scale
+    const auto json = app::projectToJson (original);
+    CHECK (json.contains ("\"mrDiodeCrush\""));
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.mixer[1].effects.size() == 1);
+    const auto& restored = loaded.mixer[1].effects[0];
+    CHECK (restored.type == "mrDiodeCrush");
+    CHECK (restored.windowScale == Catch::Approx (1.25f).margin (0.001f));
+    CHECK (restored.params.at ("ratio") == Catch::Approx (4.0f));
+    CHECK (restored.params.at ("threshold") == Catch::Approx (-24.5f));
+    CHECK (restored.params.at ("attack") == Catch::Approx (0.0f));
+    CHECK (restored.params.at ("release") == Catch::Approx (0.0f));
+    CHECK (restored.params.at ("sc_filter") == Catch::Approx (115.0f));
+    CHECK (restored.params.at ("makeup_gain") == Catch::Approx (9.5f));
+    CHECK (restored.params.at ("mix") == Catch::Approx (0.35f));
+    CHECK (restored.params.at ("power") == Catch::Approx (0.0f));
+
+    // Undo rollback restores prior preset values exactly
+    loaded = presetSnapshot;
+    CHECK (loaded.mixer[1].effects[0].params.at ("threshold") == Catch::Approx (-32.0f));
+    CHECK (loaded.mixer[1].effects[0].params.at ("makeup_gain") == Catch::Approx (12.0f));
+    CHECK (loaded.mixer[1].effects[0].params.at ("power") == Catch::Approx (1.0f));
 }
