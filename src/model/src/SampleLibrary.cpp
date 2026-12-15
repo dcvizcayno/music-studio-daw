@@ -279,24 +279,37 @@ namespace ms::model::samples
         if (end >= n && totalSec > static_cast<double> (numSamples) / sr)
             f.decaySec = totalSec - static_cast<double> (peakAt) / sr;
 
-        // Energy split over the sounding part.
-        LowPass low (150.0, sr);
+        // Energy split over the sounding part (gain-invariant ratios across five frequency bands).
+        LowPass low (150.0, sr), lp600 (600.0, sr), lp2500 (2500.0, sr), lp5000 (5000.0, sr);
         HighPass2 high (5000.0, sr), click (3000.0, sr);
-        double total = 0.0, lowE = 0.0, highE = 0.0, clickTotal = 0.0, clickHigh = 0.0;
+        double total = 0.0, lowE = 0.0, lowMidE = 0.0, midE = 0.0, highMidE = 0.0, highE = 0.0;
+        double clickTotal = 0.0, clickHigh = 0.0, activePeak = 0.0;
         int crossings = 0;
         float last = 0.0f;
+        const size_t activeEnd = std::max (end, start + 1);
         const size_t clickEnd = std::min (n, start + static_cast<size_t> (0.010 * sr));
         for (size_t i = 0; i < n; ++i)
         {
             const double x = mono[i];
-            const double l = low (x), h = high (x), c = click (x);
-            if (i >= start && i < std::max (end, start + 1))
+            const double l = low (x);
+            const double b600 = lp600 (x);
+            const double b2500 = lp2500 (x);
+            const double b5000 = lp5000 (x);
+            const double lm = b600 - l;
+            const double m = b2500 - b600;
+            const double hm = b5000 - b2500;
+            const double h = high (x), c = click (x);
+            if (i >= start && i < activeEnd)
             {
                 total += x * x;
+                activePeak = std::max (activePeak, std::abs (x));
                 if ((mono[i] >= 0.0f) != (last >= 0.0f))
                     ++crossings;
                 last = mono[i];
                 lowE += l * l;
+                lowMidE += lm * lm;
+                midE += m * m;
+                highMidE += hm * hm;
                 highE += h * h;
             }
             if (i >= start && i < clickEnd)
@@ -308,7 +321,13 @@ namespace ms::model::samples
         if (total > 0.0)
         {
             f.lowRatio = std::clamp (lowE / total, 0.0, 1.0);
+            f.lowMidRatio = std::clamp (lowMidE / total, 0.0, 1.0);
+            f.midRatio = std::clamp (midE / total, 0.0, 1.0);
+            f.highMidRatio = std::clamp (highMidE / total, 0.0, 1.0);
             f.highRatio = std::clamp (highE / total, 0.0, 1.0);
+            const double rms = std::sqrt (total / static_cast<double> (activeEnd - start));
+            if (rms > 1.0e-12 && activePeak > 1.0e-12)
+                f.crestDb = std::clamp (20.0 * std::log10 (activePeak / rms), 0.0, 40.0);
         }
         if (end > start)
             f.brightHz = 0.5 * static_cast<double> (crossings) * sr / static_cast<double> (end - start);
@@ -495,6 +514,10 @@ namespace ms::model::samples
     void classify (Entry& e, const Features& f)
     {
         e.lengthSec = f.lengthSec;
+        if (e.analysed && f.lengthSec > 0.0)
+            e.features = f;
+        else
+            e.features.reset();
         if (e.source != Source::user)
         {
             if (const auto byName = categoryFromName (e.path))
@@ -524,5 +547,123 @@ namespace ms::model::samples
             e.styles.clear();
         if (c != Category::kick && c != Category::tom)
             e.rootKey = -1;
+    }
+
+    bool Features::operator== (const Features& o) const noexcept
+    {
+        auto near = [] (double a, double b) noexcept
+        {
+            return std::abs (a - b) <= 1.0e-9 * std::max (1.0, std::max (std::abs (a), std::abs (b)));
+        };
+        return near (lengthSec, o.lengthSec) && near (attackSec, o.attackSec) && near (decaySec, o.decaySec)
+            && near (lowRatio, o.lowRatio) && near (lowMidRatio, o.lowMidRatio) && near (midRatio, o.midRatio)
+            && near (highMidRatio, o.highMidRatio) && near (highRatio, o.highRatio) && near (clickRatio, o.clickRatio)
+            && near (brightHz, o.brightHz) && near (pitchHz, o.pitchHz) && near (crestDb, o.crestDb)
+            && earlyBursts == o.earlyBursts && onsets == o.onsets;
+    }
+
+    double similarityScore (const Features& a, const Features& b) noexcept
+    {
+        if (a.lengthSec <= 0.0 || b.lengthSec <= 0.0)
+            return 0.0;
+
+        auto sq = [] (double x) noexcept { return x * x; };
+        auto logDiff = [] (double va, double vb, double floorVal, double spanOctaves) noexcept
+        {
+            const double la = std::log2 (std::max (va, 0.0) + floorVal);
+            const double lb = std::log2 (std::max (vb, 0.0) + floorVal);
+            return (la - lb) / spanOctaves;
+        };
+
+        // 5-band spectral energy distribution via Hellinger distance (bounded, smooth, gain-invariant).
+        const double ba[5] = { std::max (0.0, a.lowRatio), std::max (0.0, a.lowMidRatio),
+                               std::max (0.0, a.midRatio), std::max (0.0, a.highMidRatio),
+                               std::max (0.0, a.highRatio) };
+        const double bb[5] = { std::max (0.0, b.lowRatio), std::max (0.0, b.lowMidRatio),
+                               std::max (0.0, b.midRatio), std::max (0.0, b.highMidRatio),
+                               std::max (0.0, b.highRatio) };
+        const double sumA = ba[0] + ba[1] + ba[2] + ba[3] + ba[4];
+        const double sumB = bb[0] + bb[1] + bb[2] + bb[3] + bb[4];
+        double bandDistSq = 0.0;
+        if (sumA > 1.0e-9 && sumB > 1.0e-9)
+        {
+            for (int i = 0; i < 5; ++i)
+                bandDistSq += sq (std::sqrt (ba[i] / sumA) - std::sqrt (bb[i] / sumB));
+            bandDistSq *= 0.5;   // Hellinger^2 in [0, 1]
+        }
+
+        const double brightD = logDiff (a.brightHz, b.brightHz, 60.0, 3.0);
+        const double attackD = logDiff (a.attackSec, b.attackSec, 0.001, 3.5);
+        const double decayD = logDiff (a.decaySec, b.decaySec, 0.02, 3.0);
+        const double lengthD = logDiff (a.lengthSec, b.lengthSec, 0.05, 3.0);
+        const double clickD = std::clamp (a.clickRatio, 0.0, 1.0) - std::clamp (b.clickRatio, 0.0, 1.0);
+        const double crestD = (a.crestDb - b.crestDb) / 14.0;
+        const double burstD = (std::min (a.earlyBursts, 6) - std::min (b.earlyBursts, 6)) / 6.0;
+        const double onsetD = (std::min (a.onsets, 8) - std::min (b.onsets, 8)) / 8.0;
+
+        double pitchD = 0.0;
+        if (a.pitchHz > 20.0 && b.pitchHz > 20.0)
+            pitchD = std::clamp (std::abs (std::log2 (a.pitchHz / b.pitchHz)) / 2.0, 0.0, 1.5);
+        else if ((a.pitchHz > 20.0) != (b.pitchHz > 20.0))
+            pitchD = 0.45;
+
+        const double weightedSq = 4.2 * bandDistSq
+                                + 1.8 * sq (brightD)
+                                + 1.0 * sq (attackD)
+                                + 1.4 * sq (decayD)
+                                + 0.6 * sq (lengthD)
+                                + 1.0 * sq (clickD)
+                                + 0.6 * sq (crestD)
+                                + 0.5 * sq (burstD)
+                                + 0.9 * sq (onsetD)
+                                + 0.5 * sq (pitchD);
+
+        const double score = std::exp (-0.85 * weightedSq);
+        return std::isfinite (score) ? std::clamp (score, 0.0, 1.0) : 0.0;
+    }
+
+    std::vector<SimilarMatch> findSimilar (const Features& target,
+                                           const std::vector<Entry>& entries,
+                                           const std::string& excludePath,
+                                           const SimilarOptions& options)
+    {
+        std::vector<SimilarMatch> out;
+        if (target.lengthSec <= 0.0 || options.maxResults <= 0)
+            return out;
+
+        out.reserve (entries.size());
+        for (const auto& e : entries)
+        {
+            if (! e.analysed || ! e.features.has_value())
+                continue;
+            if (! excludePath.empty() && e.path == excludePath)
+                continue;
+            if (options.categoryFilter.has_value() && e.category != *options.categoryFilter)
+                continue;
+
+            const double s = similarityScore (target, *e.features);
+            if (s < options.minScore)
+                continue;
+
+            SimilarMatch m;
+            m.path = e.path;
+            m.category = e.category;
+            m.score = s;
+            m.lengthSec = e.lengthSec;
+            m.styles = e.styles;
+            m.rootKey = e.rootKey;
+            out.push_back (std::move (m));
+        }
+
+        std::sort (out.begin(), out.end(), [] (const SimilarMatch& a, const SimilarMatch& b)
+        {
+            if (std::abs (a.score - b.score) > 1.0e-12)
+                return a.score > b.score;
+            return a.path < b.path;
+        });
+
+        if (static_cast<int> (out.size()) > options.maxResults)
+            out.resize (static_cast<size_t> (options.maxResults));
+        return out;
     }
 }

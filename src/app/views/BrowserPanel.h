@@ -58,6 +58,10 @@ namespace ms::app
         void focusSearch();
         /** Types a search (screenshots and tests). */
         void setSearchText (const juce::String&);
+        /** Triggers Find Similar Sounds for a local audio file (ADR-0158). */
+        void findSimilarFor (const juce::File&);
+        /** Selects a category filter in similar-sounds mode (std::nullopt = All categories). */
+        void setSimilarCategoryFilter (std::optional<model::samples::Category>);
 
         /** Double-click actions, wired by the main window. */
         std::function<void (const juce::String& spec)> onAddInstrument;
@@ -93,6 +97,7 @@ namespace ms::app
         void timerCallback() override;
         void rebuildItems();
         void syncCollectionBox();
+        void syncSimilarBar();
         void scanPresets();
         [[nodiscard]] juce::StringArray fieldsOf (const Item&) const;
         void toggleStar (const Item&);
@@ -105,6 +110,10 @@ namespace ms::app
         juce::TextEditor search;
         juce::ComboBox collectionBox;
         juce::TextButton managePluginsBtn { "Manage..." };
+        juce::Label similarTitle;
+        juce::TextButton similarActionBtn { "Close" };
+        juce::ComboBox similarCategoryBox;
+        juce::Rectangle<int> similarBarBounds;
         std::unique_ptr<List> list;
         juce::Viewport viewport;
         Tab currentTab = Tab::all;

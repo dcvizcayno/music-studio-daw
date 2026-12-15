@@ -394,7 +394,19 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `src/app/MainComponent.cpp` (`115-adaptive-resonance-*` screenshots).
   - `tests/dsp/StudioEqTests.cpp` (legacy compatibility, exact APDC enable/bypass impulse alignment, removed-signal complement, sweeping peak vs fixed notch, cap enforcement, consonant/pick/vibrato survival).
   - `README.md`, `Test Scripts Music Studio DAW.md`, `docs/DECISIONS.md`, `docs/HANDOFF.md`.
-- **Verified (`feat/f06-adaptive-resonance`):** `MusicStudio` Release & all test targets built cleanly, **`866 / 866` local `ctest` passed**, `--render` demo smoke PASS (`6.59 MB`), and live screenshots `115-adaptive-resonance-studio-night.png` / `115-adaptive-resonance-paper-atelier.png` visually verified.
+- **Verified (`feat/f06-adaptive-resonance` → `main` `fed1db7`, PR `#151`):** `MusicStudio` Release & all test targets built cleanly, **`866 / 866` local `ctest` passed**, pre-merge CI `49476234198` (7/7 PASS), post-merge `main` CI `49477630060` PASS (including `Publish latest build` & `Install latest build on macOS`), and live screenshots `115-adaptive-resonance-*` visually verified.
+
+### 4.22 Batch B · F08 Find Similar Sounds (`ADR-0158`, `feat/f08-find-similar-sounds`)
+
+- **MODIFIED:**
+  - `src/model/include/ms/model/SampleLibrary.h`, `src/model/src/SampleLibrary.cpp` — extended `Features` with five gain-invariant spectral band ratios (`lowRatio`, `lowMidRatio`, `midRatio`, `highMidRatio`, `highRatio`) and `crestDb`; persisted `std::optional<Features>` on `Entry`; added gain- and filename-invariant `similarityScore()` (5-band Hellinger + log brightness/attack/decay/duration + click/crest/burst/onset/pitch) and deterministic `findSimilar()`.
+  - `src/app/SampleLibraryFile.h`, `src/app/SampleLibraryFile.cpp` — persisted `features` in `sample-library.json` (version 2, backward-compatible with version 1 caches) with `size`/`modified` invalidation; added low-priority cancellable background `SimilarityJob` isolated from the audio thread.
+  - `src/app/Studio.h`, `src/app/Studio.cpp` — wired `findSimilarSamples`, `cancelSimilarSearch`, `clearSimilarSearch`, `pollSimilarSearch`, and `setSimilarResultsInMemory` while leaving `browserLibrary()` stars and tags untouched.
+  - `src/app/views/BrowserPanel.h`, `src/app/views/BrowserPanel.cpp` — added `"Find similar sounds..."` context command on local audio files, Similar Sounds header bar (`Similar to: <name>`, `Cancel`/`Close`, category filter `ComboBox`), ranked `%` match badges, click-to-audition, drag-to-project, and tag/star preservation across all looks.
+  - `src/app/MainComponent.cpp` (`116-find-similar-sounds-*` screenshots).
+  - `tests/CMakeLists.txt`, `tests/model/SampleLibraryTests.cpp`, `tests/app/SampleLibraryFileTests.cpp` (gain-scaled snares with randomized filenames, category filter, 1,000-entry deterministic ranking, concurrent audio block rendering during background indexing, cache persistence/invalidation, missing target/candidate handling, cooperative cancellation, stars & tags preservation).
+  - `README.md`, `Test Scripts Music Studio DAW.md` (`FS-01..FS-02`), `docs/DECISIONS.md` (`ADR-0158`), `docs/HANDOFF.md`.
+- **Verified (`feat/f08-find-similar-sounds`):** `MusicStudio` Release & all test targets built cleanly, **`868 / 868` local `ctest` passed**, contrast PASS, scripts `22/22` PASS, `--render` demo smoke PASS (`6.59 MB`), and live screenshots `116-find-similar-sounds-studio-night.png` / `116-find-similar-sounds-paper-atelier.png` visually verified.
 
 ---
 

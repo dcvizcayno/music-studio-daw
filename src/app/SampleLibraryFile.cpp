@@ -36,6 +36,26 @@ namespace ms::app::sampleLibrary
                 e.rootKey = juce::jlimit (-1, 127, static_cast<int> (item.getProperty ("root", -1)));
                 e.lengthSec = static_cast<double> (item.getProperty ("length", 0.0));
                 e.analysed = static_cast<bool> (item.getProperty ("analysed", false));
+                if (const auto featVar = item.getProperty ("features", {}); featVar.isObject())
+                {
+                    samples::Features f;
+                    f.lengthSec = static_cast<double> (featVar.getProperty ("len", e.lengthSec));
+                    f.attackSec = static_cast<double> (featVar.getProperty ("att", 0.0));
+                    f.decaySec = static_cast<double> (featVar.getProperty ("dec", 0.0));
+                    f.lowRatio = static_cast<double> (featVar.getProperty ("low", 0.0));
+                    f.lowMidRatio = static_cast<double> (featVar.getProperty ("lmid", 0.0));
+                    f.midRatio = static_cast<double> (featVar.getProperty ("mid", 0.0));
+                    f.highMidRatio = static_cast<double> (featVar.getProperty ("hmid", 0.0));
+                    f.highRatio = static_cast<double> (featVar.getProperty ("high", 0.0));
+                    f.clickRatio = static_cast<double> (featVar.getProperty ("click", 0.0));
+                    f.brightHz = static_cast<double> (featVar.getProperty ("bright", 0.0));
+                    f.pitchHz = static_cast<double> (featVar.getProperty ("pitch", 0.0));
+                    f.crestDb = static_cast<double> (featVar.getProperty ("crest", 0.0));
+                    f.earlyBursts = static_cast<int> (featVar.getProperty ("bursts", 0));
+                    f.onsets = static_cast<int> (featVar.getProperty ("onsets", 0));
+                    if (f.lengthSec > 0.0)
+                        e.features = f;
+                }
                 lib.byPath[e.path] = std::move (e);
             }
         return lib;
@@ -63,11 +83,31 @@ namespace ms::app::sampleLibrary
                 o->setProperty ("root", e.rootKey);
             o->setProperty ("length", e.lengthSec);
             o->setProperty ("analysed", e.analysed);
+            if (e.features.has_value())
+            {
+                const auto& f = *e.features;
+                auto* fo = new juce::DynamicObject();
+                fo->setProperty ("len", f.lengthSec);
+                fo->setProperty ("att", f.attackSec);
+                fo->setProperty ("dec", f.decaySec);
+                fo->setProperty ("low", f.lowRatio);
+                fo->setProperty ("lmid", f.lowMidRatio);
+                fo->setProperty ("mid", f.midRatio);
+                fo->setProperty ("hmid", f.highMidRatio);
+                fo->setProperty ("high", f.highRatio);
+                fo->setProperty ("click", f.clickRatio);
+                fo->setProperty ("bright", f.brightHz);
+                fo->setProperty ("pitch", f.pitchHz);
+                fo->setProperty ("crest", f.crestDb);
+                fo->setProperty ("bursts", f.earlyBursts);
+                fo->setProperty ("onsets", f.onsets);
+                o->setProperty ("features", juce::var (fo));
+            }
             files.add (juce::var (o));
         }
         auto* root = new juce::DynamicObject();
         root->setProperty ("format", "mssamples");
-        root->setProperty ("version", 1);
+        root->setProperty ("version", 2);
         root->setProperty ("scanned", lastScan);
         root->setProperty ("files", files);
         return juce::var (root);
@@ -204,7 +244,8 @@ namespace ms::app::sampleLibrary
     {
         const auto size = file.getSize();
         const auto modified = file.getLastModificationTime().toMilliseconds();
-        if (previous != nullptr && previous->size == size && previous->modified == modified)
+        if (previous != nullptr && previous->size == size && previous->modified == modified
+            && (! previous->analysed || previous->features.has_value()))
             return *previous;
 
         samples::Entry e;
@@ -309,6 +350,145 @@ namespace ms::app::sampleLibrary
         {
             const std::lock_guard<std::mutex> g (lock);
             result = std::move (merged);
+        }
+        done = true;
+    }
+
+    SimilarityJob::SimilarityJob (juce::File t, juce::Array<juce::File> r, Library prev, int maxF, int maxR)
+        : juce::Thread ("Sample similarity search"),
+          target (std::move (t)),
+          roots (std::move (r)),
+          previous (std::move (prev)),
+          maxFiles (maxF),
+          maxResults (maxR)
+    {
+    }
+
+    SimilarityJob::~SimilarityJob()
+    {
+        stopThread (4000);
+    }
+
+    juce::String SimilarityJob::status() const
+    {
+        const int t = total.load();
+        if (t == 0)
+            return "Analysing target sound...";
+        return "Analysing similar sounds: " + juce::String (progress.load()) + " of " + juce::String (t);
+    }
+
+    SimilarityResult SimilarityJob::take()
+    {
+        const std::lock_guard<std::mutex> g (lock);
+        return std::move (result);
+    }
+
+    void SimilarityJob::run()
+    {
+        SimilarityResult out;
+        out.targetFile = target;
+
+        if (cancelledNow())
+        {
+            out.cancelled = true;
+            out.updatedLibrary = previous;
+            const std::lock_guard<std::mutex> g (lock);
+            result = std::move (out);
+            done = true;
+            return;
+        }
+
+        if (! target.existsAsFile())
+        {
+            out.updatedLibrary = previous;
+            out.error = "Source file is missing: " + target.getFileName();
+            const std::lock_guard<std::mutex> g (lock);
+            result = std::move (out);
+            done = true;
+            return;
+        }
+
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+
+        const auto targetEntry = refresh (formats, target, previous.find (target.getFullPathName()));
+        if (! targetEntry.analysed || ! targetEntry.features.has_value())
+        {
+            out.updatedLibrary = previous;
+            out.error = "Could not analyse " + target.getFileName() + " (silent or unsupported audio).";
+            const std::lock_guard<std::mutex> g (lock);
+            result = std::move (out);
+            done = true;
+            return;
+        }
+        out.targetFeatures = targetEntry.features;
+
+        std::vector<juce::File> files;
+        for (const auto& root : roots)
+        {
+            if (cancelledNow())
+                break;
+            if (! root.isDirectory())
+                continue;
+            for (const auto& entry : juce::RangedDirectoryIterator (root, true, wildcard()))
+            {
+                if (cancelledNow() || static_cast<int> (files.size()) >= maxFiles)
+                    break;
+                if (std::find (files.begin(), files.end(), entry.getFile()) == files.end())
+                    files.push_back (entry.getFile());
+            }
+        }
+        total = static_cast<int> (files.size());
+
+        std::vector<samples::Entry> found;
+        found.reserve (files.size());
+        for (const auto& f : files)
+        {
+            if (cancelledNow())
+                break;
+            if (! f.existsAsFile())
+            {
+                ++progress;
+                continue;
+            }
+            found.push_back (refresh (formats, f, previous.find (f.getFullPathName())));
+            ++progress;
+        }
+
+        if (cancelledNow())
+        {
+            out.cancelled = true;
+            auto partial = previous;
+            for (const auto& e : found)
+                partial.put (e);
+            out.updatedLibrary = std::move (partial);
+            const std::lock_guard<std::mutex> g (lock);
+            result = std::move (out);
+            done = true;
+            return;
+        }
+
+        auto merged = merge (previous, found, roots);
+
+        // Rank only files that currently exist on disk and are not the target file itself.
+        std::vector<samples::Entry> candidates;
+        candidates.reserve (merged.entries().size());
+        for (const auto& [path, e] : merged.entries())
+        {
+            const juce::File f (juce::String::fromUTF8 (path.c_str()));
+            if (f == target || ! f.existsAsFile())
+                continue;
+            candidates.push_back (e);
+        }
+
+        samples::SimilarOptions opts;
+        opts.maxResults = maxResults;
+        out.matches = samples::findSimilar (*out.targetFeatures, candidates, target.getFullPathName().toStdString(), opts);
+        out.updatedLibrary = std::move (merged);
+
+        {
+            const std::lock_guard<std::mutex> g (lock);
+            result = std::move (out);
         }
         done = true;
     }

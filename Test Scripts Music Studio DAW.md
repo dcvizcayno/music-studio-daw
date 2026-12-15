@@ -1125,6 +1125,28 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Legacy sessions open with Adaptive Resonance inactive and unchanged tone, and APDC matches actual impulse delay to the exact sample on enable and bypass.
 
+## FS Find Similar Sounds (F08)
+
+### FS-01 · Gain- and filename-invariant acoustic ranking, audition, category filter and drag-to-project
+
+**P0 | Setup.** Sample folder containing randomized filenames (`p9x2_one.wav`, `k4m7_two.wav`, `r8n1_three.wav`, `v3b6_four.wav`) holding a reference snare, gain-scaled copies (`-9 dB` / `+3 dB`) of the same snare, kicks, and cymbals, with existing stars and tags on several files. Start transport playback in an open project.
+
+1. Right-click the reference snare in the Sample Browser and choose **Find similar sounds...** while audio playback runs.
+2. Inspect the ranked results (`%` similarity badges), audition rows by clicking, filter by category (`Snares`, `Kicks`, `All categories`), and drag a result onto the arrangement or rack.
+3. Verify existing stars and tags on the sample files remain intact.
+
+**Pass when** Playback continues without dropouts during background indexing, gain-scaled copies of the snare rank #1/#2 (`> 99%`) ahead of kicks and cymbals regardless of randomized filenames, category filtering narrows results immediately, audition and drag-to-project work directly from the ranked list, and all existing stars and tags are preserved.
+
+### FS-02 · Persistent cache invalidation, missing files and cancellation
+
+**P0 | Setup.** Completed FS-01 session with saved `sample-library.json`.
+
+1. Reopen the app and run **Find similar sounds...** again to confirm cached descriptors return immediately without re-reading unchanged files.
+2. Overwrite one cached snare file on disk with a kick (changing its content and timestamp), delete another candidate file, and rerun **Find similar sounds...**.
+3. Start a scan over a large folder and click **Cancel** mid-scan; also trigger **Find similar sounds...** on a missing file path.
+
+**Pass when** Unchanged files reuse cached descriptors across sessions, the overwritten file is invalidated and its similarity rank drops accordingly, deleted candidates are skipped cleanly, a missing target reports an explicit error without crashing, and cancelling leaves existing library entries, stars, and tags untouched.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

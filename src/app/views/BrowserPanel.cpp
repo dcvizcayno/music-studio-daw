@@ -576,6 +576,16 @@ namespace ms::app
                 }
                 return;
             }
+            if (item.payload == "similarScanning")
+            {
+                if (e.mods.isPopupMenu())
+                {
+                    juce::PopupMenu menu;
+                    menu.addItem ("Cancel similar search", [this] { owner.studio.cancelSimilarSearch(); });
+                    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+                }
+                return;
+            }
             if (item.payload == "quarantine")
             {
                 if (owner.onOpenQuarantine)
@@ -652,7 +662,12 @@ namespace ms::app
         viewport.setScrollBarThickness (8);
         addAndMakeVisible (viewport);
 
-        tabs.onChange = [this] (int index) { setTab (static_cast<Tab> (index)); };
+        tabs.onChange = [this] (int index)
+        {
+            if (studio.hasSimilarMode())
+                studio.clearSimilarSearch();
+            setTab (static_cast<Tab> (index));
+        };
         addAndMakeVisible (tabs);
 
         search.setTextToShowWhenEmpty ("Search (Ctrl+F)", colour::textFaint);
@@ -672,6 +687,32 @@ namespace ms::app
         addChildComponent (managePluginsBtn);
         syncCollectionBox();
 
+        similarTitle.setFont (font (type::caption, Weight::semibold));
+        similarTitle.setMinimumHorizontalScale (0.75f);
+        addChildComponent (similarTitle);
+
+        similarActionBtn.setTooltip ("Cancel or close similar sound results");
+        similarActionBtn.onClick = [this]
+        {
+            if (studio.isSearchingSimilar())
+                studio.cancelSimilarSearch();
+            else
+                studio.clearSimilarSearch();
+        };
+        addChildComponent (similarActionBtn);
+
+        similarCategoryBox.setTooltip ("Filter similar sound results by sample category");
+        similarCategoryBox.addItem ("All categories", 1);
+        {
+            int id = 2;
+            for (const auto c : model::samples::allCategories())
+                similarCategoryBox.addItem (model::samples::displayName (c), id++);
+        }
+        similarCategoryBox.setSelectedId (1, juce::dontSendNotification);
+        similarCategoryBox.onChange = [this] { rebuildItems(); };
+        addChildComponent (similarCategoryBox);
+        syncSimilarBar();
+
         studio.addListener (this);
         rescan();
         startTimer (250);
@@ -689,15 +730,15 @@ namespace ms::app
         if (now != wasPreviewing)
             list->repaint();
         wasPreviewing = now;
-        // The sample sort's progress line, about once a second.
-        if (studio.isScanningSamples() && currentTab == Tab::samples && ++scanTicks % 4 == 0)
+        // The sample sort's or similarity search's progress line, about once a second.
+        if (((studio.isScanningSamples() && currentTab == Tab::samples) || studio.isSearchingSimilar()) && ++scanTicks % 4 == 0)
             rebuildItems();
     }
 
     void BrowserPanel::setTab (Tab t)
     {
         tabs.setSelected (static_cast<int> (t));
-        const bool showBar = t == Tab::plugins;
+        const bool showBar = t == Tab::plugins && ! studio.hasSimilarMode();
         collectionBox.setVisible (showBar);
         managePluginsBtn.setVisible (showBar);
         if (t == currentTab)
@@ -708,6 +749,51 @@ namespace ms::app
         currentTab = t;
         viewport.setViewPosition (0, 0);
         resized();
+        rebuildItems();
+    }
+
+    void BrowserPanel::syncSimilarBar()
+    {
+        const bool active = studio.hasSimilarMode();
+        similarTitle.setVisible (active);
+        similarActionBtn.setVisible (active);
+        similarCategoryBox.setVisible (active);
+        const bool showPluginBar = currentTab == Tab::plugins && ! active;
+        collectionBox.setVisible (showPluginBar);
+        managePluginsBtn.setVisible (showPluginBar);
+        if (active)
+        {
+            const auto& target = studio.similarTargetFile();
+            const auto name = target.getFileNameWithoutExtension().isNotEmpty() ? target.getFileNameWithoutExtension()
+                                                                                : target.getFileName();
+            similarTitle.setText ("Similar to: " + name, juce::dontSendNotification);
+            similarTitle.setTooltip (target.getFullPathName());
+            similarActionBtn.setButtonText (studio.isSearchingSimilar() ? "Cancel" : "Close");
+            similarCategoryBox.setEnabled (! studio.isSearchingSimilar());
+        }
+    }
+
+    void BrowserPanel::findSimilarFor (const juce::File& file)
+    {
+        similarCategoryBox.setSelectedId (1, juce::dontSendNotification);
+        viewport.setViewPosition (0, 0);
+        studio.findSimilarSamples (file);
+    }
+
+    void BrowserPanel::setSimilarCategoryFilter (std::optional<model::samples::Category> category)
+    {
+        if (! category.has_value())
+            similarCategoryBox.setSelectedId (1, juce::dontSendNotification);
+        else
+        {
+            const auto& all = model::samples::allCategories();
+            for (size_t i = 0; i < all.size(); ++i)
+                if (all[i] == *category)
+                {
+                    similarCategoryBox.setSelectedId (static_cast<int> (i) + 2, juce::dontSendNotification);
+                    break;
+                }
+        }
         rebuildItems();
     }
 
@@ -777,7 +863,9 @@ namespace ms::app
 
     void BrowserPanel::libraryChanged()
     {
+        syncSimilarBar();
         scanPresets();
+        resized();
         rebuildItems();
     }
 
@@ -896,6 +984,8 @@ namespace ms::app
                 menu.addItem (keys::withKey ("Send to the selected instrument", studio.keyLayout(), keys::Scope::browser, keys::Action::nextSampleToChannel),
                               [safe, item] { if (safe != nullptr) safe->studio.sendSampleToSelected (juce::File (item.payload), true); });
                 menu.addItem ("Add to the arrangement", [safe, item] { if (safe != nullptr && safe->onAddAudio) safe->onAddAudio (juce::File (item.payload)); });
+                menu.addItem ("Find similar sounds...", file.existsAsFile(), false,
+                              [safe, file] { if (safe != nullptr) safe->findSimilarFor (file); });
                 {
                     // Sample library (ADR-0095): the user's word wins and stays through rescans.
                     juce::PopupMenu sortInto;
@@ -1182,6 +1272,72 @@ namespace ms::app
             }
         };
 
+        if (studio.hasSimilarMode())
+        {
+            if (studio.isSearchingSimilar())
+            {
+                Item status;
+                status.type = Item::Type::folderAction;
+                status.icon = icons::search();
+                status.colour = colour::accent;
+                status.label = studio.similarSearchStatus();
+                status.payload = "similarScanning";
+                items.push_back (std::move (status));
+            }
+            else if (studio.similarError().isNotEmpty())
+            {
+                Item hint;
+                hint.type = Item::Type::hint;
+                hint.label = studio.similarError();
+                items.push_back (std::move (hint));
+            }
+            else
+            {
+                std::optional<model::samples::Category> filterCategory;
+                if (const int selId = similarCategoryBox.getSelectedId(); selId >= 2)
+                {
+                    const auto& all = model::samples::allCategories();
+                    const auto idx = static_cast<size_t> (selId - 2);
+                    if (idx < all.size())
+                        filterCategory = all[idx];
+                }
+
+                std::vector<Item> ranked;
+                for (const auto& match : studio.similarMatches())
+                {
+                    if (filterCategory.has_value() && match.category != *filterCategory)
+                        continue;
+                    const juce::File f (juce::String::fromUTF8 (match.path.c_str()));
+                    if (! f.existsAsFile())
+                        continue;
+                    auto i = fileItem (f);
+                    const int pct = juce::jlimit (0, 100, static_cast<int> (std::lround (match.score * 100.0)));
+                    i.detail = juce::String (pct) + "% - " + model::samples::displayName (match.category);
+                    i.instrumentIcon = juce::String (std::string (model::icons::forSampleCategory (match.category).id));
+                    if (! query.matches (fieldsOf (i)))
+                        continue;
+                    if (const auto t = lib.tags (i.key); ! t.isEmpty())
+                        i.detail = juce::String (pct) + "% #" + t.joinIntoString (" #");
+                    ranked.push_back (std::move (i));
+                }
+
+                addSection ("Similar sounds", ranked);
+                if (ranked.empty())
+                {
+                    Item hint;
+                    hint.type = Item::Type::hint;
+                    hint.label = filterCategory.has_value() || searching
+                                     ? "No matching similar sounds for this filter. Try All categories or clear the search."
+                                     : "No other analysed audio files found in your sample folders.";
+                    items.push_back (std::move (hint));
+                }
+            }
+
+            list->setSize (viewport.getMaximumVisibleWidth(), list->getHeight());
+            list->setItems (std::move (items));
+            return;
+        }
+
         switch (currentTab)
         {
             case Tab::all:
@@ -1334,6 +1490,13 @@ namespace ms::app
     {
         g.fillAll (colour::panel);
         drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), "Browser");
+        if (studio.hasSimilarMode() && ! similarBarBounds.isEmpty())
+        {
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (similarBarBounds.toFloat(), size::radiusSmall);
+            g.setColour (colour::accent.withAlpha (0.45f));
+            g.drawRoundedRectangle (similarBarBounds.toFloat().reduced (0.5f), size::radiusSmall, 1.0f);
+        }
         g.setColour (colour::hairline);
         g.fillRect (getWidth() - 1, 0, 1, getHeight());
     }
@@ -1349,7 +1512,19 @@ namespace ms::app
         r.removeFromTop (headerBarHeight);
         tabs.setBounds (r.removeFromTop (tabsHeight).reduced (space::sm, space::xs).withTrimmedTop (space::xs));
         search.setBounds (r.removeFromTop (searchHeight).reduced (space::sm, space::xs));
-        if (currentTab == Tab::plugins)
+        similarBarBounds = {};
+        if (studio.hasSimilarMode())
+        {
+            similarBarBounds = r.removeFromTop (60).reduced (space::sm, 2);
+            auto inner = similarBarBounds.reduced (6, 4);
+            auto topRow = inner.removeFromTop (22);
+            similarActionBtn.setBounds (topRow.removeFromRight (58));
+            topRow.removeFromRight (4);
+            similarTitle.setBounds (topRow);
+            inner.removeFromTop (4);
+            similarCategoryBox.setBounds (inner);
+        }
+        else if (currentTab == Tab::plugins)
         {
             auto bar = r.removeFromTop (30).reduced (space::sm, 2);
             managePluginsBtn.setBounds (bar.removeFromRight (74));

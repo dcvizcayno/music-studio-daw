@@ -1,8 +1,13 @@
+#include "BrowserLibrary.h"
 #include "SampleLibraryFile.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <random>
+#include <thread>
 
 using namespace ms;
 using model::samples::Category;
@@ -12,6 +17,7 @@ namespace
     void writeWav (const juce::File& file, double seconds, auto&& fn)
     {
         (void) file.getParentDirectory().createDirectory();
+        (void) file.deleteFile();
         juce::AudioBuffer<float> buffer (1, static_cast<int> (seconds * 48000.0));
         for (int i = 0; i < buffer.getNumSamples(); ++i)
             buffer.setSample (0, i, static_cast<float> (fn (i / 48000.0)));
@@ -138,5 +144,170 @@ TEST_CASE ("Sample library file: groove voices take a starred sample of the righ
     CHECK (app::sampleLibrary::sampleForVoice (lib, V::clap, none).isEmpty());      // the file is gone
     CHECK (app::sampleLibrary::sampleForVoice (lib, V::pedalHat, none).isEmpty());
     CHECK (app::sampleLibrary::sampleForVoice (lib, V::ride, none).isEmpty());
+    (void) root.deleteRecursively();
+}
+
+TEST_CASE ("Sample library file: F08 background similarity job caches, invalidates, cancels and preserves tags", "[samples][f08]")
+{
+    juce::TemporaryFile tempDir;
+    const auto root = tempDir.getFile();
+    REQUIRE (root.createDirectory());
+
+    auto writeSnare = [&] (const juce::File& file, double gain)
+    {
+        std::mt19937 rng (42);
+        std::uniform_real_distribution<double> noise (-1.0, 1.0);
+        const double a = 1.0 - std::exp (-6.283185307179586 * 1500.0 / 48000.0);
+        double lp1 = 0.0, lp2 = 0.0, phase = 0.0;
+        writeWav (file, 0.45, [&] (double t)
+        {
+            const double x = noise (rng);
+            lp1 += a * (x - lp1);
+            const double h1 = x - lp1;
+            lp2 += a * (h1 - lp2);
+            const double y = h1 - lp2;
+            phase += 6.283185307179586 * 190.0 / 48000.0;
+            return gain * (0.55 * y + 0.35 * std::sin (phase)) * std::exp (-t * 14.0);
+        });
+    };
+    auto writeCymbal = [&] (const juce::File& file)
+    {
+        std::mt19937 rng (99);
+        std::uniform_real_distribution<double> noise (-1.0, 1.0);
+        const double a = 1.0 - std::exp (-6.283185307179586 * 7500.0 / 48000.0);
+        double lp1 = 0.0, lp2 = 0.0;
+        writeWav (file, 0.9, [&] (double t)
+        {
+            const double x = noise (rng);
+            lp1 += a * (x - lp1);
+            const double h1 = x - lp1;
+            lp2 += a * (h1 - lp2);
+            return 0.6 * (h1 - lp2) * std::exp (-t * 4.5);
+        });
+    };
+
+    // Randomized filenames with no hints.
+    const auto snareRef = root.getChildFile ("p9x2_one.wav");
+    const auto snareQuiet = root.getChildFile ("k4m7_two.wav");
+    const auto kickFile = root.getChildFile ("r8n1_three.wav");
+    const auto cymbalFile = root.getChildFile ("v3b6_four.wav");
+    writeSnare (snareRef, 0.8);
+    writeSnare (snareQuiet, 0.3);
+    writeWav (kickFile, 0.7, kickAt);
+    writeCymbal (cymbalFile);
+
+    // Existing browser tags and stars must remain completely untouched.
+    app::browser::Library browserLib;
+    const auto quietKey = "audio:" + snareQuiet.getFullPathName();
+    browserLib.toggleStarred (quietKey);
+    browserLib.setTags (quietKey, { "fav", "punchy" });
+
+    // Run similarity search while simulating concurrent real-time audio block rendering.
+    std::atomic<bool> stopAudio { false };
+    std::atomic<int> blocksRendered { 0 };
+    std::atomic<bool> nonFiniteAudio { false };
+    std::thread audioSim ([&]
+    {
+        double phase = 0.0;
+        while (! stopAudio.load (std::memory_order_relaxed))
+        {
+            float block[256];
+            for (int i = 0; i < 256; ++i)
+            {
+                phase += 6.283185307179586 * 220.0 / 48000.0;
+                block[i] = static_cast<float> (0.25 * std::sin (phase));
+                if (! std::isfinite (block[i]))
+                    nonFiniteAudio.store (true, std::memory_order_relaxed);
+            }
+            blocksRendered.fetch_add (1, std::memory_order_relaxed);
+            std::this_thread::sleep_for (std::chrono::milliseconds (2));
+        }
+    });
+
+    app::sampleLibrary::SimilarityJob job (snareRef, { root }, {});
+    job.begin();
+    for (int i = 0; i < 1000 && ! job.finished(); ++i)
+        juce::Thread::sleep (10);
+    REQUIRE (job.finished());
+    stopAudio.store (true, std::memory_order_relaxed);
+    audioSim.join();
+
+    CHECK (! nonFiniteAudio.load());
+    CHECK (blocksRendered.load() >= 1);
+
+    const auto res = job.take();
+    CHECK (! res.cancelled);
+    CHECK (res.error.isEmpty());
+    REQUIRE (res.matches.size() == 3);
+    CHECK (res.matches[0].path == snareQuiet.getFullPathName().toStdString());
+    CHECK (res.matches[0].score > 0.99);
+    CHECK (res.matches[0].score > res.matches[1].score + 0.15);
+
+    // Stars & tags untouched.
+    CHECK (browserLib.isStarred (quietKey));
+    CHECK (browserLib.tags (quietKey) == juce::StringArray { "fav", "punchy" });
+
+    // Cache persists across sessions with features intact.
+    const auto cacheFile = root.getChildFile ("sample-library.json");
+    REQUIRE (res.updatedLibrary.save (cacheFile));
+    const auto reloaded = app::sampleLibrary::Library::load (cacheFile);
+    const auto* cachedSnare = reloaded.find (snareQuiet.getFullPathName());
+    REQUIRE (cachedSnare != nullptr);
+    REQUIRE (cachedSnare->features.has_value());
+    CHECK (cachedSnare->features->brightHz > 0.0);
+
+    // Modifying a file invalidates its cache entry (explicitly bump mtime by +5 s to avoid NTFS 1 s granularity).
+    writeWav (snareQuiet, 0.7, kickAt);
+    REQUIRE (snareQuiet.setLastModificationTime (snareQuiet.getLastModificationTime() + juce::RelativeTime::seconds (5.0)));
+    app::sampleLibrary::SimilarityJob afterChange (snareRef, { root }, reloaded);
+    afterChange.begin();
+    for (int i = 0; i < 1000 && ! afterChange.finished(); ++i)
+        juce::Thread::sleep (10);
+    REQUIRE (afterChange.finished());
+    const auto changedRes = afterChange.take();
+    REQUIRE (changedRes.matches.size() == 3);
+    // Now that snareQuiet was overwritten with a kick, its similarity to snareRef must drop sharply.
+    double changedScore = 1.0;
+    for (const auto& m : changedRes.matches)
+        if (m.path == snareQuiet.getFullPathName().toStdString())
+            changedScore = m.score;
+    CHECK (changedScore < 0.85);
+
+    // Missing target file reports error cleanly; missing candidate file is skipped cleanly.
+    REQUIRE (cymbalFile.deleteFile());
+    {
+        app::sampleLibrary::SimilarityJob missingTarget (root.getChildFile ("does_not_exist.wav"), { root }, changedRes.updatedLibrary);
+        missingTarget.begin();
+        for (int i = 0; i < 500 && ! missingTarget.finished(); ++i)
+            juce::Thread::sleep (10);
+        REQUIRE (missingTarget.finished());
+        const auto mtRes = missingTarget.take();
+        CHECK (mtRes.error.isNotEmpty());
+        CHECK (mtRes.matches.empty());
+    }
+    {
+        app::sampleLibrary::SimilarityJob missingCandidate (snareRef, { root }, changedRes.updatedLibrary);
+        missingCandidate.begin();
+        for (int i = 0; i < 500 && ! missingCandidate.finished(); ++i)
+            juce::Thread::sleep (10);
+        REQUIRE (missingCandidate.finished());
+        const auto mcRes = missingCandidate.take();
+        CHECK (mcRes.error.isEmpty());
+        CHECK (mcRes.matches.size() == 2);
+    }
+
+    // Cooperative cancellation exits cleanly without crashing or corrupting existing cache.
+    {
+        app::sampleLibrary::SimilarityJob cancelJob (snareRef, { root }, changedRes.updatedLibrary);
+        cancelJob.cancel();
+        cancelJob.begin();
+        for (int i = 0; i < 500 && ! cancelJob.finished(); ++i)
+            juce::Thread::sleep (10);
+        REQUIRE (cancelJob.finished());
+        const auto cancelRes = cancelJob.take();
+        CHECK (cancelRes.cancelled);
+        CHECK (! cancelRes.updatedLibrary.empty());
+    }
+
     (void) root.deleteRecursively();
 }
