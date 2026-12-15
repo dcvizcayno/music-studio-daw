@@ -82,6 +82,7 @@ namespace ms::app
 
         ui::PillToggle powerButton { "ACTIVE", ui::colour::success };
         ui::PillToggle followButton { "Follow Song Info", ui::colour::accent };
+        ui::PillToggle formantKeepButton { "Formant", ui::colour::success };
         juce::TextButton noteEditorButton { "Note Editor" };
         juce::TextButton presetsButton { "Presets" };
         juce::ComboBox keyBox;
@@ -94,6 +95,7 @@ namespace ms::app
         ui::Knob sustainKnob  { 0.0, 1.0, 0.45, ui::colour::accent };
         ui::Knob smoothKnob   { 0.0, 1.0, 0.55, ui::colour::accent };
         ui::Knob vibratoKnob  { 0.0, 1.0, 0.85, ui::colour::success };
+        ui::Knob formantKnob  { -6.0, 6.0, 0.0, ui::colour::accent };
         ui::Knob refKnob      { 430.0, 450.0, 440.0, ui::colour::accent };
         ui::Knob outputKnob   { -12.0, 12.0, 0.0, ui::colour::accent };
 

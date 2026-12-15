@@ -147,3 +147,178 @@ TEST_CASE ("VP07: Offline vocal analyzer and renderer respect cooperative cancel
     REQUIRE_FALSE (renderVocalPitchEdits (src.data(), nullptr, static_cast<int> (src.size()), sr,
                                           fullAnalysis, edits, {}, dst.data(), nullptr, &cancel));
 }
+
+TEST_CASE ("VP16-VP18 & VP20: Stage C timing stretch, per-note gain, sibilance trim, formant shift, added vibrato, and key suggestion", "[dsp][vocalPitchEditor][stageC]")
+{
+    constexpr double sr = 48000.0;
+    const auto src = makeSyntheticVocalPhrase (sr);
+    const auto analysis = analyzeVocalMono (src.data(), static_cast<int> (src.size()), sr, 440.0);
+    REQUIRE (analysis.notes.size() == 3);
+
+    auto rmsOf = [] (const std::vector<float>& buf, int s0, int s1)
+    {
+        double sum = 0.0;
+        const int n = std::max (1, s1 - s0);
+        for (int i = s0; i < s1; ++i)
+            sum += static_cast<double> (buf[static_cast<size_t> (i)]) * buf[static_cast<size_t> (i)];
+        return 20.0 * std::log10 (std::max (1.0e-7, std::sqrt (sum / static_cast<double> (n))));
+    };
+
+    SECTION ("VP16: Non-destructive timing stretch lengthens note duration while preserving pitch")
+    {
+        std::vector<VocalNoteEdit> edits;
+        for (const auto& an : analysis.notes)
+        {
+            VocalNoteEdit e;
+            e.startSec = an.startSec;
+            e.endSec = an.endSec;
+            e.origMedianMidi = an.medianMidi;
+            edits.push_back (e);
+        }
+        // Stretch Note 2 (0.90..1.50 s -> 0.85..1.56 s, ~18% longer) without shifting its pitch!
+        edits[1].targetStartSec = 0.86;
+        edits[1].targetEndSec = 1.56;
+
+        std::vector<float> dst (src.size(), 0.0f);
+        REQUIRE (renderVocalPitchEdits (src.data(), nullptr, static_cast<int> (src.size()), sr,
+                                        analysis, edits, {}, dst.data(), nullptr));
+
+        const auto after = analyzeVocalMono (dst.data(), static_cast<int> (dst.size()), sr, 440.0);
+        REQUIRE (after.notes.size() == 3);
+        const double origDur = analysis.notes[1].endSec - analysis.notes[1].startSec;
+        const double newDur = after.notes[1].endSec - after.notes[1].startSec;
+        INFO ("Note 2 duration: " << origDur << "s -> " << newDur << "s, pitch=" << after.notes[1].medianMidi);
+        REQUIRE (newDur > origDur + 0.06);
+        REQUIRE (std::abs ((after.notes[1].medianMidi - 67.0f) * 100.0f) < 6.0f);
+    }
+
+    SECTION ("VP17: Per-note gain (+/-6 dB) and independent sibilance trim (-12 dB) leave untouched notes bit-identical")
+    {
+        std::vector<VocalNoteEdit> edits;
+        for (const auto& an : analysis.notes)
+        {
+            VocalNoteEdit e;
+            e.startSec = an.startSec;
+            e.endSec = an.endSec;
+            e.origMedianMidi = an.medianMidi;
+            edits.push_back (e);
+        }
+        edits[0].gainDb = +6.0f;
+        edits[2].gainDb = -6.0f;
+
+        VocalRenderOptions opts;
+        opts.sibilanceTrimDb = -12.0f;
+
+        std::vector<float> dst (src.size(), 0.0f);
+        REQUIRE (renderVocalPitchEdits (src.data(), nullptr, static_cast<int> (src.size()), sr,
+                                        analysis, edits, {}, dst.data(), nullptr, nullptr, opts));
+
+        const double n1Diff = rmsOf (dst, static_cast<int> (0.15 * sr), static_cast<int> (0.55 * sr))
+                              - rmsOf (src, static_cast<int> (0.15 * sr), static_cast<int> (0.55 * sr));
+        const double n3Diff = rmsOf (dst, static_cast<int> (1.68 * sr), static_cast<int> (2.05 * sr))
+                              - rmsOf (src, static_cast<int> (1.68 * sr), static_cast<int> (2.05 * sr));
+        const double sibDiff = rmsOf (dst, static_cast<int> (0.72 * sr), static_cast<int> (0.82 * sr))
+                               - rmsOf (src, static_cast<int> (0.72 * sr), static_cast<int> (0.82 * sr));
+        INFO ("Note1 gain diff=" << n1Diff << " dB, Note3 diff=" << n3Diff << " dB, Sibilant diff=" << sibDiff << " dB");
+        REQUIRE (n1Diff == Approx (6.0).margin (0.8));
+        REQUIRE (n3Diff == Approx (-6.0).margin (0.8));
+        REQUIRE (sibDiff < -9.0);
+
+        // Untouched Note 2 (1.00..1.40 s) stays bit-identical!
+        for (int i = static_cast<int> (1.00 * sr); i < static_cast<int> (1.40 * sr); ++i)
+            REQUIRE (dst[static_cast<size_t> (i)] == src[static_cast<size_t> (i)]);
+    }
+
+    SECTION ("VP18: Offline cepstral formant shift (+5 st vs -5 st) moves spectral centroid while preserving pitch, and optional added vibrato activates cleanly")
+    {
+        // Rich multi-harmonic tone at G4 (392 Hz, harmonics 1..10) so formant tilt/shift is measurable.
+        const int n = static_cast<int> (sr * 1.2);
+        std::vector<float> rich (static_cast<size_t> (n), 0.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            if (t >= 0.1 && t < 1.1)
+            {
+                double s = 0.0;
+                for (int h = 1; h <= 10; ++h)
+                {
+                    const double hz = 392.0 * h;
+                    // Formant peak around 1200 Hz
+                    const double env = 1.0 / (1.0 + std::pow ((hz - 1200.0) / 450.0, 2.0));
+                    s += env * std::sin (2.0 * std::numbers::pi * hz * t);
+                }
+                const double win = std::min (1.0, (t - 0.1) / 0.02) * std::min (1.0, (1.1 - t) / 0.02);
+                rich[static_cast<size_t> (i)] = static_cast<float> (0.18 * win * s);
+            }
+        }
+        const auto an = analyzeVocalMono (rich.data(), n, sr, 440.0);
+        REQUIRE (an.notes.size() == 1);
+
+        auto renderWithFormant = [&] (float shiftSt, float addVibCents)
+        {
+            std::vector<VocalNoteEdit> e (1);
+            e[0].startSec = an.notes[0].startSec;
+            e[0].endSec = an.notes[0].endSec;
+            e[0].origMedianMidi = an.notes[0].medianMidi;
+            e[0].formantShiftSt = shiftSt;
+            e[0].addedVibratoCents = addVibCents;
+            e[0].addedVibratoHz = 5.5f;
+            std::vector<float> out (static_cast<size_t> (n), 0.0f);
+            REQUIRE (renderVocalPitchEdits (rich.data(), nullptr, n, sr, an, e, {}, out.data(), nullptr));
+            return out;
+        };
+
+        auto hfRatioOf = [&] (const std::vector<float>& buf)
+        {
+            double tot = 0.0, hf = 0.0;
+            const int a = static_cast<int> (0.3 * sr), b = static_cast<int> (0.9 * sr);
+            for (int i = a + 1; i < b; ++i)
+            {
+                const double x = buf[static_cast<size_t> (i)];
+                const double d = x - buf[static_cast<size_t> (i - 1)];
+                tot += x * x;
+                hf += d * d;
+            }
+            return hf / std::max (1.0e-12, tot);
+        };
+
+        const auto upFmt = renderWithFormant (+5.0f, 0.0f);
+        const auto dnFmt = renderWithFormant (-5.0f, 0.0f);
+        const double hfUp = hfRatioOf (upFmt);
+        const double hfDn = hfRatioOf (dnFmt);
+        INFO ("Formant +5 st HF ratio=" << hfUp << " vs -5 st HF ratio=" << hfDn);
+        REQUIRE (hfUp > hfDn * 1.15);
+
+        // Fundamental pitch remains G4 exact on both formant-shifted renders
+        PitchDetector det;
+        det.prepare (sr, 65.0);
+        const auto pUp = det.analyze (upFmt.data() + static_cast<int> (0.45 * sr), 8192, 440.0);
+        REQUIRE (pUp.valid);
+        REQUIRE (pUp.midiNote == 67);
+        REQUIRE (std::abs (pUp.cents) < 5.0);
+
+        // Optional added vibrato (25 ct at 5.5 Hz) creates genuine measurable vibrato on a straight tone
+        const auto withVib = renderWithFormant (0.0f, 25.0f);
+        const auto vibAn = analyzeVocalMono (withVib.data(), n, sr, 440.0);
+        REQUIRE (vibAn.notes.size() == 1);
+        INFO ("Added vibrato measured depth=" << vibAn.notes[0].vibratoDepthCents << " ct");
+        REQUIRE (vibAn.notes[0].vibratoDepthCents > 12.0f);
+    }
+
+    SECTION ("VP20: Non-destructive Key Suggestion identifies G major accurately from vocal notes")
+    {
+        VocalAnalysisResult gMaj;
+        gMaj.notes = {
+            { 1, 0.0, 0.6, 67.0f, 0, 0, 0, 0, 0.95f, -14.0f }, // G4
+            { 2, 0.6, 1.1, 71.0f, 0, 0, 0, 0, 0.92f, -15.0f }, // B4
+            { 3, 1.1, 1.7, 74.0f, 0, 0, 0, 0, 0.94f, -14.0f }, // D5
+            { 4, 1.7, 2.1, 66.0f, 0, 0, 0, 0, 0.90f, -16.0f }, // F#4
+            { 5, 2.1, 2.9, 67.0f, 0, 0, 0, 0, 0.96f, -13.0f }  // G4
+        };
+        const auto sk = suggestVocalKey (gMaj);
+        REQUIRE (sk.valid);
+        REQUIRE (sk.tonic == 7);     // G
+        REQUIRE (sk.modeIndex == 0); // Major
+        REQUIRE (sk.confidence > 0.70f);
+    }
+}

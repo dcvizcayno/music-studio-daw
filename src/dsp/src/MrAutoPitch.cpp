@@ -1,5 +1,6 @@
 #include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/PitchDetector.h>
+#include <ms/dsp/Spectrum.h>
 
 #include "Glide.h"
 
@@ -92,6 +93,59 @@ namespace ms::dsp::mrAutoPitch
             // Sibilants ('S'/'SH') and unvoiced bursts have high zero-crossing rate (> 3.2 kHz) and strong HF diff energy.
             return zcrHz > 3200.0 && hfRatio > 0.65;
         }
+
+        /** Compact stereo peaking biquad for zero-latency vocal-tract formant shaping (Stage C3).
+            Preallocated inline, zero allocations in process(), smooth gain updates. */
+        struct FormantBiquad
+        {
+            double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
+            double z1L = 0.0, z2L = 0.0, z1R = 0.0, z2R = 0.0;
+            float smoothedDb = 0.0f;
+
+            void reset() noexcept
+            {
+                z1L = z2L = z1R = z2R = 0.0;
+                smoothedDb = 0.0f;
+                b0 = 1.0; b1 = b2 = a1 = a2 = 0.0;
+            }
+
+            void setPeak (double sr, double freqHz, double q, float targetDb) noexcept
+            {
+                smoothedDb += (targetDb - smoothedDb) * 0.25f;
+                if (std::fabs (smoothedDb) < 0.02f)
+                {
+                    b0 = 1.0; b1 = b2 = a1 = a2 = 0.0;
+                    return;
+                }
+                const double f = std::clamp (freqHz, 80.0, sr * 0.42);
+                const double w0 = twoPi * f / sr;
+                const double cw = std::cos (w0);
+                const double sw = std::sin (w0);
+                const double A = std::pow (10.0, static_cast<double> (smoothedDb) / 40.0);
+                const double alpha = sw / (2.0 * std::max (0.4, q));
+                const double invA0 = 1.0 / (1.0 + alpha / A);
+                b0 = (1.0 + alpha * A) * invA0;
+                b1 = (-2.0 * cw) * invA0;
+                b2 = (1.0 - alpha * A) * invA0;
+                a1 = (-2.0 * cw) * invA0;
+                a2 = (1.0 - alpha / A) * invA0;
+            }
+
+            inline void processSample (float& l, float& r) noexcept
+            {
+                const double inL = static_cast<double> (l);
+                const double outL = b0 * inL + z1L;
+                z1L = b1 * inL - a1 * outL + z2L;
+                z2L = b2 * inL - a2 * outL;
+                l = static_cast<float> (outL);
+
+                const double inR = static_cast<double> (r);
+                const double outR = b0 * inR + z1R;
+                z1R = b1 * inR - a1 * outR + z2R;
+                z2R = b2 * inR - a2 * outR;
+                r = static_cast<float> (outR);
+            }
+        };
 
         struct RingBuf
         {
@@ -197,6 +251,11 @@ namespace ms::dsp::mrAutoPitch
                 bufMono.allocate (ringNeeded);
                 wetMixGlide.prepare (sampleRate, 5.0f);
                 outGainGlide.prepare (sampleRate, 6.0f);
+                formantFftBuf.assign (static_cast<size_t> (formantFftSize * 2), 0.0f);
+                formantEnvDb.assign (static_cast<size_t> (formantFftSize / 2 + 1), -60.0f);
+                formantHann.resize (static_cast<size_t> (formantFftSize));
+                for (int i = 0; i < formantFftSize; ++i)
+                    formantHann[static_cast<size_t> (i)] = static_cast<float> (0.5 - 0.5 * std::cos (twoPi * static_cast<double> (i) / static_cast<double> (formantFftSize - 1)));
                 reset();
             }
 
@@ -206,6 +265,8 @@ namespace ms::dsp::mrAutoPitch
                 bufR.clear();
                 bufMono.clear();
                 std::fill (analysisFrame.begin(), analysisFrame.end(), 0.0f);
+                for (auto& bq : formantBands)
+                    bq.reset();
                 wetMixGlide.reset();
                 outGainGlide.reset();
                 samplesSinceHop = 0;
@@ -284,9 +345,11 @@ namespace ms::dsp::mrAutoPitch
                 const double refHz        = std::clamp (static_cast<double> (param (refHzIndex)), 430.0, 450.0);
                 const int voiceRange      = std::clamp (static_cast<int> (std::lround (param (voiceRangeIndex))), 0, 3);
                 const float sustainRel    = std::clamp (param (sustainReleaseIndex), 0.0f, 1.0f);
-                const float vibratoKeep   = std::clamp (param (vibratoKeepIndex), 0.0f, 1.0f);
-                const float outputDb      = std::clamp (param (outputDbIndex), -12.0f, 12.0f);
-                const float targetOutGain = std::fabs (outputDb) < 1.0e-4f ? 1.0f : std::pow (10.0f, outputDb / 20.0f);
+                const float vibratoKeep     = std::clamp (param (vibratoKeepIndex), 0.0f, 1.0f);
+                const float outputDb        = std::clamp (param (outputDbIndex), -12.0f, 12.0f);
+                const bool formantPreserve  = param (formantPreserveIndex) >= 0.5f;
+                const float formantShiftSt  = std::clamp (param (formantShiftIndex), -6.0f, 6.0f);
+                const float targetOutGain   = std::fabs (outputDb) < 1.0e-4f ? 1.0f : std::pow (10.0f, outputDb / 20.0f);
 
                 double minHz = 65.0, maxHz = 1400.0;
                 voiceRangeBounds (voiceRange, minHz, maxHz);
@@ -485,6 +548,60 @@ namespace ms::dsp::mrAutoPitch
                             const double targetWin = std::clamp (k * t0, 240.0, 700.0);
                             grainWinSamples += (targetWin - grainWinSamples) * 0.25;
 
+                            // Stage C3: Update 4-band spectral-envelope formant compensator (zero allocations).
+                            const double pitchRatio = std::pow (2.0, static_cast<double> (currentShiftCents) / 1200.0);
+                            const double formantShiftRatio = std::pow (2.0, static_cast<double> (formantShiftSt) / 12.0);
+                            const double desiredFormantRatio = (formantPreserve ? 1.0 : pitchRatio) * formantShiftRatio;
+                            const double netFormantSt = 12.0 * std::log2 (std::max (0.25, desiredFormantRatio / std::max (0.25, pitchRatio)));
+                            if (std::fabs (netFormantSt) >= 0.08 && winLen >= formantFftSize)
+                            {
+                                const float* recent = analysisFrame.data() + (winLen - formantFftSize);
+                                for (int kIdx = 0; kIdx < formantFftSize; ++kIdx)
+                                {
+                                    formantFftBuf[static_cast<size_t> (kIdx * 2)] = recent[kIdx] * formantHann[static_cast<size_t> (kIdx)];
+                                    formantFftBuf[static_cast<size_t> (kIdx * 2 + 1)] = 0.0f;
+                                }
+                                spectrum::fft (formantFftBuf, formantFftSize);
+                                const int halfBins = formantFftSize / 2;
+                                for (int b = 0; b <= halfBins; ++b)
+                                {
+                                    const float re = formantFftBuf[static_cast<size_t> (b * 2)];
+                                    const float im = formantFftBuf[static_cast<size_t> (b * 2 + 1)];
+                                    const float mag = std::sqrt (re * re + im * im) + 1.0e-6f;
+                                    formantEnvDb[static_cast<size_t> (b)] = 20.0f * std::log10 (mag);
+                                }
+                                auto sampleEnvDb = [&] (double hz) noexcept -> float
+                                {
+                                    const double bin = std::clamp (hz * static_cast<double> (formantFftSize) / sampleRate, 1.0, static_cast<double> (halfBins - 2));
+                                    const int c = static_cast<int> (std::lround (bin));
+                                    float acc = 0.0f, wSum = 0.0f;
+                                    for (int d = -3; d <= 3; ++d)
+                                    {
+                                        const int bi = std::clamp (c + d, 1, halfBins);
+                                        const float w = 4.0f - static_cast<float> (std::abs (d));
+                                        acc += formantEnvDb[static_cast<size_t> (bi)] * w;
+                                        wSum += w;
+                                    }
+                                    return acc / std::max (1.0f, wSum);
+                                };
+                                static constexpr std::array<double, 4> kFormantHz { 550.0, 1350.0, 2600.0, 4100.0 };
+                                static constexpr std::array<float, 4> kTiltWeights { -0.55f, -0.15f, 0.35f, 0.65f };
+                                for (size_t b = 0; b < 4; ++b)
+                                {
+                                    const float envDiff = sampleEnvDb (kFormantHz[b] / desiredFormantRatio)
+                                                          - sampleEnvDb (kFormantHz[b] / pitchRatio);
+                                    const float tiltDb = formantShiftSt * kTiltWeights[b];
+                                    const float gDb = std::clamp (0.65f * envDiff + tiltDb, -10.0f, 10.0f);
+                                    formantBands[b].setPeak (sampleRate, kFormantHz[b], 1.15, gDb);
+                                }
+                            }
+                            else
+                            {
+                                static constexpr std::array<double, 4> kFormantHz { 550.0, 1350.0, 2600.0, 4100.0 };
+                                for (size_t b = 0; b < 4; ++b)
+                                    formantBands[b].setPeak (sampleRate, kFormantHz[b], 1.15, 0.0f);
+                            }
+
                             pushTrace (true, static_cast<float> (midiFloat),
                                        static_cast<float> (midiFloat + static_cast<double> (currentShiftCents) * 0.01));
                         }
@@ -495,6 +612,9 @@ namespace ms::dsp::mrAutoPitch
                             sustainHoldSec = 0.0;
                             slideExtraMs = 0.0f;
                             vibratoScore = 0.0f;
+                            static constexpr std::array<double, 4> kFormantHz { 550.0, 1350.0, 2600.0, 4100.0 };
+                            for (size_t b = 0; b < 4; ++b)
+                                formantBands[b].setPeak (sampleRate, kFormantHz[b], 1.15, 0.0f);
                             pushTrace (false, -1.0f, -1.0f);
                         }
                     }
@@ -515,7 +635,10 @@ namespace ms::dsp::mrAutoPitch
                     const float dryR = bufR.readExact (reportedLatencySamples);
                     const float gOut = outGainGlide.next (targetOutGain);
 
-                    const float targetWet = (strength <= 1.0e-4f || (! voicedState && std::fabs (currentShiftCents) < 0.1f)) ? 0.0f : 1.0f;
+                    const float targetWet = ((strength <= 1.0e-4f && std::fabs (formantShiftSt) < 0.05f)
+                                             || (! voicedState && std::fabs (currentShiftCents) < 0.1f && std::fabs (formantShiftSt) < 0.05f))
+                                                ? 0.0f
+                                                : 1.0f;
                     const float wetAmt = wetMixGlide.next (targetWet);
 
                     if (wetAmt <= 1.0e-6f)
@@ -542,8 +665,12 @@ namespace ms::dsp::mrAutoPitch
                     const double dA = L - 0.5 * win + pA * win;
                     const double dB = L - 0.5 * win + pB * win;
 
-                    const float shL = bufL.readCubic (dA) * wA + bufL.readCubic (dB) * wB;
-                    const float shR = bufR.readCubic (dA) * wA + bufR.readCubic (dB) * wB;
+                    float shL = bufL.readCubic (dA) * wA + bufL.readCubic (dB) * wB;
+                    float shR = bufR.readCubic (dA) * wA + bufR.readCubic (dB) * wB;
+
+                    // Apply zero-latency spectral-envelope formant shaping on voiced shifted audio.
+                    for (auto& bq : formantBands)
+                        bq.processSample (shL, shR);
 
                     left[i]  = (dryL + (shL - dryL) * wetAmt) * gOut;
                     right[i] = (dryR + (shR - dryR) * wetAmt) * gOut;
@@ -622,6 +749,12 @@ namespace ms::dsp::mrAutoPitch
             PitchDetector detector;
             std::vector<float> analysisFrame;
             RingBuf bufL, bufR, bufMono;
+            static constexpr int formantFftSize = 512;
+            std::vector<float> formantFftBuf;
+            std::vector<float> formantEnvDb;
+            std::vector<float> formantHann;
+            std::array<FormantBiquad, 4> formantBands {};
+
             detail::Glide wetMixGlide;
             detail::Glide outGainGlide;
 
@@ -729,7 +862,9 @@ namespace ms::dsp::mrAutoPitch
             ParamSpec { "voiceRange",     "Voice Range",     "",   0.0f,   3.0f,   0.0f, false, false, "Auto|Low|Mid|High" },
             ParamSpec { "sustainRelease", "Sustain Release", "%",  0.0f,   1.0f,   0.45f, false, false },
             ParamSpec { "vibratoKeep",    "Vibrato Keep",    "%",  0.0f,   1.0f,   0.85f, false, false },
-            ParamSpec { "outputDb",       "Output Trim",     "dB", -12.0f, 12.0f,  0.0f, false, false }
+            ParamSpec { "outputDb",       "Output Trim",     "dB", -12.0f, 12.0f,  0.0f, false, false },
+            ParamSpec { "formantPreserve","Formant Keep",    "",   0.0f,   1.0f,   1.0f, false, true  },
+            ParamSpec { "formantShift",   "Formant Shift",   "st", -6.0f,  6.0f,   0.0f, false, false }
         };
         return list;
     }

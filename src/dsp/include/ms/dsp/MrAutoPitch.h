@@ -28,9 +28,11 @@ namespace ms::dsp::mrAutoPitch
     inline constexpr int refHzIndex          = 19;  ///< Local A4 reference: 430..450 Hz (default 440 Hz)
     inline constexpr int followSongKeyIndex  = 20;  ///< Toggle: 0 = Manual, 1 = Follow Song Info (default 1; legacy songs load as 0)
     inline constexpr int voiceRangeIndex     = 21;  ///< Choice: Auto|Low|Mid|High (default 0 = Auto)
-    inline constexpr int sustainReleaseIndex = 22;  ///< Sustain release: 0..1 (default 0.45)
-    inline constexpr int vibratoKeepIndex    = 23;  ///< Vibrato retention: 0..1 (default 0.85)
-    inline constexpr int outputDbIndex       = 24;  ///< Output trim: -12..+12 dB (default 0 dB)
+    inline constexpr int sustainReleaseIndex  = 22;  ///< Sustain release: 0..1 (default 0.45)
+    inline constexpr int vibratoKeepIndex     = 23;  ///< Vibrato retention: 0..1 (default 0.85)
+    inline constexpr int outputDbIndex        = 24;  ///< Output trim: -12..+12 dB (default 0 dB)
+    inline constexpr int formantPreserveIndex = 25;  ///< Toggle: 0 = Off, 1 = Preserve vocal formants (default 1, Stage C3)
+    inline constexpr int formantShiftIndex    = 26;  ///< Manual formant shift: -6..+6 semitones (default 0 st, Stage C3)
 
     /** 12-bit allowed pitch-class bitmask (bit 0 = C .. bit 11 = B) for a preset scale (0..4, 6). */
     [[nodiscard]] std::uint16_t scaleMask (int keyRoot, int scaleChoice) noexcept;

@@ -314,6 +314,13 @@ namespace ms::app
         [[nodiscard]] engine::ProjectPlayer::PitchTuneAudition pitchTuneAudition() const;
         [[nodiscard]] ScopedRenderJob beginPitchTuneRenderJob() noexcept { return ScopedRenderJob (&activePitchTuneRenders); }
         [[nodiscard]] bool isPitchTuneRendering() const noexcept { return activePitchTuneRenders.load (std::memory_order_relaxed) > 0; }
+        /** Stage C4: Converts analyzed/edited PitchTune notes on `clipId` into a tempo-map-aligned
+            MIDI pattern & track (one undo step). Returns the new pattern id, or invalidId. */
+        model::Id exportPitchTuneToMidiPattern (model::Id clipId, const std::vector<model::PitchTuneNote>& notes,
+                                                bool includePitchBend = false);
+        /** Stage C4: Writes analyzed/edited PitchTune notes on `clipId` to a Standard MIDI File (.mid). */
+        core::Result exportPitchTuneToMidiFile (model::Id clipId, const std::vector<model::PitchTuneNote>& notes,
+                                                const juce::File& targetMidi, bool includePitchBend = false);
 
         /** Moves an instrument's left-hand notes to a new copy of it (one undo step). */
         model::Id splitIntoHands (model::Id instrumentId);

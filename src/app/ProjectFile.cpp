@@ -593,6 +593,8 @@ namespace ms::app
                         set (po, "editRevision", idText (pe.editRevision));
                         if (! pe.renderedFile.empty())
                             set (po, "renderedFile", utf8 (pe.renderedFile));
+                        if (pe.sibilanceTrimDb != 0.0f) set (po, "sibilanceTrimDb", pe.sibilanceTrimDb);
+                        if (pe.breathTrimDb != 0.0f)    set (po, "breathTrimDb", pe.breathTrimDb);
                         juce::Array<var> noteArr;
                         for (const auto& n : pe.notes)
                         {
@@ -605,6 +607,14 @@ namespace ms::app
                             if (n.driftCorrection != 0.0f)   set (no, "driftCorrection", n.driftCorrection);
                             if (n.vibratoScale != 1.0f)      set (no, "vibratoScale", n.vibratoScale);
                             if (n.locked)                    set (no, "locked", true);
+                            if (n.targetStartSec >= 0.0)     set (no, "targetStartSec", n.targetStartSec);
+                            if (n.targetEndSec >= 0.0)       set (no, "targetEndSec", n.targetEndSec);
+                            if (n.gainDb != 0.0f)            set (no, "gainDb", n.gainDb);
+                            if (! n.formantPreserve)         set (no, "formantPreserve", false);
+                            if (n.formantShiftSt != 0.0f)    set (no, "formantShiftSt", n.formantShiftSt);
+                            if (n.addedVibratoCents != 0.0f) set (no, "addedVibratoCents", n.addedVibratoCents);
+                            if (n.addedVibratoHz != 5.5f)    set (no, "addedVibratoHz", n.addedVibratoHz);
+                            if (n.rmsDb != -18.0f)           set (no, "rmsDb", n.rmsDb);
                             if (! n.curveAnchors.empty())
                             {
                                 juce::Array<var> ca;
@@ -1289,13 +1299,15 @@ namespace ms::app
                         pe.version = std::max (1, static_cast<int> (num (pv["version"], 1.0)));
                         pe.algorithmVersion = std::max (1, static_cast<int> (num (pv["algorithmVersion"], 1.0)));
                         pe.sourceFile = str (pv["sourceFile"]);
-                        pe.sourceSize = static_cast<std::int64_t> (pv["sourceSize"]);
-                        pe.sourceMtimeMs = static_cast<std::int64_t> (pv["sourceMtimeMs"]);
+                        pe.sourceSize = static_cast<std::int64_t> (static_cast<juce::int64> (pv["sourceSize"]));
+                        pe.sourceMtimeMs = static_cast<std::int64_t> (static_cast<juce::int64> (pv["sourceMtimeMs"]));
                         pe.sourceSampleRate = std::clamp (num (pv["sourceSampleRate"], 48000.0), 8000.0, 384000.0);
                         pe.regionStartSec = std::max (0.0, num (pv["regionStartSec"], 0.0));
                         pe.regionEndSec = std::max (pe.regionStartSec, num (pv["regionEndSec"], pe.regionStartSec));
                         pe.editRevision = idFrom (pv["editRevision"]);
                         pe.renderedFile = str (pv["renderedFile"]);
+                        pe.sibilanceTrimDb = static_cast<float> (juce::jlimit (-24.0, 6.0, num (pv["sibilanceTrimDb"], 0.0)));
+                        pe.breathTrimDb = static_cast<float> (juce::jlimit (-24.0, 6.0, num (pv["breathTrimDb"], 0.0)));
                         if (const auto* narr = pv["notes"].getArray())
                             for (const auto& nv : *narr)
                             {
@@ -1308,6 +1320,16 @@ namespace ms::app
                                 n.driftCorrection = static_cast<float> (juce::jlimit (0.0, 1.0, num (nv["driftCorrection"], 0.0)));
                                 n.vibratoScale = static_cast<float> (juce::jlimit (0.0, 2.0, num (nv["vibratoScale"], 1.0)));
                                 n.locked = flag (nv["locked"], false);
+                                if (nv.hasProperty ("targetStartSec"))
+                                    n.targetStartSec = std::max (0.0, num (nv["targetStartSec"], -1.0));
+                                if (nv.hasProperty ("targetEndSec"))
+                                    n.targetEndSec = std::max (0.0, num (nv["targetEndSec"], -1.0));
+                                n.gainDb = static_cast<float> (juce::jlimit (-24.0, 12.0, num (nv["gainDb"], 0.0)));
+                                n.formantPreserve = flag (nv["formantPreserve"], true);
+                                n.formantShiftSt = static_cast<float> (juce::jlimit (-6.0, 6.0, num (nv["formantShiftSt"], 0.0)));
+                                n.addedVibratoCents = static_cast<float> (juce::jlimit (0.0, 60.0, num (nv["addedVibratoCents"], 0.0)));
+                                n.addedVibratoHz = static_cast<float> (juce::jlimit (3.5, 8.5, num (nv["addedVibratoHz"], 5.5)));
+                                n.rmsDb = static_cast<float> (juce::jlimit (-96.0, 6.0, num (nv["rmsDb"], -18.0)));
                                 if (const auto* carr = nv["curveAnchors"].getArray())
                                     for (const auto& pt : *carr)
                                         if (const auto* pair = pt.getArray(); pair != nullptr && pair->size() == 2

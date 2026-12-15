@@ -10,6 +10,7 @@
 
 #include "Export.h"
 #include "Video.h"
+#include "MidiExport.h"
 #include "MidiImport.h"
 #include "ProjectFile.h"
 
@@ -1408,6 +1409,42 @@ namespace ms::app
     engine::ProjectPlayer::PitchTuneAudition Studio::pitchTuneAudition() const
     {
         return audio.projectPlayer().pitchTuneAudition();
+    }
+
+    model::Id Studio::exportPitchTuneToMidiPattern (model::Id clipId, const std::vector<model::PitchTuneNote>& notes,
+                                                    bool includePitchBend)
+    {
+        auto before = song;
+        const auto built = buildVocalMidiPattern (song, clipId, notes, includePitchBend);
+        if (built.patternId == model::invalidId)
+        {
+            song = std::move (before);
+            setMessage ("No analyzed vocal notes to convert to MIDI.");
+            return model::invalidId;
+        }
+        checkpointFrom (std::move (before));
+        changed();
+        selectPattern (built.patternId);
+        selectInstrument (built.instrumentId);
+        selectTrack (built.trackId);
+        setMessage ("Audio to MIDI: created " + juce::String (built.noteCount)
+                    + (built.noteCount == 1 ? " note" : " notes")
+                    + (includePitchBend ? " with pitch bend (+/-2 st)." : "."));
+        return built.patternId;
+    }
+
+    core::Result Studio::exportPitchTuneToMidiFile (model::Id clipId, const std::vector<model::PitchTuneNote>& notes,
+                                                    const juce::File& targetMidi, bool includePitchBend)
+    {
+        auto copy = song;
+        copy.clearListeners();
+        const auto built = buildVocalMidiPattern (copy, clipId, notes, includePitchBend);
+        if (built.patternId == model::invalidId)
+            return core::Result::failure ("No analyzed vocal notes to export to MIDI.");
+        const auto res = exportPianoRollMidi (copy, built.patternId, built.instrumentId, targetMidi);
+        if (res.ok())
+            setMessage ("Exported " + juce::String (built.noteCount) + " vocal notes to " + targetMidi.getFileName());
+        return res;
     }
 
     core::Result Studio::bakeClip (model::Id clipId, BakeWhat what)

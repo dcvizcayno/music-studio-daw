@@ -237,7 +237,7 @@ namespace ms::model
     [[nodiscard]] const char* fadeShapeName (FadeShape) noexcept;
     [[nodiscard]] FadeShape fadeShapeFromName (const std::string&) noexcept;
 
-    /** One editable vocal note region stored in Clip::pitchEdit (ADR-0150, Stage B). */
+    /** One editable vocal note region stored in Clip::pitchEdit (ADR-0150, Stages B & C). */
     struct PitchTuneNote
     {
         [[nodiscard]] bool operator== (const PitchTuneNote&) const = default;
@@ -252,9 +252,19 @@ namespace ms::model
         /** User-drawn absolute pitch curve anchors: (timeSec, targetMidi). When non-empty,
             replaces parametric center/drift/vibrato for this note with a 20 ms cosine edge blend. */
         std::vector<std::pair<double, float>> curveAnchors;
+
+        // Stage C fields (neutral defaults preserve Stage B projects identically):
+        double targetStartSec = -1.0;       ///< C1: rendered onset in seconds (< 0 => startSec)
+        double targetEndSec = -1.0;         ///< C1: rendered release in seconds (< 0 => endSec)
+        float gainDb = 0.0f;                ///< C2: per-note level trim (-24..+12 dB)
+        bool formantPreserve = true;        ///< C3: preserve vocal-tract formants
+        float formantShiftSt = 0.0f;        ///< C3: manual formant shift (-6..+6 st)
+        float addedVibratoCents = 0.0f;     ///< C3: optional synthetic vibrato depth (0..60 ct, off by default)
+        float addedVibratoHz = 5.5f;        ///< C3: optional synthetic vibrato rate (3.5..8.5 Hz)
+        float rmsDb = -18.0f;               ///< C4: analyzed mean RMS for Audio-to-MIDI velocity mapping
     };
 
-    /** Non-destructive vocal pitch edit state attached to an audio Clip (ADR-0150, Stage B).
+    /** Non-destructive vocal pitch edit state attached to an audio Clip (ADR-0150, Stages B & C).
         The original `sourceFile` is never overwritten; edits render directly from `sourceFile`
         into `renderedFile` (assigned to `Clip::audioFile` while active). */
     struct PitchTuneEdit
@@ -270,6 +280,8 @@ namespace ms::model
         double regionEndSec = 0.0;
         std::uint64_t editRevision = 0;     ///< monotonic revision to reject stale background renders
         std::string renderedFile;           ///< derived 32-bit float WAV rendered from sourceFile
+        float sibilanceTrimDb = 0.0f;       ///< C2: global sibilant trim (-24..+6 dB)
+        float breathTrimDb = 0.0f;          ///< C2: global breath trim (-24..+6 dB)
         std::vector<PitchTuneNote> notes;
         std::vector<std::pair<double, double>> protectedSpans;   ///< unvoiced consonant / breath spans
     };

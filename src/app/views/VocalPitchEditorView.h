@@ -12,19 +12,20 @@
 namespace ms::app
 {
     /** Expandable, resizable Note Editor & Hybrid Audition window for Mr Vocal PitchTune
-        (ADR-0150, Stage B). Operates non-destructively on a single audio clip's immutable raw
-        source file, follows the linked Live PitchTune insert (or Song Info directly when none
-        exists) for scale guides and future snap actions without mutating existing note edits,
-        and provides isolated Original / Edited / Edited + Live auditioning. */
+        (ADR-0150, Stages B & C). Operates non-destructively on a single audio clip's immutable raw
+        source file, supports pitch center/drift/vibrato/curve editing, timing & duration edge
+        stretching (C1), per-note gain & independent sibilance/breath trims (C2), formant
+        preservation/shift & optional added vibrato (C3), Audio-to-MIDI export (C4), non-destructive
+        key suggestion (C5), and isolated Original / Edited / Edited + Live auditioning. */
     class VocalPitchEditorView final : public juce::Component,
                                        private Studio::Listener,
                                        private juce::Timer
     {
     public:
-        static constexpr int defaultWidth  = 1040;
-        static constexpr int defaultHeight = 620;
-        static constexpr int minWidth      = 760;
-        static constexpr int minHeight     = 480;
+        static constexpr int defaultWidth  = 1080;
+        static constexpr int defaultHeight = 660;
+        static constexpr int minWidth      = 780;
+        static constexpr int minHeight     = 520;
 
         enum class Tool { select, split, curve, protect };
         enum class AuditionMode { original, edited, editedPlusLive };
@@ -48,6 +49,7 @@ namespace ms::app
 
         void paint (juce::Graphics&) override;
         void resized() override;
+        void mouseMove (const juce::MouseEvent&) override;
         void mouseDown (const juce::MouseEvent&) override;
         void mouseDrag (const juce::MouseEvent&) override;
         void mouseUp (const juce::MouseEvent&) override;
@@ -55,6 +57,8 @@ namespace ms::app
         bool keyPressed (const juce::KeyPress&) override;
 
     private:
+        enum class DragMode { none, pitch, leftEdge, rightEdge };
+
         struct KeyContext
         {
             bool followingSongKey = true;
@@ -86,6 +90,8 @@ namespace ms::app
         void resetSelectedNote();
         void revertToOriginal();
         void addLiveInsertToTrackChannel();
+        void showAudioToMidiMenu();
+        void applySuggestedKeyToSongInfo();
 
         // Geometry helpers
         [[nodiscard]] juce::Rectangle<int> headerArea() const;
@@ -100,7 +106,7 @@ namespace ms::app
         [[nodiscard]] double xToSec (float x) const noexcept;
         [[nodiscard]] float midiToY (float midi) const noexcept;
         [[nodiscard]] float yToMidi (float y) const noexcept;
-        [[nodiscard]] int hitTestNote (juce::Point<float> pos) const noexcept;
+        [[nodiscard]] int hitTestNote (juce::Point<float> pos, DragMode* edgeOut = nullptr) const noexcept;
 
         Studio& studio;
         model::Id clipId = model::invalidId;
@@ -112,8 +118,11 @@ namespace ms::app
 
         // Current immutable analysis & working editable draft notes
         dsp::VocalAnalysisResult analysis;
+        dsp::SuggestedVocalKey suggestedKey;
         std::vector<model::PitchTuneNote> draftNotes;
         std::vector<std::pair<double, double>> draftProtectedSpans;
+        float draftSibilanceTrimDb = 0.0f;
+        float draftBreathTrimDb = 0.0f;
         int selectedNoteIdx = -1;
         std::uint64_t nextRevision = 1;
 
@@ -124,10 +133,12 @@ namespace ms::app
         float viewSpanSemis = 26.0f;     // ~2 octaves visible
 
         // Drag interaction state
-        bool draggingNote = false;
+        DragMode dragMode = DragMode::none;
         int dragNoteIdx = -1;
         float dragStartY = 0.0f;
         float dragOrigCenterCents = 0.0f;
+        double dragOrigStartSec = 0.0;
+        double dragOrigEndSec = 0.0;
 
         // Background worker management
         std::shared_ptr<std::atomic<bool>> aliveFlag = std::make_shared<std::atomic<bool>> (true);
@@ -136,6 +147,7 @@ namespace ms::app
         std::atomic<bool> rendering { false };
         juce::String statusLabelText { "Ready" };
         std::unique_ptr<juce::Thread> workerThread;
+        std::unique_ptr<juce::FileChooser> midiFileChooser;
 
         // Header controls
         juce::TextButton liveTabBtn { "Live" }, editorTabBtn { "Note Editor" };
@@ -145,16 +157,23 @@ namespace ms::app
         juce::TextButton selectToolBtn { "Select" }, splitToolBtn { "Split" },
                          curveToolBtn { "Curve" }, lockToolBtn { "Protect" };
         juce::TextButton snapBtn { "Snap to Scale" }, joinBtn { "Join" },
-                         resetNoteBtn { "Reset Note" }, revertBtn { "Revert Original" };
+                         resetNoteBtn { "Reset Note" }, audioToMidiBtn { "Audio to MIDI" },
+                         revertBtn { "Revert Original" };
 
-        // Inspector controls
+        // Inspector controls (Stage B + Stage C per-note & vocal polish trims)
         juce::Slider centerSlider, driftSlider, vibratoSlider;
+        juce::Slider gainSlider, formantSlider, addVibSlider;
+        juce::Slider sibilanceSlider, breathSlider;
         juce::Label centerValLabel, driftValLabel, vibratoValLabel;
-        juce::TextButton snapOneBtn { "Snap" }, lockNoteBtn { "Protect Note" }, clearCurveBtn { "Clear Curve" };
+        juce::Label gainValLabel, formantValLabel, addVibValLabel;
+        juce::Label sibilanceValLabel, breathValLabel;
+        juce::TextButton snapOneBtn { "Snap" }, lockNoteBtn { "Protect" },
+                         formantKeepBtn { "Keep Formant" }, clearCurveBtn { "Clear Curve" };
 
-        // Bottom audition controls
+        // Bottom audition + non-destructive key suggestion controls
         juce::TextButton playBtn { "Play" };
         juce::TextButton audOrigBtn { "Original" }, audEditedBtn { "Edited" }, audHybridBtn { "Edited + Live" };
+        juce::TextButton suggestKeyBtn { "" };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalPitchEditorView)
     };

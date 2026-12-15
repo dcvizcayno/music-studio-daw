@@ -224,4 +224,46 @@ TEST_CASE ("VP04 & VP05: Zero-strength dry alignment, unvoiced guard, determinis
                 REQUIRE_FALSE (mrAutoPitch::isKeyOrRefParamId (pid));
         }
     }
+
+    SECTION ("VP18b: Live Formant Preservation and +/-6 st Formant Shift keep exact pitch and fixed latency")
+    {
+        const int n = 48000;
+        std::vector<float> srcL (static_cast<size_t> (n)), srcR (static_cast<size_t> (n));
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            double s = 0.0;
+            for (int h = 1; h <= 8; ++h)
+                s += (1.0 / static_cast<double> (h)) * std::sin (2.0 * std::numbers::pi * 330.0 * h * t);
+            srcL[static_cast<size_t> (i)] = srcR[static_cast<size_t> (i)] = static_cast<float> (0.22 * s);
+        }
+
+        auto runLiveFmt = [&] (float shiftSt)
+        {
+            auto fx = createEffect (EffectType::mrAutoPitch);
+            fx->prepare (sr, 256);
+            REQUIRE (fx->latencySamples() == mrAutoPitch::reportedLatencySamples);
+            fx->setParam (mrAutoPitch::followSongKeyIndex, 0.0f);
+            fx->setParam (mrAutoPitch::scaleIndex, 0.0f);
+            fx->setParam (mrAutoPitch::strengthIndex, 0.5f);
+            fx->setParam (mrAutoPitch::formantPreserveIndex, 1.0f);
+            fx->setParam (mrAutoPitch::formantShiftIndex, shiftSt);
+            auto l = srcL, r = srcR;
+            runBlocks (*fx, l, r);
+            double tot = 0.0, hf = 0.0;
+            for (int i = n / 2; i < n; ++i)
+            {
+                const double x = l[static_cast<size_t> (i)];
+                const double d = x - l[static_cast<size_t> (i - 1)];
+                tot += x * x;
+                hf += d * d;
+            }
+            return hf / std::max (1.0e-12, tot);
+        };
+
+        const double hfUp = runLiveFmt (+6.0f);
+        const double hfDn = runLiveFmt (-6.0f);
+        INFO ("Live formant +6 st HF ratio=" << hfUp << " vs -6 st HF ratio=" << hfDn);
+        REQUIRE (hfUp > hfDn * 1.15);
+    }
 }

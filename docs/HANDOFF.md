@@ -313,9 +313,19 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `SetupWindow.h/.cpp`, `BrowserPanel.h/.cpp`, `PluginPicker.cpp`, `EffectPicker.h/.cpp`, `InstrumentPicker.cpp`, `MidiImportDialog.cpp`, `ViewUtils.h/.cpp`, `FloatingStrip.cpp`, `MixerView.cpp`, `RoutingView.cpp`, `AssistantPanel.cpp` — rail navigation, `Files` page summary + shortcut, compact `Browser > Plugins` collection filter + `Manage...` shortcut, and unified policy filtering across all 8 insertion surfaces.
   - `docs/DECISIONS.md`, `docs/HANDOFF.md` — recorded `ADR-0149` and updated runbook.
 
+### 4.14 Pre-P2 Plugin Removal Addendum (`ADR-0149`) & Mr Vocal PitchTune Stages A–C (`ADR-0150`, PR `#144`)
+
+- **ADDED (8 files):**
+  - `src/engine-juce/include/ms/engine/PluginRemoval.h`, `src/engine-juce/src/plugins/PluginRemoval.cpp` — safe third-party Uninstall guidance, Recycle Bin / Trash standalone deletion, catalog-entry removal, shared-suite detection, built-in protection, and removal history (`R1`–`R8`).
+  - `src/dsp/include/ms/dsp/VocalPitchEditor.h`, `src/dsp/src/VocalPitchEditor.cpp` — pure C++20 offline monophonic vocal analyzer, single-pass pitch+timing PSOLA renderer, cepstral STFT formant warper, per-note gain & independent sibilance/breath trims, and Krumhansl-Schmuckler key suggestion.
+  - `src/app/views/VocalPitchEditorView.h`, `src/app/views/VocalPitchEditorView.cpp` — expandable resizable native Note Editor (`1080×660`) with rebuildable analysis cache, timing edge handles, per-note/vocal-polish inspector, Audio-to-MIDI menu, non-destructive key suggestion, and `Original | Edited | Edited + Live` hybrid audition bar.
+  - `tests/dsp/VocalPitchEditorTests.cpp`, `tests/app/VocalPitchTuneTests.cpp` — automated `VP01`, `VP06`–`VP08`, `VP11`–`VP20` verification suites.
+- **MODIFIED:** `Scales.h/.cpp`, `Project.h/.cpp`, `Files.cpp`, `PitchDetector.h/.cpp`, `MrAutoPitch.h/.cpp`, `Effects.cpp`, `BuiltInPresets.cpp`, `ProjectPlayer.h/.cpp`, `ProjectFile.cpp`, `MidiExport.h/.cpp`, `Studio.h/.cpp`, `EffectPresets.cpp`, `EffectPresetView.h/.cpp`, `MrAutoPitchView.h/.cpp`, `ArrangementView.cpp`, `AudioEditorView.cpp`, `MainComponent.cpp`, `ThirdPartyPluginsPage.h/.cpp`, `PluginCatalog.h/.cpp`, `PluginPolicy.h/.cpp`, `ViewUtils.h/.cpp`, `ExportDialog.h/.cpp`, `tests/dsp/MrAutoPitchTests.cpp`, `tests/engine/PluginManagerTests.cpp`, `docs/DECISIONS.md`, `docs/HANDOFF.md`.
+
 ### 5.2 Automated Test Suites Verified
 - **On `origin/main` (`a84a2b8`, PR `#141 · D4 Mr Tape`):** `819 / 819` local `ctest` passed + 7/7 GitHub CI jobs green (`34/34` `"Mr "` built-ins complete).
 - **On `feat/prep2-third-party-plugins` (`ADR-0149`):** `MusicStudio` Release built cleanly and full Windows Release `ctest` **`100%` passed (`824 / 824`, `0` failed in `12.72 s`)**.
+- **On PR `#144` (`ADR-0149` Addendum + `ADR-0150` Mr Vocal PitchTune Stages A–C):** `MusicStudio` Release built cleanly, **`839 / 839` local `ctest` passed** (`830 passed`, `9 optional skipped`, `0` failed in `13.53 s`), and read-only real vocal stem benchmark (`0 Lead Vocals.wav`) verified `5.65%` Live CPU (`768 smp` APDC), `18.8×` RT analysis (`D major` detected at `89.9%` confidence), and `149.0×` RT Stage C render.
 
 ---
 

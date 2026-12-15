@@ -232,6 +232,18 @@ namespace ms::app
         };
         addAndMakeVisible (rangeBox);
 
+        formantKeepButton.setTooltip ("Preserve natural vocal-tract formants during pitch correction (Stage C3)");
+        formantKeepButton.setClickingTogglesState (false);
+        formantKeepButton.onClick = [this]
+        {
+            edit ([] (model::Effect& e)
+            {
+                const bool cur = e.params.count ("formantPreserve") ? (e.params["formantPreserve"] >= 0.5f) : true;
+                e.params["formantPreserve"] = cur ? 0.0f : 1.0f;
+            }, true);
+        };
+        addAndMakeVisible (formantKeepButton);
+
         retuneKnob.setSkewFactorFromMidPoint (45.0);
         retuneKnob.setTooltip ("Retune speed (0 ms = Hard Steps, 45-100 ms = natural vocal)");
         strengthKnob.setTooltip ("Correction amount (0% = exact latency-aligned dry)");
@@ -239,6 +251,7 @@ namespace ms::app
         sustainKnob.setTooltip ("Sustain release: relaxes correction on long held vowels (0-100%)");
         smoothKnob.setTooltip ("Slide protection: preserves intentional pitch glides between notes (0-100%)");
         vibratoKnob.setTooltip ("Vibrato retention: preserves detected 4-8 Hz periodic vibrato (0-100%)");
+        formantKnob.setTooltip ("Manual vocal-tract formant shift (-6 to +6 semitones)");
         refKnob.setTooltip ("Local A4 reference frequency (430-450 Hz)");
         outputKnob.setTooltip ("Output trim (-12 to +12 dB) for level-matched auditions");
 
@@ -248,6 +261,7 @@ namespace ms::app
         wireKnob (sustainKnob,  "sustainRelease");
         wireKnob (smoothKnob,   "smooth");
         wireKnob (vibratoKnob,  "vibratoKeep");
+        wireKnob (formantKnob,  "formantShift");
         wireKnob (refKnob,      "refHz");
         wireKnob (outputKnob,   "outputDb");
 
@@ -439,14 +453,20 @@ namespace ms::app
         setIdle (sustainKnob,  "sustainRelease", 0.45f);
         setIdle (smoothKnob,   "smooth",         0.55f);
         setIdle (vibratoKnob,  "vibratoKeep",    0.85f);
+        setIdle (formantKnob,  "formantShift",   0.0f);
         setIdle (refKnob,      "refHz",          440.0f);
         setIdle (outputKnob,   "outputDb",       0.0f);
+
+        const bool fKeep = readParam ("formantPreserve", 1.0f) >= 0.5f;
+        formantKeepButton.setToggleState (fKeep, juce::dontSendNotification);
+        formantKeepButton.setButtonText (fKeep ? "Formant ON" : "Formant OFF");
 
         const float alpha = bypassed ? 0.45f : 1.0f;
         keyBox.setAlpha (followSongKey ? alpha * 0.55f : alpha);
         scaleBox.setAlpha (followSongKey ? alpha * 0.55f : alpha);
         rangeBox.setAlpha (alpha);
-        for (auto* k : { &retuneKnob, &strengthKnob, &tolKnob, &sustainKnob, &smoothKnob, &vibratoKnob, &refKnob, &outputKnob })
+        formantKeepButton.setAlpha (alpha);
+        for (auto* k : { &retuneKnob, &strengthKnob, &tolKnob, &sustainKnob, &smoothKnob, &vibratoKnob, &formantKnob, &refKnob, &outputKnob })
             k->setAlpha (alpha);
         repaint();
     }
@@ -780,25 +800,28 @@ namespace ms::app
         auto drawK = [&] (float cx, const juce::String& lbl, const juce::String& val)
         {
             g.setColour (colour::textDim.withMultipliedAlpha (dimAlpha));
-            g.setFont (font (std::max (6.5f, 9.0f * s), Weight::semibold));
-            g.drawFittedText (lbl, scaledRect (ox, oy, s, cx - 39.0f, 214.0f, 78.0f, 14.0f), juce::Justification::centred, 1, 0.7f);
+            g.setFont (font (std::max (6.5f, 8.5f * s), Weight::semibold));
+            g.drawFittedText (lbl, scaledRect (ox, oy, s, cx - 34.0f, 214.0f, 68.0f, 14.0f), juce::Justification::centred, 1, 0.7f);
 
             g.setColour (colour::text.withMultipliedAlpha (dimAlpha));
-            g.setFont (monoFont (std::max (6.5f, 9.5f * s)));
-            g.drawFittedText (val, scaledRect (ox, oy, s, cx - 39.0f, 294.0f, 78.0f, 16.0f), juce::Justification::centred, 1, 0.7f);
+            g.setFont (monoFont (std::max (6.5f, 9.0f * s)));
+            g.drawFittedText (val, scaledRect (ox, oy, s, cx - 34.0f, 294.0f, 68.0f, 16.0f), juce::Justification::centred, 1, 0.7f);
         };
 
         const float outVal = static_cast<float> (outputKnob.getValue());
         const juce::String outStr = (outVal > 0.05f ? "+" : "") + juce::String (outVal, 1) + " dB";
+        const float fmtVal = static_cast<float> (formantKnob.getValue());
+        const juce::String fmtStr = (fmtVal > 0.05f ? "+" : "") + juce::String (fmtVal, 1) + " st";
 
-        drawK (56.0f,  "RETUNE",      juce::String (juce::roundToInt (retuneKnob.getValue())) + " ms");
-        drawK (137.0f, "AMOUNT",      juce::String (juce::roundToInt (strengthKnob.getValue() * 100.0)) + "%");
-        drawK (218.0f, "FREE ZONE",   juce::String (tolKnob.getValue(), 1) + " ct");
-        drawK (299.0f, "SUSTAIN",     juce::String (juce::roundToInt (sustainKnob.getValue() * 100.0)) + "%");
-        drawK (380.0f, "SLIDE PROT",  juce::String (juce::roundToInt (smoothKnob.getValue() * 100.0)) + "%");
-        drawK (461.0f, "VIBRATO",     juce::String (juce::roundToInt (vibratoKnob.getValue() * 100.0)) + "%");
-        drawK (542.0f, "REF A4",      juce::String (refKnob.getValue(), 1) + " Hz");
-        drawK (623.0f, "OUT TRIM",    outStr);
+        drawK (52.0f,  "RETUNE",      juce::String (juce::roundToInt (retuneKnob.getValue())) + " ms");
+        drawK (124.0f, "AMOUNT",      juce::String (juce::roundToInt (strengthKnob.getValue() * 100.0)) + "%");
+        drawK (196.0f, "FREE ZONE",   juce::String (tolKnob.getValue(), 1) + " ct");
+        drawK (268.0f, "SUSTAIN",     juce::String (juce::roundToInt (sustainKnob.getValue() * 100.0)) + "%");
+        drawK (340.0f, "SLIDE PROT",  juce::String (juce::roundToInt (smoothKnob.getValue() * 100.0)) + "%");
+        drawK (412.0f, "VIBRATO",     juce::String (juce::roundToInt (vibratoKnob.getValue() * 100.0)) + "%");
+        drawK (484.0f, "FORMANT",     fmtStr);
+        drawK (556.0f, "REF A4",      juce::String (refKnob.getValue(), 1) + " Hz");
+        drawK (628.0f, "OUT TRIM",    outStr);
 
         if (draggingScale)
         {
@@ -827,20 +850,22 @@ namespace ms::app
         followButton.setBounds (scaledRect (ox, oy, s, 24.0f,  52.0f, 118.0f, 20.0f));
         keyBox.setBounds       (scaledRect (ox, oy, s, 24.0f,  80.0f, 104.0f, 22.0f));
         scaleBox.setBounds     (scaledRect (ox, oy, s, 134.0f, 80.0f, 156.0f, 22.0f));
-        rangeBox.setBounds     (scaledRect (ox, oy, s, 322.0f, 51.0f, 114.0f, 20.0f));
+        rangeBox.setBounds          (scaledRect (ox, oy, s, 322.0f, 51.0f, 114.0f, 20.0f));
+        formantKeepButton.setBounds (scaledRect (ox, oy, s, 442.0f, 51.0f, 90.0f,  20.0f));
 
         auto place = [&] (ui::Knob& k, float cx)
         {
-            k.setBounds (scaledRect (ox, oy, s, cx - 24.0f, 236.0f, 48.0f, 48.0f));
+            k.setBounds (scaledRect (ox, oy, s, cx - 22.0f, 238.0f, 44.0f, 44.0f));
         };
-        place (retuneKnob,   56.0f);
-        place (strengthKnob, 137.0f);
-        place (tolKnob,      218.0f);
-        place (sustainKnob,  299.0f);
-        place (smoothKnob,   380.0f);
-        place (vibratoKnob,  461.0f);
-        place (refKnob,      542.0f);
-        place (outputKnob,   623.0f);
+        place (retuneKnob,   52.0f);
+        place (strengthKnob, 124.0f);
+        place (tolKnob,      196.0f);
+        place (sustainKnob,  268.0f);
+        place (smoothKnob,   340.0f);
+        place (vibratoKnob,  412.0f);
+        place (formantKnob,  484.0f);
+        place (refKnob,      556.0f);
+        place (outputKnob,   628.0f);
 
         const int grip = std::max (14, juce::roundToInt (18.0f * s));
         resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);

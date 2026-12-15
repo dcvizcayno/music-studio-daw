@@ -3,6 +3,7 @@
 
 #include "AudioEdit.h"
 #include "Export.h"
+#include "MidiExport.h"
 #include "ProjectFile.h"
 
 #include <ms/dsp/BuiltInPresets.h>
@@ -358,4 +359,87 @@ TEST_CASE ("VP12-VP15: Legacy Manual recall, unset Chromatic isolation, 10-mode 
         REQUIRE (p.findClip (cid)->audioFile == origClipFile);
         REQUIRE (p.findEffect (fxId)->bypassed == origFxBypassed);
     }
+}
+
+TEST_CASE ("VP19: Stage C4 Audio-to-MIDI Pattern, +/-2 st pitch bend reset, .mid export, and Stage C JSON round-trip", "[pitchtune][stageC][vp19]")
+{
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms_vp19_midi_test");
+    (void) dir.createDirectory();
+    const juce::ScopeGuard cleanup { [&dir] { (void) dir.deleteRecursively(); } };
+
+    const auto wav = writeToneWav (dir.getChildFile ("vocal_c4.wav"), 392.0, 2.0);
+
+    model::Project p;
+    p.bpm = 120.0; // 2 beats/sec -> 0.5 s = 1.0 beat
+    p.mixer.push_back ({ "Lead Vocal" });
+    const auto tid = p.addTrack ("Lead Vocal", model::TrackKind::audio);
+    p.findTrack (tid)->mixerChannel = 1;
+    const auto cid = p.addAudioClip (tid, wav.getFullPathName().toStdString(), 4.0, 4.0);
+
+    model::PitchTuneEdit pe;
+    pe.sourceFile = wav.getFullPathName().toStdString();
+    pe.renderedFile = wav.getFullPathName().toStdString();
+    pe.sibilanceTrimDb = -6.0f;
+    pe.breathTrimDb = -9.0f;
+    pe.editRevision = 7;
+
+    model::PitchTuneNote n1;
+    n1.id = 1; n1.startSec = 0.0; n1.endSec = 0.5; n1.origMidiCenter = 64.25f;
+    n1.targetStartSec = 0.0; n1.targetEndSec = 0.5; n1.gainDb = 3.0f;
+    n1.formantPreserve = true; n1.formantShiftSt = -2.0f; n1.addedVibratoCents = 15.0f; n1.rmsDb = -12.0f;
+
+    model::PitchTuneNote n2;
+    n2.id = 2; n2.startSec = 0.5; n2.endSec = 1.0; n2.origMidiCenter = 67.0f; n2.rmsDb = -24.0f;
+
+    model::PitchTuneNote n3;
+    n3.id = 3; n3.startSec = 1.0; n3.endSec = 1.5; n3.origMidiCenter = 69.0f; n3.centerOffsetCents = 200.0f; n3.rmsDb = -10.0f;
+
+    pe.notes = { n1, n2, n3 };
+    p.findClip (cid)->pitchEdit = pe;
+
+    // 1) Stage C fields round-trip cleanly through ProjectFile JSON
+    const auto json = app::projectToJson (p);
+    model::Project reloaded;
+    REQUIRE (app::projectFromJson (json, reloaded).ok());
+    const auto& rpe = reloaded.tracks[0].clips[0].pitchEdit;
+    REQUIRE (rpe.has_value());
+    REQUIRE (rpe->sibilanceTrimDb == Approx (-6.0f));
+    REQUIRE (rpe->breathTrimDb == Approx (-9.0f));
+    REQUIRE (rpe->notes.size() == 3);
+    REQUIRE (rpe->notes[0].gainDb == Approx (3.0f));
+    REQUIRE (rpe->notes[0].formantShiftSt == Approx (-2.0f));
+    REQUIRE (rpe->notes[0].addedVibratoCents == Approx (15.0f));
+    REQUIRE (rpe->notes[0].targetEndSec == Approx (0.5));
+
+    // 2) Audio-to-MIDI creates a tempo-aligned Pattern, Synth instrument, and MIDI track with pitch bend & center reset
+    const auto built = app::buildVocalMidiPattern (p, cid, pe.notes, true);
+    REQUIRE (built.patternId != model::invalidId);
+    REQUIRE (built.instrumentId != model::invalidId);
+    REQUIRE (built.trackId != model::invalidId);
+    REQUIRE (built.noteCount == 3);
+
+    const auto* pat = p.findPattern (built.patternId);
+    REQUIRE (pat != nullptr);
+    const auto& notes = pat->notes.at (built.instrumentId);
+    REQUIRE (notes.size() == 3);
+    REQUIRE (notes[0].key == 64); // E4 (with +25 ct residual on pitch bend)
+    REQUIRE (notes[1].key == 67); // G4
+    REQUIRE (notes[2].key == 71); // B4 (A4 + 200 ct edit!)
+    REQUIRE (notes[0].startBeat == Approx (0.0).margin (0.01));
+    REQUIRE (notes[1].startBeat == Approx (1.0).margin (0.01));
+    REQUIRE (notes[2].startBeat == Approx (2.0).margin (0.01));
+    // Louder note (-10 dBFS) has higher velocity than quieter note (-24 dBFS)
+    REQUIRE (notes[2].velocity > notes[1].velocity);
+
+    // Pitch bend lane (+/-2 st range) has non-center bend for E4 +25 ct AND ends cleanly at 0.5 center reset!
+    const auto& bends = pat->controls.at (built.instrumentId).at (model::pitchBendLane);
+    REQUIRE (bends.size() == 6);
+    REQUIRE (bends.front().value == Approx (0.5f + 0.25f * 0.25f).margin (0.01f)); // +0.25 st / 2 st
+    REQUIRE (bends.back().value == Approx (0.5f));                                // explicit center reset
+
+    // 3) Export to Standard MIDI File (.mid) succeeds and produces a valid non-empty MIDI file
+    const auto midFile = dir.getChildFile ("vocal_melody.mid");
+    REQUIRE (app::exportPianoRollMidi (p, built.patternId, built.instrumentId, midFile).ok());
+    REQUIRE (midFile.existsAsFile());
+    REQUIRE (midFile.getSize() > 40);
 }
