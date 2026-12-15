@@ -47,6 +47,7 @@
 #include "DawProjectExchange.h"
 #include "views/MrAmpView.h"
 #include "views/PlayableInstrumentView.h"
+#include "views/PluckedStringEditor.h"
 #include "views/StudioEqView.h"
 #include "views/VocalHarmonyView.h"
 #include "views/VocalPitchEditorView.h"
@@ -310,6 +311,14 @@ namespace ms::app
         rack.onOpenPlayableInstrument = [this] (model::Id instrument)
         {
             openPlayableInstrument (instrument);
+        };
+        rack.onOpenPluckedEditor = [this] (model::Id instrument)
+        {
+            openPluckedStringEditor (instrument);
+        };
+        fretboard.onOpenPluckedEditor = [this] (model::Id instrument)
+        {
+            openPluckedStringEditor (instrument);
         };
         arrangement.onOpenTakes = [this] { showDock (Dock::takes); };
         arrangement.onOpenChords = [this] { showDock (Dock::chords); };
@@ -1400,6 +1409,24 @@ namespace ms::app
         d.resizable = true;
         auto* view = new PlayableInstrumentView (studio, instrumentId);
         view->setSize (PlayableInstrumentView::defaultWidth, PlayableInstrumentView::defaultHeight);
+        d.content.setOwned (view);
+        d.launchAsync();
+    }
+
+    void MainComponent::openPluckedStringEditor (model::Id instrumentId)
+    {
+        juce::DialogWindow::LaunchOptions d;
+        d.dialogTitle = "Modeled Plucked Strings";
+        d.dialogBackgroundColour = ui::colour::panel;
+        d.useNativeTitleBar = true;
+        d.resizable = false;
+        auto* view = new PluckedStringEditor (studio, instrumentId);
+        view->onOpenFretboard = [safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe != nullptr)
+                safe->showDock (Dock::fretboard);
+        };
+        view->setSize (PluckedStringEditor::defaultWidth, PluckedStringEditor::defaultHeight);
         d.content.setOwned (view);
         d.launchAsync();
     }
@@ -5404,6 +5431,39 @@ namespace ms::app
                 addAndMakeVisible (view);
                 view.setCentrePosition (getLocalBounds().getCentre());
                 shoot (juce::String ("122-live-granular-") + id);
+                removeChildComponent (&view);
+            }
+
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // F14 · Modeled Plucked Strings (ADR-0165): Fretboard dock + interactive physical-model string editor.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            studio.project() = model::Project();
+            const auto plId = studio.project().addInstrument ("Acoustic Steel", model::InstrumentKind::plucked);
+            if (auto* inst = studio.project().findInstrument (plId))
+            {
+                const auto p = dsp::plucked::presetParams ("steel");
+                inst->preset = "steel";
+                inst->plucked = { p.excitationPosition, p.damping, p.velocityResponse, p.tuningCents, p.release, p.bodyResonance };
+            }
+            studio.selectInstrument (plId);
+            studio.changed();
+            showDock (Dock::fretboard);
+            fretboard.setManualChord (4, model::harmony::Quality::major);   // E major open guitar chord
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                PluckedStringEditor view (studio, plId);
+                view.setSize (PluckedStringEditor::defaultWidth, PluckedStringEditor::defaultHeight);
+                addAndMakeVisible (view);
+                view.setTopLeftPosition ((getWidth() - view.getWidth()) / 2, 72);
+                shoot (juce::String ("123-plucked-strings-") + id);
                 removeChildComponent (&view);
             }
 

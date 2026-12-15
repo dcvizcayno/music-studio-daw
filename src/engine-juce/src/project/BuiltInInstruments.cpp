@@ -1,6 +1,8 @@
 #include "BuiltInInstruments.h"
 #include "NoteExpression.h"
 
+#include <ms/dsp/PluckedString.h>
+
 #include <ms/model/DrumStyles.h>
 
 #include <atomic>
@@ -709,6 +711,87 @@ namespace ms::engine
             int filterCounter = 0;
             expression::Pending pending;
         };
+
+        /** Modeled Plucked Strings wrapper around pure C++20 ms::dsp::plucked::PluckedStringSynth (F14, ADR-0165). */
+        class PluckedInstrument final : public BuiltInInstrument
+        {
+        public:
+            explicit PluckedInstrument (const model::PluckedSettings& s)
+            {
+                setPluckedSettings (s);
+            }
+
+            void prepare (double sr) override
+            {
+                synth.prepare (sr);
+            }
+
+            void setPluckedSettings (const model::PluckedSettings& s) override
+            {
+                synth.setParams ({ s.excitationPosition, s.damping, s.velocityResponse,
+                                   s.tuningCents, s.release, s.bodyResonance });
+            }
+
+            void allNotesOff() noexcept override
+            {
+                synth.allSoundOff();
+            }
+
+            void render (float* left, float* right, int numSamples, const juce::MidiBuffer& events) noexcept override
+            {
+                if (left == nullptr || right == nullptr || numSamples <= 0)
+                    return;
+
+                int cursor = 0;
+                for (const auto meta : events)
+                {
+                    const int pos = std::clamp (meta.samplePosition, 0, numSamples);
+                    if (pos > cursor)
+                    {
+                        synth.render (left + cursor, right + cursor, pos - cursor);
+                        cursor = pos;
+                    }
+                    const auto msg = meta.getMessage();
+                    if (msg.isNoteOn())
+                    {
+                        if (msg.getVelocity() == 0)
+                            synth.noteOff (msg.getNoteNumber());
+                        else
+                            synth.noteOn (msg.getNoteNumber(), msg.getFloatVelocity());
+                    }
+                    else if (msg.isNoteOff())
+                    {
+                        synth.noteOff (msg.getNoteNumber());
+                    }
+                    else if (msg.isSustainPedalOn())
+                    {
+                        synth.setSustainPedal (true);
+                    }
+                    else if (msg.isSustainPedalOff())
+                    {
+                        synth.setSustainPedal (false);
+                    }
+                    else if (msg.isPitchWheel())
+                    {
+                        const float norm = (static_cast<float> (msg.getPitchWheelValue()) - 8192.0f) / 8192.0f;
+                        synth.setPitchBendSemitones (norm * 2.0f);
+                    }
+                    else if (msg.isAllSoundOff())
+                    {
+                        synth.allSoundOff();
+                    }
+                    else if (msg.isAllNotesOff())
+                    {
+                        synth.allNotesOff();
+                    }
+                }
+                if (cursor < numSamples)
+                    synth.render (left + cursor, right + cursor, numSamples - cursor);
+            }
+
+        private:
+            dsp::plucked::PluckedStringSynth synth;
+        };
     }
 
     std::unique_ptr<BuiltInInstrument> createStudioSynth (const model::synth::Patch& patch)
@@ -716,10 +799,21 @@ namespace ms::engine
         return std::make_unique<StudioSynth> (patch);
     }
 
+    std::unique_ptr<BuiltInInstrument> createPluckedInstrument (const model::PluckedSettings& s)
+    {
+        return std::make_unique<PluckedInstrument> (s);
+    }
+
     std::unique_ptr<BuiltInInstrument> createBuiltInInstrument (model::InstrumentKind kind, const std::string& preset)
     {
         if (kind == model::InstrumentKind::synth)
             return std::make_unique<StudioSynth> (model::synth::presetPatch (preset));
+        if (kind == model::InstrumentKind::plucked)
+        {
+            const auto p = dsp::plucked::presetParams (preset);
+            return std::make_unique<PluckedInstrument> (model::PluckedSettings {
+                p.excitationPosition, p.damping, p.velocityResponse, p.tuningCents, p.release, p.bodyResonance });
+        }
         if (kind == model::InstrumentKind::plugin || kind == model::InstrumentKind::soundfont || kind == model::InstrumentKind::sampler)
             return nullptr;   // hosted plugins, SoundFonts and samplers are created by the player
         return std::make_unique<DrumInstrument> (kind, preset);

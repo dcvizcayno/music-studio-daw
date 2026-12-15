@@ -47,6 +47,7 @@ namespace ms::app
 
         std::function<void (model::Id instrument)> onOpenPianoRoll;
         std::function<void (model::Id instrument)> onOpenPlayableInstrument;
+        std::function<void (model::Id instrument)> onOpenPluckedEditor;
 
         [[nodiscard]] int playingStep() const noexcept { return currentStep; }
 

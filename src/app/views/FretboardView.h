@@ -37,6 +37,8 @@ namespace ms::app
         void setShowScale (bool on);
         void setManualChord (int rootPitchClass, model::harmony::Quality quality);
 
+        std::function<void (model::Id instrument)> onOpenPluckedEditor;
+
     private:
         class NeckCanvas;
         friend class NeckCanvas;
@@ -96,6 +98,7 @@ namespace ms::app
         ui::PillToggle writeToggle { "Write", ui::colour::record };
         juce::ComboBox stepBox;
         juce::ComboBox strumBox;
+        juce::TextButton pluckedButton { "Plucked Strings" };
 
         // Sub-bar controls (chord selector, voicing chips, strum/write actions)
         juce::ComboBox chordRootBox;

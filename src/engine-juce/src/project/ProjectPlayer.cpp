@@ -141,6 +141,7 @@ namespace ms::engine
         std::string samplerKey;   // every sampler setting, so a change makes a new runtime
         int cutGroup = 0;
         model::synth::Patch synthPatch;   // the Studio Synth sound last sent to builtIn
+        model::PluckedSettings pluckedSettings;   // the Plucked Strings settings last sent to builtIn (F14, ADR-0165)
 
         std::unique_ptr<BuiltInInstrument> builtIn;
         std::unique_ptr<HostedPlugin> plugin;
@@ -1274,6 +1275,13 @@ namespace ms::engine
                         runtime->synthPatch = patch;
                         runtime->builtIn->setSynthPatch (patch);
                     }
+                // Live Plucked Strings settings update smoothly without dropping ringing strings (F14, ADR-0165).
+                if (inst.kind == model::InstrumentKind::plucked && runtime->builtIn != nullptr
+                    && ! (inst.plucked == runtime->pluckedSettings))
+                {
+                    runtime->pluckedSettings = inst.plucked;
+                    runtime->builtIn->setPluckedSettings (inst.plucked);
+                }
             }
             else
             {
@@ -1360,6 +1368,11 @@ namespace ms::engine
                 {
                     runtime->synthPatch = model::synthPatchOf (inst);
                     runtime->builtIn = createStudioSynth (runtime->synthPatch);
+                }
+                else if (inst.kind == model::InstrumentKind::plucked)
+                {
+                    runtime->pluckedSettings = inst.plucked;
+                    runtime->builtIn = createPluckedInstrument (inst.plucked);
                 }
                 else
                 {

@@ -27,7 +27,8 @@ namespace ms::model
         synth,                                 // built-in polyphonic synth
         plugin,                                // a hosted VST3/CLAP/AU/LV2 instrument
         soundfont,                             // a General MIDI sound from a SoundFont (GeneralMidi.h)
-        sampler                                // plays one audio file, pitched by the key (ADR-0065)
+        sampler,                               // plays one audio file, pitched by the key (ADR-0065)
+        plucked                                // physical-modeled plucked strings (F14, ADR-0165)
     };
 
     [[nodiscard]] const char* toString (InstrumentKind) noexcept;
@@ -36,7 +37,7 @@ namespace ms::model
     [[nodiscard]] inline bool isDrum (InstrumentKind k) noexcept
     {
         return k != InstrumentKind::synth && k != InstrumentKind::plugin && k != InstrumentKind::soundfont
-            && k != InstrumentKind::sampler;
+            && k != InstrumentKind::sampler && k != InstrumentKind::plucked;
     }
 
     struct Note
@@ -177,6 +178,18 @@ namespace ms::model
     };
     [[nodiscard]] StereoGain panLawGains (PanLaw law, float volume, float pan) noexcept;
 
+    /** Modeled Plucked Strings settings (F14, ADR-0165). */
+    struct PluckedSettings
+    {
+        [[nodiscard]] bool operator== (const PluckedSettings&) const = default;
+        float excitationPosition = 0.22f;   ///< 0.05 (bridge) .. 0.50 (neck)
+        float damping = 0.28f;              ///< 0.0 .. 1.0
+        float velocityResponse = 0.72f;     ///< 0.0 .. 1.0
+        float tuningCents = 0.0f;           ///< -100 .. +100 cents
+        float release = 0.16f;              ///< 0.015 .. 2.0 s
+        float bodyResonance = 0.38f;        ///< 0.0 .. 1.0
+    };
+
     /** A sound source in the instrument rack. Each routes to one mixer channel. */
     struct Instrument
     {
@@ -200,6 +213,7 @@ namespace ms::model
         bool followProgramChanges = true;   ///< play the program lane of its patterns (ADR-0036)
         int midiChannel = 1;        ///< 1..16: the channel a plugin instrument receives its notes on
         SamplerSettings sampler;    ///< InstrumentKind::sampler only
+        PluckedSettings plucked;    ///< InstrumentKind::plucked only (F14, ADR-0165)
         bool solo = false;          ///< while any instrument is soloed, only soloed ones play (the rack's solo, ADR-0065)
         float swingMix = 1.0f;      ///< how much of the song's main swing its rack steps get, 0..1 (FL's channel swing, ADR-0075)
         /** How its sound library switches playing techniques (ADR-0106); none = notes play as they are. */

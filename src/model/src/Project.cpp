@@ -25,12 +25,13 @@ namespace ms::model
             0xff94a3b8u   // slate
         };
 
-        constexpr std::array<std::pair<InstrumentKind, const char*>, 10> kindNames { {
+        constexpr std::array<std::pair<InstrumentKind, const char*>, 11> kindNames { {
             { InstrumentKind::kick, "kick" }, { InstrumentKind::snare, "snare" },
             { InstrumentKind::hat, "hat" },   { InstrumentKind::openHat, "openHat" },
             { InstrumentKind::clap, "clap" }, { InstrumentKind::tom, "tom" },
             { InstrumentKind::synth, "synth" }, { InstrumentKind::plugin, "plugin" },
-            { InstrumentKind::soundfont, "soundfont" }, { InstrumentKind::sampler, "sampler" } } };
+            { InstrumentKind::soundfont, "soundfont" }, { InstrumentKind::sampler, "sampler" },
+            { InstrumentKind::plucked, "plucked" } } };
     }
 
     std::uint32_t paletteColour (int index) noexcept

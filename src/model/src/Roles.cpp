@@ -176,6 +176,9 @@ namespace ms::model::roles
                 if (inst.preset == "pad")  return Role::pad;
                 if (inst.preset == "lead") return Role::synthLead;
                 return Role::keys;
+            case InstrumentKind::plucked:
+                if (inst.preset == "bass") return Role::bass;
+                return Role::acousticGuitar;
             case InstrumentKind::soundfont:
             {
                 if (inst.bank == 128) return Role::drumBus;

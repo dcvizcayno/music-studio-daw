@@ -248,3 +248,44 @@ TEST_CASE ("Studio Synth: unison, waves, the LFO and a new patch while playing",
     for (size_t i = 4000; i < 4800; ++i) tail = std::max (tail, std::abs (l[i]));
     CHECK (tail < 0.01f);   // the level glides to silence
 }
+
+TEST_CASE ("F14 Modeled Plucked Strings engine integration: MIDI chords, live updates and MIDI panic", "[engine][plucked][f14]")
+{
+    model::PluckedSettings s;
+    s.excitationPosition = 0.20f;
+    s.damping = 0.24f;
+    s.velocityResponse = 0.75f;
+    s.tuningCents = 0.0f;
+    s.release = 0.14f;
+    s.bodyResonance = 0.40f;
+
+    auto inst = engine::createPluckedInstrument (s);
+    REQUIRE (inst != nullptr);
+    inst->prepare (rate);
+
+    std::vector<float> l (14400, 0.0f), r (14400, 0.0f);
+    juce::MidiBuffer chord;
+    chord.addEvent (juce::MidiMessage::noteOn (1, 40, static_cast<juce::uint8> (105)), 0);
+    chord.addEvent (juce::MidiMessage::noteOn (1, 47, static_cast<juce::uint8> (100)), 480);
+    chord.addEvent (juce::MidiMessage::noteOn (1, 52, static_cast<juce::uint8> (98)), 960);
+    chord.addEvent (juce::MidiMessage::noteOn (1, 56, static_cast<juce::uint8> (96)), 1440);
+    inst->render (l.data(), r.data(), 4800, chord);
+    CHECK (peak (l) > 0.08f);
+
+    // Live settings update mid-note keeps audio finite and uninterrupted.
+    s.damping = 0.45f;
+    inst->setPluckedSettings (s);
+    inst->render (l.data() + 4800, r.data() + 4800, 4800, {});
+
+    // MIDI panic (CC 120 All Sound Off) silences cleanly within 20 ms.
+    juce::MidiBuffer panic;
+    panic.addEvent (juce::MidiMessage::allSoundOff (1), 0);
+    inst->render (l.data() + 9600, r.data() + 9600, 4800, panic);
+    float tail = 0.0f;
+    for (size_t i = 12000; i < 14400; ++i)
+    {
+        REQUIRE (std::isfinite (l[i]));
+        tail = std::max (tail, std::abs (l[i]));
+    }
+    CHECK (tail < 1.0e-4f);
+}

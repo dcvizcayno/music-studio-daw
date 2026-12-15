@@ -1277,6 +1277,29 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Long buffer wrap stays finite and bounded (`<= 16` voices), parameter extremes produce zero NaN/Inf or runaway gain, transport restart resets cleanly, and an uncaptured Hold state explicitly reports **Capture missing**.
 
+## PS Modeled Plucked Strings (F14)
+
+### PS-01 · Tuning accuracy, excitation position, velocity response and Fretboard / Piano Roll connection
+
+**P0 | Setup.** Add **Modeled Plucked Strings (built-in) > Acoustic Steel** from the Instrument Rack or click **Plucked Strings** in the **Guitar Fretboard** dock.
+
+1. Play single notes across the playable guitar and bass range (`E1` through `E5`) and verify measured pitch stays within `< 5 cents` (and `+50 ct` tuning shifts accurately).
+2. Drag the pick marker along the string graphic from **Bridge (5–10%)** to **Neck (45–50%)** and confirm brighter harmonic attack near the bridge vs warmer hollow tone near the neck; compare soft (`vel 32`) vs hard (`vel 120`) plucks.
+3. Strum an open E-major chord from the **Guitar Fretboard**, stamp it into the active pattern, and inspect/edit the resulting notes in the **Piano Roll**.
+
+**Pass when** Max pitch error across `E1..E5` is `< 5 cents`, excitation position and velocity produce audible/measurable tonal contrast, and live MIDI, Guitar Fretboard strums, and Piano Roll playback all drive the modeled strings cleanly.
+
+### PS-02 · Muted eighths, open chords, sustain pedal, voice stealing and MIDI panic
+
+**P0 | Setup.** Same **Modeled Plucked Strings** instrument (`Palm-Muted Funk`, `Acoustic Steel`, `Concert Harp` presets).
+
+1. Play muted eighth notes (`Palm-Muted Funk`, `35 ms` release) and confirm crisp damped silence between strikes.
+2. Strum a 6-string open E-major chord (`Acoustic Steel`) and record natural decay and single-thread CPU load; test `CC 64` sustain pedal holding notes past note-off and releasing cleanly on pedal lift.
+3. Trigger 32 rapid overlapping notes to stress 16-voice stealing, then trigger **MIDI Panic** (`CC 120` / `Ctrl+.`).
+4. Listen against an authorized acoustic guitar reference (human listening check recommended in addition to automated pitch/CPU/decay metrics).
+
+**Pass when** Muted eighths separate cleanly, open chords sustain and decay smoothly with bounded CPU, `CC 64` sustain holds and releases accurately, 32-note stress stays bounded (`<= 16` voices, finite, click-free), and MIDI Panic silences all voices within `< 25 ms`.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)
