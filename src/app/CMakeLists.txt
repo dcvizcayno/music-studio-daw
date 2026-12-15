@@ -200,6 +200,7 @@ target_sources(MusicStudio PRIVATE
     views/ExportDialog.cpp
     views/PhaseAlignDialog.cpp
     views/RetrospectiveRecordDialog.cpp
+    views/VocalAlignDialog.cpp
     views/SongInfoDialog.cpp
     views/MidiImportDialog.cpp
     views/AutomationUi.cpp

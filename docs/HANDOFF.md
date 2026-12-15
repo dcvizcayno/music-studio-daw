@@ -544,7 +544,15 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `src/app/views/PhaseAlignDialog.h`, `src/app/views/PhaseAlignDialog.cpp` — Reference A / Target B selectors, representative window controls, explicit sign legend, before/after correlation readout & bar, independent manual Shift & 180-deg Polarity controls, RMS-level-matched Mono A/B & Stereo A/B audition, one-undo Apply, and Reset.
   - `tests/dsp/PhaseAlignTests.cpp` — positive/negative/zero offsets × normal/inverted polarity across 44.1/48/96 kHz, silence/unrelated/periodic rejection, and `MrAmp` shared-helper parity.
 - **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/dsp/src/MrAmp.cpp` (delegates `measureAlignmentLag` to `findPositiveCorrelationLag`), `src/model/include/ms/model/Editing.h`, `src/model/src/Editing.cpp` (`shiftTrackAudioSeconds`, `applyPhaseAlignCorrection`), `src/app/Studio.h`, `src/app/StudioWorkflows.cpp` (`capturePhaseAlignBaseline`, `applyPhaseAlign`, `resetPhaseAlign`), `src/app/CMakeLists.txt`, `src/app/views/MixerView.cpp` (`Phase Align (two mics)...`), `src/app/MainComponent.cpp` (`Edit > Phase Align (two mics)...`), `resources/guides/recording.json`, `tests/CMakeLists.txt`, `tests/app/ExportTests.cpp`, `README.md`, `Test Scripts Music Studio DAW.md`, `docs/DECISIONS.md` (`ADR-0173`), `docs/HANDOFF.md`.
-- **`P3-D01` · Vocal Align status:** **Deferred by choice** per the Phase 3 conditional decision rule (existing manual nudge workflow preserved; no Vocal Align controls or tests added).
+- **Verified (`feat/p3-e03-phase-align` → `main` `41eff70`, PR `#166`):** Pre-merge CI `49579464530` **7/7 PASS**; Post-merge `main` CI `49581054608` **8/8 PASS** (incl. `Publish latest build` & `Install latest build on macOS`).
+
+### 4.37 Phase 3 · `P3-D01` Vocal Align (`ADR-0174`, `feat/p3-d01-vocal-align`)
+
+- **ADDED (5 files):**
+  - `src/dsp/include/ms/dsp/VocalAlign.h`, `src/dsp/src/VocalAlign.cpp` — pure C++20 multi-band phrase/consonant matcher, breath detector & `1:1` protection, missing/uncertain word guard, strictly monotonic stretch-bounded time map (`buildMonotonicTimeMap`), and pitch-preserving dual-grain PSOLA time-warp renderer (`renderVocalAlign`).
+  - `src/app/views/VocalAlignDialog.h`, `src/app/views/VocalAlignDialog.cpp` — fixed Lead + multi-select Doubles checklist, Takes-range-aware beat selection, interactive manual anchor lane, breath protection toggle, `0–100%` Align Strength, in-memory A/B Preview, and 1-undo-step non-destructive Apply.
+  - `tests/dsp/VocalAlignTests.cpp` — `30 / 70 / 120 ms` timing errors + omitted word + breath across `44.1 / 48 / 96 kHz` (`<= 10 ms` median residual, pitch preservation, non-crossing anchors, strength `0%` identity, cancellation).
+- **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/app/Studio.h`, `src/app/StudioWorkflows.cpp` (`applyVocalAlign`), `src/app/CMakeLists.txt`, `src/app/views/TakesView.h/.cpp` (`Vocal Align...` reusing active Takes range), `src/app/MainComponent.cpp` (`Edit > Vocal Align (lead to doubles)...`), `resources/guides/recording.json`, `tests/CMakeLists.txt`, `tests/app/ExportTests.cpp`, `README.md`, `Test Scripts Music Studio DAW.md`, `docs/DECISIONS.md` (`ADR-0174`), `docs/HANDOFF.md`.
 
 ---
 

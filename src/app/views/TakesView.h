@@ -66,6 +66,7 @@ namespace ms::app
         juce::ComboBox snapBox, groupBox, altCompBox;
         juce::Label trackLabel;
         juce::TextButton analyzeButton { "Analyze takes" };
+        juce::TextButton vocalAlignButton { "Vocal Align..." };
         ui::IconButton flattenButton { "Keep the comp as ordinary clips and remove the takes", ui::icons::takes() };
         juce::String emptyText;
 

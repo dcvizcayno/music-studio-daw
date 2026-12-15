@@ -1,4 +1,5 @@
 #include "TakesView.h"
+#include "VocalAlignDialog.h"
 
 #include <ms/model/Takes.h>
 
@@ -73,6 +74,18 @@ namespace ms::app
         analyzeButton.setTooltip ("Run Comp Assistant analysis on immutable audio snapshots (changes nothing until you accept)");
         analyzeButton.onClick = [this] { analyzeCurrentGroup(); };
         addAndMakeVisible (analyzeButton);
+
+        vocalAlignButton.setTooltip ("Align one or more vocal double tracks to this lead vocal over the active Takes range (P3-D01)");
+        vocalAlignButton.onClick = [this]
+        {
+            const auto* t = track();
+            const auto* grp = group();
+            const model::Id leadId = t != nullptr ? t->id : studio.selectedTrack();
+            double fB = grp != nullptr ? grp->fromBeat : 0.0;
+            double tB = grp != nullptr ? grp->toBeat : 0.0;
+            VocalAlignDialog::open (studio, leadId, fB, tB);
+        };
+        addAndMakeVisible (vocalAlignButton);
 
         trackLabel.setFont (font (type::label, Weight::medium));
         trackLabel.setColour (juce::Label::textColourId, colour::textDim);
@@ -1000,6 +1013,8 @@ namespace ms::app
         snapBox.setBounds (bar.removeFromRight (114));
         bar.removeFromRight (space::xs);
         flattenButton.setBounds (bar.removeFromRight (92));
+        bar.removeFromRight (space::xs);
+        vocalAlignButton.setBounds (bar.removeFromRight (96));
 
         // Integrated Comp Assistant + Punch Assistant footer
         auto footer = getLocalBounds().removeFromBottom (assistantFooterHeight).reduced (space::sm, 6);

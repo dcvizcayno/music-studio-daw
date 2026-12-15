@@ -38,6 +38,13 @@
       "body": "Right-click a mixer channel strip (or open Edit > Phase Align (two mics)...) to compare a fixed Reference mic A against an adjusted Target mic B over a representative window. Click Analyze to evaluate signed-lag normalized cross-correlation, polarity, confidence and before/after correlation without modifying the song. Sign convention: positive (+) samples advance Target B earlier (for example, +48 samples / +1.00 ms when B arrives 48 samples late at 48 kHz); negative (-) samples delay Target B later. Silence, unrelated sources and ambiguous repeated peaks are flagged with no automatic change. Use Play Original (A) and Play Aligned (B) in Mono A/B (default) or Stereo A/B at matched RMS level, fine-tune Shift B or Invert polarity independently by ear, then click Apply (one undo step on Target B only, keeping Reference A fixed and avoiding duplicate delay compensation) or Reset.",
       "showMe": "mixer",
       "check": "manual"
+    },
+    {
+      "id": "vocal-align",
+      "title": "Tighten vocal doubles with Vocal Align",
+      "body": "Open Vocal Align... from the Takes tab (reusing your active Takes range) or choose Edit > Vocal Align (lead to doubles)... to align one or more real vocal doubles to a fixed Lead vocal. Click Analyze to match phrase starts and consonants off the audio thread; missing words and uncertain regions are flagged and left unforced for manual review, and detected breaths stay protected at natural 1:1 speed. Click or drag in the anchor lane to add or move manual anchors (anchors never cross), adjust Align strength (0-100%), audition Preview Original (A) vs Preview Aligned (B) in memory, then click Apply to checked to write pitch-preserved aligned copies in one undo step while keeping the Lead and original recordings untouched.",
+      "showMe": "takes",
+      "check": "manual"
     }
   ]
 }
