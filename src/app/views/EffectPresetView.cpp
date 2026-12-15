@@ -3,6 +3,7 @@
 #include "../EffectPresets.h"
 
 #include <ms/dsp/BuiltInPresets.h>
+#include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/StudioEq.h>
 #include <ms/dsp/StudioEqPresets.h>
@@ -174,13 +175,14 @@ namespace ms::app
         if (fxType == dsp::EffectType::studioEq)
             for (const auto& p : eq::presets())
                 cards.push_back ({ juce::String::fromUTF8 (p.name.c_str()), juce::String::fromUTF8 (p.group.c_str()),
-                                   juce::String::fromUTF8 (p.description.c_str()), eq::valuesFor (p), true, {} });
+                                   juce::String::fromUTF8 (p.description.c_str()), eq::valuesFor (p), true, false, {} });
         for (const auto& p : dsp::builtInPresets (fxType))
             cards.push_back ({ juce::String::fromUTF8 (p.name.c_str()), juce::String::fromUTF8 (p.group.c_str()),
-                               juce::String::fromUTF8 (p.description.c_str()), dsp::valuesFor (fxType, p), false, {} });
+                               juce::String::fromUTF8 (p.description.c_str()), dsp::valuesFor (fxType, p),
+                               false, fxType == dsp::EffectType::mrAutoPitch, {} });
         for (const auto& u : effectPresets::listFor (studio.userLibraryFolder(), fxType))
             if (u.type == fxType)
-                cards.push_back ({ u.name, "Yours", u.description, effectPresets::valuesFor (u), false, u.file });
+                cards.push_back ({ u.name, "Yours", u.description, effectPresets::valuesFor (u), false, false, u.file });
         filter();
     }
 
@@ -233,6 +235,27 @@ namespace ms::app
                 out = valueOf (*e, dsp::paramSpecs (fxType)[static_cast<size_t> (eq::outputIndex)]);
             v[static_cast<size_t> (eq::outputIndex)] = out;
         }
+        if (c.keepPitchKey && fxType == dsp::EffectType::mrAutoPitch)
+        {
+            const auto& specs = dsp::paramSpecs (fxType);
+            const auto* e = effect();
+            for (size_t i = 0; i < specs.size() && i < v.size(); ++i)
+            {
+                if (! dsp::mrAutoPitch::isKeyOrRefParamId (specs[i].id))
+                    continue;
+                if (previewBase)
+                {
+                    if (const auto it = previewBase->find (specs[i].id); it != previewBase->end())
+                        v[i] = it->second;
+                    else
+                        v[i] = specs[i].defaultValue;
+                }
+                else if (e != nullptr)
+                {
+                    v[i] = valueOf (*e, specs[i]);
+                }
+            }
+        }
         return v;
     }
 
@@ -245,6 +268,8 @@ namespace ms::app
         for (size_t i = 0; i < specs.size() && i < c.values.size(); ++i)
         {
             if (c.keepOutput && static_cast<int> (i) == eq::outputIndex)
+                continue;
+            if (c.keepPitchKey && fxType == dsp::EffectType::mrAutoPitch && dsp::mrAutoPitch::isKeyOrRefParamId (specs[i].id))
                 continue;
             float now = specs[i].defaultValue;
             if (previewBase)

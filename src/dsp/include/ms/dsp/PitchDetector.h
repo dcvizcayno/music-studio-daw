@@ -42,6 +42,12 @@ namespace ms::dsp
         [[nodiscard]] bool analyzeRaw (const float* samples, int numSamples,
                                        double& frequencyHzOut, float& confidenceOut, float& rmsDbOut) noexcept;
 
+        /** Bounded allocation-free YIN estimation restricted to `[minHz, maxHz]` (used by
+            Mr Vocal PitchTune's Voice Range control). */
+        [[nodiscard]] bool analyzeRawBounded (const float* samples, int numSamples,
+                                              double minHz, double maxHz,
+                                              double& frequencyHzOut, float& confidenceOut, float& rmsDbOut) noexcept;
+
         /** Runs YIN pitch estimation on `numSamples` mono samples (oldest first; uses newest `windowSize()`
             samples if more are supplied). Returns an invalid PitchReading on silence (< -54 dBFS) or
             non-periodic input. */

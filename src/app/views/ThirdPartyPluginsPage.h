@@ -33,6 +33,10 @@ namespace ms::app
 
         void paint (juce::Graphics&) override;
         void resized() override;
+        void mouseDown (const juce::MouseEvent&) override;
+
+        /** Selects a plugin row by path (used by screenshots and UI review). */
+        void selectPluginByPath (const juce::String& path);
 
         std::function<void()> onNeedsLayout;
 
@@ -80,6 +84,10 @@ namespace ms::app
         void renameSelectedCollection();
         void deleteSelectedCollection();
         void copyPluginDetails (const RowModel&);
+        void showRemoveMenu (const RowModel& row, juce::Component* targetComponent, bool includeRowActions);
+        void showRemovalConfirmation (engine::PluginRemovalAction action, const engine::PluginRemovalEligibility& elig);
+        void executeConfirmedRemoval (engine::PluginRemovalAction action, const engine::PluginRemovalEligibility& prechecked);
+        void reconcilePendingUninstall();
         [[nodiscard]] const RowModel* selectedRow() const;
 
         Studio& studio;
@@ -111,6 +119,15 @@ namespace ms::app
         juce::TextButton inspRetestBtn { "Retest in isolation" };
         juce::TextButton inspRevealBtn { "Reveal" };
         juce::TextButton inspCopyBtn { "Copy details" };
+        juce::TextButton inspRemoveBtn { "Remove..." };
+
+        // Inline banner for post-uninstall reconciliation or catalog-sync retry
+        juce::String bannerText;
+        juce::StringArray pendingUninstallPaths;
+        bool bannerIsCatalogSyncRetry = false;
+        juce::TextButton bannerActionBtn { "Check again" };
+        juce::TextButton bannerDismissBtn { "Dismiss" };
+        juce::Rectangle<int> bannerBounds;
 
         // Sub-tab 1: Scan & Paths
         juce::ToggleButton startupScanToggle { "Scan new and changed plugins on startup" };
@@ -142,9 +159,12 @@ namespace ms::app
             std::unique_ptr<juce::TextButton> restoreBtn;
             std::unique_ptr<juce::TextButton> keepBtn;
             std::unique_ptr<juce::TextButton> copyBtn;
+            std::unique_ptr<juce::TextButton> removeBtn;
             juce::Rectangle<int> bounds;
         };
         std::vector<QuarantineCard> quarantineCards;
+        std::vector<engine::PluginPolicyEntry> retainedBlockedEntries;
+        juce::Rectangle<int> retainedBounds, historyBounds;
 
         std::vector<RowModel> allRows;
         std::vector<RowModel> filteredRows;

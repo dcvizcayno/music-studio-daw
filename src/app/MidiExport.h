@@ -18,4 +18,19 @@ namespace ms::app
 
     /** Writes pianoRollMidi() to a .mid file (replacing it). */
     [[nodiscard]] core::Result exportPianoRollMidi (const model::Project&, model::Id pattern, model::Id instrument, const juce::File&);
+
+    /** Stage C4 (ADR-0150): Converts monophonic vocal PitchTune notes for `clipId` into a new
+        tempo-map-aligned Pattern, Synth instrument, and arrangement MIDI track.
+        When `includePitchBend` is true, writes residual cent offsets & curve anchors to
+        `model::pitchBendLane` using a +/-2 semitone range with explicit 0.5 center reset at each note off. */
+    struct VocalMidiBuildResult
+    {
+        model::Id patternId = model::invalidId;
+        model::Id instrumentId = model::invalidId;
+        model::Id trackId = model::invalidId;
+        int noteCount = 0;
+    };
+    [[nodiscard]] VocalMidiBuildResult buildVocalMidiPattern (model::Project& song, model::Id clipId,
+                                                              const std::vector<model::PitchTuneNote>& notes,
+                                                              bool includePitchBend = false);
 }

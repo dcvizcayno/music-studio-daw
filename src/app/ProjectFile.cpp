@@ -254,6 +254,9 @@ namespace ms::app
                         e.params["noiseOnly"] = 0.0f;
                         e.params["learn"] = 0.0f;
                     }
+                    // Legacy compatibility (VP13): pre-PitchTune Mr AutoPitch inserts stay in Manual until explicitly linked.
+                    if (e.type == "mrAutoPitch" && e.params.find ("followSongKey") == e.params.end())
+                        e.params["followSongKey"] = 0.0f;
                     m.effects.push_back (std::move (e));
                 }
             if (static_cast<int> (m.effects.size()) > model::MixerChannel::maxEffects)
@@ -574,6 +577,62 @@ namespace ms::app
                         set (cv, "sourceBpm", c.sourceBpm);
                         set (cv, "fittedBpm", c.fittedBpm);
                         set (cv, "tempoSource", utf8 (c.tempoSourceFile));
+                    }
+                    if (c.pitchEdit && ! c.pitchEdit->sourceFile.empty())
+                    {
+                        const auto& pe = *c.pitchEdit;
+                        auto po = obj();
+                        set (po, "version", pe.version);
+                        set (po, "algorithmVersion", pe.algorithmVersion);
+                        set (po, "sourceFile", utf8 (pe.sourceFile));
+                        set (po, "sourceSize", static_cast<juce::int64> (pe.sourceSize));
+                        set (po, "sourceMtimeMs", static_cast<juce::int64> (pe.sourceMtimeMs));
+                        set (po, "sourceSampleRate", pe.sourceSampleRate);
+                        set (po, "regionStartSec", pe.regionStartSec);
+                        set (po, "regionEndSec", pe.regionEndSec);
+                        set (po, "editRevision", idText (pe.editRevision));
+                        if (! pe.renderedFile.empty())
+                            set (po, "renderedFile", utf8 (pe.renderedFile));
+                        if (pe.sibilanceTrimDb != 0.0f) set (po, "sibilanceTrimDb", pe.sibilanceTrimDb);
+                        if (pe.breathTrimDb != 0.0f)    set (po, "breathTrimDb", pe.breathTrimDb);
+                        juce::Array<var> noteArr;
+                        for (const auto& n : pe.notes)
+                        {
+                            auto no = obj();
+                            set (no, "id", idText (n.id));
+                            set (no, "startSec", n.startSec);
+                            set (no, "endSec", n.endSec);
+                            set (no, "origMidiCenter", n.origMidiCenter);
+                            if (n.centerOffsetCents != 0.0f) set (no, "centerOffsetCents", n.centerOffsetCents);
+                            if (n.driftCorrection != 0.0f)   set (no, "driftCorrection", n.driftCorrection);
+                            if (n.vibratoScale != 1.0f)      set (no, "vibratoScale", n.vibratoScale);
+                            if (n.locked)                    set (no, "locked", true);
+                            if (n.targetStartSec >= 0.0)     set (no, "targetStartSec", n.targetStartSec);
+                            if (n.targetEndSec >= 0.0)       set (no, "targetEndSec", n.targetEndSec);
+                            if (n.gainDb != 0.0f)            set (no, "gainDb", n.gainDb);
+                            if (! n.formantPreserve)         set (no, "formantPreserve", false);
+                            if (n.formantShiftSt != 0.0f)    set (no, "formantShiftSt", n.formantShiftSt);
+                            if (n.addedVibratoCents != 0.0f) set (no, "addedVibratoCents", n.addedVibratoCents);
+                            if (n.addedVibratoHz != 5.5f)    set (no, "addedVibratoHz", n.addedVibratoHz);
+                            if (n.rmsDb != -18.0f)           set (no, "rmsDb", n.rmsDb);
+                            if (! n.curveAnchors.empty())
+                            {
+                                juce::Array<var> ca;
+                                for (const auto& pt : n.curveAnchors)
+                                    ca.add (juce::Array<var> { pt.first, pt.second });
+                                set (no, "curveAnchors", ca);
+                            }
+                            noteArr.add (no);
+                        }
+                        set (po, "notes", noteArr);
+                        if (! pe.protectedSpans.empty())
+                        {
+                            juce::Array<var> spArr;
+                            for (const auto& sp : pe.protectedSpans)
+                                spArr.add (juce::Array<var> { sp.first, sp.second });
+                            set (po, "protectedSpans", spArr);
+                        }
+                        set (cv, "pitchEdit", po);
                     }
                 }
                 else if (c.kind == model::ClipKind::automation)
@@ -1232,6 +1291,66 @@ namespace ms::app
                             c.sourceBpm = c.fittedBpm = 0.0;
                             c.tempoSourceFile.clear();
                         }
+                    }
+                    if (c.kind == model::ClipKind::audio && cv["pitchEdit"].isObject())
+                    {
+                        const auto& pv = cv["pitchEdit"];
+                        model::PitchTuneEdit pe;
+                        pe.version = std::max (1, static_cast<int> (num (pv["version"], 1.0)));
+                        pe.algorithmVersion = std::max (1, static_cast<int> (num (pv["algorithmVersion"], 1.0)));
+                        pe.sourceFile = str (pv["sourceFile"]);
+                        pe.sourceSize = static_cast<std::int64_t> (static_cast<juce::int64> (pv["sourceSize"]));
+                        pe.sourceMtimeMs = static_cast<std::int64_t> (static_cast<juce::int64> (pv["sourceMtimeMs"]));
+                        pe.sourceSampleRate = std::clamp (num (pv["sourceSampleRate"], 48000.0), 8000.0, 384000.0);
+                        pe.regionStartSec = std::max (0.0, num (pv["regionStartSec"], 0.0));
+                        pe.regionEndSec = std::max (pe.regionStartSec, num (pv["regionEndSec"], pe.regionStartSec));
+                        pe.editRevision = idFrom (pv["editRevision"]);
+                        pe.renderedFile = str (pv["renderedFile"]);
+                        pe.sibilanceTrimDb = static_cast<float> (juce::jlimit (-24.0, 6.0, num (pv["sibilanceTrimDb"], 0.0)));
+                        pe.breathTrimDb = static_cast<float> (juce::jlimit (-24.0, 6.0, num (pv["breathTrimDb"], 0.0)));
+                        if (const auto* narr = pv["notes"].getArray())
+                            for (const auto& nv : *narr)
+                            {
+                                model::PitchTuneNote n;
+                                n.id = idFrom (nv["id"]);
+                                n.startSec = std::max (0.0, num (nv["startSec"], 0.0));
+                                n.endSec = std::max (n.startSec, num (nv["endSec"], n.startSec));
+                                n.origMidiCenter = static_cast<float> (juce::jlimit (0.0, 127.0, num (nv["origMidiCenter"], 60.0)));
+                                n.centerOffsetCents = static_cast<float> (juce::jlimit (-1200.0, 1200.0, num (nv["centerOffsetCents"], 0.0)));
+                                n.driftCorrection = static_cast<float> (juce::jlimit (0.0, 1.0, num (nv["driftCorrection"], 0.0)));
+                                n.vibratoScale = static_cast<float> (juce::jlimit (0.0, 2.0, num (nv["vibratoScale"], 1.0)));
+                                n.locked = flag (nv["locked"], false);
+                                if (nv.hasProperty ("targetStartSec"))
+                                    n.targetStartSec = std::max (0.0, num (nv["targetStartSec"], -1.0));
+                                if (nv.hasProperty ("targetEndSec"))
+                                    n.targetEndSec = std::max (0.0, num (nv["targetEndSec"], -1.0));
+                                n.gainDb = static_cast<float> (juce::jlimit (-24.0, 12.0, num (nv["gainDb"], 0.0)));
+                                n.formantPreserve = flag (nv["formantPreserve"], true);
+                                n.formantShiftSt = static_cast<float> (juce::jlimit (-6.0, 6.0, num (nv["formantShiftSt"], 0.0)));
+                                n.addedVibratoCents = static_cast<float> (juce::jlimit (0.0, 60.0, num (nv["addedVibratoCents"], 0.0)));
+                                n.addedVibratoHz = static_cast<float> (juce::jlimit (3.5, 8.5, num (nv["addedVibratoHz"], 5.5)));
+                                n.rmsDb = static_cast<float> (juce::jlimit (-96.0, 6.0, num (nv["rmsDb"], -18.0)));
+                                if (const auto* carr = nv["curveAnchors"].getArray())
+                                    for (const auto& pt : *carr)
+                                        if (const auto* pair = pt.getArray(); pair != nullptr && pair->size() == 2
+                                            && isNumber ((*pair)[0]) && isNumber ((*pair)[1]))
+                                            n.curveAnchors.emplace_back (std::max (0.0, static_cast<double> ((*pair)[0])),
+                                                                         static_cast<float> (juce::jlimit (0.0, 127.0, static_cast<double> ((*pair)[1]))));
+                                if (n.endSec > n.startSec && pe.notes.size() < 4096)
+                                    pe.notes.push_back (std::move (n));
+                            }
+                        if (const auto* sarr = pv["protectedSpans"].getArray())
+                            for (const auto& sv : *sarr)
+                                if (const auto* pair = sv.getArray(); pair != nullptr && pair->size() == 2
+                                    && isNumber ((*pair)[0]) && isNumber ((*pair)[1]))
+                                {
+                                    const double a = std::max (0.0, static_cast<double> ((*pair)[0]));
+                                    const double b = std::max (a, static_cast<double> ((*pair)[1]));
+                                    if (b > a && pe.protectedSpans.size() < 2048)
+                                        pe.protectedSpans.emplace_back (a, b);
+                                }
+                        if (! pe.sourceFile.empty())
+                            c.pitchEdit = std::move (pe);
                     }
                     if (cv.hasProperty ("colour"))
                         c.colour = colourFrom (cv["colour"], 0);

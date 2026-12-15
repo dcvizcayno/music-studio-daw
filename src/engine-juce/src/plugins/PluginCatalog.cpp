@@ -422,6 +422,33 @@ namespace ms::engine
         std::sort (list.begin(), list.end(), [] (const auto& a, const auto& b) { return a.name.compareIgnoreCase (b.name) < 0; });
     }
 
+    bool PluginCatalog::removeEntry (const juce::String& path)
+    {
+        const auto key = normalizePluginPathKey (path);
+        if (key.isEmpty())
+            return false;
+        const auto before = list.size();
+        list.erase (std::remove_if (list.begin(), list.end(), [&key, &path] (const PluginEntry& e)
+                                    { return e.path == path || normalizePluginPathKey (e.path) == key; }), list.end());
+        return list.size() != before;
+    }
+
+    bool PluginCatalog::setPresentOnDisk (const juce::String& path, bool present)
+    {
+        const auto key = normalizePluginPathKey (path);
+        if (key.isEmpty())
+            return false;
+        for (auto& existing : list)
+            if (existing.path == path || normalizePluginPathKey (existing.path) == key)
+            {
+                if (existing.presentOnDisk == present)
+                    return false;
+                existing.presentOnDisk = present;
+                return true;
+            }
+        return false;
+    }
+
     int PluginCatalog::keepOnly (const std::vector<juce::File>& present)
     {
         std::set<juce::String> paths;

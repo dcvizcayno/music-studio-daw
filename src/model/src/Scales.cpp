@@ -64,6 +64,17 @@ namespace ms::model::scale
         return modeSteps[static_cast<size_t> (modeIndex (m))];
     }
 
+    std::uint16_t pitchClassMask (std::optional<SongKey> key) noexcept
+    {
+        if (! key)
+            return 0x0FFFu;
+        std::uint16_t mask = 0;
+        const int r = pc (key->tonic);
+        for (const int iv : intervals (key->mode))
+            mask |= static_cast<std::uint16_t> (1u << ((r + iv) % 12));
+        return mask;
+    }
+
     std::string modeName (Mode m) { return modeNames[modeIndex (m)]; }
 
     std::string modeMood (Mode m)
@@ -118,7 +129,8 @@ namespace ms::model::scale
         Mode mode;
         if (rest.empty() || rest == "M" || low == "maj" || low == "major" || low == "ionian")
             mode = Mode::major;
-        else if (rest == "m" || low == "min" || low == "minor" || low == "-" || low == "aeolian")
+        else if (rest == "m" || low == "min" || low == "minor" || low == "-" || low == "aeolian"
+                 || low == "naturalminor" || low == "natminor")
             mode = Mode::minor;
         else
         {

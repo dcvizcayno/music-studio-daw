@@ -91,4 +91,111 @@ namespace ms::app
         out.flush();
         return core::Result::success();
     }
+
+    VocalMidiBuildResult buildVocalMidiPattern (model::Project& song, model::Id clipId,
+                                                const std::vector<model::PitchTuneNote>& notes,
+                                                bool includePitchBend)
+    {
+        VocalMidiBuildResult res;
+        model::Track* ownerTrack = nullptr;
+        const auto* clip = song.findClip (clipId, &ownerTrack);
+        if (clip == nullptr || clip->kind != model::ClipKind::audio || notes.empty())
+            return res;
+
+        const std::string baseName = ownerTrack != nullptr && ! ownerTrack->name.empty()
+                                         ? (ownerTrack->name + " MIDI")
+                                         : std::string ("Vocal MIDI");
+        const double clipStartBeat = clip->startBeat;
+        const double clipDurSec = std::max (0.05, song.secondsBetween (clipStartBeat, clip->endBeat()));
+        const double fileOffsetSec = clip->audioOffsetSeconds;
+
+        std::vector<model::Note> midiNotes;
+        std::vector<model::ControlPoint> bendPoints;
+        double maxEndBeat = 0.0;
+
+        for (const auto& n : notes)
+        {
+            const double effStartSec = (n.targetStartSec >= 0.0 ? n.targetStartSec : n.startSec) - fileOffsetSec;
+            const double effEndSec   = (n.targetEndSec >= 0.0 ? n.targetEndSec : n.endSec) - fileOffsetSec;
+            if (effEndSec <= 0.0 || effStartSec >= clipDurSec)
+                continue;
+            const double sSec = std::clamp (effStartSec, 0.0, clipDurSec);
+            const double eSec = std::clamp (effEndSec, sSec + 0.02, clipDurSec);
+            if (eSec <= sSec + 0.015)
+                continue;
+
+            const double startBeatRel = std::max (0.0, song.beatsForSeconds (clipStartBeat, sSec));
+            const double endBeatRel   = std::max (startBeatRel + 0.0625, song.beatsForSeconds (clipStartBeat, eSec));
+            const float editedMidi    = n.origMidiCenter + n.centerOffsetCents / 100.0f;
+            const int midiKey         = std::clamp (static_cast<int> (std::lround (editedMidi)), 0, 127);
+
+            // Map analyzed RMS (-45..-6 dBFS) to musical MIDI velocity (0.35..0.95).
+            const float normRms = std::clamp ((n.rmsDb + 45.0f) / 39.0f, 0.0f, 1.0f);
+            const float vel = 0.35f + 0.60f * normRms;
+
+            model::Note mn;
+            mn.id = song.newId();
+            mn.startBeat = startBeatRel;
+            mn.lengthBeats = endBeatRel - startBeatRel;
+            mn.key = midiKey;
+            mn.velocity = vel;
+            midiNotes.push_back (mn);
+            maxEndBeat = std::max (maxEndBeat, endBeatRel);
+
+            if (includePitchBend)
+            {
+                // Documented +/-2 semitones pitch-bend range (0.5 = center).
+                auto midiToBendVal = [midiKey] (float m) noexcept -> float
+                {
+                    const float semis = std::clamp (m - static_cast<float> (midiKey), -2.0f, 2.0f);
+                    return std::clamp (0.5f + 0.25f * semis, 0.0f, 1.0f);
+                };
+                if (! n.curveAnchors.empty())
+                {
+                    for (const auto& pt : n.curveAnchors)
+                    {
+                        const double relSec = std::clamp (pt.first - fileOffsetSec, sSec, eSec);
+                        const double b = std::max (0.0, song.beatsForSeconds (clipStartBeat, relSec));
+                        bendPoints.push_back ({ b, midiToBendVal (pt.second) });
+                    }
+                }
+                else
+                {
+                    bendPoints.push_back ({ startBeatRel, midiToBendVal (editedMidi) });
+                }
+                // Explicit center reset at note end so pitch bend never hangs on the next note.
+                bendPoints.push_back ({ endBeatRel, 0.5f });
+            }
+        }
+
+        if (midiNotes.empty())
+            return res;
+
+        const auto instId = song.addInstrument (baseName, model::InstrumentKind::synth, "keys");
+        const auto patId = song.addPattern (baseName);
+        if (auto* pat = song.findPattern (patId))
+        {
+            const int neededSteps = static_cast<int> (std::ceil (maxEndBeat / model::beatsPerStep));
+            pat->lengthSteps = std::clamp (std::max (16, ((neededSteps + 3) / 4) * 4), 16, model::maxPatternSteps);
+            pat->notes[instId] = std::move (midiNotes);
+            if (includePitchBend && ! bendPoints.empty())
+            {
+                std::sort (bendPoints.begin(), bendPoints.end(),
+                           [] (const auto& a, const auto& b) { return a.beat < b.beat; });
+                pat->controls[instId][model::pitchBendLane] = std::move (bendPoints);
+            }
+            const auto trackId = song.addTrack (baseName, model::TrackKind::midi);
+            if (auto* tr = song.findTrack (trackId))
+            {
+                if (const auto* inst = song.findInstrument (instId))
+                    tr->mixerChannel = inst->mixerChannel;
+                (void) song.addPatternClip (trackId, patId, clipStartBeat);
+            }
+            res.patternId = patId;
+            res.instrumentId = instId;
+            res.trackId = trackId;
+            res.noteCount = static_cast<int> (pat->notes[instId].size());
+        }
+        return res;
+    }
 }

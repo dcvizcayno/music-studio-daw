@@ -204,6 +204,8 @@ namespace ms::app
     void closeAllPluginEditors();
     /** Closes windows whose plugin is no longer part of the song. */
     void closePluginEditorsExcept (const std::vector<engine::HostedPlugin*>& alive);
+    /** True when any visible editor window belongs to the plugin at `normalizedPathKey`. */
+    [[nodiscard]] bool hasOpenPluginEditorForPath (const juce::String& normalizedPathKey);
 
     /** A mixer channel's part colour (ADR-0087): the colour of the first instrument, then the
         first track, that plays through it, so the mixer and Routing match the tracks. The

@@ -252,6 +252,8 @@ namespace ms::model
         e.id = newId();
         e.type = std::move (type);
         e.pluginPath = std::move (pluginPath);
+        if (e.type == "mrAutoPitch")
+            e.params["followSongKey"] = 1.0f;   // Follow Song Info ON by default for every new Mr Vocal PitchTune instance
         m.effects.push_back (std::move (e));
         changed();
         return m.effects.back().id;

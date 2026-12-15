@@ -37,6 +37,7 @@ namespace ms::app
             juce::File target;
             ExportOptions options;
             model::Project song;
+            Studio::ScopedRenderJob renderGuard;
         };
 
         void timerCallback() override;

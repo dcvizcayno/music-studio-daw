@@ -1294,7 +1294,7 @@ namespace ms::dsp
             case EffectType::mrGlue:     return "Mr Glue";
             case EffectType::mrMultiComp: return "Mr MultiComp";
             case EffectType::mrDoubler:  return "Mr Doubler";
-            case EffectType::mrAutoPitch: return "Mr AutoPitch";
+            case EffectType::mrAutoPitch: return "Mr Vocal PitchTune";
             case EffectType::mrDenoise:  return "Mr Denoise";
             case EffectType::mrFlanger:  return "Mr Flanger";
             case EffectType::mrTremolo:  return "Mr Tremolo";
@@ -1336,7 +1336,7 @@ namespace ms::dsp
             case EffectType::mrGlue:     return "Stereo-linked VCA bus compressor: stepped 2/4/10 ratios, dual-stage Auto release, sidechain HPF, makeup and parallel mix.";
             case EffectType::mrMultiComp: return "3-band Linkwitz-Riley (LR4) phase-matched multiband compressor with per-band solo, bypass and live gain-reduction meters.";
             case EffectType::mrDoubler:  return "Dual-voice vocal doubler with independent L/R micro-delay, signed cents detune, slow drift, wet HPF, stereo width and mono check.";
-            case EffectType::mrAutoPitch: return "Real-time monophonic vocal pitch correction (YIN + PSOLA) with Key/Scale/12-note mask, Retune, Strength, Tolerance, Smooth and Voiced Gate.";
+            case EffectType::mrAutoPitch: return "Real-time monophonic vocal pitch correction and note editing with automatic Song Info key sync, vibrato retention, slide protection and sustain release.";
             case EffectType::mrDenoise:  return "Stationary spectral noise reducer (1024-pt STFT OLA) with explicit Learn Noise profile, capped reduction, smoothing and safe Noise-Only audition.";
             case EffectType::mrFlanger:  return "Zero-latency stereo comb flanger with free Hz or tempo-synced LFO, cubic fractional delay, bounded bipolar feedback and stereo phase.";
             case EffectType::mrTremolo:  return "Zero-latency beat-locked Tremolo and constant-power (-3 dB) AutoPan modulator with 4 click-free waveforms and stereo phase.";

@@ -10,6 +10,7 @@
 #include <ms/core/Paths.h>
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Interpolation.h>
+#include <ms/dsp/MrAutoPitch.h>
 #include <ms/model/Articulations.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Controls.h>
@@ -796,12 +797,25 @@ namespace ms::engine
     {
         auto snap = std::make_unique<Snapshot>();
 
+        // Snapshot transient PitchTune audition state before loading audio files.
+        PitchTuneAudition activeAudition;
+        {
+            const std::lock_guard lock (runtimeMutex);
+            activeAudition = pitchAudition;
+        }
+
         // Load audio first (takes the lock itself).
         std::map<std::string, std::shared_ptr<const AudioAsset>> assets;
         for (const auto& track : project.tracks)
             for (const auto& clip : track.clips)
-                if (clip.kind == model::ClipKind::audio && ! clip.audioFile.empty() && assets.count (clip.audioFile) == 0)
-                    assets[clip.audioFile] = loadAudio (clip.audioFile);
+                if (clip.kind == model::ClipKind::audio)
+                {
+                    const auto& path = (activeAudition.clipId == clip.id && ! activeAudition.fileOverride.empty())
+                                           ? activeAudition.fileOverride
+                                           : clip.audioFile;
+                    if (! path.empty() && assets.count (path) == 0)
+                        assets[path] = loadAudio (path);
+                }
         for (const auto& track : project.tracks)
             if (track.frozen)
                 for (const auto& stem : track.frozenStems)
@@ -917,7 +931,11 @@ namespace ms::engine
                 if (fx.type.empty())
                     continue;
 
-                const bool isBypassed = fx.bypassed || ! mc.effectsOn;
+                bool isBypassed = fx.bypassed || ! mc.effectsOn;
+                if (activeAudition.bypassEffectId != model::invalidId && fx.id == activeAudition.bypassEffectId)
+                    isBypassed = true;
+                else if (activeAudition.enableEffectId != model::invalidId && fx.id == activeAudition.enableEffectId)
+                    isBypassed = ! mc.effectsOn;
                 const auto cached = effectCache.find (fx.id);
                 const bool haveCached = cached != effectCache.end() && cached->second->matches (fx)
                                         && newEffects.count (fx.id) == 0;
@@ -1018,6 +1036,18 @@ namespace ms::engine
                     {
                         const auto found = fx.params.find (specs[i].id);
                         runtime->builtIn->setParam (static_cast<int> (i), found != fx.params.end() ? found->second : specs[i].defaultValue);
+                    }
+                    // Automatic Song Info -> Key sync (VP11-VP15): derive exact 12-bit mask from model::scale
+                    // and publish atomically for monitoring, playback, freeze and offline export (even with UI closed).
+                    if (runtime->builtIn->type() == dsp::EffectType::mrAutoPitch)
+                    {
+                        const auto sk = model::scale::songKeyOf (project);
+                        const auto mask = model::scale::pitchClassMask (sk);
+                        dsp::mrAutoPitch::applyLinkedSongKey (*runtime->builtIn,
+                                                              sk.has_value(),
+                                                              sk ? sk->tonic : 0,
+                                                              sk ? static_cast<int> (sk->mode) : 0,
+                                                              mask);
                     }
                 }
 
@@ -1404,10 +1434,13 @@ namespace ms::engine
 
                 if (clip.kind == model::ClipKind::audio)
                 {
-                    const auto it = assets.find (clip.audioFile);
+                    const auto& effectiveFile = (activeAudition.clipId == clip.id && ! activeAudition.fileOverride.empty())
+                                                    ? activeAudition.fileOverride
+                                                    : clip.audioFile;
+                    const auto it = assets.find (effectiveFile);
                     if (it == assets.end() || it->second == nullptr)
                     {
-                        loadProblems.push_back (track.name + ": cannot read " + clip.audioFile);
+                        loadProblems.push_back (track.name + ": cannot read " + effectiveFile);
                         continue;
                     }
                     Snapshot::AudioClipPlay play;
@@ -1754,6 +1787,24 @@ namespace ms::engine
         retired.erase (std::remove_if (retired.begin(), retired.end(), [&] (const auto& r)
                        { return ! deviceRunning || done >= r.second + 2; }),
                        retired.end());
+    }
+
+    void ProjectPlayer::setPitchTuneAudition (PitchTuneAudition audition)
+    {
+        const std::lock_guard lock (runtimeMutex);
+        pitchAudition = std::move (audition);
+    }
+
+    void ProjectPlayer::clearPitchTuneAudition()
+    {
+        const std::lock_guard lock (runtimeMutex);
+        pitchAudition = {};
+    }
+
+    ProjectPlayer::PitchTuneAudition ProjectPlayer::pitchTuneAudition() const
+    {
+        const std::lock_guard lock (runtimeMutex);
+        return pitchAudition;
     }
 
     bool ProjectPlayer::latencyChanged()

@@ -313,6 +313,7 @@ namespace ms::app
         repaint();
 
         auto work = job;
+        work->renderGuard = studio.beginExternalRenderJob();
         juce::Thread::launch ([work]
         {
             work->result = exportSong (work->song, work->target, work->options, [work] (float p)
@@ -320,6 +321,7 @@ namespace ms::app
                 work->progress = p;
                 return ! work->cancel.load();
             });
+            work->renderGuard.release();
             work->done = true;
         });
         startTimerHz (20);

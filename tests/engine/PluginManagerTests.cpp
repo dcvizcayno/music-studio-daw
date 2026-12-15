@@ -3,6 +3,7 @@
 #include <ms/engine/PluginCatalog.h>
 #include <ms/engine/PluginLoadMarker.h>
 #include <ms/engine/PluginPolicy.h>
+#include <ms/engine/PluginRemoval.h>
 #include <ms/engine/ProjectPlayer.h>
 
 #include <juce_core/juce_core.h>
@@ -272,4 +273,672 @@ TEST_CASE ("TP05 & TP08: ProjectPlayer enforces disabled/quarantined/Safe Recove
     player.setProject (song);
     CHECK (player.instrumentPlugin (instId) == nullptr);
     CHECK_FALSE (player.skippedPlugins().empty());
+}
+
+// =============================================================================
+// ADR-0149 Addendum: Third-party Plugin Removal & Cleanup (Acceptance Tests R1-R8)
+// =============================================================================
+namespace
+{
+    class MockPluginRemovalOsAdapter final : public PluginRemovalOsAdapter
+    {
+    public:
+        juce::File fakeTrashDir;
+        bool forceSymlink = false;
+        bool forceProtected = false;
+        bool forceSharedShell = false;
+        bool trashAvailable = true;
+        bool forceLocked = false;
+        bool simulateAbortedSuccess = false;
+        bool simulateTrashCancel = false;
+        bool simulateTrashUnavailableAtRun = false;
+        bool simulateUninstallCancel = false;
+        bool simulateUninstallFail = false;
+        UninstallInfo customUninstallInfo;
+        mutable int moveToTrashCalls = 0;
+        mutable int openUninstallCalls = 0;
+
+        explicit MockPluginRemovalOsAdapter (juce::File trashFolder) : fakeTrashDir (std::move (trashFolder))
+        {
+            fakeTrashDir.createDirectory();
+            customUninstallInfo.method = UninstallMethod::osInstalledApps;
+            customUninstallInfo.displayName = "Windows Installed Apps";
+            customUninstallInfo.launcherDescription = "Opens Windows Installed Apps.";
+            customUninstallInfo.suiteWarning = "May affect other formats in the same suite.";
+            customUninstallInfo.targetCommandOrId = "ms-settings:appsfeatures";
+        }
+
+        bool isSymlinkOrRedirected (const juce::File& file, const juce::File& root) const override
+        {
+            juce::ignoreUnused (file, root);
+            return forceSymlink;
+        }
+        bool isProtectedSystemPath (const juce::File& file) const override
+        {
+            juce::ignoreUnused (file);
+            return forceProtected;
+        }
+        bool isSharedShellOrMultiProductBundle (const juce::File& file, juce::String& reasonOut) const override
+        {
+            if (forceSharedShell || file.getFileNameWithoutExtension().toLowerCase().contains ("waveshell"))
+            {
+                reasonOut = "Shared multi-plugin shell container.";
+                return true;
+            }
+            return false;
+        }
+        bool supportsRecoverableTrash (const juce::File&, juce::String& reasonOut) const override
+        {
+            if (! trashAvailable)
+            {
+                reasonOut = "Recoverable Recycle Bin is unavailable for this volume.";
+                return false;
+            }
+            return true;
+        }
+        FileIdentity inspectFileIdentity (const juce::File& file) const override
+        {
+            return computePluginFileIdentity (file);
+        }
+        UninstallInfo detectUninstallInfo (const juce::File&, const PluginEntry*) const override
+        {
+            return customUninstallInfo;
+        }
+        TrashResult moveToTrash (const juce::File& file) const override
+        {
+            ++moveToTrashCalls;
+            TrashResult r;
+            if (simulateAbortedSuccess)
+            {
+                // Simulates an OS API returning S_OK while GetAnyOperationsAborted() is TRUE.
+                r.outcome = TrashOutcome::movedToTrash;
+                r.anyOperationsAborted = true;
+                r.detail = "Simulated S_OK with GetAnyOperationsAborted=TRUE";
+                return r;
+            }
+            if (simulateTrashCancel)
+            {
+                r.outcome = TrashOutcome::cancelled;
+                r.detail = "User cancelled simulated Recycle Bin move.";
+                return r;
+            }
+            if (simulateTrashUnavailableAtRun)
+            {
+                r.outcome = TrashOutcome::unavailable;
+                r.detail = "Recycle Bin unavailable; refused permanent delete.";
+                return r;
+            }
+            const auto dest = fakeTrashDir.getChildFile (file.getFileName());
+            if (! file.moveFileTo (dest))
+            {
+                r.outcome = TrashOutcome::failed;
+                r.detail = "Could not move fixture into fake trash dir.";
+                return r;
+            }
+            r.outcome = TrashOutcome::movedToTrash;
+            r.detail = "Moved fixture to fake Recycle Bin.";
+            return r;
+        }
+        UninstallLaunchResult openUninstallWorkflow (const UninstallInfo&) const override
+        {
+            ++openUninstallCalls;
+            UninstallLaunchResult r;
+            if (simulateUninstallCancel)
+            {
+                r.cancelled = true;
+                r.detail = "Simulated uninstall launch cancelled.";
+                return r;
+            }
+            if (simulateUninstallFail)
+            {
+                r.opened = false;
+                r.detail = "Simulated uninstall launch failure.";
+                return r;
+            }
+            r.opened = true;
+            r.detail = "Opened simulated external uninstaller.";
+            return r;
+        }
+        bool isFileLocked (const juce::File&) const override { return forceLocked; }
+        juce::String trashDisplayName() const override { return "Recycle Bin"; }
+    };
+
+    juce::File makeFakeVst3Bundle (const juce::File& root, const juce::String& name)
+    {
+        const auto bundle = root.getChildFile (name + ".vst3");
+        const auto binDir = bundle.getChildFile ("Contents/x86_64-win");
+        binDir.createDirectory();
+        binDir.getChildFile (name + ".vst3").replaceWithText ("fake-vst3-binary-" + name);
+        return bundle;
+    }
+
+    PluginEntry makeCatalogEntry (const juce::File& file, const juce::String& name, const juce::String& vendor,
+                                  const juce::String& format, ProbeOutcome outcome = ProbeOutcome::ok,
+                                  const juce::String& error = {})
+    {
+        PluginEntry e;
+        e.path = file.getFullPathName();
+        e.name = name;
+        e.vendor = vendor;
+        e.version = "1.2.3";
+        e.format = format;
+        e.stableId = format.toLowerCase() + ":" + name.toLowerCase();
+        e.outcome = outcome;
+        e.presentOnDisk = file.exists();
+        e.error = error;
+        if (file.exists())
+            PluginCatalog::stampOf (file, e.fileSize, e.modified);
+        return e;
+    }
+}
+
+TEST_CASE ("R1: Removal eligibility covers Disabled, genuine Failed and Quarantined, and excludes Built-in, Ready, Hidden-only, AAX and scan-launch failures", "[plugins][removal][r1]")
+{
+    TempDir tmp;
+    const auto root = tmp.dir.getChildFile ("VST3");
+    root.createDirectory();
+    MockPluginRemovalOsAdapter os (tmp.dir.getChildFile ("FakeTrash"));
+
+    const auto fReady = makeFakeVst3Bundle (root, "ReadySynth");
+    const auto fHidden = makeFakeVst3Bundle (root, "HiddenEq");
+    const auto fDisabled = makeFakeVst3Bundle (root, "DisabledComp");
+    const auto fHiddenDisabled = makeFakeVst3Bundle (root, "HiddenDisabled");
+    const auto fFailedVal = makeFakeVst3Bundle (root, "BrokenPlugin");
+    const auto fLaunchFail = makeFakeVst3Bundle (root, "LaunchFailPlugin");
+    const auto fCancelled = makeFakeVst3Bundle (root, "CancelledPlugin");
+    const auto fQuarantined = makeFakeVst3Bundle (root, "CrashDelay");
+    const auto fAax = root.getChildFile ("ProToolsOnly.aaxplugin");
+    fAax.createDirectory();
+
+    PluginCatalog catalog;
+    catalog.put (makeCatalogEntry (fReady, "ReadySynth", "Acme", "VST3", ProbeOutcome::ok));
+    catalog.put (makeCatalogEntry (fHidden, "HiddenEq", "Acme", "VST3", ProbeOutcome::ok));
+    catalog.put (makeCatalogEntry (fDisabled, "DisabledComp", "Acme", "VST3", ProbeOutcome::ok));
+    catalog.put (makeCatalogEntry (fHiddenDisabled, "HiddenDisabled", "Acme", "VST3", ProbeOutcome::ok));
+    catalog.put (makeCatalogEntry (fFailedVal, "BrokenPlugin", "Acme", "VST3", ProbeOutcome::validationError, "invalid factory"));
+    catalog.put (makeCatalogEntry (fLaunchFail, "LaunchFailPlugin", "Acme", "VST3", ProbeOutcome::scannerLaunchFailed, "could not start child"));
+    catalog.put (makeCatalogEntry (fCancelled, "CancelledPlugin", "Acme", "VST3", ProbeOutcome::cancelled, "cancelled"));
+    catalog.put (makeCatalogEntry (fQuarantined, "CrashDelay", "Acme", "VST3", ProbeOutcome::crash, "segfault"));
+    catalog.put (makeUnsupportedPluginEntry (fAax));
+
+    PluginPolicy pol;
+    pol.setHidden (fHidden.getFullPathName(), true);
+    pol.setDisabled (fDisabled.getFullPathName(), true);
+    pol.setHidden (fHiddenDisabled.getFullPathName(), true);
+    pol.setDisabled (fHiddenDisabled.getFullPathName(), true);
+    pol.quarantine (fQuarantined.getFullPathName(), QuarantineReason::probeCrash, "crashed in probe");
+
+    const juce::Array<juce::File> roots { root };
+    const std::vector<ScanRootStatus> rootStatus { { root, true, true } };
+    const PluginRemovalBusyState idle;
+
+    // Built-in Mr plugins are strictly out of scope.
+    CHECK (isBuiltInPluginIdentifierOrPath ("mrToneEq"));
+    CHECK (isBuiltInPluginIdentifierOrPath ("Mr Limiter"));
+    CHECK (isBuiltInPluginIdentifierOrPath ("builtin:limiter"));
+    {
+        PluginPolicyEntry bi; bi.path = "mrToneEq";
+        const auto e = evaluatePluginRemovalEligibility (nullptr, bi, roots, rootStatus, false, catalog, idle, os);
+        CHECK_FALSE (e.eligibleForAnyRemoval);
+    }
+
+    // Ready & Hidden-only -> ineligible.
+    CHECK_FALSE (evaluatePluginRemovalEligibility (catalog.find (fReady.getFullPathName()), pol.entryFor (fReady.getFullPathName()), roots, rootStatus, false, catalog, idle, os).eligibleForAnyRemoval);
+    CHECK_FALSE (evaluatePluginRemovalEligibility (catalog.find (fHidden.getFullPathName()), pol.entryFor (fHidden.getFullPathName()), roots, rootStatus, false, catalog, idle, os).eligibleForAnyRemoval);
+
+    // Detected-only AAX -> ineligible.
+    CHECK_FALSE (evaluatePluginRemovalEligibility (catalog.find (fAax.getFullPathName()), pol.entryFor (fAax.getFullPathName()), roots, rootStatus, false, catalog, idle, os).eligibleForAnyRemoval);
+
+    // Scanner launch failure & cancelled scan -> ineligible (not evidence of a bad plugin).
+    CHECK_FALSE (evaluatePluginRemovalEligibility (catalog.find (fLaunchFail.getFullPathName()), pol.entryFor (fLaunchFail.getFullPathName()), roots, rootStatus, false, catalog, idle, os).eligibleForAnyRemoval);
+    CHECK_FALSE (evaluatePluginRemovalEligibility (catalog.find (fCancelled.getFullPathName()), pol.entryFor (fCancelled.getFullPathName()), roots, rootStatus, false, catalog, idle, os).eligibleForAnyRemoval);
+
+    // Disabled, Hidden+Disabled, genuine validation failure, and Quarantined -> eligible for all 3 actions.
+    for (const auto& f : { fDisabled, fHiddenDisabled, fFailedVal, fQuarantined })
+    {
+        const auto e = evaluatePluginRemovalEligibility (catalog.find (f.getFullPathName()), pol.entryFor (f.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+        INFO (f.getFileName().toStdString());
+        CHECK (e.eligibleForAnyRemoval);
+        CHECK (e.canUninstall);
+        CHECK (e.canMoveToTrash);
+        CHECK (e.canRemoveFromList);
+    }
+}
+
+TEST_CASE ("R2: Cancellation and aborted OS operations never report success and leave files and policy intact", "[plugins][removal][r2]")
+{
+    TempDir tmp;
+    const auto root = tmp.dir.getChildFile ("VST3");
+    root.createDirectory();
+    MockPluginRemovalOsAdapter os (tmp.dir.getChildFile ("FakeTrash"));
+
+    const auto f = makeFakeVst3Bundle (root, "AbortTest");
+    PluginCatalog catalog;
+    catalog.put (makeCatalogEntry (f, "AbortTest", "Acme", "VST3", ProbeOutcome::crash, "crash"));
+    PluginPolicy pol;
+    pol.quarantine (f.getFullPathName(), QuarantineReason::probeCrash, "crash");
+
+    const juce::Array<juce::File> roots { root };
+    const std::vector<ScanRootStatus> rootStatus { { root, true, true } };
+    const PluginRemovalBusyState idle;
+    const auto elig = evaluatePluginRemovalEligibility (catalog.find (f.getFullPathName()), pol.entryFor (f.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+    REQUIRE (elig.canMoveToTrash);
+
+    // Simulated S_OK with GetAnyOperationsAborted=TRUE MUST return cancelled, NEVER succeeded!
+    os.simulateAbortedSuccess = true;
+    const auto resAbort = executePluginRemoval (PluginRemovalAction::moveToTrash, elig, roots, rootStatus, false, catalog, pol, idle, os, nullptr, nullptr);
+    CHECK (resAbort.status == RemovalStatus::cancelled);
+    CHECK_FALSE (resAbort.fileRemovedFromDisk);
+    CHECK (f.exists());
+    CHECK (catalog.find (f.getFullPathName()) != nullptr);
+    CHECK (pol.isQuarantined (f.getFullPathName()));
+    CHECK_FALSE (pol.isRemovedFromCatalog (f.getFullPathName()));
+
+    // Simulated uninstall cancel leaves everything untouched.
+    os.simulateAbortedSuccess = false;
+    os.simulateUninstallCancel = true;
+    const auto resUninst = executePluginRemoval (PluginRemovalAction::uninstall, elig, roots, rootStatus, false, catalog, pol, idle, os, nullptr, nullptr);
+    CHECK (resUninst.status == RemovalStatus::cancelled);
+    CHECK (f.exists());
+    CHECK (catalog.find (f.getFullPathName()) != nullptr);
+}
+
+TEST_CASE ("R3: Recycling a standalone VST3 bundle leaves sibling CLAP, parent, presets, samples and unrelated catalog entries intact", "[plugins][removal][r3]")
+{
+    TempDir tmp;
+    const auto root = tmp.dir.getChildFile ("Plugins");
+    root.createDirectory();
+    const auto fakeTrash = tmp.dir.getChildFile ("FakeTrash");
+    MockPluginRemovalOsAdapter os (fakeTrash);
+
+    const auto vst3 = makeFakeVst3Bundle (root, "OrbitDelay");
+    const auto clap = root.getChildFile ("OrbitDelay.clap");
+    clap.replaceWithText ("fake-clap-binary");
+    const auto other = makeFakeVst3Bundle (root, "OtherVerb");
+    const auto presetsDir = root.getChildFile ("Presets");
+    presetsDir.createDirectory();
+    const auto presetFile = presetsDir.getChildFile ("OrbitDelay.fxp");
+    presetFile.replaceWithText ("preset-data");
+    const auto samplesDir = root.getChildFile ("Samples");
+    samplesDir.createDirectory();
+    const auto sampleFile = samplesDir.getChildFile ("kick.wav");
+    sampleFile.replaceWithText ("sample-data");
+
+    PluginCatalog catalog;
+    catalog.put (makeCatalogEntry (vst3, "Orbit Delay", "Orbit Audio", "VST3", ProbeOutcome::crash, "crashed"));
+    catalog.put (makeCatalogEntry (clap, "Orbit Delay", "Orbit Audio", "CLAP", ProbeOutcome::ok));
+    catalog.put (makeCatalogEntry (other, "Other Verb", "Other Audio", "VST3", ProbeOutcome::ok));
+
+    PluginPolicy pol;
+    pol.quarantine (vst3.getFullPathName(), QuarantineReason::probeCrash, "crashed in probe", "vst3:orbit delay");
+    pol.setInCollection (vst3.getFullPathName(), "Delays", true, "vst3:orbit delay");
+
+    const juce::Array<juce::File> roots { root };
+    const std::vector<ScanRootStatus> rootStatus { { root, true, true } };
+    const PluginRemovalBusyState idle;
+    const auto elig = evaluatePluginRemovalEligibility (catalog.find (vst3.getFullPathName()), pol.entryFor (vst3.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+    REQUIRE (elig.canMoveToTrash);
+    CHECK (elig.siblingFormatPaths.size() == 1);
+
+    const auto cacheFile = tmp.dir.getChildFile ("plugin-cache.json");
+    const auto polFile = tmp.dir.getChildFile ("plugin-policy.json");
+    const auto res = executePluginRemoval (PluginRemovalAction::moveToTrash, elig, roots, rootStatus, false, catalog, pol, idle, os,
+                                           [&] { return catalog.save (cacheFile); },
+                                           [&] { return pol.save (polFile); });
+
+    CHECK (res.status == RemovalStatus::succeeded);
+    CHECK (res.fileRemovedFromDisk);
+    CHECK (res.catalogUpdated);
+    CHECK_FALSE (vst3.exists());
+    CHECK (fakeTrash.getChildFile ("OrbitDelay.vst3").exists());
+    // Siblings, parent, presets, samples, unrelated entries all survive!
+    CHECK (clap.existsAsFile());
+    CHECK (other.exists());
+    CHECK (root.isDirectory());
+    CHECK (presetFile.existsAsFile());
+    CHECK (sampleFile.existsAsFile());
+    CHECK (catalog.find (vst3.getFullPathName()) == nullptr);
+    CHECK (catalog.find (clap.getFullPathName()) != nullptr);
+    CHECK (catalog.find (other.getFullPathName()) != nullptr);
+    // Durable quarantine & collection policy preserved; active count excludes removed item.
+    CHECK (pol.isQuarantined (vst3.getFullPathName()));
+    CHECK (pol.isRemovedFromCatalog (vst3.getFullPathName()));
+    CHECK (pol.quarantinedCount() == 0);
+    CHECK (pol.collectionsOf (vst3.getFullPathName()).contains ("Delays"));
+    REQUIRE (! pol.removalHistory().empty());
+    CHECK (pol.removalHistory().front().action == "trash");
+    CHECK (pol.removalHistory().front().result == "succeeded");
+
+    // Persistence failure after file move reports both facts and never retries moveToTrash!
+    const auto vst3b = makeFakeVst3Bundle (root, "SaveFailPlugin");
+    catalog.put (makeCatalogEntry (vst3b, "SaveFailPlugin", "Acme", "VST3", ProbeOutcome::ok));
+    pol.setDisabled (vst3b.getFullPathName(), true);
+    const auto eligB = evaluatePluginRemovalEligibility (catalog.find (vst3b.getFullPathName()), pol.entryFor (vst3b.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+    const int callsBefore = os.moveToTrashCalls;
+    const auto resFailSave = executePluginRemoval (PluginRemovalAction::moveToTrash, eligB, roots, rootStatus, false, catalog, pol, idle, os,
+                                                   [] { return juce::Result::fail ("disk full"); },
+                                                   [&] { return pol.save (polFile); });
+    CHECK (resFailSave.status == RemovalStatus::catalogSaveFailedAfterMove);
+    CHECK (resFailSave.fileRemovedFromDisk);
+    CHECK (resFailSave.catalogPersistenceFailed);
+    CHECK (os.moveToTrashCalls == callsBefore + 1);
+}
+
+TEST_CASE ("R4: Unsafe targets (roots, symlinks, shared shells, nested bundles, installer suites, protected paths, swapped targets, unavailable Trash) are rejected", "[plugins][removal][r4]")
+{
+    TempDir tmp;
+    const auto root = tmp.dir.getChildFile ("VST3");
+    root.createDirectory();
+    MockPluginRemovalOsAdapter os (tmp.dir.getChildFile ("FakeTrash"));
+
+    const juce::Array<juce::File> roots { root };
+    const std::vector<ScanRootStatus> rootStatus { { root, true, true } };
+    const PluginRemovalBusyState idle;
+    PluginCatalog catalog;
+    PluginPolicy pol;
+
+    // 1. Scan root itself -> rejected.
+    {
+        PluginEntry rootEntry = makeCatalogEntry (root, "VST3", "System", "VST3", ProbeOutcome::ok);
+        catalog.put (rootEntry);
+        pol.setDisabled (root.getFullPathName(), true);
+        const auto e = evaluatePluginRemovalEligibility (catalog.find (root.getFullPathName()), pol.entryFor (root.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+        CHECK_FALSE (e.canMoveToTrash);
+    }
+
+    // 2. Shared shell (WaveShell) -> rejected.
+    {
+        const auto shell = makeFakeVst3Bundle (root, "WaveShell1-VST3");
+        catalog.put (makeCatalogEntry (shell, "WaveShell1", "Waves", "VST3", ProbeOutcome::ok));
+        pol.setDisabled (shell.getFullPathName(), true);
+        const auto e = evaluatePluginRemovalEligibility (catalog.find (shell.getFullPathName()), pol.entryFor (shell.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+        CHECK_FALSE (e.canMoveToTrash);
+    }
+
+    // 3. Multi-product bundle (nested .vst3 inside a .vst3 bundle) -> rejected.
+    {
+        const auto multi = makeFakeVst3Bundle (root, "SuiteContainer");
+        makeFakeVst3Bundle (multi.getChildFile ("Contents"), "SubPlugin");
+        catalog.put (makeCatalogEntry (multi, "SuiteContainer", "SuiteCo", "VST3", ProbeOutcome::ok));
+        pol.setDisabled (multi.getFullPathName(), true);
+        const auto e = evaluatePluginRemovalEligibility (catalog.find (multi.getFullPathName()), pol.entryFor (multi.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+        CHECK_FALSE (e.canMoveToTrash);
+    }
+
+    // 4. Symlink / redirected path, Protected location, Installer-managed suite, Unavailable Trash -> all rejected.
+    const auto normal = makeFakeVst3Bundle (root, "NormalFx");
+    catalog.put (makeCatalogEntry (normal, "NormalFx", "Acme", "VST3", ProbeOutcome::ok));
+    pol.setDisabled (normal.getFullPathName(), true);
+
+    os.forceSymlink = true;
+    CHECK_FALSE (evaluatePluginRemovalEligibility (catalog.find (normal.getFullPathName()), pol.entryFor (normal.getFullPathName()), roots, rootStatus, false, catalog, idle, os).canMoveToTrash);
+    os.forceSymlink = false;
+
+    os.forceProtected = true;
+    CHECK_FALSE (evaluatePluginRemovalEligibility (catalog.find (normal.getFullPathName()), pol.entryFor (normal.getFullPathName()), roots, rootStatus, false, catalog, idle, os).canMoveToTrash);
+    os.forceProtected = false;
+
+    os.customUninstallInfo.installerManaged = true;
+    CHECK_FALSE (evaluatePluginRemovalEligibility (catalog.find (normal.getFullPathName()), pol.entryFor (normal.getFullPathName()), roots, rootStatus, false, catalog, idle, os).canMoveToTrash);
+    os.customUninstallInfo.installerManaged = false;
+
+    os.trashAvailable = false;
+    CHECK_FALSE (evaluatePluginRemovalEligibility (catalog.find (normal.getFullPathName()), pol.entryFor (normal.getFullPathName()), roots, rootStatus, false, catalog, idle, os).canMoveToTrash);
+    os.trashAvailable = true;
+
+    // 5. Swapped / modified target between eligibility evaluation and execution -> abortedTargetChanged!
+    const auto pre = evaluatePluginRemovalEligibility (catalog.find (normal.getFullPathName()), pol.entryFor (normal.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+    REQUIRE (pre.canMoveToTrash);
+    // Real nested payload swap inside the bundle is caught automatically without manual tampering!
+    normal.getChildFile ("Contents/x86_64-win/NormalFx.vst3").replaceWithText ("replaced-with-different-length-payload-1234567890");
+    const auto resSwap = executePluginRemoval (PluginRemovalAction::moveToTrash, pre, roots, rootStatus, false, catalog, pol, idle, os, nullptr, nullptr);
+    CHECK (resSwap.status == RemovalStatus::abortedTargetChanged);
+    CHECK (normal.exists());
+
+    // 6. Unavailable Trash reported at execution time -> trashUnavailable, NEVER permanently deleted!
+    os.simulateTrashUnavailableAtRun = true;
+    const auto pre2 = evaluatePluginRemovalEligibility (catalog.find (normal.getFullPathName()), pol.entryFor (normal.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+    const auto resUnavail = executePluginRemoval (PluginRemovalAction::moveToTrash, pre2, roots, rootStatus, false, catalog, pol, idle, os, nullptr, nullptr);
+    CHECK (resUnavail.status == RemovalStatus::trashUnavailable);
+    CHECK (normal.exists());
+}
+
+TEST_CASE ("R5: Running instances, scans, retests, exports and open editors block removal; saved disabled slots do not falsely block", "[plugins][removal][r5]")
+{
+    TempDir tmp;
+    const auto root = tmp.dir.getChildFile ("VST3");
+    root.createDirectory();
+    MockPluginRemovalOsAdapter os (tmp.dir.getChildFile ("FakeTrash"));
+
+    const auto f = makeFakeVst3Bundle (root, "BusySynth");
+    PluginCatalog catalog;
+    catalog.put (makeCatalogEntry (f, "BusySynth", "Acme", "VST3", ProbeOutcome::ok));
+    PluginPolicy pol;
+    pol.setDisabled (f.getFullPathName(), true);
+
+    const juce::Array<juce::File> roots { root };
+    const std::vector<ScanRootStatus> rootStatus { { root, true, true } };
+
+    // Each active runtime conflict blocks Trash & Uninstall.
+    auto checkConflictBlocks = [&] (PluginRemovalBusyState b)
+    {
+        const auto e = evaluatePluginRemovalEligibility (catalog.find (f.getFullPathName()), pol.entryFor (f.getFullPathName()), roots, rootStatus, false, catalog, b, os);
+        CHECK (e.inUseBlocked);
+        CHECK_FALSE (e.canMoveToTrash);
+        CHECK_FALSE (e.canUninstall);
+    };
+
+    { PluginRemovalBusyState b; b.scanning = true;      checkConflictBlocks (b); }
+    { PluginRemovalBusyState b; b.retesting = true;     checkConflictBlocks (b); }
+    { PluginRemovalBusyState b; b.exporting = true;     checkConflictBlocks (b); }
+    { PluginRemovalBusyState b; b.freezing = true;      checkConflictBlocks (b); }
+    { PluginRemovalBusyState b; b.playing = true;       checkConflictBlocks (b); }
+    { PluginRemovalBusyState b; b.recording = true;     checkConflictBlocks (b); }
+    { PluginRemovalBusyState b; b.hasOpenEditor = true; checkConflictBlocks (b); }
+    {
+        PluginRemovalBusyState b;
+        b.songSlots.push_back ({ "Rack (BusySynth)", true, false });
+        checkConflictBlocks (b);
+    }
+
+    // Disabled slot with saved state (NOT actively loaded) is listed in confirmation and does NOT block removal.
+    PluginRemovalBusyState savedOnly;
+    savedOnly.songSlots.push_back ({ "Channel 2, Slot 1", false, false });
+    const auto eClean = evaluatePluginRemovalEligibility (catalog.find (f.getFullPathName()), pol.entryFor (f.getFullPathName()), roots, rootStatus, false, catalog, savedOnly, os);
+    CHECK_FALSE (eClean.inUseBlocked);
+    CHECK (eClean.canMoveToTrash);
+    const auto confirm = formatRemovalConfirmationText (PluginRemovalAction::moveToTrash, eClean, "Recycle Bin");
+    CHECK (confirm.contains ("Channel 2, Slot 1"));
+    CHECK (confirm.contains ("saved/blocked"));
+    CHECK (confirm.contains ("BusySynth"));
+    CHECK (confirm.contains ("Acme"));
+}
+
+TEST_CASE ("R6: Uninstall launches vendor suite manager, distinguishes opened vs pending vs absent vs unavailable, and reconciles cleanly", "[plugins][removal][r6]")
+{
+    TempDir tmp;
+    const auto root = tmp.dir.getChildFile ("VST3");
+    root.createDirectory();
+    MockPluginRemovalOsAdapter os (tmp.dir.getChildFile ("FakeTrash"));
+    os.customUninstallInfo.method = UninstallMethod::vendorManager;
+    os.customUninstallInfo.displayName = "Suite Manager";
+    os.customUninstallInfo.installerManaged = true;
+    os.customUninstallInfo.affectsMultipleProducts = true;
+    os.customUninstallInfo.suiteWarning = "Uninstalling may remove both VST3 and CLAP formats in Acme Suite.";
+
+    const auto f = makeFakeVst3Bundle (root, "SuiteSynth");
+    PluginCatalog catalog;
+    catalog.put (makeCatalogEntry (f, "SuiteSynth", "SuiteCo", "VST3", ProbeOutcome::ok));
+    PluginPolicy pol;
+    pol.setDisabled (f.getFullPathName(), true);
+
+    const juce::Array<juce::File> roots { root };
+    const std::vector<ScanRootStatus> rootStatus { { root, true, true } };
+    const PluginRemovalBusyState idle;
+
+    const auto elig = evaluatePluginRemovalEligibility (catalog.find (f.getFullPathName()), pol.entryFor (f.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+    CHECK (elig.canUninstall);
+    CHECK_FALSE (elig.canMoveToTrash);   // installer-managed suite uses Uninstall, not direct Trash!
+    CHECK (formatRemovalConfirmationText (PluginRemovalAction::uninstall, elig, "Recycle Bin").contains ("Acme Suite"));
+
+    // 1. Opening vendor manager returns uninstallOpened (NOT succeeded/uninstalled).
+    const auto resOpen = executePluginRemoval (PluginRemovalAction::uninstall, elig, roots, rootStatus, false, catalog, pol, idle, os, nullptr, nullptr);
+    CHECK (resOpen.status == RemovalStatus::uninstallOpened);
+    CHECK (os.openUninstallCalls == 1);
+    CHECK (catalog.find (f.getFullPathName()) != nullptr);
+
+    // 2. Reconcile while still present -> stillInstalled.
+    const auto recStill = reconcileAfterUninstall ({ f.getFullPathName() }, roots, catalog, pol, os, nullptr, nullptr);
+    REQUIRE (recStill.items.size() == 1);
+    CHECK (recStill.items[0].state == ReconcileState::stillInstalled);
+    CHECK_FALSE (recStill.catalogChanged);
+
+    // 3. Reconcile while locked -> removalPending.
+    os.forceLocked = true;
+    const auto recPending = reconcileAfterUninstall ({ f.getFullPathName() }, roots, catalog, pol, os, nullptr, nullptr);
+    REQUIRE (recPending.items.size() == 1);
+    CHECK (recPending.items[0].state == ReconcileState::removalPending);
+    os.forceLocked = false;
+
+    // 4. Simulate external uninstaller removing the bundle, then reconcile -> confirmedAbsent.
+    REQUIRE (f.deleteRecursively());
+    const auto recAbsent = reconcileAfterUninstall ({ f.getFullPathName() }, roots, catalog, pol, os, nullptr, nullptr);
+    REQUIRE (recAbsent.items.size() == 1);
+    CHECK (recAbsent.items[0].state == ReconcileState::confirmedAbsent);
+    CHECK (recAbsent.catalogChanged);
+    CHECK (catalog.find (f.getFullPathName()) == nullptr);
+    CHECK (pol.isDisabled (f.getFullPathName()));
+    CHECK (pol.isRemovedFromCatalog (f.getFullPathName()));
+
+    // 5. Reconcile when root is offline -> unavailable (never falsely confirmedAbsent).
+    const auto offlineRoot = tmp.dir.getChildFile ("OfflineDrive");
+    const auto offlineFile = offlineRoot.getChildFile ("RemoteFx.vst3");
+    catalog.put (makeCatalogEntry (offlineFile, "RemoteFx", "Acme", "VST3", ProbeOutcome::ok));
+    const auto recUnavail = reconcileAfterUninstall ({ offlineFile.getFullPathName() }, { offlineRoot }, catalog, pol, os, nullptr, nullptr);
+    REQUIRE (recUnavail.items.size() == 1);
+    CHECK (recUnavail.items[0].state == ReconcileState::unavailable);
+    CHECK (catalog.find (offlineFile.getFullPathName()) != nullptr);
+}
+
+TEST_CASE ("R7: Project recovery preserves plugin state, automation, routing and slot order; restoring file keeps quarantine block until cleared", "[plugins][removal][r7]")
+{
+    TempDir tmp;
+    const auto root = tmp.dir.getChildFile ("Plugins");
+    root.createDirectory();
+    const auto fakeTrash = tmp.dir.getChildFile ("FakeTrash");
+    MockPluginRemovalOsAdapter os (fakeTrash);
+
+    const auto fxFile = makeFakeVst3Bundle (root, "OrbitDelay");
+    PluginCatalog catalog;
+    catalog.put (makeCatalogEntry (fxFile, "Orbit Delay", "Orbit Audio", "VST3", ProbeOutcome::crash, "host crash"));
+    PluginPolicy pol;
+    pol.quarantine (fxFile.getFullPathName(), QuarantineReason::hostCrashOnLoad, "crashed on load", "vst3:orbit delay");
+
+    model::Project song;
+    song.mixer.resize (3);
+    song.mixer[0].name = "Master";
+    song.mixer[1].name = "Vox";
+    song.mixer[1].output = 2;
+    song.mixer[2].name = "Vox Bus";
+
+    const auto builtInId = song.addEffect (1, "mrToneEq");
+    const auto plugId = song.addEffect (1, "plugin", fxFile.getFullPathName().toStdString());
+    auto* plugFx = song.findEffect (plugId);
+    REQUIRE (plugFx != nullptr);
+    plugFx->pluginState = model::SharedBlob ("T1JCSVRfU1RBVEVfQllURVM=");
+    plugFx->bypassed = false;
+    const auto laneId = song.addAutomationLane (model::AutomationTarget::effectParam, 1, plugId, "plugin:0");
+    song.findLane (laneId)->setPoint ({ 0.0, 0.25f });
+    song.findLane (laneId)->setPoint ({ 4.0, 0.75f });
+
+    // Recycle the quarantined plugin via fake OS adapter.
+    const juce::Array<juce::File> roots { root };
+    const std::vector<ScanRootStatus> rootStatus { { root, true, true } };
+    const PluginRemovalBusyState idle;
+    const auto elig = evaluatePluginRemovalEligibility (catalog.find (fxFile.getFullPathName()), pol.entryFor (fxFile.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+    const auto res = executePluginRemoval (PluginRemovalAction::moveToTrash, elig, roots, rootStatus, false, catalog, pol, idle, os, nullptr, nullptr);
+    REQUIRE (res.status == RemovalStatus::succeeded);
+
+    // Load project into ProjectPlayer: slot order, pluginState, automation, routing and built-in Mr Tone EQ stay intact!
+    ProjectPlayer player;
+    player.prepare (48000.0, 512);
+    player.setPluginLoadPolicy (pol.makeLoadPolicy (false, "RecoverySong"));
+    player.setProject (song);
+    CHECK (player.effectPlugin (plugId) == nullptr);
+    CHECK (player.builtInEffect (builtInId) != nullptr);
+    REQUIRE (song.mixer[1].effects.size() == 2);
+    CHECK (song.mixer[1].effects[0].id == builtInId);
+    CHECK (song.mixer[1].effects[1].id == plugId);
+    CHECK (song.mixer[1].effects[1].pluginState.str() == "T1JCSVRfU1RBVEVfQllURVM=");
+    CHECK (song.mixer[1].output == 2);
+    CHECK (song.findLane (laneId) != nullptr);
+
+    // Restore the file from fake trash and simulate rescan rediscovery -> quarantine block MUST STILL remain active!
+    REQUIRE (fakeTrash.getChildFile ("OrbitDelay.vst3").moveFileTo (fxFile));
+    const auto rediscovered = discoverPluginFiles (roots);
+    REQUIRE (rediscovered.files.size() == 1);
+    catalog.put (makeCatalogEntry (fxFile, "Orbit Delay", "Orbit Audio", "VST3", ProbeOutcome::ok));
+    pol.setRemovedFromCatalog (fxFile.getFullPathName(), false, "vst3:orbit delay");
+    CHECK (pol.isQuarantined (fxFile.getFullPathName()));
+    CHECK (pol.isBlockedFromLoading (fxFile.getFullPathName()));
+    CHECK (pol.quarantinedCount() == 1);
+}
+
+TEST_CASE ("R8: Catalog-only removal keeps disk files untouched, preserves durable policy, and never prunes offline roots", "[plugins][removal][r8]")
+{
+    TempDir tmp;
+    const auto root = tmp.dir.getChildFile ("VST3");
+    root.createDirectory();
+    MockPluginRemovalOsAdapter os (tmp.dir.getChildFile ("FakeTrash"));
+
+    const auto f = makeFakeVst3Bundle (root, "StaleBlocked");
+    const auto binFile = f.getChildFile ("Contents/x86_64-win/StaleBlocked.vst3");
+    const auto originalBytes = binFile.loadFileAsString();
+
+    PluginCatalog catalog;
+    catalog.put (makeCatalogEntry (f, "StaleBlocked", "Acme", "VST3", ProbeOutcome::crash, "crashed"));
+    PluginPolicy pol;
+    pol.quarantine (f.getFullPathName(), QuarantineReason::probeCrash, "crashed in probe", "vst3:stale");
+    pol.setInCollection (f.getFullPathName(), "FX", true, "vst3:stale");
+
+    const juce::Array<juce::File> roots { root };
+    const std::vector<ScanRootStatus> rootStatus { { root, true, true } };
+    const PluginRemovalBusyState idle;
+
+    // 1. Catalog-only removal: zero file modifications, durable quarantine & collection kept, no active card left.
+    const auto elig = evaluatePluginRemovalEligibility (catalog.find (f.getFullPathName()), pol.entryFor (f.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+    REQUIRE (elig.canRemoveFromList);
+    const auto res = executePluginRemoval (PluginRemovalAction::removeFromList, elig, roots, rootStatus, false, catalog, pol, idle, os, nullptr, nullptr);
+    CHECK (res.status == RemovalStatus::succeeded);
+    CHECK_FALSE (res.fileRemovedFromDisk);
+    CHECK (os.moveToTrashCalls == 0);
+    CHECK (binFile.loadFileAsString() == originalBytes);
+    CHECK (catalog.find (f.getFullPathName()) == nullptr);
+    CHECK (pol.isQuarantined (f.getFullPathName()));
+    CHECK (pol.isRemovedFromCatalog (f.getFullPathName()));
+    CHECK (pol.quarantinedCount() == 0);
+    CHECK (pol.collectionsOf (f.getFullPathName()).contains ("FX"));
+
+    // 2. Confirmed missing file under a connected, non-truncated root -> allows Remove from list ONLY (never Trash/Uninstall).
+    const auto ghost = root.getChildFile ("GonePlugin.vst3");
+    auto ghostEntry = makeCatalogEntry (ghost, "GonePlugin", "Acme", "VST3", ProbeOutcome::ok);
+    ghostEntry.presentOnDisk = false;
+    catalog.put (ghostEntry);
+    const auto eligGhost = evaluatePluginRemovalEligibility (catalog.find (ghost.getFullPathName()), pol.entryFor (ghost.getFullPathName()), roots, rootStatus, false, catalog, idle, os);
+    CHECK (eligGhost.missingConfirmedOnDisk);
+    CHECK (eligGhost.canRemoveFromList);
+    CHECK_FALSE (eligGhost.canMoveToTrash);
+    CHECK_FALSE (eligGhost.canUninstall);
+
+    // 3. Missing file under an OFFLINE root -> rootOfflineOrUncertain, ineligible (never auto-pruned!).
+    const auto offlineRoot = tmp.dir.getChildFile ("OfflineDrive");
+    const auto offlinePlugin = offlineRoot.getChildFile ("External.vst3");
+    auto offEntry = makeCatalogEntry (offlinePlugin, "External", "Acme", "VST3", ProbeOutcome::ok);
+    offEntry.presentOnDisk = false;
+    catalog.put (offEntry);
+    const std::vector<ScanRootStatus> offlineStatus { { offlineRoot, false, false } };
+    const auto eligOff = evaluatePluginRemovalEligibility (catalog.find (offlinePlugin.getFullPathName()), pol.entryFor (offlinePlugin.getFullPathName()), { offlineRoot }, offlineStatus, false, catalog, idle, os);
+    CHECK (eligOff.rootOfflineOrUncertain);
+    CHECK_FALSE (eligOff.eligibleForAnyRemoval);
+    CHECK_FALSE (eligOff.canRemoveFromList);
 }

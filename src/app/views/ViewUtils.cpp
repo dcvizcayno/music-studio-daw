@@ -19,6 +19,12 @@ namespace ms::app
             return w;
         }
 
+        std::map<engine::HostedPlugin*, juce::String>& windowPaths()
+        {
+            static std::map<engine::HostedPlugin*, juce::String> p;
+            return p;
+        }
+
         /** Each plugin's spare state (FL's "store in spare state"), while its window exists. */
         std::map<engine::HostedPlugin*, std::vector<std::uint8_t>>& spares()
         {
@@ -275,22 +281,49 @@ namespace ms::app
         else
             content = std::move (editor);
         all[plugin] = std::make_unique<PluginWindow> (title, std::move (content));
+        windowPaths()[plugin] = engine::normalizePluginPathKey (pluginPath);
     }
 
     void closeAllPluginEditors()
     {
         windows().clear();
+        windowPaths().clear();
         spares().clear();
     }
 
     void closePluginEditorsExcept (const std::vector<engine::HostedPlugin*>& alive)
     {
         auto& all = windows();
+        auto& paths = windowPaths();
         for (auto it = all.begin(); it != all.end();)
-            it = std::find (alive.begin(), alive.end(), it->first) == alive.end() ? all.erase (it) : std::next (it);
+        {
+            if (std::find (alive.begin(), alive.end(), it->first) == alive.end())
+            {
+                paths.erase (it->first);
+                it = all.erase (it);
+            }
+            else
+                ++it;
+        }
         auto& spare = spares();
         for (auto it = spare.begin(); it != spare.end();)
             it = std::find (alive.begin(), alive.end(), it->first) == alive.end() ? spare.erase (it) : std::next (it);
+    }
+
+    bool hasOpenPluginEditorForPath (const juce::String& normalizedPathKey)
+    {
+        if (normalizedPathKey.isEmpty())
+            return false;
+        const auto& all = windows();
+        const auto& paths = windowPaths();
+        for (const auto& [ptr, win] : all)
+        {
+            if (win == nullptr || ! win->isVisible())
+                continue;
+            if (const auto it = paths.find (ptr); it != paths.end() && it->second == normalizedPathKey)
+                return true;
+        }
+        return false;
     }
 
     void addGeneralMidiItems (juce::PopupMenu& menu, int firstId, int currentBank, int currentProgram)

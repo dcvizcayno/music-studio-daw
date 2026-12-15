@@ -751,6 +751,8 @@ namespace ms::app
                    std::abs (c->gain - 1.0f) > 1.0e-6f);
         m.addItem (4, "Bake fades", c->fadeInBeats > 0.0 || c->fadeOutBeats > 0.0);
         m.addItem (5, "Reverse the whole clip");
+        m.addSeparator();
+        m.addItem (9, "Open in Mr Vocal PitchTune...");
         m.addSectionHeader ("Tempo");
         m.addItem (8, "Detect tempo...");
         if (c->sourceBpm > 0.0)
@@ -803,6 +805,11 @@ namespace ms::app
             {
                 const auto source = cl->sourceBpm > 0.0 && ! cl->tempoSourceFile.empty() ? cl->tempoSourceFile : cl->audioFile;
                 TempoImportDialog::detectAndOffer (v.studio, v.clipId, v.studio.player().loadAudio (source), true);
+            }
+            else if (r == 9)
+            {
+                if (v.studio.onOpenVocalPitchEditor)
+                    v.studio.onOpenVocalPitchEditor (v.clipId, model::invalidId);
             }
             else if (r > 400 && r <= 416 && v.fileSeconds > 0.0)
                 (void) v.studio.setClipSourceTempo (v.clipId, (r - 400) * v.studio.project().beatsPerBar() * 60.0 / v.fileSeconds);

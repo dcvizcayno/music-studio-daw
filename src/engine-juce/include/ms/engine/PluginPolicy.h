@@ -49,15 +49,30 @@ namespace ms::engine
         juce::String quarantinedAtUtc;
         juce::int64 quarantinedMtime = 0;
         juce::int64 quarantinedSize = 0;
+        bool removedFromCatalog = false;
         juce::StringArray collections;
 
         [[nodiscard]] bool isDefault() const noexcept
         {
-            return ! hidden && ! disabled && ! quarantined
+            return ! hidden && ! disabled && ! quarantined && ! removedFromCatalog
                    && quarantineReason == QuarantineReason::none
                    && quarantineDetail.isEmpty()
                    && collections.isEmpty();
         }
+    };
+
+    /** Local audit record of a user-initiated third-party plugin removal or reconciliation action (ADR-0149 Addendum). */
+    struct PluginRemovalRecord
+    {
+        juce::String timestampUtc;
+        juce::String action;    ///< "uninstall", "trash", "catalog_remove", "reconcile"
+        juce::String path;
+        juce::String name;
+        juce::String vendor;
+        juce::String format;
+        juce::String stableId;
+        juce::String result;    ///< "succeeded", "opened", "pending", "cancelled", "blocked", "failed", "absent", "still_installed", "unavailable"
+        juce::String detail;
     };
 
     /** Diagnostic trace passed to the durable load-marker hook around live plugin operations. */
@@ -104,12 +119,19 @@ namespace ms::engine
         [[nodiscard]] const juce::StringArray& allCollections() const noexcept { return collections; }
         [[nodiscard]] const std::map<juce::String, PluginPolicyEntry>& entries() const noexcept { return map; }
         [[nodiscard]] int quarantinedCount() const noexcept;
+        [[nodiscard]] bool isRemovedFromCatalog (const juce::String& path, const juce::String& stableId = {}) const;
 
         bool setHidden (const juce::String& path, bool on, const juce::String& stableId = {});
         bool setDisabled (const juce::String& path, bool on, const juce::String& stableId = {});
         bool quarantine (const juce::String& path, QuarantineReason reason, const juce::String& detail,
                          const juce::String& stableId = {}, juce::int64 mtime = 0, juce::int64 size = 0);
         bool clearQuarantine (const juce::String& path, const juce::String& stableId = {});
+        bool setRemovedFromCatalog (const juce::String& path, bool removed, const juce::String& stableId = {});
+
+        /** Appends a local removal/reconciliation history record (newest first, capped at maxRemovalHistory). */
+        static constexpr size_t maxRemovalHistory = 200;
+        void recordRemoval (PluginRemovalRecord record);
+        [[nodiscard]] const std::vector<PluginRemovalRecord>& removalHistory() const noexcept { return history; }
 
         bool addCollection (const juce::String& name);
         bool renameCollection (const juce::String& oldName, const juce::String& newName);
@@ -139,5 +161,6 @@ namespace ms::engine
 
         juce::StringArray collections;
         std::map<juce::String, PluginPolicyEntry> map;   // normalized path key -> entry
+        std::vector<PluginRemovalRecord> history;        // newest first
     };
 }

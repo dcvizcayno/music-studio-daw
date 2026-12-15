@@ -131,6 +131,10 @@ namespace ms::engine
 
         /** Adds or replaces the entry for its path. */
         void put (PluginEntry);
+        /** Removes only the single catalog entry matching `path` (normalized). Returns true if removed. */
+        bool removeEntry (const juce::String& path);
+        /** Updates `presentOnDisk` for one catalog entry without altering other entries. Returns true if changed. */
+        bool setPresentOnDisk (const juce::String& path, bool present);
         /** Keeps only entries whose path is in `present`. Returns how many went. */
         int keepOnly (const std::vector<juce::File>& present);
         /** Reconciles disk presence safely after a full or folder-only scan:
