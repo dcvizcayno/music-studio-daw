@@ -29,7 +29,7 @@ namespace ms::app
         /** True for a lane on a hosted plugin's parameter (values normalized 0..1). */
         [[nodiscard]] bool isPluginLane (const model::AutomationLane&);
 
-        using AddLane = std::function<void (model::AutomationTarget, int channel, model::Id effectId, std::string param, std::string label)>;
+        using AddLane = std::function<void (model::AutomationTarget, int channel, model::Id effectId, std::string param, std::string label, int sendTarget)>;
         /** A loaded plugin effect's automatable parameters: (id, name) in order. Empty when not loaded. */
         using PluginParams = std::function<std::vector<std::pair<std::string, std::string>> (model::Id effectId)>;
         /** Every control that can be automated, grouped by mixer channel. Controls that

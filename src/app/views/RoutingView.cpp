@@ -172,6 +172,7 @@ namespace ms::app
                     auto& sends = p.mixer[static_cast<size_t> (channel)].sends;
                     if (index >= static_cast<int> (sends.size())) return false;
                     sends.erase (sends.begin() + index);
+                    p.pruneAutomation();
                     return true;
                 });
             });
@@ -1304,6 +1305,7 @@ namespace ms::app
                             auto& sends = p.mixer[static_cast<size_t> (from)].sends;
                             if (sendIndex >= static_cast<int> (sends.size())) return false;
                             sends.erase (sends.begin() + sendIndex);
+                            p.pruneAutomation();
                             return true;
                         });
                     });
@@ -1329,6 +1331,7 @@ namespace ms::app
                         auto& sends = p.mixer[static_cast<size_t> (from)].sends;
                         if (index >= static_cast<int> (sends.size())) return false;
                         sends.erase (sends.begin() + index);
+                        p.pruneAutomation();
                         return true;
                     });
                     break;

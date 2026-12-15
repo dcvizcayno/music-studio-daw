@@ -589,6 +589,8 @@ namespace ms::engine
         std::atomic<std::uint64_t> spectrumPreWritten { 0 };
         std::array<float, numChannels> smoothedL {}, smoothedR {};
         std::array<float, numChannels> smoothedPreFader {};         // click-free mute ramp for pre-fader sends (ADR-0126)
+        std::vector<float> smoothedSendLevel;                       // per (src, dst) smoothed send level (ADR-0181)
+        std::vector<std::uint8_t> sendGainPrimed;                   // false until first block after prepare() (ADR-0181)
         /** False until a channel's fader gain has been applied once after prepare(): the first
             block starts at the fader's value instead of fading in from silence, so an offline
             render (export, freeze, bounce) keeps the attack at the start of its range. */

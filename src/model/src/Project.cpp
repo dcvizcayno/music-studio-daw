@@ -805,6 +805,7 @@ namespace ms::model
         lane.effectId = effectId;
         lane.param = param;
         lane.label = label;
+        lane.sendTarget = sendTarget;
         lane.points = points;
         return lane;
     }
@@ -812,7 +813,8 @@ namespace ms::model
     bool AutomationClip::drives (const AutomationLane& lane) const noexcept
     {
         return lane.target == target && lane.channel == channel
-            && (target != AutomationTarget::effectParam || (lane.effectId == effectId && lane.param == param));
+            && (target != AutomationTarget::effectParam || (lane.effectId == effectId && lane.param == param))
+            && (target != AutomationTarget::sendLevel || lane.sendTarget == sendTarget);
     }
 
     AutomationClip* Project::findAutomationClip (Id id)
@@ -841,11 +843,12 @@ namespace ms::model
         return const_cast<Project*> (this)->findLane (laneId);
     }
 
-    const AutomationLane* Project::findLaneFor (AutomationTarget target, int channel, Id effectId, const std::string& param) const
+    const AutomationLane* Project::findLaneFor (AutomationTarget target, int channel, Id effectId, const std::string& param, int sendTarget) const
     {
         for (const auto& l : automation)
             if (l.target == target && l.channel == channel
-                && (target != AutomationTarget::effectParam || (l.effectId == effectId && l.param == param)))
+                && (target != AutomationTarget::effectParam || (l.effectId == effectId && l.param == param))
+                && (target != AutomationTarget::sendLevel || l.sendTarget == sendTarget))
                 return &l;
         return nullptr;
     }
@@ -908,7 +911,7 @@ namespace ms::model
         return nullptr;
     }
 
-    Id Project::addAutomationLane (AutomationTarget target, int channel, Id effectId, std::string param)
+    Id Project::addAutomationLane (AutomationTarget target, int channel, Id effectId, std::string param, int sendTarget)
     {
         if (channel < 0 || channel >= static_cast<int> (mixer.size()))
             return invalidId;
@@ -918,7 +921,15 @@ namespace ms::model
             if (findEffect (effectId, &owner) == nullptr || owner != channel || param.empty())
                 return invalidId;
         }
-        if (const auto* existing = findLaneFor (target, channel, effectId, param))
+        else if (target == AutomationTarget::sendLevel)
+        {
+            if (channel <= 0 || sendTarget <= 0 || sendTarget >= static_cast<int> (mixer.size()) || sendTarget == channel)
+                return invalidId;
+            const auto& sends = mixer[static_cast<size_t> (channel)].sends;
+            if (std::none_of (sends.begin(), sends.end(), [sendTarget] (const Send& s) { return s.target == sendTarget; }))
+                return invalidId;
+        }
+        if (const auto* existing = findLaneFor (target, channel, effectId, param, sendTarget))
             return existing->id;
         if (automation.size() >= maxAutomationLanes)
             return invalidId;
@@ -931,6 +942,10 @@ namespace ms::model
         {
             lane.effectId = effectId;
             lane.param = std::move (param);
+        }
+        else if (target == AutomationTarget::sendLevel)
+        {
+            lane.sendTarget = sendTarget;
         }
         automation.push_back (std::move (lane));
         changed();
@@ -952,6 +967,13 @@ namespace ms::model
         {
             if (l.channel < 0 || l.channel >= static_cast<int> (mixer.size()))
                 return true;
+            if (l.target == AutomationTarget::sendLevel)
+            {
+                if (l.channel <= 0 || l.sendTarget <= 0 || l.sendTarget >= static_cast<int> (mixer.size()))
+                    return true;
+                const auto& sends = mixer[static_cast<size_t> (l.channel)].sends;
+                return std::none_of (sends.begin(), sends.end(), [&l] (const Send& s) { return s.target == l.sendTarget; });
+            }
             if (l.target != AutomationTarget::effectParam)
                 return false;
             int owner = -1;

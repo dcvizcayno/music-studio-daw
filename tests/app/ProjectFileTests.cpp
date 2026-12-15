@@ -11,8 +11,8 @@
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Launch.h>
 #include <algorithm>
-
 #include <cmath>
+#include <cstdint>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -1775,4 +1775,79 @@ TEST_CASE ("P3-D02 + P3-F02: TakeGroup locks, exclusions and alternate comps sur
     REQUIRE (rg.alternateComps.size() == 1);
     CHECK (rg.alternateComps[0].name == "Before assistant");
     CHECK (model::activeCompTakeAt (rg, 4.0, 8.0) == rg.takes[0].id);
+}
+
+TEST_CASE ("BL-1 sendLevel automation lanes and clips round-trip through mssong JSON", "[bl-1][songfile][automation]")
+{
+    model::Project original;
+    original.tracks.clear();
+    original.mixer.resize (4); // 0=Master, 1=Lead, 2=Verb, 3=Delay
+    original.mixer[1].name = "Lead";
+    original.mixer[2].name = "Verb";
+    original.mixer[3].name = "Delay";
+    REQUIRE (model::routing::addSend (original, 1, 2, 0.0f, false));
+    REQUIRE (model::routing::addSend (original, 1, 3, 0.25f, true));
+
+    const auto laneA = original.addAutomationLane (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 2);
+    const auto laneB = original.addAutomationLane (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 3);
+    REQUIRE (laneA != model::invalidId);
+    REQUIRE (laneB != model::invalidId);
+
+    auto* a = original.findLane (laneA);
+    a->mode = model::AutomationMode::touch;
+    a->trim = -3.0f;
+    a->setPoint ({ 0.0, 0.0f, 0.25f });
+    a->setPoint ({ 4.0, 1.0f, 0.0f });
+
+    auto* b = original.findLane (laneB);
+    b->enabled = false;
+    b->setPoint ({ 0.0, 0.25f, 0.0f });
+    b->setPoint ({ 8.0, 1.5f, 0.0f });
+
+    // Also test an AutomationClip targeting sendLevel.
+    model::AutomationLane clipCtrl;
+    clipCtrl.target = model::AutomationTarget::sendLevel;
+    clipCtrl.channel = 1;
+    clipCtrl.sendTarget = 2;
+    const auto curveId = model::autoclips::create (original, clipCtrl, "Verb throw", 4.0,
+                                                   { { 0.0, 0.0f, 0.0f }, { 4.0, 1.0f, 0.0f } });
+    REQUIRE (curveId != model::invalidId);
+    const auto autoTrack = model::autoclips::trackNamed (original, "Automation");
+    REQUIRE (model::autoclips::place (original, autoTrack, curveId, 8.0) != model::invalidId);
+
+    const auto json = app::projectToJson (original);
+    CHECK (json.contains ("\"sendLevel\""));
+    CHECK (json.contains ("\"sendTarget\""));
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.automation.size() == 2);
+
+    const auto* loadedA = loaded.findLaneFor (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 2);
+    const auto* loadedB = loaded.findLaneFor (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 3);
+    REQUIRE (loadedA != nullptr);
+    REQUIRE (loadedB != nullptr);
+    CHECK (loadedA->mode == model::AutomationMode::touch);
+    CHECK (loadedA->trim == Catch::Approx (-3.0f));
+    REQUIRE (loadedA->points.size() == 2);
+    CHECK (loadedA->points[0].value == Catch::Approx (0.0f));
+    CHECK (loadedA->points[0].curve == Catch::Approx (0.25f));
+    CHECK (loadedA->points[1].value == Catch::Approx (1.0f));
+    CHECK_FALSE (loadedB->enabled);
+    REQUIRE (loadedB->points.size() == 2);
+    CHECK (loadedB->points[1].value == Catch::Approx (1.5f));
+
+    const auto* loadedCurve = loaded.findAutomationClip (curveId);
+    REQUIRE (loadedCurve != nullptr);
+    CHECK (loadedCurve->target == model::AutomationTarget::sendLevel);
+    CHECK (loadedCurve->channel == 1);
+    CHECK (loadedCurve->sendTarget == 2);
+
+    // A stale sendLevel lane whose send does not exist is dropped cleanly on load.
+    auto stripped = original;
+    stripped.mixer[1].sends.erase (stripped.mixer[1].sends.begin()); // remove send to bus 2 without pruning
+    model::Project cleaned;
+    REQUIRE (app::projectFromJson (app::projectToJson (stripped), cleaned).ok());
+    CHECK (cleaned.findLaneFor (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 2) == nullptr);
+    CHECK (cleaned.findLaneFor (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 3) != nullptr);
 }

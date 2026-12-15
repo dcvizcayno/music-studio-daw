@@ -248,6 +248,23 @@ namespace ms::app
             if (const auto v = owner.studio.automatedValue (model::AutomationTarget::pan, channel); v && ! pan.isMouseButtonDown())
                 pan.setValue (*v, juce::dontSendNotification);
 
+            if (auto* m = mixerChannel(); m != nullptr && channel > 0)
+            {
+                bool anySendAutomated = false;
+                for (const auto& sd : m->sends)
+                    if (owner.studio.automatedValue (model::AutomationTarget::sendLevel, channel, model::invalidId, {}, sd.target))
+                    {
+                        anySendAutomated = true;
+                        break;
+                    }
+                if (anySendAutomated)
+                    repaint (sendsBounds());
+                bool isOutput = false;
+                if (routeState (isOutput) >= 0
+                    && owner.studio.automatedValue (model::AutomationTarget::sendLevel, owner.currentChannel(), model::invalidId, {}, channel))
+                    repaint (routeBounds());
+            }
+
             const auto peak = owner.studio.player().takeChannelPeak (channel);
             meter.setLevels (peak.left, peak.right);
             const auto level = std::max (peak.left, peak.right);
@@ -495,7 +512,10 @@ namespace ms::app
                 if (index >= 0)
                 {
                     const auto& sd = src.sends[static_cast<size_t> (index)];
-                    const auto db = gainToDb (sd.level);
+                    const auto liveLevel = (! (draggingRoute && dragged))
+                        ? owner.studio.automatedValue (model::AutomationTarget::sendLevel, from, model::invalidId, {}, channel).value_or (sd.level)
+                        : sd.level;
+                    const auto db = gainToDb (liveLevel);
                     const auto fill = static_cast<float> ((db - minDb) / (maxDb - minDb));
                     g.setColour (colour::accentSoft);
                     g.fillRoundedRectangle (r.withWidth (r.getWidth() * juce::jlimit (0.0f, 1.0f, fill)), size::radiusSmall);
@@ -533,7 +553,10 @@ namespace ms::app
                 else if (filled)
                 {
                     const auto& sd = m.sends[static_cast<size_t> (i)];
-                    const auto db = gainToDb (sd.level);
+                    const auto liveLevel = (! (dragSend == i && dragged))
+                        ? owner.studio.automatedValue (model::AutomationTarget::sendLevel, channel, model::invalidId, {}, sd.target).value_or (sd.level)
+                        : sd.level;
+                    const auto db = gainToDb (liveLevel);
                     const auto fill = static_cast<float> ((db - minDb) / (maxDb - minDb));
                     g.setColour (colour::accentSoft);
                     g.fillRoundedRectangle (slot.withWidth (slot.getWidth() * juce::jlimit (0.0f, 1.0f, fill)), size::radiusSmall);
@@ -753,7 +776,11 @@ namespace ms::app
                         draggingRoute = true;
                         bool isOutput = false;
                         if (const auto index = routeState (isOutput); index >= 0)
-                            routeStartLevel = owner.studio.project().mixer[static_cast<size_t> (owner.currentChannel())].sends[static_cast<size_t> (index)].level;
+                        {
+                            const auto from = owner.currentChannel();
+                            const auto& sd = owner.studio.project().mixer[static_cast<size_t> (from)].sends[static_cast<size_t> (index)];
+                            routeStartLevel = owner.studio.automatedValue (model::AutomationTarget::sendLevel, from, model::invalidId, {}, channel).value_or (sd.level);
+                        }
                     }
                     return;
                 case Region::output:   showOutputMenu(); return;
@@ -762,7 +789,9 @@ namespace ms::app
                     if (h.index < sendCount() && ! (h.index == sendRows() - 1 && sendCount() > sendRows()) && ! e.mods.isPopupMenu())
                     {
                         dragSend = h.index;
-                        dragStartDb = gainToDb (m->sends[static_cast<size_t> (h.index)].level);
+                        const auto& sd = m->sends[static_cast<size_t> (h.index)];
+                        const auto startLvl = owner.studio.automatedValue (model::AutomationTarget::sendLevel, channel, model::invalidId, {}, sd.target).value_or (sd.level);
+                        dragStartDb = gainToDb (startLvl);
                     }
                     else
                         clickSend (h.index);
@@ -803,6 +832,8 @@ namespace ms::app
                 {
                     owner.studio.checkpoint();
                     dragged = true;
+                    routeDragSource = owner.currentChannel();
+                    owner.studio.automationGesture (model::AutomationTarget::sendLevel, routeDragSource, model::invalidId, {}, true, channel);
                 }
                 const auto delta = (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) * (e.mods.isShiftDown() ? 0.05 : 0.3);
                 auto& sd = owner.studio.project().mixer[static_cast<size_t> (owner.currentChannel())].sends[static_cast<size_t> (index)];
@@ -818,6 +849,11 @@ namespace ms::app
                 owner.studio.checkpoint();
                 dragged = true;
                 m = mixerChannel();
+                if (m != nullptr && dragSend < static_cast<int> (m->sends.size()))
+                {
+                    dragSendTarget = m->sends[static_cast<size_t> (dragSend)].target;
+                    owner.studio.automationGesture (model::AutomationTarget::sendLevel, channel, model::invalidId, {}, true, dragSendTarget);
+                }
             }
             const auto delta = (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) * (e.mods.isShiftDown() ? 0.05 : 0.3);
             m->sends[static_cast<size_t> (dragSend)].level = dbToGain (juce::jlimit (minDb, static_cast<double> (model::Send::maxLevelDb), dragStartDb + delta));
@@ -842,6 +878,16 @@ namespace ms::app
                 routeClick();
             else if (dragSend >= 0 && ! dragged)
                 clickSend (dragSend);
+            if (dragSendTarget > 0)
+            {
+                owner.studio.automationGesture (model::AutomationTarget::sendLevel, channel, model::invalidId, {}, false, dragSendTarget);
+                dragSendTarget = -1;
+            }
+            if (routeDragSource > 0)
+            {
+                owner.studio.automationGesture (model::AutomationTarget::sendLevel, routeDragSource, model::invalidId, {}, false, channel);
+                routeDragSource = -1;
+            }
             dragSend = -1;
             draggingRoute = false;
             dragged = false;
@@ -1019,6 +1065,8 @@ namespace ms::app
                 else if (model::routing::addSend (song, src, channel, 1.0f))
                     ++done;
             }
+            if (index >= 0)
+                song.pruneAutomation();
             owner.studio.changed();
             if (index < 0 && done < static_cast<int> (sources.size()))
                 owner.studio.setMessage (done == 0 ? juce::String ("That send would make a loop")
@@ -1046,6 +1094,7 @@ namespace ms::app
                     if (! model::routing::setOutput (song, src, channel))
                         ++refused;
                 }
+                song.pruneAutomation();
                 owner.studio.changed();
                 if (refused > 0)
                     owner.studio.setMessage (juce::String (refused) + (refused == 1 ? " route" : " routes") + " would make a loop and stayed as they were");
@@ -1205,7 +1254,29 @@ namespace ms::app
             menu.addItem ("Mute send", true, sd.muted, [this, index] { editFlag ([index] (model::MixerChannel& mc) { auto& s = mc.sends[static_cast<size_t> (index)]; s.muted = ! s.muted; }); });
             menu.addItem ("Invert polarity", true, sd.inverted, [this, index] { editFlag ([index] (model::MixerChannel& mc) { auto& s = mc.sends[static_cast<size_t> (index)]; s.inverted = ! s.inverted; }); });
             menu.addSeparator();
-            menu.addItem ("Remove send", [this, index] { editFlag ([index] (model::MixerChannel& mc) { mc.sends.erase (mc.sends.begin() + index); }); });
+            const auto sendTarget = sd.target;
+            const bool hasLane = owner.studio.project().findLaneFor (model::AutomationTarget::sendLevel, channel, model::invalidId, {}, sendTarget) != nullptr;
+            menu.addItem (hasLane ? "Send level automated" : "Automate send level", ! hasLane, hasLane, [this, sendTarget]
+            {
+                auto& song = owner.studio.project();
+                if (song.findLaneFor (model::AutomationTarget::sendLevel, channel, model::invalidId, {}, sendTarget) != nullptr)
+                    return;
+                owner.studio.checkpoint();
+                if (song.addAutomationLane (model::AutomationTarget::sendLevel, channel, model::invalidId, {}, sendTarget) != model::invalidId)
+                    owner.studio.setMessage ("Send automation lane added in the arrangement.");
+                owner.studio.changed();
+            });
+            menu.addSeparator();
+            menu.addItem ("Remove send", [this, index]
+            {
+                if (mixerChannel() == nullptr || index >= static_cast<int> (mixerChannel()->sends.size()))
+                    return;
+                owner.studio.checkpoint();
+                auto& sends = mixerChannel()->sends;
+                sends.erase (sends.begin() + index);
+                owner.studio.project().pruneAutomation();
+                owner.studio.changed();
+            });
             return menu;
         }
 
@@ -1396,6 +1467,7 @@ namespace ms::app
         bool dbEditing = false;
         Hover hover;
         int dragSend = -1;
+        int dragSendTarget = -1;
         double dragStartDb = 0.0;
         bool dragged = false;
         float heldPeak = 0.0f;
@@ -1408,6 +1480,7 @@ namespace ms::app
         std::map<int, double> groupStart;   // fader dB of each selected channel when a group move began
         int dragFx = -1, dropFx = -1;       // effect being dragged to a new slot, and where it would land
         bool draggingRoute = false;
+        int routeDragSource = -1;
         float routeStartLevel = 0.0f;
     };
 

@@ -6,6 +6,7 @@
 #include <ms/dsp/PhaseAlign.h>
 #include <ms/dsp/VocalAlign.h>
 #include <ms/model/Editing.h>
+#include <ms/model/Routing.h>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -1479,4 +1480,182 @@ TEST_CASE ("P2-2 Per-Item Clip FX renders tails past clip end compensates clip F
     juce::MemoryBlock srcBytesAfter;
     REQUIRE (srcWav.loadFileAsData (srcBytesAfter));
     CHECK (srcBytesBefore == srcBytesAfter);
+}
+
+TEST_CASE ("BL-1 sendLevel automation sweeps post-fader and pre-fader sends click-free with PDC and mssong round-trip",
+           "[bl-1][export][sendauto]")
+{
+    TempDir tmp;
+    constexpr double sr = 48000.0;
+    constexpr double bpm = 120.0; // 1 beat = 0.5 s; 8 beats = 4.0 s
+    constexpr float sineAmp = 0.5f;
+    constexpr double freqHz = 440.0;
+    const int totalSamples = static_cast<int> (sr * 4.5);
+
+    const auto sineWav = tmp.dir.getChildFile ("sine_440.wav");
+    {
+        juce::AudioBuffer<float> buf (2, totalSamples);
+        for (int i = 0; i < totalSamples; ++i)
+        {
+            const float s = sineAmp * std::sin (2.0f * juce::MathConstants<float>::pi * static_cast<float> (freqHz * i / sr));
+            buf.setSample (0, i, s);
+            buf.setSample (1, i, s);
+        }
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (new juce::FileOutputStream (sineWav), sr, 2, 32, {}, 0));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, totalSamples));
+    }
+
+    auto measureRms = [] (const juce::AudioBuffer<float>& b, int fromSample, int toSample) -> float
+    {
+        const int a = std::max (0, fromSample);
+        const int z = std::min (b.getNumSamples(), toSample);
+        if (z <= a) return 0.0f;
+        double sumSq = 0.0;
+        for (int i = a; i < z; ++i)
+        {
+            const double v = b.getSample (0, i);
+            sumSq += v * v;
+        }
+        return static_cast<float> (std::sqrt (sumSq / static_cast<double> (z - a)));
+    };
+
+    auto maxSampleStep = [] (const juce::AudioBuffer<float>& b, int fromSample, int toSample) -> float
+    {
+        const int a = std::max (1, fromSample);
+        const int z = std::min (b.getNumSamples(), toSample);
+        float best = 0.0f;
+        for (int i = a; i < z; ++i)
+            best = std::max (best, std::abs (b.getSample (0, i) - b.getSample (0, i - 1)));
+        return best;
+    };
+
+    const float expectedFullRms = sineAmp / std::sqrt (2.0f);
+    // Max adjacent sample difference of a 440 Hz sine at 48 kHz + gentle ramp envelope
+    const float maxSineDelta = static_cast<float> (2.0 * juce::MathConstants<double>::pi * freqHz / sr * sineAmp) * 1.35f;
+
+    auto renderSong = [&] (const model::Project& song, const juce::String& name) -> Read
+    {
+        app::ExportOptions opts;
+        opts.fromBeat = 0.0;
+        opts.toBeat = 8.0;
+        opts.tail = app::TailMode::cut;
+        opts.tailSeconds = 0.0;
+        opts.sampleRate = sr;
+        opts.bitDepth = 32;
+        const auto outWav = tmp.dir.getChildFile (name);
+        const auto res = app::exportSong (song, outWav, opts);
+        INFO (res.result.message());
+        REQUIRE (res.result.ok());
+        return readBack (outWav);
+    };
+
+    // 1. Post-fader send ramp 0.0 -> 1.0 with silent dry path (directOut = -1) + .mssong round-trip
+    {
+        model::Project song;
+        song.bpm = bpm;
+        song.loopEnabled = false;
+        song.tracks.clear();
+        song.instruments.clear();
+        song.patterns.clear();
+        song.mixer.resize (3); // 0=Master, 1=Source, 2=AuxReturn
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].name = "Source";
+        song.mixer[1].volume = 1.0f;
+        song.mixer[1].directOut = -1; // silence dry path so master hears ONLY the aux return bus
+        song.mixer[2].name = "AuxReturn";
+        song.mixer[2].volume = 1.0f;
+        song.mixer[2].output = 0;
+
+        // Static send starts at 0.0 so automation must activate and sweep it smoothly.
+        REQUIRE (model::routing::addSend (song, 1, 2, 0.0f, false));
+
+        const auto tid = song.addTrack ("Sine", model::TrackKind::audio);
+        song.findTrack (tid)->mixerChannel = 1;
+        REQUIRE (song.addAudioClip (tid, sineWav.getFullPathName().toStdString(), 0.0, 8.0) != model::invalidId);
+
+        const auto laneId = song.addAutomationLane (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 2);
+        REQUIRE (laneId != model::invalidId);
+        auto* lane = song.findLane (laneId);
+        REQUIRE (lane != nullptr);
+        lane->setPoint ({ 0.0, 0.0f });
+        lane->setPoint ({ 2.0, 0.0f });
+        lane->setPoint ({ 6.0, 1.0f });
+        lane->setPoint ({ 8.0, 1.0f });
+
+        // Round-trip through .mssong file before offline export
+        const auto songFile = tmp.dir.getChildFile ("send_auto_post.mssong");
+        REQUIRE (app::saveProject (song, songFile).ok());
+        model::Project loaded;
+        REQUIRE (app::loadProject (songFile, loaded).ok());
+        const auto* loadedLane = loaded.findLaneFor (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 2);
+        REQUIRE (loadedLane != nullptr);
+        CHECK (loadedLane->sendTarget == 2);
+        REQUIRE (loadedLane->points.size() == 4);
+
+        const auto rendered = renderSong (loaded, "send_auto_post.wav");
+        // Beats 0.2..1.8 (0.1..0.9 s): send = 0.0 -> aux return silent
+        const float rmsSilent = measureRms (rendered.audio, static_cast<int> (sr * 0.1), static_cast<int> (sr * 0.9));
+        // Beats 3.8..4.2 (1.9..2.1 s): midpoint of ramp -> send ~ 0.5
+        const float rmsMid = measureRms (rendered.audio, static_cast<int> (sr * 1.9), static_cast<int> (sr * 2.1));
+        // Beats 6.2..7.8 (3.1..3.9 s): send = 1.0 -> full expected sine RMS
+        const float rmsFull = measureRms (rendered.audio, static_cast<int> (sr * 3.1), static_cast<int> (sr * 3.9));
+        const float maxJump = maxSampleStep (rendered.audio, static_cast<int> (sr * 0.05), static_cast<int> (sr * 3.95));
+
+        INFO ("rmsSilent=" << rmsSilent << " rmsMid=" << rmsMid << " rmsFull=" << rmsFull << " maxJump=" << maxJump);
+        CHECK (rmsSilent < 1.0e-5f);
+        CHECK_THAT (rmsMid, WithinAbs (expectedFullRms * 0.5, 0.025));
+        CHECK_THAT (rmsFull, WithinAbs (expectedFullRms, 0.01));
+        CHECK (maxJump <= maxSineDelta);
+    }
+
+    // 2. Pre-fader send ramp 0.0 -> 1.0 with channel fader at 0.0 AND active PDC delay on send path
+    {
+        model::Project song;
+        song.bpm = bpm;
+        song.loopEnabled = false;
+        song.tracks.clear();
+        song.instruments.clear();
+        song.patterns.clear();
+        song.mixer.resize (4); // 0=Master, 1=Source (0 latency), 2=AuxReturn, 3=LatencyFeeder (Mr Tone EQ = 16 samples)
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].name = "Source";
+        song.mixer[1].volume = 0.0f; // fader down: dry is silent, pre-fader send MUST still sweep!
+        song.mixer[1].output = 0;
+        song.mixer[2].name = "AuxReturn";
+        song.mixer[2].volume = 1.0f;
+        song.mixer[2].output = 0;
+        song.mixer[3].name = "LatencyPath";
+        song.mixer[3].volume = 1.0f;
+        song.mixer[3].output = 2;
+        REQUIRE (song.addEffect (3, "mrToneEq") != model::invalidId); // forces PDC send delay on ch 1 -> ch 2
+
+        REQUIRE (model::routing::addSend (song, 1, 2, 0.0f, true)); // pre-fader!
+
+        const auto tid = song.addTrack ("SinePre", model::TrackKind::audio);
+        song.findTrack (tid)->mixerChannel = 1;
+        REQUIRE (song.addAudioClip (tid, sineWav.getFullPathName().toStdString(), 0.0, 8.0) != model::invalidId);
+
+        const auto laneId = song.addAutomationLane (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 2);
+        REQUIRE (laneId != model::invalidId);
+        auto* lane = song.findLane (laneId);
+        REQUIRE (lane != nullptr);
+        lane->setPoint ({ 0.0, 0.0f });
+        lane->setPoint ({ 2.0, 0.0f });
+        lane->setPoint ({ 6.0, 1.0f });
+        lane->setPoint ({ 8.0, 1.0f });
+
+        const auto rendered = renderSong (song, "send_auto_pre_pdc.wav");
+        const float rmsSilent = measureRms (rendered.audio, static_cast<int> (sr * 0.1), static_cast<int> (sr * 0.9));
+        const float rmsMid = measureRms (rendered.audio, static_cast<int> (sr * 1.9), static_cast<int> (sr * 2.1));
+        const float rmsFull = measureRms (rendered.audio, static_cast<int> (sr * 3.1), static_cast<int> (sr * 3.9));
+        const float maxJump = maxSampleStep (rendered.audio, static_cast<int> (sr * 0.05), static_cast<int> (sr * 3.95));
+
+        INFO ("pre+PDC rmsSilent=" << rmsSilent << " rmsMid=" << rmsMid << " rmsFull=" << rmsFull << " maxJump=" << maxJump);
+        CHECK (rmsSilent < 1.0e-5f);
+        CHECK_THAT (rmsMid, WithinAbs (expectedFullRms * 0.5, 0.025));
+        CHECK_THAT (rmsFull, WithinAbs (expectedFullRms, 0.01));
+        CHECK (maxJump <= maxSineDelta);
+    }
 }

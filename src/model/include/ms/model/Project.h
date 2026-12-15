@@ -640,7 +640,7 @@ namespace ms::model
         float curve = 0.0f;
     };
 
-    enum class AutomationTarget { volume, pan, effectParam };
+    enum class AutomationTarget { volume, pan, effectParam, sendLevel };
 
     /** How a lane behaves while the song plays (ADR-0040). Read plays the curve. Touch
         writes while you hold a control, then returns to the curve. Latch writes from the
@@ -673,6 +673,7 @@ namespace ms::model
         Id effectId = invalidId;            ///< effectParam only
         std::string param;                  ///< effectParam only: the parameter id ("plugin:<id>" for a plugin's)
         std::string label;                  ///< plugin parameters: the parameter's name, for display
+        int sendTarget = -1;                ///< sendLevel only: target bus mixer channel (> 0)
         bool enabled = true;
         AutomationMode mode = AutomationMode::read;
         /** Trim (ADR-0091), kept apart from the points so the detail is never erased: dB for
@@ -737,6 +738,7 @@ namespace ms::model
         Id effectId = invalidId;           ///< effectParam only
         std::string param;                 ///< effectParam only (as AutomationLane::param)
         std::string label;                 ///< plugin parameters: the parameter's name
+        int sendTarget = -1;               ///< sendLevel only: target bus mixer channel (> 0)
         double lengthBeats = 16.0;         ///< the length a new clip of it gets
         std::vector<AutomationPoint> points;   ///< sorted by beat, inside [0, lengthBeats]
 
@@ -1110,10 +1112,10 @@ namespace ms::model
         [[nodiscard]] const AutomationLane* findLane (Id laneId) const;
         /** The lane that drives this control, if any. */
         [[nodiscard]] const AutomationLane* findLaneFor (AutomationTarget, int channel, Id effectId = invalidId,
-                                                         const std::string& param = {}) const;
+                                                         const std::string& param = {}, int sendTarget = -1) const;
         /** Adds an empty lane (or returns the existing one for that control). invalidId when
             the target does not exist or the song has too many lanes. */
-        Id addAutomationLane (AutomationTarget, int channel, Id effectId = invalidId, std::string param = {});
+        Id addAutomationLane (AutomationTarget, int channel, Id effectId = invalidId, std::string param = {}, int sendTarget = -1);
         void removeAutomationLane (Id laneId);
         /** Drops lanes whose channel or effect no longer exists. */
         void pruneAutomation();
