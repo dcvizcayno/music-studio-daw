@@ -108,6 +108,7 @@ catch_discover_tests(ms_engine_tests)
 add_executable(ms_assistant_tests
     assistant/AssistantTests.cpp
     assistant/MixToolsTests.cpp
+    assistant/GeminiClientTests.cpp
     assistant/LocalModelTests.cpp)
 target_link_libraries(ms_assistant_tests PRIVATE ms_assistant Catch2::Catch2WithMain)
 catch_discover_tests(ms_assistant_tests)

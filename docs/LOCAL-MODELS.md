@@ -1,12 +1,12 @@
 # Run the co-producer on a local model
 
-The co-producer can run on a model on your own computer instead of Claude. Your song never leaves the machine,
+The co-producer can run on a model on your own computer instead of Claude or Gemini. Your song never leaves the machine,
 there is no API key and no usage bill. It works with any server that speaks the OpenAI-compatible chat completions
 API with tool calling: **Ollama**, **LM Studio** and **llama.cpp's `llama-server`**. Qwen models are the
 recommended choice (ADR-0055).
 
-Local models are smaller than Claude, so expect simpler plans and more retries on long, multi-step requests.
-Claude stays available: switch back in the same settings dialog at any time.
+Local models are smaller than Claude or Gemini 4 Neon, so expect simpler plans and more retries on long, multi-step requests.
+Claude and Gemini stay available: switch back in the same settings dialog at any time.
 
 ## The one setting that matters: context length
 
@@ -123,5 +123,5 @@ Stop cancels a request at once, even while the model is still thinking.
 | "Ollama has no model called ..." | Run the `ollama pull` command it shows, or pick a model with **Check server**. |
 | "... cannot call tools" | That model has no tool support. Use a Qwen model from the table. |
 | "The model sent an empty reply", odd answers, or the context warning | Raise the context length to 32768 or more (see above). |
-| "Retrying: ..." lines in the tool details | Normal for small models: the tool explained the mistake and the model tries again. If it keeps failing, use a larger model or Claude. |
+| "Retrying: ..." lines in the tool details | Normal for small models: the tool explained the mistake and the model tries again. If it keeps failing, use a larger model, Claude or Gemini 4 Neon. |
 | Very slow | The model does not fit in GPU memory (`ollama ps` shows a CPU share). Pick a smaller model or a smaller context. |

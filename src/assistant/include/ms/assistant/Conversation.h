@@ -17,17 +17,18 @@ namespace ms::assistant
         Type type = Type::text;
         juce::String text;       ///< text, or tool result content
         juce::String toolId;     ///< toolUse id, or the id a toolResult answers
-        juce::String toolName;   ///< toolUse only
+        juce::String toolName;   ///< toolUse, and optionally toolResult (used by Gemini functionResponse)
         juce::var input;         ///< toolUse only
         bool isError = false;    ///< toolResult only
-        juce::var raw;           ///< opaque only: a provider block (thinking, fallback marker...) echoed back unchanged
+        juce::var raw;           ///< opaque or provider-echoed block (thinking, thoughtSignature, fallback marker...)
 
         static Block makeText (juce::String t) { Block b; b.text = std::move (t); return b; }
-        static Block makeToolResult (juce::String id, juce::String content, bool error)
+        static Block makeToolResult (juce::String id, juce::String content, bool error, juce::String name = {})
         {
             Block b;
             b.type = Type::toolResult;
             b.toolId = std::move (id);
+            b.toolName = std::move (name);
             b.text = std::move (content);
             b.isError = error;
             return b;
