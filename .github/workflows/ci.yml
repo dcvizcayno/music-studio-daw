@@ -200,34 +200,122 @@ jobs:
           retention-days: 14
 
       # upload-artifact drops Unix file permissions, so the Mac app ships as a disk image
-      # and the Linux app as a tar.gz, which keep the executable bit. The Mac app gets an
-      # ad-hoc signature (Apple Silicon refuses unsigned code). It is not notarised (paid), so a
-      # browser download carries the quarantine flag and needs Open Anyway for every new build.
-      # packaging/macos/install.sh installs it without that step (ADR-0067); it is tested here.
+      # and the Linux app as an AppImage, which keep the executable bit. When all six Apple
+      # Developer ID & notarization secrets are configured (ADR-0180), the app and disk image
+      # are signed with Hardened Runtime, notarized via notarytool, stapled, and assessed with
+      # spctl. Otherwise (PRs, forks, or unconfigured repos), it falls back cleanly to ad-hoc
+      # signing (Apple Silicon refuses unsigned code), and packaging/macos/install.sh installs
+      # it without Gatekeeper prompts (ADR-0067); both paths are verified here.
       - name: Package app (macOS)
         if: runner.os == 'macOS'
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           app="build/src/app/MusicStudio_artefacts/Release/Music Studio.app"
           bin="$app/Contents/MacOS/Music Studio"
+          entitlements="packaging/macos/entitlements.plist"
           # The binary must run on macOS 11 and later, not only on this runner's version.
           vtool -show-build "$bin"
           minos=$(vtool -show-build "$bin" | awk '/minos/ {print $2; exit}')
           test "$minos" = "11.0" || { echo "minos is $minos, expected 11.0"; exit 1; }
           plutil -lint "$app/Contents/Info.plist"
+          plutil -lint "$entitlements"
           test -s "$app/Contents/Resources/Sounds/GeneralUser-GS.sf2"
           test -s "$app/Contents/Resources/Licences/LICENSE.txt"
-          codesign --force --deep -s - "$app"
+
+          signing_tmp=""
+          p12_path=""
+          keychain_path=""
+          existing_keychains=()
+          cleanup_signing() {
+            if [[ -n "$p12_path" && -f "$p12_path" ]]; then
+              rm -f "$p12_path" || true
+            fi
+            if [[ -n "$keychain_path" ]]; then
+              security delete-keychain "$keychain_path" >/dev/null 2>&1 || true
+            fi
+            if [[ ${#existing_keychains[@]} -gt 0 ]]; then
+              security list-keychains -d user -s "${existing_keychains[@]}" >/dev/null 2>&1 || true
+            fi
+            if [[ -n "$signing_tmp" && -d "$signing_tmp" ]]; then
+              rm -rf "$signing_tmp" || true
+            fi
+          }
+          trap cleanup_signing EXIT
+
+          has_apple_signing=0
+          if [[ -n "${APPLE_CERT_P12_BASE64:-}" && -n "${APPLE_CERT_PASSWORD:-}" && -n "${APPLE_SIGNING_IDENTITY:-}" && -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
+            has_apple_signing=1
+          else
+            echo "macOS Developer ID signing & notarization skipped: Apple signing secrets are not all configured; falling back to ad-hoc signing."
+            if [[ -n "${APPLE_CERT_P12_BASE64:-}${APPLE_CERT_PASSWORD:-}${APPLE_SIGNING_IDENTITY:-}${APPLE_ID:-}${APPLE_TEAM_ID:-}${APPLE_APP_PASSWORD:-}" ]]; then
+              echo "::warning::Partial Apple signing secret configuration detected; all 6 secrets (APPLE_CERT_P12_BASE64, APPLE_CERT_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD) are required."
+            fi
+          fi
+
+          if [[ "$has_apple_signing" == "1" ]]; then
+            echo "Importing Developer ID Application certificate into temporary keychain..."
+            signing_tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/ms-macos-sign.XXXXXX")"
+            p12_path="$signing_tmp/devid.p12"
+            keychain_path="$signing_tmp/signing.keychain-db"
+            keychain_pass="$(openssl rand -base64 32)"
+
+            printf '%s' "$APPLE_CERT_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$p12_path"
+            while IFS= read -r kc; do
+              kc="${kc#\"}"
+              kc="${kc%\"}"
+              [[ -n "$kc" ]] && existing_keychains+=("$kc")
+            done < <(security list-keychains -d user | sed 's/^[[:space:]]*//')
+
+            security create-keychain -p "$keychain_pass" "$keychain_path"
+            security set-keychain-settings -lut 21600 "$keychain_path"
+            security unlock-keychain -p "$keychain_pass" "$keychain_path"
+            security list-keychains -d user -s "$keychain_path" "${existing_keychains[@]}"
+            security import "$p12_path" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+            rm -f "$p12_path"
+            p12_path=""
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain_path"
+            security find-identity -v -p codesigning "$keychain_path"
+
+            codesign --deep --force --options runtime --timestamp \
+              --entitlements "$entitlements" \
+              --keychain "$keychain_path" \
+              --sign "$APPLE_SIGNING_IDENTITY" "$app"
+          else
+            codesign --force --deep --sign - "$app"
+          fi
           codesign --verify --deep --strict --verbose=2 "$app"
           # A disk image keeps the app bundle intact through GitHub's artifact zip.
           mkdir -p package dmgroot
           cp -R "$app" dmgroot/
           ln -s /Applications dmgroot/Applications
           hdiutil create -volname "Music Studio" -srcfolder dmgroot -ov -format UDZO package/MusicStudio-macOS.dmg
+          if [[ "$has_apple_signing" == "1" ]]; then
+            codesign --force --timestamp \
+              --keychain "$keychain_path" \
+              --sign "$APPLE_SIGNING_IDENTITY" package/MusicStudio-macOS.dmg
+            echo "Submitting MusicStudio-macOS.dmg to Apple notary service..."
+            xcrun notarytool submit package/MusicStudio-macOS.dmg \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --wait
+            xcrun stapler staple package/MusicStudio-macOS.dmg
+            xcrun stapler validate package/MusicStudio-macOS.dmg
+          fi
           # Open it the way a user does: mount, copy out, verify, launch.
           hdiutil attach package/MusicStudio-macOS.dmg -nobrowse -mountpoint /tmp/msdmg
           cp -R "/tmp/msdmg/Music Studio.app" /tmp/
           hdiutil detach /tmp/msdmg
           codesign --verify --deep --strict "/tmp/Music Studio.app"
+          if [[ "$has_apple_signing" == "1" ]]; then
+            spctl --assess --type execute -vv "/tmp/Music Studio.app"
+          fi
           "/tmp/Music Studio.app/Contents/MacOS/Music Studio" --version /tmp/version.txt
           cat /tmp/version.txt
           grep -q "Build $MS_BUILD_NUMBER" /tmp/version.txt
@@ -243,6 +331,9 @@ jobs:
           MS_INSTALL_DIR=/tmp/ms-install MS_NO_OPEN=1 bash packaging/macos/install.sh /tmp/quarantined.dmg
           installed="/tmp/ms-install/Music Studio.app"
           codesign --verify --deep --strict "$installed"
+          if [[ "$has_apple_signing" == "1" ]]; then
+            spctl --assess --type execute -vv "$installed"
+          fi
           if xattr -lr "$installed" | grep -q com.apple.quarantine; then echo "installed app is still quarantined"; exit 1; fi
           "$installed/Contents/MacOS/Music Studio" --version /tmp/installed-version.txt
           grep -q "Build $MS_BUILD_NUMBER" /tmp/installed-version.txt
@@ -269,6 +360,81 @@ jobs:
           printf '{"os":"Linux","buildNumber":"%s","attempt":"%s","revision":"%s"}\n' "$MS_BUILD_NUMBER" "$MS_BUILD_ATTEMPT" "$MS_BUILD_ID" > package/build-identity-Linux.json
           xvfb-run -a ./package/MusicStudio-Linux-x86_64.AppImage --render /tmp/launch-check.wav
           test -s /tmp/launch-check.wav
+
+      # Secret-gated Windows Authenticode signing (ADR-0180). Runs before packaging so both the
+      # portable zip and the Inno Setup installer ship a signed "Music Studio.exe", and again
+      # after packaging to sign "MusicStudio-Windows-Setup.exe". PRs and forks without secrets
+      # skip cleanly with an informative log line.
+      - name: Sign Windows app binary (Authenticode)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hasCert = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
+          $hasPass = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)
+          if (-not ($hasCert -and $hasPass)) {
+            if ($hasCert -xor $hasPass) {
+              Write-Host "::warning::Windows Authenticode signing skipped: both WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD must be set."
+            } else {
+              Write-Host "Windows Authenticode signing skipped: WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD secrets are not configured (unsigned build fallback)."
+            }
+            exit 0
+          }
+
+          $target = "build/src/app/MusicStudio_artefacts/Release/Music Studio.exe"
+          if (-not (Test-Path -LiteralPath $target)) { throw "Expected Windows binary not found: $target" }
+
+          $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+          if (-not $signtool) {
+            $kits = @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object { $v = $null; if ([version]::TryParse($_.Directory.Parent.Name, [ref]$v)) { $v } else { [version]'0.0.0.0' } } -Descending)
+            if ($kits.Count -eq 0) {
+              $kits = @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\x64\signtool.exe" -ErrorAction SilentlyContinue)
+            }
+            if ($kits.Count -gt 0) { $signtool = $kits[0].FullName }
+          }
+          if (-not $signtool) { throw "signtool.exe not found in PATH or Windows Kits" }
+          Write-Host "Using signtool: $signtool"
+
+          $tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+          $pfxPath = Join-Path $tempRoot "ms-codesign-$([guid]::NewGuid().ToString('N')).pfx"
+          $pfxBytes = $null
+          try {
+            $pfxBytes = [Convert]::FromBase64String(($env:WINDOWS_CERT_PFX_BASE64 -replace '\s', ''))
+            [System.IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
+            [Array]::Clear($pfxBytes, 0, $pfxBytes.Length)
+            $pfxBytes = $null
+
+            $signed = $false
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              & $signtool sign /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /d "Mr Music Studio" $target
+              if ($LASTEXITCODE -eq 0) { $signed = $true; break }
+              if ($attempt -lt 3) {
+                Write-Host "signtool attempt $attempt failed (exit $LASTEXITCODE); retrying in 5s..."
+                Start-Sleep -Seconds 5
+              }
+            }
+            if (-not $signed) { throw "signtool sign failed for $target after 3 attempts" }
+
+            & $signtool verify /pa /v $target
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify /pa failed for $target (exit $LASTEXITCODE)" }
+          } finally {
+            if ($null -ne $pfxBytes) { [Array]::Clear($pfxBytes, 0, $pfxBytes.Length) }
+            if (Test-Path -LiteralPath $pfxPath) {
+              try {
+                $len = (Get-Item -LiteralPath $pfxPath).Length
+                if ($len -gt 0) {
+                  $zeros = New-Object byte[] $len
+                  [System.IO.File]::WriteAllBytes($pfxPath, $zeros)
+                }
+              } finally {
+                Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+              }
+            }
+          }
 
       # Windows ships as a setup (Inno Setup, all users, Start menu) and a portable zip whose
       # "portable" file keeps logs next to the app. Both are installed and launched here.
@@ -313,6 +479,77 @@ jobs:
           Start-Process -Wait "$env:ProgramFiles\Music Studio\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
           Start-Sleep -Seconds 3
           if (Test-Path $installed) { throw "uninstall left the app behind" }
+
+      - name: Sign Windows installer (Authenticode)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hasCert = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
+          $hasPass = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)
+          if (-not ($hasCert -and $hasPass)) {
+            if ($hasCert -xor $hasPass) {
+              Write-Host "::warning::Windows installer Authenticode signing skipped: both WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD must be set."
+            } else {
+              Write-Host "Windows installer Authenticode signing skipped: WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD secrets are not configured (unsigned build fallback)."
+            }
+            exit 0
+          }
+
+          $target = "package/MusicStudio-Windows-Setup.exe"
+          if (-not (Test-Path -LiteralPath $target)) { throw "Expected Windows installer not found: $target" }
+
+          $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+          if (-not $signtool) {
+            $kits = @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object { $v = $null; if ([version]::TryParse($_.Directory.Parent.Name, [ref]$v)) { $v } else { [version]'0.0.0.0' } } -Descending)
+            if ($kits.Count -eq 0) {
+              $kits = @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\x64\signtool.exe" -ErrorAction SilentlyContinue)
+            }
+            if ($kits.Count -gt 0) { $signtool = $kits[0].FullName }
+          }
+          if (-not $signtool) { throw "signtool.exe not found in PATH or Windows Kits" }
+          Write-Host "Using signtool: $signtool"
+
+          $tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+          $pfxPath = Join-Path $tempRoot "ms-codesign-$([guid]::NewGuid().ToString('N')).pfx"
+          $pfxBytes = $null
+          try {
+            $pfxBytes = [Convert]::FromBase64String(($env:WINDOWS_CERT_PFX_BASE64 -replace '\s', ''))
+            [System.IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
+            [Array]::Clear($pfxBytes, 0, $pfxBytes.Length)
+            $pfxBytes = $null
+
+            $signed = $false
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              & $signtool sign /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /d "Mr Music Studio Setup" $target
+              if ($LASTEXITCODE -eq 0) { $signed = $true; break }
+              if ($attempt -lt 3) {
+                Write-Host "signtool attempt $attempt failed (exit $LASTEXITCODE); retrying in 5s..."
+                Start-Sleep -Seconds 5
+              }
+            }
+            if (-not $signed) { throw "signtool sign failed for $target after 3 attempts" }
+
+            & $signtool verify /pa /v $target
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify /pa failed for $target (exit $LASTEXITCODE)" }
+          } finally {
+            if ($null -ne $pfxBytes) { [Array]::Clear($pfxBytes, 0, $pfxBytes.Length) }
+            if (Test-Path -LiteralPath $pfxPath) {
+              try {
+                $len = (Get-Item -LiteralPath $pfxPath).Length
+                if ($len -gt 0) {
+                  $zeros = New-Object byte[] $len
+                  [System.IO.File]::WriteAllBytes($pfxPath, $zeros)
+                }
+              } finally {
+                Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+              }
+            }
+          }
 
       - name: Upload app
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
