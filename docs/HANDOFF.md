@@ -579,6 +579,11 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 - **ADDED:** `src/dsp/include/ms/dsp/PolyTimeStretch.h`, `src/dsp/src/PolyTimeStretch.cpp` (Laroche & Dolson identity phase-locked polyphonic phase vocoder with transient onset phase-reset, stereo phase coherence, and cooperative cancellation), `tests/dsp/PolyTimeStretchTests.cpp` (`[dsp][stretch][p2-4]`).
 - **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/app/AudioEdit.h/.cpp` (wired `timeStretched` to `dsp::polyStretch::stretch`, added `tempoStretchTargetFile` and cooperative `cancel` on `fitClipTempo`), `src/app/Studio.h/.cpp` (added `Studio::TempoRefitJob` async background worker with monotonic generation guard, fast-path cached refits, and `isTempoRefitRunning()` / `waitForTempoRefit()`), `tests/CMakeLists.txt`, `docs/DECISIONS.md` (`ADR-0178`), `docs/HANDOFF.md`.
 
+### 4.43 Phase P2-6 · Code-Signed & Notarized Release Pipeline (`ADR-0180`, `feat/p2-6-code-signing-pipeline`)
+
+- **ADDED:** `packaging/macos/entitlements.plist` — minimal macOS Hardened Runtime entitlements for DAW audio input (`com.apple.security.device.audio-input`) and third-party VST3/AU/CLAP/LV2 plugin hosting (`com.apple.security.cs.disable-library-validation`), linted on every macOS CI build via `plutil -lint`.
+- **MODIFIED:** `.github/workflows/ci.yml` (secret-gated Windows Authenticode signing via `signtool.exe` + SHA-256 + RFC 3161 `http://timestamp.digicert.com` + `signtool verify /pa /v` + `finally {}` zero-wipe/delete for both `Music Studio.exe` and `MusicStudio-Windows-Setup.exe`; secret-gated macOS Developer ID Hardened Runtime signing, `xcrun notarytool submit --wait`, `xcrun stapler staple`, `spctl --assess --type execute -vv`, ephemeral keychain `EXIT` trap cleanup, and clean ad-hoc fallback when secrets are absent), `docs/BUILDING.md` (secrets table, fallback rules, security hygiene, and local dry-run instructions), `docs/DECISIONS.md` (`ADR-0180`), `docs/HANDOFF.md`.
+
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)
