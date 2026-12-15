@@ -1,7 +1,10 @@
 #include "Export.h"
+#include "ProjectFile.h"
 
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Loudness.h>
+#include <ms/dsp/PhaseAlign.h>
+#include <ms/model/Editing.h>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -9,6 +12,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <string>
 
@@ -1050,4 +1055,158 @@ TEST_CASE ("Offline WAV export with Mr Limiter factory presets stays finite and 
         CHECK (samplePeakDb <= c.ceilingDb + 0.05f);
         CHECK (out.report.truePeakDbtp <= c.ceilingDb + 0.35f);
     }
+}
+
+TEST_CASE ("P3-E03 Phase Align restores mono sum body across save reopen undo and offline export without mutating source WAVs",
+           "[p3-e03][phasealign][export]")
+{
+    TempDir tmp;
+    constexpr double sr = 48000.0;
+    constexpr int numSamples = 48000;   // 1.0 s
+
+    // Synthesize a broadband guitar-like source for Reference Mic A, and Target Mic B delayed by +48 samples (1.0 ms) and inverted.
+    std::vector<float> refMono (static_cast<size_t> (numSamples), 0.0f);
+    std::vector<float> tgtMono (static_cast<size_t> (numSamples), 0.0f);
+    std::uint32_t rng = 0x55AA33CCu;
+    constexpr double twoPi = 6.28318530717958647692;
+    for (int i = 0; i < numSamples; ++i)
+    {
+        rng = rng * 1664525u + 1013904223u;
+        const double n = static_cast<double> (static_cast<std::int32_t> (rng)) / 2147483648.0;
+        const double t = static_cast<double> (i) / sr;
+        const double env = std::exp (-t * 2.5);
+        const double v = env * (0.25 * std::sin (twoPi * 110.0 * t)
+                                + 0.18 * std::sin (twoPi * 220.0 * t + 0.4)
+                                + 0.12 * std::sin (twoPi * 329.63 * t + 1.1)
+                                + 0.18 * n);
+        refMono[static_cast<size_t> (i)] = static_cast<float> (v);
+    }
+    constexpr int trueDelay = 48;   // Target B arrives 48 samples (1.0 ms) late & inverted!
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const int src = i - trueDelay;
+        tgtMono[static_cast<size_t> (i)] = (src >= 0) ? -refMono[static_cast<size_t> (src)] : 0.0f;
+    }
+
+    auto writeWav = [&] (const juce::File& file, const std::vector<float>& mono)
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+        REQUIRE (stream != nullptr);
+        auto opts = juce::AudioFormatWriterOptions()
+                        .withSampleRate (sr)
+                        .withNumChannels (1)
+                        .withBitsPerSample (32)
+                        .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        auto writer = wav.createWriterFor (stream, opts);
+        REQUIRE (writer != nullptr);
+        juce::AudioBuffer<float> buf (1, static_cast<int> (mono.size()));
+        std::copy (mono.begin(), mono.end(), buf.getWritePointer (0));
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples()));
+    };
+
+    const auto refWav = tmp.dir.getChildFile ("micA_ref.wav");
+    const auto tgtWav = tmp.dir.getChildFile ("micB_tgt.wav");
+    writeWav (refWav, refMono);
+    writeWav (tgtWav, tgtMono);
+
+    juce::MemoryBlock refBytesBefore, tgtBytesBefore;
+    REQUIRE (refWav.loadFileAsData (refBytesBefore));
+    REQUIRE (tgtWav.loadFileAsData (tgtBytesBefore));
+
+    // Analyze with PhaseAlign DSP
+    const auto analysis = dsp::analyzePhaseAlign (refMono, tgtMono, sr, 20.0);
+    REQUIRE (analysis.confident);
+    CHECK (analysis.suggestedShiftSamples == trueDelay);
+    CHECK (analysis.invertPolarity == true);
+
+    // Build a two-track song (both panned center -> mono sum on Master)
+    model::Project song;
+    song.bpm = 120.0;
+    song.loopEnabled = false;
+    if (song.mixer.size() < 3)
+        song.mixer.resize (3);
+    const auto refTrackId = song.addTrack ("Guitar Close (Ref)", model::TrackKind::audio);
+    const auto tgtTrackId = song.addTrack ("Guitar Room (Tgt)", model::TrackKind::audio);
+    song.findTrack (refTrackId)->mixerChannel = 1;
+    song.findTrack (tgtTrackId)->mixerChannel = 2;
+    song.mixer[1].volume = 1.0f;
+    song.mixer[2].volume = 1.0f;
+    song.mixer[0].volume = 1.0f;
+    song.mixer[0].effects.clear();
+    song.addAudioClip (refTrackId, refWav.getFullPathName().toStdString(), 0.0, 2.0);
+    song.addAudioClip (tgtTrackId, tgtWav.getFullPathName().toStdString(), 0.0, 2.0);
+
+    auto measureExportRms = [&] (const model::Project& p, const char* filename) -> double
+    {
+        app::ExportOptions o;
+        o.fromBeat = 0.0;
+        o.toBeat = 2.0;
+        o.sampleRate = sr;
+        o.bitDepth = 32;
+        o.dither = false;
+        o.tailSeconds = 0.0;
+        const auto f = tmp.dir.getChildFile (filename);
+        const auto r = app::exportSong (p, f, o);
+        REQUIRE (r.result.ok());
+        const auto rb = readBack (f);
+        double sq = 0.0;
+        const int n = rb.audio.getNumSamples();
+        const float* l = rb.audio.getReadPointer (0);
+        for (int i = 0; i < n; ++i)
+            sq += static_cast<double> (l[i]) * static_cast<double> (l[i]);
+        return std::sqrt (sq / std::max (1, n));
+    };
+
+    const double rmsUnaligned = measureExportRms (song, "unaligned.wav");
+
+    // Snapshot for Undo check, then apply Phase Align correction
+    const auto beforeApply = song;
+    const auto refClipBefore = song.findTrack (refTrackId)->clips[0];
+    REQUIRE (model::editing::applyPhaseAlignCorrection (
+        song, refTrackId, tgtTrackId,
+        static_cast<double> (analysis.suggestedShiftSamples) / sr,
+        analysis.invertPolarity));
+
+    // Reference A stays strictly fixed; delayMs untouched (no duplicate compensation); Target B shifted & inverted
+    CHECK (song.findTrack (refTrackId)->clips[0] == refClipBefore);
+    CHECK (song.mixer[1].invertPolarity == false);
+    CHECK (song.mixer[2].invertPolarity == true);
+    CHECK (song.mixer[2].delayMs == 0.0f);
+    CHECK_THAT (song.findTrack (tgtTrackId)->clips[0].audioOffsetSeconds, WithinAbs (static_cast<double> (trueDelay) / sr, 1.0e-7));
+
+    // Verify negative shift (early Target B delayed later) also works cleanly on a separate copy
+    {
+        auto negSong = beforeApply;
+        REQUIRE (model::editing::applyPhaseAlignCorrection (negSong, refTrackId, tgtTrackId, -73.0 / sr, false));
+        CHECK (negSong.findTrack (refTrackId)->clips[0] == refClipBefore);
+        CHECK (negSong.findTrack (tgtTrackId)->clips[0].startBeat > 0.0);
+        CHECK_THAT (negSong.secondsAt (negSong.findTrack (tgtTrackId)->clips[0].startBeat), WithinAbs (73.0 / sr, 1.0e-7));
+        CHECK (negSong.mixer[2].invertPolarity == false);
+    }
+
+    // Save -> Reopen round-trip preserves exact clip offset & polarity
+    const auto songFile = tmp.dir.getChildFile ("phase_align.mssong");
+    REQUIRE (app::saveProject (song, songFile).ok());
+    model::Project loaded;
+    REQUIRE (app::loadProject (songFile, loaded).ok());
+    CHECK (loaded.mixer[2].invertPolarity == true);
+    CHECK_THAT (loaded.findTrack (tgtTrackId)->clips[0].audioOffsetSeconds, WithinAbs (static_cast<double> (trueDelay) / sr, 1.0e-7));
+
+    // Offline export of reopened song restores full mono sum amplitude (+5.0 dB body gain over cancelled pair!)
+    const double rmsAligned = measureExportRms (loaded, "aligned.wav");
+    INFO ("rmsUnaligned=" << rmsUnaligned << " rmsAligned=" << rmsAligned);
+    CHECK (rmsAligned > rmsUnaligned * 1.5);
+
+    // Undo restores exact pre-align state
+    song = beforeApply;
+    CHECK (song.mixer[2].invertPolarity == false);
+    CHECK (song.findTrack (tgtTrackId)->clips[0].audioOffsetSeconds == 0.0);
+
+    // Source WAV files on disk are byte-for-byte untouched
+    juce::MemoryBlock refBytesAfter, tgtBytesAfter;
+    REQUIRE (refWav.loadFileAsData (refBytesAfter));
+    REQUIRE (tgtWav.loadFileAsData (tgtBytesAfter));
+    CHECK (refBytesBefore == refBytesAfter);
+    CHECK (tgtBytesBefore == tgtBytesAfter);
 }

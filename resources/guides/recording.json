@@ -31,6 +31,13 @@
       "body": "Select any phrase (or one flagged when all takes clip) and click Punch this phrase. Staging a range never starts recording automatically. Adjust the red punch handles, check pre-roll (clamped at the project start) and count-in, confirm the track input, and press Record punch explicitly. Locked neighbors are protected from accidental overwrite. The new take is added without altering your active comp so you can Compare, Retry, Cancel, or click Keep to commit only the approved span.",
       "showMe": "takes",
       "check": "manual"
+    },
+    {
+      "id": "phase-align",
+      "title": "Align two microphones with Phase Align",
+      "body": "Right-click a mixer channel strip (or open Edit > Phase Align (two mics)...) to compare a fixed Reference mic A against an adjusted Target mic B over a representative window. Click Analyze to evaluate signed-lag normalized cross-correlation, polarity, confidence and before/after correlation without modifying the song. Sign convention: positive (+) samples advance Target B earlier (for example, +48 samples / +1.00 ms when B arrives 48 samples late at 48 kHz); negative (-) samples delay Target B later. Silence, unrelated sources and ambiguous repeated peaks are flagged with no automatic change. Use Play Original (A) and Play Aligned (B) in Mono A/B (default) or Stereo A/B at matched RMS level, fine-tune Shift B or Invert polarity independently by ear, then click Apply (one undo step on Target B only, keeping Reference A fixed and avoiding duplicate delay compensation) or Reset.",
+      "showMe": "mixer",
+      "check": "manual"
     }
   ]
 }

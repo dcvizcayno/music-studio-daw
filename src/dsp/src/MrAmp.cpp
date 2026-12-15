@@ -1,4 +1,5 @@
 #include <ms/dsp/MrAmp.h>
+#include <ms/dsp/PhaseAlign.h>
 
 #include "Biquad.h"
 #include "Glide.h"
@@ -142,40 +143,7 @@ namespace ms::dsp::mrAmp
         int measureAlignmentLag (const std::vector<float>& aL, const std::vector<float>& aR,
                                  const std::vector<float>& bL, const std::vector<float>& bR)
         {
-            const size_t lenA = std::max (aL.size(), aR.size());
-            const size_t lenB = std::max (bL.size(), bR.size());
-            if (lenA == 0 || lenB == 0)
-                return 0;
-
-            auto monoAt = [] (const std::vector<float>& l, const std::vector<float>& r, size_t i) -> double
-            {
-                const double lv = i < l.size() ? static_cast<double> (l[i]) : 0.0;
-                const double rv = i < r.size() ? static_cast<double> (r[i]) : lv;
-                return 0.5 * (lv + rv);
-            };
-
-            const int maxLag = std::min<int> (512, static_cast<int> (std::max (lenA, lenB)) - 1);
-            if (maxLag <= 0)
-                return 0;
-
-            int bestLag = 0;
-            double bestCorr = -1.0e30;
-            for (int lag = -maxLag; lag <= maxLag; ++lag)
-            {
-                double corr = 0.0;
-                const int startN = std::max (0, -lag);
-                const int endN = std::min (static_cast<int> (lenA), static_cast<int> (lenB) - lag);
-                for (int n = startN; n < endN; ++n)
-                    corr += monoAt (aL, aR, static_cast<size_t> (n))
-                          * monoAt (bL, bR, static_cast<size_t> (n + lag));
-                if (corr > bestCorr + 1.0e-12
-                    || (std::abs (corr - bestCorr) <= 1.0e-12 && std::abs (lag) < std::abs (bestLag)))
-                {
-                    bestCorr = corr;
-                    bestLag = lag;
-                }
-            }
-            return bestCorr > 1.0e-9 ? bestLag : 0;
+            return findPositiveCorrelationLag (aL, aR, bL, bR, 512);
         }
 
         std::vector<float> shiftChannel (const std::vector<float>& src, int lag)

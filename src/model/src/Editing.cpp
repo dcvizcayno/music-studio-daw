@@ -1,4 +1,5 @@
 #include "ms/model/Editing.h"
+#include "ms/model/Takes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -397,5 +398,81 @@ namespace ms::model::editing
             offset += length;
         clip.patternOffsetBeats = offset;
         return deltaBeats;
+    }
+
+    int shiftTrackAudioSeconds (Project& p, Id targetTrackId, double advanceSeconds)
+    {
+        auto* track = p.findTrack (targetTrackId);
+        if (track == nullptr || track->kind != TrackKind::audio)
+            return 0;
+
+        auto shiftClip = [&p, advanceSeconds] (Clip& clip) -> bool
+        {
+            if (clip.kind != ClipKind::audio)
+                return false;
+            if (std::abs (advanceSeconds) <= 1.0e-12)
+                return true;
+
+            const double oldStartSec = p.secondsAt (clip.startBeat);
+            const double oldEndSec = p.secondsAt (clip.endBeat());
+            const double newStartSec = oldStartSec - advanceSeconds;
+            const double newEndSec = std::max (1.0e-4, oldEndSec - advanceSeconds);
+
+            if (newStartSec >= 0.0)
+            {
+                clip.startBeat = p.beatAt (newStartSec);
+                clip.lengthBeats = std::max (minPart, p.beatAt (std::max (newStartSec + 1.0e-4, newEndSec)) - clip.startBeat);
+            }
+            else
+            {
+                // Advancing past song start clamps startBeat at 0 and advances audioOffsetSeconds
+                // by the clipped head so fileTime(t) = offset + (t - start) shifts by exact advanceSeconds.
+                clip.startBeat = 0.0;
+                clip.audioOffsetSeconds += (-newStartSec);
+                clip.lengthBeats = std::max (minPart, p.beatAt (newEndSec));
+            }
+            clip.clampFades();
+            return true;
+        };
+
+        int shifted = 0;
+        for (auto& clip : track->clips)
+        {
+            if (isCompPiece (clip))
+                continue;
+            if (shiftClip (clip))
+                ++shifted;
+        }
+        for (auto& group : track->takeGroups)
+        {
+            for (auto& take : group.takes)
+                for (auto& clip : take.clips)
+                    if (shiftClip (clip))
+                        ++shifted;
+            rebuildComp (p, targetTrackId, group.id);
+        }
+        return shifted;
+    }
+
+    bool applyPhaseAlignCorrection (Project& p, Id referenceTrackId, Id targetTrackId,
+                                    double advanceSeconds, bool invertPolarity)
+    {
+        if (referenceTrackId == invalidId || targetTrackId == invalidId || referenceTrackId == targetTrackId)
+            return false;
+        const auto* refTrack = p.findTrack (referenceTrackId);
+        auto* tgtTrack = p.findTrack (targetTrackId);
+        if (refTrack == nullptr || tgtTrack == nullptr
+            || refTrack->kind != TrackKind::audio || tgtTrack->kind != TrackKind::audio)
+            return false;
+
+        // Reference track and any linked channels stay strictly fixed; only Target B's clips
+        // and its own mixer channel polarity are updated. `delayMs` is never touched so no
+        // duplicate delay compensation can accumulate.
+        (void) shiftTrackAudioSeconds (p, targetTrackId, advanceSeconds);
+
+        const int ch = tgtTrack->mixerChannel;
+        if (ch >= 0 && ch < static_cast<int> (p.mixer.size()))
+            p.mixer[static_cast<size_t> (ch)].invertPolarity = invertPolarity;
+        return true;
     }
 }

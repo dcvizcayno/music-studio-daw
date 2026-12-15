@@ -8,6 +8,7 @@
 
 #include <ms/model/Arrangements.h>
 #include <ms/model/AutomationClips.h>
+#include <ms/model/Editing.h>
 #include <ms/model/Takes.h>
 
 #include <algorithm>
@@ -899,5 +900,87 @@ namespace ms::app
         selectPattern (split.patterns.front());
         setMessage ("Split " + name + " into " + juce::String (static_cast<int> (split.patterns.size())) + " patterns, one per instrument");
         return static_cast<int> (split.patterns.size());
+    }
+
+    // ---- Two-microphone Phase Align (P3-E03, ADR-0173) ------------------------------------
+
+    Studio::PhaseAlignTargetSnapshot Studio::capturePhaseAlignBaseline (model::Id targetTrackId) const
+    {
+        PhaseAlignTargetSnapshot snap;
+        const auto* t = song.findTrack (targetTrackId);
+        if (t == nullptr || t->kind != model::TrackKind::audio)
+            return snap;
+        snap.targetTrackId = targetTrackId;
+        snap.clips = t->clips;
+        snap.takeGroups = t->takeGroups;
+        if (t->mixerChannel >= 0 && t->mixerChannel < static_cast<int> (song.mixer.size()))
+            snap.invertPolarity = song.mixer[static_cast<size_t> (t->mixerChannel)].invertPolarity;
+        snap.valid = true;
+        return snap;
+    }
+
+    core::Result Studio::applyPhaseAlign (model::Id referenceTrackId, model::Id targetTrackId,
+                                          int shiftSamples, double sampleRate, bool invertPolarity,
+                                          const PhaseAlignTargetSnapshot* baseline)
+    {
+        if (referenceTrackId == model::invalidId || targetTrackId == model::invalidId || referenceTrackId == targetTrackId)
+            return core::Result::failure ("Choose two different audio tracks for Reference A and Target B.");
+        if (sampleRate < 8000.0)
+            return core::Result::failure ("Invalid sample rate for Phase Align.");
+
+        auto before = song;
+        if (baseline != nullptr && baseline->valid && baseline->targetTrackId == targetTrackId)
+        {
+            if (auto* tgt = song.findTrack (targetTrackId))
+            {
+                tgt->clips = baseline->clips;
+                tgt->takeGroups = baseline->takeGroups;
+                if (tgt->mixerChannel >= 0 && tgt->mixerChannel < static_cast<int> (song.mixer.size()))
+                    song.mixer[static_cast<size_t> (tgt->mixerChannel)].invertPolarity = baseline->invertPolarity;
+            }
+        }
+
+        const double advanceSeconds = static_cast<double> (shiftSamples) / sampleRate;
+        if (! model::editing::applyPhaseAlignCorrection (song, referenceTrackId, targetTrackId,
+                                                         advanceSeconds, invertPolarity))
+        {
+            song = std::move (before);
+            return core::Result::failure ("Could not apply Phase Align to the selected audio tracks.");
+        }
+
+        checkpointFrom (std::move (before));
+        changed();
+        const double ms = advanceSeconds * 1000.0;
+        juce::String msg = "Phase Align applied: ";
+        if (shiftSamples > 0)
+            msg += "advanced Target B by +" + juce::String (shiftSamples) + " samples (+" + juce::String (ms, 2) + " ms)";
+        else if (shiftSamples < 0)
+            msg += "delayed Target B by " + juce::String (shiftSamples) + " samples (" + juce::String (ms, 2) + " ms)";
+        else
+            msg += "0 samples shift";
+        if (invertPolarity)
+            msg += ", polarity inverted (180 deg)";
+        setMessage (msg);
+        return core::Result::success();
+    }
+
+    core::Result Studio::resetPhaseAlign (const PhaseAlignTargetSnapshot& baseline)
+    {
+        if (! baseline.valid)
+            return core::Result::failure ("No Phase Align baseline to restore.");
+        auto* tgt = song.findTrack (baseline.targetTrackId);
+        if (tgt == nullptr)
+            return core::Result::failure ("Target track no longer exists.");
+
+        auto before = song;
+        tgt->clips = baseline.clips;
+        tgt->takeGroups = baseline.takeGroups;
+        if (tgt->mixerChannel >= 0 && tgt->mixerChannel < static_cast<int> (song.mixer.size()))
+            song.mixer[static_cast<size_t> (tgt->mixerChannel)].invertPolarity = baseline.invertPolarity;
+
+        checkpointFrom (std::move (before));
+        changed();
+        setMessage ("Phase Align reset on Target B");
+        return core::Result::success();
     }
 }

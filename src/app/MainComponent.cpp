@@ -18,6 +18,7 @@
 #include <ms/model/Frequency.h>
 #include <ms/model/Stage.h>
 #include "views/ExportDialog.h"
+#include "views/PhaseAlignDialog.h"
 #include "views/SongInfoDialog.h"
 #include "views/MidiImportDialog.h"
 #include "views/InstrumentPicker.h"
@@ -75,7 +76,7 @@ namespace ms::app
         enum Command
         {
             cmdNew = 1, cmdOpen, cmdOpenSafe, cmdSave, cmdSaveAs, cmdImportAudio, cmdImportMidi, cmdExport, cmdClearRecent, cmdQuit, cmdSongInfo,
-            cmdUndo = 20, cmdRedo, cmdDelete, cmdSplit, cmdAddMarker, cmdSplitHands, cmdSettings,
+            cmdUndo = 20, cmdRedo, cmdDelete, cmdSplit, cmdAddMarker, cmdSplitHands, cmdPhaseAlign, cmdSettings,
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
@@ -1729,6 +1730,7 @@ namespace ms::app
             m.addItem (item (cmdRipple, "Ripple editing", {}, true, arrangement.rippleEnabled()));
             m.addItem (item (cmdAddMarker, "Add marker at the playhead", keyText (keys::Action::addMarker)));
             m.addItem (item (cmdSplitHands, "Split piano into left and right hands", {}, studio.project().findInstrument (studio.selectedInstrument()) != nullptr));
+            m.addItem (item (cmdPhaseAlign, "Phase Align (two mics)..."));
             m.addSeparator();
             m.addItem (item (cmdAddAudioTrack, "Add audio track", keyText (keys::Action::addAudioTrack)));
             m.addItem (item (cmdAddMidiTrack, "Add MIDI track", keyText (keys::Action::addMidiTrack)));
@@ -1915,6 +1917,7 @@ namespace ms::app
             case cmdSplit:        if (arrangement.hasRange()) arrangement.splitRangeEdges(); else arrangement.splitAtPlayhead(); break;
             case cmdAddMarker:    studio.addMarker (studio.playhead()); break;
             case cmdSplitHands:   studio.splitIntoHands (studio.selectedInstrument()); break;
+            case cmdPhaseAlign:   PhaseAlignDialog::open (studio, studio.selectedTrack()); break;
             case cmdSettings:     showSettings(); break;
             case cmdSetupAudio:   showSetup (SetupWindow::Page::audio); break;
             case cmdSetupMidi:    showSetup (SetupWindow::Page::midi); break;
