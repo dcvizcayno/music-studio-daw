@@ -59,4 +59,48 @@ namespace ms::model
 
     /** Replaces the group's comp clips on the track with fresh pieces of the takes. */
     void rebuildComp (Project&, Id trackId, Id groupId);
+
+    // ---- Shared Comp Assistant (P3-D02) & Punch Assistant (P3-F02) model helpers ----
+
+    /** True when [from, to) overlaps any locked range on `group`. */
+    [[nodiscard]] bool isRangeLocked (const TakeGroup& group, double from, double to) noexcept;
+    /** Toggles a lock over [from, to) (if already locked across that span, unlocks overlapping locks;
+        otherwise adds and merges a lock). Preserves active comp and source takes. Calls changed(). */
+    bool toggleCompLock (Project&, Id trackId, Id groupId, double from, double to);
+
+    /** True when `takeId` is excluded from Comp Assistant recommendations. */
+    [[nodiscard]] bool isTakeExcluded (const TakeGroup& group, Id takeId) noexcept;
+    /** Marks or clears exclusion for `takeId`. Calls changed(). */
+    bool setTakeExcluded (Project&, Id trackId, Id groupId, Id takeId, bool excluded);
+
+    /** Returns the take currently playing at the midpoint of [from, to) in `group.comp`, or invalidId. */
+    [[nodiscard]] Id activeCompTakeAt (const TakeGroup& group, double from, double to) noexcept;
+
+    /** Saves a named snapshot of the current active comp into `group.alternateComps` (updates an
+        existing version with the same name so repeated runs stay tidy). Returns the version id. */
+    Id saveAlternateComp (Project&, Id trackId, Id groupId, std::string name);
+    /** Swaps `versionId` into `group.comp`, saving the previous active comp as an alternate if not
+        already stored, and rebuilds click-free comp clips. Calls changed(). */
+    bool activateAlternateComp (Project&, Id trackId, Id groupId, Id versionId);
+
+    /** Applies a Comp Assistant or Punch Assistant choice over [from, to): refuses to alter locked
+        ranges, optionally saves the prior comp into `alternateComps` ("Before assistant" / "Before punch"),
+        and updates `comp` with click-free crossfades via `setComp`. */
+    bool applyCompChoice (Project&, Id trackId, Id groupId, double from, double to, Id takeId,
+                          bool saveAlternate = true, std::string alternateName = "Previous comp");
+
+    /** Validation result for a Punch Assistant range (P3-F02). */
+    struct PunchRangeCheck
+    {
+        bool valid = false;
+        bool overlapsLocked = false;
+        double clampedFromBeat = 0.0;
+        double clampedToBeat = 0.0;
+        double preRollStartBeat = 0.0;
+        std::string reason;
+    };
+    /** Validates [from, to) against the project start (clamping pre-roll at 0.0), empty/invalid
+        spans, and `group.lockedRanges`. Never starts recording. */
+    [[nodiscard]] PunchRangeCheck validatePunchRange (const Project&, const TakeGroup&,
+                                                      double from, double to, int preRollBars) noexcept;
 }

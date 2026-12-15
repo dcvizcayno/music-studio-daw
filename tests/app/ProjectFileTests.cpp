@@ -1,5 +1,6 @@
 #include <ArticulationMapFile.h>
 #include <ProjectFile.h>
+#include <ms/model/Takes.h>
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/model/Harmony.h>
 #include <ms/model/Lyrics.h>
@@ -1732,4 +1733,46 @@ TEST_CASE ("Mr Limiter factory preset state and automation lanes survive project
     CHECK (legacyLim.params.at ("ceiling") == Catch::Approx (-0.7f));
     CHECK (legacyLim.params.at ("gain") == Catch::Approx (3.0f));
     CHECK (legacyLim.params.at ("release") == Catch::Approx (85.0f));
+}
+
+TEST_CASE ("P3-D02 + P3-F02: TakeGroup locks, exclusions and alternate comps survive save/reopen while legacy files load cleanly",
+           "[songfile][takes][p3-d02][p3-f02]")
+{
+    model::Project original;
+    const auto track = original.addTrack ("Vocal", model::TrackKind::audio);
+    auto makeClip = [] (double start, double len, const char* file)
+    {
+        model::Clip c;
+        c.kind = model::ClipKind::audio;
+        c.startBeat = start;
+        c.lengthBeats = len;
+        c.audioFile = file;
+        return c;
+    };
+    model::Take t1 { model::invalidId, "Take 1", { makeClip (0.0, 8.0, "/tmp/v1.wav") } };
+    model::Take t2 { model::invalidId, "Take 2", { makeClip (0.0, 8.0, "/tmp/v2.wav") } };
+    const auto gid = model::addTakes (original, track, 0.0, 8.0, { t1, t2 });
+    auto* grp = model::findTakeGroup (original, track, gid);
+    REQUIRE (grp != nullptr);
+    const auto id1 = grp->takes[0].id;
+    const auto id2 = grp->takes[1].id;
+    REQUIRE (model::toggleCompLock (original, track, gid, 0.0, 4.0));
+    REQUIRE (model::setTakeExcluded (original, track, gid, id2, true));
+    REQUIRE (model::applyCompChoice (original, track, gid, 4.0, 8.0, id1, true, "Before assistant"));
+
+    const auto json = app::projectToJson (original);
+    model::Project reloaded;
+    REQUIRE (app::projectFromJson (json, reloaded).ok());
+    REQUIRE (reloaded.tracks.size() == 1);
+    REQUIRE (reloaded.tracks[0].takeGroups.size() == 1);
+    const auto& rg = reloaded.tracks[0].takeGroups[0];
+    REQUIRE (rg.takes.size() == 2);
+    REQUIRE (rg.lockedRanges.size() == 1);
+    CHECK (rg.lockedRanges[0].fromBeat == Catch::Approx (0.0));
+    CHECK (rg.lockedRanges[0].toBeat == Catch::Approx (4.0));
+    REQUIRE (rg.excludedTakes.size() == 1);
+    CHECK (rg.excludedTakes[0] == rg.takes[1].id);
+    REQUIRE (rg.alternateComps.size() == 1);
+    CHECK (rg.alternateComps[0].name == "Before assistant");
+    CHECK (model::activeCompTakeAt (rg, 4.0, 8.0) == rg.takes[0].id);
 }

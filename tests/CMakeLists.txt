@@ -141,6 +141,7 @@ add_executable(ms_dsp_tests
     dsp/StudioEqTests.cpp
     dsp/StudioEqPresetsTests.cpp
     dsp/AudioLogTests.cpp
+    dsp/CompAnalysisTests.cpp
     dsp/TempoDetectTests.cpp
     dsp/DynamicsTests.cpp
     dsp/SpaceTests.cpp

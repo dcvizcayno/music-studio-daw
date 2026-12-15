@@ -391,6 +391,22 @@ namespace ms::model
         Id takeId = invalidId;
     };
 
+    /** Locked beat range on a TakeGroup shared by Comp Assistant (P3-D02) and Punch Assistant (P3-F02). */
+    struct CompLock
+    {
+        [[nodiscard]] bool operator== (const CompLock&) const = default;
+        double fromBeat = 0.0, toBeat = 0.0;
+    };
+
+    /** Named alternate comp snapshot stored non-destructively inside a TakeGroup (P3-D02 / P3-F02). */
+    struct CompVersion
+    {
+        [[nodiscard]] bool operator== (const CompVersion&) const = default;
+        Id id = invalidId;
+        std::string name;
+        std::vector<CompSegment> comp;
+    };
+
     /** Takes recorded over one range of a track, and the comp built from them: the
         track plays the comp's pieces (clips with takeGroup set), the takes stay for
         swapping. */
@@ -400,7 +416,10 @@ namespace ms::model
         Id id = invalidId;
         double fromBeat = 0.0, toBeat = 0.0;
         std::vector<Take> takes;
-        std::vector<CompSegment> comp;   ///< sorted, not overlapping, inside the range
+        std::vector<CompSegment> comp;           ///< sorted, not overlapping, inside the range
+        std::vector<CompLock> lockedRanges;      ///< shared locks respected by Comp & Punch Assistants
+        std::vector<Id> excludedTakes;           ///< takes excluded from Comp Assistant recommendations
+        std::vector<CompVersion> alternateComps; ///< reversible alternate comp versions (A/B & backup)
 
         [[nodiscard]] const Take* findTake (Id) const noexcept;
     };

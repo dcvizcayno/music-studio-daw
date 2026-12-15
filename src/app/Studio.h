@@ -496,6 +496,28 @@ namespace ms::app
         void setPunchRolls (int preRollBars, int postRollBars);
         [[nodiscard]] int preRollBars() const noexcept { return preRoll; }
         [[nodiscard]] int postRollBars() const noexcept { return postRoll; }
+
+        // Punch Assistant session (P3-F02): reuses existing punch, pre-roll, count-in, and latency path.
+        struct PunchSession
+        {
+            bool active = false;
+            model::Id trackId = model::invalidId;
+            model::Id groupId = model::invalidId;
+            double fromBeat = 0.0;
+            double toBeat = 0.0;
+            model::Id candidateTakeId = model::invalidId;
+        };
+        [[nodiscard]] const PunchSession& punchSession() const noexcept { return punchState; }
+        /** Stages a punch range from Comp Assistant or manual selection. NEVER starts recording. */
+        void preparePunchSession (model::Id trackId, model::Id groupId, double fromBeat, double toBeat);
+        /** Validates locks/input, applies clamped pre-roll & punch range, and invokes existing toggleRecord(). */
+        core::Result startConfirmedPunchRecord();
+        /** Commits candidateTakeId into the approved punch span (one undo step, preserving old comp). */
+        bool keepPunchTake();
+        /** Keeps the punch range and old comp intact for another explicit Record press. */
+        void retryPunchTake();
+        /** Leaves the old comp untouched and closes the Punch Assistant review state. */
+        void cancelPunchSession (bool discardUnkeptTake = false);
         /** Moves recorded audio earlier (positive) or later (negative), on top of the latency the
             driver reports, in milliseconds (-500..500). */
         void setRecordOffsetMs (double ms);
@@ -944,5 +966,8 @@ namespace ms::app
         juce::String lastInputHistoryDeviceKey;
         void applyInputHistory();
         void pollInputHistory();
+
+        // Punch Assistant session (P3-F02)
+        PunchSession punchState;
     };
 }

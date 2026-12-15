@@ -2490,6 +2490,87 @@ namespace ms::app
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
+    void Studio::preparePunchSession (model::Id trackId, model::Id groupId, double fromBeat, double toBeat)
+    {
+        punchState.active = (trackId != model::invalidId && groupId != model::invalidId);
+        punchState.trackId = trackId;
+        punchState.groupId = groupId;
+        punchState.fromBeat = std::max (0.0, std::min (fromBeat, toBeat));
+        punchState.toBeat = std::max (punchState.fromBeat, std::max (fromBeat, toBeat));
+        punchState.candidateTakeId = model::invalidId;
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    core::Result Studio::startConfirmedPunchRecord()
+    {
+        if (isRecording())
+            return core::Result::failure ("Recording is already running.");
+        if (! punchState.active)
+            return core::Result::failure ("Select a punch range in Takes first.");
+        auto* track = song.findTrack (punchState.trackId);
+        auto* grp = model::findTakeGroup (song, punchState.trackId, punchState.groupId);
+        if (track == nullptr || grp == nullptr)
+            return core::Result::failure ("The punch target track or take group no longer exists.");
+
+        const auto check = model::validatePunchRange (song, *grp, punchState.fromBeat, punchState.toBeat, preRoll);
+        if (! check.valid)
+            return core::Result::failure (check.reason);
+        if (track->input.none())
+            return core::Result::failure ("Choose a valid audio input for this track before recording.");
+
+        punch = true;
+        song.loopEnabled = false;
+        song.loopStartBeat = check.clampedFromBeat;
+        song.loopEndBeat = check.clampedToBeat;
+        selectTrack (track->id);
+        for (auto& t : song.tracks)
+            t.armed = (t.id == track->id);
+        changed();
+
+        toggleRecord();
+        if (! isRecording())
+            return core::Result::failure (message.toStdString());
+        return core::Result::success();
+    }
+
+    bool Studio::keepPunchTake()
+    {
+        if (! punchState.active || punchState.candidateTakeId == model::invalidId)
+            return false;
+        const auto before = song;
+        if (! model::applyCompChoice (song, punchState.trackId, punchState.groupId,
+                                      punchState.fromBeat, punchState.toBeat, punchState.candidateTakeId,
+                                      true, "Before punch"))
+            return false;
+        checkpointFrom (before);
+        punchState = {};
+        setMessage ("Kept punch replacement in comp (old comp saved as 'Before punch')");
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+        return true;
+    }
+
+    void Studio::retryPunchTake()
+    {
+        if (! punchState.active)
+            return;
+        punchState.candidateTakeId = model::invalidId;
+        setMessage ("Punch range preserved — confirm input and press Record to retry");
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::cancelPunchSession (bool discardUnkeptTake)
+    {
+        if (discardUnkeptTake && punchState.active && punchState.candidateTakeId != model::invalidId)
+        {
+            const auto before = song;
+            if (model::deleteTake (song, punchState.trackId, punchState.groupId, punchState.candidateTakeId))
+                checkpointFrom (before);
+        }
+        punchState = {};
+        setMessage ("Punch cancelled — previous comp preserved");
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
     void Studio::setRecordOffsetMs (double ms)
     {
         recordOffset = std::isfinite (ms) ? std::clamp (ms, -500.0, 500.0) : 0.0;
@@ -2827,6 +2908,24 @@ namespace ms::app
         }
         const auto count = static_cast<int> (takes.size());
 
+        // Punch Assistant (P3-F02): append new take into existing group WITHOUT replacing active comp
+        // until the singer explicitly clicks Keep!
+        if (punchState.active && punchState.trackId == trackId && ! takes.empty())
+        {
+            auto take = std::move (takes.front());
+            take.name = "Punch " + std::to_string (firstNumber);
+            const auto added = model::addTakePreservingComp (song, trackId, from, to, std::move (take));
+            changed();
+            selectTrack (trackId);
+            if (added.takeId != model::invalidId)
+            {
+                punchState.groupId = added.groupId;
+                punchState.candidateTakeId = added.takeId;
+                setMessage ("Punch take recorded — use Compare, Retry, Keep or Cancel in Takes (existing comp preserved)");
+            }
+            return;
+        }
+
         // Audio takes replace plain audio the track had in the range (the files stay; undo restores it).
         if (! audioPasses.empty())
             model::clearAudioRange (song, trackId, from, to);
@@ -3097,6 +3196,7 @@ namespace ms::app
         audio.projectPlayer().clearVocalRiderPreview();
         audio.projectPlayer().stop();
         clearInputHistory();   // P3-F01: clear volatile microphone history on project close/switch
+        punchState = {};       // P3-F02: reset pending punch assistant review on project switch
         song = std::move (p);
         chats = chatsForSong.isArray() ? chatsForSong : juce::var();
         ++generation;
