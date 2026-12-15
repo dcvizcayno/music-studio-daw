@@ -15,7 +15,7 @@ endif()
 ms_enable_warnings(ms_setup)
 
 # Offline export (formats, stems, normalizing, Release Check), separate so tests can use it.
-add_library(ms_export STATIC Export.cpp PdfWriter.cpp MixAnalysis.cpp MasterAnalysis.cpp FrequencyAnalysis.cpp VocalRiderOffline.cpp VocalHarmonyService.cpp DawProjectExchange.cpp)
+add_library(ms_export STATIC Export.cpp PdfWriter.cpp MixAnalysis.cpp MasterAnalysis.cpp FrequencyAnalysis.cpp VocalRiderOffline.cpp VocalHarmonyService.cpp DawProjectExchange.cpp PlayableInstrument.cpp)
 target_include_directories(ms_export PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_export PUBLIC ms_engine_juce ms_audioedit ms_dsp ms_model ms_core ms_juce)
 ms_enable_warnings(ms_export)
@@ -129,6 +129,7 @@ target_sources(MusicStudio PRIVATE
     views/MrAmpView.cpp
     views/MrAutoPitchView.cpp
     views/VocalPitchEditorView.cpp
+    views/PlayableInstrumentView.cpp
     views/VocalHarmonyView.cpp
     views/MrDenoiseView.cpp
     views/MrDoublerView.cpp

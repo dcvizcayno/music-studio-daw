@@ -47,6 +47,8 @@ namespace ms::model::files
         for (auto& i : p.instruments)
         {
             visitPath (i.sampler.file, visit);
+            for (auto& z : i.sampler.zones)
+                visitPath (z.file, visit);
             visitPath (i.soundFont, visit);
         }
         visitTracks (p.tracks, visit);

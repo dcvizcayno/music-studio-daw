@@ -44,6 +44,7 @@
 #include "views/MrVocalRiderView.h"
 #include "DawProjectExchange.h"
 #include "views/MrAmpView.h"
+#include "views/PlayableInstrumentView.h"
 #include "views/StudioEqView.h"
 #include "views/VocalHarmonyView.h"
 #include "views/VocalPitchEditorView.h"
@@ -303,6 +304,10 @@ namespace ms::app
         {
             pianoRoll.showInstrument (instrument);
             showDock (Dock::pianoRoll);
+        };
+        rack.onOpenPlayableInstrument = [this] (model::Id instrument)
+        {
+            openPlayableInstrument (instrument);
         };
         arrangement.onOpenTakes = [this] { showDock (Dock::takes); };
         arrangement.onOpenChords = [this] { showDock (Dock::chords); };
@@ -1382,6 +1387,19 @@ namespace ms::app
                                   d.content.setOwned (content);
                                   d.launchAsync();
                               });
+    }
+
+    void MainComponent::openPlayableInstrument (model::Id instrumentId)
+    {
+        juce::DialogWindow::LaunchOptions d;
+        d.dialogTitle = "Playable Instrument & Auto-Sampler";
+        d.dialogBackgroundColour = ui::colour::panel;
+        d.useNativeTitleBar = true;
+        d.resizable = true;
+        auto* view = new PlayableInstrumentView (studio, instrumentId);
+        view->setSize (PlayableInstrumentView::defaultWidth, PlayableInstrumentView::defaultHeight);
+        d.content.setOwned (view);
+        d.launchAsync();
     }
 
     void MainComponent::saveTemplate()
@@ -5211,6 +5229,45 @@ namespace ms::app
                 removeChildComponent (&view);
             }
             setLook (lookBefore, false);
+        }
+
+        // F09 · Create a Playable Instrument (ADR-0161): Key & Velocity mapping editor with soft/hard layers, RR, release & auto-sampler.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            studio.project() = model::Project();
+            const auto instId = studio.project().addInstrument ("Felt Piano (Multi-Zone)", model::InstrumentKind::sampler);
+            if (auto* inst = studio.project().findInstrument (instId))
+            {
+                inst->sampler.oneShot = false;
+                inst->sampler.zones = {
+                    { "felt_C2_soft_rr1.wav",  36, 24, 47,  1,  64, 1, false, 0.0f, 0.0f },
+                    { "felt_C2_soft_rr2.wav",  36, 24, 47,  1,  64, 1, false, 0.0f, 0.0f },
+                    { "felt_C2_hard.wav",      36, 24, 47, 65, 127, 0, false, 0.0f, 0.0f },
+                    { "felt_C4_soft_rr1.wav",  60, 48, 71,  1,  64, 1, false, 0.0f, 0.0f },
+                    { "felt_C4_hard.wav",      60, 48, 71, 65, 127, 0, false, 0.0f, 0.0f },
+                    { "felt_C6_soft.wav",      84, 72, 96,  1,  64, 0, false, 0.0f, 0.0f },
+                    { "felt_C6_hard.wav",      84, 72, 96, 65, 127, 0, false, 0.0f, 0.0f },
+                    { "felt_key_release.wav",  60, 24, 96,  1, 127, 0, true,  -3.0f, 0.0f }
+                };
+            }
+            (void) studio.project().addInstrument ("Studio Synth Keys", model::InstrumentKind::synth);
+            studio.changed();
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                PlayableInstrumentView view (studio, instId);
+                view.setSize (PlayableInstrumentView::defaultWidth, PlayableInstrumentView::defaultHeight);
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot (juce::String ("119-playable-instrument-") + id);
+                removeChildComponent (&view);
+            }
+
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
         }
 
         if (offline)
