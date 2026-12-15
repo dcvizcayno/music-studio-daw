@@ -9,6 +9,8 @@ namespace ms::app
     {
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int toolbarHeight = 36;
+        constexpr int spectralBarHeight = 34;
+        constexpr int freqAxisWidth = 52;
         constexpr int rulerHeight = 20;
         constexpr int footerHeight = 22;
         constexpr double minViewSeconds = 0.01;
@@ -70,6 +72,77 @@ namespace ms::app
         });
         splitButton.setClickingTogglesState (false);
 
+        setup (spectralButton, "Toggle zoomable Spectrogram & Spectral Repair (F02)", [this]
+        {
+            spectralMode = ! spectralMode;
+            spectralButton.setToggleState (spectralMode, juce::dontSendNotification);
+            if (! spectralMode)
+                stopSpectralPreview();
+            resized();
+            updateButtons();
+            repaint();
+        });
+        spectralButton.setClickingTogglesState (false);
+
+        specToolBox.addItem ("Select: Rect", 1);
+        specToolBox.addItem ("Select: Freehand", 2);
+        specToolBox.setSelectedId (1, juce::dontSendNotification);
+        specToolBox.setTooltip ("Draw a rectangular or freehand time-frequency selection on the spectrogram");
+        specToolBox.onChange = [this]
+        {
+            specTool = specToolBox.getSelectedId() == 2 ? dsp::spectralRepair::SelectionShape::freehand
+                                                        : dsp::spectralRepair::SelectionShape::rectangle;
+        };
+        specToolBox.setWantsKeyboardFocus (false);
+        addAndMakeVisible (specToolBox);
+
+        specOpBox.addItem ("Op: Attenuate", 1);
+        specOpBox.addItem ("Op: Isolate", 2);
+        specOpBox.addItem ("Op: Repair (Interpolate)", 3);
+        specOpBox.setSelectedId (1, juce::dontSendNotification);
+        specOpBox.setTooltip ("Attenuate reduces selected bins; Isolate keeps them; Repair interpolates from clean neighbors");
+        specOpBox.onChange = [this] { stopSpectralPreview(); updateButtons(); };
+        specOpBox.setWantsKeyboardFocus (false);
+        addAndMakeVisible (specOpBox);
+
+        specAttenBox.addItem ("Amount: -6 dB", 6);
+        specAttenBox.addItem ("Amount: -12 dB", 12);
+        specAttenBox.addItem ("Amount: -24 dB", 24);
+        specAttenBox.addItem ("Amount: -36 dB", 36);
+        specAttenBox.addItem ("Amount: -48 dB", 48);
+        specAttenBox.setSelectedId (24, juce::dontSendNotification);
+        specAttenBox.setTooltip ("Attenuation depth for Attenuate / Isolate");
+        specAttenBox.onChange = [this] { stopSpectralPreview(); };
+        specAttenBox.setWantsKeyboardFocus (false);
+        addAndMakeVisible (specAttenBox);
+
+        specFeatherBox.addItem ("Feather: 0 ms", 1);
+        specFeatherBox.addItem ("Feather: 12 ms", 12);
+        specFeatherBox.addItem ("Feather: 30 ms", 30);
+        specFeatherBox.addItem ("Feather: 60 ms", 60);
+        specFeatherBox.setSelectedId (12, juce::dontSendNotification);
+        specFeatherBox.setTooltip ("Smooth time & frequency edge feathering to prevent boundary clicks");
+        specFeatherBox.onChange = [this] { stopSpectralPreview(); repaint(); };
+        specFeatherBox.setWantsKeyboardFocus (false);
+        addAndMakeVisible (specFeatherBox);
+
+        setup (specPreviewBtn, "Preview the spectral operation before applying (original audio stays untouched)", [this]
+        {
+            if (specPreviewActive && ! specPreviewRemoved)
+                stopSpectralPreview();
+            else
+                previewSpectral (false);
+        });
+        setup (specRemovedBtn, "Monitor ONLY the sound being removed (delta audition)", [this]
+        {
+            if (specPreviewActive && specPreviewRemoved)
+                stopSpectralPreview();
+            else
+                previewSpectral (true);
+        });
+        setup (specApplyBtn, "Apply the spectral repair non-destructively (new WAV, 1-step Undo)", [this] { applySpectral(); });
+        setup (specClearBtn, "Clear spectral selection and stop preview", [this] { clearSpectralSelection(); });
+
         snapBox.addItem ("Snap: off", 1);
         snapBox.addItem ("Snap: 1/4 beat", 2);
         snapBox.addItem ("Snap: 1/2 beat", 3);
@@ -101,6 +174,7 @@ namespace ms::app
 
     AudioEditorView::~AudioEditorView()
     {
+        stopSpectralPreview();
         studio.removeListener (this);
     }
 
@@ -128,6 +202,15 @@ namespace ms::app
         }
 
         const auto* c = clip();
+        // Invalidate stale spectral selection automatically if clip's audioFile changed
+        if (c == nullptr || (! specSelSourceFile.empty() && specSelSourceFile != c->audioFile))
+        {
+            stopSpectralPreview();
+            specSelLowHz = specSelHighHz = 0.0f;
+            specPolygon.clear();
+            specSelSourceFile.clear();
+            specSelRevision = 0;
+        }
         const auto length = clipSeconds();
         selFrom = juce::jlimit (0.0, length, selFrom);
         selTo = juce::jlimit (0.0, length, selTo);
@@ -181,8 +264,55 @@ namespace ms::app
         for (auto* comp : std::initializer_list<juce::Component*> { &cutButton, &copyButton, &pasteButton, &deleteButton, &silenceButton,
                                                                     &cropButton, &fadeInButton, &fadeOutButton, &normalizeButton,
                                                                     &reverseButton, &invertButton, &gainButton, &fitButton, &curveBox,
-                                                                    &processButton, &clipButton, &playButton, &splitButton, &snapBox })
+                                                                    &processButton, &clipButton, &playButton, &splitButton, &spectralButton, &snapBox })
             comp->setVisible (c != nullptr);
+
+        const bool showSpec = (c != nullptr && spectralMode);
+        const bool hasSpecSel = editable && hasSpectralSelection();
+        for (auto* comp : std::initializer_list<juce::Component*> { &specToolBox, &specOpBox, &specAttenBox, &specFeatherBox,
+                                                                    &specPreviewBtn, &specRemovedBtn, &specApplyBtn, &specClearBtn })
+            comp->setVisible (showSpec);
+        specAttenBox.setEnabled (showSpec && specOpBox.getSelectedId() != 3);
+        specPreviewBtn.setEnabled (showSpec && hasSpecSel);
+        specRemovedBtn.setEnabled (showSpec && hasSpecSel);
+        specApplyBtn.setEnabled (showSpec && hasSpecSel);
+        specClearBtn.setEnabled (showSpec && (hasSpecSel || specPreviewActive));
+        specPreviewBtn.setButtonText (specPreviewActive && ! specPreviewRemoved ? "Stop Prev" : "Preview");
+        specRemovedBtn.setButtonText (specPreviewActive && specPreviewRemoved ? "Stop Rem" : "Removed");
+    }
+
+    bool AudioEditorView::hasSpectralSelection() const noexcept
+    {
+        const auto* c = clip();
+        if (c == nullptr || (! specSelSourceFile.empty() && specSelSourceFile != c->audioFile))
+            return false;
+        if (specTool == dsp::spectralRepair::SelectionShape::freehand && specPolygon.size() >= 3)
+            return true;
+        return hasRange() && std::abs (specSelHighHz - specSelLowHz) > 5.0f;
+    }
+
+    void AudioEditorView::openSpectralRepairForPreview (double fromSeconds, double toSeconds, float lowHz, float highHz)
+    {
+        spectralMode = true;
+        spectralButton.setToggleState (true, juce::dontSendNotification);
+        specTool = dsp::spectralRepair::SelectionShape::rectangle;
+        specToolBox.setSelectedId (1, juce::dontSendNotification);
+        selFrom = std::min (fromSeconds, toSeconds);
+        selTo = std::max (fromSeconds, toSeconds);
+        specSelLowHz = std::min (lowHz, highHz);
+        specSelHighHz = std::max (lowHz, highHz);
+        specPolygon.clear();
+        if (const auto* c = clip())
+        {
+            specSelSourceFile = c->audioFile;
+            specSelRevision = studio.project().revision();
+        }
+        specStatus = "Rect " + juce::String (selFrom, 2) + "-" + juce::String (selTo, 2) + " s | "
+                     + juce::String (juce::roundToInt (specSelLowHz)) + "-" + juce::String (juce::roundToInt (specSelHighHz)) + " Hz";
+        resized();
+        rebuildSpectrogramImage();
+        updateButtons();
+        repaint();
     }
 
     bool AudioEditorView::hasRange() const noexcept
@@ -202,6 +332,8 @@ namespace ms::app
     {
         viewStart = 0.0;
         viewLength = std::max (minViewSeconds, clipSeconds());
+        specMinHz = 40.0f;
+        specMaxHz = 20000.0f;
     }
 
     juce::Rectangle<int> AudioEditorView::toolbarArea() const
@@ -209,11 +341,45 @@ namespace ms::app
         return getLocalBounds().withTrimmedTop (headerBarHeight).removeFromTop (toolbarHeight);
     }
 
+    juce::Rectangle<int> AudioEditorView::spectralBarArea() const
+    {
+        if (! spectralMode)
+            return {};
+        return getLocalBounds().withTrimmedTop (headerBarHeight + toolbarHeight).removeFromTop (spectralBarHeight);
+    }
+
+    juce::Rectangle<int> AudioEditorView::freqAxisArea() const
+    {
+        if (! spectralMode)
+            return {};
+        const auto top = headerBarHeight + toolbarHeight + spectralBarHeight + rulerHeight;
+        return getLocalBounds().withTrimmedTop (top).withTrimmedBottom (footerHeight)
+                               .reduced (space::lg, 0).removeFromLeft (freqAxisWidth);
+    }
+
     juce::Rectangle<int> AudioEditorView::waveArea() const
     {
-        return getLocalBounds().withTrimmedTop (headerBarHeight + toolbarHeight + rulerHeight)
-                               .withTrimmedBottom (footerHeight)
-                               .reduced (space::lg, 0);
+        const auto extraTop = spectralMode ? spectralBarHeight : 0;
+        auto r = getLocalBounds().withTrimmedTop (headerBarHeight + toolbarHeight + extraTop + rulerHeight)
+                                 .withTrimmedBottom (footerHeight)
+                                 .reduced (space::lg, 0);
+        if (spectralMode)
+            r.removeFromLeft (freqAxisWidth);
+        return r;
+    }
+
+    float AudioEditorView::yToHz (float y) const
+    {
+        const auto area = waveArea();
+        const float normY = (y - static_cast<float> (area.getY())) / static_cast<float> (std::max (1, area.getHeight()));
+        return dsp::spectralRepair::normYToHz (normY, specMinHz, specMaxHz);
+    }
+
+    float AudioEditorView::hzToY (float hz) const
+    {
+        const auto area = waveArea();
+        const float normY = dsp::spectralRepair::hzToNormY (hz, specMinHz, specMaxHz);
+        return static_cast<float> (area.getY()) + normY * static_cast<float> (area.getHeight());
     }
 
     double AudioEditorView::xToSeconds (float x) const
@@ -276,72 +442,139 @@ namespace ms::app
                         juce::Justification::centredLeft);
         }
 
-        // The waveform (the file as it is, before clip gain and clip fades).
+        // The waveform or zoomable spectrogram (F02, ADR-0153).
         model::Track* owner = nullptr;
         (void) song.findClip (clipId, &owner);
         const auto tint = owner != nullptr ? contentColour (owner->colour) : colour::accent;
         g.setColour (colour::raised);
         g.fillRect (area);
-        g.setColour (colour::hairline);
-        if (! splitChannels)
-            g.fillRect (areaF.getX(), areaF.getCentreY(), areaF.getWidth(), 1.0f);
 
-        if (const auto asset = studio.player().loadAudio (c->audioFile))
+        if (spectralMode)
         {
-            auto view = *c;
-            view.audioOffsetSeconds = c->audioOffsetSeconds + viewStart;
-            view.lengthBeats = viewLength * song.tempoAt (c->startBeat) / 60.0;
-            view.gain = 1.0f;
-            if (splitChannels && asset->buffer.getNumChannels() > 1)
-                drawChannels (g, *c, areaF, tint);
+            g.setColour (colour::hairline);
+            g.fillRect (spectralBarArea().removeFromBottom (1));
+
+            // Draw logarithmic frequency axis along left edge
+            const auto fAxis = freqAxisArea();
+            g.setColour (colour::panel);
+            g.fillRect (fAxis);
+            g.setColour (colour::hairline);
+            g.drawVerticalLine (fAxis.getRight() - 1, static_cast<float> (fAxis.getY()), static_cast<float> (fAxis.getBottom()));
+            g.setFont (monoFont (type::caption));
+            for (const float hz : { 50.0f, 100.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f })
+            {
+                if (hz < specMinHz * 1.02f || hz > specMaxHz * 0.98f)
+                    continue;
+                const float y = hzToY (hz);
+                g.setColour (colour::gridBar.withAlpha (0.45f));
+                g.drawHorizontalLine (juce::roundToInt (y), areaF.getX(), areaF.getRight());
+                g.setColour (colour::textFaint);
+                const auto lbl = hz >= 1000.0f ? juce::String (hz / 1000.0f, hz >= 10000.0f ? 0 : 1) + "k"
+                                               : juce::String (juce::roundToInt (hz));
+                g.drawText (lbl, juce::Rectangle<int> (fAxis.getX(), juce::roundToInt (y) - 7, fAxis.getWidth() - 6, 14),
+                            juce::Justification::centredRight, false);
+            }
+
+            rebuildSpectrogramImage();
+            if (specImage.isValid())
+                g.drawImage (specImage, areaF, juce::RectanglePlacement::stretchToFit);
+
+            // Draw spectral selection (Rect or Freehand polygon)
+            if (specTool == dsp::spectralRepair::SelectionShape::freehand && specPolygon.size() >= 2)
+            {
+                juce::Path polyPath;
+                for (size_t i = 0; i < specPolygon.size(); ++i)
+                {
+                    const float px = secondsToX (specPolygon[i].first);
+                    const float py = hzToY (specPolygon[i].second);
+                    if (i == 0) polyPath.startNewSubPath (px, py);
+                    else polyPath.lineTo (px, py);
+                }
+                if (specPolygon.size() >= 3)
+                    polyPath.closeSubPath();
+                g.setColour ((specPreviewRemoved ? colour::warning : colour::accent).withAlpha (0.24f));
+                g.fillPath (polyPath);
+                g.setColour (specPreviewRemoved ? colour::warning : colour::accent);
+                g.strokePath (polyPath, juce::PathStrokeType (1.8f));
+            }
+            else if (hasRange() && std::abs (specSelHighHz - specSelLowHz) > 5.0f)
+            {
+                const float x0 = std::clamp (secondsToX (selFrom), areaF.getX(), areaF.getRight());
+                const float x1 = std::clamp (secondsToX (selTo), areaF.getX(), areaF.getRight());
+                const float yTop = std::clamp (hzToY (specSelHighHz), areaF.getY(), areaF.getBottom());
+                const float yBot = std::clamp (hzToY (specSelLowHz), areaF.getY(), areaF.getBottom());
+                const auto rect = juce::Rectangle<float> (std::min (x0, x1), std::min (yTop, yBot),
+                                                          std::max (2.0f, std::abs (x1 - x0)),
+                                                          std::max (2.0f, std::abs (yBot - yTop)));
+                g.setColour ((specPreviewRemoved ? colour::warning : colour::accent).withAlpha (0.22f));
+                g.fillRect (rect);
+                g.setColour (specPreviewRemoved ? colour::warning : colour::accent);
+                g.drawRect (rect, 1.8f);
+            }
+        }
+        else
+        {
+            g.setColour (colour::hairline);
+            if (! splitChannels)
+                g.fillRect (areaF.getX(), areaF.getCentreY(), areaF.getWidth(), 1.0f);
+
+            if (const auto asset = studio.player().loadAudio (c->audioFile))
+            {
+                auto view = *c;
+                view.audioOffsetSeconds = c->audioOffsetSeconds + viewStart;
+                view.lengthBeats = viewLength * song.tempoAt (c->startBeat) / 60.0;
+                view.gain = 1.0f;
+                if (splitChannels && asset->buffer.getNumChannels() > 1)
+                    drawChannels (g, *c, areaF, tint);
+                else
+                {
+                    WaveformOptions wf;
+                    wf.applyEnvelope = false;
+                    wf.showClipCaps = false;
+                    wf.splitStereo = false;
+                    drawWaveform (g, *asset, view, song.tempoAt (c->startBeat), areaF.reduced (0.0f, 6.0f), tint, wf);
+                }
+
+                // Past the end of the recording: nothing plays there.
+                const auto fileEnd = asset->lengthSeconds() - c->audioOffsetSeconds;
+                if (! c->loop && fileEnd < viewStart + viewLength)
+                {
+                    const auto x = std::max (areaF.getX(), secondsToX (fileEnd));
+                    g.setColour (colour::canvas.withAlpha (0.6f));
+                    g.fillRect (juce::Rectangle<float> (x, areaF.getY(), areaF.getRight() - x, areaF.getHeight()));
+                }
+            }
             else
             {
-                WaveformOptions wf;
-                wf.applyEnvelope = false;
-                wf.showClipCaps = false;
-                wf.splitStereo = false;
-                drawWaveform (g, *asset, view, song.tempoAt (c->startBeat), areaF.reduced (0.0f, 6.0f), tint, wf);
+                g.setColour (colour::warning);
+                g.setFont (font (type::body));
+                g.drawFittedText ("The recording for this clip is missing.", area.reduced (space::lg), juce::Justification::centred, 2);
             }
 
-            // Past the end of the recording: nothing plays there.
-            const auto fileEnd = asset->lengthSeconds() - c->audioOffsetSeconds;
-            if (! c->loop && fileEnd < viewStart + viewLength)
+            // Selection or cursor.
+            if (hasRange())
             {
-                const auto x = std::max (areaF.getX(), secondsToX (fileEnd));
-                g.setColour (colour::canvas.withAlpha (0.6f));
-                g.fillRect (juce::Rectangle<float> (x, areaF.getY(), areaF.getRight() - x, areaF.getHeight()));
-            }
-        }
-        else
-        {
-            g.setColour (colour::warning);
-            g.setFont (font (type::body));
-            g.drawFittedText ("The recording for this clip is missing.", area.reduced (space::lg), juce::Justification::centred, 2);
-        }
-
-        // Selection or cursor.
-        if (hasRange())
-        {
-            const auto x0 = std::max (areaF.getX(), secondsToX (selFrom));
-            const auto x1 = std::min (areaF.getRight(), secondsToX (selTo));
-            if (x1 > x0)
-            {
-                g.setColour (colour::accentSoft);
-                g.fillRect (juce::Rectangle<float> (x0, areaF.getY(), x1 - x0, areaF.getHeight()));
-            }
-            g.setColour (colour::accent);
-            for (const auto x : { secondsToX (selFrom), secondsToX (selTo) })
-                if (x >= areaF.getX() && x <= areaF.getRight())
-                    g.fillRect (x - 0.5f, areaF.getY(), 1.5f, areaF.getHeight());
-        }
-        else
-        {
-            const auto x = secondsToX (selFrom);
-            if (x >= areaF.getX() && x <= areaF.getRight())
-            {
+                const auto x0 = std::max (areaF.getX(), secondsToX (selFrom));
+                const auto x1 = std::min (areaF.getRight(), secondsToX (selTo));
+                if (x1 > x0)
+                {
+                    g.setColour (colour::accentSoft);
+                    g.fillRect (juce::Rectangle<float> (x0, areaF.getY(), x1 - x0, areaF.getHeight()));
+                }
                 g.setColour (colour::accent);
-                g.fillRect (x - 0.5f, areaF.getY(), 1.5f, areaF.getHeight());
-                g.fillRect (x - 4.0f, areaF.getY(), 8.0f, 2.0f);
+                for (const auto x : { secondsToX (selFrom), secondsToX (selTo) })
+                    if (x >= areaF.getX() && x <= areaF.getRight())
+                        g.fillRect (x - 0.5f, areaF.getY(), 1.5f, areaF.getHeight());
+            }
+            else
+            {
+                const auto x = secondsToX (selFrom);
+                if (x >= areaF.getX() && x <= areaF.getRight())
+                {
+                    g.setColour (colour::accent);
+                    g.fillRect (x - 0.5f, areaF.getY(), 1.5f, areaF.getHeight());
+                    g.fillRect (x - 4.0f, areaF.getY(), 8.0f, 2.0f);
+                }
             }
         }
 
@@ -357,13 +590,17 @@ namespace ms::app
         auto footer = getLocalBounds().removeFromBottom (footerHeight).reduced (space::lg, 0);
         g.setFont (monoFont (type::caption));
         g.setColour (colour::textDim);
-        const auto info = hasRange() ? "Selection " + formatSeconds (selFrom) + " to " + formatSeconds (selTo)
-                                           + "  (" + juce::String (selTo - selFrom, 3) + " s)"
-                                     : "Cursor " + formatSeconds (selFrom) + "   Clip " + formatSeconds (length);
+        const auto info = spectralMode && specStatus.isNotEmpty()
+                              ? specStatus
+                              : (hasRange() ? "Selection " + formatSeconds (selFrom) + " to " + formatSeconds (selTo)
+                                                  + "  (" + juce::String (selTo - selFrom, 3) + " s)"
+                                            : "Cursor " + formatSeconds (selFrom) + "   Clip " + formatSeconds (length));
         g.drawText (info, footer, juce::Justification::centredLeft);
         g.setFont (font (type::caption));
         g.setColour (colour::textFaint);
-        g.drawText ("Drag to select. Ctrl+wheel zooms. Edits keep the original recording, so Undo restores it.",
+        g.drawText (spectralMode
+                        ? "Drag to select time & frequency. Ctrl+wheel zooms time, Shift+wheel zooms Hz. Preview or monitor Removed before Apply."
+                        : "Drag to select. Ctrl+wheel zooms. Edits keep the original recording, so Undo restores it.",
                     footer, juce::Justification::centredRight);
     }
 
@@ -372,6 +609,8 @@ namespace ms::app
         auto bar = getLocalBounds().removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         fitButton.setBounds (bar.removeFromRight (56));
+        bar.removeFromRight (space::xs);
+        spectralButton.setBounds (bar.removeFromRight (76));
         bar.removeFromRight (space::xs);
         splitButton.setBounds (bar.removeFromRight (48));
         bar.removeFromRight (space::xs);
@@ -407,6 +646,25 @@ namespace ms::app
         gap();
         place (processButton, 78);
         place (clipButton, 56);
+
+        if (spectralMode)
+        {
+            auto sbar = spectralBarArea().reduced (space::lg, 4);
+            const auto placeS = [&sbar] (juce::Component& comp, int width)
+            {
+                comp.setBounds (sbar.removeFromLeft (width));
+                sbar.removeFromLeft (space::xs);
+            };
+            placeS (specToolBox, 132);
+            placeS (specOpBox, 176);
+            placeS (specAttenBox, 126);
+            placeS (specFeatherBox, 118);
+            sbar.removeFromLeft (space::sm);
+            placeS (specPreviewBtn, 76);
+            placeS (specRemovedBtn, 80);
+            placeS (specApplyBtn, 64);
+            placeS (specClearBtn, 56);
+        }
     }
 
     void AudioEditorView::mouseDown (const juce::MouseEvent& e)
@@ -458,7 +716,30 @@ namespace ms::app
         }
 
         const auto t = e.mods.isAltDown() ? xToSeconds (static_cast<float> (e.x)) : snapped (xToSeconds (static_cast<float> (e.x)));
-        if (e.mods.isShiftDown())
+        if (spectralMode)
+        {
+            stopSpectralPreview();
+            const float hz = yToHz (static_cast<float> (e.y));
+            if (const auto* c = clip())
+            {
+                specSelSourceFile = c->audioFile;
+                specSelRevision = studio.project().revision();
+            }
+            if (specTool == dsp::spectralRepair::SelectionShape::freehand)
+            {
+                specPolygon.clear();
+                specPolygon.emplace_back (t, hz);
+                anchor = selFrom = selTo = t;
+                specAnchorHz = specSelLowHz = specSelHighHz = hz;
+            }
+            else
+            {
+                anchor = selFrom = selTo = t;
+                specAnchorHz = specSelLowHz = specSelHighHz = hz;
+                specPolygon.clear();
+            }
+        }
+        else if (e.mods.isShiftDown())
         {
             selFrom = std::min (anchor, t);
             selTo = std::max (anchor, t);
@@ -477,8 +758,36 @@ namespace ms::app
         if (! dragging)
             return;
         const auto t = e.mods.isAltDown() ? xToSeconds (static_cast<float> (e.x)) : snapped (xToSeconds (static_cast<float> (e.x)));
-        selFrom = std::min (anchor, t);
-        selTo = std::max (anchor, t);
+        if (spectralMode)
+        {
+            const float hz = yToHz (static_cast<float> (e.y));
+            if (specTool == dsp::spectralRepair::SelectionShape::freehand)
+            {
+                if (specPolygon.empty() || std::abs (specPolygon.back().first - t) > 0.002
+                    || std::abs (specPolygon.back().second - hz) > 15.0f)
+                    specPolygon.emplace_back (t, hz);
+                selFrom = std::min (selFrom, t);
+                selTo = std::max (selTo, t);
+                specSelLowHz = std::min (specSelLowHz, hz);
+                specSelHighHz = std::max (specSelHighHz, hz);
+                specStatus = "Freehand " + juce::String (static_cast<int> (specPolygon.size())) + " pts | "
+                             + juce::String (selFrom, 2) + "-" + juce::String (selTo, 2) + " s";
+            }
+            else
+            {
+                selFrom = std::min (anchor, t);
+                selTo = std::max (anchor, t);
+                specSelLowHz = std::min (specAnchorHz, hz);
+                specSelHighHz = std::max (specAnchorHz, hz);
+                specStatus = "Rect " + juce::String (selFrom, 2) + "-" + juce::String (selTo, 2) + " s | "
+                             + juce::String (juce::roundToInt (specSelLowHz)) + "-" + juce::String (juce::roundToInt (specSelHighHz)) + " Hz";
+            }
+        }
+        else
+        {
+            selFrom = std::min (anchor, t);
+            selTo = std::max (anchor, t);
+        }
         updateButtons();
         repaint();
     }
@@ -505,6 +814,21 @@ namespace ms::app
         const auto length = clipSeconds();
         if (length <= 0.0)
             return;
+        if (spectralMode && e.mods.isShiftDown())
+        {
+            const float centerHz = yToHz (static_cast<float> (e.y));
+            const float factor = w.deltaY > 0 ? 0.8f : 1.25f;
+            const float loLog = std::log2 (specMinHz);
+            const float hiLog = std::log2 (specMaxHz);
+            const float cLog = std::log2 (std::clamp (centerHz, specMinHz, specMaxHz));
+            const float span = std::clamp ((hiLog - loLog) * factor, 1.0f, std::log2 (20000.0f / 40.0f));
+            const float frac = (cLog - loLog) / std::max (0.01f, hiLog - loLog);
+            float nLo = std::clamp (cLog - frac * span, std::log2 (40.0f), std::log2 (20000.0f) - span);
+            specMinHz = std::pow (2.0f, nLo);
+            specMaxHz = std::pow (2.0f, nLo + span);
+            repaint();
+            return;
+        }
         if (e.mods.isCommandDown() || e.mods.isCtrlDown())
         {
             const auto at = xToSeconds (static_cast<float> (e.x));
@@ -948,5 +1272,222 @@ namespace ms::app
                             std::max (1.0f, (std::min (1.0f, hi) - std::max (-1.0f, lo)) * half));
             }
         }
+    }
+
+    // F02 · Spectral Repair helpers (ADR-0153) ----------------------------------------
+    void AudioEditorView::rebuildSpectrogramImage()
+    {
+        const auto* c = clip();
+        const auto area = waveArea();
+        if (c == nullptr || area.getWidth() < 8 || area.getHeight() < 8)
+            return;
+
+        const int imgW = std::min (512, std::max (64, area.getWidth() / 2));
+        const int imgH = std::min (256, std::max (48, area.getHeight() / 2));
+        const auto lookId = currentLook().id;
+        if (specImage.isValid() && specCacheFile == c->audioFile
+            && std::abs (specCacheStart - viewStart) < 1.0e-5
+            && std::abs (specCacheLength - viewLength) < 1.0e-5
+            && std::abs (specCacheMinHz - specMinHz) < 0.5f
+            && std::abs (specCacheMaxHz - specMaxHz) < 0.5f
+            && specCacheW == imgW && specCacheH == imgH && specCacheLookId == lookId)
+            return;
+
+        const auto asset = studio.player().loadAudio (c->audioFile);
+        if (asset == nullptr || asset->buffer.getNumSamples() <= 0)
+        {
+            specImage = {};
+            return;
+        }
+
+        const auto* l = asset->buffer.getReadPointer (0);
+        const auto* r = asset->buffer.getNumChannels() > 1 ? asset->buffer.getReadPointer (1) : nullptr;
+        const auto grid = dsp::spectralRepair::computeSpectrogram (
+            l, r, asset->buffer.getNumSamples(), asset->sampleRate,
+            c->audioOffsetSeconds + viewStart, c->audioOffsetSeconds + viewStart + viewLength,
+            specMinHz, specMaxHz, imgW, imgH);
+
+        if (grid.db.empty())
+        {
+            specImage = {};
+            return;
+        }
+
+        // Theme-derived 5-stop spectrogram colour ramp (follows every look in docs/DESIGN.md)
+        const juce::Colour stops[5] {
+            colour::canvas,
+            colour::band1.interpolatedWith (colour::canvas, 0.35f),
+            colour::accent,
+            colour::warning,
+            colour::text
+        };
+
+        specImage = juce::Image (juce::Image::RGB, imgW, imgH, false);
+        juce::Image::BitmapData bmp (specImage, juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < imgH; ++y)
+        {
+            for (int x = 0; x < imgW; ++x)
+            {
+                const float db = grid.db[static_cast<size_t> (y) * static_cast<size_t> (imgW) + static_cast<size_t> (x)];
+                const float t = std::clamp ((db + 84.0f) / 78.0f, 0.0f, 1.0f);
+                const float scaled = t * 4.0f;
+                const int idx = std::clamp (static_cast<int> (std::floor (scaled)), 0, 3);
+                const float frac = scaled - static_cast<float> (idx);
+                bmp.setPixelColour (x, y, stops[idx].interpolatedWith (stops[idx + 1], frac));
+            }
+        }
+
+        specCacheFile = c->audioFile;
+        specCacheStart = viewStart;
+        specCacheLength = viewLength;
+        specCacheMinHz = specMinHz;
+        specCacheMaxHz = specMaxHz;
+        specCacheW = imgW;
+        specCacheH = imgH;
+        specCacheLookId = lookId;
+    }
+
+    dsp::spectralRepair::Request AudioEditorView::buildSpectralRequest (dsp::spectralRepair::Operation opOverride, bool useOverride) const
+    {
+        dsp::spectralRepair::Request req;
+        const int opId = specOpBox.getSelectedId();
+        const auto primaryOp = opId == 2 ? dsp::spectralRepair::Operation::isolate
+                             : (opId == 3 ? dsp::spectralRepair::Operation::repairInterpolate
+                                          : dsp::spectralRepair::Operation::attenuate);
+        req.operation = useOverride ? opOverride : primaryOp;
+        req.monitorTarget = primaryOp;
+        req.attenuationDb = static_cast<float> (std::max (6, specAttenBox.getSelectedId()));
+
+        const int fId = specFeatherBox.getSelectedId();
+        req.selection.featherTimeMs = fId <= 1 ? 0.0f : static_cast<float> (fId);
+        req.selection.featherOctaves = fId <= 1 ? 0.0f : (fId <= 12 ? 0.15f : (fId <= 30 ? 0.25f : 0.40f));
+        req.selection.shape = specTool;
+        req.selection.sourceFile = specSelSourceFile;
+        req.selection.sourceRevision = specSelRevision;
+        req.expectedRevision = studio.project().revision();
+
+        if (const auto* c = clip())
+        {
+            req.expectedSourceFile = c->audioFile;
+            const double off = c->audioOffsetSeconds;
+            req.selection.startSec = off + std::min (selFrom, selTo);
+            req.selection.endSec = off + std::max (selFrom, selTo);
+            req.selection.lowHz = std::min (specSelLowHz, specSelHighHz);
+            req.selection.highHz = std::max (specSelLowHz, specSelHighHz);
+            req.selection.polygon.clear();
+            for (const auto& [pt, phz] : specPolygon)
+                req.selection.polygon.emplace_back (off + pt, phz);
+        }
+        return req;
+    }
+
+    void AudioEditorView::stopSpectralPreview()
+    {
+        if (specPreviewActive)
+        {
+            specPreviewActive = false;
+            specPreviewRemoved = false;
+            studio.clearPitchTuneAudition();
+            if (specPreviewFile.existsAsFile())
+                specPreviewFile.deleteFile();
+            specPreviewFile = {};
+            updateButtons();
+            repaint();
+        }
+    }
+
+    void AudioEditorView::previewSpectral (bool removedOnly)
+    {
+        const auto* c = clip();
+        if (c == nullptr || ! hasSpectralSelection())
+        {
+            specStatus = "Select a time-frequency region on the spectrogram first.";
+            repaint();
+            return;
+        }
+        stopSpectralPreview();
+
+        const auto req = buildSpectralRequest (dsp::spectralRepair::Operation::removedSound, removedOnly);
+        juce::AudioBuffer<float> audio;
+        double rate = 0.0;
+        const juce::File srcFile (juce::String::fromUTF8 (c->audioFile.c_str()));
+        if (auto r = readAudioFile (srcFile, audio, rate); ! r.ok())
+        {
+            specStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+
+        juce::AudioBuffer<float> processed;
+        dsp::spectralRepair::Report rep;
+        if (auto r = applySpectralRepair (audio, rate, req, processed, &rep); ! r.ok())
+        {
+            specStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+
+        specPreviewFile = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                              .getNonexistentChildFile ("ms_spectral_preview", ".wav", false);
+        if (auto r = writeFloatWav (specPreviewFile, processed, rate); ! r.ok())
+        {
+            specStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+
+        specPreviewActive = true;
+        specPreviewRemoved = removedOnly;
+        engine::ProjectPlayer::PitchTuneAudition aud;
+        aud.clipId = clipId;
+        aud.fileOverride = specPreviewFile.getFullPathName().toStdString();
+        studio.setPitchTuneAudition (std::move (aud));
+        specStatus = (removedOnly ? "Monitoring REMOVED sound" : "Previewing repair")
+                     + juce::String (" | Atten ") + juce::String (rep.selectedAttenuationDb, 1) + " dB"
+                     + " | Edge step " + juce::String (rep.boundaryStepDb, 1) + " dB";
+        updateButtons();
+        repaint();
+    }
+
+    void AudioEditorView::applySpectral()
+    {
+        const auto* c = clip();
+        if (c == nullptr || ! hasSpectralSelection())
+        {
+            specStatus = "Select a time-frequency region on the spectrogram first.";
+            repaint();
+            return;
+        }
+        stopSpectralPreview();
+        const auto req = buildSpectralRequest (dsp::spectralRepair::Operation::attenuate, false);
+        dsp::spectralRepair::Report rep;
+        const auto res = studio.applySpectralRepair (clipId, req, false, &rep);
+        if (! res.ok())
+        {
+            specStatus = juce::String::fromUTF8 (res.message().c_str());
+            repaint();
+            return;
+        }
+        specStatus = juce::String::fromUTF8 (spectralOperationLabel (req).c_str())
+                     + " applied | Atten " + juce::String (rep.selectedAttenuationDb, 1) + " dB (Ctrl+Z undoes)";
+        specCacheFile.clear();
+        specSelLowHz = specSelHighHz = 0.0f;
+        specPolygon.clear();
+        specSelSourceFile.clear();
+        specSelRevision = 0;
+        refresh();
+    }
+
+    void AudioEditorView::clearSpectralSelection()
+    {
+        stopSpectralPreview();
+        selTo = selFrom;
+        specSelLowHz = specSelHighHz = 0.0f;
+        specPolygon.clear();
+        specSelSourceFile.clear();
+        specSelRevision = 0;
+        specStatus.clear();
+        updateButtons();
+        repaint();
     }
 }

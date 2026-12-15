@@ -249,6 +249,10 @@ namespace ms::app
         /** With `everyClipOfFile`, a length-keeping edit also moves the other clips that play
             the same file onto the edited copy (they keep their place). */
         core::Result editAudio (model::Id clipId, const AudioEditRequest&, bool everyClipOfFile = false);
+        /** F02 · Spectral Repair (ADR-0153): non-destructive copy-on-write spectral edit with 1-step Undo. */
+        core::Result applySpectralRepair (model::Id clipId, const dsp::spectralRepair::Request&,
+                                          bool everyClipOfFile = false,
+                                          dsp::spectralRepair::Report* reportOut = nullptr);
         /** How many other audio clips play this clip's file. */
         [[nodiscard]] int otherClipsUsingFile (model::Id clipId) const;
         /** Writes the clip gain or its fades into a new file and resets them (one undo step). */

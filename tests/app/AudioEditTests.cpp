@@ -505,3 +505,68 @@ TEST_CASE ("A clip keeps its newest processing steps (ADR-0087)", "[audioedit]")
     CHECK (c.processing.front() == "Step 4");
     CHECK (c.processing.back() == "Step 19");
 }
+
+TEST_CASE ("F02 Spectral Repair copy-on-write preserves original file across repeated undo and redo", "[audioedit][spectralRepair]")
+{
+    TempFolder temp;
+    constexpr double sr = 48000.0;
+    constexpr int total = static_cast<int> (sr * 1.5);
+    juce::AudioBuffer<float> orig (2, total);
+    for (int i = 0; i < total; ++i)
+    {
+        const double t = static_cast<double> (i) / sr;
+        const float base = 0.25f * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * 240.0 * t));
+        const float whistle = (t >= 0.5 && t <= 0.9)
+                                  ? 0.35f * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * 3600.0 * t))
+                                  : 0.0f;
+        orig.setSample (0, i, base + whistle);
+        orig.setSample (1, i, base + whistle);
+    }
+
+    const auto srcFile = temp.dir.getChildFile ("LeadTake.wav");
+    REQUIRE (app::writeFloatWav (srcFile, orig, sr).ok());
+    const auto editsDir = temp.dir.getChildFile ("Edits");
+
+    model::Clip clip = clipFor (srcFile, 0.0, 1.5);
+    const auto originalClip = clip;
+
+    dsp::spectralRepair::Request req;
+    req.operation = dsp::spectralRepair::Operation::attenuate;
+    req.attenuationDb = 30.0f;
+    req.selection.startSec = 0.48;
+    req.selection.endSec = 0.92;
+    req.selection.lowHz = 3200.0f;
+    req.selection.highHz = 4000.0f;
+    req.selection.sourceFile = clip.audioFile;
+
+    dsp::spectralRepair::Report rep;
+    juce::File written;
+    REQUIRE (app::editAudioClipSpectral (clip, req, editsDir, &rep, &written).ok());
+    REQUIRE (rep.ok);
+    REQUIRE (written.existsAsFile());
+    REQUIRE (clip.audioFile != originalClip.audioFile);
+    REQUIRE (app::spectralOperationLabel (req) == "Spectral attenuate -30 dB");
+
+    // Verify stale selection against old file is rejected after first edit
+    REQUIRE_FALSE (app::editAudioClipSpectral (clip, req, editsDir).ok());
+
+    // Repeated undo / redo restores exact original audio bit-for-bit
+    const auto editedClip = clip;
+    for (int cycle = 0; cycle < 3; ++cycle)
+    {
+        clip = originalClip; // Undo
+        juce::AudioBuffer<float> back;
+        double backSr = 0.0;
+        REQUIRE (app::readAudioFile (juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())), back, backSr).ok());
+        REQUIRE (backSr == sr);
+        REQUIRE (back.getNumChannels() == 2);
+        REQUIRE (back.getNumSamples() == total);
+        for (int i = 0; i < total; ++i)
+        {
+            REQUIRE (back.getSample (0, i) == orig.getSample (0, i));
+            REQUIRE (back.getSample (1, i) == orig.getSample (1, i));
+        }
+        clip = editedClip; // Redo
+        REQUIRE (juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())).existsAsFile());
+    }
+}

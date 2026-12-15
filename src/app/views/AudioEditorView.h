@@ -2,6 +2,8 @@
 
 #include "ViewUtils.h"
 
+#include <ms/dsp/SpectralRepair.h>
+
 namespace ms::app
 {
     /** The audio clip editor: the selected audio clip's sound as a large waveform.
@@ -27,6 +29,8 @@ namespace ms::app
 
         /** Selects a range in seconds from the clip's start (for screenshots and tests). */
         void setSelection (double fromSeconds, double toSeconds);
+        /** Opens Spectral Repair spectrogram mode with a rectangular selection (for screenshots and tests). */
+        void openSpectralRepairForPreview (double fromSeconds, double toSeconds, float lowHz, float highHz);
 
     private:
         void projectChanged() override { refresh(); }
@@ -39,9 +43,20 @@ namespace ms::app
         [[nodiscard]] double clipSeconds() const;
         [[nodiscard]] juce::Rectangle<int> waveArea() const;
         [[nodiscard]] juce::Rectangle<int> toolbarArea() const;
+        [[nodiscard]] juce::Rectangle<int> spectralBarArea() const;
+        [[nodiscard]] juce::Rectangle<int> freqAxisArea() const;
         [[nodiscard]] double xToSeconds (float x) const;
         [[nodiscard]] float secondsToX (double seconds) const;
+        [[nodiscard]] float yToHz (float y) const;
+        [[nodiscard]] float hzToY (float hz) const;
         [[nodiscard]] bool hasRange() const noexcept;
+        [[nodiscard]] bool hasSpectralSelection() const noexcept;
+        [[nodiscard]] dsp::spectralRepair::Request buildSpectralRequest (dsp::spectralRepair::Operation opOverride, bool useOverride) const;
+        void rebuildSpectrogramImage();
+        void previewSpectral (bool removedOnly);
+        void stopSpectralPreview();
+        void applySpectral();
+        void clearSpectralSelection();
 
         void run (AudioEdit op, float amount = 0.0f);
         void cut();
@@ -83,8 +98,35 @@ namespace ms::app
                          fadeInButton { "Fade in" }, fadeOutButton { "Fade out" },
                          normalizeButton { "Normalize" }, reverseButton { "Reverse" }, invertButton { "Invert" },
                          gainButton { "Gain" }, fitButton { "Fit" },
-                         processButton { "Process" }, clipButton { "Clip" }, playButton { "Play" }, splitButton { "L/R" };
+                         processButton { "Process" }, clipButton { "Clip" }, playButton { "Play" }, splitButton { "L/R" },
+                         spectralButton { "Spectral" };
         juce::ComboBox curveBox, snapBox;
+
+        // F02 · Spectral Repair controls & state (ADR-0153)
+        bool spectralMode = false;
+        dsp::spectralRepair::SelectionShape specTool = dsp::spectralRepair::SelectionShape::rectangle;
+        float specMinHz = 40.0f, specMaxHz = 20000.0f;
+        float specSelLowHz = 0.0f, specSelHighHz = 0.0f, specAnchorHz = 0.0f;
+        std::vector<std::pair<double, float>> specPolygon;
+        std::string specSelSourceFile;
+        std::uint64_t specSelRevision = 0;
+        bool specPreviewActive = false;
+        bool specPreviewRemoved = false;
+        juce::File specPreviewFile;
+        juce::String specStatus;
+
+        // Cached spectrogram image (regenerated only when source, zoom, or size changes)
+        juce::Image specImage;
+        std::string specCacheFile;
+        double specCacheStart = -1.0, specCacheLength = -1.0;
+        float specCacheMinHz = -1.0f, specCacheMaxHz = -1.0f;
+        int specCacheW = 0, specCacheH = 0;
+        juce::String specCacheLookId;
+
+        juce::ComboBox specToolBox, specOpBox, specAttenBox, specFeatherBox;
+        juce::TextButton specPreviewBtn { "Preview" }, specRemovedBtn { "Removed" },
+                         specApplyBtn { "Apply" }, specClearBtn { "Clear" };
+
         juce::String emptyText;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioEditorView)

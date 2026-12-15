@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ms/core/Result.h>
+#include <ms/dsp/SpectralRepair.h>
 #include <ms/model/Project.h>
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -122,4 +123,22 @@ namespace ms::app
     /** The step an edit adds to the clip's processing list (ADR-0087): "Normalize -1 dB",
         "Gain +6 dB", "Reverse"; " (part)" when it covered only part of a `clipSeconds` clip. */
     [[nodiscard]] std::string processingLabel (const AudioEditRequest&, double clipFromSeconds, double clipSeconds);
+
+    /** F02 · Spectral Repair (ADR-0153): applies attenuate, isolate, removed-sound monitor, or
+        interpolation repair to an in-memory buffer while keeping stereo channels sample-aligned. */
+    [[nodiscard]] core::Result applySpectralRepair (const juce::AudioBuffer<float>& source, double sampleRate,
+                                                    const dsp::spectralRepair::Request& request,
+                                                    juce::AudioBuffer<float>& output,
+                                                    dsp::spectralRepair::Report* reportOut = nullptr,
+                                                    const std::atomic<bool>* cancel = nullptr);
+
+    /** Writes a non-destructive copy-on-write 32-bit float WAV for a spectral repair edit and points
+        `clip` at it (preserving original recording, length, offset, and fades). */
+    [[nodiscard]] core::Result editAudioClipSpectral (model::Clip& clip, const dsp::spectralRepair::Request& request,
+                                                      const juce::File& folder,
+                                                      dsp::spectralRepair::Report* reportOut = nullptr,
+                                                      juce::File* written = nullptr);
+
+    /** Human-readable processing chip label for a spectral repair operation (e.g. "Spectral attenuate -24 dB"). */
+    [[nodiscard]] std::string spectralOperationLabel (const dsp::spectralRepair::Request& request);
 }
