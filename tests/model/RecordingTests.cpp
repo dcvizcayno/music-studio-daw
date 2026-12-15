@@ -299,7 +299,7 @@ TEST_CASE ("P3-F01/P3-F02: addTakePreservingComp appends a new take without over
     CHECK_THAT (grp->comp[1].toBeat, WithinAbs (8.0, 1e-9));
 }
 
-TEST_CASE ("P3-D02 + P3-F02: Combined release workflow — locks, exclusions, alternate comps, start/mid/end punch validation & Keep/Retry/Cancel",
+TEST_CASE ("P3-D02 + P3-F02: Combined release workflow - locks, exclusions, alternate comps, start/mid/end punch validation & Keep/Retry/Cancel",
            "[model][recording][takes][p3-d02][p3-f02]")
 {
     Project song;
