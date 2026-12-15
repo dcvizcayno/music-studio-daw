@@ -1161,20 +1161,23 @@ namespace ms::app
             std::unique_ptr<juce::FileChooser> chooser;
         };
 
-        // ------------------------------------------------------------------ local AI page
-        class LocalAiPage final : public FormPage, private juce::Timer
+        // ------------------------------------------------------------------ Co-Producer AI Connections & GPU page (ADR-0168)
+        class LocalAiPage final : public FormPage,
+                                  private juce::Timer,
+                                  private AssistantConnectionsStore::Listener
         {
         public:
             LocalAiPage (std::function<void()> openSettings)
-                : FormPage ("Local AI", "The co-producer can run on a model on this computer. The model runs in its own server "
-                                        "(Ollama, LM Studio or llama.cpp), which decides how much of it goes on the GPU."),
+                : FormPage ("Co-Producer", "Manage AI connection profiles for Anthropic Claude, Google Gemini, Ollama, LM Studio, "
+                                           "llama.cpp or any OpenAI-compatible server. Changes stay in sync with Co-Producer Settings."),
                   open (std::move (openSettings))
             {
-                section ("Model");
-                row ("Co-producer uses", model, nullptr, 0, 44, [this] (int w) { return std::max (size::controlHeight, model.heightFor (w - labelWidth)); });
+                section ("Active connection");
+                row ("Profile", profileBox);
+                row ("Details", model, nullptr, 0, 56, [this] (int w) { return std::max (56, model.heightFor (w - labelWidth)); });
                 row ("", openButton);
 
-                section ("GPU");
+                section ("Local GPU (Ollama)");
                 row ("GPU use", gpu, &check, 150, 44, [this] (int w) { return std::max (44, gpu.heightFor (w - labelWidth - 160)); });
                 gpuHint = &hint ({});
                 hint ("Ollama puts as many of the model's layers in GPU memory as fit and runs the rest on the CPU, which is "
@@ -1186,42 +1189,101 @@ namespace ms::app
 
                 model.setSingleLine (false);
                 gpu.setSingleLine (false);
-                styleButton (openButton, "Co-producer settings...", "Choose Claude, Gemini or a local model, the server and the model name");
+                profileBox.setTitle ("Active Co-Producer profile");
+                profileBox.onChange = [this]
+                {
+                    if (suppressProfileBox)
+                        return;
+                    const int idx = profileBox.getSelectedItemIndex();
+                    if (idx >= 0 && static_cast<size_t> (idx) < state.profiles.size())
+                        (void) connStore.setActiveProfile (state.profiles[static_cast<size_t> (idx)].id);
+                };
+                styleButton (openButton, "Manage AI connections...", "Create named profiles, browse or enter exact model IDs, and run connection tests");
                 openButton.onClick = [this] { if (open) open(); };
                 styleButton (check, "Check GPU use", "Ask Ollama which models it has loaded and where");
                 check.onClick = [this] { runCheck(); };
+                AssistantConnectionsStore::addGlobalListener (this);
                 refresh();
             }
 
             ~LocalAiPage() override
             {
+                AssistantConnectionsStore::removeGlobalListener (this);
                 stopTimer();
                 if (worker.joinable())
                     worker.join();
             }
 
+            void aiConnectionsChanged() override { refresh(); }
+
             void refresh() override
             {
-                settings = AssistantSettingsStore().load();
-                const bool local = settings.provider == AssistantSettings::Provider::local;
-                const bool gemini = settings.provider == AssistantSettings::Provider::gemini;
-                model.setText (local  ? "Local model: " + settings.local.model + "\nServer: " + settings.local.baseUrl
-                             : gemini ? "Gemini (" + juce::String (settings.gemini.model) + "), on Google's servers"
-                                      : "Claude (" + juce::String (settings.claude.model) + "), on Anthropic's servers");
-                check.setEnabled (local && ! busy);
-                if (! local)
+                state = connStore.load();
+                suppressProfileBox = true;
+                profileBox.clear (juce::dontSendNotification);
+                int activeIdx = 0;
+                for (size_t i = 0; i < state.profiles.size(); ++i)
                 {
-                    gpu.setColourToken (colour::textDim);
-                    gpu.setText (gemini ? "Not used: Gemini runs on Google's servers."
-                                        : "Not used: Claude runs on Anthropic's servers.");
+                    const auto& p = state.profiles[i];
+                    profileBox.addItem (p.name + " (" + assistant::providerDisplayName (p.provider) + ")", static_cast<int> (i) + 1);
+                    if (p.id == state.activeProfileId)
+                        activeIdx = static_cast<int> (i);
                 }
-                else if (! assistant::LocalModelClient::isOllama (settings.local))
+                if (! state.profiles.empty())
+                    profileBox.setSelectedItemIndex (activeIdx, juce::dontSendNotification);
+                suppressProfileBox = false;
+
+                const auto* active = state.activeProfile();
+                if (active == nullptr)
+                {
+                    model.setText ("No active connection profile. Click Manage AI connections... to set one up.");
+                    ollamaSettings = {};
+                    check.setEnabled (false);
+                    gpu.setColourToken (colour::textDim);
+                    gpu.setText ("No local Ollama server selected.");
+                    gpuHint->setVisible (false);
+                    relayout();
+                    return;
+                }
+
+                const auto cred = connStore.resolveCredential (*active);
+                const auto val = assistant::ConnectionService::validateDraft (*active, cred.secret);
+                auto verStatus = val.valid ? assistant::VerificationStatus::configured : assistant::VerificationStatus::unconfigured;
+                if (auto ver = connStore.verification (active->id))
+                    verStatus = ver->status;
+
+                juce::String details;
+                details << assistant::providerDisplayName (active->provider)
+                        << juce::String::fromUTF8 ("  \xc2\xb7  Model: ") << (active->modelId.isNotEmpty() ? active->modelId : juce::String ("(none)"))
+                        << "\nDestination: " << val.sanitizedDestination
+                        << "\nCredential: " << assistant::credentialSourceLabel (cred.source)
+                        << juce::String::fromUTF8 ("  \xc2\xb7  Status: ") << assistant::verificationStatusLabel (verStatus);
+                model.setText (details);
+
+                const bool isOllamaProfile = active->provider == assistant::ProviderKind::ollama
+                    || (! assistant::isNativeCloudProvider (active->provider) && active->baseUrl.contains (":11434"));
+                ollamaSettings = {};
+                if (isOllamaProfile)
+                {
+                    ollamaSettings.baseUrl = active->baseUrl;
+                    ollamaSettings.model = active->modelId;
+                    ollamaSettings.apiKey = cred.secret;
+                    ollamaSettings.allowRemote = active->allowRemote;
+                }
+
+                check.setEnabled (isOllamaProfile && ! busy);
+                if (assistant::isNativeCloudProvider (active->provider))
                 {
                     gpu.setColourToken (colour::textDim);
-                    gpu.setText ("LM Studio and llama.cpp show GPU use in their own window.");
+                    gpu.setText ("Not used: " + assistant::providerDisplayName (active->provider) + " runs on cloud servers.");
+                }
+                else if (! isOllamaProfile)
+                {
+                    gpu.setColourToken (colour::textDim);
+                    gpu.setText ("LM Studio, llama.cpp and custom servers report GPU use in their own window.");
                     check.setEnabled (false);
                 }
-                else if (gpu.getText().isEmpty() || gpu.getText().startsWith ("Not used") || gpu.getText().startsWith ("LM Studio"))
+                else if (gpu.getText().isEmpty() || gpu.getText().startsWith ("Not used") || gpu.getText().startsWith ("LM Studio") || gpu.getText().startsWith ("No local"))
                 {
                     gpu.setColourToken (colour::textDim);
                     gpu.setText ("Press Check GPU use after the co-producer has answered once (Ollama loads the model then).");
@@ -1242,7 +1304,7 @@ namespace ms::app
                 if (worker.joinable())
                     worker.join();
                 done = false;
-                worker = std::thread ([this, s = settings.local]
+                worker = std::thread ([this, s = ollamaSettings]
                 {
                     std::vector<assistant::LocalModelClient::LoadedModel> models;
                     auto error = assistant::LocalModelClient::ollamaLoadedModels (s, models);
@@ -1299,10 +1361,14 @@ namespace ms::app
             }
 
             std::function<void()> open;
-            AssistantSettings settings;
+            AssistantConnectionsStore connStore;
+            ConnectionsState state;
+            assistant::LocalModelSettings ollamaSettings;
+            juce::ComboBox profileBox;
+            bool suppressProfileBox = false;
             TokenLabel model { colour::text, type::body };
             TokenLabel gpu { colour::text, type::label, Weight::regular, true };
-            IconButton openButton { "Settings", icons::sparkle() };
+            IconButton openButton { "Manage", icons::sparkle() };
             IconButton check { "Check", icons::search() };
             TokenLabel* gpuHint = nullptr;
             std::thread worker;
@@ -1448,7 +1514,7 @@ namespace ms::app
                       { "MIDI", "Controllers and monitor", icons::keys() },
                       { "Files", "Songs and samples", icons::folder() },
                       { "Third-party plugins", "Scan, organize, recover", icons::plug() },
-                      { "Local AI", "Co-producer model, GPU", icons::sparkle() } })
+                      { "Co-Producer", "Connections, models, GPU", icons::sparkle() } })
         {
             addAndMakeVisible (rail);
             addAndMakeVisible (viewport);

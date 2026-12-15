@@ -10,11 +10,16 @@ namespace ms::assistant
     {
         juce::String apiKey;
         juce::String model = "claude-opus-5-5";
-        juce::String effort = "medium";   ///< low, medium or high
+        juce::String effort = "medium";   ///< empty = Provider default, or low, medium, high
         juce::String endpoint = "https://api.anthropic.com/v1/messages";
+        int maxOutputTokensOverride = 0;  ///< 0 = Provider default (AnthropicClient::maxOutputTokens)
+        int timeoutMs = 120000;
+        bool allowLoopbackHttpForTests = false;
 
         [[nodiscard]] static juce::StringArray models() { return { "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5" }; }
         [[nodiscard]] static juce::StringArray efforts() { return { "low", "medium", "high" }; }
+        [[nodiscard]] juce::String modelsUrl() const;
+        [[nodiscard]] static juce::String validateModelId (const juce::String& modelId);
     };
 
     /** Claude through the Messages API (raw HTTPS: there is no official C++ SDK).
@@ -33,6 +38,7 @@ namespace ms::assistant
 
         // Exposed for tests: no network involved.
         [[nodiscard]] static bool usesServerFallback (const juce::String& model);
+        [[nodiscard]] static bool supportsEffort (const juce::String& model);
         [[nodiscard]] static juce::String buildRequestBody (const ModelRequest&, const AnthropicSettings&);
         [[nodiscard]] static ModelResponse parseResponse (int httpStatus, const juce::String& body);
 

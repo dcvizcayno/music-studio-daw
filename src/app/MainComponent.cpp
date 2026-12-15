@@ -1802,7 +1802,7 @@ namespace ms::app
             m.addItem (item (cmdSetupMidi, "MIDI..."));
             m.addItem (item (cmdSetupFiles, "Files..."));
             m.addItem (item (cmdSetupThirdPartyPlugins, "Third-party plugins..."));
-            m.addItem (item (cmdSetupLocalAi, "Local AI..."));
+            m.addItem (item (cmdSetupLocalAi, "Co-Producer..."));
         }
         else if (index == 5)
         {
@@ -5510,6 +5510,20 @@ namespace ms::app
                 picker.scrollToRow (picker.resultCount() - 1);
                 picker.resultsList().selectRow (picker.resultCount() - 1);
                 shoot (juce::String ("124-add-effect-picker-") + id);
+            }
+
+            // Shared Co-Producer AI Connections dialog (ADR-0168) in Studio Night & Paper Atelier (zero secrets).
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                juce::PNGImageFormat png;
+                juce::FileOutputStream out (folder.getChildFile (juce::String ("125-ai-connections-") + id + ".png"));
+                if (out.openedOk())
+                {
+                    out.setPosition (0);
+                    out.truncate();
+                    png.writeImageToStream (assistant.settingsSnapshot (juce::String (id) == "studio-night"), out);
+                }
             }
 
             setSize (sizeBefore.getWidth(), sizeBefore.getHeight());

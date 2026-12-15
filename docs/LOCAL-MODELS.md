@@ -88,19 +88,28 @@ llama-server --jinja -c 32768 -m path/to/Qwen-model-Q4_K_M.gguf
 It listens on `http://localhost:8080`. Avoid strong KV cache quantization (such as `-ctk q4_0`): llama.cpp's own
 documentation notes it can badly hurt tool calling.
 
-## Connect Music Studio
+## Connect Mr Music Studio (Named Profiles, Discovery & Manual Model IDs)
 
-![Co-producer settings with a local model](screenshots/27-co-producer-local-model.png)
+![Co-Producer AI Connections with a local model](screenshots/27-co-producer-local-model.png)
 
-1. Open the Co-producer panel (Ctrl+Shift+Space) and click the gear icon, or **Set up the co-producer**.
-2. Under **Runs on**, choose **Local model on this computer**.
-3. Pick your server: **Ollama** (`http://localhost:11434/v1`), **LM Studio** (`http://localhost:1234/v1`) or
-   **llama.cpp server** (`http://localhost:8080/v1`).
-4. Click **Check server**. The model list fills in from the server; pick your model (for Ollama, for example
-   `qwen3.5:9b`).
-5. Click **Save**, then ask for something small first, such as "Make a 4-bar beat at 90 BPM".
+Open the shared **Co-Producer AI Connections** editor from either **Co-Producer → Settings** (gear icon or header profile switcher pill) or **Setup → Co-Producer → Manage AI connections...**:
 
-Stop cancels a request at once, even while the model is still thinking.
+1. **Create or select a named profile** (`New`, `Duplicate` without copying secrets, `Rename`, `Delete`, `Set default`). You can keep separate profiles for Anthropic Claude, Google Gemini, Ollama, LM Studio, llama.cpp, and any OpenAI-compatible server and switch between them in one click from the Co-Producer header.
+2. **Choose the provider tab** and verify the server address (`http://127.0.0.1:11434/v1` for Ollama, `http://127.0.0.1:1234/v1` for LM Studio, `http://127.0.0.1:8080/v1` for llama.cpp, or your custom base URL). If you accidentally paste a full endpoint such as `.../v1/chat/completions`, click **Use suggested base URL**.
+3. **Discover or enter any model ID:**
+   - Click **Refresh models** to fetch available models from the server (works for Claude, Gemini, and OpenAI-compatible servers) and filter them in **Browse models**.
+   - Or type/paste any exact model ID directly into **Model ID (manual)** (for example `studio/voice:v2` or a newly released Claude/Gemini preview ID). A failed refresh, a `404` on `/models`, or restarting the app **never** overwrites your chosen model ID. Unlisted IDs display a `Not listed · Test manually` badge without changing your text.
+4. **Verify safely before saving:**
+   - **Test connection** checks endpoint reachability and credentials with a lightweight metadata request.
+   - **Test model & tools** runs an explicit, isolated synthetic generation + mock `ping_tool` round trip. It sends **zero** song data, chat history, or live song tools (cloud providers may bill a few tokens).
+   - **Verification states:** `Configured` (saved, untested) · `Reachable` (endpoint responded) · `Models listed` (catalog fetched) · `Text only` (text works, tool calling failed/unsupported — song edits unavailable) · `Tools verified` (ready for song editing) · `Failed` (expand **Show details** or click **Copy diagnostics** for secret-free metadata).
+5. **Manage credentials cleanly:**
+   - API keys are encrypted at rest (DPAPI on Windows; `0700`/`0600` user-only permissions on macOS/Linux) or can be marked **Session only (cleared on exit)**.
+   - `ANTHROPIC_API_KEY` and `GEMINI_API_KEY` environment variables work automatically when no stored key is saved and are never written to disk.
+   - Click **Remove key** on any provider (including local/custom servers) to clear only that profile's stored/session key. Changing a custom server's host/origin requires re-entering the key before connecting so credentials are never sent to an unintended server.
+6. Click **Save** (keeps current active profile) or **Save & use** (activates immediately), then ask for something small first, such as `"Make a 4-bar beat at 90 BPM"`.
+
+Stop cancels a request or connection test at once, even while the model is still thinking. Switching profiles resets the live wire conversation so prior chat or song state never leaks to another endpoint, while your saved song chats remain in the song history.
 
 ## Privacy and network rules
 

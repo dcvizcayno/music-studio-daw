@@ -72,12 +72,23 @@ namespace ms::assistant
             return rest.upToFirstOccurrenceOf (":", false, false);
         }
 
-        juce::String serverRoot (const LocalModelSettings& s)
+        juce::String stripKnownEndpointSuffix (juce::String base)
         {
-            auto base = s.baseUrl.trim();
+            base = base.trim();
+            while (base.endsWithChar ('/'))
+                base = base.dropLastCharacters (1);
+            if (base.endsWithIgnoreCase ("/chat/completions"))
+                base = base.dropLastCharacters (17);
+            else if (base.endsWithIgnoreCase ("/models"))
+                base = base.dropLastCharacters (7);
             while (base.endsWithChar ('/'))
                 base = base.dropLastCharacters (1);
             return base;
+        }
+
+        juce::String serverRoot (const LocalModelSettings& s)
+        {
+            return stripKnownEndpointSuffix (s.baseUrl);
         }
 
         bool looksLikeOllama (const LocalModelSettings& s) { return s.baseUrl.contains (":11434"); }
@@ -133,6 +144,28 @@ namespace ms::assistant
 
     juce::String LocalModelSettings::chatUrl() const { return serverRoot (*this) + "/chat/completions"; }
     juce::String LocalModelSettings::modelsUrl() const { return serverRoot (*this) + "/models"; }
+
+    juce::String LocalModelSettings::detectPastedEndpoint (const juce::String& rawBaseUrl)
+    {
+        auto trimmed = rawBaseUrl.trim();
+        while (trimmed.endsWithChar ('/'))
+            trimmed = trimmed.dropLastCharacters (1);
+        const auto stripped = stripKnownEndpointSuffix (trimmed);
+        if (stripped != trimmed && stripped.isNotEmpty())
+            return stripped;
+        return {};
+    }
+
+    juce::String LocalModelSettings::validateModelId (const juce::String& raw)
+    {
+        const auto m = raw.trim();
+        if (m.isEmpty())
+            return "Enter a model ID (for example qwen3.5:9b or studio/voice:v2).";
+        for (const auto ch : m)
+            if (ch < 0x20 || ch == 0x7f)
+                return "Model ID cannot contain control characters.";
+        return {};
+    }
 
     bool LocalModelSettings::isLoopbackHost (const juce::String& hostIn)
     {
@@ -401,6 +434,8 @@ namespace ms::assistant
             }
             put (body, "tools", tools);
         }
+        if (s.maxOutputTokensOverride > 0)
+            put (body, "max_tokens", s.maxOutputTokensOverride);
         return juce::JSON::toString (body, true);
     }
 
@@ -759,13 +794,24 @@ namespace ms::assistant
         if (stream == nullptr || status == 0)
             return "Nothing is answering at " + serverRoot (s) + ". Start Ollama, LM Studio's server or llama-server, then check again.";
         const auto body = stream->readEntireStreamAsString();
+        if (status == 401 || status == 403)
+            return "Authentication failed while listing models (HTTP " + juce::String (status) + "). Check your API key or permissions.";
+        if (status == 404 || status == 405)
+            return "Model listing is unavailable at this route (HTTP " + juce::String (status) + "). Check the base URL or enter a model ID manually.";
         if (status != 200)
             return "The server answered with HTTP " + juce::String (status) + ". Check the address (it usually ends in /v1).";
-        const auto reply = juce::JSON::parse (body);
-        if (const auto* data = reply["data"].getArray())
-            for (const auto& m : *data)
-                if (m["id"].toString().isNotEmpty())
-                    models.addIfNotAlreadyThere (m["id"].toString());
+        const auto trimmed = body.trimStart();
+        if (trimmed.startsWithIgnoreCase ("<!doctype") || trimmed.startsWithIgnoreCase ("<html"))
+            return "The server returned an HTML page instead of a JSON model list. Check the API base URL (it usually ends in /v1).";
+        var reply;
+        if (juce::JSON::parse (body, reply).failed() || reply.getDynamicObject() == nullptr)
+            return "The server returned invalid JSON for /models. Check the API base URL or enter a model ID manually.";
+        const auto* data = reply["data"].getArray();
+        if (data == nullptr)
+            return "The server returned an unexpected /models response (missing \"data\" array). Check the API base URL or enter a model ID manually.";
+        for (const auto& m : *data)
+            if (m["id"].toString().isNotEmpty())
+                models.addIfNotAlreadyThere (m["id"].toString());
         models.sortNatural();
         return {};
     }
@@ -779,9 +825,9 @@ namespace ms::assistant
             failed.error = problem;
             return failed;
         }
-        if (settings.model.trim().isEmpty())
+        if (const auto modelErr = LocalModelSettings::validateModelId (settings.model); modelErr.isNotEmpty())
         {
-            failed.error = "Choose a model in Co-producer settings first.";
+            failed.error = modelErr;
             return failed;
         }
 
@@ -791,7 +837,7 @@ namespace ms::assistant
             headers << "\r\nAuthorization: Bearer " << headerValue (settings.apiKey);
 
         juce::WebInputStream stream (juce::URL (settings.chatUrl()).withPOSTData (body), true);
-        stream.withExtraHeaders (headers).withConnectionTimeout (requestTimeoutMs);
+        stream.withExtraHeaders (headers).withConnectionTimeout (settings.timeoutMs > 0 ? settings.timeoutMs : requestTimeoutMs);
 
         ModelResponse result;
         bool reached = false;   // the server answered 200

@@ -16,6 +16,8 @@ namespace ms::assistant
         juce::String model = "qwen3.5:9b";
         juce::String apiKey;          ///< optional: most local servers ignore it
         bool allowRemote = false;     ///< accept a server on another computer (off by default)
+        int maxOutputTokensOverride = 0;   ///< 0 = Provider default
+        int timeoutMs = 0;                 ///< 0 = default (10 min for CPU inference)
 
         /** A server the settings dialog can pick with one click. */
         struct Preset
@@ -26,10 +28,15 @@ namespace ms::assistant
         };
         [[nodiscard]] static const std::vector<Preset>& presets();
 
-        /** The URL requests go to: baseUrl + "/chat/completions". */
+        /** The URL requests go to: baseUrl + "/chat/completions" (appended exactly once). */
         [[nodiscard]] juce::String chatUrl() const;
-        /** The URL the model list comes from: baseUrl + "/models". */
+        /** The URL the model list comes from: baseUrl + "/models" (appended exactly once). */
         [[nodiscard]] juce::String modelsUrl() const;
+        /** If the user pasted a full endpoint (such as .../chat/completions or .../models),
+            returns the suggested normalized API base URL for confirmation; empty otherwise. */
+        [[nodiscard]] static juce::String detectPastedEndpoint (const juce::String& rawBaseUrl);
+        /** Validates a manual model ID (non-empty, no control characters). */
+        [[nodiscard]] static juce::String validateModelId (const juce::String& modelId);
 
         /** Empty when `baseUrl` may be used, otherwise why not (worded for the user). */
         [[nodiscard]] juce::String checkUrl() const;

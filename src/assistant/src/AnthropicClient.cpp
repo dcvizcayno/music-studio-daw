@@ -288,25 +288,62 @@ namespace ms::assistant
         return settings.model;
     }
 
+    juce::String AnthropicSettings::modelsUrl() const
+    {
+        auto ep = endpoint.trim().trimCharactersAtEnd ("/");
+        if (ep.isEmpty())
+            return "https://api.anthropic.com/v1/models";
+        if (ep.endsWithIgnoreCase ("/messages"))
+            return ep.dropLastCharacters (9) + "/models";
+        if (ep.endsWithIgnoreCase ("/models"))
+            return ep;
+        return ep + "/models";
+    }
+
+    juce::String AnthropicSettings::validateModelId (const juce::String& raw)
+    {
+        const auto m = raw.trim();
+        if (m.isEmpty())
+            return "Enter a Claude model ID (for example claude-opus-5-5).";
+        if (m.contains (".."))
+            return "Model ID cannot contain \"..\".";
+        for (const auto ch : m)
+        {
+            if (ch < 0x21 || ch == 0x7f || ch == '/' || ch == '\\' || ch == '?' || ch == '#' || ch == '&')
+                return "Model ID contains invalid characters or whitespace.";
+        }
+        return {};
+    }
+
     bool AnthropicClient::usesServerFallback (const juce::String& model)
     {
-        // Server-side refusal fallbacks exist for Opus 5.5 and Sonnet 5.5; Haiku 5.5 has none.
+        // Server-side refusal fallbacks exist for Opus 5.5 and Sonnet 5.5; Haiku 5.5 and custom IDs get none.
         return model == "claude-opus-5-5" || model == "claude-sonnet-5-5";
+    }
+
+    bool AnthropicClient::supportsEffort (const juce::String& model)
+    {
+        return AnthropicSettings::models().contains (model.trim()) || model.trim().startsWithIgnoreCase ("claude-");
     }
 
     juce::String AnthropicClient::buildRequestBody (const ModelRequest& request, const AnthropicSettings& s)
     {
         auto body = obj();
-        put (body, "model", s.model);
-        put (body, "max_tokens", maxOutputTokens);
+        const auto modelId = s.model.trim();
+        put (body, "model", modelId);
+        put (body, "max_tokens", s.maxOutputTokensOverride > 0 ? s.maxOutputTokensOverride : maxOutputTokens);
         put (body, "stream", true);
 
-        // Thinking is adaptive by default on current models, so it is left out; effort sets depth.
-        auto outputConfig = obj();
-        put (outputConfig, "effort", AnthropicSettings::efforts().contains (s.effort) ? s.effort : juce::String ("medium"));
-        put (body, "output_config", outputConfig);
+        // Omit output_config when effort is Provider default (empty) or unsupported.
+        const auto eff = s.effort.trim().toLowerCase();
+        if (eff.isNotEmpty() && AnthropicSettings::efforts().contains (eff) && supportsEffort (modelId))
+        {
+            auto outputConfig = obj();
+            put (outputConfig, "effort", eff);
+            put (body, "output_config", outputConfig);
+        }
 
-        if (usesServerFallback (s.model))
+        if (usesServerFallback (modelId))
             put (body, "fallbacks", "default");
 
         // Automatic prompt caching: tools and system are frozen, history only grows.
@@ -384,7 +421,16 @@ namespace ms::assistant
     ModelResponse AnthropicClient::complete (const ModelRequest& request, const std::atomic<bool>& cancel)
     {
         if (headerValue (settings.apiKey).isEmpty())
-            return { {}, false, false, "Add your Anthropic API key in Assistant settings first." };
+            return { {}, false, false, "Add your Anthropic API key in Co-Producer AI Connections first." };
+
+        if (const auto modelErr = AnthropicSettings::validateModelId (settings.model); modelErr.isNotEmpty())
+            return { {}, false, false, modelErr };
+
+        const auto ep = settings.endpoint.trim();
+        const bool loopbackTest = settings.allowLoopbackHttpForTests
+                               && (ep.startsWithIgnoreCase ("http://127.0.0.1") || ep.startsWithIgnoreCase ("http://localhost"));
+        if (! ep.startsWithIgnoreCase ("https://") && ! loopbackTest)
+            return { {}, false, false, "Anthropic API requests require an https:// address so your API key is encrypted in transit." };
 
         const auto body = buildRequestBody (request, settings);
 
@@ -392,9 +438,10 @@ namespace ms::assistant
         headers << "Content-Type: application/json\r\n"
                 << "x-api-key: " << headerValue (settings.apiKey) << "\r\n"
                 << "anthropic-version: " << apiVersion;
-        if (usesServerFallback (settings.model))
+        if (usesServerFallback (settings.model.trim()))
             headers << "\r\nanthropic-beta: " << fallbackBeta;
 
+        const int timeout = settings.timeoutMs > 0 ? settings.timeoutMs : 120000;
         constexpr int attempts = 3;
         ModelResponse last;
         for (int attempt = 0; attempt < attempts; ++attempt)
@@ -403,11 +450,11 @@ namespace ms::assistant
                 return { {}, false, false, "Stopped." };
 
             int status = 0;
-            auto stream = juce::URL (settings.endpoint)
+            auto stream = juce::URL (ep)
                               .withPOSTData (body)
                               .createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
                                                       .withExtraHeaders (headers)
-                                                      .withConnectionTimeoutMs (120000)
+                                                      .withConnectionTimeoutMs (timeout)
                                                       .withStatusCode (&status)
                                                       .withProgressCallback ([&cancel] (int, int) { return ! cancel.load(); }));
 
