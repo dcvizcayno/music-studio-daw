@@ -9,6 +9,9 @@ namespace ms::app::setup
         place for its options so every reader opens the same file. */
     [[nodiscard]] juce::PropertiesFile::Options appSettingsOptions();
 
+    /** Per-user keyboard shortcut overrides file ("shortcuts.json") stored beside app.settings (ADR-0182). */
+    [[nodiscard]] juce::File shortcutsOverridesFile();
+
     /** Keys in app.settings written by the Setup window. */
     namespace key
     {

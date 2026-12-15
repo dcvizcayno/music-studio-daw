@@ -20,6 +20,8 @@ namespace ms::app
 
         /** Runs one UI refresh immediately (headless screenshots). */
         void tick() { timerCallback(); }
+        /** Rebuilds transport button tooltips to reflect active key layout and custom overrides (ADR-0182). */
+        void refreshShortcuts() { refresh(); }
         /** Screenshots only: a tap tempo panel after three taps at 120 BPM (ADR-0075). */
         std::unique_ptr<juce::Component> tapTempoForSnapshot();
 

@@ -8,6 +8,7 @@
 #include "views/AssistantPanel.h"
 #include "views/AudioEditorView.h"
 #include "views/BrowserPanel.h"
+#include "views/CommandPaletteDialog.h"
 #include "views/PluginPicker.h"
 #include "views/MasterView.h"
 #include "views/MixerView.h"
@@ -49,6 +50,7 @@ namespace ms::app
         void showDock (Dock);
         void toggleBrowser();
         void searchBrowser();   ///< Ctrl+F: shows the browser and puts the keyboard in its search
+        void openCommandPalette(); ///< Ctrl+K / Cmd+K: searchable Command Palette (ADR-0182)
         void toggleAssistant();
         /** Shows or hides the guides panel (ADR-0077); it shares the right side with the co-producer. */
         void toggleGuides();
@@ -109,6 +111,10 @@ namespace ms::app
 
         /** Runs what a key does in the window (ADR-0064). */
         void runAction (keys::Action);
+        /** Builds the live command list for the Command Palette (ADR-0182). */
+        [[nodiscard]] std::vector<keys::PaletteItem> buildCommandPaletteItems() const;
+        /** Dispatches a chosen Command Palette entry (global action, view action, menu command, or guide). */
+        void executePaletteItem (const keys::PaletteItem&);
         /** The current layout's key for a window action, for menus. */
         [[nodiscard]] juce::String keyText (keys::Action) const;
         /** 0 hides the arrangement, 1 shows it over the dock, 2 gives it the full height. */
@@ -128,6 +134,7 @@ namespace ms::app
         TransportBar transport { studio };
         BrowserPanel browser { studio };
         PluginPicker pluginPicker { studio };
+        CommandPaletteDialog commandPalette;
         ArrangementView arrangement { studio };
         PatternView rack { studio };
         PianoRollView pianoRoll { studio };

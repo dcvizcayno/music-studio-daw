@@ -89,7 +89,7 @@ namespace ms::app
             cmdSetupAudio = 85, cmdSetupMidi, cmdSetupFiles, cmdSetupThirdPartyPlugins, cmdSetupLocalAi,
             cmdImportVideo = 90, cmdVideoLane, cmdVideoPlayer, cmdRemoveVideo,
             cmdSaveNewVersion = 400, cmdKeysFl, cmdKeysClassic, cmdSongPatternMode, cmdNextEmptyPattern, cmdShowArrangement,
-            cmdPluginPicker, cmdBrowserSearch,
+            cmdPluginPicker, cmdBrowserSearch, cmdCommandPalette, cmdSetupShortcuts,
             cmdSaveZipped = 420, cmdSaveTemplate, cmdTemplatesFolder,
             cmdExportDawProject = 425, cmdImportDawProject,
             cmdLooksWindow = 430,
@@ -137,6 +137,8 @@ namespace ms::app
         guides.onShowMe = [this] (const std::string& view) { showGuideView (view); };
         guides.onAction = [this] (const std::string& action) { runGuideAction (action); };
         addChildComponent (pluginPicker);   // over everything while open (F8)
+        addChildComponent (commandPalette); // over everything while open (Ctrl+K, ADR-0182)
+        commandPalette.onExecute = [this] (const keys::PaletteItem& item) { executePaletteItem (item); };
 
         dockHolder.addChildComponent (rack);
         dockHolder.addChildComponent (pianoRoll);
@@ -372,6 +374,7 @@ namespace ms::app
             studio.setRecordOffsetMs (appSettings->getDoubleValue ("recordOffsetMs", 0.0));
             studio.setLoudnessTarget (static_cast<float> (appSettings->getDoubleValue ("loudnessTarget", -14.0)));
         }
+        (void) keys::loadOverrides (setup::shortcutsOverridesFile());
         studio.setKeyLayout (keys::layoutFromId (appSettings->getValue ("keyLayout", "fl")));
         studio.onAppSettingChanged = [this]
         {
@@ -496,6 +499,217 @@ namespace ms::app
         if (! browserVisible)
             toggleBrowser();
         browser.focusSearch();
+    }
+
+    void MainComponent::openCommandPalette()
+    {
+        if (commandPalette.isVisible())
+        {
+            commandPalette.close();
+            return;
+        }
+        commandPalette.open (buildCommandPaletteItems());
+    }
+
+    std::vector<keys::PaletteItem> MainComponent::buildCommandPaletteItems() const
+    {
+        const auto layout = studio.keyLayout();
+        std::vector<keys::PaletteItem> items;
+
+        // 1. All registered keys::Action commands with live active shortcuts (including user overrides).
+        for (auto& actionItem : keys::buildActionPaletteItems (layout))
+        {
+            if (actionItem.action == keys::Action::commandPalette)
+                continue;
+            items.push_back (std::move (actionItem));
+        }
+
+        // 2. Additional key studio actions across Transport, Views, File, Edit, Mixer, Control Room, Export, Setup, Plugins, Guides.
+        auto addCmd = [&items] (const juce::String& id, const juce::String& category, const juce::String& title,
+                                int commandId, const juce::String& keywords = {}, const juce::String& shortcut = {})
+        {
+            keys::PaletteItem p;
+            p.id = id;
+            p.category = category;
+            p.title = title;
+            p.keywords = keywords;
+            p.shortcut = shortcut;
+            p.commandId = commandId;
+            items.push_back (std::move (p));
+        };
+
+        const auto cmd = juce::ModifierKeys::commandModifier;
+        const auto shift = juce::ModifierKeys::shiftModifier;
+
+        // Transport
+        addCmd ("cmd:stop", "Transport", "Stop Transport", cmdStop, "halt playback");
+        addCmd ("cmd:punch", "Transport", "Toggle Punch Recording", cmdPunch, "punch in out");
+        addCmd ("cmd:engine", "Transport", "Toggle Audio Engine On / Off", cmdEngine, "device sound");
+
+        // Control Room & Mixer
+        addCmd ("cmd:controlRoom", "Control Room", "Control Room / Monitor Bus...", cmdControlRoom,
+                "monitor dim mute mono speaker a b c room eq cue mixer");
+
+        // Views
+        addCmd ("cmd:fretboard", "Views", "Guitar Fretboard", cmdFretboard, "guitar bass ukulele scales");
+        addCmd ("cmd:chords", "Views", "Chord Pads & Progression", cmdChords, "harmony");
+        addCmd ("cmd:starter", "Views", "Song Starter & Rhythm Engine", cmdStarter, "generate drums bass melody");
+        addCmd ("cmd:master", "Views", "Master View (Loudness & Release Check)", cmdMaster, "lufs reference mastering");
+        addCmd ("cmd:chordLane", "Views", "Toggle Chord Lane", cmdChordLane, "arrangement harmony");
+        addCmd ("cmd:lyricsLane", "Views", "Toggle Lyrics Lane", cmdLyricsLane, "arrangement vocals");
+        addCmd ("cmd:bigDock", "Views", "Toggle Larger Dock", cmdBigDock, "layout resize");
+        addCmd ("cmd:looksWindow", "Views", "Looks, Themes & Icons...", cmdLooksWindow, "appearance dark light theme");
+        addCmd ("cmd:videoLane", "Views", "Toggle Video Lane", cmdVideoLane, "film sync");
+        addCmd ("cmd:videoPlayer", "Views", "Toggle Video Player Window", cmdVideoPlayer, "film sync");
+
+        // File & Export
+        addCmd ("cmd:songInfo", "File", "Song Info & Metadata...", cmdSongInfo, "key title artist tempo");
+        addCmd ("cmd:openSafe", "File", "Open Song Without Third-Party Plugins (Safe Mode)...", cmdOpenSafe, "recovery crash");
+        addCmd ("cmd:saveZipped", "File", "Save Zipped with Samples...", cmdSaveZipped, "archive package bundle");
+        addCmd ("cmd:saveTemplate", "File", "Save as Song Template...", cmdSaveTemplate, "preset starter");
+        addCmd ("cmd:templatesFolder", "File", "Show Templates Folder", cmdTemplatesFolder, "reveal directory");
+        addCmd ("cmd:importVideo", "File", "Import or Replace Video...", cmdImportVideo, "ffmpeg movie");
+        addCmd ("cmd:importDawProject", "File", "Import DAWproject (.dawproject)...", cmdImportDawProject, "exchange");
+        addCmd ("cmd:exportDawProject", "Export", "Export DAWproject (.dawproject)...", cmdExportDawProject, "exchange");
+
+        // Edit
+        addCmd ("cmd:cut", "Edit", "Cut Selection", cmdCut, "clipboard", keys::formatKey (juce::KeyPress ('x', cmd, 0)));
+        addCmd ("cmd:copy", "Edit", "Copy Selection", cmdCopy, "clipboard", keys::formatKey (juce::KeyPress ('c', cmd, 0)));
+        addCmd ("cmd:paste", "Edit", "Paste at Playhead", cmdPaste, "clipboard", keys::formatKey (juce::KeyPress ('v', cmd, 0)));
+        addCmd ("cmd:delete", "Edit", "Delete Selection", cmdDelete, "remove", keys::formatKey (juce::KeyPress (juce::KeyPress::deleteKey, {}, 0)));
+        addCmd ("cmd:rippleDelete", "Edit", "Ripple Delete Selection", cmdRippleDelete, "remove shift",
+                keys::formatKey (juce::KeyPress (juce::KeyPress::deleteKey, shift, 0)));
+        addCmd ("cmd:split", "Edit", "Split at Playhead or Range Edges", cmdSplit, "slice cut", "S");
+        addCmd ("cmd:ripple", "Edit", "Toggle Ripple Editing", cmdRipple, "arrangement");
+        addCmd ("cmd:selectAfter", "Edit", "Select Clips After Playhead", cmdSelectAfter, "arrangement");
+        addCmd ("cmd:addBusTrack", "Edit", "Add Bus Track", cmdAddBusTrack, "mixer routing aux");
+        addCmd ("cmd:addFolder", "Edit", "Add Folder Track", cmdAddFolder, "group");
+        addCmd ("cmd:removeTrack", "Edit", "Remove Selected Track", cmdRemoveTrack, "delete");
+        addCmd ("cmd:splitHands", "Edit", "Split Piano into Left and Right Hands", cmdSplitHands, "midi");
+        addCmd ("cmd:phaseAlign", "Edit", "Phase Align (Two Microphones)...", cmdPhaseAlign, "polarity delay alignment");
+        addCmd ("cmd:vocalAlign", "Edit", "Vocal Align (Lead to Doubles)...", cmdVocalAlign, "timing doubles psola");
+
+        // Setup & Plugins
+        addCmd ("cmd:setupAudio", "Setup", "Setup: Audio Device & Buffer...", cmdSetupAudio, "asio wasapi sample rate");
+        addCmd ("cmd:setupMidi", "Setup", "Setup: MIDI Inputs & Monitor...", cmdSetupMidi, "controller keyboard");
+        addCmd ("cmd:setupFiles", "Setup", "Setup: Files & Sample Folders...", cmdSetupFiles, "paths library");
+        addCmd ("cmd:setupPlugins", "Plugins", "Setup: Third-Party Plugins Manager...", cmdSetupThirdPartyPlugins, "vst3 clap scan");
+        addCmd ("cmd:quarantine", "Plugins", "Plugins: Quarantine & Crash Recovery...", 0, "blocked crashed retest");
+        addCmd ("cmd:setupAi", "Setup", "Setup: Co-Producer AI Connections & GPU...", cmdSetupLocalAi, "ollama claude gemini");
+        addCmd ("cmd:setupShortcuts", "Setup", "Setup: Keyboard Shortcuts Editor...", cmdSetupShortcuts, "rebind keymap bindings");
+        addCmd ("cmd:keysFl", "Setup", "Keyboard Layout: FL Studio Keys", cmdKeysFl, "keymap preset");
+        addCmd ("cmd:keysClassic", "Setup", "Keyboard Layout: Music Studio Classic Keys", cmdKeysClassic, "keymap preset");
+
+        // Guides
+        addCmd ("cmd:guides", "Guides", "Toggle Guided Workflows Panel", cmdGuides, "help tutorials");
+        for (const auto& g : guides::builtIn())
+        {
+            keys::PaletteItem p;
+            p.id = "guide:" + juce::String (g.id);
+            p.category = "Guides";
+            p.title = "Guide: " + juce::String::fromUTF8 (g.title.c_str());
+            p.keywords = juce::String::fromUTF8 (g.topic.c_str()) + " workflow tutorial";
+            items.push_back (std::move (p));
+        }
+
+        // Help
+        addCmd ("cmd:shortcutsRef", "Setup", "Keyboard Shortcuts Summary", cmdShortcuts, "help cheatsheet");
+        addCmd ("cmd:logs", "Setup", "Show Log Files", cmdLogs, "diagnostics debug");
+        addCmd ("cmd:about", "Setup", "About Mr Music Studio", cmdAbout, "version build info");
+
+        return items;
+    }
+
+    void MainComponent::executePaletteItem (const keys::PaletteItem& chosen)
+    {
+        if (chosen.id == "cmd:quarantine")
+        {
+            showSetupThirdPartyTab (3);
+            return;
+        }
+        if (chosen.id.startsWith ("guide:"))
+        {
+            showGuide (chosen.id.substring (6).toStdString());
+            return;
+        }
+        if (chosen.commandId > 0)
+        {
+            perform (chosen.commandId);
+            return;
+        }
+        if (! chosen.scope || ! chosen.action)
+            return;
+
+        const auto scope = *chosen.scope;
+        const auto action = *chosen.action;
+
+        if (scope == keys::Scope::global)
+        {
+            runAction (action);
+            return;
+        }
+        if (scope == keys::Scope::pianoRoll)
+        {
+            showDock (Dock::pianoRoll);
+            if (pianoRoll.runTool (action))
+                return;
+            switch (action)
+            {
+                case keys::Action::toolDraw:   pianoRoll.setTool (PianoRollView::Tool::draw); return;
+                case keys::Action::toolPaint:  pianoRoll.setTool (PianoRollView::Tool::paint); return;
+                case keys::Action::toolDelete: pianoRoll.setTool (PianoRollView::Tool::erase); return;
+                case keys::Action::toolMute:   pianoRoll.setTool (PianoRollView::Tool::mute); return;
+                case keys::Action::toolSlice:  pianoRoll.setTool (PianoRollView::Tool::slice); return;
+                case keys::Action::toolSelect: pianoRoll.setTool (PianoRollView::Tool::select); return;
+                case keys::Action::toolZoom:   pianoRoll.setTool (PianoRollView::Tool::zoom); return;
+                default: break;
+            }
+            pianoRoll.grabKeyboardFocus();
+            studio.setMessage ("Opened Piano Roll for: " + chosen.title);
+            return;
+        }
+        if (scope == keys::Scope::arrangement)
+        {
+            if (arrangementHidden)
+                setArrangementShown (1);
+            switch (action)
+            {
+                case keys::Action::duplicate:  arrangement.duplicateSelection(); return;
+                case keys::Action::selectAll:  arrangement.selectAllClips(); return;
+                case keys::Action::toolDraw:
+                case keys::Action::toolPaint:  arrangement.setTool (ArrangementView::Tool::pen); return;
+                case keys::Action::toolDelete: arrangement.setTool (ArrangementView::Tool::eraser); return;
+                case keys::Action::toolMute:   arrangement.setTool (ArrangementView::Tool::mute); return;
+                case keys::Action::toolSlice:  arrangement.setTool (ArrangementView::Tool::razor); return;
+                case keys::Action::toolSelect: arrangement.setTool (ArrangementView::Tool::range); return;
+                case keys::Action::toolZoom:   arrangement.setTool (ArrangementView::Tool::zoom); return;
+                default: break;
+            }
+            arrangement.grabKeyboardFocus();
+            studio.setMessage ("Focused Arrangement for: " + chosen.title);
+            return;
+        }
+        if (scope == keys::Scope::rack)
+        {
+            showDock (Dock::rack);
+            rack.grabKeyboardFocus();
+            studio.setMessage ("Opened Instrument Rack for: " + chosen.title);
+            return;
+        }
+        if (scope == keys::Scope::mixer)
+        {
+            showDock (Dock::mixer);
+            mixer.grabKeyboardFocus();
+            studio.setMessage ("Opened Mixer for: " + chosen.title);
+            return;
+        }
+        if (scope == keys::Scope::browser)
+        {
+            if (! browserVisible)
+                toggleBrowser();
+            browser.grabKeyboardFocus();
+            studio.setMessage ("Focused Browser for: " + chosen.title);
+        }
     }
 
     void MainComponent::toggleBrowser()
@@ -982,6 +1196,8 @@ namespace ms::app
         r.removeFromBottom (size::statusBarHeight);
         if (pluginPicker.isVisible())
             pluginPicker.setBounds (getLocalBounds());
+        if (commandPalette.isVisible())
+            commandPalette.setBounds (getLocalBounds());
         if (browserVisible)
             browser.setBounds (r.removeFromLeft (size::browserWidth));
         if (assistantVisible)
@@ -1073,6 +1289,7 @@ namespace ms::app
             case A::score:               showDock (Dock::score); break;
             case A::routing:             showDock (Dock::routing); break;
             case A::coProducer:          quickPrompt(); break;
+            case A::commandPalette:      openCommandPalette(); break;
             case A::addMarker:           studio.addMarker (studio.playhead()); break;
             case A::addAudioTrack:       perform (cmdAddAudioTrack); break;
             case A::addMidiTrack:        perform (cmdAddMidiTrack); break;
@@ -1743,6 +1960,8 @@ namespace ms::app
         }
         else if (index == 2)
         {
+            m.addItem (item (cmdCommandPalette, "Command Palette...", keyText (keys::Action::commandPalette)));
+            m.addSeparator();
             m.addItem (item (cmdBrowser, "Browser", keyText (keys::Action::browser), true, browserVisible));
             m.addItem (item (cmdBrowserSearch, "Search the browser", keyText (keys::Action::browserSearch)));
             m.addItem (item (cmdPluginPicker, "Plugin picker", keyText (keys::Action::pluginPicker)));
@@ -1813,13 +2032,16 @@ namespace ms::app
             m.addItem (item (cmdSetupFiles, "Files..."));
             m.addItem (item (cmdSetupThirdPartyPlugins, "Third-party plugins..."));
             m.addItem (item (cmdSetupLocalAi, "Co-Producer..."));
+            m.addItem (item (cmdSetupShortcuts, "Shortcuts..."));
         }
         else if (index == 5)
         {
            #if ! JUCE_MAC
             m.addItem (item (cmdAbout, "About Mr Music Studio"));
            #endif
+            m.addItem (item (cmdCommandPalette, "Command Palette...", keyText (keys::Action::commandPalette)));
             m.addItem (item (cmdShortcuts, "Keyboard shortcuts"));
+            m.addItem (item (cmdSetupShortcuts, "Customize keyboard shortcuts..."));
             m.addItem (item (cmdLogs, "Show log files"));
         }
         return m;
@@ -1929,6 +2151,8 @@ namespace ms::app
             case cmdSetupFiles:   showSetup (SetupWindow::Page::files); break;
             case cmdSetupThirdPartyPlugins: showSetup (SetupWindow::Page::thirdPartyPlugins); break;
             case cmdSetupLocalAi: showSetup (SetupWindow::Page::localAi); break;
+            case cmdSetupShortcuts: showSetup (SetupWindow::Page::shortcuts); break;
+            case cmdCommandPalette: openCommandPalette(); break;
             case cmdBrowser:      toggleBrowser(); break;
             case cmdBrowserSearch: searchBrowser(); break;
             case cmdPluginPicker: pluginPicker.open(); break;
@@ -2222,6 +2446,12 @@ namespace ms::app
                 if (! assistantVisible)
                     toggleAssistant();
                 assistant.showSettings();
+            };
+            hooks.shortcutsChanged = [this]
+            {
+                menuItemsChanged();
+                transport.refreshShortcuts();
+                repaint();
             };
             setupWindow = std::make_unique<SetupWindow> (studio, *appSettings, std::move (hooks));
         }

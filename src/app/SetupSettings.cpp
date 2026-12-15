@@ -14,6 +14,11 @@ namespace ms::app::setup
         return o;
     }
 
+    juce::File shortcutsOverridesFile()
+    {
+        return appSettingsOptions().getDefaultFile().getSiblingFile ("shortcuts.json");
+    }
+
     juce::File defaultSongsFolder (const juce::File& documents, const juce::File& earlierSongs)
     {
         if (earlierSongs.isDirectory() && ! earlierSongs.findChildFiles (juce::File::findFiles, false, "*.mssong").isEmpty())

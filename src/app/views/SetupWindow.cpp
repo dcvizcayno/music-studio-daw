@@ -1,5 +1,6 @@
 #include "SetupWindow.h"
 #include "ThirdPartyPluginsPage.h"
+#include "ShortcutsPage.h"
 #include "AssistantPanel.h"
 
 #include <ms/dsp/Interpolation.h>
@@ -1514,7 +1515,8 @@ namespace ms::app
                       { "MIDI", "Controllers and monitor", icons::keys() },
                       { "Files", "Songs and samples", icons::folder() },
                       { "Third-party plugins", "Scan, organize, recover", icons::plug() },
-                      { "Co-Producer", "Connections, models, GPU", icons::sparkle() } })
+                      { "Co-Producer", "Connections, models, GPU", icons::sparkle() },
+                      { "Shortcuts", "Keys and custom bindings", icons::details() } })
         {
             addAndMakeVisible (rail);
             addAndMakeVisible (viewport);
@@ -1541,6 +1543,7 @@ namespace ms::app
             viewport.setViewedComponent (nullptr, false);
             page.reset();
             pluginsPage.reset();
+            shortcutsPage.reset();
             switch (p)
             {
                 case Page::audio:   page = std::make_unique<AudioPage> (studio, props); break;
@@ -1555,6 +1558,13 @@ namespace ms::app
                     viewport.setViewPosition (0, 0);
                     return;
                 case Page::localAi: page = std::make_unique<LocalAiPage> (hooks.openCoProducerSettings); break;
+                case Page::shortcuts:
+                    shortcutsPage = std::make_unique<ShortcutsPage> (studio, st::shortcutsOverridesFile(), hooks.shortcutsChanged);
+                    shortcutsPage->onNeedsLayout = [this] { layoutPage(); };
+                    viewport.setViewedComponent (shortcutsPage.get(), false);
+                    layoutPage();
+                    viewport.setViewPosition (0, 0);
+                    return;
             }
             page->onNeedsLayout = [this] { layoutPage(); };
             viewport.setViewedComponent (page.get(), false);
@@ -1575,6 +1585,8 @@ namespace ms::app
                 page->refresh();
             if (pluginsPage != nullptr)
                 pluginsPage->refresh();
+            if (shortcutsPage != nullptr)
+                shortcutsPage->refresh();
             updateRailBadge();
         }
 
@@ -1607,6 +1619,14 @@ namespace ms::app
                 pluginsPage->layout (width);
                 return;
             }
+            if (shortcutsPage != nullptr)
+            {
+                const int width = std::max (420, viewport.getMaximumVisibleWidth());
+                const int h = shortcutsPage->layout (width);
+                shortcutsPage->setSize (width, std::max (h, viewport.getHeight()));
+                shortcutsPage->layout (width);
+                return;
+            }
             if (page == nullptr)
                 return;
             const int width = std::min (maxPageWidth, viewport.getMaximumVisibleWidth());
@@ -1630,6 +1650,7 @@ namespace ms::app
         juce::Viewport viewport;
         std::unique_ptr<FormPage> page;
         std::unique_ptr<ThirdPartyPluginsPage> pluginsPage;
+        std::unique_ptr<ShortcutsPage> shortcutsPage;
         Page current = Page::audio;
         juce::TooltipWindow tooltips { this, 600 };
     };
