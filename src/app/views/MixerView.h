@@ -90,6 +90,7 @@ namespace ms::app
         ui::IconButton panelButton { "Channel panel: EQ, stereo, delay, dock and states of the selected channel", ui::icons::gear() };
         ui::IconButton stageButton { "Stage: place each channel left to right and front to back", ui::icons::stage() };
         ui::IconButton frequencyButton { "Frequency: the selected channel's live spectrum, its Studio EQ and the parts it clashes with", ui::icons::eqCurve() };
+        ui::IconButton controlRoomButton { "Control Room / Monitor Bus: Room-EQ, Dim, Mono, Speaker A/B/C and Cue Mix (strictly isolated from Master export)", ui::icons::listen() };
         ui::IconButton chainsButton { "Signal chains: the starting effects and default bus for each role", ui::icons::sections() };
         ui::IconButton addChannelButton { "Channels: add one, give each audio track its own, remove unused ones, or set up signal chains and buses", ui::icons::plus() };
 

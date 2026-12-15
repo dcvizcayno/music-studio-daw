@@ -77,6 +77,58 @@ namespace ms::app
             inputHistoryConfig.seconds = std::clamp (settings.getIntValue (setup::key::inputHistorySeconds, 60), 30, 300);
             inputHistoryConfig.firstInput = std::max (0, settings.getIntValue (setup::key::inputHistoryFirst, 0));
             inputHistoryConfig.numChannels = std::clamp (settings.getIntValue (setup::key::inputHistoryChannels, 1), 1, 2);
+            // P2-1: Per-machine isolated Control Room / Monitor Bus settings (ADR-0175).
+            if (const auto crJson = settings.getValue (setup::key::controlRoomJson); crJson.isNotEmpty())
+            {
+                const auto parsed = juce::JSON::parse (crJson);
+                if (auto* obj = parsed.getDynamicObject())
+                {
+                    auto num = [obj] (const char* k, float def) -> float
+                    {
+                        const auto v = obj->getProperty (k);
+                        return (v.isInt() || v.isInt64() || v.isDouble()) ? static_cast<float> (static_cast<double> (v)) : def;
+                    };
+                    auto flg = [obj] (const char* k, bool def) -> bool
+                    {
+                        const auto v = obj->getProperty (k);
+                        return v.isBool() ? static_cast<bool> (v) : def;
+                    };
+                    auto idx = [obj] (const char* k, int def) -> int
+                    {
+                        const auto v = obj->getProperty (k);
+                        return (v.isInt() || v.isInt64() || v.isDouble()) ? static_cast<int> (v) : def;
+                    };
+                    controlRoomConfig.enabled = flg ("enabled", false);
+                    controlRoomConfig.monitorLevelDb = num ("monitorLevelDb", 0.0f);
+                    controlRoomConfig.dim = flg ("dim", false);
+                    controlRoomConfig.dimDb = num ("dimDb", -20.0f);
+                    controlRoomConfig.mute = flg ("mute", false);
+                    controlRoomConfig.mono = flg ("mono", false);
+                    controlRoomConfig.swapLR = flg ("swapLR", false);
+                    controlRoomConfig.invertLeft = flg ("invertLeft", false);
+                    controlRoomConfig.activeSpeaker = std::clamp (idx ("activeSpeaker", 0), 0, 2);
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        const auto pKey = "spkPair" + std::to_string (i);
+                        const auto tKey = "spkTrim" + std::to_string (i);
+                        controlRoomConfig.speakers[static_cast<size_t> (i)].outputPair = std::max (0, idx (pKey.c_str(), i));
+                        controlRoomConfig.speakers[static_cast<size_t> (i)].trimDb = num (tKey.c_str(), 0.0f);
+                    }
+                    controlRoomConfig.roomEqEnabled = flg ("roomEqEnabled", false);
+                    controlRoomConfig.lowFreqHz = num ("lowFreqHz", 100.0f);
+                    controlRoomConfig.lowGainDb = num ("lowGainDb", 0.0f);
+                    controlRoomConfig.midFreqHz = num ("midFreqHz", 600.0f);
+                    controlRoomConfig.midQ = num ("midQ", 1.0f);
+                    controlRoomConfig.midGainDb = num ("midGainDb", 0.0f);
+                    controlRoomConfig.highFreqHz = num ("highFreqHz", 8000.0f);
+                    controlRoomConfig.highGainDb = num ("highGainDb", 0.0f);
+                    controlRoomConfig.cueEnabled = flg ("cueEnabled", false);
+                    controlRoomConfig.cueOutputPair = std::max (1, idx ("cueOutputPair", 1));
+                    controlRoomConfig.cueLevelDb = num ("cueLevelDb", 0.0f);
+                    controlRoomConfig.cueDim = flg ("cueDim", false);
+                }
+            }
+            audio.engineProcessor().setControlRoom (controlRoomConfig);
         }
         if (audio.openSavedDevice (8, 8, savedDevice.get()).failed() && audio.openDefaultDevice (2, 8).failed())
         {
@@ -2627,6 +2679,17 @@ namespace ms::app
     std::vector<std::string> Studio::inputNames() const
     {
         return audio.deviceStatus().inputNames;
+    }
+
+    std::vector<std::string> Studio::outputNames() const
+    {
+        std::vector<std::string> names;
+        if (auto* dev = const_cast<engine::JuceAudioEngine&> (audio).deviceManager().getCurrentAudioDevice())
+        {
+            for (const auto& s : dev->getOutputChannelNames())
+                names.push_back (s.toStdString());
+        }
+        return names;
     }
 
     void Studio::setTrackMonitor (model::Id trackId, model::InputMonitor mode)
