@@ -169,3 +169,55 @@ TEST_CASE ("Chains can use built-in presets and send to returns", "[chains][retu
     CHECK (user.chains[0].sends[0].isThrow);         // a throw preset has no send level
     CHECK (user.chains[0].sends[1].levelDb == -9.0f);
 }
+
+TEST_CASE ("Built-in signal chains expose optional bypassed Mr Compero hooks without altering active defaults", "[chains][compero]")
+{
+    const auto& set = app::signalChains::builtIn();
+    const auto expectedParamCount = dsp::paramSpecs (dsp::EffectType::mrCompero).size();
+    REQUIRE (expectedParamCount == 23);
+
+    // Vocals bus: existing Vocal glue stays active first; Mr Compero vocal hook is optional and bypassed.
+    const auto* vocalsBus = set.bus ("vocals");
+    REQUIRE (vocalsBus != nullptr);
+    REQUIRE (vocalsBus->inserts.size() >= 2);
+    CHECK (vocalsBus->inserts[0].effect == "compressor");
+    CHECK_FALSE (vocalsBus->inserts[0].bypassed);
+    const auto voxCompero = std::find_if (vocalsBus->inserts.begin(), vocalsBus->inserts.end(),
+                                          [] (const auto& s) { return s.effect == "mrCompero"; });
+    REQUIRE (voxCompero != vocalsBus->inserts.end());
+    CHECK (voxCompero->bypassed);
+    CHECK (voxCompero->label == "Dual-stage vocal chain (optional)");
+    CHECK (voxCompero->params.size() == expectedParamCount);
+    CHECK (voxCompero->params.at ("s1_fet") == 1.0f);
+    CHECK (voxCompero->params.at ("s2_opto") == 1.0f);
+    CHECK (voxCompero->params.at ("power") == 1.0f);
+
+    // Drum bus chain: existing EQ and compressor stay active; Mr Compero drum glue hook is optional and bypassed.
+    const auto* drumBus = set.chainFor ("drumBus");
+    REQUIRE (drumBus != nullptr);
+    REQUIRE (drumBus->inserts.size() >= 3);
+    CHECK (drumBus->inserts[0].effect == "studioEq");
+    CHECK_FALSE (drumBus->inserts[0].bypassed);
+    CHECK (drumBus->inserts[1].effect == "compressor");
+    CHECK_FALSE (drumBus->inserts[1].bypassed);
+    const auto drumCompero = std::find_if (drumBus->inserts.begin(), drumBus->inserts.end(),
+                                           [] (const auto& s) { return s.effect == "mrCompero"; });
+    REQUIRE (drumCompero != drumBus->inserts.end());
+    CHECK (drumCompero->bypassed);
+    CHECK (drumCompero->label == "Dual-stage drum glue (optional)");
+    CHECK (drumCompero->params.size() == expectedParamCount);
+    CHECK (drumCompero->params.at ("s1_vca") == 1.0f);
+    CHECK (drumCompero->params.at ("s2_vca") == 1.0f);
+    CHECK (drumCompero->params.at ("s2_fet") == 1.0f);
+    CHECK (std::abs (drumCompero->params.at ("mix") - 0.8f) < 1.0e-5f);
+
+    // Round-trip through JSON produces zero problems and retains bypassed state.
+    model::chains::ChainSet back;
+    const auto problems = app::signalChains::parse (app::signalChains::toJson (set), back);
+    INFO (problems.joinIntoString ("\n"));
+    CHECK (problems.isEmpty());
+    const auto* backVocals = back.bus ("vocals");
+    REQUIRE (backVocals != nullptr);
+    CHECK (backVocals->inserts.back().effect == "mrCompero");
+    CHECK (backVocals->inserts.back().bypassed);
+}

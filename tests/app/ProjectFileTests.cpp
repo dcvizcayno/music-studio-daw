@@ -2070,3 +2070,219 @@ TEST_CASE ("Mr Di-ODECrush saves, reloads, tracks undo history, and round-trips 
     CHECK (loaded.mixer[1].effects[0].params.at ("makeup_gain") == Catch::Approx (12.0f));
     CHECK (loaded.mixer[1].effects[0].params.at ("power") == Catch::Approx (1.0f));
 }
+
+TEST_CASE ("Mr Compero saves and reloads all 23 parameters, windowScale, sidechain, bypass, malformed JSON safety, and JSON preset parity", "[songfile][compero]")
+{
+    SECTION ("All 23 parameters, windowScale, sidechain, and bypassed round-trip losslessly")
+    {
+        auto original = model::Project::createDemo();
+        const auto fxId = original.addEffect (2, "mrCompero");
+        REQUIRE (fxId != model::invalidId);
+        auto* fx = original.findEffect (fxId);
+        REQUIRE (fx != nullptr);
+
+        fx->windowScale = 1.35f;
+        fx->sidechain = 1;
+        fx->bypassed = true;
+
+        const std::map<std::string, float> expectedParams {
+            { "s1_threshold",  -9.5f },
+            { "s1_ratio",       6.5f },
+            { "s1_attack",      3.2f },
+            { "s1_release",     0.18f },
+            { "s1_hpf",       125.0f },
+            { "s1_makeup",      4.5f },
+            { "s1_vca",         1.0f },
+            { "s1_fet",         1.0f },
+            { "s1_opto",        0.0f },
+            { "s2_threshold",  -6.0f },
+            { "s2_ratio",       3.5f },
+            { "s2_attack",     14.0f },
+            { "s2_release",     0.55f },
+            { "s2_hpf",        90.0f },
+            { "s2_makeup",      2.25f },
+            { "s2_vca",         0.0f },
+            { "s2_fet",         1.0f },
+            { "s2_opto",        1.0f },
+            { "s2_ext",         1.0f },
+            { "input_gain",     6.5f },
+            { "mix",            0.45f },
+            { "oversample_4x",  1.0f },
+            { "power",          0.0f }
+        };
+        REQUIRE (expectedParams.size() == dsp::paramSpecs (dsp::EffectType::mrCompero).size());
+        fx->params = expectedParams;
+
+        const auto json = app::projectToJson (original);
+        CHECK (json.contains ("\"mrCompero\""));
+        CHECK (json.contains ("\"windowScale\""));
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer[2].effects.size() == 1);
+        const auto& got = loaded.mixer[2].effects.front();
+        CHECK (got.type == "mrCompero");
+        CHECK (got.windowScale == Catch::Approx (1.35f).margin (1.0e-5f));
+        CHECK (got.sidechain == 1);
+        CHECK (got.bypassed);
+        REQUIRE (got.params.size() == 23);
+        for (const auto& [k, v] : expectedParams)
+        {
+            INFO ("param " << k);
+            REQUIRE (got.params.count (k) == 1);
+            CHECK (got.params.at (k) == Catch::Approx (v).margin (1.0e-5f));
+        }
+    }
+
+    SECTION ("Malformed and out-of-range JSON values clamp safely without crashes or non-finite audio")
+    {
+        const juce::String crafted = R"({
+            "format": "music-studio-song",
+            "version": 1,
+            "nextId": "100",
+            "bpm": 120.0,
+            "mixer": [
+                { "name": "Master", "volume": 1.0, "pan": 0.0, "effects": [] },
+                { "name": "Vocal", "volume": 0.8, "pan": 0.0, "effects": [
+                    {
+                        "type": "mrCompero",
+                        "bypassed": false,
+                        "windowScale": 99.0,
+                        "sidechain": -42,
+                        "params": {
+                            "s1_threshold": -9999.0,
+                            "s1_ratio": 500.0,
+                            "s1_attack": -50.0,
+                            "s1_release": 999.0,
+                            "s1_hpf": 50000.0,
+                            "s1_makeup": 999.0,
+                            "s1_vca": "bad-string",
+                            "s1_fet": null,
+                            "s1_opto": [1, 2, 3],
+                            "s2_threshold": 1234.0,
+                            "s2_ratio": -5.0,
+                            "s2_attack": 9999.0,
+                            "s2_release": -10.0,
+                            "s2_hpf": -100.0,
+                            "s2_makeup": -999.0,
+                            "s2_vca": 42.0,
+                            "s2_fet": -7.0,
+                            "s2_opto": 1.0,
+                            "s2_ext": 9.0,
+                            "input_gain": -999.0,
+                            "mix": 99.0,
+                            "oversample_4x": 42.0,
+                            "power": -5.0
+                        }
+                    },
+                    {
+                        "type": "mrCompero",
+                        "windowScale": 0.05,
+                        "params": {}
+                    },
+                    {
+                        "type": "mrCompero",
+                        "windowScale": -3.0,
+                        "params": {}
+                    }
+                ] }
+            ]
+        })";
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (crafted, loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 2);
+        REQUIRE (loaded.mixer[1].effects.size() == 3);
+
+        // windowScale clamped strictly to [0.5, 2.0] when positive, ignored (0.0f) when non-positive.
+        CHECK (loaded.mixer[1].effects[0].windowScale == Catch::Approx (2.0f));
+        CHECK (loaded.mixer[1].effects[1].windowScale == Catch::Approx (0.5f));
+        CHECK (loaded.mixer[1].effects[2].windowScale == Catch::Approx (0.0f));
+
+        // Non-numeric JSON entries are ignored rather than crashing.
+        const auto& e0 = loaded.mixer[1].effects[0];
+        CHECK (e0.params.count ("s1_vca") == 0);
+        CHECK (e0.params.count ("s1_fet") == 0);
+        CHECK (e0.params.count ("s1_opto") == 0);
+
+        // Feeding every loaded param into the DSP instance clamps strictly to [spec.min, spec.max] and stays finite.
+        auto fx = dsp::createEffect (dsp::EffectType::mrCompero);
+        REQUIRE (fx != nullptr);
+        fx->prepare (48000.0, 256);
+        const auto& specs = dsp::paramSpecs (dsp::EffectType::mrCompero);
+        for (const auto& [k, v] : e0.params)
+        {
+            const int idx = dsp::paramIndex (dsp::EffectType::mrCompero, k);
+            if (idx >= 0)
+                fx->setParam (idx, v);
+        }
+        for (size_t i = 0; i < specs.size(); ++i)
+        {
+            const float clamped = fx->param (static_cast<int> (i));
+            INFO ("clamped param " << specs[i].id << " = " << clamped);
+            CHECK (std::isfinite (clamped));
+            CHECK (clamped >= specs[i].min);
+            CHECK (clamped <= specs[i].max);
+        }
+
+        std::vector<float> l (256, 0.25f), r (256, -0.25f);
+        fx->process (l.data(), r.data(), 256, nullptr, nullptr, 120.0);
+        for (size_t i = 0; i < l.size(); ++i)
+        {
+            CHECK (std::isfinite (l[i]));
+            CHECK (std::isfinite (r[i]));
+        }
+    }
+
+    SECTION ("resources/presets/mr_compero_presets.json has exact 1:1 parity with BuiltInPresets")
+    {
+        const auto jsonFile = juce::File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory()
+                                  .getChildFile ("resources").getChildFile ("presets").getChildFile ("mr_compero_presets.json");
+        REQUIRE (jsonFile.existsAsFile());
+
+        juce::var parsed;
+        const auto parseResult = juce::JSON::parse (jsonFile.loadFileAsString(), parsed);
+        INFO (parseResult.getErrorMessage().toStdString());
+        REQUIRE (parseResult.wasOk());
+        CHECK (parsed["effect"].toString() == "mrCompero");
+        CHECK (parsed["displayName"].toString() == "Mr Compero");
+        CHECK (static_cast<bool> (parsed["readOnly"]) == true);
+
+        const auto* arr = parsed["presets"].getArray();
+        REQUIRE (arr != nullptr);
+        const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrCompero);
+        const auto& specs = dsp::paramSpecs (dsp::EffectType::mrCompero);
+        REQUIRE (codeBank.size() == 12);
+        REQUIRE (arr->size() == static_cast<int> (codeBank.size()));
+
+        for (size_t i = 0; i < codeBank.size(); ++i)
+        {
+            const auto& jp = (*arr)[static_cast<int> (i)];
+            const auto& cp = codeBank[i];
+            INFO ("Preset index " << i << ": " << cp.id);
+            CHECK (jp["id"].toString().toStdString() == cp.id);
+            CHECK (jp["name"].toString().toStdString() == cp.name);
+            CHECK (jp["group"].toString().toStdString() == cp.group);
+            CHECK (jp["description"].toString().toStdString() == cp.description);
+            CHECK (cp.description.find ("\xe2\x80\x94") == std::string::npos);
+            CHECK (static_cast<bool> (jp["readOnly"]) == true);
+
+            const auto* jparams = jp["params"].getDynamicObject();
+            REQUIRE (jparams != nullptr);
+            CHECK (jparams->getProperties().size() == static_cast<int> (specs.size()));
+            REQUIRE (cp.params.size() == specs.size());
+            const auto resolved = dsp::valuesFor (dsp::EffectType::mrCompero, cp);
+            REQUIRE (resolved.size() == specs.size());
+            for (size_t pi = 0; pi < specs.size(); ++pi)
+            {
+                const auto& spec = specs[pi];
+                REQUIRE (jparams->hasProperty (spec.id));
+                const float jv = static_cast<float> (static_cast<double> (jparams->getProperty (spec.id)));
+                const float cv = resolved[pi];
+                CHECK (jv >= spec.min);
+                CHECK (jv <= spec.max);
+                CHECK (jv == Catch::Approx (cv).margin (1.0e-6f));
+            }
+        }
+    }
+}

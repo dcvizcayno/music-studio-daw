@@ -312,8 +312,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 39);
-    REQUIRE (effectsWithPresets == 39);
+    REQUIRE (allEffectTypes.size() == 40);
+    REQUIRE (effectsWithPresets == 40);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -322,8 +322,47 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 39/39 built-in effects covered: 537 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush) + 23 Studio EQ = 560 total.
-    REQUIRE (sharedTotal == 537);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 560);
-    REQUIRE (allGlobalIds.size() == 560);
+    // 40/40 built-in effects covered: 549 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero) + 23 Studio EQ = 572 total.
+    REQUIRE (sharedTotal == 549);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 572);
+    REQUIRE (allGlobalIds.size() == 572);
+}
+
+TEST_CASE ("Mr Compero factory preset bank (12 presets) meets all invariants and DSP equivalence", "[dsp][presets][factoryBanks][compero]")
+{
+    static const std::vector<BankExpectation> comperoBank {
+        { EffectType::mrCompero, 12,
+          { { "Vocals", 2 }, { "Drums", 2 }, { "Bass", 2 }, { "Mix Bus", 1 },
+            { "Mastering", 1 }, { "Parallel", 2 }, { "Color", 1 }, { "Sidechain", 1 } } },
+    };
+    verifyBanks (comperoBank);
+    verifyRecallAndDspEquivalence (comperoBank);
+
+    // Verify all 12 factory presets keep power active (1.0f) and key presets expose exact contracted character.
+    for (const auto& p : builtInPresets (EffectType::mrCompero))
+    {
+        const auto vals = valuesFor (EffectType::mrCompero, p);
+        REQUIRE (vals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "power"))] == Approx (1.0f));
+    }
+
+    EffectType foundType = EffectType::eq;
+    const auto* radio = findBuiltInPreset ("mrComperoVocalRadioChain", &foundType);
+    REQUIRE (radio != nullptr);
+    REQUIRE (foundType == EffectType::mrCompero);
+    const auto radioVals = valuesFor (EffectType::mrCompero, *radio);
+    CHECK (radioVals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "s1_fet"))] == Approx (1.0f));
+    CHECK (radioVals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "s2_opto"))] == Approx (1.0f));
+
+    const auto* color = findBuiltInPreset ("mrComperoColorBox1to1", &foundType);
+    REQUIRE (color != nullptr);
+    const auto colorVals = valuesFor (EffectType::mrCompero, *color);
+    CHECK (colorVals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "s1_ratio"))] == Approx (1.0f));
+    CHECK (colorVals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "s2_ratio"))] == Approx (1.0f));
+    CHECK (colorVals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "input_gain"))] == Approx (9.0f));
+    CHECK (colorVals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "oversample_4x"))] == Approx (1.0f));
+
+    const auto* sc = findBuiltInPreset ("mrComperoSidechainPump", &foundType);
+    REQUIRE (sc != nullptr);
+    const auto scVals = valuesFor (EffectType::mrCompero, *sc);
+    CHECK (scVals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "s2_ext"))] == Approx (1.0f));
 }
