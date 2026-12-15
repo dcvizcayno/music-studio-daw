@@ -697,4 +697,82 @@ namespace ms::app
         clip.fittedBpm = bpm;
         return core::Result::success();
     }
+
+    // F02 · Spectral Repair (ADR-0153) ------------------------------------------------
+    core::Result applySpectralRepair (const juce::AudioBuffer<float>& source, double sampleRate,
+                                      const dsp::spectralRepair::Request& request,
+                                      juce::AudioBuffer<float>& output,
+                                      dsp::spectralRepair::Report* reportOut,
+                                      const std::atomic<bool>* cancel)
+    {
+        const int ch = source.getNumChannels();
+        const int n = source.getNumSamples();
+        if (ch <= 0 || n <= 0)
+            return core::Result::failure ("Audio buffer is empty.");
+
+        output.setSize (ch, n, false, true, true);
+        std::vector<const float*> inPtrs (static_cast<size_t> (ch));
+        std::vector<float*> outPtrs (static_cast<size_t> (ch));
+        for (int c = 0; c < ch; ++c)
+        {
+            inPtrs[static_cast<size_t> (c)] = source.getReadPointer (c);
+            outPtrs[static_cast<size_t> (c)] = output.getWritePointer (c);
+        }
+
+        const auto rep = dsp::spectralRepair::process (inPtrs.data(), outPtrs.data(), ch, n, sampleRate, request, cancel);
+        if (reportOut != nullptr)
+            *reportOut = rep;
+        if (! rep.ok)
+            return core::Result::failure (rep.error.empty() ? "Spectral repair failed." : rep.error);
+        return core::Result::success();
+    }
+
+    std::string spectralOperationLabel (const dsp::spectralRepair::Request& request)
+    {
+        switch (request.operation)
+        {
+            case dsp::spectralRepair::Operation::attenuate:
+                return "Spectral attenuate -" + std::to_string (static_cast<int> (std::lround (request.attenuationDb))) + " dB";
+            case dsp::spectralRepair::Operation::isolate:
+                return "Spectral isolate";
+            case dsp::spectralRepair::Operation::removedSound:
+                return "Spectral removed sound";
+            case dsp::spectralRepair::Operation::repairInterpolate:
+                return "Spectral repair";
+        }
+        return "Spectral repair";
+    }
+
+    core::Result editAudioClipSpectral (model::Clip& clip, const dsp::spectralRepair::Request& request,
+                                        const juce::File& folder,
+                                        dsp::spectralRepair::Report* reportOut,
+                                        juce::File* written)
+    {
+        if (clip.kind != model::ClipKind::audio)
+            return core::Result::failure ("Select an audio clip.");
+        const juce::File source (juce::String::fromUTF8 (clip.audioFile.c_str()));
+        if (! source.existsAsFile())
+            return core::Result::failure ("Source audio file is missing.");
+
+        auto checkedReq = request;
+        checkedReq.expectedSourceFile = clip.audioFile;
+
+        juce::AudioBuffer<float> audio;
+        double rate = 0.0;
+        if (auto r = readAudioFile (source, audio, rate); ! r.ok())
+            return r;
+
+        juce::AudioBuffer<float> processed;
+        if (auto r = applySpectralRepair (audio, rate, checkedReq, processed, reportOut); ! r.ok())
+            return r;
+
+        const auto target = folder.getNonexistentChildFile (editBaseName (source) + "_spectral", ".wav", true);
+        if (auto r = writeFloatWav (target, processed, rate); ! r.ok())
+            return r;
+
+        clip.audioFile = target.getFullPathName().toStdString();
+        if (written != nullptr)
+            *written = target;
+        return core::Result::success();
+    }
 }

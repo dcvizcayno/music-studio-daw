@@ -4504,6 +4504,54 @@ namespace ms::app
             studio.changed();
         }
 
+        // F02 · Spectral Repair (ADR-0153): zoomable spectrogram with injected 3.5 kHz whistle selected.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            const auto tmpWav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms_f02_shot_whistle.wav");
+            {
+                constexpr double sr = 48000.0;
+                constexpr int total = static_cast<int> (sr * 2.4);
+                juce::AudioBuffer<float> buf (2, total);
+                for (int i = 0; i < total; ++i)
+                {
+                    const double t = static_cast<double> (i) / sr;
+                    const float base = 0.25f * static_cast<float> (std::sin (2.0 * 3.1415926535 * 220.0 * t)
+                                                                   + 0.45 * std::sin (2.0 * 3.1415926535 * 440.0 * t)
+                                                                   + 0.25 * std::sin (2.0 * 3.1415926535 * 880.0 * t));
+                    const float whistle = (t >= 0.8 && t <= 1.4)
+                                              ? 0.40f * static_cast<float> (std::sin (2.0 * 3.1415926535 * 3500.0 * t))
+                                              : 0.0f;
+                    buf.setSample (0, i, base + whistle);
+                    buf.setSample (1, i, base + whistle);
+                }
+                tmpWav.deleteFile();
+                juce::WavAudioFormat wav;
+                if (auto out = tmpWav.createOutputStream())
+                    if (auto writer = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (out.release(), sr, 2, 24, {}, 0)))
+                        writer->writeFromAudioSampleBuffer (buf, 0, total);
+            }
+
+            studio.project() = model::Project();
+            studio.project().bpm = 120.0;
+            const auto tr = studio.project().addTrack ("Lead Vocal", model::TrackKind::audio);
+            const auto clipId = studio.project().addAudioClip (tr, tmpWav.getFullPathName().toStdString(), 0.0, 4.8);
+            studio.selectClip (clipId);
+            studio.changed();
+            showDock (Dock::audio);
+            audioEditor.openSpectralRepairForPreview (0.76, 1.44, 2900.0f, 4200.0f);
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                shoot (juce::String ("111-spectral-repair-") + id);
+            }
+
+            tmpWav.deleteFile();
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }

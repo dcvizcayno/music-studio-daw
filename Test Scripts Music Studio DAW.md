@@ -1010,6 +1010,28 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Real-time riding stays bounded within `[-maxDown, +maxUp]`, settles cleanly without lifting gaps, produces zero latency (`0` samples), finite click-free output, and zero audio-thread dropouts.
 
+## SR Spectral Repair (F02)
+
+### SR-01 · Spectrogram navigation, injected whistle attenuation, isolate, removed-sound and interpolation repair
+
+**P0 | Setup.** Stereo vocal-like clip (`44.1 / 48 / 96 kHz`) with a continuous 220 Hz tone and an injected short 3.5 kHz whistle at `0.80–1.20 s`. Open **Audio Editor** and click **Spectral**.
+
+1. Verify time ruler, logarithmic frequency ruler (`50 Hz–16 kHz`), Ctrl+wheel time zoom, Shift+wheel frequency zoom, and **Fit** reset.
+2. Draw a rectangular selection over the 3.5 kHz whistle (`Rect`) with `12 ms` feathering. Click **Preview** and **Removed** (removed-sound monitoring), then test **Attenuate (-30 dB)**, **Isolate**, and **Repair (Interpolate)** as distinct operations. Repeat with a **Freehand** polygon selection.
+3. Measure whistle attenuation, 220 Hz fundamental preservation, change outside the feathered selection, and stereo L/R channel alignment.
+
+**Pass when** Attenuate reduces the 3.5 kHz whistle by `> 24 dB` while leaving the 220 Hz base within `0.25 dB` and outside samples untouched (`<= -95 dBFS`), Removed sound equals `dry - processed` (`< 1e-5`), Isolate preserves the whistle and suppresses the base, Repair (Interpolate) reduces the whistle by `> 18 dB` from surrounding bins/frames, and stereo channels stay sample-aligned.
+
+### SR-02 · Boundary selections, stale/empty rejection and repeated undo/redo
+
+**P0 | Setup.** Same stereo fixture in **Audio Editor > Spectral**.
+
+1. Apply attenuation to a selection touching sample `0` (`0.00–0.15 s`) and a selection touching the final sample (`end-0.15..end`).
+2. Attempt apply with an empty selection and with a stale selection whose clip file/revision has changed.
+3. Apply a spectral edit and cycle `Ctrl+Z` / `Ctrl+Y` three times, comparing the undone audio file against the original recording.
+
+**Pass when** Boundary selections reconstruct cleanly with finite output and zero edge droop, empty and stale selections are rejected with clear messages, copy-on-write leaves the original WAV bit-for-bit untouched, and repeated Undo/Redo restores the exact original recording.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

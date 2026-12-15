@@ -35,7 +35,7 @@ ms_enable_warnings(ms_video)
 # Audio clip editor operations (delete, crop, fades, normalize, reverse, paste), separate so tests can use them.
 add_library(ms_audioedit STATIC AudioEdit.cpp)
 target_include_directories(ms_audioedit PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ms_audioedit PUBLIC ms_model ms_core ms_juce)
+target_link_libraries(ms_audioedit PUBLIC ms_dsp ms_model ms_core ms_juce)
 ms_enable_warnings(ms_audioedit)
 
 # Keyboard layouts: FL Studio keys and the classic set (ADR-0064), separate so tests can use them.
