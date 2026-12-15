@@ -182,6 +182,11 @@ add_executable(ms_audioedit_tests app/AudioEditTests.cpp)
 target_link_libraries(ms_audioedit_tests PRIVATE ms_audioedit Catch2::Catch2WithMain)
 catch_discover_tests(ms_audioedit_tests)
 
+# Add Effect call-out picker: bounds, scrolling, policy filtering, keyboard/mouse navigation (ADR-0167).
+add_executable(ms_effect_picker_tests app/EffectPickerTests.cpp)
+target_link_libraries(ms_effect_picker_tests PRIVATE ms_effect_picker Catch2::Catch2WithMain)
+catch_discover_tests(ms_effect_picker_tests)
+
 # Measured checks for "Test Scripts Music Studio DAW.md", one test per script case (tag [qa]).
 # Video cases read fixtures from $MS_QA_VIDEO and skip without FFmpeg; MS_QA_OUT collects measurements.
 add_executable(ms_qa_tests qa/QaScriptTests.cpp)

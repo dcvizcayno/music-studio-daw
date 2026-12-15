@@ -1322,6 +1322,29 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Responses stream cleanly, tool calls execute with verbatim `thoughtSignature` preservation, Stop cancels promptly, HTTP/safety errors report clear messages, and switching providers mid-chat never fails with cross-provider schema errors.
 
+## EP Add Effect Picker (ADR-0167)
+
+### EP-01 · Full reachability, scrolling, keyboard navigation and single-insertion accuracy
+
+**P0 | Setup.** Session at `1280 × 720` with a test catalog containing at least `10` eligible third-party effect plugins plus hidden, disabled, quarantined, failed, and instrument entries. Test in **both** the docked **Mixer** (empty insert slot near the bottom) and a **Floating Channel Strip** (`232 × 360`, then resized to `232 × 260`).
+
+1. Open **Add Effect** with **Search effects** empty. Verify the popup stays fully within the host bounds, **Search effects** stays pinned at the top, **Plugin file...** stays pinned at the bottom, and the center list shows a vertical scrollbar.
+2. Scroll with mouse wheel, trackpad, and scrollbar thumb to the final built-in effect (`Mr Granular`), the 7th eligible third-party plugin, and the final eligible plugin. Click the final result and confirm exact single insertion on the intended channel.
+3. Reopen, press `Tab` into the list, press `End` (verify selection moves and scrolls onscreen without inserting), then press `Enter` and confirm exact single insertion on the intended channel. Repeat in the floating channel strip.
+4. Confirm restricted entries (hidden, disabled, quarantined, failed, instruments) never appear even when searched by name, and activating **Plugin file...** via click or `Tab` + `Enter`/`Space` opens the file browser independently.
+
+**Pass when** Every built-in and eligible third-party effect (including `#7` and the final entry) is reachable without typing, clicks and `End`+`Enter` insert exactly once on the intended channel in both views, restricted entries stay absent, and `Plugin file...` works independently.
+
+### EP-02 · Filter transitions, zero-match safety, scaling/edges, host resize and cancellation
+
+**P0 | Setup.** Same session across `0`, `1`, `6`, `7`, `10`, `50`, `100`, `500`, and `1,000` eligible matches, and across `1280 × 720`, `1920 × 1080`, and `4K` at `100%`, `125%`, `150%`, and `200%` display scaling (automated geometry verified across all logical viewports; live hardware DPI/trackpad checks noted separately).
+
+1. Scroll to the bottom of a long list, type a query matching `1` item (verify no blank viewport and stale hover cleared), clear the query (verify stable selection remains visible), then type a nonexistent query (verify **No effects found** appears and pressing `Enter` does **nothing**—no accidental file browser).
+2. Open near all four window edges, resize the host window while the popup is open (including down to a small floating strip `232 × 260`), and verify the popup clamps width/height and falls back to compact repositioned layout when neither side fits header + 1 row + footer.
+3. Verify duplicate display names keep distinct identities, long names ellipsize cleanly without overflowing, rapid reopen does not leak or crash, and `Escape`, clicking outside, or closing the host window leaves the session unchanged.
+
+**Pass when** All filter transitions stay visually intact with zero accidental insertions or file dialogs, popup chrome stays inside host bounds across all edges/sizes/scales, and cancellation makes zero changes to the session.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

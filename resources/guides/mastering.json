@@ -14,7 +14,7 @@
     {
       "id": "correct",
       "title": "Broad tone, not surgery",
-      "body": "Put an EQ on the master and make only small, wide moves, one or two decibels. Cut what bothers you before you boost what you miss.",
+      "body": "Put an EQ on the master and make only small, wide moves, one or two decibels. Cut what bothers you before you boost what you miss. Clicking any empty mixer or floating-strip effect slot opens the searchable, scrollable Add Effect picker with every built-in and eligible third-party effect plus a pinned Plugin file... button at the bottom.",
       "showMe": "mixer",
       "check": "masterHasEffect:eq",
       "hint": "Ticks itself when the master has an EQ that is not bypassed.",

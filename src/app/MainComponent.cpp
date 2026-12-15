@@ -39,6 +39,7 @@
 #include "AppLog.h"
 #include "ui/LookAndFeel.h"
 #include "views/EffectEditor.h"
+#include "views/EffectPicker.h"
 #include "views/FrequencyView.h"
 #include "views/MrAutoPitchView.h"
 #include "views/MrGranularView.h"
@@ -5470,6 +5471,49 @@ namespace ms::app
             setLook (lookBefore, false);
             studio.project() = before;
             studio.changed();
+        }
+
+        // Add Effect Picker fix (ADR-0167): host-bounded scrollable picker with 10 eligible plugins & pinned footer.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto sizeBefore = getLocalBounds();
+            showDock (Dock::mixer);
+            setSize (1280, 720);
+
+            engine::PluginCatalog demoCatalog;
+            for (int i = 1; i <= 10; ++i)
+            {
+                engine::PluginEntry e;
+                const auto num = juce::String (i).paddedLeft ('0', 2);
+                e.path = "C:/TestPlugins/ThirdParty_FX_" + num + ".vst3";
+                e.name = "ThirdParty FX " + num;
+                e.vendor = "AuditDSP";
+                e.format = "VST3";
+                e.stableId = "audit.fx." + num;
+                e.isInstrument = false;
+                e.outcome = engine::ProbeOutcome::ok;
+                e.presentOnDisk = true;
+                demoCatalog.put (e);
+            }
+            engine::PluginPolicy demoPolicy;
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                EffectPicker picker ([] (EffectPicker::Choice) {}, &demoCatalog, &demoPolicy);
+                const juce::Rectangle<int> anchorInHost (480, 640, 88, 20);
+                const auto layout = EffectPicker::computePopupLayout (getLocalBounds(), anchorInHost, picker.resultCount());
+                picker.setSize (layout.contentWidth, layout.contentHeight);
+                juce::CallOutBox box (picker, layout.effectiveAnchorInHost, this);
+                picker.attachHost (this, nullptr, anchorInHost);
+                // Scroll down to prove the last built-in effect, 7th-10th plugins, and pinned Plugin file... are all reachable.
+                picker.scrollToRow (picker.resultCount() - 1);
+                picker.resultsList().selectRow (picker.resultCount() - 1);
+                shoot (juce::String ("124-add-effect-picker-") + id);
+            }
+
+            setSize (sizeBefore.getWidth(), sizeBefore.getHeight());
+            setLook (lookBefore, false);
         }
 
         if (offline)
