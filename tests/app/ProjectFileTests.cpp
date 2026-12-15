@@ -1851,3 +1851,80 @@ TEST_CASE ("BL-1 sendLevel automation lanes and clips round-trip through mssong 
     CHECK (cleaned.findLaneFor (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 2) == nullptr);
     CHECK (cleaned.findLaneFor (model::AutomationTarget::sendLevel, 1, model::invalidId, {}, 3) != nullptr);
 }
+
+TEST_CASE ("BL-3 Mix Snapshots round-trip through mssong JSON and omit key when empty", "[bl-3][songfile][snapshots]")
+{
+    model::Project empty;
+    CHECK_FALSE (app::projectToJson (empty).contains ("\"mixSnapshots\""));
+
+    model::Project original;
+    original.tracks.clear();
+    original.mixer.resize (3); // 0=Master, 1=Vox, 2=Verb
+    original.mixer[0].volume = 0.9f;
+    original.mixer[1].name = "Vox";
+    original.mixer[1].volume = 0.72f;
+    original.mixer[1].pan = -0.25f;
+    original.mixer[1].mono = true;
+    original.mixer[1].effectsOn = false;
+    original.mixer[1].eq.lowGain = 3.0f;
+    original.mixer[1].eq.highFreq = 10000.0f;
+    original.mixer[1].eq.highGain = -2.0f;
+    original.mixer[1].invertPolarity = true;
+    original.mixer[1].separation = -0.3f;
+    original.mixer[1].swapSides = true;
+    original.mixer[1].delayMs = 6.0f;
+    REQUIRE (model::routing::addSend (original, 1, 2, 0.45f, true));
+    original.mixer[1].sends[0].muted = true;
+    const auto fx = original.addEffect (1, "compressor");
+    REQUIRE (fx != model::invalidId);
+    original.findEffect (fx)->bypassed = true;
+
+    const auto snapA = model::captureMixSnapshot (original, "Mix A");
+    REQUIRE (snapA != model::invalidId);
+
+    // Mutate after capture, then capture Mix B
+    original.mixer[1].volume = 0.3f;
+    original.mixer[1].pan = 0.5f;
+    original.mixer[1].sends[0].level = 1.0f;
+    original.mixer[1].sends[0].muted = false;
+    original.findEffect (fx)->bypassed = false;
+    const auto snapB = model::captureMixSnapshot (original, "Mix B");
+    REQUIRE (snapB != model::invalidId);
+
+    const auto json = app::projectToJson (original);
+    CHECK (json.contains ("\"mixSnapshots\""));
+    CHECK (json.contains ("\"Mix A\""));
+    CHECK (json.contains ("\"Mix B\""));
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.mixSnapshots.size() == 2);
+    CHECK (loaded.peekNextId() > std::max (snapA, snapB));
+
+    const auto* loadedA = loaded.findMixSnapshot (snapA);
+    const auto* loadedB = loaded.findMixSnapshot (snapB);
+    REQUIRE (loadedA != nullptr);
+    REQUIRE (loadedB != nullptr);
+    CHECK (loadedA->name == "Mix A");
+    CHECK (loadedB->name == "Mix B");
+
+    // Recalling loaded Mix A restores every captured mixer setting accurately.
+    REQUIRE (model::applyMixSnapshot (loaded, snapA));
+    CHECK (loaded.mixer[0].volume == Catch::Approx (0.9f));
+    CHECK (loaded.mixer[1].volume == Catch::Approx (0.72f));
+    CHECK (loaded.mixer[1].pan == Catch::Approx (-0.25f));
+    CHECK (loaded.mixer[1].mono);
+    CHECK_FALSE (loaded.mixer[1].effectsOn);
+    CHECK (loaded.mixer[1].eq.lowGain == Catch::Approx (3.0f));
+    CHECK (loaded.mixer[1].eq.highGain == Catch::Approx (-2.0f));
+    CHECK (loaded.mixer[1].invertPolarity);
+    CHECK (loaded.mixer[1].separation == Catch::Approx (-0.3f));
+    CHECK (loaded.mixer[1].swapSides);
+    CHECK (loaded.mixer[1].delayMs == Catch::Approx (6.0f));
+    REQUIRE (loaded.mixer[1].sends.size() == 1);
+    CHECK (loaded.mixer[1].sends[0].level == Catch::Approx (0.45f));
+    CHECK (loaded.mixer[1].sends[0].preFader);
+    CHECK (loaded.mixer[1].sends[0].muted);
+    REQUIRE (loaded.mixer[1].effects.size() == 1);
+    CHECK (loaded.mixer[1].effects[0].bypassed);
+}

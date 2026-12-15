@@ -1118,6 +1118,70 @@ namespace ms::app
             }
             set (root, "vcas", list);
         }
+        if (! p.mixSnapshots.empty())
+        {
+            juce::Array<var> list;
+            for (const auto& snap : p.mixSnapshots)
+            {
+                auto o = obj();
+                set (o, "id", idText (snap.id));
+                set (o, "name", utf8 (snap.name));
+                juce::Array<var> chs;
+                for (const auto& sc : snap.channels)
+                {
+                    auto co = obj();
+                    set (co, "channel", sc.channel);
+                    set (co, "volume", static_cast<double> (sc.volume));
+                    if (sc.pan != 0.0f)            set (co, "pan", static_cast<double> (sc.pan));
+                    if (sc.muted)                  set (co, "muted", true);
+                    if (sc.solo)                   set (co, "solo", true);
+                    if (sc.mono)                   set (co, "mono", true);
+                    if (! sc.effectsOn)            set (co, "effectsOn", false);
+                    if (! sc.eq.isDefault())
+                    {
+                        auto eqo = obj();
+                        set (eqo, "lowFreq", static_cast<double> (sc.eq.lowFreq));
+                        set (eqo, "lowGain", static_cast<double> (sc.eq.lowGain));
+                        set (eqo, "midFreq", static_cast<double> (sc.eq.midFreq));
+                        set (eqo, "midGain", static_cast<double> (sc.eq.midGain));
+                        set (eqo, "midWidth", static_cast<double> (sc.eq.midWidth));
+                        set (eqo, "highFreq", static_cast<double> (sc.eq.highFreq));
+                        set (eqo, "highGain", static_cast<double> (sc.eq.highGain));
+                        set (co, "eq", eqo);
+                    }
+                    if (sc.invertPolarity)         set (co, "invertPolarity", true);
+                    if (sc.separation != 0.0f)     set (co, "separation", static_cast<double> (sc.separation));
+                    if (sc.swapSides)              set (co, "swapSides", true);
+                    if (sc.delayMs != 0.0f)        set (co, "delayMs", static_cast<double> (sc.delayMs));
+                    if (! sc.sends.empty())
+                    {
+                        juce::Array<var> sends;
+                        for (const auto& ss : sc.sends)
+                        {
+                            auto so = obj();
+                            set (so, "target", ss.target);
+                            set (so, "level", static_cast<double> (ss.level));
+                            if (ss.preFader) set (so, "preFader", true);
+                            if (ss.muted)    set (so, "muted", true);
+                            if (ss.inverted) set (so, "inverted", true);
+                            sends.add (so);
+                        }
+                        set (co, "sends", sends);
+                    }
+                    if (! sc.effectBypassed.empty())
+                    {
+                        juce::Array<var> bypasses;
+                        for (const bool b : sc.effectBypassed)
+                            bypasses.add (b);
+                        set (co, "effectBypassed", bypasses);
+                    }
+                    chs.add (co);
+                }
+                set (o, "channels", chs);
+                list.add (o);
+            }
+            set (root, "mixSnapshots", list);
+        }
         if (p.launchSync != model::LaunchQuantize::bar)
             set (root, "launchSync", p.launchSync == model::LaunchQuantize::beat ? "beat" : "off");
         if (! p.keepPerformance)
@@ -2089,6 +2153,68 @@ namespace ms::app
                             vca.channels.push_back (ch);
                     }
                 p.vcas.push_back (std::move (vca));
+            }
+        if (const auto* arr = root["mixSnapshots"].getArray())
+            for (const auto& v : *arr)
+            {
+                if (p.mixSnapshots.size() >= model::Project::maxMixSnapshots)
+                    break;
+                model::MixSnapshot snap;
+                snap.id = track (idFrom (v["id"]));
+                if (snap.id == model::invalidId || p.findMixSnapshot (snap.id) != nullptr)
+                    snap.id = p.newId();
+                snap.name = str (v["name"]).substr (0, 128);
+                if (snap.name.empty())
+                    snap.name = "Snapshot " + std::to_string (p.mixSnapshots.size() + 1);
+                if (const auto* chs = v["channels"].getArray())
+                    for (const auto& cv : *chs)
+                    {
+                        const auto ch = static_cast<int> (num (cv["channel"], -1.0));
+                        if (ch < 0 || ch >= channels)
+                            continue;
+                        model::MixSnapshotChannel sc;
+                        sc.channel = ch;
+                        sc.volume = finite (juce::jlimit (0.0, 1.25, num (cv["volume"], 0.8)), 0.8);
+                        sc.pan = finite (juce::jlimit (-1.0, 1.0, num (cv["pan"], 0.0)), 0.0);
+                        sc.muted = flag (cv["muted"], false);
+                        sc.solo = flag (cv["solo"], false);
+                        sc.mono = flag (cv["mono"], false);
+                        sc.effectsOn = flag (cv["effectsOn"], true);
+                        if (const auto& eq = cv["eq"]; eq.isObject())
+                        {
+                            model::ChannelEq d;
+                            sc.eq.lowFreq = finite (num (eq["lowFreq"], d.lowFreq), d.lowFreq);
+                            sc.eq.lowGain = finite (num (eq["lowGain"], 0.0), 0.0);
+                            sc.eq.midFreq = finite (num (eq["midFreq"], d.midFreq), d.midFreq);
+                            sc.eq.midGain = finite (num (eq["midGain"], 0.0), 0.0);
+                            sc.eq.midWidth = finite (num (eq["midWidth"], d.midWidth), d.midWidth);
+                            sc.eq.highFreq = finite (num (eq["highFreq"], d.highFreq), d.highFreq);
+                            sc.eq.highGain = finite (num (eq["highGain"], 0.0), 0.0);
+                            sc.eq.clamp();
+                        }
+                        sc.invertPolarity = flag (cv["invertPolarity"], false);
+                        sc.separation = finite (juce::jlimit (-1.0, 1.0, num (cv["separation"], 0.0)), 0.0);
+                        sc.swapSides = flag (cv["swapSides"], false);
+                        sc.delayMs = finite (juce::jlimit (0.0, static_cast<double> (model::MixerChannel::maxDelayMs), num (cv["delayMs"], 0.0)), 0.0);
+                        if (const auto* sends = cv["sends"].getArray())
+                            for (const auto& sv : *sends)
+                            {
+                                const auto tgt = static_cast<int> (num (sv["target"], 0.0));
+                                if (tgt > 0 && tgt < channels && tgt != ch
+                                    && static_cast<int> (sc.sends.size()) < model::MixerChannel::maxSends)
+                                    sc.sends.push_back ({ tgt,
+                                                          finite (juce::jlimit (0.0, static_cast<double> (model::Send::maxLevel), num (sv["level"], 0.5)), 0.5),
+                                                          flag (sv["preFader"], false),
+                                                          flag (sv["muted"], false),
+                                                          flag (sv["inverted"], false) });
+                            }
+                        if (const auto* bypasses = cv["effectBypassed"].getArray())
+                            for (const auto& bv : *bypasses)
+                                if (static_cast<int> (sc.effectBypassed.size()) < model::MixerChannel::maxEffects)
+                                    sc.effectBypassed.push_back (flag (bv, false));
+                        snap.channels.push_back (std::move (sc));
+                    }
+                p.mixSnapshots.push_back (std::move (snap));
             }
         if (maxId + 1 > p.peekNextId())
             p.setNextId (maxId + 1);

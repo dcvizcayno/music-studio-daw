@@ -294,6 +294,21 @@ namespace ms::model::routing
             }
         }
         for (auto& g : p.trackGroups) shift (g.bus, -1);          // a group whose bus went no longer sums
+        for (auto& snap : p.mixSnapshots)
+        {
+            snap.channels.erase (std::remove_if (snap.channels.begin(), snap.channels.end(),
+                                                 [channel] (const MixSnapshotChannel& sc) { return sc.channel == channel; }),
+                                 snap.channels.end());
+            for (auto& sc : snap.channels)
+            {
+                shift (sc.channel, 0);
+                sc.sends.erase (std::remove_if (sc.sends.begin(), sc.sends.end(),
+                                                [channel] (const MixSnapshotSend& ss) { return ss.target == channel; }),
+                                sc.sends.end());
+                for (auto& ss : sc.sends)
+                    shift (ss.target, 0);
+            }
+        }
         return true;
     }
 
@@ -341,6 +356,13 @@ namespace ms::model::routing
             if (a.target == AutomationTarget::sendLevel)
                 fix (a.sendTarget);
         }
+        for (auto& snap : p.mixSnapshots)
+            for (auto& sc : snap.channels)
+            {
+                fix (sc.channel);
+                for (auto& ss : sc.sends)
+                    fix (ss.target);
+            }
         return true;
     }
 

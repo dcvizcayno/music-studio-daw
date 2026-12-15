@@ -723,6 +723,12 @@ namespace ms::app
         /** Gives an automation clip a curve of its own. Returns the new curve. */
         model::Id makeAutomationClipUnique (model::Id clipId);
 
+        // Mix Snapshots (BL-3, ADR-0183), each a single undo step
+        model::Id captureMixSnapshot (const juce::String& name);
+        bool recallMixSnapshot (model::Id id);
+        bool renameMixSnapshot (model::Id id, const juce::String& name);
+        bool deleteMixSnapshot (model::Id id);
+
         /** Splits a pattern by channel (see arrangements::splitByChannel), one undo step. */
         int splitPatternByChannel (model::Id patternId);
         [[nodiscard]] double playhead() const noexcept { return audio.projectPlayer().playheadBeat(); }

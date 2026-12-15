@@ -1659,3 +1659,81 @@ TEST_CASE ("BL-1 sendLevel automation sweeps post-fader and pre-fader sends clic
         CHECK (maxJump <= maxSineDelta);
     }
 }
+
+TEST_CASE ("BL-3 Mix Snapshots change offline export output cleanly on A/B recall after mssong reload",
+           "[bl-3][export][snapshots]")
+{
+    TempDir tmp;
+    constexpr double sr = 48000.0;
+    const int totalSamples = static_cast<int> (sr * 1.5);
+    const auto sineWav = tmp.dir.getChildFile ("snap_sine.wav");
+    {
+        juce::AudioBuffer<float> buf (2, totalSamples);
+        for (int i = 0; i < totalSamples; ++i)
+        {
+            const float s = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * static_cast<float> (440.0 * i / sr));
+            buf.setSample (0, i, s);
+            buf.setSample (1, i, s);
+        }
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (new juce::FileOutputStream (sineWav), sr, 2, 32, {}, 0));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, totalSamples));
+    }
+
+    model::Project song;
+    song.bpm = 120.0;
+    song.loopEnabled = false;
+    song.tracks.clear();
+    song.instruments.clear();
+    song.patterns.clear();
+    song.mixer.resize (2);
+    song.mixer[0].volume = 1.0f;
+    song.mixer[1].volume = 1.0f;
+    const auto tid = song.addTrack ("Tone", model::TrackKind::audio);
+    song.findTrack (tid)->mixerChannel = 1;
+    REQUIRE (song.addAudioClip (tid, sineWav.getFullPathName().toStdString(), 0.0, 2.0) != model::invalidId);
+
+    const auto loudSnap = model::captureMixSnapshot (song, "Loud");
+    song.mixer[1].volume = 0.25f;
+    const auto quietSnap = model::captureMixSnapshot (song, "Quiet");
+    REQUIRE (loudSnap != model::invalidId);
+    REQUIRE (quietSnap != model::invalidId);
+
+    const auto songFile = tmp.dir.getChildFile ("mix_snapshots.mssong");
+    REQUIRE (app::saveProject (song, songFile).ok());
+    model::Project loaded;
+    REQUIRE (app::loadProject (songFile, loaded).ok());
+
+    auto exportRms = [&] (const model::Project& p, const juce::String& wavName) -> float
+    {
+        app::ExportOptions opts;
+        opts.fromBeat = 0.0;
+        opts.toBeat = 2.0;
+        opts.tail = app::TailMode::cut;
+        opts.tailSeconds = 0.0;
+        opts.sampleRate = sr;
+        opts.bitDepth = 32;
+        const auto f = tmp.dir.getChildFile (wavName);
+        REQUIRE (app::exportSong (p, f, opts).result.ok());
+        const auto r = readBack (f);
+        double sumSq = 0.0;
+        const int a = static_cast<int> (sr * 0.1);
+        const int z = std::min (r.audio.getNumSamples(), static_cast<int> (sr * 0.9));
+        for (int i = a; i < z; ++i)
+        {
+            const double v = r.audio.getSample (0, i);
+            sumSq += v * v;
+        }
+        return static_cast<float> (std::sqrt (sumSq / static_cast<double> (std::max (1, z - a))));
+    };
+
+    REQUIRE (model::applyMixSnapshot (loaded, loudSnap));
+    const float rmsLoud = exportRms (loaded, "snap_loud.wav");
+    REQUIRE (model::applyMixSnapshot (loaded, quietSnap));
+    const float rmsQuiet = exportRms (loaded, "snap_quiet.wav");
+
+    CHECK_THAT (rmsLoud, WithinAbs (0.5 / std::sqrt (2.0), 0.01));
+    CHECK_THAT (rmsQuiet, WithinAbs (0.125 / std::sqrt (2.0), 0.01));
+    CHECK (rmsLoud > rmsQuiet * 3.5f);
+}

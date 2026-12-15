@@ -975,6 +975,46 @@ namespace ms::model
         static constexpr float maxGain = 1.25f;
     };
 
+    /** Captured state of one send on a channel inside a MixSnapshot (BL-3, ADR-0183). */
+    struct MixSnapshotSend
+    {
+        [[nodiscard]] bool operator== (const MixSnapshotSend&) const = default;
+        int target = 0;         ///< destination mixer channel (> 0)
+        float level = 0.5f;     ///< linear 0..Send::maxLevel
+        bool preFader = false;
+        bool muted = false;
+        bool inverted = false;
+    };
+
+    /** Captured mixer state of one channel inside a MixSnapshot (BL-3, ADR-0183). */
+    struct MixSnapshotChannel
+    {
+        [[nodiscard]] bool operator== (const MixSnapshotChannel&) const = default;
+        int channel = 0;                       ///< mixer channel index (0 = master)
+        float volume = 0.8f;                   ///< linear fader gain 0..1.25
+        float pan = 0.0f;                      ///< -1..1
+        bool muted = false;
+        bool solo = false;
+        bool mono = false;
+        bool effectsOn = true;
+        ChannelEq eq {};
+        bool invertPolarity = false;
+        float separation = 0.0f;               ///< stereo width/separation (-1..+1)
+        bool swapSides = false;
+        float delayMs = 0.0f;
+        std::vector<MixSnapshotSend> sends;    ///< send levels/flags present at capture time
+        std::vector<bool> effectBypassed;      ///< per-effect-slot bypass flags at capture time
+    };
+
+    /** A named snapshot of mixer channel settings for instant A/B recall (BL-3, ADR-0183). */
+    struct MixSnapshot
+    {
+        [[nodiscard]] bool operator== (const MixSnapshot&) const = default;
+        Id id = invalidId;
+        std::string name;
+        std::vector<MixSnapshotChannel> channels;
+    };
+
     /** How the mixer channels connect, after cycles are removed. */
     struct MixGraph
     {
@@ -1013,6 +1053,7 @@ namespace ms::model
         std::vector<AutomationClip> automationClips;   ///< curves placed by automation clips (ADR-0085)
         std::vector<TrackGroup> trackGroups;           ///< Ctrl+G groups (ADR-0090)
         std::vector<Vca> vcas;                         ///< non-destructive VCA masters (ADR-0128)
+        std::vector<MixSnapshot> mixSnapshots;         ///< named mix snapshots for A/B recall (BL-3, ADR-0183)
         /** Articulation fallbacks learnt from the maps this song has used (ADR-0106 ART-07):
             canonical id -> the one to try instead when a newer map lacks it. */
         std::map<std::string, std::string> articulationFallbacks;
@@ -1051,6 +1092,7 @@ namespace ms::model
         static constexpr size_t maxKeyChanges = 64;
         static constexpr size_t maxLyricLines = 2048;
         static constexpr size_t maxVcas = 32;
+        static constexpr size_t maxMixSnapshots = 64;
         static constexpr int maxTranspose = 12;
 
         // Tempo map (ADR-0033): the song's bpm until the first point, then each point's.
@@ -1183,6 +1225,10 @@ namespace ms::model
         /** True when at least one controlling VCA is muted on `channel`. */
         [[nodiscard]] bool vcaMutesChannel (int channel) const noexcept;
 
+        // Mix Snapshots (BL-3, ADR-0183)
+        [[nodiscard]] MixSnapshot* findMixSnapshot (Id);
+        [[nodiscard]] const MixSnapshot* findMixSnapshot (Id) const;
+
         // Editing helpers (each calls changed())
         Id addInstrument (std::string name, InstrumentKind kind, std::string pluginPath = {});
         void removeInstrument (Id);
@@ -1222,6 +1268,14 @@ namespace ms::model
         std::map<int, std::function<void()>> listeners;
         int nextListener = 1;
     };
+
+    /** Captures every mixer channel's state (fader, pan, mute, solo, mono, polarity, EQ, stereo
+        width, delay, sends, and per-slot effect bypass) into a named MixSnapshot (BL-3, ADR-0183).
+        Returns invalidId if the project already has Project::maxMixSnapshots. */
+    [[nodiscard]] Id captureMixSnapshot (Project&, const std::string& name);
+    /** Recalls a saved MixSnapshot onto matching mixer channels, sends, and effect slots safely,
+        leaving any channels or effects added since capture untouched (BL-3, ADR-0183). */
+    [[nodiscard]] bool applyMixSnapshot (Project&, Id snapshotId);
 
     /** A fixed palette for tracks, patterns and instruments (dark-theme friendly). */
     [[nodiscard]] std::uint32_t paletteColour (int index) noexcept;

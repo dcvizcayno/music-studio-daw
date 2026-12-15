@@ -1619,6 +1619,11 @@ namespace ms::app
         controlRoomButton.onClick = [this] { ControlRoomDialog::open (studio); };
         addAndMakeVisible (controlRoomButton);
 
+        snapshotsButton.setLabel ("Snapshots");
+        snapshotsButton.setFlat (true);
+        snapshotsButton.onClick = [this] { showSnapshotsMenu(); };
+        addAndMakeVisible (snapshotsButton);
+
         chains = std::make_unique<ChainsView> (studio);
         chains->currentChannel = [this] { return current; };
         chains->onAutoChainsChanged = [this] (bool on) { if (onAutoChainsChanged) onAutoChainsChanged (on); };
@@ -1739,6 +1744,72 @@ namespace ms::app
                 studio.setMessage ("Removed " + juce::String (n) + (n == 1 ? " unused channel" : " unused channels") + " (Ctrl+Z brings them back)");
             }
         });
+    }
+
+    void MixerView::showSnapshotsMenu()
+    {
+        const auto& song = studio.project();
+        const bool full = song.mixSnapshots.size() >= model::Project::maxMixSnapshots;
+
+        juce::PopupMenu m;
+        m.addItem (full ? "Capture snapshot... (limit reached)" : "Capture snapshot...", ! full, false, [this]
+        {
+            const auto nextNum = static_cast<int> (studio.project().mixSnapshots.size()) + 1;
+            auto* w = new juce::AlertWindow ("Capture mix snapshot", "Save current faders, pan, mutes, EQ, sends and effect bypass states:", juce::MessageBoxIconType::NoIcon);
+            w->addTextEditor ("name", "Mix " + juce::String (nextNum));
+            w->addButton ("Capture", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MixerView> (this), w] (int result)
+            {
+                if (safe != nullptr && result == 1)
+                    safe->studio.captureMixSnapshot (w->getTextEditorContents ("name"));
+            }), true);
+        });
+
+        if (song.mixSnapshots.empty())
+        {
+            m.addSeparator();
+            m.addItem ("No snapshots captured yet", false, false, [] {});
+        }
+        else
+        {
+            m.addSeparator();
+            m.addSectionHeader ("Recall snapshot (A/B)");
+            for (const auto& snap : song.mixSnapshots)
+            {
+                const auto id = snap.id;
+                const auto label = juce::String::fromUTF8 (snap.name.c_str());
+                m.addItem (label, [this, id] { studio.recallMixSnapshot (id); });
+            }
+
+            m.addSeparator();
+            juce::PopupMenu manage;
+            for (const auto& snap : song.mixSnapshots)
+            {
+                const auto id = snap.id;
+                const auto label = juce::String::fromUTF8 (snap.name.c_str());
+                juce::PopupMenu sub;
+                sub.addItem ("Recall", [this, id] { studio.recallMixSnapshot (id); });
+                sub.addItem ("Rename...", [this, id, label]
+                {
+                    auto* w = new juce::AlertWindow ("Rename mix snapshot", {}, juce::MessageBoxIconType::NoIcon);
+                    w->addTextEditor ("name", label);
+                    w->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+                    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MixerView> (this), w, id] (int result)
+                    {
+                        if (safe != nullptr && result == 1)
+                            safe->studio.renameMixSnapshot (id, w->getTextEditorContents ("name"));
+                    }), true);
+                });
+                sub.addSeparator();
+                sub.addItem ("Delete", [this, id] { studio.deleteMixSnapshot (id); });
+                manage.addSubMenu (label, sub);
+            }
+            m.addSubMenu ("Manage snapshots", manage);
+        }
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&snapshotsButton));
     }
 
     int MixerView::createBus()
@@ -1981,6 +2052,8 @@ namespace ms::app
         frequencyButton.setBounds (bar.removeFromRight (108));
         bar.removeFromRight (space::xs);
         controlRoomButton.setBounds (bar.removeFromRight (92));
+        bar.removeFromRight (space::xs);
+        snapshotsButton.setBounds (bar.removeFromRight (102));
         bar.removeFromRight (space::xs);
         chainsButton.setBounds (bar.removeFromRight (88));
         layoutRows();

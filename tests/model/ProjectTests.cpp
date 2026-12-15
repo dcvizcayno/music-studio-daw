@@ -1,6 +1,8 @@
 #include <ms/model/Project.h>
+#include <ms/model/Routing.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -503,4 +505,134 @@ TEST_CASE ("Track inputs read and print as devices label them", "[model][tracks]
     CHECK_FALSE (TrackInput::parse ("0", in));
     CHECK_FALSE (TrackInput::parse ("65", in));
     CHECK_FALSE (TrackInput::parse ("guitar", in));
+}
+
+TEST_CASE ("BL-3 Mix Snapshots capture, recall, A/B switch, handle channel edits, and restore in 1 undo step", "[bl-3][snapshots]")
+{
+    Project p;
+    p.tracks.clear();
+    p.mixer.resize (4); // 0=Master, 1=Lead, 2=AuxVerb, 3=ExtraUnused
+    p.mixer[0].volume = 0.95f;
+    p.mixer[1].name = "Lead";
+    p.mixer[1].volume = 0.85f;
+    p.mixer[1].pan = -0.35f;
+    p.mixer[1].muted = false;
+    p.mixer[1].solo = true;
+    p.mixer[1].mono = true;
+    p.mixer[1].effectsOn = true;
+    p.mixer[1].eq.lowGain = 2.5f;
+    p.mixer[1].eq.midGain = -1.5f;
+    p.mixer[1].eq.highGain = 3.0f;
+    p.mixer[1].invertPolarity = true;
+    p.mixer[1].separation = -0.4f;
+    p.mixer[1].swapSides = true;
+    p.mixer[1].delayMs = 4.5f;
+    p.mixer[2].name = "AuxVerb";
+    p.mixer[2].volume = 0.7f;
+    REQUIRE (routing::addSend (p, 1, 2, 0.6f, true));
+    p.mixer[1].sends[0].inverted = true;
+
+    const auto fx1 = p.addEffect (1, "eq");
+    const auto fx2 = p.addEffect (1, "compressor");
+    REQUIRE (fx1 != invalidId);
+    REQUIRE (fx2 != invalidId);
+    p.findEffect (fx1)->bypassed = false;
+    p.findEffect (fx2)->bypassed = true;
+
+    // Capture Snapshot A ("Warm Lead")
+    const auto snapA = captureMixSnapshot (p, "Warm Lead");
+    REQUIRE (snapA != invalidId);
+    REQUIRE (p.mixSnapshots.size() == 1);
+    CHECK (p.findMixSnapshot (snapA)->name == "Warm Lead");
+
+    // Mutate mixer extensively + add a brand-new channel & extra effect slot
+    p.mixer[0].volume = 0.5f;
+    p.mixer[1].volume = 0.25f;
+    p.mixer[1].pan = 0.8f;
+    p.mixer[1].muted = true;
+    p.mixer[1].solo = false;
+    p.mixer[1].mono = false;
+    p.mixer[1].effectsOn = false;
+    p.mixer[1].eq.lowGain = -6.0f;
+    p.mixer[1].eq.midGain = 4.0f;
+    p.mixer[1].eq.highGain = -3.0f;
+    p.mixer[1].invertPolarity = false;
+    p.mixer[1].separation = 0.75f;
+    p.mixer[1].swapSides = false;
+    p.mixer[1].delayMs = 0.0f;
+    p.mixer[1].sends[0].level = 0.1f;
+    p.mixer[1].sends[0].preFader = false;
+    p.mixer[1].sends[0].muted = true;
+    p.mixer[1].sends[0].inverted = false;
+    p.findEffect (fx1)->bypassed = true;
+    p.findEffect (fx2)->bypassed = false;
+    const auto fx3 = p.addEffect (1, "reverb");
+    REQUIRE (fx3 != invalidId);
+    p.findEffect (fx3)->bypassed = true;
+
+    const auto newBus = routing::addBus (p, "New Bus");
+    REQUIRE (newBus == 4);
+    p.mixer[static_cast<size_t> (newBus)].volume = 0.63f;
+
+    // Capture Snapshot B ("Dry Rough")
+    const auto snapB = captureMixSnapshot (p, "Dry Rough");
+    REQUIRE (snapB != invalidId);
+
+    // Save pre-recall copy (simulating single Studio::checkpoint() for 1-step Undo)
+    const auto beforeRecall = p;
+
+    // Recall Snapshot A -> all original settings restored, extra channel & extra FX slot preserved safely
+    REQUIRE (applyMixSnapshot (p, snapA));
+    CHECK (std::abs (p.mixer[0].volume - 0.95f) < 1.0e-5f);
+    CHECK (std::abs (p.mixer[1].volume - 0.85f) < 1.0e-5f);
+    CHECK (std::abs (p.mixer[1].pan - (-0.35f)) < 1.0e-5f);
+    CHECK_FALSE (p.mixer[1].muted);
+    CHECK (p.mixer[1].solo);
+    CHECK (p.mixer[1].mono);
+    CHECK (p.mixer[1].effectsOn);
+    CHECK (std::abs (p.mixer[1].eq.lowGain - 2.5f) < 1.0e-5f);
+    CHECK (std::abs (p.mixer[1].eq.midGain - (-1.5f)) < 1.0e-5f);
+    CHECK (std::abs (p.mixer[1].eq.highGain - 3.0f) < 1.0e-5f);
+    CHECK (p.mixer[1].invertPolarity);
+    CHECK (std::abs (p.mixer[1].separation - (-0.4f)) < 1.0e-5f);
+    CHECK (p.mixer[1].swapSides);
+    CHECK (std::abs (p.mixer[1].delayMs - 4.5f) < 1.0e-5f);
+    CHECK (std::abs (p.mixer[1].sends[0].level - 0.6f) < 1.0e-5f);
+    CHECK (p.mixer[1].sends[0].preFader);
+    CHECK_FALSE (p.mixer[1].sends[0].muted);
+    CHECK (p.mixer[1].sends[0].inverted);
+    CHECK_FALSE (p.mixer[1].effects[0].bypassed);
+    CHECK (p.mixer[1].effects[1].bypassed);
+    CHECK (p.mixer[1].effects[2].bypassed); // added after snapA: safely untouched
+    CHECK (std::abs (p.mixer[static_cast<size_t> (newBus)].volume - 0.63f) < 1.0e-5f); // extra channel untouched
+
+    // 1-step Undo restores exact pre-recall state
+    p = beforeRecall;
+    CHECK (std::abs (p.mixer[1].volume - 0.25f) < 1.0e-5f);
+    CHECK (p.mixer[1].muted);
+
+    // Instant A/B recall between A and B
+    REQUIRE (applyMixSnapshot (p, snapA));
+    CHECK (std::abs (p.mixer[1].volume - 0.85f) < 1.0e-5f);
+    REQUIRE (applyMixSnapshot (p, snapB));
+    CHECK (std::abs (p.mixer[1].volume - 0.25f) < 1.0e-5f);
+    CHECK (p.mixer[1].muted);
+    CHECK (p.mixer[1].effects[0].bypassed);
+    CHECK_FALSE (p.mixer[1].effects[1].bypassed);
+
+    // Channel move & remove remap snapshot channel/send indices cleanly
+    REQUIRE (routing::moveChannel (p, 2, 3)); // AuxVerb 2 -> 3, ExtraUnused 3 -> 2
+    REQUIRE (routing::removeChannel (p, 2));  // remove ExtraUnused; AuxVerb 3 -> 2
+    REQUIRE (applyMixSnapshot (p, snapA));
+    CHECK (std::abs (p.mixer[1].sends[0].level - 0.6f) < 1.0e-5f);
+    CHECK (p.mixer[1].sends[0].target == 2);
+
+    // Missing id returns false; empty name auto-numbers; maxMixSnapshots limit enforced
+    CHECK_FALSE (applyMixSnapshot (p, 9999999));
+    const auto autoNamed = captureMixSnapshot (p, "");
+    REQUIRE (autoNamed != invalidId);
+    CHECK_FALSE (p.findMixSnapshot (autoNamed)->name.empty());
+    while (p.mixSnapshots.size() < Project::maxMixSnapshots)
+        REQUIRE (captureMixSnapshot (p, "S") != invalidId);
+    CHECK (captureMixSnapshot (p, "Overflow") == invalidId);
 }
