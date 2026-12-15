@@ -3730,7 +3730,10 @@ namespace ms::app
             if (clip->kind == model::ClipKind::audio && clip->takeGroup == model::invalidId)
                 m.addItem (10, "Edit audio...");
             if (clip->kind == model::ClipKind::audio)
+            {
                 m.addItem (17, "Open in Mr Vocal PitchTune...");
+                m.addItem (18, "Harmony Builder...");
+            }
             if (clip->kind == model::ClipKind::audio)
             {
                 juce::PopupMenu gain;
@@ -3833,6 +3836,12 @@ namespace ms::app
                     owner.studio.selectClip (clipId);
                     if (owner.studio.onOpenVocalPitchEditor)
                         owner.studio.onOpenVocalPitchEditor (clipId, model::invalidId);
+                }
+                else if (r == 18)
+                {
+                    owner.studio.selectClip (clipId);
+                    if (owner.studio.onOpenVocalHarmonyBuilder)
+                        owner.studio.onOpenVocalHarmonyBuilder (clipId);
                 }
                 else if (r == 5)
                 {

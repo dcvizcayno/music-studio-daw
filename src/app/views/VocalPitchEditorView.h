@@ -158,7 +158,7 @@ namespace ms::app
                          curveToolBtn { "Curve" }, lockToolBtn { "Protect" };
         juce::TextButton snapBtn { "Snap to Scale" }, joinBtn { "Join" },
                          resetNoteBtn { "Reset Note" }, audioToMidiBtn { "Audio to MIDI" },
-                         revertBtn { "Revert Original" };
+                         harmonyBtn { "Harmony Builder..." }, revertBtn { "Revert Original" };
 
         // Inspector controls (Stage B + Stage C per-note & vocal polish trims)
         juce::Slider centerSlider, driftSlider, vibratoSlider;

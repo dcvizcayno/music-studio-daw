@@ -1077,6 +1077,7 @@ namespace ms::app
         m.addItem (5, "Reverse the whole clip");
         m.addSeparator();
         m.addItem (9, "Open in Mr Vocal PitchTune...");
+        m.addItem (10, "Harmony Builder...");
         m.addSectionHeader ("Tempo");
         m.addItem (8, "Detect tempo...");
         if (c->sourceBpm > 0.0)
@@ -1134,6 +1135,11 @@ namespace ms::app
             {
                 if (v.studio.onOpenVocalPitchEditor)
                     v.studio.onOpenVocalPitchEditor (v.clipId, model::invalidId);
+            }
+            else if (r == 10)
+            {
+                if (v.studio.onOpenVocalHarmonyBuilder)
+                    v.studio.onOpenVocalHarmonyBuilder (v.clipId);
             }
             else if (r > 400 && r <= 416 && v.fileSeconds > 0.0)
                 (void) v.studio.setClipSourceTempo (v.clipId, (r - 400) * v.studio.project().beatsPerBar() * 60.0 / v.fileSeconds);
