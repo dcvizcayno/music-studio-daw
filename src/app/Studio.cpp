@@ -198,6 +198,91 @@ namespace ms::app
         chordlib::Index result;
     };
 
+    /** Background polyphonic tempo refitter (P2-4, ADR-0178): stretches uncached tempo-matched
+        audio clips off the message thread with cooperative cancellation and monotonic generation
+        guarding so tempo drags never block the UI. */
+    class Studio::TempoRefitJob final : public juce::Thread, private juce::AsyncUpdater
+    {
+    public:
+        TempoRefitJob (Studio& s, std::uint64_t gen, std::vector<TempoRefitTask> work, juce::File editsFolder)
+            : juce::Thread ("Tempo refit"), studio (s), generation (gen), tasks (std::move (work)), folder (std::move (editsFolder))
+        {
+            startThread (juce::Thread::Priority::normal);
+        }
+
+        ~TempoRefitJob() override
+        {
+            cancelFlag.store (true, std::memory_order_relaxed);
+            cancelPendingUpdate();
+            signalThreadShouldExit();
+            stopThread (5000);
+        }
+
+        void run() override
+        {
+            std::vector<TempoRefitOutcome> out;
+            out.reserve (tasks.size());
+            for (auto& task : tasks)
+            {
+                if (threadShouldExit() || cancelFlag.load (std::memory_order_relaxed))
+                    return;
+                TempoRefitOutcome o;
+                o.clipId = task.clipId;
+                o.tempoSourceFile = task.clipCopy.tempoSourceFile;
+                o.sourceBpm = task.clipCopy.sourceBpm;
+                if (const auto r = fitClipTempo (task.clipCopy, task.targetBpm, folder, &cancelFlag); r.failed())
+                    o.error = r.message();
+                else
+                {
+                    o.audioFile = task.clipCopy.audioFile;
+                    o.audioOffsetSeconds = task.clipCopy.audioOffsetSeconds;
+                    o.fittedBpm = task.clipCopy.fittedBpm;
+                }
+                if (threadShouldExit() || cancelFlag.load (std::memory_order_relaxed))
+                    return;
+                out.push_back (std::move (o));
+            }
+            {
+                const juce::ScopedLock lock (resultLock);
+                outcomes = std::move (out);
+                completed = true;
+            }
+            triggerAsyncUpdate();
+        }
+
+        void waitAndFlush()
+        {
+            waitForThreadToExit (15000);
+            cancelPendingUpdate();
+            deliver();
+        }
+
+    private:
+        void handleAsyncUpdate() override { deliver(); }
+
+        void deliver()
+        {
+            std::vector<TempoRefitOutcome> ready;
+            {
+                const juce::ScopedLock lock (resultLock);
+                if (! completed)
+                    return;
+                completed = false;
+                ready = std::move (outcomes);
+            }
+            studio.applyTempoRefitOutcomes (generation, std::move (ready));
+        }
+
+        Studio& studio;
+        const std::uint64_t generation;
+        std::vector<TempoRefitTask> tasks;
+        const juce::File folder;
+        std::atomic<bool> cancelFlag { false };
+        juce::CriticalSection resultLock;
+        std::vector<TempoRefitOutcome> outcomes;
+        bool completed = false;
+    };
+
     namespace
     {
         constexpr const char* countYourSongsKey = "countYourSongs";
@@ -306,6 +391,7 @@ namespace ms::app
     Studio::~Studio()
     {
         studioAlive->store (false);
+        tempoRefitJob.reset();
         chordJob.reset();
         stopTimer();
         scanner.reset();
@@ -994,17 +1080,87 @@ namespace ms::app
 
     void Studio::refitTempoClips()
     {
+        const auto folder = audioEditsFolder();
+        std::vector<TempoRefitTask> pending;
         for (auto& track : song.tracks)
             for (auto& clip : track.clips)
             {
-                if (clip.kind != model::ClipKind::audio || clip.sourceBpm <= 0.0)
+                if (clip.kind != model::ClipKind::audio || clip.sourceBpm <= 0.0 || clip.tempoSourceFile.empty())
                     continue;
                 const auto bpm = song.tempoAt (clip.startBeat);
-                if (clip.fittedBpm > 0.0 && std::abs (clip.fittedBpm - bpm) < 1.0e-3)
+                if (bpm <= 0.0 || (clip.fittedBpm > 0.0 && std::abs (clip.fittedBpm - bpm) < 1.0e-3))
                     continue;
-                if (const auto r = fitClipTempo (clip, bpm, audioEditsFolder()); r.failed())
-                    setMessage ("Tempo match failed: " + juce::String::fromUTF8 (r.message().c_str()));
+                const auto factor = clip.sourceBpm / bpm;
+                const auto target = tempoStretchTargetFile (clip, bpm, folder);
+                if (std::abs (factor - 1.0) <= 1.0e-4 || target.existsAsFile())
+                {
+                    if (const auto r = fitClipTempo (clip, bpm, folder); r.failed())
+                        setMessage ("Tempo match failed: " + juce::String::fromUTF8 (r.message().c_str()));
+                }
+                else
+                {
+                    pending.push_back ({ clip.id, clip, bpm });
+                }
             }
+
+        ++tempoRefitGeneration;
+        tempoRefitJob.reset();
+        if (pending.empty())
+        {
+            tempoRefitRunning = false;
+            return;
+        }
+
+        if (juce::MessageManager::getInstanceWithoutCreating() == nullptr)
+        {
+            for (const auto& task : pending)
+                if (auto* clip = song.findClip (task.clipId))
+                    if (const auto r = fitClipTempo (*clip, task.targetBpm, folder); r.failed())
+                        setMessage ("Tempo match failed: " + juce::String::fromUTF8 (r.message().c_str()));
+            tempoRefitRunning = false;
+            return;
+        }
+
+        tempoRefitRunning = true;
+        tempoRefitJob = std::make_unique<TempoRefitJob> (*this, tempoRefitGeneration, std::move (pending), folder);
+    }
+
+    void Studio::waitForTempoRefit()
+    {
+        if (tempoRefitJob != nullptr)
+            tempoRefitJob->waitAndFlush();
+    }
+
+    void Studio::applyTempoRefitOutcomes (std::uint64_t gen, std::vector<TempoRefitOutcome> outcomes)
+    {
+        if (gen != tempoRefitGeneration)
+            return;
+        tempoRefitRunning = false;
+        bool anyUpdated = false;
+        for (const auto& o : outcomes)
+        {
+            if (! o.error.empty())
+            {
+                setMessage ("Tempo match failed: " + juce::String::fromUTF8 (o.error.c_str()));
+                continue;
+            }
+            if (auto* clip = song.findClip (o.clipId))
+            {
+                if (clip->kind == model::ClipKind::audio && clip->tempoSourceFile == o.tempoSourceFile
+                    && std::abs (clip->sourceBpm - o.sourceBpm) < 1.0e-6)
+                {
+                    clip->audioFile = o.audioFile;
+                    clip->audioOffsetSeconds = o.audioOffsetSeconds;
+                    clip->fittedBpm = o.fittedBpm;
+                    anyUpdated = true;
+                }
+            }
+        }
+        if (anyUpdated)
+        {
+            pushToEngine();
+            listeners.call ([] (Listener& l) { l.projectChanged(); });
+        }
     }
 
     bool Studio::undo()
@@ -1861,8 +2017,11 @@ namespace ms::app
         const auto id = clip->id;
         changed();   // stretches it (refitTempoClips)
         if (const auto* c = song.findClip (id); c != nullptr && sourceBpm > 0.0)
-            setMessage ("Matched from " + juce::String (sourceBpm, 2) + " BPM to the song tempo (" + juce::String (c->fittedBpm, 2)
+        {
+            const double targetBpm = c->fittedBpm > 0.0 ? c->fittedBpm : song.tempoAt (c->startBeat);
+            setMessage ("Matched from " + juce::String (sourceBpm, 2) + " BPM to the song tempo (" + juce::String (targetBpm, 2)
                         + " BPM); it follows tempo changes.");
+        }
         else
             setMessage ("Tempo match off: the clip plays its recording at its own speed.");
         return core::Result::success();

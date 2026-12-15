@@ -101,10 +101,11 @@ namespace ms::app
     [[nodiscard]] core::Result copyAudioRange (const model::Clip&, double bpm, double fromSeconds, double toSeconds,
                                                AudioClipboard& into);
 
-    /** Time stretch that keeps the pitch (WSOLA: overlapped windows, each placed where it
-        best continues the last). `factor` is the new length over the old (1.25 = 25 percent
-        longer, slower). Good for loops and speech within about 0.5 to 2. */
-    [[nodiscard]] juce::AudioBuffer<float> timeStretched (const juce::AudioBuffer<float>&, double sampleRate, double factor);
+    /** Phase-locked polyphonic time stretch with transient preservation and stereo phase
+        coherence (P2-4, ADR-0178). `factor` is the new length over the old (1.25 = 25 percent
+        longer, slower). Supports cooperative cancellation (`cancel != nullptr`). */
+    [[nodiscard]] juce::AudioBuffer<float> timeStretched (const juce::AudioBuffer<float>&, double sampleRate, double factor,
+                                                          const std::atomic<bool>* cancel = nullptr);
 
     /** Writes the clip's gain or its fades into a new file and resets them on the clip, so
         nothing is applied twice. The file keeps its length and timing. */
@@ -115,10 +116,15 @@ namespace ms::app
     /** Loudest sample (absolute) of the part of its file the clip plays, before clip gain. */
     [[nodiscard]] core::Result clipPeak (const model::Clip&, double bpm, float& peak);
 
+    /** Returns the cached target WAV path that fitClipTempo() uses for `clip` at `bpm`
+        (returns the source file directly when `sourceBpm` already matches `bpm`). */
+    [[nodiscard]] juce::File tempoStretchTargetFile (const model::Clip&, double bpm, const juce::File& folder);
+
     /** Tempo matching: when `clip.sourceBpm` is set, makes the clip play `tempoSourceFile`
         stretched from sourceBpm to `bpm` (a cached file in `folder`), keeping its place in the
         music. Does nothing when it already fits. */
-    [[nodiscard]] core::Result fitClipTempo (model::Clip&, double bpm, const juce::File& folder);
+    [[nodiscard]] core::Result fitClipTempo (model::Clip&, double bpm, const juce::File& folder,
+                                             const std::atomic<bool>* cancel = nullptr);
 
     /** "Delete", "Fade in" and so on, for undo and status messages. */
     [[nodiscard]] const char* editName (AudioEdit) noexcept;

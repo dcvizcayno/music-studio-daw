@@ -281,6 +281,10 @@ namespace ms::app
         /** Tempo matching: the clip's file is at `sourceBpm`; it is stretched to the song tempo
             (pitch kept) and again whenever the tempo changes. 0 turns it off. */
         core::Result setClipSourceTempo (model::Id clipId, double sourceBpm);
+        /** True while background polyphonic tempo refitting (P2-4, ADR-0178) is in flight. */
+        [[nodiscard]] bool isTempoRefitRunning() const noexcept { return tempoRefitRunning; }
+        /** Blocks until any in-flight background tempo refit completes and applies its results. */
+        void waitForTempoRefit();
         /** What an imported audio clip does with its detected tempo (ADR-0089): fit plays it at
             the song tempo (tempo match, pitch kept), adopt sets the song tempo to the clip's,
             leave changes nothing. */
@@ -972,6 +976,29 @@ namespace ms::app
         std::optional<std::vector<model::harmony::Progression>> progressions;
         bool progressionsInMemory = false;
         void chordIndexFinished (chordlib::Index);
+
+        class TempoRefitJob;
+        friend class TempoRefitJob;
+        struct TempoRefitTask
+        {
+            model::Id clipId = model::invalidId;
+            model::Clip clipCopy;
+            double targetBpm = 120.0;
+        };
+        struct TempoRefitOutcome
+        {
+            model::Id clipId = model::invalidId;
+            std::string tempoSourceFile;
+            double sourceBpm = 0.0;
+            std::string audioFile;
+            double audioOffsetSeconds = 0.0;
+            double fittedBpm = 0.0;
+            std::string error;
+        };
+        std::unique_ptr<TempoRefitJob> tempoRefitJob;
+        bool tempoRefitRunning = false;
+        std::uint64_t tempoRefitGeneration = 0;
+        void applyTempoRefitOutcomes (std::uint64_t gen, std::vector<TempoRefitOutcome> outcomes);
 
         engine::PluginCatalog plugins;
         engine::PluginPolicy policy;
