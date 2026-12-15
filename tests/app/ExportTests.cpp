@@ -518,7 +518,7 @@ TEST_CASE ("Exported WAV, FLAC and Ogg files carry the song info", "[export][tag
             CHECK (meta[juce::WavAudioFormat::riffInfoTitle] == "Door Half-Open");
             CHECK (meta[juce::WavAudioFormat::riffInfoArtist] == "Danyel OZ");
             CHECK (meta[juce::WavAudioFormat::riffInfoDateCreated] == "2026-11-26");
-            CHECK (meta[juce::WavAudioFormat::riffInfoComment].contains ("Key: Dm"));
+            CHECK (meta[juce::WavAudioFormat::riffInfoComment2].contains ("Key: Dm"));
         }
         else
         {
@@ -575,6 +575,356 @@ TEST_CASE ("MP3 export through LAME writes the song info", "[export][tags][mp3]"
         CHECK (bytes.find (frame) != std::string::npos);
     const std::string utf16Title { 'D', '\0', 'o', '\0', 'o', '\0', 'r', '\0' };
     CHECK (bytes.find (utf16Title) != std::string::npos);
+
+    // Independent binary ID3v2 parser verifies actual decoded frame values (not just "ID3" magic bytes).
+    const auto renamed = tmp.dir.getChildFile ("totally_unrelated_name.mp3");
+    REQUIRE (file.moveFileTo (renamed));
+    const auto rep = app::verifyExportedFileMetadata (renamed, app::ExportFormat::mp3, song.info, "Mix");
+    CHECK ((rep.status == app::MetadataVerificationStatus::verified
+            || rep.status == app::MetadataVerificationStatus::verifiedWithCommentFallback));
+    CHECK_FALSE (rep.criticalMismatch);
+    const auto rawRead = app::readExportedFileTags (renamed, app::ExportFormat::mp3);
+    REQUIRE (rawRead.ok);
+    CHECK (tag (rawRead.tags, "TIT2") == "Door Half-Open");
+    CHECK (tag (rawRead.tags, "TPE1") == "Danyel OZ");
+    CHECK (tag (rawRead.tags, "TCOM") == "Danielito C. Vizcayño");
+}
+
+// =============================================================================
+// FIX-02: Verified Song Info exports, renamed files, edge cases & failure safety
+// =============================================================================
+TEST_CASE ("FIX-02: Renamed WAV (16/24/32f), FLAC and Ogg exports preserve synthetic Song Info independently",
+           "[export][tags][fix02]")
+{
+    using F = model::SongField;
+    TempDir tmp;
+    auto song = shortDemo();
+    song.info = {};
+    song.info[F::title]             = "Slipping Like Sand";
+    song.info[F::author]            = "Danyel OZ";
+    song.info[F::songwriter]        = "José Núñez";
+    song.info[F::released]          = "Single";
+    song.info[F::key]               = "Dm";
+    song.info[F::dateRecorded]      = "2026-01-15";
+    song.info[F::beat]              = "Danyel OZ";
+    song.info[F::lyrics]            = "José Núñez";
+    song.info[F::produced]          = "Danyel OZ";
+    song.info[F::mixed]             = "Danyel OZ";
+    song.info[F::mastered]          = "Danyel OZ";
+    song.info[F::recordingEngineer] = "Danyel OZ";
+    song.info[F::vocal]             = "Danyel OZ";
+    song.info[F::acousticGuitar]    = "Danyel OZ";
+    song.info[F::keyboard]          = "Danyel OZ";
+
+    for (const auto [format, bits, rate] : std::vector<std::tuple<app::ExportFormat, int, double>> {
+             { app::ExportFormat::wav,  16, 44100.0 },
+             { app::ExportFormat::wav,  24, 48000.0 },
+             { app::ExportFormat::wav,  32, 48000.0 },
+             { app::ExportFormat::flac, 24, 48000.0 },
+             { app::ExportFormat::ogg,  16, 44100.0 } })
+    {
+        auto o = twoBars();
+        o.format = format;
+        o.bitDepth = bits;
+        o.sampleRate = rate;
+        o.tailSeconds = 0.0;
+
+        const auto orig = tmp.dir.getChildFile (juce::String ("export_") + juce::String (bits) + "_"
+                                                + juce::String (static_cast<int> (rate)) + app::extensionFor (format));
+        const auto out = app::exportSong (song, orig, o);
+        INFO (out.result.message());
+        REQUIRE (out.result.ok());
+        REQUIRE (out.metadataReports.size() == 1);
+        CHECK_FALSE (out.metadataVerificationFailed);
+        CHECK ((out.metadataReports[0].status == app::MetadataVerificationStatus::verified
+                || out.metadataReports[0].status == app::MetadataVerificationStatus::verifiedWithCommentFallback));
+
+        // Rename to a completely different filename and verify without referencing the project.
+        const auto renamed = tmp.dir.getChildFile (juce::String ("unrelated_delivery_") + juce::String (bits) + "_"
+                                                   + juce::String (static_cast<int> (rate)) + app::extensionFor (format));
+        REQUIRE (orig.moveFileTo (renamed));
+
+        const auto raw = app::readExportedFileTags (renamed);
+        REQUIRE (raw.ok);
+        REQUIRE (raw.detectedFormat == format);
+        const auto verifyRenamed = app::verifyExportedFileMetadata (renamed, format, song.info, "Renamed");
+        CHECK ((verifyRenamed.status == app::MetadataVerificationStatus::verified
+                || verifyRenamed.status == app::MetadataVerificationStatus::verifiedWithCommentFallback));
+        CHECK_FALSE (verifyRenamed.criticalMismatch);
+
+        if (format == app::ExportFormat::wav)
+        {
+            CHECK (tag (raw.tags, "INAM") == "Slipping Like Sand");
+            CHECK (tag (raw.tags, "IART") == "Danyel OZ");
+            CHECK (tag (raw.tags, "IMUS") == "José Núñez");
+            CHECK (tag (raw.tags, "ICRD") == "2026-01-15");
+            // Standard RIFF LIST/INFO ICMT chunk (not non-standard CMNT)
+            CHECK (tag (raw.tags, "ICMT").find ("Key: Dm") != std::string::npos);
+            CHECK (tag (raw.tags, "ICMT").find ("Released: Single") != std::string::npos);
+
+            // Windows Explorer compatibility: LIST/INFO must appear AFTER the audio data chunk.
+            juce::MemoryBlock wavBytes;
+            REQUIRE (renamed.loadFileAsData (wavBytes));
+            juce::int64 dataOffset = -1, listInfoOffset = -1;
+            const auto* b = static_cast<const std::uint8_t*> (wavBytes.getData());
+            for (size_t pos = 12; pos + 8 <= wavBytes.getSize();)
+            {
+                const auto sz = static_cast<size_t> (b[pos + 4])
+                                | (static_cast<size_t> (b[pos + 5]) << 8)
+                                | (static_cast<size_t> (b[pos + 6]) << 16)
+                                | (static_cast<size_t> (b[pos + 7]) << 24);
+                if (std::memcmp (b + pos, "data", 4) == 0 && dataOffset < 0)
+                    dataOffset = static_cast<juce::int64> (pos);
+                if (std::memcmp (b + pos, "LIST", 4) == 0 && sz >= 4 && pos + 12 <= wavBytes.getSize()
+                    && std::memcmp (b + pos + 8, "INFO", 4) == 0 && listInfoOffset < 0)
+                    listInfoOffset = static_cast<juce::int64> (pos);
+                pos += 8 + sz + (sz & 1);
+            }
+            CHECK (dataOffset >= 12);
+            CHECK (listInfoOffset > dataOffset);
+        }
+        else if (format == app::ExportFormat::flac)
+        {
+            CHECK (tag (raw.tags, "TITLE") == "Slipping Like Sand");
+            CHECK (tag (raw.tags, "ARTIST") == "Danyel OZ");
+            CHECK (tag (raw.tags, "COMPOSER") == "José Núñez");
+            CHECK (tag (raw.tags, "DATE") == "2026-01-15");
+            CHECK (tag (raw.tags, "KEY") == "Dm");
+            CHECK (tag (raw.tags, "RELEASETYPE") == "single");
+            // Repeated performer across 3 distinct roles preserved cleanly
+            int performerCount = 0;
+            for (const auto& [k, v] : raw.tags)
+                if (k == "PERFORMER")
+                    ++performerCount;
+            CHECK (performerCount == 3);
+        }
+        else if (format == app::ExportFormat::ogg)
+        {
+            CHECK (tag (raw.tags, "TITLE") == "Slipping Like Sand");
+            CHECK (tag (raw.tags, "ARTIST") == "Danyel OZ");
+            CHECK (tag (raw.tags, "DATE") == "2026-01-15");
+            CHECK (tag (raw.tags, "COMMENT").find ("Songwriter / composer: José Núñez") != std::string::npos);
+        }
+    }
+}
+
+TEST_CASE ("FIX-02: Real title 'None', quotes/backslashes, modal keys, empty Song Info & overwrite updates",
+           "[export][tags][fix02]")
+{
+    using F = model::SongField;
+    TempDir tmp;
+
+    // 1. A real song titled "None" must NEVER be dropped because credit fields treat "None" as empty.
+    model::SongInfo titleNone;
+    titleNone[F::title] = "None";
+    titleNone[F::author] = "Danyel OZ";
+    titleNone[F::beat] = "None";   // role placeholder -> excluded
+    const auto tagsNone = app::songTags (titleNone);
+    CHECK (tag (tagsNone, "TITLE") == "None");
+    CHECK (tag (tagsNone, "ARTIST") == "Danyel OZ");
+    CHECK (tag (tagsNone, "COMMENT").empty());
+
+    // 2. Quotes, apostrophes, trailing backslashes and modal keys survive LAME args & Windows quoting verbatim.
+    model::SongInfo special;
+    special[F::title] = "Don't Stop \"Now\" \\";
+    special[F::author] = "José \"El Niño\" O'Connor";
+    special[F::key] = "D Dorian";
+    const auto lameArgs = app::lameTagArguments (app::songTags (special));
+    CHECK (lameArgs.contains ("Don't Stop \"Now\" \\"));
+    CHECK (lameArgs.contains ("José \"El Niño\" O'Connor"));
+    CHECK (lameArgs.contains ("TXXX=KEY=D Dorian"));
+    CHECK (lameArgs.contains ("TKEY=Dm"));
+    const auto winCmd = app::formatWindowsCommandLine ({ "lame.exe", "--tt", "Don't Stop \"Now\" \\" });
+    CHECK (winCmd.contains ("\\\"Now\\\" \\\\"));
+
+    // 3. Empty Song Info reports noSongInfo cleanly and produces bit-identical lossless audio vs tagged WAV.
+    auto songUntagged = shortDemo();
+    songUntagged.info = {};
+    auto o = twoBars();
+    o.format = app::ExportFormat::wav;
+    o.bitDepth = 24;
+    o.dither = false;
+    o.tailSeconds = 0.0;
+    const auto fUntagged = tmp.dir.getChildFile ("untagged.wav");
+    const auto outEmpty = app::exportSong (songUntagged, fUntagged, o);
+    REQUIRE (outEmpty.result.ok());
+    REQUIRE (outEmpty.metadataReports.size() == 1);
+    CHECK (outEmpty.metadataReports[0].status == app::MetadataVerificationStatus::noSongInfo);
+
+    auto songTagged = shortDemo();
+    songTagged.info[F::title] = "None";
+    songTagged.info[F::author] = "Danyel OZ";
+    const auto fTagged = tmp.dir.getChildFile ("tagged.wav");
+    const auto outTagged = app::exportSong (songTagged, fTagged, o);
+    REQUIRE (outTagged.result.ok());
+    CHECK (outTagged.metadataReports[0].status == app::MetadataVerificationStatus::verified);
+
+    // Identical PCM audio samples between tagged and untagged lossless exports
+    const auto pcmA = readBack (fUntagged);
+    const auto pcmB = readBack (fTagged);
+    REQUIRE (pcmA.audio.getNumSamples() == pcmB.audio.getNumSamples());
+    for (int i = 0; i < pcmA.audio.getNumSamples(); i += 17)
+        CHECK (pcmA.audio.getSample (0, i) == pcmB.audio.getSample (0, i));
+
+    // 4. Overwriting a prior export after changing title & artist leaves zero stale values.
+    songTagged.info[F::title] = "Updated Title v2";
+    songTagged.info[F::author] = "Updated Artist";
+    const auto outOverwrite = app::exportSong (songTagged, fTagged, o);
+    REQUIRE (outOverwrite.result.ok());
+    const auto afterRead = app::readExportedFileTags (fTagged, app::ExportFormat::wav);
+    REQUIRE (afterRead.ok);
+    CHECK (tag (afterRead.tags, "INAM") == "Updated Title v2");
+    CHECK (tag (afterRead.tags, "IART") == "Updated Artist");
+}
+
+TEST_CASE ("FIX-02: Failed metadata verification preserves existing masters and distinguishes mismatch vs unreadable vs failed stem",
+           "[export][tags][fix02][faults]")
+{
+    using F = model::SongField;
+    TempDir tmp;
+    auto song = shortDemo();
+    song.info[F::title] = "Slipping Like Sand";
+    song.info[F::author] = "Danyel OZ";
+
+    auto o = twoBars();
+    o.format = app::ExportFormat::wav;
+    o.bitDepth = 16;
+    o.tailSeconds = 0.0;
+
+    // First create a good existing master at target.
+    const auto master = tmp.dir.getChildFile ("Master.wav");
+    REQUIRE (app::exportSong (song, master, o).result.ok());
+    juce::MemoryBlock originalMasterBytes;
+    REQUIRE (master.loadFileAsData (originalMasterBytes));
+
+    SECTION ("Missing tags aborts before overwrite and preserves existing master")
+    {
+        auto faultOpt = o;
+        faultOpt.testFault = app::MetadataTestFault::dropAllTags;
+        const auto res = app::exportSong (song, master, faultOpt);
+        CHECK_FALSE (res.result.ok());
+        CHECK (res.metadataVerificationFailed);
+        REQUIRE (res.metadataReports.size() == 1);
+        CHECK (res.metadataReports[0].status == app::MetadataVerificationStatus::incomplete);
+        CHECK (res.metadataReports[0].criticalMismatch);
+
+        juce::MemoryBlock afterBytes;
+        REQUIRE (master.loadFileAsData (afterBytes));
+        CHECK (afterBytes == originalMasterBytes);
+    }
+
+    SECTION ("Wrong Title aborts before overwrite and preserves existing master")
+    {
+        auto faultOpt = o;
+        faultOpt.testFault = app::MetadataTestFault::corruptTitle;
+        const auto res = app::exportSong (song, master, faultOpt);
+        CHECK_FALSE (res.result.ok());
+        CHECK (res.metadataVerificationFailed);
+        REQUIRE (res.metadataReports.size() == 1);
+        CHECK (res.metadataReports[0].status == app::MetadataVerificationStatus::incomplete);
+        CHECK (res.metadataReports[0].criticalMismatch);
+
+        juce::MemoryBlock afterBytes;
+        REQUIRE (master.loadFileAsData (afterBytes));
+        CHECK (afterBytes == originalMasterBytes);
+    }
+
+    SECTION ("Unreadable encoded file reports unverified (distinct from mismatch) and preserves existing master")
+    {
+        auto faultOpt = o;
+        faultOpt.testFault = app::MetadataTestFault::corruptUnreadable;
+        const auto res = app::exportSong (song, master, faultOpt);
+        CHECK_FALSE (res.result.ok());
+        CHECK (res.metadataVerificationFailed);
+        REQUIRE (res.metadataReports.size() == 1);
+        CHECK (res.metadataReports[0].status == app::MetadataVerificationStatus::unverified);
+        CHECK_FALSE (res.metadataReports[0].readError.empty());
+
+        juce::MemoryBlock afterBytes;
+        REQUIRE (master.loadFileAsData (afterBytes));
+        CHECK (afterBytes == originalMasterBytes);
+    }
+
+    SECTION ("A verified mix never masks a failed stem")
+    {
+        auto stemOpt = o;
+        stemOpt.stems = app::StemMode::tracks;
+        stemOpt.testFault = app::MetadataTestFault::dropFirstStemTags;
+        const auto mixFile = tmp.dir.getChildFile ("MixWithStems.wav");
+        const auto res = app::exportSong (song, mixFile, stemOpt);
+        CHECK_FALSE (res.result.ok());
+        CHECK (res.metadataVerificationFailed);
+        REQUIRE (res.metadataReports.size() >= 2);
+        CHECK ((res.metadataReports[0].status == app::MetadataVerificationStatus::verified
+                || res.metadataReports[0].status == app::MetadataVerificationStatus::verifiedWithCommentFallback));
+        CHECK (res.metadataReports[1].status == app::MetadataVerificationStatus::incomplete);
+        CHECK (res.overallMetadataStatus() == app::MetadataVerificationStatus::incomplete);
+    }
+
+    SECTION ("Explicit separate unverified copy succeeds when allowUnverifiedWrite is set")
+    {
+        auto unvOpt = o;
+        unvOpt.testFault = app::MetadataTestFault::dropAllTags;
+        unvOpt.allowUnverifiedWrite = true;
+        const auto unvFile = tmp.dir.getChildFile ("Master (unverified).wav");
+        const auto res = app::exportSong (song, unvFile, unvOpt);
+        CHECK (res.result.ok());
+        REQUIRE (res.metadataReports.size() == 1);
+        CHECK (res.metadataReports[0].status == app::MetadataVerificationStatus::incomplete);
+        CHECK (unvFile.existsAsFile());
+    }
+}
+
+TEST_CASE ("FIX-02: Independent ffprobe confirms tags on renamed WAV, FLAC, Ogg and MP3 when installed",
+           "[export][tags][fix02][ffprobe]")
+{
+    juce::ChildProcess probeCheck;
+    if (! probeCheck.start (juce::StringArray { "ffprobe", "-version" }, juce::ChildProcess::wantStdOut)
+        || ! probeCheck.waitForProcessToFinish (5000) || probeCheck.getExitCode() != 0)
+    {
+        SKIP ("ffprobe is not installed on this machine");
+    }
+
+    using F = model::SongField;
+    TempDir tmp;
+    auto song = shortDemo();
+    song.info[F::title]        = "Slipping Like Sand";
+    song.info[F::author]       = "Danyel OZ";
+    song.info[F::songwriter]   = "José Núñez";
+    song.info[F::released]     = "Single";
+    song.info[F::key]          = "Dm";
+    song.info[F::dateRecorded] = "2026-01-15";
+
+    const auto lame = app::findLame();
+    std::vector<app::ExportFormat> fmts { app::ExportFormat::wav, app::ExportFormat::flac, app::ExportFormat::ogg };
+    if (lame.existsAsFile())
+        fmts.push_back (app::ExportFormat::mp3);
+
+    for (const auto fmt : fmts)
+    {
+        auto o = twoBars();
+        o.format = fmt;
+        o.bitDepth = 24;
+        o.sampleRate = 48000.0;
+        o.tailSeconds = 0.0;
+        o.lameExecutable = lame;
+
+        const auto orig = tmp.dir.getChildFile (juce::String ("probe_orig") + app::extensionFor (fmt));
+        REQUIRE (app::exportSong (song, orig, o).result.ok());
+        const auto renamed = tmp.dir.getChildFile (juce::String ("probe_renamed_xyz") + app::extensionFor (fmt));
+        REQUIRE (orig.moveFileTo (renamed));
+
+        juce::ChildProcess ff;
+        REQUIRE (ff.start (juce::StringArray { "ffprobe", "-v", "error", "-show_entries", "format_tags:stream_tags",
+                                               "-of", "json", renamed.getFullPathName() },
+                           juce::ChildProcess::wantStdOut));
+        const auto jsonOut = ff.readAllProcessOutput();
+        REQUIRE (ff.waitForProcessToFinish (10000));
+        REQUIRE (ff.getExitCode() == 0);
+        INFO (jsonOut.toStdString());
+        CHECK (jsonOut.contains ("Slipping Like Sand"));
+        CHECK (jsonOut.contains ("Danyel OZ"));
+    }
 }
 
 TEST_CASE ("Export tail: leave rings out, cut stops at the end, wrap folds the ring-out onto the start (ADR-0075)", "[export][tail]")

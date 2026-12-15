@@ -102,12 +102,34 @@ namespace
             // --screenshots <folder>: save one PNG per view and quit (docs, reviews, CI).
             const auto args = juce::StringArray::fromTokens (commandLine, true);
 
-            // --render <file.wav>: export the demo song offline and quit.
+            // --render <file.wav>: export the demo song (or a given .mssong file) offline and quit.
             if (const auto r = args.indexOf ("--render"); r >= 0 && r + 1 < args.size())
             {
                 const juce::File target (juce::File::getCurrentWorkingDirectory().getChildFile (args[r + 1].unquoted()));
-                juce::MessageManager::callAsync ([this, target]
+                juce::File songArg;
+                for (int idx = 0; idx < args.size(); ++idx)
                 {
+                    if (idx == r || idx == r + 1)
+                        continue;
+                    const auto& a = args[idx];
+                    const juce::File candidate (juce::File::getCurrentWorkingDirectory().getChildFile (a.unquoted()));
+                    if (! a.startsWith ("-") && candidate.hasFileExtension ("mssong") && candidate.existsAsFile())
+                    {
+                        songArg = candidate;
+                        break;
+                    }
+                }
+                juce::MessageManager::callAsync ([this, target, songArg]
+                {
+                    if (songArg.existsAsFile())
+                    {
+                        if (const auto opened = content->getStudio().openFrom (songArg); opened.failed())
+                        {
+                            std::fprintf (stderr, "Open failed: %s\n", opened.message().c_str());
+                            quit();
+                            return;
+                        }
+                    }
                     const auto result = content->getStudio().exportWav (target);
                     if (result.failed())
                         std::fprintf (stderr, "Render failed: %s\n", result.message().c_str());

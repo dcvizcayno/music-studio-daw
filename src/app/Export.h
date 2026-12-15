@@ -8,6 +8,7 @@
 #include <juce_core/juce_core.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,6 +26,56 @@ namespace ms::app
         ring-out is mixed back onto the start, so the file is exactly the range long and loops
         without a gap or a click (drum loops, game music). */
     enum class TailMode { leave, wrap, cut };
+
+    /** Outcome of reading back and verifying embedded Song Info in one exported audio file (FIX-02 / ADR-0170). */
+    enum class MetadataVerificationStatus
+    {
+        verified,
+        verifiedWithCommentFallback,
+        incomplete,
+        unverified,
+        noSongInfo
+    };
+
+    /** One expected Song Info field checked against the actual bytes read from an exported file. */
+    struct MetadataFieldCheck
+    {
+        std::string fieldName;
+        std::string expectedValue;
+        std::string actualValue;
+        std::string targetTag;
+        bool matched = false;
+        bool viaCommentFallback = false;
+        bool critical = false;
+    };
+
+    /** Per-file Song Info verification report read directly from the finished audio container. */
+    struct FileMetadataReport
+    {
+        juce::File file;
+        ExportFormat format = ExportFormat::wav;
+        std::string outputLabel;
+        MetadataVerificationStatus status = MetadataVerificationStatus::noSongInfo;
+        std::vector<MetadataFieldCheck> fields;
+        std::vector<std::string> dedicatedTagsRead;
+        std::vector<std::string> creditsInComments;
+        std::vector<std::string> missingOrMismatched;
+        std::string readError;
+        bool criticalMismatch = false;
+
+        [[nodiscard]] std::string summaryText() const;
+        [[nodiscard]] std::string detailedText() const;
+    };
+
+    /** Optional deterministic fault injection for automated metadata failure-handling tests (always `none` in production). */
+    enum class MetadataTestFault
+    {
+        none,
+        dropAllTags,
+        corruptTitle,
+        corruptUnreadable,
+        dropFirstStemTags
+    };
 
     struct ExportOptions
     {
@@ -48,6 +99,11 @@ namespace ms::app
         bool masterEffectsOnStems = false;   ///< stems too (off: stems stay clean for mastering)
         juce::File lameExecutable;     ///< MP3 only: the LAME encoder (see findLame())
         engine::PluginLoadPolicy pluginPolicy;  ///< disabled / quarantined / Safe Recovery enforcement (ADR-0149)
+        /** When false (default), a critical metadata mismatch or unreadable verification fails
+            BEFORE replacing any existing target file. Set true only when explicitly saving a
+            separate unverified copy. */
+        bool allowUnverifiedWrite = false;
+        MetadataTestFault testFault = MetadataTestFault::none;
     };
 
     /** What the mix measured, after any normalizing gain (EBU R 128 / ITU-R BS.1770). */
@@ -69,14 +125,19 @@ namespace ms::app
     struct ExportResult
     {
         core::Result result = core::Result::success();
-        std::vector<juce::File> files;   ///< the mix first, then stems
+        std::vector<juce::File> files;                    ///< the mix first, then stems
+        std::vector<FileMetadataReport> metadataReports;  ///< per-file verified metadata read back from disk
+        bool metadataVerificationFailed = false;
         LoudnessReport report;
+
+        [[nodiscard]] MetadataVerificationStatus overallMetadataStatus() const noexcept;
     };
 
     /** Renders the song offline (in a private player, so playback is untouched) and writes it.
         Two passes when normalizing: one to measure, one to write. `progress` (0..1) is called
-        between blocks; returning false cancels. Writes go to a temporary file first, so a
-        failed or cancelled export never leaves half a file behind. */
+        between blocks; returning false cancels. Writes go to a temporary file first and verify
+        embedded Song Info before replacing the destination, so a failed or cancelled export
+        never corrupts an existing master. */
     [[nodiscard]] ExportResult exportSong (const model::Project&, const juce::File& target, const ExportOptions&,
                                            const std::function<bool (float)>& progress = {});
 
@@ -113,12 +174,34 @@ namespace ms::app
     [[nodiscard]] juce::String stemFileName (const std::string& pattern, const juce::String& project, int number,
                                              const std::string& name, const char* kind, double bpm);
 
-    /** A song's tags for exported files (ADR-0058), as Vorbis comment names and values in a
+    /** A song's tags for exported files (ADR-0058, FIX-02), as Vorbis comment names and values in a
         fixed order: TITLE, ARTIST, DATE, KEY, RELEASETYPE, COMPOSER, LYRICIST, PRODUCER,
         MIXER, ENGINEER, PERFORMER ("Name (role)", one per performer), COMMENT (the credits),
-        ENCODER. Empty and "None" values are left out; an empty song info gives no tags. */
+        ENCODER. Empty and "None" credit placeholders are left out, while real song titles such as
+        "None" are preserved. */
     using AudioTags = std::vector<std::pair<std::string, std::string>>;
     [[nodiscard]] AudioTags songTags (const model::SongInfo&);
+
+    /** Result of independently parsing container metadata bytes (WAV RIFF LIST/INFO, FLAC VORBIS_COMMENT,
+        Ogg Vorbis comment header, MP3 ID3v2.3/v2.4) without requiring FFmpeg. */
+    struct ReadFileTagsResult
+    {
+        bool ok = false;
+        std::optional<ExportFormat> detectedFormat;
+        AudioTags tags;
+        std::string error;
+    };
+
+    /** Detects container by content magic bytes (works on extensionless temp files) and reads
+        embedded metadata directly from the container structure. */
+    [[nodiscard]] ReadFileTagsResult readExportedFileTags (const juce::File& file,
+                                                           std::optional<ExportFormat> expectedFormat = {});
+
+    /** Verifies every populated expected Song Info field against the actual tags read back from `file`. */
+    [[nodiscard]] FileMetadataReport verifyExportedFileMetadata (const juce::File& file,
+                                                                 ExportFormat format,
+                                                                 const model::SongInfo& expectedInfo,
+                                                                 const std::string& outputLabel = "Mix");
 
     /** Writes `tags` into a FLAC file as its VORBIS_COMMENT block, replacing any there,
         rewriting the file through a temporary copy. */
@@ -126,8 +209,11 @@ namespace ms::app
     /** The VORBIS_COMMENT tags of a FLAC file (empty when it has none or is not FLAC). */
     [[nodiscard]] AudioTags readFlacTags (const juce::File&);
 
-    /** LAME command line options that write `tags` as an ID3v2.3 tag in UTF-16. */
+    /** LAME command line options that write `tags` as an ID3v2.3 tag in UTF-16 without mutating quotes or backslashes. */
     [[nodiscard]] juce::StringArray lameTagArguments (const AudioTags&);
+
+    /** Exact Windows CommandLineToArgvW-compatible quoting (preserves double quotes and trailing backslashes). */
+    [[nodiscard]] juce::String formatWindowsCommandLine (const juce::StringArray& args);
 
     /** The channels "Each bus" stems render: every channel that reaches the master directly and
         has something flowing into it, in channel order. */
