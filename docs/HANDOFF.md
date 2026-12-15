@@ -567,6 +567,11 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 ### 4.39 Phase P2-2 · Non-Destructive Per-Item (Clip) FX Chains (`ADR-0176`, `feat/p2-2-per-clip-fx`)
 
 - **MODIFIED:** `src/model/include/ms/model/Project.h`, `src/model/src/Project.cpp` (`Clip::effects`, `Clip::fxTailSeconds`, `addClipEffect`, `removeClipEffect`, extended `findEffect`), `src/app/ProjectFile.cpp`, `src/engine-juce/include/ms/engine/ProjectPlayer.h`, `src/engine-juce/src/project/ProjectPlayer.cpp` (preallocated `clipFxScratch`, automatic pre-read clip PDC, and `[endBeat, tailEndBeat)` reverb/delay tail rendering), `src/app/views/ArrangementView.cpp` (`Clip FX` submenu), `tests/app/ExportTests.cpp` (`[p2-2][clipfx][export]`), `README.md`, `docs/DECISIONS.md` (`ADR-0176`), `docs/HANDOFF.md`.
+- **Verified (`feat/p2-2-per-clip-fx` → `main` `f54a9bb`, PR `#169`):** Pre-merge CI `49602094268` **7/7 PASS**.
+
+### 4.40 Phase P2-3 · Sample-Accurate Hardware MIDI Timestamps & Articulation PDC Lookahead (`ADR-0177`, `feat/p2-3-midi-timestamps-and-articulation-pdc`)
+
+- **MODIFIED:** `src/engine-juce/include/ms/engine/MidiInputQueue.h`, `src/engine-juce/include/ms/engine/EngineProcessor.h/.cpp` (hardware MIDI timestamp preservation & intra-block sample offset stamping), `src/model/include/ms/model/Articulations.h/.cpp` (`maxNegativeLookaheadMs`, `requiredPreRollMs`, `render(..., lookaheadMs)`), `src/engine-juce/src/project/ProjectPlayer.cpp` (bar-1 articulation negative-delay PDC lookahead integration), `tests/engine/MidiInputQueueTests.cpp`, `tests/engine/EngineProcessorTests.cpp`, `tests/model/ArticulationsTests.cpp`, `docs/DECISIONS.md` (`ADR-0177`), `docs/HANDOFF.md`.
 
 ---
 

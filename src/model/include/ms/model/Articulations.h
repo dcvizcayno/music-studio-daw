@@ -110,14 +110,26 @@ namespace ms::model::articulation
     /** Switches lead their note by this much so a sampler has switched before the note arrives. */
     inline constexpr double switchLeadBeats = 1.0 / 960.0;
 
+    /** Maximum negative attack lookahead required by any articulation in `map` (in ms, >= 0,
+        clamped to 2000 ms). */
+    [[nodiscard]] double maxNegativeLookaheadMs (const Map& map) noexcept;
+
+    /** Minimum PDC pre-roll (in ms, >= 0) needed so no articulated note in `notes` would be
+        clamped against beat 0. Returns 0.0 when all negative-offset notes already have enough
+        headroom after beat 0, and exact underrun ms for bar-1 slow-attack notes (P2-3, ADR-0177). */
+    [[nodiscard]] double requiredPreRollMs (const Map& map, const std::vector<NoteIn>& notes,
+                                            const std::map<std::string, std::string>& learntFallbacks,
+                                            const std::function<double (double beat)>& beatsPerSecondAt);
+
     /** Turns notes into MIDI with their switches. Notes are taken in start order. A changed
         exclusive technique sends the old one's off sequence, then the new one's on sequence; add-ons
         that end send their off, new ones their on; offs always before ons. A note moves by its
-        technique's timing offset (converted with `beatsPerSecondAt`), never before beat 0 plus the
-        switch lead; its velocity and length follow the technique's scales, and it plays on the
-        technique's channel when it names one, its note-off going to the same channel. */
+        technique's timing offset plus `lookaheadMs` (converted with `beatsPerSecondAt`), never before
+        beat 0 plus the switch lead; its velocity and length follow the technique's scales, and it plays
+        on the technique's channel when it names one, its note-off going to the same channel. */
     [[nodiscard]] Rendered render (const Map&, std::vector<NoteIn> notes, const std::map<std::string, std::string>& learntFallbacks,
-                                   const std::function<double (double beat)>& beatsPerSecondAt);
+                                   const std::function<double (double beat)>& beatsPerSecondAt,
+                                   double lookaheadMs = 0.0);
 
     /** The on sequences of a whole state, in order, as MIDI at `beat` (for chasing). */
     [[nodiscard]] std::vector<EventOut> stateEvents (const Map&, const State&, double beat, std::uint8_t channel,

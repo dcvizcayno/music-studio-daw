@@ -185,6 +185,21 @@ namespace ms::engine
                                    float* const* outputs, int numOutputs,
                                    int numSamples) noexcept
     {
+        const double nowSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        const double blockDurSec = preparedSampleRate > 0.0 ? static_cast<double> (numSamples) / preparedSampleRate : 0.0;
+        // Hardware MIDI events arriving during the previous block period map smoothly onto [0, numSamples-1].
+        const double blockStartSec = (lastBlockEndSeconds > 0.0 && nowSec >= lastBlockEndSeconds
+                                      && (nowSec - lastBlockEndSeconds) < blockDurSec * 4.0)
+                                         ? lastBlockEndSeconds
+                                         : std::max (0.0, nowSec - blockDurSec);
+        lastBlockEndSeconds = nowSec;
+        processWithBlockTime (inputs, numInputs, outputs, numOutputs, numSamples, blockStartSec);
+    }
+
+    void EngineProcessor::processWithBlockTime (const float* const* inputs, int numInputs,
+                                                float* const* outputs, int numOutputs,
+                                                int numSamples, double blockStartSeconds) noexcept
+    {
         if (numSamples <= 0)
             return;
 
@@ -252,12 +267,13 @@ namespace ms::engine
             if (outputs[ch] != nullptr)
                 juce::FloatVectorOperations::clear (outputs[ch], numSamples);
 
-        // 2b. Instrument plugin, fed by queued MIDI (drained even with no instrument,
-        //     so stale notes never pile up).
+        // 2b. Instrument plugin, fed by queued MIDI with sample-accurate hardware timestamps (P2-3, ADR-0177).
         midiBlock.clear();
-        midiQueue.popAll ([this] (const MidiInputQueue::Event& e)
+        midiQueue.popAll ([this, blockStartSeconds, numSamples] (const MidiInputQueue::Event& e)
         {
-            midiBlock.addEvent (e.data, e.size, 0);
+            const int sampleOffset = MidiInputQueue::sampleOffsetForTimestamp (
+                e.timestampSeconds, blockStartSeconds, preparedSampleRate, numSamples);
+            midiBlock.addEvent (e.data, e.size, sampleOffset);
         });
 
         if (auto* plugin = activeInstrument.load())

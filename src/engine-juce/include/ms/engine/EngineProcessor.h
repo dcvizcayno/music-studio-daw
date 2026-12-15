@@ -46,6 +46,10 @@ namespace ms::engine
         void process (const float* const* inputs, int numInputs,
                       float* const* outputs, int numOutputs,
                       int numSamples) noexcept;
+        /** Audio thread (deterministic clock overload for sample-accurate MIDI timestamp tests). */
+        void processWithBlockTime (const float* const* inputs, int numInputs,
+                                   float* const* outputs, int numOutputs,
+                                   int numSamples, double blockStartSeconds) noexcept;
 
         // Recording
         /** Records inputs firstInput .. firstInput + numChannels - 1 (numChannels 1 or 2, fewer
@@ -147,6 +151,7 @@ namespace ms::engine
         double preparedSampleRate = 0.0;
         int preparedInputs = 0;
         int preparedBlockSize = 0;
+        double lastBlockEndSeconds = 0.0;   ///< anchors live MIDI timestamps into intra-block sample offsets (P2-3)
 
         // Retrospective input history (P3-F01)
         dsp::InputHistoryLog inputHistoryBuffer;

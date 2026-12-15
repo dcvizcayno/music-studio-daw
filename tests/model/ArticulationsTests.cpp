@@ -239,3 +239,26 @@ TEST_CASE ("ART-07: a missing articulation falls back, and warns once when nothi
     CHECK (lost.warnings[0].find ("strings.spiccato") != std::string::npos);
     CHECK (std::count_if (lost.events.begin(), lost.events.end(), [] (const EventOut& e) { return (e.status & 0xf0) == 0x90; }) == 2);
 }
+
+TEST_CASE ("P2-3 Articulation PDC negative-delay lookahead computes exact bar-1 pre-roll and preserves relative legato vs staccato alignment",
+           "[p2-3][articulation]")
+{
+    const auto map = strings();   // strings.legato = -75 ms, strings.pizzicato = 0 ms
+    CHECK (maxNegativeLookaheadMs (map) == Approx (75.0));
+
+    // Note after beat 1 (500 ms at 120 BPM) has plenty of headroom -> 0 ms pre-roll required
+    CHECK (requiredPreRollMs (map, { note (1.0, 2.0, 60, "strings.legato") }, {}, at120) == Approx (0.0));
+
+    // Bar-1 beat-0 legato note (-75 ms) requires 75 ms pre-roll so beat-0 legato and beat-0 pizzicato stay 75 ms apart!
+    const std::vector<NoteIn> bar1 { note (0.0, 1.0, 60, "strings.legato"), note (0.0, 0.5, 64, "strings.pizzicato") };
+    const double preRoll = requiredPreRollMs (map, bar1, {}, at120);
+    CHECK (preRoll == Approx (75.0).margin (0.5));
+
+    const auto r = render (map, bar1, {}, at120, preRoll);
+    const auto onLegato = std::find_if (r.events.begin(), r.events.end(), [] (const EventOut& e) { return isNoteOn (e, 60); });
+    const auto onPizz = std::find_if (r.events.begin(), r.events.end(), [] (const EventOut& e) { return isNoteOn (e, 64); });
+    REQUIRE (onLegato != r.events.end());
+    REQUIRE (onPizz != r.events.end());
+    // At 120 BPM (2 beats/sec), 75 ms == 0.15 beats. Legato fires 0.15 beats BEFORE pizzicato even at bar 1!
+    CHECK ((onPizz->beat - onLegato->beat) == Approx (0.15).margin (0.005));
+}

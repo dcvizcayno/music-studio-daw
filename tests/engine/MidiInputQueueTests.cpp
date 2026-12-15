@@ -104,3 +104,37 @@ TEST_CASE ("The MIDI monitor keeps the newest messages in order", "[engine][midi
     CHECK (events.front().serial == monitor.count() - ms::engine::MidiMonitor::capacity + 1);
     CHECK (events.back().serial == monitor.count());
 }
+
+TEST_CASE ("P2-3 MidiInputQueue preserves hardware timestamps and maps them to exact intra-block sample offsets",
+           "[p2-3][engine][midi]")
+{
+    MidiInputQueue queue;
+    constexpr double sr = 48000.0;
+    constexpr int block = 512;
+    constexpr double blockStart = 100.0;
+
+    auto m1 = juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100);
+    m1.setTimeStamp (blockStart + 137.0 / sr);
+    auto m2 = juce::MidiMessage::noteOn (1, 64, (juce::uint8) 110);
+    m2.setTimeStamp (blockStart + 412.0 / sr);
+    auto mEarly = juce::MidiMessage::noteOn (1, 67, (juce::uint8) 90);
+    mEarly.setTimeStamp (blockStart - 0.010);
+    auto mLate = juce::MidiMessage::noteOff (1, 60);
+    mLate.setTimeStamp (blockStart + 0.050);
+
+    REQUIRE (queue.push (m1));
+    REQUIRE (queue.push (m2));
+    REQUIRE (queue.push (mEarly));
+    REQUIRE (queue.push (mLate));
+
+    std::vector<int> offsets;
+    queue.popAll ([&] (const MidiInputQueue::Event& e)
+    {
+        offsets.push_back (MidiInputQueue::sampleOffsetForTimestamp (e.timestampSeconds, blockStart, sr, block));
+    });
+    REQUIRE (offsets.size() == 4);
+    CHECK (offsets[0] == 137);
+    CHECK (offsets[1] == 412);
+    CHECK (offsets[2] == 0);
+    CHECK (offsets[3] == block - 1);
+}
