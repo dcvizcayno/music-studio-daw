@@ -18,6 +18,7 @@
 #include <ms/model/Frequency.h>
 #include <ms/model/Stage.h>
 #include "views/ExportDialog.h"
+#include "views/ControlRoomDialog.h"
 #include "views/PhaseAlignDialog.h"
 #include "views/VocalAlignDialog.h"
 #include "views/SongInfoDialog.h"
@@ -81,7 +82,7 @@ namespace ms::app
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
-            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdFretboard, cmdStarter, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane, cmdGuides, cmdMaster,
+            cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdFretboard, cmdStarter, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane, cmdGuides, cmdMaster, cmdControlRoom,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
@@ -1763,6 +1764,7 @@ namespace ms::app
             m.addItem (item (cmdMixer, "Mixer", keyText (keys::Action::mixer), true, currentDock == Dock::mixer));
             m.addItem (item (cmdRouting, "Routing", keyText (keys::Action::routing), true, currentDock == Dock::routing));
             m.addItem (item (cmdMaster, "Master", {}, true, currentDock == Dock::master));
+            m.addItem (item (cmdControlRoom, "Control Room / Monitor Bus...", {}, true, studio.controlRoom().enabled));
             m.addItem (item (cmdBigDock, "Larger dock", {}, true, dockLarge));
             m.addSeparator();
             {
@@ -1943,6 +1945,7 @@ namespace ms::app
             case cmdScore:        showDock (Dock::score); break;
             case cmdRouting:      showDock (Dock::routing); break;
             case cmdMaster:       showDock (Dock::master); break;
+            case cmdControlRoom:  ControlRoomDialog::open (studio); break;
             case cmdChords:       showDock (Dock::chords); chordsView.grabKeyboardFocus(); break;
             case cmdChordLane:    chords::setLaneShown (studio, ! studio.project().chordLaneShown); break;
             case cmdLyricsLane:   LyricsLane::setShown (studio, ! studio.project().lyricsLaneShown); break;

@@ -9,6 +9,7 @@
 #include "EffectEditor.h"
 #include "EffectPicker.h"
 #include "ChannelPanel.h"
+#include "ControlRoomDialog.h"
 #include "PhaseAlignDialog.h"
 
 #include <ms/model/Routing.h>
@@ -1540,6 +1541,11 @@ namespace ms::app
         frequencyButton.onClick = [this] { setMode (viewMode == Mode::frequency ? Mode::strips : Mode::frequency); };
         addAndMakeVisible (frequencyButton);
 
+        controlRoomButton.setLabel ("Monitor");
+        controlRoomButton.setFlat (true);
+        controlRoomButton.onClick = [this] { ControlRoomDialog::open (studio); };
+        addAndMakeVisible (controlRoomButton);
+
         chains = std::make_unique<ChainsView> (studio);
         chains->currentChannel = [this] { return current; };
         chains->onAutoChainsChanged = [this] (bool on) { if (onAutoChainsChanged) onAutoChainsChanged (on); };
@@ -1900,6 +1906,8 @@ namespace ms::app
         stageButton.setBounds (bar.removeFromRight (80));
         bar.removeFromRight (space::xs);
         frequencyButton.setBounds (bar.removeFromRight (108));
+        bar.removeFromRight (space::xs);
+        controlRoomButton.setBounds (bar.removeFromRight (92));
         bar.removeFromRight (space::xs);
         chainsButton.setBounds (bar.removeFromRight (88));
         layoutRows();

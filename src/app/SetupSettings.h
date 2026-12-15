@@ -26,6 +26,7 @@ namespace ms::app::setup
         inline constexpr const char* inputHistorySeconds = "inputHistorySeconds";   ///< P3-F01 preferred duration (capture always defaults OFF)
         inline constexpr const char* inputHistoryFirst = "inputHistoryFirst";
         inline constexpr const char* inputHistoryChannels = "inputHistoryChannels";
+        inline constexpr const char* controlRoomJson = "controlRoomJson";             ///< P2-1 per-machine isolated Control Room / Monitor Bus (ADR-0175)
         inline constexpr const char* mrToneDefaultScale = "mrToneDefaultScale";   ///< default GUI scale 0.5..2.0 for new Mr Tone EQ instances (ADR-0123)
         inline constexpr const char* mrTunerDefaultScale = "mrTunerDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Tuner instances (ADR-0135)
         inline constexpr const char* mrUtilityDefaultScale = "mrUtilityDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Utility instances (ADR-0136)

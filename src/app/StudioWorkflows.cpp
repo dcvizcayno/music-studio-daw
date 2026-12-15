@@ -1049,4 +1049,46 @@ namespace ms::app
                     + (prepared.size() == 1 ? " double" : " doubles") + " (1 undo step; Lead untouched)");
         return core::Result::success();
     }
+
+    // ---- Isolated Control Room / Monitor Bus (P2-1, ADR-0175) ------------------------------
+
+    void Studio::setControlRoom (dsp::ControlRoomState state)
+    {
+        controlRoomConfig = state;
+        audio.engineProcessor().setControlRoom (controlRoomConfig);
+
+        auto* obj = new juce::DynamicObject();
+        obj->setProperty ("enabled", state.enabled);
+        obj->setProperty ("monitorLevelDb", static_cast<double> (state.monitorLevelDb));
+        obj->setProperty ("dim", state.dim);
+        obj->setProperty ("dimDb", static_cast<double> (state.dimDb));
+        obj->setProperty ("mute", state.mute);
+        obj->setProperty ("mono", state.mono);
+        obj->setProperty ("swapLR", state.swapLR);
+        obj->setProperty ("invertLeft", state.invertLeft);
+        obj->setProperty ("activeSpeaker", state.activeSpeaker);
+        for (int i = 0; i < 3; ++i)
+        {
+            obj->setProperty (("spkPair" + std::to_string (i)).c_str(), state.speakers[static_cast<size_t> (i)].outputPair);
+            obj->setProperty (("spkTrim" + std::to_string (i)).c_str(), static_cast<double> (state.speakers[static_cast<size_t> (i)].trimDb));
+        }
+        obj->setProperty ("roomEqEnabled", state.roomEqEnabled);
+        obj->setProperty ("lowFreqHz", static_cast<double> (state.lowFreqHz));
+        obj->setProperty ("lowGainDb", static_cast<double> (state.lowGainDb));
+        obj->setProperty ("midFreqHz", static_cast<double> (state.midFreqHz));
+        obj->setProperty ("midQ", static_cast<double> (state.midQ));
+        obj->setProperty ("midGainDb", static_cast<double> (state.midGainDb));
+        obj->setProperty ("highFreqHz", static_cast<double> (state.highFreqHz));
+        obj->setProperty ("highGainDb", static_cast<double> (state.highGainDb));
+        obj->setProperty ("cueEnabled", state.cueEnabled);
+        obj->setProperty ("cueOutputPair", state.cueOutputPair);
+        obj->setProperty ("cueLevelDb", static_cast<double> (state.cueLevelDb));
+        obj->setProperty ("cueDim", state.cueDim);
+
+        juce::PropertiesFile settings (setup::appSettingsOptions());
+        settings.setValue (setup::key::controlRoomJson, juce::JSON::toString (juce::var (obj), true));
+        settings.saveIfNeeded();
+
+        listeners.call (&Listener::transportChanged);
+    }
 }

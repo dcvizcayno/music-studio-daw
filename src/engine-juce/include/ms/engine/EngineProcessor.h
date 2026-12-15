@@ -2,6 +2,7 @@
 
 #include <ms/core/Result.h>
 #include <ms/core/RoundTripDetector.h>
+#include <ms/dsp/ControlRoom.h>
 #include <ms/dsp/InputHistoryLog.h>
 #include <ms/dsp/OutputGuard.h>
 #include <ms/engine/AudioEngine.h>
@@ -78,6 +79,11 @@ namespace ms::engine
         void setInputMonitoring (bool on) noexcept { monitoring.store (on, std::memory_order_release); }
         [[nodiscard]] bool isInputMonitoring() const noexcept { return monitoring.load (std::memory_order_acquire); }
 
+        // Isolated Control Room / Monitor Bus (P2-1, ADR-0175): strictly live monitoring only;
+        // never instantiated in offline export, stems, or track freeze.
+        void setControlRoom (const dsp::ControlRoomState& state) noexcept { controlRoomBus.setState (state); }
+        [[nodiscard]] dsp::ControlRoomState controlRoomState() const noexcept { return controlRoomBus.state(); }
+
         void startRoundTripMeasurement();
         [[nodiscard]] RoundTripState roundTripState() const noexcept { return detector.state(); }
         [[nodiscard]] double lastRoundTripMilliseconds() const noexcept;
@@ -121,7 +127,8 @@ namespace ms::engine
         std::atomic<bool> monitoring { false };
         core::RoundTripDetector detector;
         PeakHold inputPeaks, outputPeaks;
-        dsp::OutputGuard guard;   // audio thread; last stage before the device
+        dsp::ControlRoom controlRoomBus;   // audio thread; isolated live monitor bus before guard
+        dsp::OutputGuard guard;            // audio thread; last stage before the device
 
         /** False when the audio thread is still inside process() after the timeout (a stalled device). */
         [[nodiscard]] bool waitForAudioThreadToLeave() const noexcept;

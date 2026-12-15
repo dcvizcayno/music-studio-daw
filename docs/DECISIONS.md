@@ -2177,6 +2177,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Vocal doubles tighten smoothly to the lead within `<= 10 ms` median residual on confident phrases while preserving natural breaths, original vocal pitch, missing-word safety, and full undo/export integrity.
 - **Tests:** `tests/dsp/VocalAlignTests.cpp` (`[p3-d01][vocalalign][dsp]`: `30 / 70 / 120 ms` timing errors + omitted word + breath across `44.1 / 48 / 96 kHz`, verifying `<= 10 ms` median residual, pitch preservation `<= 25 ct`, breath protection, non-crossing adversarial manual anchors, `strength = 0%` bit-exact identity, and cancellation) and `tests/app/ExportTests.cpp` (`[p3-d01][vocalalign][export]`: Lead immutability, `.mssong` save/reopen, offline export, undo, and raw WAV byte-identity).
 
+## ADR-0175: Phase P2-1 — Isolated Control Room / Monitor Bus
+
+- **Status:** Accepted (16 Dec 2026). First architectural subsystem of **Phase P2 · Next-Gen DAW Architecture**.
+- **Context:** Mixing engineers need monitor-only Speaker A/B/C switching, Dim (`-20 dB`), Mute, Mono check, L/R Swap, Invert-L side check, calibrated Room-EQ, and Performer Cue mixes without any risk of accidentally rendering Room-EQ, Dim, or Mono onto a Master WAV/FLAC/MP3 export or stem bounce.
+- **Decision:**
+  - **Pure C++20 Wait-Free `dsp::ControlRoom` (`src/dsp/include/ms/dsp/ControlRoom.h`, `src/dsp/src/ControlRoom.cpp`):** Zero locks, zero allocations, atomic wait-free parameter store (100% TSan-safe), ~6 ms per-sample smoothed transitions for Dim, Mute, Mono, Room-EQ bypass, Cue level, and Speaker A/B/C switching. When disabled, passes audio bit-exact untouched. Routes Speaker A/B/C to configured hardware output pairs with per-speaker trim (`-18..+12 dB`) and graceful fallback to `Out 1-2` on 2-channel interfaces. Performer Cue Mix taps clean pre-Room-EQ, pre-Dim Master audio to an independent hardware pair.
+  - **Strict Isolation by Construction (`EngineProcessor.h/.cpp`):** Mounted exclusively on the live device output path inside `EngineProcessor::process()` right after `ProjectPlayer::process()` and before `OutputGuard::process()`. Because `Export.cpp` and `TrackFreeze.cpp` drive `ProjectPlayer` directly, Control Room settings are mathematically isolated from offline exports, stems, and track freeze.
+  - **Per-Machine Persistence & UI (`SetupSettings.h`, `Studio.h/.cpp`, `StudioWorkflows.cpp`, `ControlRoomDialog.h/.cpp`, `MixerView.h/.cpp`, `MainComponent.cpp`):** Saved per workstation in `app.settings` (`controlRoomJson`) so local studio speaker calibration never pollutes shared `.mssong` project files. Accessible via Mixer header **Monitor** button and **View > Control Room / Monitor Bus...**.
+- **Tests:** `tests/dsp/ControlRoomTests.cpp` (`[p2-1][controlroom][dsp][threads]`: bit-exact disabled passthrough, Dim/Mute, Mono/Invert-L cancellation, Speaker B Out 3-4 routing + `+9 dB` Room-EQ isolated from unity pre-EQ Cue Mix on Out 5-6, 2-ch hardware fallback, and concurrent TSan thread stress).
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |

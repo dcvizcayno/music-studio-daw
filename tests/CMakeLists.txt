@@ -115,6 +115,7 @@ catch_discover_tests(ms_assistant_tests)
 
 add_executable(ms_dsp_tests
     dsp/ChannelStripTests.cpp
+    dsp/ControlRoomTests.cpp
     dsp/DspTests.cpp
     dsp/FactoryPresetBanksTests.cpp
     dsp/InterpolationTests.cpp

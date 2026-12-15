@@ -548,6 +548,13 @@ namespace ms::app
         void setTrackInput (model::Id trackId, model::TrackInput);
         /** The device's active inputs, in order (empty without an input device). */
         [[nodiscard]] std::vector<std::string> inputNames() const;
+        /** The device's active outputs, in order (empty without an output device). */
+        [[nodiscard]] std::vector<std::string> outputNames() const;
+
+        // Isolated Control Room / Monitor Bus (P2-1, ADR-0175): persisted per machine in app.settings,
+        // applied strictly on the live audio output path and never leaking into offline export or stems.
+        [[nodiscard]] dsp::ControlRoomState controlRoom() const noexcept { return controlRoomConfig; }
+        void setControlRoom (dsp::ControlRoomState state);
         [[nodiscard]] bool isPlaying() const noexcept { return audio.projectPlayer().isPlaying(); }
         [[nodiscard]] bool isRecording() const noexcept { return recordingTrack != model::invalidId || patternRecording; }
 
@@ -994,6 +1001,7 @@ namespace ms::app
 
         // Retrospective input history state (P3-F01)
         InputHistorySettings inputHistoryConfig;
+        dsp::ControlRoomState controlRoomConfig;
         juce::String lastInputHistoryDeviceKey;
         void applyInputHistory();
         void pollInputHistory();

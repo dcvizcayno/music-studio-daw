@@ -403,3 +403,45 @@ TEST_CASE ("P3-F01: Retrospective input history captures only selected physical 
     f.processor.prepare (sampleRate, blockSize, 2, 2);
     CHECK_FALSE (f.processor.inputHistory().isEnabled());
 }
+
+TEST_CASE ("P2-1 Control Room mutes and EQs live speakers while leaving Master AudioLog and ProjectPlayer completely isolated",
+           "[p2-1][controlroom][engine]")
+{
+    Fixture f;
+    f.processor.prepare (sampleRate, blockSize, 2, 2);
+
+    auto song = model::Project::createDemo();
+    song.loopEnabled = false;
+    f.processor.projectPlayer().setProject (song);
+    f.processor.projectPlayer().audioLog().setCapacity (static_cast<std::int64_t> (sampleRate * 2.0));
+    f.processor.projectPlayer().play();
+
+    // Enable Control Room with MUTE + heavy Room-EQ: live speakers must go silent while Master stays full level!
+    dsp::ControlRoomState cr;
+    cr.enabled = true;
+    cr.mute = true;
+    cr.roomEqEnabled = true;
+    cr.lowGainDb = 12.0f;
+    f.processor.setControlRoom (cr);
+
+    float livePeakAfterSettling = 0.0f;
+    for (int b = 0; b < 32; ++b)
+    {
+        f.process();
+        if (b >= 16)
+            for (int i = 0; i < blockSize; ++i)
+                livePeakAfterSettling = std::max ({ livePeakAfterSettling, std::abs (f.outL[static_cast<size_t> (i)]),
+                                                    std::abs (f.outR[static_cast<size_t> (i)]) });
+    }
+
+    // Live speakers are muted by Control Room
+    CHECK (livePeakAfterSettling < 1.0e-4f);
+
+    // Master bus (captured in AudioLog before Control Room, identical to offline Export) stays full-level audible!
+    std::vector<float> masterL, masterR;
+    REQUIRE (f.processor.projectPlayer().audioLog().copyLast (32 * blockSize, masterL, masterR) == 32 * blockSize);
+    float masterPeak = 0.0f;
+    for (size_t i = 0; i < masterL.size(); ++i)
+        masterPeak = std::max ({ masterPeak, std::abs (masterL[i]), std::abs (masterR[i]) });
+    CHECK (masterPeak > 0.01f);
+}

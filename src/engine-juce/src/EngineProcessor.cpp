@@ -72,6 +72,7 @@ namespace ms::engine
 
         midiBlock.ensureSize (midiBlockBytes);
         instrumentBuffer.setSize (2, maximumBlockSize);
+        controlRoomBus.prepare (sampleRate);
         guard.prepare (sampleRate);
         player.prepare (sampleRate, maximumBlockSize);
 
@@ -279,6 +280,11 @@ namespace ms::engine
 
         // 4. Round-trip latency probe (impulse on output 1, listening on input 1).
         detector.processBlock (numInputs > 0 && inputs != nullptr ? inputs[0] : nullptr, outputs[0], numSamples);
+
+        // 4b. Isolated Control Room / Monitor Bus (P2-1, ADR-0175): Room-EQ, Dim, Mute, Mono,
+        //     Swap/Invert, Speaker A/B/C switching, and pre-Room-EQ Cue Mix. Never affects
+        //     offline export, stems, or track freeze (which render via ProjectPlayer directly).
+        controlRoomBus.process (outputs, numOutputs, numSamples);
 
         // 5. Output guard: nothing over 0 dBFS, no NaN or infinity, and a runaway signal is
         //    faded to silence (ADR-0122). Transparent at normal levels.

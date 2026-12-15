@@ -553,6 +553,15 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `src/app/views/VocalAlignDialog.h`, `src/app/views/VocalAlignDialog.cpp` — fixed Lead + multi-select Doubles checklist, Takes-range-aware beat selection, interactive manual anchor lane, breath protection toggle, `0–100%` Align Strength, in-memory A/B Preview, and 1-undo-step non-destructive Apply.
   - `tests/dsp/VocalAlignTests.cpp` — `30 / 70 / 120 ms` timing errors + omitted word + breath across `44.1 / 48 / 96 kHz` (`<= 10 ms` median residual, pitch preservation, non-crossing anchors, strength `0%` identity, cancellation).
 - **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/app/Studio.h`, `src/app/StudioWorkflows.cpp` (`applyVocalAlign`), `src/app/CMakeLists.txt`, `src/app/views/TakesView.h/.cpp` (`Vocal Align...` reusing active Takes range), `src/app/MainComponent.cpp` (`Edit > Vocal Align (lead to doubles)...`), `resources/guides/recording.json`, `tests/CMakeLists.txt`, `tests/app/ExportTests.cpp`, `README.md`, `Test Scripts Music Studio DAW.md`, `docs/DECISIONS.md` (`ADR-0174`), `docs/HANDOFF.md`.
+- **Verified (`feat/p3-d01-vocal-align` → `main` `c75ec42`, PR `#167`):** Pre-merge CI `49593209572` **7/7 PASS** (completing 100% of Phase 3 · Recording & Alignment).
+
+### 4.38 Phase P2-1 · Isolated Control Room / Monitor Bus (`ADR-0175`, `feat/p2-1-control-room`)
+
+- **ADDED (5 files):**
+  - `src/dsp/include/ms/dsp/ControlRoom.h`, `src/dsp/src/ControlRoom.cpp` — wait-free, real-time safe live monitor bus with Monitor Level, Dim (`-20 dB`), Mute, Mono, Swap L/R, Invert-L side check, Speaker A/B/C output-pair switching with calibrated trims, 3-band Monitor Room-EQ, and pre-Room-EQ Performer Cue Mix.
+  - `src/app/views/ControlRoomDialog.h`, `src/app/views/ControlRoomDialog.cpp` — dedicated Control Room controller window.
+  - `tests/dsp/ControlRoomTests.cpp` — DSP functional + TSan concurrent thread stress tests.
+- **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/engine-juce/include/ms/engine/EngineProcessor.h`, `src/engine-juce/src/EngineProcessor.cpp`, `src/app/SetupSettings.h`, `src/app/Studio.h`, `src/app/Studio.cpp`, `src/app/StudioWorkflows.cpp`, `src/app/CMakeLists.txt`, `src/app/views/MixerView.h/.cpp` (`Monitor` button), `src/app/MainComponent.cpp` (`View > Control Room / Monitor Bus...`), `tests/CMakeLists.txt`, `README.md`, `docs/DECISIONS.md` (`ADR-0175`), `docs/HANDOFF.md`.
 
 ---
 
