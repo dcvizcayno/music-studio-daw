@@ -179,6 +179,7 @@ target_sources(MusicStudio PRIVATE
     views/EffectEditor.cpp
     views/MrAmpView.cpp
     views/MrAutoPitchView.cpp
+    views/MrComperoView.cpp
     views/VocalPitchEditorView.cpp
     views/PlayableInstrumentView.cpp
     views/VocalHarmonyView.cpp

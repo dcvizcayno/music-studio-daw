@@ -1,6 +1,7 @@
 #include <ms/dsp/MrAmp.h>
 #include <ms/dsp/MrMuComp.h>
 #include <ms/dsp/MrDiodeCrush.h>
+#include <ms/dsp/MrCompero.h>
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
@@ -2924,6 +2925,292 @@ TEST_CASE ("Mr Di-ODECrush zero-latency playback, automation, and clickless powe
     for (size_t i = 1; i < bypassPart.left.size(); ++i)
         maxJump = std::max (maxJump, std::fabs (bypassPart.left[i] - bypassPart.left[i - 1]));
     CHECK (maxJump < 0.09f);
+
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Mr Compero engine integration: Stage 2 external sidechain + fallback, dynamic 4x OS PDC, automation, and click-free POWER bypass", "[player][compero]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("ms-compero-engine-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+
+    auto writeSineWav = [&folder] (const juce::String& name, double seconds, float freqHz, float amp, double startActiveSec = 0.0, double endActiveSec = -1.0)
+    {
+        const auto file = folder.getChildFile (name);
+        const int frames = static_cast<int> (seconds * sr);
+        const int s0 = static_cast<int> (startActiveSec * sr);
+        const int s1 = endActiveSec < 0.0 ? frames : std::min (frames, static_cast<int> (endActiveSec * sr));
+        juce::AudioBuffer<float> buf (2, frames);
+        buf.clear();
+        for (int i = s0; i < s1; ++i)
+        {
+            const float s = amp * std::sin (2.0f * juce::MathConstants<float>::pi * freqHz * static_cast<float> (i) / static_cast<float> (sr));
+            buf.setSample (0, i, s);
+            buf.setSample (1, i, s);
+        }
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat fmt;
+        auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+        return file.getFullPathName().toStdString();
+    };
+
+    auto rmsRange = [] (const std::vector<float>& v, size_t from, size_t to) -> float
+    {
+        const size_t a = std::min (from, v.size());
+        const size_t b = std::min (to, v.size());
+        if (b <= a)
+            return 0.0f;
+        double sum = 0.0;
+        for (size_t i = a; i < b; ++i)
+            sum += static_cast<double> (v[i]) * static_cast<double> (v[i]);
+        return static_cast<float> (std::sqrt (sum / static_cast<double> (b - a)));
+    };
+
+    const auto toneWav = writeSineWav ("tone_440.wav", 3.0, 440.0f, 0.12f);                        // ~ -21 dBFS RMS
+    const auto hotToneWav = writeSineWav ("hot_440.wav", 3.0, 440.0f, 0.65f);                      // ~ -6.7 dBFS RMS
+    const auto keyBurstWav = writeSineWav ("key_burst.wav", 3.0, 120.0f, 0.85f, 0.35, 0.90);       // loud key pulse 0.35..0.90 s
+
+    SECTION ("Stage 2 external sidechain bus routing ducks cleanly and falls back internally when disconnected")
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (3);
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].volume = 1.0f;
+        song.mixer[2].volume = 1.0f;
+        song.mixer[2].muted = true;   // silent external key source
+
+        const auto tTarget = song.addTrack ("Pad", model::TrackKind::audio);
+        const auto tKey    = song.addTrack ("KickKey", model::TrackKind::audio);
+        song.findTrack (tTarget)->mixerChannel = 1;
+        song.findTrack (tKey)->mixerChannel = 2;
+        song.addAudioClip (tTarget, toneWav, 0.0, 6.0);
+        song.addAudioClip (tKey, keyBurstWav, 0.0, 6.0);
+
+        const auto fxId = song.addEffect (1, "mrCompero");
+        REQUIRE (fxId != model::invalidId);
+        auto& fx = *song.findEffect (fxId);
+        // Stage 1 bypassed (0 active circuits); Stage 2 active in EXT sidechain mode.
+        fx.params["s1_vca"] = 0.0f;
+        fx.params["s1_fet"] = 0.0f;
+        fx.params["s1_opto"] = 0.0f;
+        fx.params["s2_vca"] = 1.0f;
+        fx.params["s2_fet"] = 1.0f;
+        fx.params["s2_opto"] = 0.0f;
+        fx.params["s2_ext"] = 1.0f;
+        fx.params["s2_threshold"] = -14.0f;
+        fx.params["s2_ratio"] = 12.0f;
+        fx.params["s2_attack"] = 0.5f;
+        fx.params["s2_release"] = 0.05f;
+        fx.params["mix"] = 1.0f;
+        fx.params["power"] = 1.0f;
+        fx.sidechain = 2;
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+
+        const auto r = render (player, static_cast<int> (1.1 * sr / block));
+        REQUIRE (r.finite());
+        const float rmsBefore = rmsRange (r.left, static_cast<size_t> (0.10 * sr), static_cast<size_t> (0.30 * sr));
+        const float rmsDuring = rmsRange (r.left, static_cast<size_t> (0.45 * sr), static_cast<size_t> (0.85 * sr));
+        INFO ("EXT SC rmsBefore=" << rmsBefore << ", rmsDuring=" << rmsDuring);
+        CHECK (rmsBefore > 0.05f);
+        CHECK (rmsDuring < rmsBefore * 0.45f);   // > 7 dB ducking from external key
+
+        const auto* running = player.builtInEffect (fxId);
+        REQUIRE (running != nullptr);
+        const auto telExt = dsp::mrCompero::readTelemetry (*running);
+        CHECK (telExt.extScActive);
+        CHECK (telExt.stage1GrDb == Approx (0.0f).margin (0.05f));
+
+        // Disconnect external sidechain while s2_ext remains 1.0 -> falls back cleanly to internal Stage 2 input!
+        song.findEffect (fxId)->sidechain = -1;
+        song.tracks[0].clips.clear();
+        song.addAudioClip (tTarget, hotToneWav, 0.0, 6.0);
+        player.setProject (song);
+        player.setPlayheadBeat (0.0);
+        const auto rFallback = render (player, static_cast<int> (0.5 * sr / block));
+        REQUIRE (rFallback.finite());
+        const auto telFallback = dsp::mrCompero::readTelemetry (*running);
+        CHECK_FALSE (telFallback.extScActive);
+        CHECK (telFallback.stage2GrDb < -6.0f);   // hot internal signal compresses via fallback
+    }
+
+    SECTION ("Dynamic 4x OS toggles 0 <-> 16 sample PDC in ProjectPlayer and notifies latencyChanged()")
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (2);
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].volume = 1.0f;
+        const auto fxId = song.addEffect (1, "mrCompero");
+        REQUIRE (fxId != model::invalidId);
+        song.findEffect (fxId)->params["oversample_4x"] = 0.0f;
+
+        // Add an automation lane on oversample_4x: 0.0 at beat 0..0.5, 1.0 at beat 0.5..1.5, 0.0 at beat 1.5+.
+        const auto laneId = song.addAutomationLane (model::AutomationTarget::effectParam, 1, fxId, "oversample_4x");
+        REQUIRE (laneId != model::invalidId);
+        auto* lane = song.findLane (laneId);
+        lane->setPoint ({ 0.0, 0.0f });
+        lane->setPoint ({ 0.5, 1.0f });
+        lane->setPoint ({ 1.5, 0.0f });
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        CHECK (player.channelLatencySamples (1) == 0);
+        CHECK (player.outputLatencySamples() == 0);
+        CHECK_FALSE (player.latencyChanged());
+
+        // Advance playback past beat 0.5 so host automation flips oversample_4x -> 1.0 on the live effect.
+        player.setPlayheadBeat (0.6);
+        player.play();
+        (void) render (player, 2);
+        CHECK (player.latencyChanged());
+
+        // Pushing project (as Studio does when latencyChanged() fires) recomputes mixer APDC to 16 samples.
+        song.findEffect (fxId)->params["oversample_4x"] = 1.0f;
+        player.setProject (song);
+        CHECK (player.channelLatencySamples (1) == 16);
+        CHECK (player.outputLatencySamples() == 16);
+        CHECK_FALSE (player.latencyChanged());
+
+        // Advance playback past beat 1.5 so automation flips oversample_4x -> 0.0 -> latencyChanged() flags again.
+        player.setPlayheadBeat (1.6);
+        (void) render (player, 2);
+        CHECK (player.latencyChanged());
+
+        song.findEffect (fxId)->params["oversample_4x"] = 0.0f;
+        player.setProject (song);
+        CHECK (player.channelLatencySamples (1) == 0);
+        CHECK (player.outputLatencySamples() == 0);
+    }
+
+    SECTION ("Host automation drives Mr Compero parameters smoothly")
+    {
+        model::Project song;
+        song.bpm = 120.0;   // 2 beats = 1.0 s
+        song.mixer.resize (2);
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].volume = 1.0f;
+        const auto t = song.addTrack ("Tone", model::TrackKind::audio);
+        song.findTrack (t)->mixerChannel = 1;
+        song.addAudioClip (t, toneWav, 0.0, 6.0);
+
+        const auto fxId = song.addEffect (1, "mrCompero");
+        REQUIRE (fxId != model::invalidId);
+        auto& fx = *song.findEffect (fxId);
+        fx.params["s1_ratio"] = 1.0f;   // unity pass-through so s1_makeup directly scales output
+        fx.params["s2_vca"] = 0.0f;
+        fx.params["s2_fet"] = 0.0f;
+        fx.params["s2_opto"] = 0.0f;
+        fx.params["s1_makeup"] = -12.0f;
+
+        const auto laneId = song.addAutomationLane (model::AutomationTarget::effectParam, 1, fxId, "s1_makeup");
+        REQUIRE (laneId != model::invalidId);
+        auto* lane = song.findLane (laneId);
+        lane->setPoint ({ 0.0, -12.0f });
+        lane->setPoint ({ 2.0,  +6.0f });
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+
+        const auto r = render (player, static_cast<int> (1.2 * sr / block));
+        REQUIRE (r.finite());
+        const float rmsEarly = rmsRange (r.left, static_cast<size_t> (0.05 * sr), static_cast<size_t> (0.15 * sr));
+        const float rmsLate  = rmsRange (r.left, static_cast<size_t> (0.95 * sr), static_cast<size_t> (1.10 * sr));
+        INFO ("Automation rmsEarly=" << rmsEarly << ", rmsLate=" << rmsLate);
+        CHECK (rmsLate > rmsEarly * 4.5f);   // ~ +18 dB ramp
+    }
+
+    SECTION ("Click-free POWER parameter bypass and host slot bypass crossfade cleanly")
+    {
+        // Use a low-slope 80 Hz sine so natural sample-to-sample step is tiny (~0.0052) and any step click stands out immediately.
+        const auto lowSineWav = writeSineWav ("low_80hz.wav", 3.0, 80.0f, 0.5f);
+
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (2);
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].volume = 1.0f;
+        const auto t = song.addTrack ("Bass", model::TrackKind::audio);
+        song.findTrack (t)->mixerChannel = 1;
+        song.addAudioClip (t, lowSineWav, 0.0, 6.0);
+
+        const auto fxId = song.addEffect (1, "mrCompero");
+        REQUIRE (fxId != model::invalidId);
+        auto& fx = *song.findEffect (fxId);
+        fx.params["s1_threshold"] = -20.0f;
+        fx.params["s1_ratio"] = 20.0f;
+        fx.params["s1_attack"] = 0.2f;
+        fx.params["s1_makeup"] = -12.0f;
+        fx.params["power"] = 1.0f;
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+
+        auto runInto = [&] (int numBlocks, std::vector<float>& out)
+        {
+            const auto part = render (player, numBlocks);
+            REQUIRE (part.finite());
+            out.insert (out.end(), part.left.begin(), part.left.end());
+        };
+        auto maxJump = [] (const std::vector<float>& v, size_t from, size_t to) -> float
+        {
+            float worst = 0.0f;
+            for (size_t i = std::max<size_t> (1, from); i < std::min (v.size(), to); ++i)
+                worst = std::max (worst, std::abs (v[i] - v[i - 1]));
+            return worst;
+        };
+
+        std::vector<float> out;
+        runInto (16, out);
+        const float rmsActive = rmsRange (out, out.size() - 2048, out.size());
+
+        // Toggle internal POWER = 0 (click-free 10 ms crossfade inside MrCompero)
+        const size_t pwrOffAt = out.size();
+        song.findEffect (fxId)->params["power"] = 0.0f;
+        player.setProject (song);
+        runInto (16, out);
+        const float rmsPowerOff = rmsRange (out, out.size() - 2048, out.size());
+
+        // Toggle internal POWER = 1
+        const size_t pwrOnAt = out.size();
+        song.findEffect (fxId)->params["power"] = 1.0f;
+        player.setProject (song);
+        runInto (16, out);
+
+        // Toggle host model::Effect::bypassed = true
+        const size_t hostBypAt = out.size();
+        song.findEffect (fxId)->bypassed = true;
+        player.setProject (song);
+        runInto (16, out);
+        const float rmsHostBypassed = rmsRange (out, out.size() - 2048, out.size());
+
+        CHECK (rmsPowerOff > rmsActive * 3.0f);
+        CHECK (rmsHostBypassed == Approx (rmsPowerOff).margin (0.02f));
+
+        // Natural max sample slope of 0.5 * sin(2*pi*80*t) at 48 kHz is ~0.00524; a hard click would jump > 0.20.
+        const float jumpPwrOff  = maxJump (out, pwrOffAt - 2, pwrOffAt + 1024);
+        const float jumpPwrOn   = maxJump (out, pwrOnAt - 2, pwrOnAt + 1024);
+        const float jumpHostByp = maxJump (out, hostBypAt - 2, hostBypAt + 1024);
+        INFO ("jumpPwrOff=" << jumpPwrOff << ", jumpPwrOn=" << jumpPwrOn << ", jumpHostByp=" << jumpHostByp);
+        CHECK (jumpPwrOff  < 0.02f);
+        CHECK (jumpPwrOn   < 0.02f);
+        CHECK (jumpHostByp < 0.02f);
+    }
 
     folder.deleteRecursively();
 }

@@ -18,6 +18,12 @@
             "makeup": 1,
             "mix": 1.0
           }
+        },
+        {
+          "effect": "mrCompero",
+          "preset": "mrComperoVocalRadioChain",
+          "label": "Dual-stage vocal chain (optional)",
+          "bypassed": true
         }
       ]
     },
@@ -705,6 +711,12 @@
             "makeup": 1,
             "mix": 0.7
           }
+        },
+        {
+          "effect": "mrCompero",
+          "preset": "mrComperoDrumBusPunch",
+          "label": "Dual-stage drum glue (optional)",
+          "bypassed": true
         }
       ],
       "trimTargetDb": -18.0

@@ -48,6 +48,7 @@ namespace ms::app::setup
         inline constexpr const char* mrVocalRiderDefaultScale = "mrVocalRiderDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Vocal Rider instances (ADR-0152)
         inline constexpr const char* mrMuCompDefaultScale = "mrMuCompDefaultScale";         ///< default GUI scale 0.5..2.0 for new Mr MUComp instances (ADR-0185)
         inline constexpr const char* mrDiodeCrushDefaultScale = "mrDiodeCrushDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Di-ODECrush instances (ADR-0186)
+        inline constexpr const char* mrComperoDefaultScale = "mrComperoDefaultScale";       ///< default GUI scale 0.5..2.0 for new Mr Compero instances (ADR-0187)
     }
 
     /** The audio logger's lengths: 1, 2, 5 or 10 minutes. Anything else becomes the nearest. */

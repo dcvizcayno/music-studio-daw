@@ -2,6 +2,7 @@
 #include "EffectPresetView.h"
 #include "MrAmpView.h"
 #include "MrAutoPitchView.h"
+#include "MrComperoView.h"
 #include "MrDenoiseView.h"
 #include "MrDiodeCrushView.h"
 #include "MrDoublerView.h"
@@ -151,6 +152,7 @@ namespace ms::app
                     || fxType == dsp::EffectType::fetCompressor || fxType == dsp::EffectType::optoLeveler
                     || fxType == dsp::EffectType::mrMuComp
                     || fxType == dsp::EffectType::mrDiodeCrush
+                    || fxType == dsp::EffectType::mrCompero
                     || fxType == dsp::EffectType::spaceReverb || fxType == dsp::EffectType::echoDelay;   // duck depth
         if (dsp::supportsSidechain (fxType))
         {
@@ -385,6 +387,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrMuCompView> (studio, effectId));
         else if (*type == dsp::EffectType::mrDiodeCrush)
             makeScalable (std::make_unique<MrDiodeCrushView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrCompero)
+            makeScalable (std::make_unique<MrComperoView> (studio, effectId));
         else if (*type == dsp::EffectType::mrMultiComp)
             makeScalable (std::make_unique<MrMultiCompView> (studio, effectId));
         else if (*type == dsp::EffectType::mrDoubler)
