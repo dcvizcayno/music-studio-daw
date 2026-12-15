@@ -383,7 +383,18 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `src/dsp/include/ms/dsp/MouthRepair.h`, `src/dsp/src/MouthRepair.cpp` — pure C++20 separate mouth-click & P/B plosive detector (preserving breaths, `'T'` sounds, and pick attacks by default) + localized Hermite click interpolation & zero-phase LF plosive repair engine (leaving rejected events & outside samples bit-identical, exact `dry - processed` removed audition, cooperative cancellation).
   - `tests/dsp/MouthRepairTests.cpp` — deterministic FP/FN acceptance suite (`3,609` assertions: `0` FN, `0` FP across clicks, P/B plosives, T bursts, breaths, guitar pick attacks, and clean vowels; rejected events untouched; `< 1e-6` removed delta).
 - **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/app/AudioEdit.h/.cpp` (`applyMouthRepair`, `editAudioClipMouthRepair`, `mouthRepairOperationLabel`), `src/app/Studio.h/.cpp` (`Studio::applyMouthRepair` with 1-step Undo across the accepted group), `src/app/views/AudioEditorView.h/.cpp` (`Mouth` review bar, separate cyan `CLK` & amber `PLO` waveform markers, `Scan`/`Prev`/`Next`/`Skip`/`Accept`/`Preview`/`Removed`/`Apply One`/`Apply (N)`), `src/app/MainComponent.cpp` (`114-mouth-repair-*` screenshots), `tests/CMakeLists.txt`, `tests/app/AudioEditTests.cpp` (reviewed group commit + 1-step Undo), `README.md`, `Test Scripts Music Studio DAW.md`, `docs/DECISIONS.md`, `docs/HANDOFF.md`.
-- **Verified (`feat/f05-mouth-click-plosive`):** `MusicStudio` Release built cleanly, **`864 / 864` local `ctest` passed**, `--render` demo smoke PASS (`6.59 MB`), and live screenshots `114-mouth-repair-studio-night.png` / `114-mouth-repair-paper-atelier.png` visually verified.
+- **Verified (`feat/f05-mouth-click-plosive` → `main` `ff22253`, PR `#150`):** `MusicStudio` Release built cleanly, `864 / 864` local `ctest` passed, pre-merge CI `49472490148` (7/7 PASS), post-merge `main` CI `49473781916` PASS (including `Publish latest build` & `Install latest build on macOS`), and live screenshots `114-mouth-repair-*` verified.
+
+### 4.21 Batch A · F06 Adaptive Resonance Control (`ADR-0157`, `feat/f06-adaptive-resonance`)
+
+- **MODIFIED:**
+  - `src/dsp/include/ms/dsp/Effects.h` (`maxParams` `96 → 112`).
+  - `src/dsp/include/ms/dsp/StudioEq.h`, `src/dsp/src/StudioEq.cpp` — appended 9 backward-compatible parameters (`89..97`: `resEnabled`, `resLowHz`, `resHighHz`, `resSens`, `resMaxCut`, `resAttack`, `resRelease`, `resTransient`, `resListen`; inactive by default for legacy sessions), implemented zero-allocation real-time `AdaptiveResonanceStage` (`1024`-pt / `256`-hop `4×` sqrt-Hann COLA, exact `1024`-sample APDC when enabled, `0` when bypassed, narrow-peak prominence vs local spectral baseline, instant broadband flux transient protection, strict `-resMaxCutDb` reduction cap, removed-signal audition, lock-free 64-point live curve telemetry).
+  - `src/app/views/StudioEqView.h/.cpp` — header `Resonance` toggle, collapsible Resonance Control Bar (`Low`, `High`, `Sens`, `Cap`, `Atk`, `Rel`, `Trans`, `Listen Removed`), frequency-limit shade & live adaptive attenuation curve on EQ plot.
+  - `src/app/MainComponent.cpp` (`115-adaptive-resonance-*` screenshots).
+  - `tests/dsp/StudioEqTests.cpp` (legacy compatibility, exact APDC enable/bypass impulse alignment, removed-signal complement, sweeping peak vs fixed notch, cap enforcement, consonant/pick/vibrato survival).
+  - `README.md`, `Test Scripts Music Studio DAW.md`, `docs/DECISIONS.md`, `docs/HANDOFF.md`.
+- **Verified (`feat/f06-adaptive-resonance`):** `MusicStudio` Release & all test targets built cleanly, **`866 / 866` local `ctest` passed**, `--render` demo smoke PASS (`6.59 MB`), and live screenshots `115-adaptive-resonance-studio-night.png` / `115-adaptive-resonance-paper-atelier.png` visually verified.
 
 ---
 

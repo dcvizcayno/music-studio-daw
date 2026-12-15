@@ -45,7 +45,7 @@ namespace ms::dsp
     [[nodiscard]] const std::vector<ParamSpec>& paramSpecs (EffectType);
     [[nodiscard]] int paramIndex (EffectType, std::string_view id) noexcept;  ///< -1 if unknown
 
-    inline constexpr int maxParams = 96;   ///< the Studio EQ has the most (80 with its eight free bands, ADR-0107)
+    inline constexpr int maxParams = 112;   ///< Studio EQ uses 98 params (ADR-0107, ADR-0108, ADR-0157)
 
     /** One built-in effect instance.
         Threading: prepare() and reset() on a non-audio thread while the effect is not processing.

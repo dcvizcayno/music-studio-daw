@@ -53,6 +53,22 @@ namespace ms::dsp::studioEq
     inline constexpr int linearPhaseTaps = 8192;
     inline constexpr int linearPhaseBlock = 256;
     inline constexpr int linearPhaseLatency = linearPhaseTaps / 2 + linearPhaseBlock;
+
+    /** F06 · Adaptive Resonance Control (ADR-0157): appended after Linear phase so all existing
+        Studio EQ band parameter IDs and indices remain unchanged; defaults OFF for legacy sessions. */
+    inline constexpr int resEnabledIndex   = linearPhaseIndex + 1; ///< 0/1 optional mode toggle (default OFF)
+    inline constexpr int resLowHzIndex     = linearPhaseIndex + 2; ///< 80..12000 Hz lower limit (default 500 Hz)
+    inline constexpr int resHighHzIndex    = linearPhaseIndex + 3; ///< 200..20000 Hz upper limit (default 10000 Hz)
+    inline constexpr int resSensIndex      = linearPhaseIndex + 4; ///< 0..100 % sensitivity (default 50%)
+    inline constexpr int resMaxCutIndex    = linearPhaseIndex + 5; ///< 1..18 dB strict reduction cap (default 6 dB)
+    inline constexpr int resAttackIndex    = linearPhaseIndex + 6; ///< 5..200 ms attack (default 25 ms)
+    inline constexpr int resReleaseIndex   = linearPhaseIndex + 7; ///< 20..600 ms release (default 140 ms)
+    inline constexpr int resTransientIndex = linearPhaseIndex + 8; ///< 0..100 % transient protect (default 70%)
+    inline constexpr int resListenIndex    = linearPhaseIndex + 9; ///< 0/1 removed-signal audition (default OFF)
+    inline constexpr int resFftSize        = 1024;
+    inline constexpr int resHopSize        = 256;
+    inline constexpr int resLatency        = resFftSize;           ///< Exact 1024-sample APDC when resEnabled is ON
+    inline constexpr int resCurvePoints    = 64;                   ///< Log-spaced 20 Hz..20 kHz live attenuation points
     [[nodiscard]] const char* timingName (Timing) noexcept;
     /** Cut slopes in dB per octave, by the slope parameter's value. */
     inline constexpr int cutSlopes[] { 12, 24, 48 };
@@ -93,6 +109,13 @@ namespace ms::dsp::studioEq
         float amount = 1.0f;         ///< 0..2
         bool matchLevel = false, hearChange = false;
         bool linearPhase = false;
+        // F06 · Adaptive Resonance Control (ADR-0157) — defaults inactive for legacy compatibility
+        bool resEnabled = false;
+        float resLowHz = 500.0f, resHighHz = 10000.0f;
+        float resSens = 50.0f, resMaxCutDb = 6.0f;
+        float resAttackMs = 25.0f, resReleaseMs = 140.0f;
+        float resTransientProtect = 70.0f;
+        bool resListen = false;
 
         [[nodiscard]] static Settings fromValues (const std::vector<float>& values);
         [[nodiscard]] bool lowCutOn() const noexcept { return lowCut > cutOffLowHz + 0.5f; }
@@ -119,4 +142,8 @@ namespace ms::dsp::studioEq
         first, for its Watch mode. Lock-free; returns how many were copied (0 for another effect). */
     int readInput (const Effect&, float* dest, int count) noexcept;
     inline constexpr int inputHistory = 8192;
+
+    /** Copies the live adaptive resonance reduction curve (dB <= 0.0 across 64 log-spaced points from
+        20 Hz to 20 kHz) from a running Studio EQ. Lock-free; returns count copied (0 if inactive). */
+    int readResonanceCurve (const Effect&, float* destDb, int count) noexcept;
 }
