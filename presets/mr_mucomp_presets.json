@@ -1,0 +1,143 @@
+{
+  "effectType": "mrMuComp",
+  "displayName": "Mr MUComp",
+  "readOnly": true,
+  "presets": [
+    {
+      "id": "mrMuCompInitClean",
+      "name": "Init / Clean",
+      "group": "Default",
+      "readOnly": true,
+      "description": "Neutral zero-latency Vari-Mu starting point with unity gain, threshold off and gentle DC Bias.",
+      "params": {
+        "input_gain": 0.0,
+        "threshold": 0.0,
+        "time_constant": 0,
+        "sc_filter": 20.0,
+        "dc_bias": 2.0,
+        "output_gain": 0.0,
+        "ext_sc": 0,
+        "mix": 1.0
+      }
+    },
+    {
+      "id": "mrMuCompVocalGlue",
+      "name": "Vocal Glue",
+      "group": "Vocals",
+      "readOnly": true,
+      "description": "Warm Vari-Mu vocal leveling with Pos 2 release and 120 Hz sidechain HPF to keep proximity lows from pumping.",
+      "params": {
+        "input_gain": 3.0,
+        "threshold": 4.5,
+        "time_constant": 1,
+        "sc_filter": 120.0,
+        "dc_bias": 3.5,
+        "output_gain": 2.0,
+        "ext_sc": 0,
+        "mix": 1.0
+      }
+    },
+    {
+      "id": "mrMuCompDrumBusSmash",
+      "name": "Drum Bus Smash",
+      "group": "Drums",
+      "readOnly": true,
+      "description": "Fast Pos 1 attack with driven input, high DC Bias ratio and 150 Hz sidechain HPF for punchy drum bus glue.",
+      "params": {
+        "input_gain": 8.0,
+        "threshold": 7.0,
+        "time_constant": 0,
+        "sc_filter": 150.0,
+        "dc_bias": 7.5,
+        "output_gain": 4.0,
+        "ext_sc": 0,
+        "mix": 1.0
+      }
+    },
+    {
+      "id": "mrMuCompParallelCrunch",
+      "name": "Parallel Crunch",
+      "group": "Drums",
+      "readOnly": true,
+      "description": "Heavily driven tube gain cell and tight limiting knee blended at 35% mix for dense parallel energy.",
+      "params": {
+        "input_gain": 12.0,
+        "threshold": 8.5,
+        "time_constant": 0,
+        "sc_filter": 180.0,
+        "dc_bias": 9.0,
+        "output_gain": 6.0,
+        "ext_sc": 0,
+        "mix": 0.35
+      }
+    },
+    {
+      "id": "mrMuCompBassLeveler",
+      "name": "Bass Leveler",
+      "group": "Bass",
+      "readOnly": true,
+      "description": "Steady Pos 3 release and 60 Hz sidechain filter for thick, controlled low-end tube leveling.",
+      "params": {
+        "input_gain": 4.0,
+        "threshold": 5.0,
+        "time_constant": 2,
+        "sc_filter": 60.0,
+        "dc_bias": 4.5,
+        "output_gain": 2.5,
+        "ext_sc": 0,
+        "mix": 1.0
+      }
+    },
+    {
+      "id": "mrMuCompMasterBusPolish",
+      "name": "Master Bus Polish",
+      "group": "Mastering",
+      "readOnly": true,
+      "description": "Gentle low-ratio Vari-Mu sheen with Pos 6 multi-stage mastering release and 100 Hz sidechain HPF.",
+      "params": {
+        "input_gain": 1.5,
+        "threshold": 2.5,
+        "time_constant": 5,
+        "sc_filter": 100.0,
+        "dc_bias": 1.5,
+        "output_gain": 1.0,
+        "ext_sc": 0,
+        "mix": 1.0
+      }
+    },
+    {
+      "id": "mrMuCompWarmTubeSaturation",
+      "name": "Warm Tube Saturation",
+      "group": "Color",
+      "readOnly": true,
+      "description": "Hot +10 dB input drive into the ADAA tube stage with threshold at 0 and -8 dB output trim for pure transformer warmth.",
+      "params": {
+        "input_gain": 10.0,
+        "threshold": 0.0,
+        "time_constant": 4,
+        "sc_filter": 20.0,
+        "dc_bias": 1.0,
+        "output_gain": -8.0,
+        "ext_sc": 0,
+        "mix": 1.0
+      }
+    },
+    {
+      "id": "mrMuCompSidechainPump",
+      "name": "Sidechain Pump (Ext)",
+      "group": "Utility",
+      "readOnly": true,
+      "description": "External key ducking with fast Pos 1 response, tight DC Bias ratio and 80 Hz sidechain HPF.",
+      "params": {
+        "input_gain": 0.0,
+        "threshold": 6.5,
+        "time_constant": 0,
+        "sc_filter": 80.0,
+        "dc_bias": 7.0,
+        "output_gain": 1.5,
+        "ext_sc": 1,
+        "mix": 1.0
+      }
+    }
+  ]
+}

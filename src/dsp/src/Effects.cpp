@@ -6,6 +6,7 @@
 #include <ms/dsp/MrDoubler.h>
 #include <ms/dsp/MrFlanger.h>
 #include <ms/dsp/MrGlue.h>
+#include <ms/dsp/MrMuComp.h>
 #include <ms/dsp/MrMultiComp.h>
 #include <ms/dsp/MrPoorManTec.h>
 #include <ms/dsp/MrSolidEq.h>
@@ -1253,6 +1254,7 @@ namespace ms::dsp
             case EffectType::mrTuner:    return "mrTuner";
             case EffectType::mrUtility:  return "mrUtility";
             case EffectType::mrGlue:     return "mrGlue";
+            case EffectType::mrMuComp:   return "mrMuComp";
             case EffectType::mrMultiComp: return "mrMultiComp";
             case EffectType::mrDoubler:  return "mrDoubler";
             case EffectType::mrAutoPitch: return "mrAutoPitch";
@@ -1298,6 +1300,7 @@ namespace ms::dsp
             case EffectType::mrTuner:    return "Mr Tuner";
             case EffectType::mrUtility:  return "Mr Utility";
             case EffectType::mrGlue:     return "Mr Glue";
+            case EffectType::mrMuComp:   return "Mr MUComp";
             case EffectType::mrMultiComp: return "Mr MultiComp";
             case EffectType::mrDoubler:  return "Mr Doubler";
             case EffectType::mrAutoPitch: return "Mr Vocal PitchTune";
@@ -1343,6 +1346,7 @@ namespace ms::dsp
             case EffectType::mrTuner:    return "Monophonic instrument tuner: real-time note, octave, center-zero cents meter, A4 reference (430-450 Hz) and click-free mute.";
             case EffectType::mrUtility:  return "Zero-latency utility: calibrated trim, stereo width, balance, independent L/R polarity invert, mono collapse, L/R swap and phase correlation.";
             case EffectType::mrGlue:     return "Stereo-linked VCA bus compressor: stepped 2/4/10 ratios, dual-stage Auto release, sidechain HPF, makeup and parallel mix.";
+            case EffectType::mrMuComp:   return "Zero-latency Vari-Mu tube dynamics compressor (ADAA): input drive, continuous DC Bias ratio/knee morph, 6-step time constant, sidechain HPF, external key and parallel mix.";
             case EffectType::mrMultiComp: return "3-band Linkwitz-Riley (LR4) phase-matched multiband compressor with per-band solo, bypass and live gain-reduction meters.";
             case EffectType::mrDoubler:  return "Dual-voice vocal doubler with independent L/R micro-delay, signed cents detune, slow drift, wet HPF, stereo width and mono check.";
             case EffectType::mrAutoPitch: return "Real-time monophonic vocal pitch correction and note editing with automatic Song Info key sync, vibrato retention, slide protection and sustain release.";
@@ -1372,7 +1376,7 @@ namespace ms::dsp
     bool supportsSidechain (EffectType t) noexcept
     {
         return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler
-            || t == EffectType::mrGlue || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay;
+            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay;
     }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
@@ -1402,6 +1406,7 @@ namespace ms::dsp
             case EffectType::mrTuner:    return mrTuner::specs();
             case EffectType::mrUtility:  return mrUtility::specs();
             case EffectType::mrGlue:     return mrGlue::specs();
+            case EffectType::mrMuComp:   return mrMuComp::specs();
             case EffectType::mrMultiComp: return mrMultiComp::specs();
             case EffectType::mrDoubler:  return mrDoubler::specs();
             case EffectType::mrAutoPitch: return mrAutoPitch::specs();
@@ -1496,6 +1501,7 @@ namespace ms::dsp
             case EffectType::mrTuner:    return mrTuner::create();
             case EffectType::mrUtility:  return mrUtility::create();
             case EffectType::mrGlue:     return mrGlue::create();
+            case EffectType::mrMuComp:   return mrMuComp::create();
             case EffectType::mrMultiComp: return mrMultiComp::create();
             case EffectType::mrDoubler:  return mrDoubler::create();
             case EffectType::mrAutoPitch: return mrAutoPitch::create();

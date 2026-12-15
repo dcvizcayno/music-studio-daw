@@ -312,8 +312,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 37);
-    REQUIRE (effectsWithPresets == 37);
+    REQUIRE (allEffectTypes.size() == 38);
+    REQUIRE (effectsWithPresets == 38);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -322,8 +322,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 37/37 built-in effects covered: 521 shared (515 + 6 Mr Granular) + 23 Studio EQ = 544 total.
-    REQUIRE (sharedTotal == 521);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 544);
-    REQUIRE (allGlobalIds.size() == 544);
+    // 38/38 built-in effects covered: 529 shared (521 + 8 Mr MUComp) + 23 Studio EQ = 552 total.
+    REQUIRE (sharedTotal == 529);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 552);
+    REQUIRE (allGlobalIds.size() == 552);
 }

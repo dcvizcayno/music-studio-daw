@@ -126,6 +126,7 @@ add_executable(ms_dsp_tests
     dsp/MrDoublerTests.cpp
     dsp/MrFlangerTests.cpp
     dsp/MrGlueTests.cpp
+    dsp/MrMuCompTests.cpp
     dsp/MrMultiCompTests.cpp
     dsp/MrPoorManTecTests.cpp
     dsp/MrSolidEqTests.cpp

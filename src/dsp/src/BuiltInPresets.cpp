@@ -2329,6 +2329,48 @@ namespace ms::dsp
                     { "position", 30.0f }, { "spread", 60.0f }, { "mix", 24.0f }, { "seed", 3141.0f } },
               std::nullopt, "", 0.0f },
         };
+        const std::vector<BuiltInPreset> mrMuCompPresets {
+            { "mrMuCompInitClean", "Init / Clean", "Default",
+              "Neutral zero-latency Vari-Mu starting point with unity gain, threshold off and gentle DC Bias.",
+              "", { { "input_gain", 0.0f }, { "threshold", 0.0f }, { "time_constant", 0.0f }, { "sc_filter", 20.0f },
+                    { "dc_bias", 2.0f }, { "output_gain", 0.0f }, { "ext_sc", 0.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMuCompVocalGlue", "Vocal Glue", "Vocals",
+              "Warm Vari-Mu vocal leveling with Pos 2 release and 120 Hz sidechain HPF to keep proximity lows from pumping.",
+              "", { { "input_gain", 3.0f }, { "threshold", 4.5f }, { "time_constant", 1.0f }, { "sc_filter", 120.0f },
+                    { "dc_bias", 3.5f }, { "output_gain", 2.0f }, { "ext_sc", 0.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMuCompDrumBusSmash", "Drum Bus Smash", "Drums",
+              "Fast Pos 1 attack with driven input, high DC Bias ratio and 150 Hz sidechain HPF for punchy drum bus glue.",
+              "", { { "input_gain", 8.0f }, { "threshold", 7.0f }, { "time_constant", 0.0f }, { "sc_filter", 150.0f },
+                    { "dc_bias", 7.5f }, { "output_gain", 4.0f }, { "ext_sc", 0.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMuCompParallelCrunch", "Parallel Crunch", "Drums",
+              "Heavily driven tube gain cell and tight limiting knee blended at 35% mix for dense parallel energy.",
+              "", { { "input_gain", 12.0f }, { "threshold", 8.5f }, { "time_constant", 0.0f }, { "sc_filter", 180.0f },
+                    { "dc_bias", 9.0f }, { "output_gain", 6.0f }, { "ext_sc", 0.0f }, { "mix", 0.35f } },
+              std::nullopt, "", 0.0f },
+            { "mrMuCompBassLeveler", "Bass Leveler", "Bass",
+              "Steady Pos 3 release and 60 Hz sidechain filter for thick, controlled low-end tube leveling.",
+              "", { { "input_gain", 4.0f }, { "threshold", 5.0f }, { "time_constant", 2.0f }, { "sc_filter", 60.0f },
+                    { "dc_bias", 4.5f }, { "output_gain", 2.5f }, { "ext_sc", 0.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMuCompMasterBusPolish", "Master Bus Polish", "Mastering",
+              "Gentle low-ratio Vari-Mu sheen with Pos 6 multi-stage mastering release and 100 Hz sidechain HPF.",
+              "", { { "input_gain", 1.5f }, { "threshold", 2.5f }, { "time_constant", 5.0f }, { "sc_filter", 100.0f },
+                    { "dc_bias", 1.5f }, { "output_gain", 1.0f }, { "ext_sc", 0.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMuCompWarmTubeSaturation", "Warm Tube Saturation", "Color",
+              "Hot +10 dB input drive into the ADAA tube stage with threshold at 0 and -8 dB output trim for pure transformer warmth.",
+              "", { { "input_gain", 10.0f }, { "threshold", 0.0f }, { "time_constant", 4.0f }, { "sc_filter", 20.0f },
+                    { "dc_bias", 1.0f }, { "output_gain", -8.0f }, { "ext_sc", 0.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrMuCompSidechainPump", "Sidechain Pump (Ext)", "Utility",
+              "External key ducking with fast Pos 1 response, tight DC Bias ratio and 80 Hz sidechain HPF.",
+              "", { { "input_gain", 0.0f }, { "threshold", 6.5f }, { "time_constant", 0.0f }, { "sc_filter", 80.0f },
+                    { "dc_bias", 7.0f }, { "output_gain", 1.5f }, { "ext_sc", 1.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+        };
         const std::vector<BuiltInPreset> none;
     }
 
@@ -2344,6 +2386,7 @@ namespace ms::dsp
             case EffectType::mrTuner:       return mrTunerPresets;
             case EffectType::mrUtility:     return mrUtilityPresets;
             case EffectType::mrGlue:        return mrGluePresets;
+            case EffectType::mrMuComp:      return mrMuCompPresets;
             case EffectType::mrMultiComp:   return mrMultiCompPresets;
             case EffectType::mrDoubler:     return mrDoublerPresets;
             case EffectType::mrAutoPitch:   return mrAutoPitchPresets;

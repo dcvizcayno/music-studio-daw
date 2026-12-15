@@ -7,6 +7,7 @@
 #include "MrFlangerView.h"
 #include "MrGlueView.h"
 #include "MrGranularView.h"
+#include "MrMuCompView.h"
 #include "MrMultiCompView.h"
 #include "MrPoorManTecView.h"
 #include "MrSolidEqView.h"
@@ -147,6 +148,7 @@ namespace ms::app
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
                     || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper
                     || fxType == dsp::EffectType::fetCompressor || fxType == dsp::EffectType::optoLeveler
+                    || fxType == dsp::EffectType::mrMuComp
                     || fxType == dsp::EffectType::spaceReverb || fxType == dsp::EffectType::echoDelay;   // duck depth
         if (dsp::supportsSidechain (fxType))
         {
@@ -377,6 +379,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrUtilityView> (studio, effectId));
         else if (*type == dsp::EffectType::mrGlue)
             makeScalable (std::make_unique<MrGlueView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrMuComp)
+            makeScalable (std::make_unique<MrMuCompView> (studio, effectId));
         else if (*type == dsp::EffectType::mrMultiComp)
             makeScalable (std::make_unique<MrMultiCompView> (studio, effectId));
         else if (*type == dsp::EffectType::mrDoubler)
