@@ -1,10 +1,12 @@
 #include "AudioEdit.h"
 
 #include <ms/core/Paths.h>
+#include <ms/dsp/PolyTimeStretch.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace ms::app
 {
@@ -493,101 +495,32 @@ namespace ms::app
         return core::Result::success();
     }
 
-    juce::AudioBuffer<float> timeStretched (const juce::AudioBuffer<float>& in, double sampleRate, double factor)
+    juce::AudioBuffer<float> timeStretched (const juce::AudioBuffer<float>& in, double sampleRate, double factor,
+                                            const std::atomic<bool>* cancel)
     {
         const auto inLength = in.getNumSamples();
         const auto channels = in.getNumChannels();
         if (factor <= 0.0 || std::abs (factor - 1.0) < 1.0e-4 || inLength < 64 || channels == 0)
             return in;
-        factor = juce::jlimit (0.25, 4.0, factor);
-        const auto outLength = std::max (1, static_cast<int> (std::llround (inLength * factor)));
 
-        // About 40 ms windows, half-overlapped on the output; each input window may move by up
-        // to a quarter window to line up with the one before it.
-        const auto frame = juce::jlimit (256, 8192, juce::nextPowerOfTwo (static_cast<int> (std::max (8000.0, sampleRate) * 0.04)));
-        const auto hopOut = frame / 2;
-        const auto hopIn = hopOut / factor;
-        const auto tolerance = frame / 4;
-
-        std::vector<float> mono (static_cast<size_t> (inLength), 0.0f);
+        std::vector<const float*> ptrs (static_cast<size_t> (channels));
         for (int ch = 0; ch < channels; ++ch)
-        {
-            const auto* x = in.getReadPointer (ch);
-            for (int i = 0; i < inLength; ++i)
-                mono[static_cast<size_t> (i)] += x[i] / static_cast<float> (channels);
-        }
-        std::vector<float> window (static_cast<size_t> (frame));
-        for (int i = 0; i < frame; ++i)
-            window[static_cast<size_t> (i)] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * static_cast<float> (i) / static_cast<float> (frame));
+            ptrs[static_cast<size_t> (ch)] = in.getReadPointer (ch);
 
-        const auto similarity = [&] (int a, int b, int stride)
-        {
-            double sum = 0.0;
-            for (int i = 0; i < hopOut; i += stride)
-                sum += static_cast<double> (mono[static_cast<size_t> (a + i)]) * mono[static_cast<size_t> (b + i)];
-            return sum;
-        };
+        dsp::polyStretch::Options opts;
+        opts.sampleRate = sampleRate;
+        opts.factor = factor;
+        opts.preserveTransients = true;
+        opts.stereoPhaseLock = true;
 
-        juce::AudioBuffer<float> out (channels, outLength + frame);
-        out.clear();
-        std::vector<float> weight (static_cast<size_t> (outLength + frame), 0.0f);
-        int previous = 0;
-        for (int k = 0; static_cast<juce::int64> (k) * hopOut < outLength; ++k)
-        {
-            const auto outPos = k * hopOut;
-            auto pos = juce::jlimit (0, inLength - 1, static_cast<int> (std::llround (k * hopIn)));
-            const auto natural = previous + hopOut;   // where the last window would carry on
-            if (k > 0 && natural + hopOut <= inLength)
-            {
-                const auto lo = std::max (0, pos - tolerance);
-                const auto hi = std::min (inLength - hopOut, pos + tolerance);
-                if (hi >= lo)
-                {
-                    // Coarse search, then refine around the best match.
-                    auto best = juce::jlimit (lo, hi, pos);
-                    auto bestScore = -std::numeric_limits<double>::infinity();
-                    for (int c = lo; c <= hi; c += 4)
-                        if (const auto score = similarity (natural, c, 8); score > bestScore)
-                        {
-                            bestScore = score;
-                            best = c;
-                        }
-                    const auto centre = best;
-                    bestScore = -std::numeric_limits<double>::infinity();
-                    for (int c = std::max (lo, centre - 4); c <= std::min (hi, centre + 4); ++c)
-                        if (const auto score = similarity (natural, c, 1); score > bestScore)
-                        {
-                            bestScore = score;
-                            best = c;
-                        }
-                    pos = best;
-                }
-            }
+        const auto stretched = dsp::polyStretch::stretch (ptrs, inLength, opts, cancel);
+        if (stretched.empty())
+            return {};
 
-            const auto span = std::min (frame, inLength - pos);
-            for (int ch = 0; ch < channels; ++ch)
-            {
-                const auto* x = in.getReadPointer (ch, pos);
-                auto* d = out.getWritePointer (ch, outPos);
-                for (int i = 0; i < span; ++i)
-                    d[i] += x[i] * window[static_cast<size_t> (i)];
-            }
-            for (int i = 0; i < span; ++i)
-                weight[static_cast<size_t> (outPos + i)] += window[static_cast<size_t> (i)];
-            previous = pos;
-        }
-
+        const int outLength = static_cast<int> (stretched[0].size());
         juce::AudioBuffer<float> result (channels, outLength);
         for (int ch = 0; ch < channels; ++ch)
-        {
-            const auto* d = out.getReadPointer (ch);
-            auto* r = result.getWritePointer (ch);
-            for (int i = 0; i < outLength; ++i)
-            {
-                const auto w = weight[static_cast<size_t> (i)];
-                r[i] = w > 1.0e-4f ? d[i] / w : 0.0f;
-            }
-        }
+            std::copy_n (stretched[static_cast<size_t> (ch)].data(), outLength, result.getWritePointer (ch));
         return result;
     }
 
@@ -661,7 +594,21 @@ namespace ms::app
         return core::Result::success();
     }
 
-    core::Result fitClipTempo (model::Clip& clip, double bpm, const juce::File& folder)
+    juce::File tempoStretchTargetFile (const model::Clip& clip, double bpm, const juce::File& folder)
+    {
+        const juce::File source (juce::String::fromUTF8 (clip.tempoSourceFile.c_str()));
+        if (clip.sourceBpm <= 0.0 || bpm <= 0.0)
+            return source;
+        const auto factor = clip.sourceBpm / bpm;
+        if (std::abs (factor - 1.0) <= 1.0e-4)
+            return source;
+        const auto key = juce::String::toHexString (source.getFullPathName().hashCode64()).paddedLeft ('0', 16).substring (0, 8);
+        return folder.getChildFile ("Tempo")
+                     .getChildFile (key + " " + juce::String (clip.sourceBpm, 2) + " to " + juce::String (bpm, 2))
+                     .getChildFile (source.getFileNameWithoutExtension() + ".wav");
+    }
+
+    core::Result fitClipTempo (model::Clip& clip, double bpm, const juce::File& folder, const std::atomic<bool>* cancel)
     {
         if (clip.kind != model::ClipKind::audio || clip.sourceBpm <= 0.0 || clip.tempoSourceFile.empty() || bpm <= 0.0)
             return core::Result::success();
@@ -670,24 +617,18 @@ namespace ms::app
 
         const juce::File source (juce::String::fromUTF8 (clip.tempoSourceFile.c_str()));
         const auto factor = clip.sourceBpm / bpm;   // new length over the source's
-        auto target = source;
-        if (std::abs (factor - 1.0) > 1.0e-4)
+        const auto target = tempoStretchTargetFile (clip, bpm, folder);
+        if (std::abs (factor - 1.0) > 1.0e-4 && ! target.existsAsFile())
         {
-            const auto key = juce::String::toHexString (source.getFullPathName().hashCode64()).paddedLeft ('0', 16).substring (0, 8);
-            // One folder per source and tempo pair; the file keeps the recording's name, which
-            // is what the arrangement shows on the clip.
-            target = folder.getChildFile ("Tempo")
-                           .getChildFile (key + " " + juce::String (clip.sourceBpm, 2) + " to " + juce::String (bpm, 2))
-                           .getChildFile (source.getFileNameWithoutExtension() + ".wav");
-            if (! target.existsAsFile())
-            {
-                juce::AudioBuffer<float> audio;
-                double rate = 0.0;
-                if (auto r = readAudioFile (source, audio, rate); ! r.ok())
-                    return r;
-                if (auto r = writeFloatWav (target, timeStretched (audio, rate, factor), rate); ! r.ok())
-                    return r;
-            }
+            juce::AudioBuffer<float> audio;
+            double rate = 0.0;
+            if (auto r = readAudioFile (source, audio, rate); ! r.ok())
+                return r;
+            const auto stretched = timeStretched (audio, rate, factor, cancel);
+            if (cancel != nullptr && cancel->load (std::memory_order_relaxed))
+                return core::Result::failure ("Tempo stretch cancelled.");
+            if (auto r = writeFloatWav (target, stretched, rate); ! r.ok())
+                return r;
         }
 
         const auto sourceOffset = clip.fittedBpm > 0.0 ? clip.audioOffsetSeconds * clip.fittedBpm / clip.sourceBpm

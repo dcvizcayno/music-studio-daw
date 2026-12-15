@@ -145,6 +145,7 @@ add_executable(ms_dsp_tests
     dsp/CompAnalysisTests.cpp
     dsp/PhaseAlignTests.cpp
     dsp/VocalAlignTests.cpp
+    dsp/PolyTimeStretchTests.cpp
     dsp/TempoDetectTests.cpp
     dsp/DynamicsTests.cpp
     dsp/SpaceTests.cpp

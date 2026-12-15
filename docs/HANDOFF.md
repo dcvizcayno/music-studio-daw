@@ -571,7 +571,13 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 
 ### 4.40 Phase P2-3 · Sample-Accurate Hardware MIDI Timestamps & Articulation PDC Lookahead (`ADR-0177`, `feat/p2-3-midi-timestamps-and-articulation-pdc`)
 
-- **MODIFIED:** `src/engine-juce/include/ms/engine/MidiInputQueue.h`, `src/engine-juce/include/ms/engine/EngineProcessor.h/.cpp` (hardware MIDI timestamp preservation & intra-block sample offset stamping), `src/model/include/ms/model/Articulations.h/.cpp` (`maxNegativeLookaheadMs`, `requiredPreRollMs`, `render(..., lookaheadMs)`), `src/engine-juce/src/project/ProjectPlayer.cpp` (bar-1 articulation negative-delay PDC lookahead integration), `tests/engine/MidiInputQueueTests.cpp`, `tests/engine/EngineProcessorTests.cpp`, `tests/model/ArticulationsTests.cpp`, `docs/DECISIONS.md` (`ADR-0177`), `docs/HANDOFF.md`.
+- **MODIFIED:** `src/engine-juce/include/ms/engine/MidiInputQueue.h`, `src/engine-juce/include/ms/engine/EngineProcessor.h/.cpp` (hardware MIDI timestamp preservation & intra-block sample offset stamping), `src/model/include/ms/model/Articulations.h/.cpp` (`maxNegativeLookaheadMs`, `requiredPreRollMs`, `render(..., lookaheadMs)`), `src/engine-juce/src/project/ProjectPlayer.cpp` (bar-1 articulation negative-delay PDC lookahead integration), `tests/engine/MidiInputQueueTests.cpp`, `tests/engine/EngineProcessorTests.cpp`, `tests/engine/ProjectPlayerTests.cpp`, `tests/model/ArticulationsTests.cpp`, `docs/DECISIONS.md` (`ADR-0177`), `docs/HANDOFF.md`.
+- **Verified (`feat/p2-3-midi-timestamps-and-articulation-pdc` → `main` `ec02055`, PR `#170`):** Local `947/947` CTest PASS; pre-merge CI `49607927831` **7/7 PASS**.
+
+### 4.41 Phase P2-4 · Phase-Locked Polyphonic Time-Stretch & Asynchronous Tempo Refit (`ADR-0178`, `feat/p2-4-poly-timestretch-and-async-refit`)
+
+- **ADDED:** `src/dsp/include/ms/dsp/PolyTimeStretch.h`, `src/dsp/src/PolyTimeStretch.cpp` (Laroche & Dolson identity phase-locked polyphonic phase vocoder with transient onset phase-reset, stereo phase coherence, and cooperative cancellation), `tests/dsp/PolyTimeStretchTests.cpp` (`[dsp][stretch][p2-4]`).
+- **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/app/AudioEdit.h/.cpp` (wired `timeStretched` to `dsp::polyStretch::stretch`, added `tempoStretchTargetFile` and cooperative `cancel` on `fitClipTempo`), `src/app/Studio.h/.cpp` (added `Studio::TempoRefitJob` async background worker with monotonic generation guard, fast-path cached refits, and `isTempoRefitRunning()` / `waitForTempoRefit()`), `tests/CMakeLists.txt`, `docs/DECISIONS.md` (`ADR-0178`), `docs/HANDOFF.md`.
 
 ---
 
