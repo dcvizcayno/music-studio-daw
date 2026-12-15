@@ -251,6 +251,31 @@ namespace ms::model
     /** How an audio clip's fade ramps (ADR-0031). */
     enum class FadeShape { linear, fast, slow, sCurve };
 
+    /** One insert effect on a mixer channel or audio clip: a built-in effect (type = its id,
+        e.g. "compressor") or a hosted plugin (type = "plugin", pluginPath set). Parameters are
+        stored by id so songs stay readable when an effect gains parameters. */
+    struct Effect
+    {
+        [[nodiscard]] bool operator== (const Effect&) const = default;
+        Id id = invalidId;
+        std::string type = "eq";
+        std::string pluginPath;              ///< UTF-8, only for type "plugin"
+        std::map<std::string, float> params; ///< missing ids use the effect's defaults
+        bool bypassed = false;
+        int sidechain = -1;                  ///< mixer channel that keys this effect, -1 = itself
+        SharedBlob pluginState;              ///< the plugin's own saved state, base64 (COW)
+        /** Where its editor window was last (ADR-0088), screen pixels; -1 = never opened. Saved with
+            the song so editors reopen where they were. */
+        int windowX = -1, windowY = -1;
+        /** Editor GUI scale factor (0.5..2.0) for scalable built-in editors such as MrTone EQ
+            (ADR-0123); 0 = use default scale. Preserved when duplicating an effect. */
+        float windowScale = 0.0f;
+        /** Optional user cabinet WAV impulse response paths for Mr Amp User IR A/B (ADR-0159). */
+        std::string irPathA, irPathB;
+
+        [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
+    };
+
     struct Clip;
     /** Turns on tempo matching for an audio clip whose file is at `sourceBpm` (the clip's
         current file becomes the source; the app makes the stretched copy). Changing the
@@ -351,6 +376,12 @@ namespace ms::model
             is the only record of them; Undo restores the list with the file. */
         std::vector<std::string> processing;
         static constexpr size_t maxProcessing = 16;   ///< older steps drop off the front
+        /** Non-destructive Per-Item (Clip) FX chain (P2-2, ADR-0176): processed in order on this
+            audio clip with automatic pre-read PDC and tail rendering past endBeat(). Empty on
+            ordinary clips. */
+        std::vector<Effect> effects;
+        double fxTailSeconds = 2.0;                   ///< reverb/delay ring-out after clip end (0..12 s)
+        static constexpr int maxClipEffects = 6;
 
         [[nodiscard]] double endBeat() const noexcept { return startBeat + lengthBeats; }
         /** Adds a step to `processing`, dropping the oldest past maxProcessing. */
@@ -509,31 +540,6 @@ namespace ms::model
     {
         return t.height <= 0 ? trackHeightNormal : (t.height < trackHeightMin ? trackHeightMin : t.height > trackHeightMax ? trackHeightMax : t.height);
     }
-
-    /** One insert effect: a built-in effect (type = its id, e.g. "compressor") or a hosted
-        plugin (type = "plugin", pluginPath set). Parameters are stored by id so songs stay
-        readable when an effect gains parameters. */
-    struct Effect
-    {
-        [[nodiscard]] bool operator== (const Effect&) const = default;
-        Id id = invalidId;
-        std::string type = "eq";
-        std::string pluginPath;              ///< UTF-8, only for type "plugin"
-        std::map<std::string, float> params; ///< missing ids use the effect's defaults
-        bool bypassed = false;
-        int sidechain = -1;                  ///< mixer channel that keys this effect, -1 = itself
-        SharedBlob pluginState;              ///< the plugin's own saved state, base64 (COW)
-        /** Where its editor window was last (ADR-0088), screen pixels; -1 = never opened. Saved with
-            the song so editors reopen where they were. */
-        int windowX = -1, windowY = -1;
-        /** Editor GUI scale factor (0.5..2.0) for scalable built-in editors such as MrTone EQ
-            (ADR-0123); 0 = use default scale. Preserved when duplicating an effect. */
-        float windowScale = 0.0f;
-        /** Optional user cabinet WAV impulse response paths for Mr Amp User IR A/B (ADR-0159). */
-        std::string irPathA, irPathB;
-
-        [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
-    };
 
     /** Channels in a song's mixer: the master and 125 channels (FL Studio's classic count, ADR-0069). */
     inline constexpr int mixerChannelLimit = 126;
@@ -1160,6 +1166,10 @@ namespace ms::model
         [[nodiscard]] MixGraph mixGraph() const;
         /** Adds an effect at the end of a channel's chain. invalidId if the chain is full. */
         Id addEffect (int channel, std::string type, std::string pluginPath = {});
+        /** Non-destructive Per-Item (Clip) FX (P2-2, ADR-0176): adds or removes an insert on an
+            audio clip. Returns invalidId if clip is missing, not audio, or chain is full. */
+        Id addClipEffect (Id clipId, std::string type, std::string pluginPath = {});
+        bool removeClipEffect (Id clipId, Id effectId);
 
         // Non-destructive VCA masters (ADR-0128)
         Id addVca (std::string name, std::vector<int> channels = {});

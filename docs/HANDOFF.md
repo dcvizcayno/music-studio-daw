@@ -562,6 +562,11 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `src/app/views/ControlRoomDialog.h`, `src/app/views/ControlRoomDialog.cpp` — dedicated Control Room controller window.
   - `tests/dsp/ControlRoomTests.cpp` — DSP functional + TSan concurrent thread stress tests.
 - **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/engine-juce/include/ms/engine/EngineProcessor.h`, `src/engine-juce/src/EngineProcessor.cpp`, `src/app/SetupSettings.h`, `src/app/Studio.h`, `src/app/Studio.cpp`, `src/app/StudioWorkflows.cpp`, `src/app/CMakeLists.txt`, `src/app/views/MixerView.h/.cpp` (`Monitor` button), `src/app/MainComponent.cpp` (`View > Control Room / Monitor Bus...`), `tests/CMakeLists.txt`, `README.md`, `docs/DECISIONS.md` (`ADR-0175`), `docs/HANDOFF.md`.
+- **Verified (`feat/p2-1-control-room` → `main` `b85ea6d`, PR `#168`):** Pre-merge CI `49596938948` **7/7 PASS** (incl. TSan concurrent stress & ASan+UBSan).
+
+### 4.39 Phase P2-2 · Non-Destructive Per-Item (Clip) FX Chains (`ADR-0176`, `feat/p2-2-per-clip-fx`)
+
+- **MODIFIED:** `src/model/include/ms/model/Project.h`, `src/model/src/Project.cpp` (`Clip::effects`, `Clip::fxTailSeconds`, `addClipEffect`, `removeClipEffect`, extended `findEffect`), `src/app/ProjectFile.cpp`, `src/engine-juce/include/ms/engine/ProjectPlayer.h`, `src/engine-juce/src/project/ProjectPlayer.cpp` (preallocated `clipFxScratch`, automatic pre-read clip PDC, and `[endBeat, tailEndBeat)` reverb/delay tail rendering), `src/app/views/ArrangementView.cpp` (`Clip FX` submenu), `tests/app/ExportTests.cpp` (`[p2-2][clipfx][export]`), `README.md`, `docs/DECISIONS.md` (`ADR-0176`), `docs/HANDOFF.md`.
 
 ---
 

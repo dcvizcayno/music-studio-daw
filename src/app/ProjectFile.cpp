@@ -610,6 +610,30 @@ namespace ms::app
                             steps.add (utf8 (step));
                         set (cv, "processing", steps);
                     }
+                    if (! c.effects.empty())
+                    {
+                        juce::Array<var> clipFx;   // P2-2 per-item FX (ADR-0176)
+                        for (const auto& e : c.effects)
+                        {
+                            auto eo = obj();
+                            set (eo, "type", utf8 (e.type));
+                            if (e.isPlugin()) set (eo, "plugin", utf8 (e.pluginPath));
+                            if (! e.pluginState.empty()) set (eo, "pluginState", utf8 (e.pluginState));
+                            if (e.bypassed) set (eo, "bypassed", true);
+                            if (e.windowScale > 0.0f && std::isfinite (e.windowScale))
+                                set (eo, "windowScale", std::clamp (e.windowScale, 0.5f, 2.0f));
+                            if (! e.irPathA.empty()) set (eo, "irPathA", utf8 (e.irPathA));
+                            if (! e.irPathB.empty()) set (eo, "irPathB", utf8 (e.irPathB));
+                            auto params = obj();
+                            for (const auto& [pid, pvalue] : e.params)
+                                set (params, pid.c_str(), pvalue);
+                            set (eo, "params", params);
+                            clipFx.add (eo);
+                        }
+                        set (cv, "effects", clipFx);
+                        if (std::abs (c.fxTailSeconds - 2.0) > 1.0e-4)
+                            set (cv, "fxTailSeconds", c.fxTailSeconds);
+                    }
                     if (c.sourceBpm > 0.0 && ! c.tempoSourceFile.empty())
                     {
                         set (cv, "sourceBpm", c.sourceBpm);
@@ -1386,6 +1410,37 @@ namespace ms::app
                         for (const auto& step : *steps)
                             if (const auto text = str (step); ! text.empty())
                                 c.noteProcessing (text.substr (0, 64));
+                    if (const auto* clipFx = cv["effects"].getArray(); clipFx != nullptr && c.kind == model::ClipKind::audio)
+                    {
+                        for (const auto& ev : *clipFx)
+                        {
+                            if (static_cast<int> (c.effects.size()) >= model::Clip::maxClipEffects)
+                                break;
+                            model::Effect e;
+                            e.type = str (ev["type"]);
+                            if (e.type.empty())
+                                continue;
+                            e.pluginPath = str (ev["plugin"]);
+                            if (ev.hasProperty ("pluginState"))
+                                e.pluginState = e.isPlugin() ? pluginState (ev["pluginState"]) : builtInState (ev["pluginState"]);
+                            e.bypassed = flag (ev["bypassed"], false);
+                            if (ev.hasProperty ("windowScale") && isNumber (ev["windowScale"]))
+                            {
+                                const auto sc = static_cast<double> (ev["windowScale"]);
+                                if (std::isfinite (sc) && sc > 0.0)
+                                    e.windowScale = static_cast<float> (std::clamp (sc, 0.5, 2.0));
+                            }
+                            e.irPathA = str (ev["irPathA"]);
+                            e.irPathB = str (ev["irPathB"]);
+                            if (auto* params = ev["params"].getDynamicObject())
+                                for (const auto& prop : params->getProperties())
+                                    if (prop.value.isDouble() || prop.value.isInt() || prop.value.isInt64())
+                                        e.params[prop.name.toString().toStdString()] = static_cast<float> (static_cast<double> (prop.value));
+                            c.effects.push_back (std::move (e));
+                        }
+                        if (cv.hasProperty ("fxTailSeconds"))
+                            c.fxTailSeconds = std::clamp (num (cv["fxTailSeconds"], 2.0), 0.0, 12.0);
+                    }
                     if (c.kind == model::ClipKind::audio && cv.hasProperty ("tempoSource"))
                     {
                         c.sourceBpm = juce::jlimit (0.0, 999.0, num (cv["sourceBpm"], 0.0));
@@ -1650,6 +1705,8 @@ namespace ms::app
             for (auto& c : t.clips)
             {
                 c.id = p.newId();
+                for (auto& fx : c.effects)
+                    fx.id = p.newId();
                 if (c.group != model::invalidId)
                 {
                     auto [it, added] = clipGroups.try_emplace (c.group, model::invalidId);

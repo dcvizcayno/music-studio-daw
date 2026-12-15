@@ -304,6 +304,10 @@ namespace ms::engine
             bool loop = false;
             const AudioAsset* asset = nullptr;
             int channel = 0;
+            // Non-destructive Per-Item (Clip) FX chain (P2-2, ADR-0176)
+            std::vector<EffectRuntime*> clipEffects;
+            int fxLatencySamples = 0;
+            double tailEndBeat = 0.0;    // endBeat + fxTailSeconds (converted to beats) when clipEffects non-empty
         };
 
         struct InstrumentSlot
@@ -553,6 +557,7 @@ namespace ms::engine
         sendScratch.setSize (2, blockSize);
         sidechainScratch.setSize (2, blockSize);
         bypassScratch.setSize (2, blockSize);
+        clipFxScratch.setSize (2, blockSize);
         for (auto& eq : channelEqs)
             eq.prepare (sampleRate);
         for (auto& [key, line] : delayCache)
@@ -1185,6 +1190,70 @@ namespace ms::engine
                 snap->keepEffects.push_back (runtime);
             }
         }
+
+        // Non-destructive Per-Item (Clip) FX runtimes (P2-2, ADR-0176): reuse the same effectCache lifecycle.
+        for (const auto& track : project.tracks)
+        {
+            for (const auto& clip : track.clips)
+            {
+                if (clip.kind != model::ClipKind::audio || clip.effects.empty())
+                    continue;
+                for (const auto& fx : clip.effects)
+                {
+                    if (fx.id == model::invalidId || fx.isPlugin())
+                        continue;   // built-in Mr effects on clips; plugins stay on mixer inserts
+                    const auto cached = effectCache.find (fx.id);
+                    const bool haveCached = cached != effectCache.end()
+                                            && cached->second->type == fx.type
+                                            && newEffects.count (fx.id) == 0;
+                    std::shared_ptr<EffectRuntime> runtime;
+                    if (haveCached)
+                    {
+                        runtime = cached->second;
+                    }
+                    else if (const auto type = dsp::effectTypeFromString (fx.type))
+                    {
+                        runtime = std::make_shared<EffectRuntime>();
+                        runtime->type = fx.type;
+                        runtime->builtIn = dsp::createEffect (*type);
+                        if (sampleRate > 0.0)
+                            runtime->prepare (sampleRate, blockSize);
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                    runtime->bypassed = fx.bypassed;
+                    if (runtime->builtIn != nullptr)
+                    {
+                        if (fx.pluginState.str() != runtime->lastBuiltInState)
+                        {
+                            runtime->builtIn->loadState (fx.pluginState.str());
+                            runtime->lastBuiltInState = fx.pluginState.str();
+                        }
+                        const auto& specs = dsp::paramSpecs (runtime->builtIn->type());
+                        for (size_t i = 0; i < specs.size(); ++i)
+                        {
+                            const auto found = fx.params.find (specs[i].id);
+                            runtime->builtIn->setParam (static_cast<int> (i), found != fx.params.end() ? found->second : specs[i].defaultValue);
+                        }
+                        if (runtime->builtIn->type() == dsp::EffectType::mrAutoPitch)
+                        {
+                            const auto sk = model::scale::songKeyOf (project);
+                            const auto mask = model::scale::pitchClassMask (sk);
+                            dsp::mrAutoPitch::applyLinkedSongKey (*runtime->builtIn,
+                                                                  sk.has_value(),
+                                                                  sk ? sk->tonic : 0,
+                                                                  sk ? static_cast<int> (sk->mode) : 0,
+                                                                  mask);
+                        }
+                    }
+                    if (newEffects.count (fx.id) == 0)
+                        newEffects[fx.id] = runtime;
+                    snap->keepEffects.push_back (runtime);
+                }
+            }
+        }
         effectCache = std::move (newEffects);
         instrumentInserts = std::move (newInstrumentInserts);
 
@@ -1635,6 +1704,28 @@ namespace ms::engine
                     play.loop = clip.loop;
                     play.asset = it->second.get();
                     play.channel = validChannel (track.mixerChannel);
+                    play.tailEndBeat = clipEnd;
+                    if (! clip.effects.empty())
+                    {
+                        int totalLat = 0;
+                        for (const auto& fx : clip.effects)
+                        {
+                            if (fx.bypassed)
+                                continue;
+                            if (const auto rtIt = effectCache.find (fx.id); rtIt != effectCache.end() && rtIt->second != nullptr && rtIt->second->builtIn != nullptr)
+                            {
+                                play.clipEffects.push_back (rtIt->second.get());
+                                totalLat += std::max (0, rtIt->second->builtIn->latencySamples());
+                            }
+                        }
+                        play.fxLatencySamples = totalLat;
+                        if (! play.clipEffects.empty())
+                        {
+                            const double tailSec = std::clamp (clip.fxTailSeconds, 0.0, 12.0)
+                                                   + (sampleRate > 0.0 ? static_cast<double> (totalLat) / sampleRate : 0.0);
+                            play.tailEndBeat = clipEnd + project.beatsForSeconds (clipEnd, tailSec);
+                        }
+                    }
                     snap->audioClips.push_back (play);
                     snap->keepAudio.push_back (it->second);
                     continue;
@@ -3680,11 +3771,16 @@ namespace ms::engine
 
         for (const auto& clip : snap.audioClips)
         {
-            if (clip.asset == nullptr || clip.startBeat >= toBeat)
+            if (clip.asset == nullptr)
+                continue;
+            const bool hasClipFx = ! clip.clipEffects.empty();
+            const double effectiveEndBeat = hasClipFx ? std::max (clip.endBeat, clip.tailEndBeat) : clip.endBeat;
+            const double pdcBeats = hasClipFx ? static_cast<double> (clip.fxLatencySamples) * beatsPerSample : 0.0;
+            if (clip.startBeat - pdcBeats >= toBeat)
                 continue;
             const bool endsAtWrap = isTailFade && clip.fadeOutBeats <= 0.0 && clip.crossfadeOutBeats <= 0.0
                                     && clip.endBeat >= fromBeat - 1.0e-6 && clip.endBeat <= toBeat + 1.0e-6;
-            if (! endsAtWrap && clip.endBeat <= fromBeat)
+            if (! endsAtWrap && effectiveEndBeat <= fromBeat)
                 continue;
             const auto& state = snap.channels[static_cast<size_t> (clip.channel)];
             if (! state.active)
@@ -3700,6 +3796,70 @@ namespace ms::engine
             auto& bus = buses[static_cast<size_t> (clip.channel)];
             auto* outL = bus.getWritePointer (0) + sampleOffset;
             auto* outR = bus.getWritePointer (1) + sampleOffset;
+
+            if (hasClipFx && clipFxScratch.getNumSamples() >= numSamples)
+            {
+                auto* fxL = clipFxScratch.getWritePointer (0);
+                auto* fxR = clipFxScratch.getWritePointer (1);
+                juce::FloatVectorOperations::clear (fxL, numSamples);
+                juce::FloatVectorOperations::clear (fxR, numSamples);
+
+                // Pre-read by clip.fxLatencySamples so latency-inducing clip FX align sample-accurately
+                // to clip.startBeat without adding latency to any other track; feed 0.0 during tail window.
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const int iSrc = i + clip.fxLatencySamples;
+                    const double beat = fromBeat + static_cast<double> (iSrc) * beatsPerSample;
+                    if (beat < clip.startBeat - 1.0e-9 || (! endsAtWrap && beat >= clip.endBeat - 1.0e-9))
+                        continue;
+                    const double seconds = clip.offsetSeconds + (chunkSeconds + static_cast<double> (iSrc) * secondsPerSample - clip.startSeconds);
+                    double pos = seconds * ratio;
+                    if (clip.loop && srcFrames > 1)
+                    {
+                        pos = std::fmod (pos, static_cast<double> (srcFrames));
+                        if (pos < 0.0)
+                            pos += srcFrames;
+                    }
+                    if (pos < 0.0)
+                        continue;
+                    const int i0 = static_cast<int> (pos);
+                    if (i0 >= srcFrames)
+                        continue;
+
+                    auto gain = clip.gain;
+                    if (clip.fadeInBeats > 0.0 && beat < clip.startBeat + clip.fadeInBeats)
+                        gain *= model::fadeCurve (clip.fadeInShape, (beat - clip.startBeat) / clip.fadeInBeats);
+                    if (clip.fadeOutBeats > 0.0 && beat > clip.endBeat - clip.fadeOutBeats)
+                        gain *= model::fadeCurve (clip.fadeOutShape, (clip.endBeat - beat) / clip.fadeOutBeats);
+                    if (clip.crossfadeInBeats > 0.0 && beat < clip.startBeat + clip.crossfadeInBeats)
+                        gain *= model::crossfadeCurve ((beat - clip.startBeat) / clip.crossfadeInBeats);
+                    if (clip.crossfadeOutBeats > 0.0 && beat > clip.endBeat - clip.crossfadeOutBeats)
+                        gain *= model::crossfadeCurve ((clip.endBeat - beat) / clip.crossfadeOutBeats);
+                    gain = std::max (0.0f, gain);
+
+                    const float left = gain * dsp::readAt (srcL, srcFrames, pos, clip.loop, quality, rateRatio);
+                    fxL[i] = left;
+                    fxR[i] = (srcR == srcL) ? left : gain * dsp::readAt (srcR, srcFrames, pos, clip.loop, quality, rateRatio);
+                }
+
+                const double tempoNow = snap.tempoAt (fromBeat);
+                for (auto* rt : clip.clipEffects)
+                {
+                    if (rt != nullptr && rt->builtIn != nullptr)
+                    {
+                        rt->builtIn->setTransportBeat (fromBeat, true);
+                        rt->builtIn->process (fxL, fxR, numSamples, fxL, fxR, tempoNow);
+                    }
+                }
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const float l = std::isfinite (fxL[i]) ? fxL[i] : 0.0f;
+                    const float r = std::isfinite (fxR[i]) ? fxR[i] : 0.0f;
+                    outL[i] += l;
+                    outR[i] += r;
+                }
+                continue;
+            }
 
             // Half-open [start, end) in samples. The small tolerance stops rounding in beatsPerSample
             // from playing one extra sample at the end (for a looping clip, the next pass's first sample).
