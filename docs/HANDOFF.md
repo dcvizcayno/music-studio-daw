@@ -367,7 +367,15 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `src/app/views/VocalHarmonyView.h`, `src/app/views/VocalHarmonyView.cpp` — resizable `940×590` companion window with live Song Info key sync, fallback banner, chord-lane + 4-voice preview canvas, and 4 independent voice control rows.
   - `tests/model/VocalHarmonyTests.cpp`, `tests/app/VocalHarmonyServiceTests.cpp` — deterministic unit and end-to-end MIDI/audio/repeatability suites.
 - **MODIFIED:** `src/model/CMakeLists.txt`, `src/app/CMakeLists.txt`, `src/app/Studio.h`, `src/app/MainComponent.cpp` (hook wiring + `112-harmony-builder-*` screenshots), `src/app/views/VocalPitchEditorView.h/.cpp` (`Harmony Builder...` button), `src/app/views/AudioEditorView.cpp` (`Clip > Harmony Builder...`), `src/app/views/ArrangementView.cpp` (audio clip menu `Harmony Builder...`), `tests/CMakeLists.txt`, `README.md`, `Test Scripts Music Studio DAW.md`, `docs/DECISIONS.md`, `docs/HANDOFF.md`.
-- **Verified (`feat/f03-harmony-builder`):** `MusicStudio` Release built cleanly, **`857 / 857` local `ctest` passed**, `--render` demo smoke PASS (`6.59 MB`), and live screenshots `112-harmony-builder-studio-night.png` / `112-harmony-builder-paper-atelier.png` visually verified.
+- **Verified (`feat/f03-harmony-builder` → `main` `f2c0936`, PR `#148`):** `MusicStudio` Release built cleanly, `857 / 857` local `ctest` passed, pre-merge CI `49466092158` (7/7 PASS), post-merge `main` CI `49468031420` PASS (including `Publish latest build` & `Install latest build on macOS`), and live screenshots `112-harmony-builder-*` verified.
+
+### 4.19 Batch A · F04 Room Tail Reduction — Mr DeReverb (`ADR-0155`, `feat/f04-room-tail-reduction`)
+
+- **ADDED (3 files):**
+  - `src/dsp/include/ms/dsp/DeReverb.h`, `src/dsp/src/DeReverb.cpp` — pure C++20 post-syllable per-band RT60 decay estimator & conservative 4× sqrt-Hann COLA STFT room-tail reducer (never uses stationary noise profiling; leaves dry/uncertain material untouched by default; protects direct attacks, soft consonants, and held vowels; exact `processed + removed == dry` delta synthesis; clean clipped/boundary handling).
+  - `tests/dsp/DeReverbTests.cpp` — deterministic multi-rate (`44.1 / 48 / 96 kHz`) acceptance suite (`369,651` assertions).
+- **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/app/AudioEdit.h/.cpp` (`applyDeReverb`, `editAudioClipDeReverb`, `deReverbOperationLabel`), `src/app/Studio.h/.cpp` (`Studio::applyDeReverb`), `src/app/views/AudioEditorView.h/.cpp` (`DeReverb` panel toggle, `Process > Mr DeReverb...`, decay estimate badge, Reduction/Dry Blend/Estimate/Preview/Removed/Apply), `src/app/MainComponent.cpp` (`113-dereverb-*` screenshots), `tests/CMakeLists.txt`, `tests/app/AudioEditTests.cpp` (copy-on-write + repeated Undo/Redo), `README.md`, `Test Scripts Music Studio DAW.md`, `docs/DECISIONS.md`, `docs/HANDOFF.md`.
+- **Verified (`feat/f04-room-tail-reduction`):** `MusicStudio` Release built cleanly, **`861 / 861` local `ctest` passed**, `--render` demo smoke PASS (`6.59 MB`), and live screenshots `113-dereverb-studio-night.png` / `113-dereverb-paper-atelier.png` visually verified.
 
 ---
 

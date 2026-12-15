@@ -570,3 +570,68 @@ TEST_CASE ("F02 Spectral Repair copy-on-write preserves original file across rep
         REQUIRE (juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())).existsAsFile());
     }
 }
+
+TEST_CASE ("F04 Mr DeReverb editAudioClipDeReverb keeps original WAV untouched across Undo/Redo", "[audioedit][f04][dereverb]")
+{
+    TempFolder temp;
+    constexpr double sr = 48000.0;
+    constexpr int total = static_cast<int> (sr * 1.8);
+    juce::AudioBuffer<float> orig (2, total);
+    orig.clear();
+    for (const double st : { 0.15, 0.90 })
+    {
+        const int s0 = static_cast<int> (st * sr);
+        const int sylLen = static_cast<int> (0.14 * sr);
+        const int tailLen = static_cast<int> (0.55 * sr);
+        for (int i = 0; i < sylLen && s0 + i < total; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            const float v = static_cast<float> (0.4 * std::sin (juce::MathConstants<double>::twoPi * 300.0 * t));
+            orig.setSample (0, s0 + i, v);
+            orig.setSample (1, s0 + i, v);
+        }
+        for (int i = 0; i < tailLen && s0 + sylLen + i < total; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            const float v = static_cast<float> (0.2 * std::exp (-6.907755 * t / 0.65)
+                                                * std::sin (juce::MathConstants<double>::twoPi * 600.0 * t));
+            orig.setSample (0, s0 + sylLen + i, v);
+            orig.setSample (1, s0 + sylLen + i, v);
+        }
+    }
+
+    const auto srcFile = temp.dir.getChildFile ("RoomTake.wav");
+    REQUIRE (app::writeFloatWav (srcFile, orig, sr).ok());
+    const auto editsDir = temp.dir.getChildFile ("Edits");
+
+    model::Clip clip = clipFor (srcFile, 0.0, 1.8);
+    const auto originalClip = clip;
+
+    dsp::deReverb::Request req;
+    req.reduction = 0.60f;
+    req.dryBlend = 0.15f;
+    req.manualRt60Sec = 0.65f;
+
+    dsp::deReverb::Report rep;
+    juce::File written;
+    REQUIRE (app::editAudioClipDeReverb (clip, req, editsDir, &rep, &written).ok());
+    REQUIRE (rep.ok);
+    REQUIRE (written.existsAsFile());
+    REQUIRE (clip.audioFile != originalClip.audioFile);
+    CHECK (app::deReverbOperationLabel (req) == "Mr DeReverb 60%");
+
+    // Repeated undo / redo restores exact original audio bit-for-bit
+    const auto editedClip = clip;
+    for (int cycle = 0; cycle < 3; ++cycle)
+    {
+        clip = originalClip;
+        juce::AudioBuffer<float> back;
+        double backSr = 0.0;
+        REQUIRE (app::readAudioFile (juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())), back, backSr).ok());
+        REQUIRE (back.getNumSamples() == total);
+        for (int i = 0; i < total; ++i)
+            REQUIRE (back.getSample (0, i) == orig.getSample (0, i));
+        clip = editedClip;
+        REQUIRE (juce::File (juce::String::fromUTF8 (clip.audioFile.c_str())).existsAsFile());
+    }
+}

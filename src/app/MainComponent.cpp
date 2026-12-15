@@ -4626,6 +4626,74 @@ namespace ms::app
             studio.changed();
         }
 
+        // F04 · Room Tail Reduction — Mr DeReverb (ADR-0155): syllable phrase with simulated room tail.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            const auto tmpWav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms_f04_shot_room.wav");
+            {
+                constexpr double sr = 48000.0;
+                constexpr int total = static_cast<int> (sr * 2.4);
+                juce::AudioBuffer<float> buf (2, total);
+                buf.clear();
+                // 3 short vocal syllables at 0.2s, 0.9s, 1.6s + exponential room decay tail (RT60 ~ 0.65 s)
+                std::uint32_t rng = 0xF041234u;
+                auto nextNoise = [&rng]() -> float
+                {
+                    rng = rng * 1664525u + 1013904223u;
+                    return (static_cast<float> ((rng >> 8) & 0xFFFFu) / 32768.0f) - 1.0f;
+                };
+                for (const double start : { 0.15, 0.85, 1.55 })
+                {
+                    const int s0 = static_cast<int> (start * sr);
+                    const int sylLen = static_cast<int> (0.14 * sr);
+                    const int tailLen = static_cast<int> (0.55 * sr);
+                    for (int i = 0; i < sylLen && s0 + i < total; ++i)
+                    {
+                        const double t = static_cast<double> (i) / sr;
+                        const double env = std::sin (3.1415926535 * static_cast<double> (i) / static_cast<double> (sylLen));
+                        const float v = static_cast<float> (env * (0.45 * std::sin (2.0 * 3.1415926535 * 260.0 * t)
+                                                                 + 0.25 * std::sin (2.0 * 3.1415926535 * 520.0 * t)
+                                                                 + 0.12 * std::sin (2.0 * 3.1415926535 * 1040.0 * t)));
+                        buf.addSample (0, s0 + i, v);
+                        buf.addSample (1, s0 + i, v);
+                    }
+                    for (int i = 0; i < tailLen && s0 + sylLen + i < total; ++i)
+                    {
+                        const double t = static_cast<double> (i) / sr;
+                        const double decay = 0.22 * std::exp (-6.9077552789 * t / 0.65);
+                        const float v = static_cast<float> (decay * (0.65 * std::sin (2.0 * 3.1415926535 * 520.0 * t) + 0.35 * nextNoise()));
+                        buf.addSample (0, s0 + sylLen + i, v);
+                        buf.addSample (1, s0 + sylLen + i, v * 0.96f);
+                    }
+                }
+                tmpWav.deleteFile();
+                juce::WavAudioFormat wav;
+                if (auto out = tmpWav.createOutputStream())
+                    if (auto writer = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (out.release(), sr, 2, 24, {}, 0)))
+                        writer->writeFromAudioSampleBuffer (buf, 0, total);
+            }
+
+            studio.project() = model::Project();
+            studio.project().bpm = 120.0;
+            const auto tr = studio.project().addTrack ("Lead Vocal", model::TrackKind::audio);
+            const auto clipId = studio.project().addAudioClip (tr, tmpWav.getFullPathName().toStdString(), 0.0, 4.8);
+            studio.selectClip (clipId);
+            studio.changed();
+            showDock (Dock::audio);
+            audioEditor.openDeReverbForPreview();
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                shoot (juce::String ("113-dereverb-") + id);
+            }
+
+            tmpWav.deleteFile();
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }

@@ -75,6 +75,12 @@ namespace ms::app
         setup (spectralButton, "Toggle zoomable Spectrogram & Spectral Repair (F02)", [this]
         {
             spectralMode = ! spectralMode;
+            if (spectralMode && deReverbMode)
+            {
+                deReverbMode = false;
+                deReverbButton.setToggleState (false, juce::dontSendNotification);
+                stopDeReverbPreview();
+            }
             spectralButton.setToggleState (spectralMode, juce::dontSendNotification);
             if (! spectralMode)
                 stopSpectralPreview();
@@ -83,6 +89,59 @@ namespace ms::app
             repaint();
         });
         spectralButton.setClickingTogglesState (false);
+
+        setup (deReverbButton, "Toggle Mr DeReverb room-tail reduction panel (F04)", [this]
+        {
+            deReverbMode = ! deReverbMode;
+            if (deReverbMode && spectralMode)
+            {
+                spectralMode = false;
+                spectralButton.setToggleState (false, juce::dontSendNotification);
+                stopSpectralPreview();
+            }
+            deReverbButton.setToggleState (deReverbMode, juce::dontSendNotification);
+            if (! deReverbMode)
+                stopDeReverbPreview();
+            else
+                estimateDeReverb();
+            resized();
+            updateButtons();
+            repaint();
+        });
+        deReverbButton.setClickingTogglesState (false);
+
+        for (const int pct : { 25, 40, 50, 65, 80, 100 })
+            deRevRedBox.addItem ("Reduction: " + juce::String (pct) + "%", pct);
+        deRevRedBox.setSelectedId (50, juce::dontSendNotification); // Conservative 50% default
+        deRevRedBox.setTooltip ("Room tail reduction strength (defaults conservative; dry/uncertain material stays unchanged)");
+        deRevRedBox.onChange = [this] { stopDeReverbPreview(); };
+        deRevRedBox.setWantsKeyboardFocus (false);
+        addAndMakeVisible (deRevRedBox);
+
+        for (const int pct : { 0, 15, 30, 50, 75 })
+            deRevDryBox.addItem ("Dry blend: " + juce::String (pct) + "%", pct + 1);
+        deRevDryBox.setSelectedId (16, juce::dontSendNotification); // 15% default dry blend
+        deRevDryBox.setTooltip ("Dry signal blended back for natural room cohesion");
+        deRevDryBox.onChange = [this] { stopDeReverbPreview(); };
+        deRevDryBox.setWantsKeyboardFocus (false);
+        addAndMakeVisible (deRevDryBox);
+
+        setup (deRevEstBtn, "Estimate room decay (RT60) on the selected range or clip", [this] { estimateDeReverb(); });
+        setup (deRevPrevBtn, "Preview Mr DeReverb before applying (original recording untouched)", [this]
+        {
+            if (deReverbPreviewActive && ! deReverbPreviewRemoved)
+                stopDeReverbPreview();
+            else
+                previewDeReverb (false);
+        });
+        setup (deRevRemBtn, "Audition ONLY the removed room tail (dry - processed)", [this]
+        {
+            if (deReverbPreviewActive && deReverbPreviewRemoved)
+                stopDeReverbPreview();
+            else
+                previewDeReverb (true);
+        });
+        setup (deRevApplyBtn, "Apply Mr DeReverb non-destructively (new WAV, 1-step Undo)", [this] { applyDeReverb(); });
 
         specToolBox.addItem ("Select: Rect", 1);
         specToolBox.addItem ("Select: Freehand", 2);
@@ -175,6 +234,7 @@ namespace ms::app
     AudioEditorView::~AudioEditorView()
     {
         stopSpectralPreview();
+        stopDeReverbPreview();
         studio.removeListener (this);
     }
 
@@ -210,6 +270,13 @@ namespace ms::app
             specPolygon.clear();
             specSelSourceFile.clear();
             specSelRevision = 0;
+        }
+        if (c == nullptr || (! deReverbEstimateFile.empty() && deReverbEstimateFile != c->audioFile))
+        {
+            stopDeReverbPreview();
+            deReverbEstimate = {};
+            deReverbEstimateFile.clear();
+            deReverbStatus.clear();
         }
         const auto length = clipSeconds();
         selFrom = juce::jlimit (0.0, length, selFrom);
@@ -264,7 +331,7 @@ namespace ms::app
         for (auto* comp : std::initializer_list<juce::Component*> { &cutButton, &copyButton, &pasteButton, &deleteButton, &silenceButton,
                                                                     &cropButton, &fadeInButton, &fadeOutButton, &normalizeButton,
                                                                     &reverseButton, &invertButton, &gainButton, &fitButton, &curveBox,
-                                                                    &processButton, &clipButton, &playButton, &splitButton, &spectralButton, &snapBox })
+                                                                    &processButton, &clipButton, &playButton, &splitButton, &spectralButton, &deReverbButton, &snapBox })
             comp->setVisible (c != nullptr);
 
         const bool showSpec = (c != nullptr && spectralMode);
@@ -279,6 +346,17 @@ namespace ms::app
         specClearBtn.setEnabled (showSpec && (hasSpecSel || specPreviewActive));
         specPreviewBtn.setButtonText (specPreviewActive && ! specPreviewRemoved ? "Stop Prev" : "Preview");
         specRemovedBtn.setButtonText (specPreviewActive && specPreviewRemoved ? "Stop Rem" : "Removed");
+
+        const bool showDeRev = (c != nullptr && deReverbMode);
+        for (auto* comp : std::initializer_list<juce::Component*> { &deRevRedBox, &deRevDryBox, &deRevEstBtn,
+                                                                    &deRevPrevBtn, &deRevRemBtn, &deRevApplyBtn })
+            comp->setVisible (showDeRev);
+        deRevEstBtn.setEnabled (showDeRev && editable);
+        deRevPrevBtn.setEnabled (showDeRev && editable);
+        deRevRemBtn.setEnabled (showDeRev && editable);
+        deRevApplyBtn.setEnabled (showDeRev && editable);
+        deRevPrevBtn.setButtonText (deReverbPreviewActive && ! deReverbPreviewRemoved ? "Stop Prev" : "Preview");
+        deRevRemBtn.setButtonText (deReverbPreviewActive && deReverbPreviewRemoved ? "Stop Rem" : "Removed");
     }
 
     bool AudioEditorView::hasSpectralSelection() const noexcept
@@ -357,9 +435,16 @@ namespace ms::app
                                .reduced (space::lg, 0).removeFromLeft (freqAxisWidth);
     }
 
+    juce::Rectangle<int> AudioEditorView::deReverbBarArea() const
+    {
+        if (! deReverbMode)
+            return {};
+        return getLocalBounds().withTrimmedTop (headerBarHeight + toolbarHeight).removeFromTop (spectralBarHeight);
+    }
+
     juce::Rectangle<int> AudioEditorView::waveArea() const
     {
-        const auto extraTop = spectralMode ? spectralBarHeight : 0;
+        const auto extraTop = (spectralMode || deReverbMode) ? spectralBarHeight : 0;
         auto r = getLocalBounds().withTrimmedTop (headerBarHeight + toolbarHeight + extraTop + rulerHeight)
                                  .withTrimmedBottom (footerHeight)
                                  .reduced (space::lg, 0);
@@ -421,6 +506,13 @@ namespace ms::app
         auto& song = studio.project();
         const auto area = waveArea();
         const auto areaF = area.toFloat();
+        if (c == nullptr || (! deReverbEstimateFile.empty() && deReverbEstimateFile != c->audioFile))
+        {
+            stopDeReverbPreview();
+            deReverbEstimate = {};
+            deReverbEstimateFile.clear();
+            deReverbStatus.clear();
+        }
         const auto length = clipSeconds();
 
         g.setColour (colour::hairline);
@@ -586,21 +678,50 @@ namespace ms::app
             g.fillRect (secondsToX (playSeconds), static_cast<float> (ruler.getY()), 1.5f, areaF.getBottom() - static_cast<float> (ruler.getY()));
         }
 
+        if (deReverbMode)
+        {
+            const auto dbar = deReverbBarArea();
+            g.setColour (colour::panel);
+            g.fillRect (dbar);
+            g.setColour (colour::hairline);
+            g.fillRect (dbar.withTop (dbar.getBottom() - 1));
+
+            // Draw decay estimate badge on the right side of the Mr DeReverb bar
+            auto badge = dbar.reduced (space::lg, 4);
+            badge.removeFromLeft (610);
+            if (badge.getWidth() > 80)
+            {
+                const bool wet = ! deReverbEstimate.isDryOrUncertain;
+                g.setColour (wet ? colour::success.withAlpha (0.16f) : colour::control);
+                g.fillRoundedRectangle (badge.toFloat(), 5.0f);
+                g.setColour (wet ? colour::success : colour::textDim);
+                g.setFont (monoFont (type::caption));
+                const juce::String badgeText = deReverbEstimate.summary.empty()
+                                                   ? juce::String ("Click Estimate to measure room decay (RT60)")
+                                                   : juce::String::fromUTF8 (deReverbEstimate.summary.c_str());
+                g.drawText (badgeText, badge.reduced (8, 0), juce::Justification::centredLeft, true);
+            }
+        }
+
         // Footer: what is selected, and how to use it.
         auto footer = getLocalBounds().removeFromBottom (footerHeight).reduced (space::lg, 0);
         g.setFont (monoFont (type::caption));
         g.setColour (colour::textDim);
-        const auto info = spectralMode && specStatus.isNotEmpty()
+        const auto info = (spectralMode && specStatus.isNotEmpty())
                               ? specStatus
-                              : (hasRange() ? "Selection " + formatSeconds (selFrom) + " to " + formatSeconds (selTo)
-                                                  + "  (" + juce::String (selTo - selFrom, 3) + " s)"
-                                            : "Cursor " + formatSeconds (selFrom) + "   Clip " + formatSeconds (length));
+                              : ((deReverbMode && deReverbStatus.isNotEmpty())
+                                     ? deReverbStatus
+                                     : (hasRange() ? "Selection " + formatSeconds (selFrom) + " to " + formatSeconds (selTo)
+                                                         + "  (" + juce::String (selTo - selFrom, 3) + " s)"
+                                                   : "Cursor " + formatSeconds (selFrom) + "   Clip " + formatSeconds (length)));
         g.drawText (info, footer, juce::Justification::centredLeft);
         g.setFont (font (type::caption));
         g.setColour (colour::textFaint);
         g.drawText (spectralMode
                         ? "Drag to select time & frequency. Ctrl+wheel zooms time, Shift+wheel zooms Hz. Preview or monitor Removed before Apply."
-                        : "Drag to select. Ctrl+wheel zooms. Edits keep the original recording, so Undo restores it.",
+                        : (deReverbMode
+                               ? "Mr DeReverb estimates post-syllable decay (RT60). Dry/uncertain takes stay unchanged by default. Preview or Removed before Apply."
+                               : "Drag to select. Ctrl+wheel zooms. Edits keep the original recording, so Undo restores it."),
                     footer, juce::Justification::centredRight);
     }
 
@@ -609,6 +730,8 @@ namespace ms::app
         auto bar = getLocalBounds().removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
         fitButton.setBounds (bar.removeFromRight (56));
+        bar.removeFromRight (space::xs);
+        deReverbButton.setBounds (bar.removeFromRight (78));
         bar.removeFromRight (space::xs);
         spectralButton.setBounds (bar.removeFromRight (76));
         bar.removeFromRight (space::xs);
@@ -664,6 +787,22 @@ namespace ms::app
             placeS (specRemovedBtn, 80);
             placeS (specApplyBtn, 64);
             placeS (specClearBtn, 56);
+        }
+        else if (deReverbMode)
+        {
+            auto dbar = deReverbBarArea().reduced (space::lg, 4);
+            const auto placeD = [&dbar] (juce::Component& comp, int width)
+            {
+                comp.setBounds (dbar.removeFromLeft (width));
+                dbar.removeFromLeft (space::xs);
+            };
+            placeD (deRevRedBox, 134);
+            placeD (deRevDryBox, 134);
+            dbar.removeFromLeft (space::xs);
+            placeD (deRevEstBtn, 76);
+            placeD (deRevPrevBtn, 76);
+            placeD (deRevRemBtn, 80);
+            placeD (deRevApplyBtn, 66);
         }
     }
 
@@ -1029,6 +1168,8 @@ namespace ms::app
         m.addItem (2, "Mix to mono" + scope);
         m.addItem (3, "Remove DC offset" + scope);
         m.addSubMenu ("Crossfade at the cursor", crossfade, ! hasRange());
+        m.addSeparator();
+        m.addItem (4, "Mr DeReverb (Room Tail Reduction)...");
         juce::Component::SafePointer<AudioEditorView> safe (this);
         const auto range = selTo - selFrom;
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (processButton), [safe, range] (int r)
@@ -1042,6 +1183,22 @@ namespace ms::app
             if (r == 1) { v.runOnSelectionOrClip (AudioEdit::swapChannels); return; }
             if (r == 2) { v.runOnSelectionOrClip (AudioEdit::mixToMono); return; }
             if (r == 3) { v.runOnSelectionOrClip (AudioEdit::removeDc); return; }
+            if (r == 4)
+            {
+                if (v.spectralMode)
+                {
+                    v.spectralMode = false;
+                    v.spectralButton.setToggleState (false, juce::dontSendNotification);
+                    v.stopSpectralPreview();
+                }
+                v.deReverbMode = true;
+                v.deReverbButton.setToggleState (true, juce::dontSendNotification);
+                v.estimateDeReverb();
+                v.resized();
+                v.updateButtons();
+                v.repaint();
+                return;
+            }
             AudioEditRequest req;
             req.fromSeconds = req.toSeconds = cl->audioOffsetSeconds + std::min (v.selFrom, v.selTo);
             if (r >= 100 && r < 200)
@@ -1495,5 +1652,163 @@ namespace ms::app
         specStatus.clear();
         updateButtons();
         repaint();
+    }
+
+    // F04 · Room Tail Reduction — Mr DeReverb helpers (ADR-0155) -----------------------
+    void AudioEditorView::openDeReverbForPreview()
+    {
+        if (spectralMode)
+        {
+            spectralMode = false;
+            spectralButton.setToggleState (false, juce::dontSendNotification);
+            stopSpectralPreview();
+        }
+        deReverbMode = true;
+        deReverbButton.setToggleState (true, juce::dontSendNotification);
+        estimateDeReverb();
+        resized();
+        updateButtons();
+        repaint();
+    }
+
+    dsp::deReverb::Request AudioEditorView::buildDeReverbRequest (bool removedOnly) const
+    {
+        dsp::deReverb::Request req;
+        req.reduction = static_cast<float> (std::max (0, deRevRedBox.getSelectedId())) / 100.0f;
+        req.dryBlend  = static_cast<float> (std::max (0, deRevDryBox.getSelectedId() - 1)) / 100.0f;
+        req.removedOnly = removedOnly;
+
+        const auto* c = clip();
+        if (c != nullptr)
+        {
+            const juce::File srcFile (juce::String::fromUTF8 (c->audioFile.c_str()));
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            if (auto reader = std::unique_ptr<juce::AudioFormatReader> (fm.createReaderFor (srcFile)))
+            {
+                const double sr = reader->sampleRate > 0.0 ? reader->sampleRate : 48000.0;
+                if (hasRange())
+                {
+                    req.fromSample = static_cast<int> (std::floor ((c->audioOffsetSeconds + std::min (selFrom, selTo)) * sr));
+                    req.toSample   = static_cast<int> (std::ceil  ((c->audioOffsetSeconds + std::max (selFrom, selTo)) * sr));
+                }
+                else
+                {
+                    req.fromSample = static_cast<int> (std::floor (c->audioOffsetSeconds * sr));
+                    req.toSample   = static_cast<int> (std::ceil  ((c->audioOffsetSeconds + clipSeconds()) * sr));
+                }
+            }
+        }
+        return req;
+    }
+
+    void AudioEditorView::estimateDeReverb()
+    {
+        const auto* c = clip();
+        if (c == nullptr)
+            return;
+        juce::AudioBuffer<float> audio;
+        double rate = 0.0;
+        const juce::File srcFile (juce::String::fromUTF8 (c->audioFile.c_str()));
+        if (auto r = readAudioFile (srcFile, audio, rate); ! r.ok())
+        {
+            deReverbStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+        const auto req = buildDeReverbRequest (false);
+        std::vector<const float*> ptrs (static_cast<size_t> (audio.getNumChannels()));
+        for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+            ptrs[static_cast<size_t> (ch)] = audio.getReadPointer (ch);
+        deReverbEstimate = dsp::deReverb::estimateDecay (ptrs, audio.getNumSamples(), rate, req.fromSample, req.toSample);
+        deReverbEstimateFile = c->audioFile;
+        deReverbStatus = juce::String::fromUTF8 (deReverbEstimate.summary.c_str());
+        repaint();
+    }
+
+    void AudioEditorView::stopDeReverbPreview()
+    {
+        if (deReverbPreviewActive)
+        {
+            deReverbPreviewActive = false;
+            deReverbPreviewRemoved = false;
+            studio.clearPitchTuneAudition();
+            if (deReverbPreviewFile.existsAsFile())
+                deReverbPreviewFile.deleteFile();
+            deReverbPreviewFile = juce::File();
+            updateButtons();
+            repaint();
+        }
+    }
+
+    void AudioEditorView::previewDeReverb (bool removedOnly)
+    {
+        const auto* c = clip();
+        if (c == nullptr)
+            return;
+        stopDeReverbPreview();
+
+        juce::AudioBuffer<float> audio;
+        double rate = 0.0;
+        const juce::File srcFile (juce::String::fromUTF8 (c->audioFile.c_str()));
+        if (auto r = readAudioFile (srcFile, audio, rate); ! r.ok())
+        {
+            deReverbStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+
+        const auto req = buildDeReverbRequest (removedOnly);
+        juce::AudioBuffer<float> processed;
+        dsp::deReverb::Report rep;
+        if (auto r = ms::app::applyDeReverb (audio, rate, req, processed, &rep); ! r.ok())
+        {
+            deReverbStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+        deReverbEstimate = rep.estimate;
+        deReverbEstimateFile = c->audioFile;
+
+        deReverbPreviewFile = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                  .getNonexistentChildFile ("ms_dereverb_preview", ".wav", false);
+        if (auto r = writeFloatWav (deReverbPreviewFile, processed, rate); ! r.ok())
+        {
+            deReverbStatus = juce::String::fromUTF8 (r.message().c_str());
+            repaint();
+            return;
+        }
+
+        deReverbPreviewActive = true;
+        deReverbPreviewRemoved = removedOnly;
+        engine::ProjectPlayer::PitchTuneAudition aud;
+        aud.clipId = clipId;
+        aud.fileOverride = deReverbPreviewFile.getFullPathName().toStdString();
+        studio.setPitchTuneAudition (std::move (aud));
+        deReverbStatus = (removedOnly ? "Monitoring REMOVED room tail" : "Previewing Mr DeReverb")
+                         + juce::String (" | Avg tail atten ") + juce::String (rep.avgTailAttenDb, 1) + " dB";
+        updateButtons();
+        repaint();
+    }
+
+    void AudioEditorView::applyDeReverb()
+    {
+        const auto* c = clip();
+        if (c == nullptr)
+            return;
+        stopDeReverbPreview();
+        const auto req = buildDeReverbRequest (false);
+        dsp::deReverb::Report rep;
+        const auto res = studio.applyDeReverb (clipId, req, false, &rep);
+        if (! res.ok())
+        {
+            deReverbStatus = juce::String::fromUTF8 (res.message().c_str());
+            repaint();
+            return;
+        }
+        deReverbEstimate = rep.estimate;
+        deReverbStatus = juce::String::fromUTF8 (deReverbOperationLabel (req).c_str())
+                         + " applied | Avg tail atten " + juce::String (rep.avgTailAttenDb, 1) + " dB (Ctrl+Z undoes)";
+        refresh();
     }
 }
