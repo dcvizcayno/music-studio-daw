@@ -1411,6 +1411,27 @@ namespace ms::app
         return audio.projectPlayer().pitchTuneAudition();
     }
 
+    void Studio::setVocalRiderPreview (engine::ProjectPlayer::VocalRiderPreview preview)
+    {
+        if (audio.projectPlayer().vocalRiderPreview() == preview)
+            return;
+        audio.projectPlayer().setVocalRiderPreview (std::move (preview));
+        pushToEngine();
+    }
+
+    void Studio::clearVocalRiderPreview()
+    {
+        if (! audio.projectPlayer().vocalRiderPreview().active())
+            return;
+        audio.projectPlayer().clearVocalRiderPreview();
+        pushToEngine();
+    }
+
+    engine::ProjectPlayer::VocalRiderPreview Studio::vocalRiderPreview() const
+    {
+        return audio.projectPlayer().vocalRiderPreview();
+    }
+
     model::Id Studio::exportPitchTuneToMidiPattern (model::Id clipId, const std::vector<model::PitchTuneNote>& notes,
                                                     bool includePitchBend)
     {
@@ -2817,6 +2838,7 @@ namespace ms::app
     {
         abandonPerformance();
         audio.projectPlayer().clearPitchTuneAudition();
+        audio.projectPlayer().clearVocalRiderPreview();
         audio.projectPlayer().stop();
         song = std::move (p);
         chats = chatsForSong.isArray() ? chatsForSong : juce::var();

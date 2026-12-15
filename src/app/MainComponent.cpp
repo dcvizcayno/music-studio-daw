@@ -41,6 +41,7 @@
 #include "views/EffectEditor.h"
 #include "views/FrequencyView.h"
 #include "views/MrAutoPitchView.h"
+#include "views/MrVocalRiderView.h"
 #include "views/StudioEqView.h"
 #include "views/VocalPitchEditorView.h"
 
@@ -4423,6 +4424,81 @@ namespace ms::app
                 removeChildComponent (&view);
             }
 
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // F01 · Mr Vocal Rider (ADR-0152): analyzed quiet-verse -> loud-chorus vocal against backing bus.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            const auto tmpVoc = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms_f01_shot_vocal.wav");
+            const auto tmpMus = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms_f01_shot_music.wav");
+            {
+                constexpr double sr = 48000.0;
+                constexpr int total = static_cast<int> (sr * 4.0);
+                juce::AudioBuffer<float> vBuf (2, total), mBuf (2, total);
+                for (int i = 0; i < total; ++i)
+                {
+                    const double t = static_cast<double> (i) / sr;
+                    // Phrase 1 (quiet verse: 0.2..1.4 s, -22 dB), Gap (1.4..2.0 s), Phrase 2 (loud chorus: 2.0..3.6 s, -10 dB)
+                    float vAmp = 0.0f;
+                    if (t >= 0.2 && t < 1.4) vAmp = 0.08f;
+                    else if (t >= 2.0 && t < 3.6) vAmp = 0.32f;
+                    const float vs = vAmp * static_cast<float> (std::sin (2.0 * 3.1415926535 * 330.0 * t)
+                                                                + 0.35 * std::sin (2.0 * 3.1415926535 * 660.0 * t));
+                    const float mAmp = (t >= 2.0) ? 0.20f : 0.14f;
+                    const float ms = mAmp * static_cast<float> (std::sin (2.0 * 3.1415926535 * 110.0 * t)
+                                                                + 0.4 * std::sin (2.0 * 3.1415926535 * 220.0 * t));
+                    vBuf.setSample (0, i, vs); vBuf.setSample (1, i, vs);
+                    mBuf.setSample (0, i, ms); mBuf.setSample (1, i, ms);
+                }
+                auto writeWav = [] (const juce::File& f, const juce::AudioBuffer<float>& b)
+                {
+                    f.deleteFile();
+                    juce::WavAudioFormat wav;
+                    if (auto out = f.createOutputStream())
+                        if (auto writer = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (out.release(), 48000.0, 2, 24, {}, 0)))
+                            writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+                };
+                writeWav (tmpVoc, vBuf);
+                writeWav (tmpMus, mBuf);
+            }
+
+            studio.project() = model::Project();
+            studio.project().bpm = 120.0;
+            while (studio.project().mixer.size() < 3)
+            {
+                model::MixerChannel mc;
+                mc.name = "Ch " + std::to_string (studio.project().mixer.size());
+                studio.project().mixer.push_back (mc);
+            }
+            studio.project().mixer[1].name = "Lead Vocal";
+            studio.project().mixer[2].name = "Instrumental";
+            const auto vTr = studio.project().addTrack ("Lead Vocal", model::TrackKind::audio);
+            const auto mTr = studio.project().addTrack ("Instrumental", model::TrackKind::audio);
+            if (auto* t = studio.project().findTrack (vTr)) t->mixerChannel = 1;
+            if (auto* t = studio.project().findTrack (mTr)) t->mixerChannel = 2;
+            (void) studio.project().addAudioClip (vTr, tmpVoc.getFullPathName().toStdString(), 0.0, 8.0);
+            (void) studio.project().addAudioClip (mTr, tmpMus.getFullPathName().toStdString(), 0.0, 8.0);
+            const auto riderId = studio.project().addEffect (1, "mrVocalRider");
+            studio.changed();
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                MrVocalRiderView view (studio, riderId);
+                view.setSize (MrVocalRiderView::baseWidth, MrVocalRiderView::baseHeight);
+                view.analyzeSynchronouslyForPreview();
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot (juce::String ("110-vocal-rider-") + id);
+                removeChildComponent (&view);
+            }
+
+            tmpVoc.deleteFile();
+            tmpMus.deleteFile();
             setLook (lookBefore, false);
             studio.project() = before;
             studio.changed();

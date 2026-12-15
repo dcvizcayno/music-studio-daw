@@ -306,6 +306,24 @@ namespace ms::engine
         void clearPitchTuneAudition();
         [[nodiscard]] PitchTuneAudition pitchTuneAudition() const;
 
+        /** Transient non-destructive preview override for F01 Mr Vocal Rider (ADR-0152).
+            Plays an analyzed offline rideGain envelope in Written Curve mode without mutating
+            project state, and clears automatically on cancel, editor close, or song reload. */
+        struct VocalRiderPreview
+        {
+            model::Id effectId = model::invalidId;
+            int channel = -1;
+            std::vector<model::AutomationPoint> points;
+            bool operator== (const VocalRiderPreview&) const = default;
+            [[nodiscard]] bool active() const noexcept
+            {
+                return effectId != model::invalidId && channel >= 0 && ! points.empty();
+            }
+        };
+        void setVocalRiderPreview (VocalRiderPreview preview);
+        void clearVocalRiderPreview();
+        [[nodiscard]] VocalRiderPreview vocalRiderPreview() const;
+
         /** Frees snapshots the audio thread no longer uses. Call from a UI timer. */
         void collectGarbage();
 
@@ -472,6 +490,7 @@ namespace ms::engine
         std::vector<std::string> skippedPluginList;
         PluginLoadPolicy pluginLoadPolicy;
         PitchTuneAudition pitchAudition;
+        VocalRiderPreview riderPreview;
         juce::AudioFormatManager formats;
 
         std::unique_ptr<Snapshot> owned;                                // the published snapshot

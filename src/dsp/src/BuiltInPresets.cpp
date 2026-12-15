@@ -2209,6 +2209,40 @@ namespace ms::dsp
               "", { { "cutoff", 4200.0f }, { "resonance", 1.08f }, { "steep", 0.0f }, { "mix", 1.0f } },
               std::nullopt, "", 0.0f },
         };
+
+        // Mr Vocal Rider (6)
+        const std::vector<BuiltInPreset> mrVocalRiderPresets {
+            { "mrVocalRiderGentle3dB", "Gentle +-3 dB Ride", "Vocals",
+              "Default +-3 dB bounds, 140 ms smoothing, breath guard ON. Good starting point for offline phrase analysis.",
+              "", { { "rideGain", 0.0f }, { "mode", 0.0f }, { "target", 0.0f }, { "maxUp", 3.0f }, { "maxDown", 3.0f },
+                    { "sensitivity", 65.0f }, { "smoothing", 140.0f }, { "pauseThresh", -42.0f }, { "breathProtect", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrVocalRiderPopLead", "Pop Lead Lock", "Vocals",
+              "Tighter +-4.5 dB range at 80% sensitivity and 100 ms smoothing to hold dense verse-to-chorus transitions.",
+              "", { { "rideGain", 0.0f }, { "mode", 0.0f }, { "target", 1.0f }, { "maxUp", 4.5f }, { "maxDown", 4.5f },
+                    { "sensitivity", 80.0f }, { "smoothing", 100.0f }, { "pauseThresh", -40.0f }, { "breathProtect", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrVocalRiderIntimateAcoustic", "Intimate Acoustic", "Vocals",
+              "Slow 240 ms smoothing with +-2.5 dB range to preserve natural phrasing on exposed acoustic vocals.",
+              "", { { "rideGain", 0.0f }, { "mode", 0.0f }, { "target", 0.0f }, { "maxUp", 2.5f }, { "maxDown", 2.5f },
+                    { "sensitivity", 50.0f }, { "smoothing", 240.0f }, { "pauseThresh", -46.0f }, { "breathProtect", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrVocalRiderRapConsistent", "Rap Consistency", "Vocals",
+              "Faster 70 ms smoothing and +4/-3.5 dB bounds to keep rapid syllables upfront without lifting breaths.",
+              "", { { "rideGain", 0.0f }, { "mode", 0.0f }, { "target", 1.5f }, { "maxUp", 4.0f }, { "maxDown", 3.5f },
+                    { "sensitivity", 75.0f }, { "smoothing", 70.0f }, { "pauseThresh", -38.0f }, { "breathProtect", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrVocalRiderChorusLift", "Dynamic Chorus Lift", "Live",
+              "Real-time sidechain ride (+4.5/-3 dB) following an instrumental bus across quiet verses and loud choruses.",
+              "", { { "rideGain", 0.0f }, { "mode", 1.0f }, { "target", 1.0f }, { "maxUp", 4.5f }, { "maxDown", 3.0f },
+                    { "sensitivity", 70.0f }, { "smoothing", 130.0f }, { "pauseThresh", -42.0f }, { "breathProtect", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrVocalRiderRealtimeGentle", "Real-Time Gentle", "Live",
+              "Zero-latency real-time +-3 dB vocal ride for live tracking or quick sidechain balancing.",
+              "", { { "rideGain", 0.0f }, { "mode", 1.0f }, { "target", 0.0f }, { "maxUp", 3.0f }, { "maxDown", 3.0f },
+                    { "sensitivity", 60.0f }, { "smoothing", 160.0f }, { "pauseThresh", -42.0f }, { "breathProtect", 1.0f } },
+              std::nullopt, "", 0.0f },
+        };
         const std::vector<BuiltInPreset> none;
     }
 
@@ -2249,6 +2283,7 @@ namespace ms::dsp
             case EffectType::pitchShift: return mrPitchShiftPresets;
             case EffectType::phaser: return mrPhaserPresets;
             case EffectType::filter: return mrFilterPresets;
+            case EffectType::mrVocalRider: return mrVocalRiderPresets;
             default:                        return none;
         }
     }
