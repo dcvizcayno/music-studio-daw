@@ -116,6 +116,7 @@ namespace ms::engine
                 loudness.requestReset();
             chasePending.store (true);
             looperRestart.store (true);
+            epochCounter.fetch_add (1, std::memory_order_relaxed);
             playing.store (true);
         }
         /** Starts playing after `beats` of metronome clicks (a count-in). The playhead waits
@@ -132,6 +133,8 @@ namespace ms::engine
         void setPlayheadBeat (double beat) noexcept;
         [[nodiscard]] double playheadBeat() const noexcept { return playhead.load (std::memory_order_relaxed); }
         [[nodiscard]] bool isPlaying() const noexcept      { return playing.load (std::memory_order_relaxed); }
+        [[nodiscard]] double currentBpm() const noexcept   { return activeBpm.load (std::memory_order_relaxed); }
+        [[nodiscard]] std::uint64_t transportEpoch() const noexcept { return epochCounter.load (std::memory_order_relaxed); }
         void setMetronome (bool on) noexcept               { metronomeOn.store (on); }
         [[nodiscard]] bool metronome() const noexcept      { return metronomeOn.load(); }
         /** How audio clips are read between samples (Setup > Audio). Any thread. */
@@ -575,6 +578,8 @@ namespace ms::engine
         std::atomic<int> spectrumChannel { -1 };
         dsp::AudioLog audioLogBuffer;
         std::atomic<bool> audioLogBefore { false };
+        std::atomic<double> activeBpm { 120.0 };
+        std::atomic<std::uint64_t> epochCounter { 1 };
         std::array<std::atomic<float>, spectrumCapacity> spectrumRing {};
         std::atomic<std::uint64_t> spectrumWritten { 0 };
         std::unique_ptr<std::array<std::atomic<float>, spectrumCapacity>> spectrumPreRing {

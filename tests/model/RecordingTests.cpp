@@ -1,4 +1,5 @@
 #include <ms/model/Recording.h>
+#include <ms/model/Takes.h>
 
 #include <algorithm>
 
@@ -244,4 +245,56 @@ TEST_CASE ("MIDI 2.0 note detail goes to the matching recorded notes", "[recordi
     CHECK (notes[2].velocity == 0.5f);   // no velocity sent: kept
     CHECK (notes[2].modX == 0.1f);
     CHECK (notes[3].velocity == 0.5f);   // no detail for this key
+}
+
+TEST_CASE ("P3-F01/P3-F02: addTakePreservingComp appends a new take without overwriting the active comp",
+           "[model][recording][takes][p3-f01][p3-f02]")
+{
+    Project song;
+    const auto track = song.addTrack ("Lead Vocal", TrackKind::audio);
+
+    auto makeAudioClip = [] (double start, double len, const char* file)
+    {
+        Clip c;
+        c.kind = ClipKind::audio;
+        c.startBeat = start;
+        c.lengthBeats = len;
+        c.audioFile = file;
+        return c;
+    };
+
+    Take t1;
+    t1.name = "Take 1";
+    t1.clips.push_back (makeAudioClip (0.0, 8.0, "/tmp/v1.wav"));
+    Take t2;
+    t2.name = "Take 2";
+    t2.clips.push_back (makeAudioClip (0.0, 8.0, "/tmp/v2.wav"));
+
+    const auto groupId = addTakes (song, track, 0.0, 8.0, { t1, t2 });
+    REQUIRE (groupId != invalidId);
+    auto* grp = findTakeGroup (song, track, groupId);
+    REQUIRE (grp != nullptr);
+    const auto t1Id = grp->takes[0].id;
+    const auto t2Id = grp->takes[1].id;
+    REQUIRE (setComp (song, track, groupId, 0.0, 4.0, t1Id));
+    REQUIRE (setComp (song, track, groupId, 4.0, 8.0, t2Id));
+
+    // Append a recovered / punched Take 3 over [2, 6): existing comp [0,4)=t1, [4,8)=t2 MUST stay intact.
+    Take t3;
+    t3.name = "Recovered 3";
+    t3.clips.push_back (makeAudioClip (2.0, 4.0, "/tmp/v3.wav"));
+    const auto added = addTakePreservingComp (song, track, 2.0, 6.0, std::move (t3));
+    REQUIRE (added.groupId == groupId);
+    REQUIRE (added.takeId != invalidId);
+
+    grp = findTakeGroup (song, track, groupId);
+    REQUIRE (grp != nullptr);
+    REQUIRE (grp->takes.size() == 3);
+    REQUIRE (grp->comp.size() == 2);
+    CHECK (grp->comp[0].takeId == t1Id);
+    CHECK_THAT (grp->comp[0].fromBeat, WithinAbs (0.0, 1e-9));
+    CHECK_THAT (grp->comp[0].toBeat, WithinAbs (4.0, 1e-9));
+    CHECK (grp->comp[1].takeId == t2Id);
+    CHECK_THAT (grp->comp[1].fromBeat, WithinAbs (4.0, 1e-9));
+    CHECK_THAT (grp->comp[1].toBeat, WithinAbs (8.0, 1e-9));
 }

@@ -30,6 +30,17 @@ namespace ms::model
         (invalidId if nothing was added). Calls changed(). */
     Id addTakes (Project&, Id trackId, double from, double to, std::vector<Take> takes, bool lastIsPartial = false);
 
+    /** Appends `take` over [from, to) to an overlapping TakeGroup on `trackId` WITHOUT replacing
+        its existing `comp` (preserving manual comp choices and locks), or creates a new TakeGroup
+        with `take` active when no group overlaps [from, to). Used by Retrospective Record (P3-F01)
+        and Punch Assistant (P3-F02). Returns { groupId, takeId } ({ invalidId, invalidId } on failure). */
+    struct AddedTakeResult
+    {
+        Id groupId = invalidId;
+        Id takeId = invalidId;
+    };
+    AddedTakeResult addTakePreservingComp (Project&, Id trackId, double from, double to, Take take);
+
     /** Swipe comping: [from, to) (clamped to the group) plays `takeId`. Neighbouring
         segments of the same take merge. Calls changed(). */
     bool setComp (Project&, Id trackId, Id groupId, double from, double to, Id takeId);

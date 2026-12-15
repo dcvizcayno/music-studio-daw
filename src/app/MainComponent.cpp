@@ -378,6 +378,10 @@ namespace ms::app
             appSettings->setValue (setup::key::audioLogOn, logger.on);
             appSettings->setValue (setup::key::audioLogMinutes, logger.minutes);
             appSettings->setValue (setup::key::audioLogBeforeEffects, logger.beforeEffects);
+            const auto ih = studio.inputHistorySettings();
+            appSettings->setValue (setup::key::inputHistorySeconds, ih.seconds);
+            appSettings->setValue (setup::key::inputHistoryFirst, ih.firstInput);
+            appSettings->setValue (setup::key::inputHistoryChannels, ih.numChannels);
             appSettings->saveIfNeeded();
         };
         transport.onRecordOptionsChanged = [this]

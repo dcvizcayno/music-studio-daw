@@ -34,6 +34,8 @@ TEST_CASE ("Every built-in guide reads cleanly", "[guides]")
     CHECK (app::guides::builtIn().size() == files.size());
     REQUIRE (app::guides::find ("mastering") != nullptr);
     CHECK (app::guides::find ("mastering")->steps.size() == 7);
+    REQUIRE (app::guides::find ("recording") != nullptr);
+    CHECK (app::guides::find ("recording")->steps.size() >= 2);
     CHECK (app::guides::find ("nope") == nullptr);
     REQUIRE (app::guides::find ("stage") != nullptr);
     REQUIRE (app::guides::find ("frequency") != nullptr);

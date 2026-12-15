@@ -1,0 +1,22 @@
+{
+  "id": "recording",
+  "title": "Record, recover and refine takes",
+  "summary": "Capture lines you sang before arming a track with Retrospective Record, keeping microphone history opt-in, bounded in RAM and completely separate from playback.",
+  "topic": "recording",
+  "steps": [
+    {
+      "id": "retro-enable",
+      "title": "Turn on Retrospective Record when you want it",
+      "body": "Retrospective input history defaults to Off and never starts automatically when you open Help or a project. Open Recording options in the transport bar and enable Retrospective input history for the physical microphone or stereo pair you want to buffer. A persistent MIC indicator appears in the transport bar even while transport is stopped, and the dialog displays the retained duration and bounded RAM estimate (sample rate x channels x seconds x 4 bytes). Audio that never reached an enabled input cannot be recovered.",
+      "showMe": "arrangement",
+      "check": "manual"
+    },
+    {
+      "id": "retro-recover",
+      "title": "Preview and recover only what you choose",
+      "body": "Click the MIC indicator or choose Recording options > Retrospective input history > Recover last... to open a snapshot of the volatile RAM buffer. Discontinuities from a dropped device or overflow are flagged with GAP markers and are never stitched across silently; select a continuous range inside one segment, press Preview to audition in memory with zero disk writes, then choose Original timeline position (when captured continuously during playback, latency-compensated once) or At playhead (when captured stopped or across a loop wrap). Only Recover as Take writes a WAV file, creating one undoable take while preserving your existing comp. Cancel leaves the project untouched, and turning capture off, switching audio devices or closing the project clears volatile history.",
+      "showMe": "takes",
+      "check": "manual"
+    }
+  ]
+}

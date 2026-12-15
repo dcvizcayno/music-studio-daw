@@ -1459,6 +1459,20 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Existing masters are never overwritten on failed/unreadable tag verification, per-file failure reporting is truthful across mix and stems, and recovery writes only to a new file.
 
+## P3 Phase 3 · Recording and Alignment
+
+### P3-F01 · Retrospective Record (ADR-0171)
+
+**P0 | Setup.** Clean session and an older `.mssong` project with an existing vocal comp; audio input configured (44.1 / 48 / 96 kHz, mono and stereo; 64 / 256 / 1024 blocks).
+
+1. Confirm microphone history starts **Off** (`0` bytes allocated, zero samples retained when speaking/playing). Open **Guides → Record, recover and refine takes** and confirm opening Help never enables capture or starts recording.
+2. Enable **Retrospective input history** for Input 1 (mono), confirm the persistent `MIC` indicator stays visible even while transport is stopped, and verify bounded RAM estimate (`sampleRate × channels × seconds × 4 bytes`).
+3. Keep track arm **Off** and input monitoring **Off**. Play backing audio and sing/feed a known vocal signal on Input 1. Open **Recover last…**, confirm **Preview** plays only Input 1 (zero backing bleed, zero disk write), then click **Cancel** and verify zero files were written and the project is unchanged.
+4. Repeat across wraparound, stopped transport, loop wrap, tempo change, and a simulated device drop/restart. Confirm gaps are flagged with `GAP` markers and cross-gap selections are refused (never stitched silently).
+5. Recover a clean continuous phrase at **Original timeline position** (latency compensated once) onto a track with an existing comp. Confirm a single undoable take is added while the existing comp stays intact, undo/redo restores cleanly, reopening `.mssong` keeps the take, and opting out / replacing device / closing project clears volatile RAM without ever silently re-enabling capture. Confirm master Audio Logger and MIDI Score Log remain independent.
+
+**Pass when** Default-off holds, recovered audio contains only the selected physical input, gaps are visible and never stitched, latency is compensated once, existing comp survives, undo/reopen work cleanly, and master/MIDI loggers stay unaffected.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)
