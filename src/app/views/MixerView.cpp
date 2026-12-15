@@ -9,6 +9,7 @@
 #include "EffectEditor.h"
 #include "EffectPicker.h"
 #include "ChannelPanel.h"
+#include "PhaseAlignDialog.h"
 
 #include <ms/model/Routing.h>
 #include <ms/model/TrackGroups.h>
@@ -1342,6 +1343,17 @@ namespace ms::app
                     }
                     if (riderId != model::invalidId)
                         EffectEditor::open (owner.studio, riderId, *this);
+                });
+                menu.addItem ("Phase Align (two mics)...", [this]
+                {
+                    model::Id refTrack = model::invalidId;
+                    for (const auto& t : owner.studio.project().tracks)
+                        if (t.kind == model::TrackKind::audio && t.mixerChannel == channel)
+                        {
+                            refTrack = t.id;
+                            break;
+                        }
+                    PhaseAlignDialog::open (owner.studio, refTrack);
                 });
             }
             menu.addItem (m->effectsOn ? "Turn all effects off" : "Turn all effects on", [this] { toggleEffects(); });

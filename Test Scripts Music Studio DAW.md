@@ -1485,6 +1485,19 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Comp suggestions, explanations, slide/spoken protection, ties, exclusions, locks, alternate comps, and punch boundaries survive every step including undo/redo and save/reopen, and recording never starts automatically.
 
+### P3-E03 · Phase Align (Two Microphones, ADR-0173)
+
+**P0 | Setup.** Two audio tracks from the same performance (e.g., close + room guitar mics) with known positive (`+48` samples at 48 kHz = `+1.00 ms`), negative (`-73` samples), and zero (`0`) offsets with both normal and inverted polarity across `44.1 / 48 / 96 kHz`, plus silence, unrelated noise, and pure periodic sine fixtures.
+
+1. Open **Phase Align (two mics)...** from the Mixer channel menu or **Edit > Phase Align (two mics)...**. Confirm Reference A (fixed), Target B (adjusted), representative window controls, and the explicit sign legend (`+` advances Target B earlier; `-` delays Target B later; Reference A fixed).
+2. Click **Analyze** on known broadband offsets and inverted polarity. Confirm recovered shift is within `<= 1` sample, polarity is identified accurately, and confidence + before/after correlation update without mutating the song.
+3. Repeat **Analyze** on silence, unrelated sources, and a pure periodic sine wave. Confirm explicit warning status and **zero** automatic shift or polarity change.
+4. Audition **Play Original (A)** vs **Play Aligned (B)** in **Mono A/B** (default) and **Stereo A/B** at matched RMS levels; verify independent Shift B and Invert polarity controls.
+5. Click **Apply** and verify one-step Undo/Redo, **Reset**, Reference A immutability, linked channel preservation, zero `delayMs` stacking, byte-identical source WAVs, `.mssong` save/reopen, track freeze, and offline mono-sum export body restoration.
+6. Confirm `P3-D01 · Vocal Align` remains **Deferred by choice** (manual nudge preserved; no Vocal Align controls or tests present).
+
+**Pass when** Broadband offsets recover within 1 sample with accurate polarity, uncertain material receives no automatic change, Mono A/B restores body at matched level, and Apply/Reset/Undo/Save/Reopen/Export keep Reference A and source WAVs untouched.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

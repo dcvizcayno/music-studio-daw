@@ -84,4 +84,21 @@ namespace ms::model::editing
         stay put. A non-looping audio clip stays within its file (`sourceSeconds`, if known);
         looping audio and pattern clips wrap. Returns the delta actually applied. */
     double slip (const Project&, Clip&, double deltaBeats, double sourceSeconds);
+
+    // ---- Two-microphone Phase Align (P3-E03, ADR-0173) -----------------------------------
+
+    /** Shifts every audio clip on `targetTrackId` by a fixed offset in seconds.
+        Sign convention matches `dsp::analyzePhaseAlign`:
+        - `advanceSeconds > 0` advances Target B earlier (clamping startBeat at 0 and advancing
+          `audioOffsetSeconds` by any amount that would cross song start).
+        - `advanceSeconds < 0` delays Target B later.
+        Never mutates source files or other tracks. Returns how many audio clips were adjusted. */
+    int shiftTrackAudioSeconds (Project&, Id targetTrackId, double advanceSeconds);
+
+    /** Applies a fixed Phase Align correction to Target mic track `targetTrackId` while keeping
+        Reference mic track `referenceTrackId` strictly fixed and preserving linked channels.
+        Uses existing reversible clip-offset + `MixerChannel::invertPolarity` (leaves `delayMs`
+        untouched to avoid duplicate compensation). Returns false if tracks are invalid or equal. */
+    [[nodiscard]] bool applyPhaseAlignCorrection (Project&, Id referenceTrackId, Id targetTrackId,
+                                                  double advanceSeconds, bool invertPolarity);
 }

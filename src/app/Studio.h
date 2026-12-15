@@ -574,6 +574,22 @@ namespace ms::app
         /** Seconds of playing the score log holds. */
         [[nodiscard]] double scoreLogLength() const noexcept;
 
+        // Two-microphone Phase Align (P3-E03, ADR-0173): reversible clip-offset + polarity
+        // on Target B while keeping Reference A fixed and avoiding duplicate compensation.
+        struct PhaseAlignTargetSnapshot
+        {
+            model::Id targetTrackId = model::invalidId;
+            std::vector<model::Clip> clips;
+            std::vector<model::TakeGroup> takeGroups;
+            bool invertPolarity = false;
+            bool valid = false;
+        };
+        [[nodiscard]] PhaseAlignTargetSnapshot capturePhaseAlignBaseline (model::Id targetTrackId) const;
+        core::Result applyPhaseAlign (model::Id referenceTrackId, model::Id targetTrackId,
+                                      int shiftSamples, double sampleRate, bool invertPolarity,
+                                      const PhaseAlignTargetSnapshot* baseline = nullptr);
+        core::Result resetPhaseAlign (const PhaseAlignTargetSnapshot& baseline);
+
         /** The audio logger (ADR-0084, FL's audio logger): the last minutes of what the master
             played, kept in memory only (never saved, gone when the app closes), so a take nobody
             recorded can still be kept. Settings live in app.settings. */

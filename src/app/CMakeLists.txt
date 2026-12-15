@@ -198,6 +198,7 @@ target_sources(MusicStudio PRIVATE
     views/StudioEqView.cpp
     views/InstrumentPicker.cpp
     views/ExportDialog.cpp
+    views/PhaseAlignDialog.cpp
     views/RetrospectiveRecordDialog.cpp
     views/SongInfoDialog.cpp
     views/MidiImportDialog.cpp
