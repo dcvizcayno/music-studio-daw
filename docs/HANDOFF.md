@@ -1,12 +1,12 @@
 # Mr Music Studio DAW — Developer Handoff & Engineering Activity Record
 
 **Repository:** `https://github.com/dcvizcayno/music-studio-daw` *(unchanged)*
-**Product Brand & Title:** **`Mr Music Studio (Ver 0.1.0)`** (`ADR-0135`)
-**Handoff Date:** `2026-12-15` (`03:18 UTC+8`)
-**Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app title, `--version`, Inno Setup, and CLAP host)
-**GitHub `origin/main` HEAD:** `a84a2b8` (`ADR-0148` — PR `#141`, `D4 · Mr Tape` merged, completing 100% of Pre-P2 Batches A–D: `34/34` `"Mr "` built-ins) — Pre-P2 **Third-Party Plugins Manager** (`feat/prep2-third-party-plugins`, `ADR-0149`) ready for PR
-**Latest Published Release:** `build-372-a84a2b8`
-**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`feat/prep2-third-party-plugins`)
+**Product Brand & Title:** **`Mr Music Studio v0.1.0`** (`ADR-0135`, shared build formatter `ADR-0169`)
+**Handoff Date:** `2026-12-16` (`UTC`)
+**Current Application Version:** `0.1.0` (`CMakeLists.txt:8-9`, propagated to app title, `--version`, Inno Setup, and CLAP host; reviewable SemVer `v0.2.0` release proposal ready via `scripts/propose-release.mjs`)
+**GitHub `origin/main` HEAD:** `5520b72` (`ADR-0183` — PR `#177`, `BL-3 · Mix Snapshots` merged, completing **100% of Phase 3, Phase P2 `P2-1`..`P2-6`, and Backlog `BL-1`..`BL-4`**)
+**Latest Published Release:** `build-452-d3566f1` *(rolling `main` CI build; newer post-`#176`/`#177` builds publish automatically)*
+**Local Working Checkout:** `E:\Projects\Music Studio\qa-2026-12-10\repo` (`main`)
 
 ---
 
@@ -578,20 +578,7 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 
 - **ADDED:** `src/dsp/include/ms/dsp/PolyTimeStretch.h`, `src/dsp/src/PolyTimeStretch.cpp` (Laroche & Dolson identity phase-locked polyphonic phase vocoder with transient onset phase-reset, stereo phase coherence, and cooperative cancellation), `tests/dsp/PolyTimeStretchTests.cpp` (`[dsp][stretch][p2-4]`).
 - **MODIFIED:** `src/dsp/CMakeLists.txt`, `src/app/AudioEdit.h/.cpp` (wired `timeStretched` to `dsp::polyStretch::stretch`, added `tempoStretchTargetFile` and cooperative `cancel` on `fitClipTempo`), `src/app/Studio.h/.cpp` (added `Studio::TempoRefitJob` async background worker with monotonic generation guard, fast-path cached refits, and `isTempoRefitRunning()` / `waitForTempoRefit()`), `tests/CMakeLists.txt`, `docs/DECISIONS.md` (`ADR-0178`), `docs/HANDOFF.md`.
-
-### 4.43 Phase P2-6 · Code-Signed & Notarized Release Pipeline (`ADR-0180`, `feat/p2-6-code-signing-pipeline`)
-
-- **ADDED:** `packaging/macos/entitlements.plist` — minimal macOS Hardened Runtime entitlements for DAW audio input (`com.apple.security.device.audio-input`) and third-party VST3/AU/CLAP/LV2 plugin hosting (`com.apple.security.cs.disable-library-validation`), linted on every macOS CI build via `plutil -lint`.
-- **MODIFIED:** `.github/workflows/ci.yml` (secret-gated Windows Authenticode signing via `signtool.exe` + SHA-256 + RFC 3161 `http://timestamp.digicert.com` + `signtool verify /pa /v` + `finally {}` zero-wipe/delete for both `Music Studio.exe` and `MusicStudio-Windows-Setup.exe`; secret-gated macOS Developer ID Hardened Runtime signing, `xcrun notarytool submit --wait`, `xcrun stapler staple`, `spctl --assess --type execute -vv`, ephemeral keychain `EXIT` trap cleanup, and clean ad-hoc fallback when secrets are absent), `docs/BUILDING.md` (secrets table, fallback rules, security hygiene, and local dry-run instructions), `docs/DECISIONS.md` (`ADR-0180`), `docs/HANDOFF.md`.
-
-### 4.45 BL-2 · Command Palette (`Ctrl+K`) & Keyboard Shortcut Editor (`ADR-0182`, `feat/bl-2-command-palette-shortcuts`)
-
-- **ADDED (4 files):** `src/app/views/CommandPaletteDialog.h/.cpp` (searchable `Ctrl+K` / `Cmd+K` modal overlay with category pills, fuzzy title match highlighting, and live shortcut badges), `src/app/views/ShortcutsPage.h/.cpp` (`Setup > Shortcuts` editor with filter/scope boxes, live `"Rebind..."` key capture, live conflict warning banner, per-action `"Reset"`, and `"Reset All to Defaults"`).
-- **MODIFIED:** `src/app/KeyMap.h/.cpp` (customizable override layer with `detectConflict`, `setOverride`, `clearOverride`, `resetAllOverrides`, JSON `shortcuts.json` persistence, `Action::commandPalette` on `Ctrl+K`/`Cmd+K`, and fuzzy palette search/ranking engine), `src/app/SetupSettings.h/.cpp` (`shortcutsOverridesFile()`), `src/app/views/SetupWindow.h/.cpp` (`Page::shortcuts` rail entry and `shortcutsChanged` hook), `src/app/views/TransportBar.h` (`refreshShortcuts()`), `src/app/MainComponent.h/.cpp` (`Ctrl+K` wiring, `View`/`Help > Command Palette...`, `Setup > Shortcuts...`, full command catalog dispatch), `src/app/CMakeLists.txt`, `tests/app/KeyMapTests.cpp` (`[bl-2][keys]`), `docs/DECISIONS.md` (`ADR-0182`), `docs/HANDOFF.md`.
-
-### 4.44 Backlog · BL-1 Send-Level Automation (`ADR-0181`, `feat/bl-1-send-automation`)
-
-- **MODIFIED:** `src/model/include/ms/model/Project.h`, `src/model/src/Project.cpp`, `src/model/src/AutomationClips.cpp`, `src/model/src/Routing.cpp` (`AutomationTarget::sendLevel`, `sendTarget` on `AutomationLane`/`AutomationClip`, validation, dB trim, pruning, and channel move/remove/retarget remapping), `src/app/ProjectFile.cpp` (`"sendLevel"` & `sendTarget` JSON round-trip), `src/engine-juce/include/ms/engine/ProjectPlayer.h`, `src/engine-juce/src/project/ProjectPlayer.cpp` (32-sample sub-block send evaluation, per-sample smoothed send gains, pre/post-fader + PDC-aligned send automation), `src/app/Studio.h/.cpp`, `src/app/StudioWorkflows.cpp`, `src/app/views/AutomationUi.h/.cpp`, `src/app/views/ArrangementView.h/.cpp`, `src/app/views/MixerView.cpp`, `src/app/views/RoutingView.cpp`, `src/assistant/src/SongTools.cpp`, `tests/model/AutomationTests.cpp`, `tests/app/ProjectFileTests.cpp`, `tests/app/ExportTests.cpp` (`[bl-1]`), `docs/DECISIONS.md` (`ADR-0181`), `docs/HANDOFF.md`.
+- **Verified (`feat/p2-4-poly-timestretch-and-async-refit` → `main` `d9d1c3c`, PR `#171`):** Pre-merge CI `49613454565` **7/7 PASS**.
 
 ### 4.42 Phase P2-5 · Out-of-Process Plugin Hosting Sandbox (`ADR-0179`, `feat/p2-5-plugin-sandbox`)
 
@@ -599,28 +586,46 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `src/engine-juce/include/ms/engine/PluginSandbox.h`, `src/engine-juce/src/plugins/PluginSandbox.cpp` — `SandboxedHostedPlugin` (`HostedPlugin` subclass), `loadPluginFileSandboxed(...)`, and `runPluginHostWorker(...)` implementing cross-platform `juce::ChildProcess` + `juce::NamedPipe` length-prefixed binary IPC (`Init`, `Prepare`, `Release`, `Process`, `SaveState`, `LoadState`, `GetParam`, `Shutdown`) for audio, sidechain, MIDI, `HostTransport`, wait-free parameter staging, and state blobs, with real-time crash isolation, bounded block watchdog timeout, clean silence fallback, `hasCrashed()`, `lastProcessCpuMicros()`, and single-shot `onCrash` callback.
   - `tests/engine/PluginSandboxTests.cpp` (`[p2-5][plugins][sandbox]`) — out-of-process `MSTestSine.clap` synthesis, param get/set, state save/load, CPU telemetry, `--crash-after-blocks 2` mid-stream crash isolation, `--hang-on-process` watchdog termination, `PluginPolicy` persistence, and `ProjectPlayer` sandbox integration.
 - **MODIFIED:** `src/engine-juce/CMakeLists.txt`, `src/engine-juce/include/ms/engine/PluginPolicy.h`, `src/engine-juce/src/plugins/PluginPolicy.cpp` (`sandboxThirdParty` persistence, `QuarantineReason::sandboxCrash`, `PluginLoadPolicy::sandboxThirdParty` / `sandboxHelperExe` / `onSandboxCrash`), `src/engine-juce/src/project/ProjectPlayer.cpp` (sandboxed third-party instrument & effect loading with clean fallback), `src/app/Main.cpp` (`--plugin-host-worker` entry point), `tests/engine/ProbeHelper.cpp` (`--plugin-host-worker`, `--crash-after-blocks`, `--hang-on-process`), `src/app/Studio.h/.cpp` (`isSandboxThirdParty`, `setSandboxThirdParty`, auto-quarantine on sandbox crash), `src/app/views/ThirdPartyPluginsPage.h/.cpp` (`"Isolate third-party plugins in sandbox process (crash protection)"` checkbox), `tests/CMakeLists.txt`, `docs/DECISIONS.md` (`ADR-0179`), `docs/HANDOFF.md`.
+- **Verified (`feat/p2-5-plugin-sandbox` → `main` `d3566f1`, PR `#174`):** Pre-merge CI `49620759801` **7/7 PASS**.
 
-### 4.47 BL-4 · Interactive Song Map (`ADR-0184`, `feat/bl-4-interactive-song-map`)
+### 4.43 Phase P2-6 · Code-Signed & Notarized Release Pipeline (`ADR-0180`, `feat/p2-6-code-signing-pipeline`)
 
-- **MODIFIED:** `src/model/include/ms/model/Arrangements.h`, `src/model/src/Arrangements.cpp` (`SongSection`, `songSections`, atomic `duplicateSection` & `moveSection` across clips, chords, lyrics, tempo points, key changes, markers, and automation), `src/app/Studio.h`, `src/app/Studio.cpp` (1-undo-step `moveSongSection` and `duplicateSongSection`), `src/app/views/ArrangementView.h`, `src/app/views/ArrangementView.cpp` (`ArrangementView::SongMapStrip` above the ruler with click-to-jump, horizontal drag-to-reorder boundary indicator, and right-click duplicate/move/loop menu), `tests/model/ArrangementsTests.cpp` (`[bl-4][arrangements]`), `docs/DECISIONS.md` (`ADR-0184`), `docs/HANDOFF.md`.
+- **ADDED:** `packaging/macos/entitlements.plist` — minimal macOS Hardened Runtime entitlements for DAW audio input (`com.apple.security.device.audio-input`) and third-party VST3/AU/CLAP/LV2 plugin hosting (`com.apple.security.cs.disable-library-validation`), linted on every macOS CI build via `plutil -lint`.
+- **MODIFIED:** `.github/workflows/ci.yml` (secret-gated Windows Authenticode signing via `signtool.exe` + SHA-256 + RFC 3161 `http://timestamp.digicert.com` + `signtool verify /pa /v` + `finally {}` zero-wipe/delete for both `Music Studio.exe` and `MusicStudio-Windows-Setup.exe`; secret-gated macOS Developer ID Hardened Runtime signing, `xcrun notarytool submit --wait`, `xcrun stapler staple`, `spctl --assess --type execute -vv`, ephemeral keychain `EXIT` trap cleanup, and clean ad-hoc fallback when secrets are absent), `docs/BUILDING.md` (secrets table, fallback rules, security hygiene, and local dry-run instructions), `docs/DECISIONS.md` (`ADR-0180`), `docs/HANDOFF.md`.
+- **Verified (`feat/p2-6-code-signing-pipeline` → `main` `008e5d3`, PR `#172`):** Pre-merge CI `49616791833` **7/7 PASS**.
+
+### 4.44 Backlog · BL-1 Send-Level Automation (`ADR-0181`, `feat/bl-1-send-automation`)
+
+- **MODIFIED:** `src/model/include/ms/model/Project.h`, `src/model/src/Project.cpp`, `src/model/src/AutomationClips.cpp`, `src/model/src/Routing.cpp` (`AutomationTarget::sendLevel`, `sendTarget` on `AutomationLane`/`AutomationClip`, validation, dB trim, pruning, and channel move/remove/retarget remapping), `src/app/ProjectFile.cpp` (`"sendLevel"` & `sendTarget` JSON round-trip), `src/engine-juce/include/ms/engine/ProjectPlayer.h`, `src/engine-juce/src/project/ProjectPlayer.cpp` (32-sample sub-block send evaluation, per-sample smoothed send gains, pre/post-fader + PDC-aligned send automation), `src/app/Studio.h/.cpp`, `src/app/StudioWorkflows.cpp`, `src/app/views/AutomationUi.h/.cpp`, `src/app/views/ArrangementView.h/.cpp`, `src/app/views/MixerView.cpp`, `src/app/views/RoutingView.cpp`, `src/assistant/src/SongTools.cpp`, `tests/model/AutomationTests.cpp`, `tests/app/ProjectFileTests.cpp`, `tests/app/ExportTests.cpp` (`[bl-1]`), `docs/DECISIONS.md` (`ADR-0181`), `docs/HANDOFF.md`.
+- **Verified (`feat/bl-1-send-automation` → `main` `25e6108`, PR `#173`):** Pre-merge CI `49620698412` **7/7 PASS**.
+
+### 4.45 BL-2 · Command Palette (`Ctrl+K`) & Keyboard Shortcut Editor (`ADR-0182`, `feat/bl-2-command-palette-shortcuts`)
+
+- **ADDED (4 files):** `src/app/views/CommandPaletteDialog.h/.cpp` (searchable `Ctrl+K` / `Cmd+K` modal overlay with category pills, fuzzy title match highlighting, and live shortcut badges), `src/app/views/ShortcutsPage.h/.cpp` (`Setup > Shortcuts` editor with filter/scope boxes, live `"Rebind..."` key capture, live conflict warning banner, per-action `"Reset"`, and `"Reset All to Defaults"`).
+- **MODIFIED:** `src/app/KeyMap.h/.cpp` (customizable override layer with `detectConflict`, `setOverride`, `clearOverride`, `resetAllOverrides`, JSON `shortcuts.json` persistence, `Action::commandPalette` on `Ctrl+K`/`Cmd+K`, and fuzzy palette search/ranking engine), `src/app/SetupSettings.h/.cpp` (`shortcutsOverridesFile()`), `src/app/views/SetupWindow.h/.cpp` (`Page::shortcuts` rail entry and `shortcutsChanged` hook), `src/app/views/TransportBar.h` (`refreshShortcuts()`), `src/app/MainComponent.h/.cpp` (`Ctrl+K` wiring, `View`/`Help > Command Palette...`, `Setup > Shortcuts...`, full command catalog dispatch), `src/app/CMakeLists.txt`, `tests/app/KeyMapTests.cpp` (`[bl-2][keys]`), `docs/DECISIONS.md` (`ADR-0182`), `docs/HANDOFF.md`.
+- **Verified (`feat/bl-2-command-palette-shortcuts` → `main` `323ad8b`, PR `#175`):** Pre-merge CI `49620825102` **7/7 PASS**.
 
 ### 4.46 Backlog · BL-3 Mix Snapshots (`ADR-0183`, `feat/bl-3-mix-snapshots`)
 
 - **MODIFIED:** `src/model/include/ms/model/Project.h`, `src/model/src/Project.cpp`, `src/model/src/Routing.cpp` (`MixSnapshotSend`, `MixSnapshotChannel`, `MixSnapshot`, `Project::mixSnapshots`, `captureMixSnapshot`, `applyMixSnapshot`, channel move/remove remapping), `src/app/ProjectFile.cpp` (`mixSnapshots` JSON persistence with backward-compatible empty omission), `src/app/Studio.h`, `src/app/StudioWorkflows.cpp` (1-undo-step `captureMixSnapshot`, `recallMixSnapshot`, `renameMixSnapshot`, `deleteMixSnapshot`), `src/app/views/MixerView.h/.cpp` (Mixer header **Snapshots** button & A/B recall/capture/rename/delete menu), `tests/model/ProjectTests.cpp`, `tests/app/ProjectFileTests.cpp`, `tests/app/ExportTests.cpp` (`[bl-3]`), `docs/DECISIONS.md` (`ADR-0183`), `docs/HANDOFF.md`.
+- **Verified (`feat/bl-3-mix-snapshots` → `main` `5520b72`, PR `#177`):** Local `965/965` CTest PASS; pre-merge CI `49628365517` **7/7 PASS**.
+
+### 4.47 BL-4 · Interactive Song Map (`ADR-0184`, `feat/bl-4-interactive-song-map`)
+
+- **MODIFIED:** `src/model/include/ms/model/Arrangements.h`, `src/model/src/Arrangements.cpp` (`SongSection`, `songSections`, atomic `duplicateSection` & `moveSection` across clips, chords, lyrics, tempo points, key changes, markers, and automation), `src/app/Studio.h`, `src/app/Studio.cpp` (1-undo-step `moveSongSection` and `duplicateSongSection`), `src/app/views/ArrangementView.h`, `src/app/views/ArrangementView.cpp` (`ArrangementView::SongMapStrip` above the ruler with click-to-jump, horizontal drag-to-reorder boundary indicator, and right-click duplicate/move/loop menu), `tests/model/ArrangementsTests.cpp` (`[bl-4][arrangements]`), `docs/DECISIONS.md` (`ADR-0184`), `docs/HANDOFF.md`.
+- **Verified (`feat/bl-4-interactive-song-map` → `main` `5e49f0c`, PR `#176`):** Local `953/953` CTest PASS; pre-merge CI `49623966816` **7/7 PASS**.
 
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)
 
-### Step 1 — Next Architectural Phase (Phase P2 — All Milestones 1–5 Complete!)
-1. **Milestones 1 through 5 (including 5A–5D) are 100% complete.** Next strategic phase is **Phase P2 (Next-Gen DAW Architecture)** listed below:
-- **Phase P2 (Next-Gen DAW Architecture):**
-  1. Isolated **Control Room / Monitor Bus** (Room-EQ, Dim/Mono/A-B-C speaker switching, Cue mixes isolated from Master export).
-  2. **Out-of-Process Plugin Hosting Sandbox** (crash-isolated VST3/CLAP audio bridge).
-  3. **Non-Destructive Per-Item (Clip) FX Chains** with tail handling.
-  4. **Pro-Grade Polyphonic Time-Stretch & Async Tempo Refit** (`M4`, `M11`).
-  5. **Sample-Accurate Hardware MIDI Timestamps & Articulation PDC Negative-Delay Lookahead** (`M6`, `M8`).
-  6. **Code-Signed & Notarized Release Pipeline**.
+### Step 1 — Phase 3, Phase P2 (`P2-1`..`P2-6`) & Backlog (`BL-1`..`BL-4`) 100% Complete!
+1. **Completed Waves on `main` (`5520b72`):**
+   - **Milestones 1–5** (including `5A`–`5D`), **Pre-P2** (`37/37` `"Mr "` built-ins, Third-Party Plugins Manager), **Batches A–C** (`F01`–`F14`), **Production Fixes (`FIX-01`, `FIX-02`)**, **Phase 3 · Recording & Alignment** (`P3-F01`, `P3-D02`, `P3-F02`, `P3-E03`, `P3-D01`), **Phase P2 · Next-Gen DAW Architecture** (`P2-1` Control Room, `P2-2` Per-Item Clip FX, `P2-3` Sample-Accurate MIDI & Articulation PDC, `P2-4` Polyphonic Time-Stretch & Async Tempo Refit, `P2-5` Out-of-Process Plugin Sandbox, `P2-6` Secret-Gated Code-Signed & Notarized Release Pipeline), and **Backlog** (`BL-1` Send-Level Automation, `BL-2` Command Palette & Shortcut Editor, `BL-3` Mix Snapshots, `BL-4` Interactive Song Map) are all **100% merged and verified with 7/7 CI green**.
+2. **Next Actionable Steps:**
+   1. **Reviewable SemVer `v0.2.0` Release Approval & Tag:** Run `node scripts/propose-release.mjs --json` (`0.1.0 -> 0.2.0`, `bump: "minor"`). Upon maintainer approval of the `v0.2.0` release proposal (and triage of pre-Conventional-Commit history), apply the `VERSION 0.2.0` bump in `CMakeLists.txt` and push annotated tag `v0.2.0` to trigger the CI `publish-version` job (`ADR-0110`, `ADR-0169`).
+   2. **Optional `P2-6` Code-Signing & Notarization Secrets Activation:** Populate the eight optional GitHub Actions repository secrets (`WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD`, and the six Apple Developer ID / notarization secrets documented in `docs/BUILDING.md`) to activate production Windows Authenticode and macOS notarized downloads automatically (`ADR-0180`).
+   3. **Future Architectural Enhancement:** Out-of-process native plugin GUI embedding (`createEditor()` for sandboxed third-party plugins, explicitly deferred from `ADR-0179`).
 - **Closed Superseded PRs:**
   - **PR #54** (`claude/qa-stems-session`) closed as superseded (mixer expanded to 125+1 via `ADR-0069`, true-peak limiter and disk streaming already landed on `main`; remote branch deleted).
 
