@@ -66,7 +66,7 @@ add_executable(ms_songfile_tests
     app/SampleLibraryFileTests.cpp
     app/StageTemplatesTests.cpp
     app/EffectPresetsTests.cpp)
-target_link_libraries(ms_songfile_tests PRIVATE ms_songfile ms_guides ms_chains Catch2::Catch2WithMain)
+target_link_libraries(ms_songfile_tests PRIVATE ms_songfile ms_guides ms_chains ms_browser Catch2::Catch2WithMain)
 catch_discover_tests(ms_songfile_tests)
 
 # Test plugins (not shipped).

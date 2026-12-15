@@ -87,4 +87,52 @@ namespace ms::app::sampleLibrary
         std::atomic<bool> done { false };
         mutable std::mutex lock;
     };
+
+    /** Outcome of a background similarity search (ADR-0158). */
+    struct SimilarityResult
+    {
+        Library updatedLibrary;
+        juce::File targetFile;
+        std::optional<model::samples::Features> targetFeatures;
+        std::vector<model::samples::SimilarMatch> matches;
+        juce::String error;
+        bool cancelled = false;
+    };
+
+    /** Background job that analyses `target` and ranks acoustically similar local audio files
+        across `roots`, reusing cached descriptors for unchanged files and invalidating changed
+        ones (ADR-0158). Runs at low priority off the audio thread and supports cooperative cancel. */
+    class SimilarityJob final : private juce::Thread
+    {
+    public:
+        SimilarityJob (juce::File target, juce::Array<juce::File> roots, Library previous,
+                       int maxFiles = 20000, int maxResults = 200);
+        ~SimilarityJob() override;
+
+        void begin() { startThread (juce::Thread::Priority::low); }
+        void cancel()
+        {
+            cancelRequested.store (true);
+            signalThreadShouldExit();
+        }
+        [[nodiscard]] bool finished() const noexcept { return done.load(); }
+        /** "Analysing similar sounds: 42 of 300". */
+        [[nodiscard]] juce::String status() const;
+        /** Call once, after finished(). */
+        [[nodiscard]] SimilarityResult take();
+
+    private:
+        void run() override;
+        [[nodiscard]] bool cancelledNow() const noexcept { return cancelRequested.load() || threadShouldExit(); }
+
+        juce::File target;
+        juce::Array<juce::File> roots;
+        Library previous;
+        int maxFiles, maxResults;
+        SimilarityResult result;
+        std::atomic<int> total { 0 }, progress { 0 };
+        std::atomic<bool> cancelRequested { false };
+        std::atomic<bool> done { false };
+        mutable std::mutex lock;
+    };
 }

@@ -259,6 +259,7 @@ namespace ms::app
             retestThread.reset();
         }
         sampleScanner.reset();
+        similarityJob.reset();
         if (isRecording())
             audio.stopRecording();
         audio.closeDevice();
@@ -2167,8 +2168,130 @@ namespace ms::app
     void Studio::setSampleLibraryInMemory (sampleLibrary::Library lib)
     {
         stopSampleScan();
+        similarityJob.reset();
         samplesInMemory = true;
         samples = std::move (lib);
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    // Find similar sounds (ADR-0158) -------------------------------------------------------
+    void Studio::findSimilarSamples (const juce::File& target)
+    {
+        if (similarityJob != nullptr)
+        {
+            similarityJob->cancel();
+            similarityJob.reset();
+        }
+        similarTarget = target;
+        similarActive = true;
+        similarResults.clear();
+        similarErrorText.clear();
+
+        if (! target.existsAsFile())
+        {
+            similarErrorText = "Source file is missing: " + target.getFileName();
+            setMessage (similarErrorText);
+            listeners.call ([] (Listener& l) { l.libraryChanged(); });
+            return;
+        }
+
+        auto roots = sampleFolders();
+        roots.addIfNotAlreadyThere (recordingsFolder());
+        const auto parent = target.getParentDirectory();
+        if (parent.isDirectory())
+        {
+            bool covered = false;
+            for (const auto& r : roots)
+                if (target.isAChildOf (r) || parent == r)
+                {
+                    covered = true;
+                    break;
+                }
+            if (! covered)
+                roots.addIfNotAlreadyThere (parent);
+        }
+
+        similarityJob = std::make_unique<sampleLibrary::SimilarityJob> (target, roots, samples);
+        similarityJob->begin();
+        setMessage ("Finding similar sounds for " + target.getFileName() + "...");
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    void Studio::cancelSimilarSearch()
+    {
+        if (similarityJob == nullptr)
+            return;
+        similarityJob->cancel();
+        similarityJob.reset();
+        similarActive = false;
+        similarResults.clear();
+        similarErrorText.clear();
+        similarTarget = juce::File();
+        setMessage ("Cancelled similar sound search.");
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    void Studio::clearSimilarSearch()
+    {
+        if (similarityJob != nullptr)
+        {
+            similarityJob->cancel();
+            similarityJob.reset();
+        }
+        similarActive = false;
+        similarResults.clear();
+        similarErrorText.clear();
+        similarTarget = juce::File();
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    juce::String Studio::similarSearchStatus() const
+    {
+        return similarityJob != nullptr ? similarityJob->status() : juce::String();
+    }
+
+    void Studio::pollSimilarSearch()
+    {
+        if (similarityJob == nullptr || ! similarityJob->finished())
+            return;
+        auto res = similarityJob->take();
+        similarityJob.reset();
+        if (res.cancelled)
+            return;
+
+        // Keep any category corrections the user made while the search was running.
+        for (const auto& [path, e] : samples.entries())
+            if (e.source == model::samples::Source::user)
+                if (const auto* now = res.updatedLibrary.find (juce::String::fromUTF8 (path.c_str()));
+                    now != nullptr && now->source != model::samples::Source::user)
+                    (void) res.updatedLibrary.correct (juce::String::fromUTF8 (path.c_str()), e.category);
+
+        samples = std::move (res.updatedLibrary);
+        if (! samplesInMemory && ! samples.save (sampleLibraryFile()))
+            setMessage ("Could not save the sample library to " + sampleLibraryFile().getFullPathName());
+
+        similarResults = std::move (res.matches);
+        similarErrorText = res.error;
+        if (similarErrorText.isNotEmpty())
+            setMessage (similarErrorText);
+        else
+            setMessage ("Found " + juce::String (static_cast<int> (similarResults.size()))
+                        + (similarResults.size() == 1 ? " similar sound for " : " similar sounds for ")
+                        + similarTarget.getFileName() + ".");
+        listeners.call ([] (Listener& l) { l.libraryChanged(); });
+    }
+
+    void Studio::setSimilarResultsInMemory (const juce::File& target, std::vector<model::samples::SimilarMatch> matches)
+    {
+        if (similarityJob != nullptr)
+        {
+            similarityJob->cancel();
+            similarityJob.reset();
+        }
+        similarTarget = target;
+        similarResults = std::move (matches);
+        similarErrorText.clear();
+        similarActive = true;
         listeners.call ([] (Listener& l) { l.libraryChanged(); });
     }
 
@@ -3140,6 +3263,7 @@ namespace ms::app
         pollLooper();
         pollAutomation();
         pollSampleScan();
+        pollSimilarSearch();
         drainScoreLog();
         (void) liftTypedKeys();
         if (isRecording())

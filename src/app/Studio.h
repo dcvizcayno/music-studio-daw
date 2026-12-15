@@ -703,6 +703,22 @@ namespace ms::app
         /** The folders the sample scan looks in. */
         [[nodiscard]] juce::Array<juce::File> sampleFolders() const;
 
+        // Find similar sounds (ADR-0158)
+        /** Starts a background similarity search for `target` across the user's sample folders. */
+        void findSimilarSamples (const juce::File& target);
+        /** Cancels a running similarity search and leaves existing library/tags untouched. */
+        void cancelSimilarSearch();
+        /** Leaves similar-results mode in the browser. */
+        void clearSimilarSearch();
+        [[nodiscard]] bool isSearchingSimilar() const noexcept { return similarityJob != nullptr; }
+        [[nodiscard]] bool hasSimilarMode() const noexcept { return similarActive; }
+        [[nodiscard]] juce::String similarSearchStatus() const;
+        [[nodiscard]] const juce::File& similarTargetFile() const noexcept { return similarTarget; }
+        [[nodiscard]] const std::vector<model::samples::SimilarMatch>& similarMatches() const noexcept { return similarResults; }
+        [[nodiscard]] const juce::String& similarError() const noexcept { return similarErrorText; }
+        /** Populates similar-sound results without scanning disk (screenshots and UI tests). */
+        void setSimilarResultsInMemory (const juce::File& target, std::vector<model::samples::SimilarMatch> matches);
+
         // Signal chains and default buses (ADR-0093)
         [[nodiscard]] juce::File signalChainsFolder() const { return userLibraryFolder().getChildFile ("Signal chains"); }
         /** Reads the user's chains file (or the built-in one); problems go to the log and status bar. */
@@ -729,9 +745,15 @@ namespace ms::app
     private:
         [[nodiscard]] static juce::File sampleLibraryFile();
         void pollSampleScan();
+        void pollSimilarSearch();
         sampleLibrary::Library samples;
         std::unique_ptr<sampleLibrary::Scanner> sampleScanner;
         bool samplesInMemory = false;
+        std::unique_ptr<sampleLibrary::SimilarityJob> similarityJob;
+        bool similarActive = false;
+        juce::File similarTarget;
+        std::vector<model::samples::SimilarMatch> similarResults;
+        juce::String similarErrorText;
 
         model::chains::ChainSet chainSet;
         bool autoChains = true;

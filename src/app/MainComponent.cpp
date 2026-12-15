@@ -4821,6 +4821,62 @@ namespace ms::app
             studio.changed();
         }
 
+        // F08 · Find Similar Sounds (ADR-0158): Sample Browser ranked similarity results with % badges and category filter.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto tabBefore = browser.tab();
+            const auto browserOpenBefore = browserVisible;
+            const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ms-f08-shot-samples");
+            (void) tempDir.deleteRecursively();
+            (void) tempDir.createDirectory();
+            auto touchWav = [&tempDir] (const juce::String& name)
+            {
+                const auto f = tempDir.getChildFile (name);
+                (void) f.replaceWithText ("RIFF");
+                return f;
+            };
+            const auto target = touchWav ("Snare_Tight_Dry_01.wav");
+            const auto m1 = touchWav ("Snare_Punch_Quiet.wav");
+            const auto m2 = touchWav ("Snare_Acoustic_Crack.wav");
+            const auto m3 = touchWav ("Clap_Tight_Layer.wav");
+            const auto m4 = touchWav ("Rimshot_Studio_03.wav");
+            const auto m5 = touchWav ("Kick_Punch_909.wav");
+
+            std::vector<model::samples::SimilarMatch> matches {
+                { m1.getFullPathName().toStdString(), model::samples::Category::snare, 0.99, 0.45, { "tight" }, -1 },
+                { m2.getFullPathName().toStdString(), model::samples::Category::snare, 0.92, 0.48, { "tight" }, -1 },
+                { m3.getFullPathName().toStdString(), model::samples::Category::clap, 0.81, 0.36, {}, -1 },
+                { m4.getFullPathName().toStdString(), model::samples::Category::snare, 0.76, 0.22, { "rim" }, -1 },
+                { m5.getFullPathName().toStdString(), model::samples::Category::kick, 0.41, 0.52, { "909" }, 36 }
+            };
+
+            if (! browserVisible)
+            {
+                browserVisible = true;
+                browser.setVisible (true);
+                resized();
+            }
+            browser.setTab (BrowserPanel::Tab::samples);
+            studio.setSimilarResultsInMemory (target, std::move (matches));
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                shoot (juce::String ("116-find-similar-sounds-") + id);
+            }
+
+            studio.clearSimilarSearch();
+            browser.setTab (tabBefore);
+            if (browserVisible != browserOpenBefore)
+            {
+                browserVisible = browserOpenBefore;
+                browser.setVisible (browserVisible);
+                resized();
+            }
+            (void) tempDir.deleteRecursively();
+            setLook (lookBefore, false);
+        }
+
         if (offline)
             player.stop();
     }

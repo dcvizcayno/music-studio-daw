@@ -226,3 +226,84 @@ TEST_CASE ("Sample library: category ids round-trip", "[samples]")
     CHECK (samples::sourceFromString ("user") == samples::Source::user);
     CHECK (samples::sourceFromString ("??") == samples::Source::sound);
 }
+
+TEST_CASE ("Sample library: F08 gain-scaled snares outrank kicks and cymbals regardless of filenames", "[samples][f08]")
+{
+    const auto baseSnare = noiseHit (1500.0, true, 14.0, 0.5, 190.0, 0.4);
+    auto scaledDown = baseSnare;
+    auto scaledUp = baseSnare;
+    const float downGain = static_cast<float> (std::pow (10.0, -9.0 / 20.0));
+    const float upGain = static_cast<float> (std::pow (10.0, 3.0 / 20.0));
+    for (auto& s : scaledDown) s *= downGain;
+    for (auto& s : scaledUp) s *= upGain;
+
+    const auto fTarget = featuresOf (baseSnare);
+    const auto fQuietSnare = featuresOf (scaledDown);
+    const auto fLoudSnare = featuresOf (scaledUp);
+    const auto fKick = featuresOf (kick (50.0, 7.0, 0.2, 0.8));
+    const auto fCymbal = featuresOf (noiseHit (7500.0, true, 3.5, 1.4));
+
+    // Strictly gain-invariant descriptors and similarity scores.
+    CHECK (samples::similarityScore (fTarget, fQuietSnare) > 0.99);
+    CHECK (samples::similarityScore (fTarget, fLoudSnare) > 0.99);
+    CHECK (samples::similarityScore (fTarget, fQuietSnare) > samples::similarityScore (fTarget, fKick) + 0.2);
+    CHECK (samples::similarityScore (fTarget, fQuietSnare) > samples::similarityScore (fTarget, fCymbal) + 0.2);
+
+    auto makeEntry = [] (const std::string& randomPath, const samples::Features& f)
+    {
+        samples::Entry e;
+        e.path = randomPath;
+        e.analysed = true;
+        samples::classify (e, f);
+        return e;
+    };
+
+    // Randomized filenames with zero category hints.
+    std::vector<samples::Entry> library {
+        makeEntry ("/tmp/x7q9_alpha.wav", fTarget),
+        makeEntry ("/tmp/m2p4_beta.wav", fKick),
+        makeEntry ("/tmp/z8k1_gamma.wav", fQuietSnare),
+        makeEntry ("/tmp/q3r5_delta.wav", fCymbal),
+        makeEntry ("/tmp/w9t2_epsilon.wav", fLoudSnare)
+    };
+
+    const auto ranked = samples::findSimilar (fTarget, library, "/tmp/x7q9_alpha.wav");
+    REQUIRE (ranked.size() == 4);
+    // Both gain-scaled snare copies rank #1 and #2 ahead of kick and cymbal.
+    const bool topTwoAreSnares =
+        ((ranked[0].path == "/tmp/z8k1_gamma.wav" && ranked[1].path == "/tmp/w9t2_epsilon.wav")
+         || (ranked[0].path == "/tmp/w9t2_epsilon.wav" && ranked[1].path == "/tmp/z8k1_gamma.wav"));
+    CHECK (topTwoAreSnares);
+    CHECK (ranked[0].score > 0.99);
+    CHECK (ranked[1].score > 0.99);
+    CHECK (ranked[1].score > ranked[2].score);
+
+    // Category filter returns only matching category.
+    samples::SimilarOptions onlyKicks;
+    onlyKicks.categoryFilter = Category::kick;
+    const auto kicks = samples::findSimilar (fTarget, library, "/tmp/x7q9_alpha.wav", onlyKicks);
+    REQUIRE (kicks.size() == 1);
+    CHECK (kicks[0].path == "/tmp/m2p4_beta.wav");
+
+    // Large library (1,000 entries) ranks deterministically and enforces maxResults.
+    std::vector<samples::Entry> largeLib;
+    largeLib.reserve (1000);
+    for (int i = 0; i < 1000; ++i)
+    {
+        samples::Features f = (i == 777) ? fQuietSnare : (i % 2 == 0 ? fKick : fCymbal);
+        f.brightHz += static_cast<double> (i % 17) * 5.0;
+        samples::Entry e;
+        e.path = "/pool/snd_" + std::to_string (i) + ".wav";
+        e.analysed = true;
+        samples::classify (e, f);
+        largeLib.push_back (std::move (e));
+    }
+    samples::SimilarOptions top25;
+    top25.maxResults = 25;
+    const auto largeRanked = samples::findSimilar (fTarget, largeLib, {}, top25);
+    REQUIRE (largeRanked.size() == 25);
+    CHECK (largeRanked[0].path == "/pool/snd_777.wav");
+    CHECK (largeRanked[0].score > 0.95);
+    for (size_t i = 1; i < largeRanked.size(); ++i)
+        CHECK (largeRanked[i - 1].score >= largeRanked[i].score);
+}
