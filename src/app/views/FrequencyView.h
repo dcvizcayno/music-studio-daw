@@ -2,6 +2,7 @@
 
 #include "ViewUtils.h"
 
+#include <ms/dsp/SingleCycleScope.h>
 #include <ms/dsp/StudioEq.h>
 #include <ms/model/Frequency.h>
 
@@ -39,6 +40,13 @@ namespace ms::app
 
         /** Shows this spectrum until playback brings a live one (screenshots and tests). */
         void holdSpectrum (const std::vector<float>& mono, double sampleRate);
+        /** Single-Cycle Scope controls and deterministic hold hook (ADR-0162). */
+        void setScopeVisible (bool visible);
+        [[nodiscard]] bool isScopeVisible() const noexcept { return scopeVisible; }
+        void setScopeAveraging (bool on);
+        void setScopeCompareBeforeAfter (bool on);
+        void holdScope (const std::vector<float>& preMono, const std::vector<float>& postMono, double sampleRate);
+        [[nodiscard]] const dsp::scope::PairResult& scopeResult() const noexcept { return scopePair; }
         /** Looks for clashes with the selected channel in the background; waitForClashes blocks. */
         void findClashes();
         void waitForClashes();
@@ -70,20 +78,32 @@ namespace ms::app
         [[nodiscard]] int handleAt (juce::Point<float>) const;
         [[nodiscard]] juce::String handleName (int handle) const;
         [[nodiscard]] juce::Rectangle<float> plotArea() const;
+        [[nodiscard]] juce::Rectangle<float> scopeArea() const;
         void setParam (int index, float value);
         void paintPlot (juce::Graphics&, juce::Rectangle<float>);
+        void paintScope (juce::Graphics&, juce::Rectangle<float>);
         void paintSide (juce::Graphics&, juce::Rectangle<int>);
+        void refreshScopeFromHeld();
         void applyClashDip();
 
         Studio& studio;
         juce::TextButton addButton { "Add Studio EQ" }, bypassButton { "EQ on" }, lowCutButton { "Use low cut" },
                          clashButton { "Find clashes" }, dipButton { "Apply dip" },
-                         presetsButton { "Presets" };
+                         presetsButton { "Presets" },
+                         scopeToggleButton { "Scope" }, scopeAvgButton { "Avg 4x" }, scopeCompareButton { "Before / After" };
 
         std::vector<float> spectrumDb;     ///< one level per plot point, smoothed
         double spectrumRate = 48000.0;
         bool spectrumLive = false;
         int spectrumFor = -2;              ///< the channel the shown spectrum belongs to
+
+        bool scopeVisible = false;
+        bool scopeAveraging = false;
+        bool scopeCompareBeforeAfter = true;
+        dsp::scope::PairResult scopePair;
+        std::vector<float> heldPreMono;
+        std::vector<float> heldPostMono;
+        double heldScopeRate = 48000.0;
 
         std::shared_ptr<Job> job;
         std::vector<model::frequency::Clash> clashes;

@@ -107,7 +107,21 @@ namespace ms::app
             if (const auto* e = studioEq())
                 EffectPresetView::open (studio, e->id, presetsButton);
         };
-        for (auto* b : { &addButton, &bypassButton, &lowCutButton, &clashButton, &dipButton, &presetsButton })
+        scopeToggleButton.setClickingTogglesState (true);
+        scopeToggleButton.setTooltip ("Show or hide the pitch-locked Single-Cycle Scope (read-only off-audio-thread analysis)");
+        scopeToggleButton.onClick = [this] { setScopeVisible (scopeToggleButton.getToggleState()); };
+
+        scopeAvgButton.setClickingTogglesState (true);
+        scopeAvgButton.setTooltip ("Average up to 4 consecutive cycles to smooth noise while inspecting waveform shape");
+        scopeAvgButton.onClick = [this] { setScopeAveraging (scopeAvgButton.getToggleState()); };
+
+        scopeCompareButton.setClickingTogglesState (true);
+        scopeCompareButton.setToggleState (scopeCompareBeforeAfter, juce::dontSendNotification);
+        scopeCompareButton.setTooltip ("Overlay the pre-FX (Before) waveform behind the post-FX (After) waveform");
+        scopeCompareButton.onClick = [this] { setScopeCompareBeforeAfter (scopeCompareButton.getToggleState()); };
+
+        for (auto* b : { &addButton, &bypassButton, &lowCutButton, &clashButton, &dipButton, &presetsButton,
+                         &scopeToggleButton, &scopeAvgButton, &scopeCompareButton })
             addAndMakeVisible (b);
         studio.addListener (this);
     }
@@ -162,9 +176,20 @@ namespace ms::app
     }
 
     // ---------------------------------------------------------------------------------
+    juce::Rectangle<float> FrequencyView::scopeArea() const
+    {
+        if (! scopeVisible)
+            return {};
+        auto r = getLocalBounds().withTrimmedRight (sideWidth).reduced (space::lg, space::md).toFloat();
+        const float h = std::clamp (r.getHeight() * 0.42f, 128.0f, 204.0f);
+        return r.removeFromBottom (h);
+    }
+
     juce::Rectangle<float> FrequencyView::plotArea() const
     {
         auto r = getLocalBounds().withTrimmedRight (sideWidth).reduced (space::lg, space::md).toFloat();
+        if (scopeVisible)
+            r.removeFromBottom (scopeArea().getHeight() + static_cast<float> (space::sm));
         r.removeFromTop (static_cast<float> (zoneRow));
         r.removeFromBottom (static_cast<float> (bandRow + freqRow));
         r.removeFromRight (static_cast<float> (gainGutter));   // the EQ's dB labels
@@ -244,7 +269,9 @@ namespace ms::app
     void FrequencyView::resized()
     {
         auto side = getLocalBounds().removeFromRight (sideWidth).reduced (space::md);
-        side.removeFromTop (46);
+        auto topRight = side.removeFromTop (24);
+        scopeToggleButton.setBounds (topRight.removeFromRight (64));
+        side.removeFromTop (22);
         auto rowA = side.removeFromTop (size::controlHeight);
         addButton.setBounds (rowA);
         bypassButton.setBounds (rowA.removeFromLeft (84));
@@ -255,6 +282,14 @@ namespace ms::app
         side.removeFromTop (10);
         clashButton.setBounds (side.removeFromTop (24).removeFromRight (104));
         dipButton.setBounds (side.removeFromBottom (size::controlHeight));
+
+        if (scopeVisible)
+        {
+            auto hdr = scopeArea().toNearestInt().reduced (8, 5).removeFromTop (22);
+            scopeCompareButton.setBounds (hdr.removeFromRight (104));
+            hdr.removeFromRight (6);
+            scopeAvgButton.setBounds (hdr.removeFromRight (66));
+        }
         refreshButtons();
     }
 
@@ -263,6 +298,12 @@ namespace ms::app
         const auto c = channel();
         const auto* e = studioEq();
         const auto onChannel = c > 0;
+        scopeToggleButton.setVisible (c >= 0);
+        scopeToggleButton.setToggleState (scopeVisible, juce::dontSendNotification);
+        scopeAvgButton.setVisible (scopeVisible && c >= 0);
+        scopeAvgButton.setToggleState (scopeAveraging, juce::dontSendNotification);
+        scopeCompareButton.setVisible (scopeVisible && c >= 0);
+        scopeCompareButton.setToggleState (scopeCompareBeforeAfter, juce::dontSendNotification);
         addButton.setVisible (onChannel && e == nullptr);
         bypassButton.setVisible (onChannel && e != nullptr);
         presetsButton.setVisible (onChannel && e != nullptr);
@@ -348,6 +389,55 @@ namespace ms::app
         repaint();
     }
 
+    void FrequencyView::setScopeVisible (bool visible)
+    {
+        if (scopeVisible == visible)
+            return;
+        scopeVisible = visible;
+        scopeToggleButton.setToggleState (scopeVisible, juce::dontSendNotification);
+        resized();
+        repaint();
+    }
+
+    void FrequencyView::setScopeAveraging (bool on)
+    {
+        scopeAveraging = on;
+        scopeAvgButton.setToggleState (scopeAveraging, juce::dontSendNotification);
+        refreshScopeFromHeld();
+        repaint();
+    }
+
+    void FrequencyView::setScopeCompareBeforeAfter (bool on)
+    {
+        scopeCompareBeforeAfter = on;
+        scopeCompareButton.setToggleState (scopeCompareBeforeAfter, juce::dontSendNotification);
+        repaint();
+    }
+
+    void FrequencyView::refreshScopeFromHeld()
+    {
+        if (heldPostMono.empty())
+            return;
+        dsp::scope::Options opt;
+        opt.averageCycles = scopeAveraging;
+        scopePair = dsp::scope::analyzePair (heldPreMono.empty() ? nullptr : heldPreMono.data(),
+                                             static_cast<int> (heldPreMono.size()),
+                                             heldPostMono.data(),
+                                             static_cast<int> (heldPostMono.size()),
+                                             heldScopeRate, opt);
+    }
+
+    void FrequencyView::holdScope (const std::vector<float>& preMono, const std::vector<float>& postMono, double sampleRate)
+    {
+        heldPreMono = preMono;
+        heldPostMono = postMono;
+        heldScopeRate = sampleRate > 0.0 ? sampleRate : 48000.0;
+        spectrumFor = channel();
+        spectrumLive = false;
+        refreshScopeFromHeld();
+        repaint();
+    }
+
     void FrequencyView::timerCallback()
     {
         if (job != nullptr)
@@ -395,14 +485,30 @@ namespace ms::app
         }
         if (studio.isPlaying() && spectrumFor >= 0)
         {
+            const double sr = studio.player().sampleRateInUse() > 0.0 ? studio.player().sampleRateInUse() : 48000.0;
             std::vector<float> mono (static_cast<size_t> (dsp::spectrum::fftSize));
             const auto n = studio.player().readSpectrum (mono.data(), static_cast<int> (mono.size()));
             if (n >= 1024)
             {
                 mono.resize (static_cast<size_t> (n));
-                takeSpectrum (mono, studio.player().sampleRateInUse() > 0.0 ? studio.player().sampleRateInUse() : 48000.0);
+                takeSpectrum (mono, sr);
                 spectrumLive = true;
                 repaint (plotArea().expanded (2.0f).toNearestInt());
+            }
+            if (scopeVisible)
+            {
+                std::vector<float> postScope (static_cast<size_t> (engine::ProjectPlayer::spectrumCapacity));
+                const int nPost = studio.player().readSpectrum (postScope.data(), static_cast<int> (postScope.size()));
+                std::vector<float> preScope (static_cast<size_t> (engine::ProjectPlayer::spectrumCapacity));
+                const int nPre = scopeCompareBeforeAfter
+                               ? studio.player().readPreSpectrum (preScope.data(), static_cast<int> (preScope.size()))
+                               : 0;
+                dsp::scope::Options opt;
+                opt.averageCycles = scopeAveraging;
+                scopePair = dsp::scope::analyzePair (nPre >= 64 ? preScope.data() : nullptr, nPre,
+                                                     nPost >= 64 ? postScope.data() : nullptr, nPost,
+                                                     sr, opt);
+                repaint (scopeArea().expanded (2.0f).toNearestInt());
             }
         }
         else if (spectrumLive)
@@ -632,11 +738,146 @@ namespace ms::app
     // ---------------------------------------------------------------------------------
     void FrequencyView::paint (juce::Graphics& g)
     {
+        g.fillAll (colour::panel);
         const auto area = getLocalBounds().withTrimmedRight (sideWidth).reduced (space::lg, space::md).toFloat();
         paintPlot (g, area);
+        if (scopeVisible)
+            paintScope (g, scopeArea());
         g.setColour (colour::hairline);
         g.fillRect (getWidth() - sideWidth, 0, 1, getHeight());
         paintSide (g, getLocalBounds().removeFromRight (sideWidth).reduced (space::md));
+    }
+
+    void FrequencyView::paintScope (juce::Graphics& g, juce::Rectangle<float> box)
+    {
+        if (box.getWidth() < 100.0f || box.getHeight() < 64.0f)
+            return;
+
+        const auto radius = currentLook().radiusSmall;
+        drawCard (g, box, colour::line, radius);
+
+        auto header = box.reduced (8.0f, 5.0f).removeFromTop (22.0f);
+        auto waveRect = box.reduced (10.0f, 8.0f);
+        waveRect.removeFromTop (24.0f);
+        waveRect.removeFromBottom (14.0f);
+
+        // Header title & pitch-lock status badge
+        g.setFont (font (type::caption, Weight::semibold));
+        g.setColour (colour::textFaint);
+        g.drawText ("SINGLE-CYCLE SCOPE", header.removeFromLeft (134.0f).toNearestInt(), juce::Justification::centredLeft, false);
+
+        const auto& after = scopePair.after;
+        juce::String badgeText;
+        juce::Colour badgeColour = colour::textDim;
+        if (after.state == dsp::scope::LockState::locked)
+        {
+            badgeText = juce::String (dsp::scope::formatPitchLabel (after.frequencyHz)) + "  |  Locked";
+            if (after.averagedCycles > 1)
+                badgeText += "  (" + juce::String (after.averagedCycles) + "x avg)";
+            badgeColour = colour::success;
+        }
+        else if (after.state == dsp::scope::LockState::unlocked)
+        {
+            badgeText = "Unlocked (noise / polyphonic)";
+            badgeColour = colour::warning;
+        }
+        else
+        {
+            badgeText = "Silent";
+            badgeColour = colour::textDim;
+        }
+
+        auto badgeArea = header.withTrimmedRight (184.0f);
+        g.setFont (monoFont (type::caption));
+        g.setColour (badgeColour);
+        g.drawText (badgeText, badgeArea.toNearestInt(), juce::Justification::centredLeft, true);
+
+        // Grid: center zero line, +-0.5 guidelines, quarter-cycle phase markers
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (waveRect, 3.0f);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (waveRect, 3.0f, 1.0f);
+
+        const float midY = waveRect.getCentreY();
+        const float halfH = waveRect.getHeight() * 0.44f;
+        g.setColour (colour::line);
+        g.fillRect (juce::Rectangle<float> (waveRect.getX() + 1.0f, midY, waveRect.getWidth() - 2.0f, 1.0f));
+        g.setColour (colour::hairline);
+        g.fillRect (juce::Rectangle<float> (waveRect.getX() + 1.0f, midY - halfH * 0.5f, waveRect.getWidth() - 2.0f, 1.0f));
+        g.fillRect (juce::Rectangle<float> (waveRect.getX() + 1.0f, midY + halfH * 0.5f, waveRect.getWidth() - 2.0f, 1.0f));
+
+        static constexpr std::array<const char*, 5> phaseLabels { "0", "90", "180", "270", "360 deg" };
+        g.setFont (monoFont (9.0f));
+        for (int q = 0; q <= 4; ++q)
+        {
+            const float x = waveRect.getX() + (static_cast<float> (q) * 0.25f) * waveRect.getWidth();
+            if (q > 0 && q < 4)
+            {
+                g.setColour (colour::hairline);
+                g.fillRect (juce::Rectangle<float> (x, waveRect.getY() + 1.0f, 1.0f, waveRect.getHeight() - 2.0f));
+            }
+            g.setColour (colour::textFaint);
+            const auto just = q == 0 ? juce::Justification::centredLeft
+                            : q == 4 ? juce::Justification::centredRight
+                                     : juce::Justification::centred;
+            const float lx = q == 0 ? x : (q == 4 ? x - 48.0f : x - 20.0f);
+            g.drawText (phaseLabels[static_cast<size_t> (q)],
+                        juce::Rectangle<float> (lx, waveRect.getBottom() + 1.0f, q == 4 ? 48.0f : 40.0f, 12.0f).toNearestInt(),
+                        just, false);
+        }
+
+        // Compute clean shared display scale (at least 0.25 so quiet signals stay readable without blowing up noise).
+        float scalePeak = std::max (0.25f, after.peak);
+        if (scopeCompareBeforeAfter && scopePair.hasBefore)
+            scalePeak = std::max (scalePeak, scopePair.before.peak);
+        scalePeak = std::min (scalePeak * 1.1f, 4.0f);
+
+        auto drawWave = [&] (const std::vector<float>& pts, juce::Colour col, float strokeWidth, bool dashed)
+        {
+            if (pts.size() < 2)
+                return;
+            juce::Path path;
+            for (size_t i = 0; i < pts.size(); ++i)
+            {
+                const float x = waveRect.getX() + (static_cast<float> (i) / static_cast<float> (pts.size() - 1)) * waveRect.getWidth();
+                const float norm = juce::jlimit (-1.05f, 1.05f, pts[i] / scalePeak);
+                const float y = midY - norm * halfH;
+                if (i == 0) path.startNewSubPath (x, y); else path.lineTo (x, y);
+            }
+            g.setColour (col);
+            if (dashed)
+            {
+                juce::Path dashedPath;
+                const float dashLengths[2] { 5.0f, 3.0f };
+                juce::PathStrokeType (strokeWidth).createDashedStroke (dashedPath, path, dashLengths, 2);
+                g.fillPath (dashedPath);
+            }
+            else
+            {
+                g.strokePath (path, juce::PathStrokeType (strokeWidth, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+        };
+
+        if (scopeCompareBeforeAfter && scopePair.hasBefore && scopePair.before.state != dsp::scope::LockState::silent)
+            drawWave (scopePair.before.cycle, colour::textDim.withAlpha (0.85f), 1.4f, true);
+
+        if (after.state != dsp::scope::LockState::silent)
+        {
+            const auto primaryCol = after.state == dsp::scope::LockState::locked ? colour::accent : colour::warning;
+            drawWave (after.cycle, primaryCol, 2.0f, false);
+        }
+
+        // Top-left legend inside wave box
+        auto leg = waveRect.reduced (6.0f, 3.0f).removeFromTop (14.0f);
+        g.setFont (font (type::caption));
+        if (scopeCompareBeforeAfter && scopePair.hasBefore)
+        {
+            g.setColour (colour::textDim);
+            g.drawText ("-- Before (pre-FX)", leg.removeFromLeft (112.0f).toNearestInt(), juce::Justification::centredLeft, false);
+        }
+        g.setColour (after.state == dsp::scope::LockState::unlocked ? colour::warning : colour::accent);
+        g.drawText (after.state == dsp::scope::LockState::unlocked ? "Raw window (unlocked)" : "After (post-FX)",
+                    leg.removeFromLeft (140.0f).toNearestInt(), juce::Justification::centredLeft, false);
     }
 
     void FrequencyView::paintPlot (juce::Graphics& g, juce::Rectangle<float> area)
@@ -859,7 +1100,7 @@ namespace ms::app
         const auto& m = song.mixer[static_cast<size_t> (c)];
         g.setColour (colour::text);
         g.setFont (font (type::title, Weight::semibold));
-        g.drawText (c == 0 ? juce::String ("Master") : juce::String::fromUTF8 (m.name.c_str()), r.removeFromTop (22), juce::Justification::centredLeft, true);
+        g.drawText (c == 0 ? juce::String ("Master") : juce::String::fromUTF8 (m.name.c_str()), r.removeFromTop (22).withTrimmedRight (70), juce::Justification::centredLeft, true);
         const auto role = c > 0 ? model::roles::channelRole (song, c) : model::roles::ChannelRole {};
         g.setColour (colour::textDim);
         g.setFont (font (type::caption));

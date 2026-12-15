@@ -1212,6 +1212,27 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Size estimate matches captured files, blocked plugins are refused, Cancel leaves existing instruments untouched with zero leftover temporary files, and completed capture creates a playable standalone instrument.
 
+## SC Single-Cycle Scope (F11)
+
+### SC-01 · Pitch lock on 110 Hz, 440 Hz and driven bass, averaging and Before/After comparison
+
+**P0 | Setup.** Audio/instrument channels playing a `110 Hz` sine (`A2`), a `440 Hz` sine (`A4`), and a saturated/driven bass note through `Mr Saturator`. Open **Mixer > Frequency** and click **Scope**.
+
+1. Inspect the single-cycle trace and pitch readout on `110 Hz`, `440 Hz`, and the driven bass across `44.1 / 48 / 96 kHz`.
+2. Toggle **Avg 4x** on a noisy periodic signal and verify waveform jitter decreases while harmonic wave shape stays intact.
+3. Toggle **Before / After** on the driven bass channel and confirm the dashed pre-FX sine aligns in phase behind the solid post-FX saturated curve.
+
+**Pass when** Pitch readout locks accurately (`110.0 Hz (A2)`, `440.0 Hz (A4)`, driven bass fundamental), waveform stays horizontally phase-stable across consecutive frames, **Avg 4x** reduces noise RMS error, and **Before / After** overlays pre-FX and post-FX traces cleanly without altering audio.
+
+### SC-02 · Silence, noise and polyphonic unlock behavior and bit-identical audio invariance
+
+**P0 | Setup.** Same **Frequency > Scope** view fed with (a) digital silence, (b) broadband white noise, and (c) a polyphonic triad (`C4 + E4 + G4`), plus an offline/live audio comparison with the Scope open versus closed.
+
+1. Observe the status badge on silence (`Silent`), white noise (`Unlocked (noise / polyphonic)`), and the polyphonic chord (`Unlocked (noise / polyphonic)`).
+2. Compare rendered channel audio with `Scope` open (`setSpectrumChannel(ch)`) against `Scope` closed (`setSpectrumChannel(-1)`).
+
+**Pass when** Silence displays `Silent`, noise and polyphonic chords explicitly report `Unlocked`, drawing runs strictly off the audio thread, and audio output is bit-identical (`0.0` sample delta) with the view open and closed.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

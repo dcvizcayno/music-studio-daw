@@ -5270,6 +5270,53 @@ namespace ms::app
             studio.changed();
         }
 
+        // F11 · Single-Cycle Scope (ADR-0162): FrequencyView with pitch-locked single-cycle scope, 4x averaging & Before/After overlay.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            studio.project() = model::Project();
+            model::MixerChannel bassCh;
+            bassCh.name = "Driven Bass";
+            bassCh.role = "bass";
+            studio.project().mixer.push_back (bassCh);
+            const int chIdx = static_cast<int> (studio.project().mixer.size()) - 1;
+            (void) model::frequency::ensureStudioEq (studio.project(), chIdx);
+            studio.changed();
+
+            constexpr double sr = 48000.0;
+            constexpr int n = 8192;
+            std::vector<float> preMono (static_cast<size_t> (n));
+            std::vector<float> postMono (static_cast<size_t> (n));
+            for (int i = 0; i < n; ++i)
+            {
+                const double ph = juce::MathConstants<double>::twoPi * 110.0 * static_cast<double> (i) / sr;
+                const double clean = 0.68 * std::sin (ph) + 0.14 * std::sin (2.0 * ph);
+                preMono[static_cast<size_t> (i)] = static_cast<float> (clean);
+                postMono[static_cast<size_t> (i)] = static_cast<float> (std::tanh (3.1 * clean) * 0.82);
+            }
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                FrequencyView view (studio);
+                view.currentChannel = [chIdx] { return chIdx; };
+                view.setSize (920, 560);
+                view.setScopeVisible (true);
+                view.setScopeAveraging (true);
+                view.setScopeCompareBeforeAfter (true);
+                view.holdSpectrum (postMono, sr);
+                view.holdScope (preMono, postMono, sr);
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot (juce::String ("120-single-cycle-scope-") + id);
+                removeChildComponent (&view);
+            }
+
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }
