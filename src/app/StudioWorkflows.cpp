@@ -1092,4 +1092,70 @@ namespace ms::app
 
         listeners.call (&Listener::transportChanged);
     }
+
+    // ---- Mix Snapshots (BL-3, ADR-0183) -----------------------------------------------------
+
+    model::Id Studio::captureMixSnapshot (const juce::String& name)
+    {
+        if (song.mixSnapshots.size() >= model::Project::maxMixSnapshots)
+        {
+            setMessage ("This song already has the maximum of "
+                        + juce::String (static_cast<int> (model::Project::maxMixSnapshots)) + " mix snapshots");
+            return model::invalidId;
+        }
+        auto before = song;
+        const auto trimmed = name.trim();
+        const auto id = model::captureMixSnapshot (song, trimmed.toStdString());
+        if (id == model::invalidId)
+            return model::invalidId;
+        checkpointFrom (std::move (before));
+        changed();
+        const auto* snap = song.findMixSnapshot (id);
+        setMessage ("Captured mix snapshot: " + (snap != nullptr ? text (snap->name) : trimmed));
+        return id;
+    }
+
+    bool Studio::recallMixSnapshot (model::Id id)
+    {
+        const auto* snap = song.findMixSnapshot (id);
+        if (snap == nullptr)
+            return false;
+        const auto snapName = snap->name;
+        auto before = song;
+        if (! model::applyMixSnapshot (song, id))
+            return false;
+        checkpointFrom (std::move (before));
+        changed();
+        setMessage ("Recalled mix snapshot: " + text (snapName) + " (Ctrl+Z to undo)");
+        return true;
+    }
+
+    bool Studio::renameMixSnapshot (model::Id id, const juce::String& name)
+    {
+        auto* snap = song.findMixSnapshot (id);
+        const auto trimmed = name.trim().substring (0, 128);
+        if (snap == nullptr || trimmed.isEmpty() || snap->name == trimmed.toStdString())
+            return false;
+        checkpoint();
+        song.findMixSnapshot (id)->name = trimmed.toStdString();
+        changed();
+        setMessage ("Renamed mix snapshot to: " + trimmed);
+        return true;
+    }
+
+    bool Studio::deleteMixSnapshot (model::Id id)
+    {
+        const auto it = std::find_if (song.mixSnapshots.begin(), song.mixSnapshots.end(),
+                                      [id] (const model::MixSnapshot& s) { return s.id == id; });
+        if (it == song.mixSnapshots.end())
+            return false;
+        const auto snapName = it->name;
+        checkpoint();
+        song.mixSnapshots.erase (std::remove_if (song.mixSnapshots.begin(), song.mixSnapshots.end(),
+                                                 [id] (const model::MixSnapshot& s) { return s.id == id; }),
+                                 song.mixSnapshots.end());
+        changed();
+        setMessage ("Deleted mix snapshot: " + text (snapName));
+        return true;
+    }
 }

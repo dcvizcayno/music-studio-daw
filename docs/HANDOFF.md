@@ -604,6 +604,10 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 
 - **MODIFIED:** `src/model/include/ms/model/Arrangements.h`, `src/model/src/Arrangements.cpp` (`SongSection`, `songSections`, atomic `duplicateSection` & `moveSection` across clips, chords, lyrics, tempo points, key changes, markers, and automation), `src/app/Studio.h`, `src/app/Studio.cpp` (1-undo-step `moveSongSection` and `duplicateSongSection`), `src/app/views/ArrangementView.h`, `src/app/views/ArrangementView.cpp` (`ArrangementView::SongMapStrip` above the ruler with click-to-jump, horizontal drag-to-reorder boundary indicator, and right-click duplicate/move/loop menu), `tests/model/ArrangementsTests.cpp` (`[bl-4][arrangements]`), `docs/DECISIONS.md` (`ADR-0184`), `docs/HANDOFF.md`.
 
+### 4.46 Backlog · BL-3 Mix Snapshots (`ADR-0183`, `feat/bl-3-mix-snapshots`)
+
+- **MODIFIED:** `src/model/include/ms/model/Project.h`, `src/model/src/Project.cpp`, `src/model/src/Routing.cpp` (`MixSnapshotSend`, `MixSnapshotChannel`, `MixSnapshot`, `Project::mixSnapshots`, `captureMixSnapshot`, `applyMixSnapshot`, channel move/remove remapping), `src/app/ProjectFile.cpp` (`mixSnapshots` JSON persistence with backward-compatible empty omission), `src/app/Studio.h`, `src/app/StudioWorkflows.cpp` (1-undo-step `captureMixSnapshot`, `recallMixSnapshot`, `renameMixSnapshot`, `deleteMixSnapshot`), `src/app/views/MixerView.h/.cpp` (Mixer header **Snapshots** button & A/B recall/capture/rename/delete menu), `tests/model/ProjectTests.cpp`, `tests/app/ProjectFileTests.cpp`, `tests/app/ExportTests.cpp` (`[bl-3]`), `docs/DECISIONS.md` (`ADR-0183`), `docs/HANDOFF.md`.
+
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

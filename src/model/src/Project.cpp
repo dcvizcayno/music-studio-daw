@@ -1691,4 +1691,112 @@ namespace ms::model
             }
         return g;
     }
+
+    // Mix Snapshots (BL-3, ADR-0183) ----------------------------------------------------------
+    MixSnapshot* Project::findMixSnapshot (Id id)
+    {
+        for (auto& s : mixSnapshots)
+            if (s.id == id)
+                return &s;
+        return nullptr;
+    }
+
+    const MixSnapshot* Project::findMixSnapshot (Id id) const
+    {
+        for (const auto& s : mixSnapshots)
+            if (s.id == id)
+                return &s;
+        return nullptr;
+    }
+
+    Id captureMixSnapshot (Project& project, const std::string& name)
+    {
+        if (project.mixSnapshots.size() >= Project::maxMixSnapshots)
+            return invalidId;
+
+        MixSnapshot snap;
+        snap.id = project.newId();
+        snap.name = name.empty() ? ("Snapshot " + std::to_string (project.mixSnapshots.size() + 1)) : name;
+        snap.channels.reserve (project.mixer.size());
+
+        for (size_t c = 0; c < project.mixer.size(); ++c)
+        {
+            const auto& mc = project.mixer[c];
+            MixSnapshotChannel sc;
+            sc.channel = static_cast<int> (c);
+            sc.volume = std::clamp (mc.volume, 0.0f, 1.25f);
+            sc.pan = std::clamp (mc.pan, -1.0f, 1.0f);
+            sc.muted = mc.muted;
+            sc.solo = mc.solo;
+            sc.mono = mc.mono;
+            sc.effectsOn = mc.effectsOn;
+            sc.eq = mc.eq;
+            sc.eq.clamp();
+            sc.invertPolarity = mc.invertPolarity;
+            sc.separation = std::clamp (mc.separation, -1.0f, 1.0f);
+            sc.swapSides = mc.swapSides;
+            sc.delayMs = std::clamp (mc.delayMs, 0.0f, MixerChannel::maxDelayMs);
+
+            sc.sends.reserve (mc.sends.size());
+            for (const auto& sd : mc.sends)
+                sc.sends.push_back ({ sd.target, std::clamp (sd.level, 0.0f, Send::maxLevel), sd.preFader, sd.muted, sd.inverted });
+
+            sc.effectBypassed.reserve (mc.effects.size());
+            for (const auto& fx : mc.effects)
+                sc.effectBypassed.push_back (fx.bypassed);
+
+            snap.channels.push_back (std::move (sc));
+        }
+
+        const auto id = snap.id;
+        project.mixSnapshots.push_back (std::move (snap));
+        project.changed();
+        return id;
+    }
+
+    bool applyMixSnapshot (Project& project, Id snapshotId)
+    {
+        const auto* snap = project.findMixSnapshot (snapshotId);
+        if (snap == nullptr)
+            return false;
+
+        // Copy channel records so mutation cannot alias snapshot storage.
+        const auto channels = snap->channels;
+        for (const auto& sc : channels)
+        {
+            if (sc.channel < 0 || sc.channel >= static_cast<int> (project.mixer.size()))
+                continue;
+            auto& mc = project.mixer[static_cast<size_t> (sc.channel)];
+            mc.volume = std::clamp (sc.volume, 0.0f, 1.25f);
+            mc.pan = std::clamp (sc.pan, -1.0f, 1.0f);
+            mc.muted = sc.muted;
+            mc.solo = sc.solo;
+            mc.mono = sc.mono;
+            mc.effectsOn = sc.effectsOn;
+            mc.eq = sc.eq;
+            mc.eq.clamp();
+            mc.invertPolarity = sc.invertPolarity;
+            mc.separation = std::clamp (sc.separation, -1.0f, 1.0f);
+            mc.swapSides = sc.swapSides;
+            mc.delayMs = std::clamp (sc.delayMs, 0.0f, MixerChannel::maxDelayMs);
+
+            for (auto& sd : mc.sends)
+                for (const auto& ss : sc.sends)
+                    if (ss.target == sd.target)
+                    {
+                        sd.level = std::clamp (ss.level, 0.0f, Send::maxLevel);
+                        sd.preFader = ss.preFader;
+                        sd.muted = ss.muted;
+                        sd.inverted = ss.inverted;
+                        break;
+                    }
+
+            const auto fxCount = std::min (mc.effects.size(), sc.effectBypassed.size());
+            for (size_t i = 0; i < fxCount; ++i)
+                mc.effects[i].bypassed = sc.effectBypassed[i];
+        }
+
+        project.changed();
+        return true;
+    }
 }
