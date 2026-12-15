@@ -378,6 +378,18 @@ namespace ms::app
                 if (! i.soundFont.empty())
                     set (o, "soundFont", utf8 (i.soundFont));
             }
+            if (i.kind == model::InstrumentKind::plucked)
+            {
+                const auto& pl = i.plucked;
+                auto po = obj();
+                set (po, "excitationPosition", pl.excitationPosition);
+                set (po, "damping", pl.damping);
+                set (po, "velocityResponse", pl.velocityResponse);
+                set (po, "tuningCents", pl.tuningCents);
+                set (po, "release", pl.release);
+                set (po, "bodyResonance", pl.bodyResonance);
+                set (o, "plucked", po);
+            }
             if (i.kind == model::InstrumentKind::sampler)
             {
                 const auto& sm = i.sampler;
@@ -1131,6 +1143,16 @@ namespace ms::app
                 {
                     juce::StringArray ignored;   // a song only holds maps this app wrote
                     i.articulationMap = ms::app::articulationMaps::fromVar (am, ignored);
+                }
+                if (const auto& po = v["plucked"]; po.isObject())
+                {
+                    auto& pl = i.plucked;
+                    pl.excitationPosition = static_cast<float> (std::clamp (num (po["excitationPosition"], 0.22), 0.05, 0.50));
+                    pl.damping            = static_cast<float> (std::clamp (num (po["damping"], 0.28), 0.0, 1.0));
+                    pl.velocityResponse   = static_cast<float> (std::clamp (num (po["velocityResponse"], 0.72), 0.0, 1.0));
+                    pl.tuningCents        = static_cast<float> (std::clamp (num (po["tuningCents"], 0.0), -100.0, 100.0));
+                    pl.release            = static_cast<float> (std::clamp (num (po["release"], 0.16), 0.015, 2.0));
+                    pl.bodyResonance      = static_cast<float> (std::clamp (num (po["bodyResonance"], 0.38), 0.0, 1.0));
                 }
                 if (const auto& so = v["sampler"]; so.isObject())
                 {

@@ -1,5 +1,7 @@
 #include "FretboardView.h"
 
+#include <ms/dsp/PluckedString.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -579,6 +581,34 @@ namespace ms::app
         strumBox.setTooltip ("Strum stagger timing between strings");
         addAndMakeVisible (strumBox);
 
+        pluckedButton.setTooltip ("Add or edit the built-in Modeled Plucked Strings instrument for this fretboard (F14)");
+        pluckedButton.onClick = [this]
+        {
+            auto& song = studio.project();
+            model::Id id = model::invalidId;
+            if (const auto* sel = song.findInstrument (studio.selectedInstrument()); sel != nullptr && sel->kind == model::InstrumentKind::plucked)
+                id = sel->id;
+            if (id == model::invalidId)
+                for (const auto& inst : song.instruments)
+                    if (inst.kind == model::InstrumentKind::plucked) { id = inst.id; break; }
+            if (id == model::invalidId)
+            {
+                studio.checkpoint();
+                id = studio.project().addInstrument ("Acoustic Steel", model::InstrumentKind::plucked);
+                if (auto* inst = studio.project().findInstrument (id))
+                {
+                    const auto p = dsp::plucked::presetParams ("steel");
+                    inst->preset = "steel";
+                    inst->plucked = { p.excitationPosition, p.damping, p.velocityResponse, p.tuningCents, p.release, p.bodyResonance };
+                }
+                studio.changed();
+            }
+            studio.selectInstrument (id);
+            if (onOpenPluckedEditor)
+                onOpenPluckedEditor (id);
+        };
+        addAndMakeVisible (pluckedButton);
+
         // Manual chord pickers (used when the song has no chords on the chord lane, or to override temporarily)
         for (size_t i = 0; i < rootLabels.size(); ++i)
             chordRootBox.addItem (rootLabels[i], static_cast<int> (i) + 1);
@@ -747,6 +777,7 @@ namespace ms::app
         place (writeToggle, 54);
         place (stepBox, 66);
         place (strumBox, 94);
+        place (pluckedButton, 114);
 
         auto sub = area.removeFromTop (subBarHeight).reduced (space::sm, 4);
         const int rightReserve = std::min (260, sub.getWidth() / 4);
@@ -1073,8 +1104,9 @@ namespace ms::app
         if (song.findInstrument (studio.selectedInstrument()) != nullptr)
             return studio.selectedInstrument();
         for (const auto& inst : song.instruments)
-            if (inst.kind == model::InstrumentKind::synth || inst.kind == model::InstrumentKind::plugin
-                || inst.kind == model::InstrumentKind::soundfont || inst.kind == model::InstrumentKind::sampler)
+            if (inst.kind == model::InstrumentKind::plucked || inst.kind == model::InstrumentKind::synth
+                || inst.kind == model::InstrumentKind::plugin || inst.kind == model::InstrumentKind::soundfont
+                || inst.kind == model::InstrumentKind::sampler)
                 return inst.id;
         return song.instruments.empty() ? model::invalidId : song.instruments.front().id;
     }

@@ -38,7 +38,8 @@ namespace ms::model::rack
             switch (k)
             {
                 case InstrumentKind::sampler:   return 0;
-                case InstrumentKind::synth:     return 2;
+                case InstrumentKind::synth:
+                case InstrumentKind::plucked:   return 2;
                 case InstrumentKind::soundfont: return 3;
                 case InstrumentKind::plugin:    return 4;
                 default:                        return 1;   // built-in drum voices

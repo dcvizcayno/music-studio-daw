@@ -21,11 +21,15 @@ namespace ms::engine
         virtual void allNotesOff() noexcept = 0;
         /** Studio Synth only (ADR-0081): a new sound, from any thread; playing notes carry on. */
         virtual void setSynthPatch (const model::synth::Patch&) {}
+        /** Modeled Plucked Strings (F14, ADR-0165): live parameter update from any thread. */
+        virtual void setPluckedSettings (const model::PluckedSettings&) {}
     };
 
     [[nodiscard]] std::unique_ptr<BuiltInInstrument> createBuiltInInstrument (model::InstrumentKind kind, const std::string& preset);
     /** A Studio Synth playing this patch. */
     [[nodiscard]] std::unique_ptr<BuiltInInstrument> createStudioSynth (const model::synth::Patch&);
+    /** A Modeled Plucked Strings instrument with these physical-model settings (F14, ADR-0165). */
+    [[nodiscard]] std::unique_ptr<BuiltInInstrument> createPluckedInstrument (const model::PluckedSettings&);
 
     /** Tiny, fast white noise (xorshift32). */
     struct NoiseSource

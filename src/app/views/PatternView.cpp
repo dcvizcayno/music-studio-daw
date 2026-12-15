@@ -11,6 +11,7 @@
 #include <ms/model/Routing.h>
 
 #include <ms/core/Paths.h>
+#include <ms/dsp/PluckedString.h>
 #include <ms/engine/SoundFonts.h>
 #include <ms/model/GeneralMidi.h>
 
@@ -32,6 +33,7 @@ namespace ms::app
         {
             if (k == model::InstrumentKind::plugin) return icons::plug();
             if (k == model::InstrumentKind::synth) return icons::keys();
+            if (k == model::InstrumentKind::plucked) return icons::wave();
             if (k == model::InstrumentKind::sampler) return icons::wave();
             return icons::drum();
         }
@@ -448,7 +450,8 @@ namespace ms::app
         }
 
         static constexpr int synthPresetItem = 10, maxSynthPresetItems = 20, synthEditItem = 32, drumStyleItem = 950,
-                             articulationLoadItem = 33, articulationRemoveItem = 34;
+                             articulationLoadItem = 33, articulationRemoveItem = 34,
+                             pluckedEditItem = 35, pluckedPresetItem = 850;
 
         void showMenu()
         {
@@ -472,6 +475,15 @@ namespace ms::app
                 }
                 m.addSubMenu ("Sound", sounds);
                 m.addItem (synthEditItem, inst->synth.has_value() ? "Edit sound (changed)..." : "Edit sound...");
+            }
+            if (inst->kind == model::InstrumentKind::plucked)
+            {
+                juce::PopupMenu plMenu;
+                const auto& plPresets = dsp::plucked::presets();
+                for (size_t n = 0; n < plPresets.size(); ++n)
+                    plMenu.addItem (pluckedPresetItem + static_cast<int> (n), plPresets[n].name, true, inst->preset == plPresets[n].id);
+                m.addSubMenu ("String Preset", plMenu);
+                m.addItem (pluckedEditItem, "Edit Modeled Plucked Strings...");
             }
             if (model::drums::hasStyles (inst->kind))
             {
@@ -700,6 +712,18 @@ namespace ms::app
                     owner.onOpenPianoRoll (instrumentId);
                 else if (r == 19 && owner.onOpenPlayableInstrument)
                     owner.onOpenPlayableInstrument (instrumentId);
+                else if (r == pluckedEditItem && owner.onOpenPluckedEditor)
+                    owner.onOpenPluckedEditor (instrumentId);
+                else if (r >= pluckedPresetItem && r < pluckedPresetItem + static_cast<int> (dsp::plucked::presets().size()))
+                {
+                    const auto& pr = dsp::plucked::presets()[static_cast<size_t> (r - pluckedPresetItem)];
+                    edit ([pr] (model::Instrument& target)
+                    {
+                        target.preset = pr.id;
+                        target.plucked = { pr.params.excitationPosition, pr.params.damping, pr.params.velocityResponse,
+                                           pr.params.tuningCents, pr.params.release, pr.params.bodyResonance };
+                    });
+                }
                 else if (r == 4)
                 {
                     owner.studio.checkpoint();

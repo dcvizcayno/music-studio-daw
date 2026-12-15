@@ -1,5 +1,6 @@
 #include "InstrumentPicker.h"
 
+#include <ms/dsp/PluckedString.h>
 #include <ms/engine/SoundFonts.h>
 #include <ms/model/DrumStyles.h>
 #include <ms/model/GeneralMidi.h>
@@ -12,7 +13,7 @@ namespace ms::app::instrumentpicker
     namespace
     {
         // Offsets from firstId.
-        constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, sampleAt = 21, kickStylesAt = 30, snareStylesAt = 40, pluginsAt = 100, rackAt = 600, gmAt = 1000;
+        constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, sampleAt = 21, kickStylesAt = 30, snareStylesAt = 40, pluckedAt = 50, pluginsAt = 100, rackAt = 600, gmAt = 1000;
         constexpr int maxListed = 400;   // scanned plugins and rack instruments each
 
         const std::map<int, const char*>& builtInSpecs()
@@ -20,7 +21,9 @@ namespace ms::app::instrumentpicker
             static const std::map<int, const char*> specs {
                 { drumsAt + 0, "kick" }, { drumsAt + 1, "snare" }, { drumsAt + 2, "clap" }, { drumsAt + 3, "hat" },
                 { drumsAt + 4, "openHat" }, { drumsAt + 5, "tom" },
-                { synthsAt + 0, "synth:bass" }, { synthsAt + 1, "synth:keys" }, { synthsAt + 2, "synth:lead" }, { synthsAt + 3, "synth:pad" } };
+                { synthsAt + 0, "synth:bass" }, { synthsAt + 1, "synth:keys" }, { synthsAt + 2, "synth:lead" }, { synthsAt + 3, "synth:pad" },
+                { pluckedAt + 0, "plucked:steel" }, { pluckedAt + 1, "plucked:nylon" }, { pluckedAt + 2, "plucked:muted" },
+                { pluckedAt + 3, "plucked:bass" }, { pluckedAt + 4, "plucked:harp" } };
             return specs;
         }
 
@@ -74,9 +77,15 @@ namespace ms::app::instrumentpicker
         synths.addItem (firstId + synthsAt + 2, "Lead");
         synths.addItem (firstId + synthsAt + 3, "Pad");
 
+        juce::PopupMenu plucked;
+        const auto& plPresets = dsp::plucked::presets();
+        for (size_t i = 0; i < plPresets.size(); ++i)
+            plucked.addItem (firstId + pluckedAt + static_cast<int> (i), plPresets[i].name);
+
         menu.addSubMenu ("General MIDI sounds", gmSounds);
         menu.addSubMenu ("Drums (built-in)", drums);
         menu.addSubMenu ("Synth (built-in)", synths);
+        menu.addSubMenu ("Modeled Plucked Strings (built-in)", plucked);
         menu.addItem (firstId + sampleAt, "Sampler (choose a sample)...");
         menu.addSeparator();
 
@@ -244,6 +253,21 @@ namespace ms::app::instrumentpicker
             if (std::string error; ! engine::soundFontAvailable ({}, error))
                 studio.setMessage ("General MIDI sounds are not available (" + juce::String (error)
                                    + "). Put a .sf2 SoundFont in Music/Music Studio/Sounds.");
+        }
+        else if (spec.startsWith ("plucked:"))
+        {
+            const auto preset = spec.fromFirstOccurrenceOf ("plucked:", false, false).toStdString();
+            std::string name = "Plucked Strings";
+            for (const auto& pr : dsp::plucked::presets())
+                if (preset == pr.id) { name = pr.name; break; }
+            id = song.addInstrument (name, model::InstrumentKind::plucked);
+            if (auto* inst = song.findInstrument (id))
+            {
+                const auto p = dsp::plucked::presetParams (preset);
+                inst->preset = preset;
+                inst->plucked = { p.excitationPosition, p.damping, p.velocityResponse, p.tuningCents, p.release, p.bodyResonance };
+            }
+            song.changed();
         }
         else if (spec.startsWith ("synth:"))
         {
