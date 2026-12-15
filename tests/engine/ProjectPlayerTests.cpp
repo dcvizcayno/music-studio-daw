@@ -1,4 +1,5 @@
 #include <ms/dsp/MrAmp.h>
+#include <ms/dsp/MrMuComp.h>
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
@@ -2655,6 +2656,170 @@ TEST_CASE ("F07 Mr Amp User IR A/B loads WAV off the audio thread, reports missi
     CHECK (info.hasA);
     CHECK (info.hasB);
     CHECK (info.alignmentShiftSamples == 14);
+
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Mr MUComp external sidechain bus, disconnected fallback, automation and bypass in ProjectPlayer", "[player][mucomp]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("ms-mucomp-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+
+    // Create two continuous sine WAVs: quiet main (-26 dBFS, amp 0.05) and loud sidechain key (-2 dBFS, amp 0.8)
+    auto writeSineWav = [&folder] (const juce::String& name, float amp, double freqHz)
+    {
+        const auto f = folder.getChildFile (name);
+        const int frames = static_cast<int> (sr * 1.5);
+        juce::AudioBuffer<float> buf (2, frames);
+        for (int i = 0; i < frames; ++i)
+        {
+            const float s = amp * static_cast<float> (std::sin (2.0 * juce::MathConstants<double>::pi * freqHz * static_cast<double> (i) / sr));
+            buf.setSample (0, i, s);
+            buf.setSample (1, i, s);
+        }
+        std::unique_ptr<juce::OutputStream> out = f.createOutputStream();
+        REQUIRE (out != nullptr);
+        juce::WavAudioFormat wav;
+        auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions{}
+                                                    .withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                                    .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+        return f;
+    };
+
+    const auto mainWav = writeSineWav ("main_quiet.wav", 0.05f, 440.0);
+    const auto loudWav = writeSineWav ("main_loud.wav", 0.65f, 440.0);
+    const auto keyWav  = writeSineWav ("sc_key.wav", 0.80f, 1000.0);
+
+    auto makeSong = [] (const juce::File& ch1Wav, const juce::File& ch2Wav, bool routeKeyToMaster)
+    {
+        model::Project song;
+        song.instruments.clear();
+        song.patterns.clear();
+        song.tracks.clear();
+        song.mixer.resize (3); // 0=Master, 1=Main, 2=Key
+        song.mixer[0].volume = 1.0f;
+        song.mixer[0].effects.clear();
+        song.mixer[1].name = "Main";
+        song.mixer[1].volume = 1.0f;
+        song.mixer[2].name = "Key";
+        song.mixer[2].volume = 1.0f;
+        song.mixer[2].directOut = routeKeyToMaster ? 0 : -1; // silent on master, still feeds sidechain tap
+        song.bpm = 120.0;
+        song.loopEnabled = false;
+
+        const auto t1 = song.addTrack ("Main", model::TrackKind::audio);
+        song.findTrack (t1)->mixerChannel = 1;
+        song.addAudioClip (t1, ch1Wav.getFullPathName().toStdString(), 0.0, 3.0);
+
+        const auto t2 = song.addTrack ("Key", model::TrackKind::audio);
+        song.findTrack (t2)->mixerChannel = 2;
+        song.addAudioClip (t2, ch2Wav.getFullPathName().toStdString(), 0.0, 3.0);
+        return song;
+    };
+
+    auto measureRmsLate = [] (const Render& r)
+    {
+        double sum = 0.0;
+        const size_t from = r.left.size() / 2;
+        const size_t count = r.left.size() - from;
+        for (size_t i = from; i < r.left.size(); ++i)
+            sum += static_cast<double> (r.left[i]) * static_cast<double> (r.left[i]);
+        return count > 0 ? static_cast<float> (std::sqrt (sum / static_cast<double> (count))) : 0.0f;
+    };
+
+    // 1. External sidechain bus ducks quiet main channel when ext_sc = 1 and sidechain = 2
+    {
+        auto song = makeSong (mainWav, keyWav, false);
+        const auto fxId = song.addEffect (1, "mrMuComp");
+        auto* fx = song.findEffect (fxId);
+        REQUIRE (fx != nullptr);
+        fx->sidechain = 2;
+        fx->params["threshold"]     = 6.0f; // -24 dB
+        fx->params["time_constant"] = 0.0f;
+        fx->params["dc_bias"]       = 8.0f;
+        fx->params["ext_sc"]        = 0.0f; // internal key first
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+        const auto rInternal = render (player, 60);
+        REQUIRE (rInternal.finite());
+        const float rmsInternal = measureRmsLate (rInternal);
+
+        // Enable external sidechain
+        fx->params["ext_sc"] = 1.0f;
+        player.setProject (song);
+        player.setPlayheadBeat (0.0);
+        const auto rExtSc = render (player, 60);
+        REQUIRE (rExtSc.finite());
+        const float rmsExtSc = measureRmsLate (rExtSc);
+
+        const auto* running = player.builtInEffect (fxId);
+        REQUIRE (running != nullptr);
+        CHECK (running->latencySamples() == 0);
+        CHECK (running->gainReductionDb() < -8.0f);
+        CHECK (rmsExtSc < rmsInternal * 0.45f);
+    }
+
+    // 2. Disconnected fallback (ext_sc = 1, sidechain = -1) falls back cleanly to internal compression
+    {
+        auto song = makeSong (loudWav, keyWav, false);
+        const auto fxId = song.addEffect (1, "mrMuComp");
+        auto* fx = song.findEffect (fxId);
+        REQUIRE (fx != nullptr);
+        fx->sidechain = -1; // disconnected
+        fx->params["threshold"]     = 6.0f;
+        fx->params["time_constant"] = 0.0f;
+        fx->params["dc_bias"]       = 8.0f;
+        fx->params["ext_sc"]        = 1.0f;
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+        const auto rFallback = render (player, 60);
+        REQUIRE (rFallback.finite());
+        const auto* running = player.builtInEffect (fxId);
+        REQUIRE (running != nullptr);
+        CHECK (running->gainReductionDb() < -6.0f);
+    }
+
+    // 3. Automation drives output_gain during playback and bypass cleanly restores dry signal
+    {
+        auto song = makeSong (mainWav, keyWav, false);
+        const auto fxId = song.addEffect (1, "mrMuComp");
+        auto* fx = song.findEffect (fxId);
+        REQUIRE (fx != nullptr);
+        fx->params["output_gain"] = 0.0f;
+        const auto lane = song.addAutomationLane (model::AutomationTarget::effectParam, 1, fxId, "output_gain");
+        song.findLane (lane)->setPoint ({ 0.0, 0.0f });
+        song.findLane (lane)->setPoint ({ 2.0, 12.0f });
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.setPlayheadBeat (1.0);
+        const auto rAuto = render (player, 16);
+        REQUIRE (rAuto.finite());
+        const auto* running = player.builtInEffect (fxId);
+        REQUIRE (running != nullptr);
+        CHECK (running->param (dsp::mrMuComp::outputGainIndex) == Catch::Approx (6.0f).margin (0.3f));
+
+        // Bypass restores unboosted dry level cleanly
+        fx->bypassed = true;
+        player.setProject (song);
+        player.setPlayheadBeat (1.0);
+        player.play();
+        const auto rBypass = render (player, 32);
+        REQUIRE (rBypass.finite());
+        const float rmsBypass = measureRmsLate (rBypass);
+        CHECK (rmsBypass == Catch::Approx (0.05f / std::sqrt (2.0f)).margin (0.008f));
+    }
 
     folder.deleteRecursively();
 }

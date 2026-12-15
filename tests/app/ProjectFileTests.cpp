@@ -1928,3 +1928,80 @@ TEST_CASE ("BL-3 Mix Snapshots round-trip through mssong JSON and omit key when 
     REQUIRE (loaded.mixer[1].effects.size() == 1);
     CHECK (loaded.mixer[1].effects[0].bypassed);
 }
+
+TEST_CASE ("Mr MUComp parameters, sidechain, windowScale, bypass, undo snapshot and automation round-trip through mssong JSON", "[songfile][mucomp]")
+{
+    model::Project original;
+    original.tracks.clear();
+    original.mixer.resize (3); // 0=Master, 1=Lead, 2=Kick
+    original.mixer[1].name = "Lead";
+    original.mixer[2].name = "Kick";
+
+    const auto fxId = original.addEffect (1, "mrMuComp");
+    REQUIRE (fxId != model::invalidId);
+    auto* fx = original.findEffect (fxId);
+    REQUIRE (fx != nullptr);
+
+    // Capture pre-edit snapshot for undo/redo check
+    model::Project beforeEdit = original;
+
+    fx->params["input_gain"]    = 4.5f;
+    fx->params["threshold"]     = 6.25f;
+    fx->params["time_constant"] = 4.0f;
+    fx->params["sc_filter"]     = 140.0f;
+    fx->params["dc_bias"]       = 7.5f;
+    fx->params["output_gain"]   = 2.0f;
+    fx->params["ext_sc"]        = 1.0f;
+    fx->params["mix"]           = 0.65f;
+    fx->bypassed    = true;
+    fx->sidechain   = 2;
+    fx->windowScale = 1.35f;
+
+    const auto laneId = original.addAutomationLane (model::AutomationTarget::effectParam, 1, fxId, "threshold");
+    REQUIRE (laneId != model::invalidId);
+    auto* lane = original.findLane (laneId);
+    REQUIRE (lane != nullptr);
+    lane->setPoint ({ 0.0, 2.0f, 0.0f });
+    lane->setPoint ({ 4.0, 8.0f, 0.0f });
+
+    // Undo/redo model state symmetry
+    model::Project afterEdit = original;
+    CHECK (*beforeEdit.findEffect (fxId) != *afterEdit.findEffect (fxId));
+    model::Project undone = beforeEdit;
+    CHECK (undone.findEffect (fxId)->params.empty());
+    CHECK (undone.findEffect (fxId)->sidechain == -1);
+    model::Project redone = afterEdit;
+    CHECK (*redone.findEffect (fxId) == *original.findEffect (fxId));
+
+    const auto json = app::projectToJson (original);
+    CHECK (json.contains ("\"mrMuComp\""));
+    CHECK (json.contains ("\"input_gain\""));
+    CHECK (json.contains ("\"time_constant\""));
+    CHECK (json.contains ("\"sc_filter\""));
+    CHECK (json.contains ("\"dc_bias\""));
+    CHECK (json.contains ("\"ext_sc\""));
+
+    model::Project loaded;
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.mixer.size() >= 3);
+    REQUIRE (loaded.mixer[1].effects.size() == 1);
+    const auto& loadedFx = loaded.mixer[1].effects[0];
+    CHECK (loadedFx.type == "mrMuComp");
+    CHECK (loadedFx.bypassed);
+    CHECK (loadedFx.sidechain == 2);
+    CHECK (loadedFx.windowScale == Catch::Approx (1.35f).margin (1.0e-4f));
+    CHECK (loadedFx.params.at ("input_gain")    == Catch::Approx (4.5f));
+    CHECK (loadedFx.params.at ("threshold")     == Catch::Approx (6.25f));
+    CHECK (loadedFx.params.at ("time_constant") == Catch::Approx (4.0f));
+    CHECK (loadedFx.params.at ("sc_filter")     == Catch::Approx (140.0f));
+    CHECK (loadedFx.params.at ("dc_bias")       == Catch::Approx (7.5f));
+    CHECK (loadedFx.params.at ("output_gain")   == Catch::Approx (2.0f));
+    CHECK (loadedFx.params.at ("ext_sc")        == Catch::Approx (1.0f));
+    CHECK (loadedFx.params.at ("mix")           == Catch::Approx (0.65f));
+
+    const auto* loadedLane = loaded.findLaneFor (model::AutomationTarget::effectParam, 1, loadedFx.id, "threshold");
+    REQUIRE (loadedLane != nullptr);
+    REQUIRE (loadedLane->points.size() == 2);
+    CHECK (loadedLane->points[0].value == Catch::Approx (2.0f));
+    CHECK (loadedLane->points[1].value == Catch::Approx (8.0f));
+}
