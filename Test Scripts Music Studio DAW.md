@@ -1169,6 +1169,27 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Both WAV IR files bundle into `Samples/` inside `.mszip` with relative paths and reload cleanly after relocation; reopening with a missing IR reports the missing file cleanly without crashing or producing non-finite audio; relinking restores Slot A and re-runs off-audio-thread alignment immediately.
 
+## DP DAWproject Exchange (F10)
+
+### DP-01 · Round-trip export/import of tempo map, MIDI parts, audio fades/media, levels, pan and unsupported inserts
+
+**P0 | Setup.** Session with a tempo change (`120 -> 96 -> 128 BPM`), two MIDI tracks with distinct parts, an audio track with fade-in/fade-out, clip gain, non-center pan, non-unity volume, and an unsupported built-in or third-party insert (`Mr Studio EQ`).
+
+1. Run **File > Export DAWproject (.dawproject)...** and choose **Export with rendered fallbacks**. Inspect the Compatibility Report and verify original song & WAV files on disk are unchanged.
+2. Run **File > Import DAWproject (.dawproject)...** on the exported archive. Inspect the Compatibility Report first, click **Cancel**, and verify the current song stays untouched.
+3. Re-run import and click **Replace current song**. Inspect imported tracks, tempo changes, MIDI notes, audio clip timing/fades/gain, channel volume/pan, rendered fallback stem, and Undo (`Ctrl+Z`).
+
+**Pass when** Tempo points, MIDI parts/notes, audio positions/fades/gain, volume, and pan round-trip accurately, unsupported inserts are listed explicitly in both reports, rendered fallback audio is embedded cleanly, Cancel leaves the current song untouched, and Replace + Undo work cleanly.
+
+### DP-02 · Missing media, malformed/unsafe archives and cancellation
+
+**P0 | Setup.** Disposable `.dawproject` archives containing: (a) a missing audio file reference, (b) a path-traversal entry (`../escape.wav`), (c) malformed `project.xml`, (d) an entry exceeding archive size/count limits, and (e) an embedded script/executable entry (`scripts/payload.bat`).
+
+1. Attempt to import each archive through **File > Import DAWproject (.dawproject)...** (or the `ms_export_tests "[f10]"` suite).
+2. Verify missing media reports explicitly without crashing, unsafe/malformed/oversized archives are rejected before writing any files, and embedded scripts/executables are never extracted or launched and are flagged explicitly in the report.
+
+**Pass when** Zero files are written outside the extraction directory, malformed/oversized archives fail cleanly with actionable errors, executable entries are never extracted or launched, missing media is explicitly listed, and cancelled operations leave no partial archives.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

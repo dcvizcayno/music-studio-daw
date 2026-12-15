@@ -42,6 +42,7 @@
 #include "views/FrequencyView.h"
 #include "views/MrAutoPitchView.h"
 #include "views/MrVocalRiderView.h"
+#include "DawProjectExchange.h"
 #include "views/MrAmpView.h"
 #include "views/StudioEqView.h"
 #include "views/VocalHarmonyView.h"
@@ -82,6 +83,7 @@ namespace ms::app
             cmdSaveNewVersion = 400, cmdKeysFl, cmdKeysClassic, cmdSongPatternMode, cmdNextEmptyPattern, cmdShowArrangement,
             cmdPluginPicker, cmdBrowserSearch,
             cmdSaveZipped = 420, cmdSaveTemplate, cmdTemplatesFolder,
+            cmdExportDawProject = 425, cmdImportDawProject,
             cmdLooksWindow = 430,
             cmdHistoryBase = 1000, // + state index (ADR-0075)
             cmdRecentBase = 100,   // + index
@@ -1147,6 +1149,241 @@ namespace ms::app
                               });
     }
 
+    namespace
+    {
+        /** Compact themed Compatibility Report view for DAWproject export/import (F10, ADR-0160). */
+        class DawProjectReportView final : public juce::Component
+        {
+        public:
+            DawProjectReportView (const dawproject::CompatibilityReport& rep,
+                                  const juce::String& fileLabel,
+                                  bool askReplace,
+                                  std::function<void (bool confirmed)> onDone)
+                : report (rep), fileTitle (fileLabel), confirmReplace (askReplace), callback (std::move (onDone))
+            {
+                setOpaque (true);
+                body.setMultiLine (true);
+                body.setReadOnly (true);
+                body.setScrollbarsShown (true);
+                body.setFont (ui::monoFont (11.5f));
+                body.setText (report.toText(), false);
+                addAndMakeVisible (body);
+
+                if (confirmReplace)
+                {
+                    primaryBtn.setButtonText ("Replace current song");
+                    primaryBtn.onClick = [this] { if (callback) callback (true); };
+                    cancelBtn.setButtonText ("Cancel");
+                    cancelBtn.onClick = [this] { if (callback) callback (false); };
+                    addAndMakeVisible (primaryBtn);
+                    addAndMakeVisible (cancelBtn);
+                }
+                else
+                {
+                    primaryBtn.setButtonText ("Close");
+                    primaryBtn.onClick = [this] { if (callback) callback (true); };
+                    addAndMakeVisible (primaryBtn);
+                }
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                g.fillAll (ui::colour::panel);
+                auto top = getLocalBounds().removeFromTop (52);
+                g.setColour (ui::colour::raised);
+                g.fillRect (top);
+                g.setColour (ui::colour::hairline);
+                g.drawHorizontalLine (top.getBottom() - 1, 0.0f, static_cast<float> (getWidth()));
+
+                g.setColour (ui::colour::text);
+                g.setFont (ui::font (14.0f, ui::Weight::semibold));
+                g.drawText (report.isImport ? "DAWproject Import - Compatibility Report"
+                                            : "DAWproject Export - Compatibility Report",
+                            top.reduced (14, 6).removeFromTop (20), juce::Justification::centredLeft, true);
+
+                g.setColour (ui::colour::textDim);
+                g.setFont (ui::font (11.0f));
+                const juce::String sub = fileTitle + "  |  "
+                    + juce::String (report.tracksMapped) + " tracks, "
+                    + juce::String (report.audioClipsMapped) + " audio clips, "
+                    + juce::String (report.midiClipsMapped) + " MIDI clips, "
+                    + juce::String (static_cast<int> (report.unsupportedFields.size())) + " unsupported";
+                g.drawText (sub, top.reduced (14, 6).removeFromBottom (18), juce::Justification::centredLeft, true);
+
+                if (confirmReplace)
+                {
+                    auto footer = getLocalBounds().removeFromBottom (46);
+                    g.setColour (ui::colour::textDim);
+                    g.setFont (ui::font (11.0f));
+                    g.drawText ("Replacing the current song preserves all original files on disk and can be undone.",
+                                footer.reduced (14, 0).withTrimmedRight (260), juce::Justification::centredLeft, true);
+                }
+            }
+
+            void resized() override
+            {
+                auto r = getLocalBounds();
+                r.removeFromTop (52);
+                auto footer = r.removeFromBottom (46).reduced (14, 10);
+                if (confirmReplace)
+                {
+                    primaryBtn.setBounds (footer.removeFromRight (164));
+                    footer.removeFromRight (8);
+                    cancelBtn.setBounds (footer.removeFromRight (80));
+                }
+                else
+                {
+                    primaryBtn.setBounds (footer.removeFromRight (86));
+                }
+                body.setBounds (r.reduced (14, 10));
+            }
+
+        private:
+            dawproject::CompatibilityReport report;
+            juce::String fileTitle;
+            bool confirmReplace = false;
+            std::function<void (bool)> callback;
+            juce::TextEditor body;
+            juce::TextButton primaryBtn, cancelBtn;
+        };
+    }
+
+    void MainComponent::exportDawProjectFile()
+    {
+        const auto folder = studio.file().existsAsFile() ? studio.file().getParentDirectory() : studio.folders().songs;
+        folder.createDirectory();
+        const auto name = studio.file().existsAsFile() ? studio.file().getFileNameWithoutExtension()
+                                                       : juce::File::createLegalFileName (studio.songTitle());
+        chooser = std::make_unique<juce::FileChooser> ("Export DAWproject (.dawproject)",
+                                                       folder.getChildFile (name + dawproject::fileExtension),
+                                                       juce::String ("*") + dawproject::fileExtension);
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::FileChooser& fc)
+                              {
+                                  if (safe == nullptr)
+                                      return;
+                                  const auto file = fc.getResult();
+                                  if (file == juce::File())
+                                      return;
+
+                                  auto runExport = [safe, file] (bool renderFallbacks)
+                                  {
+                                      if (safe == nullptr)
+                                          return;
+                                      dawproject::ExportOptions opts;
+                                      opts.renderUnsupportedFallbacks = renderFallbacks;
+                                      dawproject::CompatibilityReport report;
+                                      const auto r = dawproject::exportDawProject (safe->studio.project(), file, report, opts);
+                                      if (r.failed())
+                                      {
+                                          juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                                                  "DAWproject export failed",
+                                                                                  juce::String::fromUTF8 (r.message().c_str()));
+                                          return;
+                                      }
+                                      safe->studio.setMessage ("Exported DAWproject: " + file.getFileName());
+                                      juce::DialogWindow::LaunchOptions d;
+                                      d.dialogTitle = "DAWproject Export Report";
+                                      d.dialogBackgroundColour = ui::colour::panel;
+                                      d.useNativeTitleBar = true;
+                                      d.resizable = true;
+                                      auto* content = new DawProjectReportView (report, file.getFileName(), false,
+                                                                                [] (bool)
+                                                                                {
+                                                                                    if (auto* top = juce::TopLevelWindow::getActiveTopLevelWindow())
+                                                                                        if (auto* dw = dynamic_cast<juce::DialogWindow*> (top))
+                                                                                            dw->exitModalState (0);
+                                                                                });
+                                      content->setSize (580, 380);
+                                      d.content.setOwned (content);
+                                      d.launchAsync();
+                                  };
+
+                                  if (dawproject::hasUnsupportedDevices (safe->studio.project()))
+                                  {
+                                      auto* box = new juce::AlertWindow (
+                                          "Unsupported inserts or devices detected",
+                                          "This song uses inserts or built-in devices that cannot transfer natively via DAWproject XML.\n"
+                                          "Would you like to include muted 24-bit WAV fallback stems for those tracks?",
+                                          juce::MessageBoxIconType::QuestionIcon, safe.getComponent());
+                                      box->addButton ("Export with rendered fallbacks", 2);
+                                      box->addButton ("Export editable XML/media only", 1);
+                                      box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+                                      box->enterModalState (true, juce::ModalCallbackFunction::create (
+                                                                      [runExport] (int choice)
+                                                                      {
+                                                                          if (choice == 1) runExport (false);
+                                                                          else if (choice == 2) runExport (true);
+                                                                      }),
+                                                            true);
+                                  }
+                                  else
+                                  {
+                                      runExport (false);
+                                  }
+                              });
+    }
+
+    void MainComponent::importDawProjectFile()
+    {
+        const auto folder = studio.file().existsAsFile() ? studio.file().getParentDirectory() : studio.folders().songs;
+        chooser = std::make_unique<juce::FileChooser> ("Import DAWproject (.dawproject)", folder,
+                                                       juce::String ("*") + dawproject::fileExtension);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::FileChooser& fc)
+                              {
+                                  if (safe == nullptr)
+                                      return;
+                                  const auto file = fc.getResult();
+                                  if (file == juce::File())
+                                      return;
+
+                                  const auto extractDir = file.getParentDirectory()
+                                      .getChildFile (juce::File::createLegalFileName (file.getFileNameWithoutExtension()) + " (DAWproject Media)");
+                                  auto imported = std::make_shared<model::Project>();
+                                  dawproject::CompatibilityReport report;
+                                  const auto r = dawproject::importDawProject (file, extractDir, *imported, report);
+                                  if (r.failed())
+                                  {
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                                              "DAWproject import failed",
+                                                                              juce::String::fromUTF8 (r.message().c_str()));
+                                      return;
+                                  }
+
+                                  juce::DialogWindow::LaunchOptions d;
+                                  d.dialogTitle = "Import DAWproject - Review & Confirm";
+                                  d.dialogBackgroundColour = ui::colour::panel;
+                                  d.useNativeTitleBar = true;
+                                  d.resizable = true;
+                                  auto* content = new DawProjectReportView (
+                                      report, file.getFileName(), true,
+                                      [safe, imported, file, extractDir] (bool confirmed)
+                                      {
+                                          if (auto* top = juce::TopLevelWindow::getActiveTopLevelWindow())
+                                              if (auto* dw = dynamic_cast<juce::DialogWindow*> (top))
+                                                  dw->exitModalState (confirmed ? 1 : 0);
+                                          if (safe == nullptr)
+                                              return;
+                                          if (confirmed)
+                                          {
+                                              safe->studio.checkpoint();
+                                              safe->studio.project() = std::move (*imported);
+                                              safe->studio.changed();
+                                              safe->studio.setMessage ("Imported DAWproject: " + file.getFileName());
+                                          }
+                                          else
+                                          {
+                                              (void) extractDir.deleteRecursively();
+                                              safe->studio.setMessage ("DAWproject import cancelled. Current song kept unchanged.");
+                                          }
+                                      });
+                                  content->setSize (620, 420);
+                                  d.content.setOwned (content);
+                                  d.launchAsync();
+                              });
+    }
+
     void MainComponent::saveTemplate()
     {
         auto* box = new juce::AlertWindow ("Save as template",
@@ -1404,7 +1641,9 @@ namespace ms::app
             m.addItem (item (cmdImportAudio, "Import audio...", keyText (keys::Action::importAudio)));
             m.addItem (item (cmdImportMidi, "Import MIDI...", keyText (keys::Action::importMidi)));
             m.addItem (item (cmdImportVideo, studio.project().video ? "Replace video..." : "Import video..."));
+            m.addItem (item (cmdImportDawProject, "Import DAWproject (.dawproject)..."));
             m.addItem (item (cmdExport, "Export...", keyText (keys::Action::exportDialog)));
+            m.addItem (item (cmdExportDawProject, "Export DAWproject (.dawproject)..."));
            #if ! JUCE_MAC
             m.addSeparator();
             m.addItem (item (cmdQuit, "Quit", keyText (keys::Action::quit)));
@@ -1565,7 +1804,9 @@ namespace ms::app
         {
             case cmdNew:          newSong(); break;
             case cmdSaveNewVersion: saveNewVersion(); break;
-            case cmdSaveZipped:   saveZipped(); break;
+            case cmdSaveZipped:       saveZipped(); break;
+            case cmdExportDawProject: exportDawProjectFile(); break;
+            case cmdImportDawProject: importDawProjectFile(); break;
             case cmdSaveTemplate: saveTemplate(); break;
             case cmdTemplatesFolder:
                 studio.templatesFolder().createDirectory();
@@ -4935,6 +5176,41 @@ namespace ms::app
             setLook (lookBefore, false);
             studio.project() = before;
             studio.changed();
+        }
+
+        // F10 · DAWproject Exchange (ADR-0160): Import/Export Compatibility Report & explicit replacement confirmation.
+        {
+            const auto lookBefore = currentLook().id;
+            dawproject::CompatibilityReport sampleReport;
+            sampleReport.isImport = true;
+            sampleReport.tracksMapped = 3;
+            sampleReport.audioClipsMapped = 2;
+            sampleReport.midiClipsMapped = 2;
+            sampleReport.midiNotesMapped = 24;
+            sampleReport.tempoChangesMapped = 2;
+            sampleReport.mappedSummary = {
+                "Tracks: 3 (Lead Vocal, Rhodes Keys, Bass)",
+                "Audio clips (positions, offsets, fades, gain): 2",
+                "MIDI clips & notes: 2 clips, 24 notes",
+                "Tempo & time signature (120 BPM, 2 tempo changes)",
+                "Mixer channel levels, pan, mute and solo"
+            };
+            sampleReport.unsupportedFields = {
+                "Track 'Lead Vocal': unsupported device not loaded (Built-in: Mr Studio EQ)",
+                "Track 'Rhodes Keys': unsupported device not loaded (Plugin: VintageKeys.vst3)"
+            };
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                DawProjectReportView view (sampleReport, "Door_Half_Open_Exchange.dawproject", true, {});
+                view.setSize (620, 410);
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot (juce::String ("118-dawproject-exchange-") + id);
+                removeChildComponent (&view);
+            }
+            setLook (lookBefore, false);
         }
 
         if (offline)
