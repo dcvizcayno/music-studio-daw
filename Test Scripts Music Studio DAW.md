@@ -1473,6 +1473,18 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Default-off holds, recovered audio contains only the selected physical input, gaps are visible and never stitched, latency is compensated once, existing comp survives, undo/reopen work cleanly, and master/MIDI loggers stay unaffected.
 
+### P3-D02 + P3-F02 · Comp Assistant, Punch Assistant & Combined Release Test (ADR-0172)
+
+**P0 | Setup.** Three vocal takes over a 4-bar verse (`[0, 16)`) containing a clipped word, a clean alternative, an expressive slide, and a spoken/rap line, plus a test fixture where all takes clip on one word (`44.1 / 48 / 96 kHz`).
+
+1. Open **Takes (F8)** and click **Analyze takes**. Verify zero project mutation occurs from analysis alone, up to two concrete reasons are displayed per phrase, ties preserve the current take, expressive slides and spoken/rap lines are not penalized, and excluded takes are never recommended.
+2. Adjust phrase boundaries in the `PHRASES` strip without stretching audio. **Lock** phrase 1 (`[0, 4)`), rerun **Analyze takes**, and confirm the lock survives.
+3. Click **Audition A/B** to check both joins, then click **Use phrase** on phrase 2 (`[4, 8)`). Verify the previous comp is preserved in the alternate-comp switcher with click-free transitions and one-step Undo.
+4. Click **Punch this phrase** on a clipped word in phrase 3 (`[10, 12)`), plus validate start-of-song (pre-roll clamped to `0.0`), middle, and end punch ranges. Confirm staging a punch **never** starts recording, empty ranges and locked-neighbor overlaps are blocked, and manual input confirmation + **Record punch** are required.
+5. Record a replacement punch take: verify the previous comp stays active before **Keep**, test **Compare**, **Retry**, and **Cancel**, then click **Keep**. Compare old and new comp versions, undo, redo, save `.mssong`, and reopen.
+
+**Pass when** Comp suggestions, explanations, slide/spoken protection, ties, exclusions, locks, alternate comps, and punch boundaries survive every step including undo/redo and save/reopen, and recording never starts automatically.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)

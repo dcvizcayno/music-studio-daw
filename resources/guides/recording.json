@@ -17,6 +17,20 @@
       "body": "Click the MIC indicator or choose Recording options > Retrospective input history > Recover last... to open a snapshot of the volatile RAM buffer. Discontinuities from a dropped device or overflow are flagged with GAP markers and are never stitched across silently; select a continuous range inside one segment, press Preview to audition in memory with zero disk writes, then choose Original timeline position (when captured continuously during playback, latency-compensated once) or At playhead (when captured stopped or across a loop wrap). Only Recover as Take writes a WAV file, creating one undoable take while preserving your existing comp. Cancel leaves the project untouched, and turning capture off, switching audio devices or closing the project clears volatile history.",
       "showMe": "takes",
       "check": "manual"
+    },
+    {
+      "id": "comp-assistant",
+      "title": "Compare phrases with Comp Assistant",
+      "body": "Open the Takes tab (F8) and click Analyze takes to score clipping, background noise, timing, join continuity and reliable pitch stability across takes without mutating your comp (expressive slides and spoken/rap lines are never penalized, and ties keep your current take). Drag phrase boundaries in the PHRASES strip without stretching audio, then use Audition A/B, Lock, Exclude and Use phrase. Accepted choices preserve your prior comp as a switchable alternate comp with click-free transitions and one-step Undo.",
+      "showMe": "takes",
+      "check": "manual"
+    },
+    {
+      "id": "punch-assistant",
+      "title": "Fix a single word with Punch Assistant",
+      "body": "Select any phrase (or one flagged when all takes clip) and click Punch this phrase. Staging a range never starts recording automatically. Adjust the red punch handles, check pre-roll (clamped at the project start) and count-in, confirm the track input, and press Record punch explicitly. Locked neighbors are protected from accidental overwrite. The new take is added without altering your active comp so you can Compare, Retry, Cancel, or click Keep to commit only the approved span.",
+      "showMe": "takes",
+      "check": "manual"
     }
   ]
 }

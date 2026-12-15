@@ -723,6 +723,45 @@ namespace ms::app
                         comp.add (triple);
                     }
                     set (gv, "comp", comp);
+                    if (! g.lockedRanges.empty())
+                    {
+                        juce::Array<var> locks;
+                        for (const auto& l : g.lockedRanges)
+                            locks.add (juce::Array<var> { var (l.fromBeat), var (l.toBeat) });
+                        set (gv, "lockedRanges", locks);
+                    }
+                    if (! g.excludedTakes.empty())
+                    {
+                        juce::Array<var> ex;
+                        for (const auto tid : g.excludedTakes)
+                        {
+                            const auto it = std::find_if (g.takes.begin(), g.takes.end(), [tid] (const auto& tk) { return tk.id == tid; });
+                            if (it != g.takes.end())
+                                ex.add (static_cast<int> (it - g.takes.begin()));
+                        }
+                        if (! ex.isEmpty())
+                            set (gv, "excludedTakes", ex);
+                    }
+                    if (! g.alternateComps.empty())
+                    {
+                        juce::Array<var> alts;
+                        for (const auto& alt : g.alternateComps)
+                        {
+                            auto av = obj();
+                            set (av, "name", utf8 (alt.name));
+                            juce::Array<var> acomp;
+                            for (const auto& seg : alt.comp)
+                            {
+                                const auto it = std::find_if (g.takes.begin(), g.takes.end(), [&seg] (const auto& tk) { return tk.id == seg.takeId; });
+                                if (it == g.takes.end())
+                                    continue;
+                                acomp.add (juce::Array<var> { var (seg.fromBeat), var (seg.toBeat), var (static_cast<int> (it - g.takes.begin())) });
+                            }
+                            set (av, "comp", acomp);
+                            alts.add (av);
+                        }
+                        set (gv, "alternateComps", alts);
+                    }
                     groups.add (gv);
                 }
                 set (o, "takeGroups", groups);
@@ -1473,6 +1512,42 @@ namespace ms::app
                                     g.comp.push_back ({ static_cast<double> ((*triple)[0]), static_cast<double> ((*triple)[1]),
                                                         static_cast<model::Id> (index) });
                                 }
+                        if (const auto* locks = gv["lockedRanges"].getArray())
+                            for (const auto& lv : *locks)
+                                if (const auto* pair = lv.getArray(); pair != nullptr && pair->size() == 2
+                                    && isNumber ((*pair)[0]) && isNumber ((*pair)[1]))
+                                {
+                                    const double a = static_cast<double> ((*pair)[0]);
+                                    const double b = static_cast<double> ((*pair)[1]);
+                                    if (b > a)
+                                        g.lockedRanges.push_back ({ a, b });
+                                }
+                        if (const auto* ex = gv["excludedTakes"].getArray())
+                            for (const auto& ev : *ex)
+                                if (isNumber (ev))
+                                {
+                                    const int index = static_cast<int> (ev);
+                                    if (index >= 0 && index < static_cast<int> (g.takes.size()))
+                                        g.excludedTakes.push_back (static_cast<model::Id> (index));
+                                }
+                        if (const auto* alts = gv["alternateComps"].getArray())
+                            for (const auto& av : *alts)
+                            {
+                                model::CompVersion ver;
+                                ver.name = str (av["name"]);
+                                if (const auto* acomp = av["comp"].getArray())
+                                    for (const auto& sv : *acomp)
+                                        if (const auto* triple = sv.getArray(); triple != nullptr && triple->size() == 3
+                                            && isNumber ((*triple)[0]) && isNumber ((*triple)[1]) && isNumber ((*triple)[2]))
+                                        {
+                                            const int index = static_cast<int> ((*triple)[2]);
+                                            if (index >= 0 && index < static_cast<int> (g.takes.size()))
+                                                ver.comp.push_back ({ static_cast<double> ((*triple)[0]), static_cast<double> ((*triple)[1]),
+                                                                      static_cast<model::Id> (index) });
+                                        }
+                                if (! ver.comp.empty())
+                                    g.alternateComps.push_back (std::move (ver));
+                            }
                         t.takeGroups.push_back (std::move (g));
                     }
                 if (! v.hasProperty ("kind"))
@@ -1594,6 +1669,14 @@ namespace ms::app
                 }
                 for (auto& seg : g.comp)
                     seg.takeId = g.takes[static_cast<size_t> (seg.takeId)].id;
+                for (auto& exId : g.excludedTakes)
+                    exId = g.takes[static_cast<size_t> (exId)].id;
+                for (auto& alt : g.alternateComps)
+                {
+                    alt.id = p.newId();
+                    for (auto& seg : alt.comp)
+                        seg.takeId = g.takes[static_cast<size_t> (seg.takeId)].id;
+                }
                 if (g.comp.empty())
                     g.comp = { { g.fromBeat, g.toBeat, g.takes.back().id } };
             }

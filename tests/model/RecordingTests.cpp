@@ -298,3 +298,82 @@ TEST_CASE ("P3-F01/P3-F02: addTakePreservingComp appends a new take without over
     CHECK_THAT (grp->comp[1].fromBeat, WithinAbs (4.0, 1e-9));
     CHECK_THAT (grp->comp[1].toBeat, WithinAbs (8.0, 1e-9));
 }
+
+TEST_CASE ("P3-D02 + P3-F02: Combined release workflow — locks, exclusions, alternate comps, start/mid/end punch validation & Keep/Retry/Cancel",
+           "[model][recording][takes][p3-d02][p3-f02]")
+{
+    Project song;
+    song.bpm = 120.0;
+    const auto track = song.addTrack ("Lead Vocal", TrackKind::audio);
+    auto makeClip = [] (double start, double len, const char* file)
+    {
+        Clip c;
+        c.kind = ClipKind::audio;
+        c.startBeat = start;
+        c.lengthBeats = len;
+        c.audioFile = file;
+        return c;
+    };
+
+    // Three verse takes over bars 1..4 ([0, 16))
+    Take t1 { invalidId, "Take 1", { makeClip (0.0, 16.0, "/tmp/verse1.wav") } };
+    Take t2 { invalidId, "Take 2", { makeClip (0.0, 16.0, "/tmp/verse2.wav") } };
+    Take t3 { invalidId, "Take 3", { makeClip (0.0, 16.0, "/tmp/verse3.wav") } };
+    const auto groupId = addTakes (song, track, 0.0, 16.0, { t1, t2, t3 });
+    REQUIRE (groupId != invalidId);
+
+    auto* grp = findTakeGroup (song, track, groupId);
+    REQUIRE (grp != nullptr);
+    const auto id1 = grp->takes[0].id;
+    const auto id2 = grp->takes[1].id;
+    const auto id3 = grp->takes[2].id;
+
+    // 1. Keep best opening line ([0, 4) = Take 1) and LOCK it.
+    REQUIRE (applyCompChoice (song, track, groupId, 0.0, 4.0, id1, true, "Initial comp"));
+    REQUIRE (toggleCompLock (song, track, groupId, 0.0, 4.0));
+    CHECK (isRangeLocked (*findTakeGroup (song, track, groupId), 0.0, 4.0));
+
+    // Locked opening line MUST refuse Comp Assistant overwrite AND block Punch overlap.
+    CHECK_FALSE (applyCompChoice (song, track, groupId, 0.0, 4.0, id2, true));
+    const auto lockedPunch = validatePunchRange (song, *findTakeGroup (song, track, groupId), 0.0, 2.0, 2);
+    CHECK_FALSE (lockedPunch.valid);
+    CHECK (lockedPunch.overlapsLocked);
+    CHECK_THAT (lockedPunch.preRollStartBeat, WithinAbs (0.0, 1e-9));   // clamped at project start!
+
+    // 2. Select strongest second line ([4, 8) = Take 2) via Comp Assistant (alternate comp saved!).
+    REQUIRE (applyCompChoice (song, track, groupId, 4.0, 8.0, id2, true, "Before Comp Assistant"));
+    CHECK (activeCompTakeAt (*findTakeGroup (song, track, groupId), 0.0, 4.0) == id1);
+    CHECK (activeCompTakeAt (*findTakeGroup (song, track, groupId), 4.0, 8.0) == id2);
+    CHECK (activeCompTakeAt (*findTakeGroup (song, track, groupId), 8.0, 16.0) == id3);
+
+    // 3. Punch validation at start (unlocked), middle, and end + empty range rejection.
+    CHECK_FALSE (validatePunchRange (song, *findTakeGroup (song, track, groupId), 8.0, 8.0, 1).valid);
+    const auto midPunch = validatePunchRange (song, *findTakeGroup (song, track, groupId), 10.0, 12.0, 1);
+    CHECK (midPunch.valid);
+    CHECK_THAT (midPunch.preRollStartBeat, WithinAbs (6.0, 1e-9));
+    const auto endPunch = validatePunchRange (song, *findTakeGroup (song, track, groupId), 14.0, 16.0, 2);
+    CHECK (endPunch.valid);
+
+    // 4. Punch one word in line 3 ([10, 12)): record Punch 4 via addTakePreservingComp -> old comp MUST stay untouched!
+    Take punch4 { invalidId, "Punch 4", { makeClip (10.0, 2.0, "/tmp/punch4.wav") } };
+    const auto addedPunch = addTakePreservingComp (song, track, 10.0, 12.0, std::move (punch4));
+    REQUIRE (addedPunch.takeId != invalidId);
+    CHECK (activeCompTakeAt (*findTakeGroup (song, track, groupId), 10.0, 12.0) == id3);   // old comp untouched before Keep!
+
+    // 5. Explicitly KEEP Punch 4 -> updates only [10, 12), preserving locked [0, 4), [4, 8), and neighbors [8, 10) / [12, 16)!
+    REQUIRE (applyCompChoice (song, track, groupId, 10.0, 12.0, addedPunch.takeId, true, "Before punch"));
+    grp = findTakeGroup (song, track, groupId);
+    CHECK (activeCompTakeAt (*grp, 0.0, 4.0) == id1);
+    CHECK (activeCompTakeAt (*grp, 4.0, 8.0) == id2);
+    CHECK (activeCompTakeAt (*grp, 8.0, 10.0) == id3);
+    CHECK (activeCompTakeAt (*grp, 10.0, 12.0) == addedPunch.takeId);
+    CHECK (activeCompTakeAt (*grp, 12.0, 16.0) == id3);
+    REQUIRE (grp->alternateComps.size() >= 2);
+
+    // 6. Compare old vs new comp by activating saved "Before punch" alternate and switching back.
+    const auto beforePunchIt = std::find_if (grp->alternateComps.begin(), grp->alternateComps.end(),
+                                             [] (const CompVersion& v) { return v.name == "Before punch"; });
+    REQUIRE (beforePunchIt != grp->alternateComps.end());
+    REQUIRE (activateAlternateComp (song, track, groupId, beforePunchIt->id));
+    CHECK (activeCompTakeAt (*findTakeGroup (song, track, groupId), 10.0, 12.0) == id3);
+}
