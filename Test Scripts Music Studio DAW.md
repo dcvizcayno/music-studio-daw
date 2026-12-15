@@ -1414,6 +1414,51 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** All filter transitions stay visually intact with zero accidental insertions or file dialogs, popup chrome stays inside host bounds across all edges/sizes/scales, and cancellation makes zero changes to the session.
 
+## VER Build Identification & Release Proposals (ADR-0169)
+
+### VER-01 · Consistent build identification across title bar, About, CLI `--version`, logs & upgrades
+
+**P0 | Setup.** Two packaged builds sharing the same semantic version (`0.1.0`) with distinct CI build numbers (e.g. `Build 901, attempt 1` and `Build 902, attempt 2`), plus a local incremental build.
+
+1. Launch Build 1, verify startup and post-song window titles (`<Song> [*] | Mr Music Studio v0.1.0 (Build 901)`), run `--version`, open **Help → About Mr Music Studio**, click **Copy build info**, and inspect the session log.
+2. Verify **Copy build info** includes version, build number, attempt, commit, build kind, package type, OS, and architecture, and contains **zero** local user paths, song data, or API credentials.
+3. Install/open Build 2 (same semantic version `0.1.0`, higher build number `Build 902`) and verify all surfaces immediately show `Build 902`, `attempt 2` with zero settings/project loss.
+4. Make a local commit and run an incremental build without re-running CMake configure; confirm `--version` automatically refreshes to the new short commit SHA. Also verify a `.git`-free source copy builds cleanly with commit `unknown`.
+
+**Pass when** Every surface reports the exact build identity consistently from one shared formatter, two builds of the same semantic version are unambiguously distinguishable, incremental local builds refresh automatically, and no private data leaks into About/clipboard output.
+
+### VER-02 · Reviewable release version proposal & tag-mismatch guard
+
+**P1 | Setup.** `node --test scripts/tests/propose-release.test.mjs` and `node scripts/propose-release.mjs --check-tag ...`.
+
+1. Run the automated fixture suite covering patch fixes, minor features, pre-1.0 breaking changes, docs-only no-bump commits, unclassified commits requiring review, source-vs-tag discrepancies, and idempotent reruns.
+2. Run `node scripts/propose-release.mjs --check-tag v0.1.0` (must exit `0`) and `node scripts/propose-release.mjs --check-tag v0.2.0` (must exit non-zero explaining the mismatch).
+
+**Pass when** All 10 proposal fixtures pass, mismatched tags are rejected in dry run, and no tag or GitHub release is ever published automatically.
+
+## EXP-META Verified Song Info Export Metadata (ADR-0170)
+
+### EXP-META-01 · Embedded & independently read-back Song Info across WAV, FLAC, Ogg, MP3, stems & alternate masters
+
+**P0 | Setup.** Song with full Song Info including Unicode (`Slipping Like Sand` / `Danyel OZ` / `José Núñez` / `Single` / `Dm` / `2026-01-15`), plus edge-case songs titled `"None"`, quotes & trailing backslashes (`Don't Stop "Now" \`), modal keys (`D Dorian`), and blank Song Info.
+
+1. In **Export**, verify **Edit Song Info...** opens the Song Info editor and blank Title/Author displays a clear warning before exporting.
+2. Export WAV (16-bit, 24-bit, 32-bit float), FLAC (16/24-bit), Ogg, MP3 (when LAME is installed), alternate masters (**Master → Export versions**), and stems. Rename every exported file to an unrelated filename.
+3. Inspect each renamed file with an independent container reader (`ms_export_tests`, `ffprobe` where installed) AND **Windows Explorer Properties → Details** on Windows.
+4. Verify WAV places RIFF `LIST/INFO` (with `ICMT`, not `CMNT`) after `data` so Windows Explorer displays `Title`, `Contributing artists`, `Authors`, `Year`, and `Comments`. Confirm audio PCM remains bit-identical regardless of Song Info, overwriting an existing export updates its tags cleanly, and no Git SHA or build number ever appears in Song Info tags.
+
+**Pass when** Independent readers and Windows Explorer confirm Title, Artist, Year, and Credits survive renaming across formats, `ExportDialog` and `MasterView` accurately report `Metadata verified` / `Some credits stored in Comments` with expandable field comparisons, and audio samples are unchanged.
+
+### EXP-META-02 · Metadata verification failure safety & recovery (protecting existing masters)
+
+**P0 | Setup.** Existing master file at destination path plus fault-injection tests in `ms_export_tests "[faults]"` (dropped Title/Artist, corrupt unreadable output, and a verified mix paired with a failed stem).
+
+1. Run export with simulated verification failure over an existing destination file. Confirm export fails clearly, the existing destination file's bytes/hash remain **100% untouched**, and no claim of `"Tagged with the song info"` appears.
+2. Verify that when a mix passes metadata verification but a stem fails, overall status reports failure and names the failing stem (the mix never masks a failed stem).
+3. Exercise **Save unverified copy...** in the Export dialog and confirm it writes only to a separate chosen filename with explicit user confirmation.
+
+**Pass when** Existing masters are never overwritten on failed/unreadable tag verification, per-file failure reporting is truthful across mix and stems, and recovery writes only to a new file.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)
