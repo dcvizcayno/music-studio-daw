@@ -322,3 +322,84 @@ TEST_CASE ("An instrument swapped out during a stalled callback is not freed und
     CHECK (released.load() == 1);
     CHECK (destroyed.load() == 1);
 }
+
+TEST_CASE ("P3-F01: Retrospective input history captures only selected physical input with arm and monitoring off, leaving master log independent",
+           "[p3-f01][engine][retrospective]")
+{
+    Fixture f;
+    f.processor.prepare (sampleRate, blockSize, 2, 2);
+
+    // 1. Default OFF: zero samples retained even when physical inputs carry audio.
+    CHECK_FALSE (f.processor.inputHistory().isEnabled());
+    std::fill (f.inL.begin(), f.inL.end(), 0.4f);
+    std::fill (f.inR.begin(), f.inR.end(), -0.3f);
+    f.process();
+    CHECK (f.processor.inputHistory().heldFrames() == 0);
+
+    // 2. Turn ON for physical input 1 (mono), keep track arm OFF and monitoring OFF,
+    //    while backing audio plays on the master output and master AudioLog is active.
+    model::Project song;
+    song.bpm = 120.0;
+    const auto synth = song.addInstrument ("Backing", model::InstrumentKind::synth);
+    const auto pat = song.addPattern ("P1");
+    song.addNote (pat, synth, { model::invalidId, 0.0, 4.0, 69, 0.9f });
+    const auto track = song.addTrack ("Backing");
+    song.addPatternClip (track, pat, 0.0);
+    f.processor.projectPlayer().setProject (song);
+    f.processor.projectPlayer().audioLog().setCapacity (static_cast<std::int64_t> (sampleRate * 2.0));
+    f.processor.projectPlayer().play();
+
+    f.processor.configureInputHistory (true, 0, 1, 5.0);
+    REQUIRE (f.processor.inputHistory().isEnabled());
+    REQUIRE_FALSE (f.processor.isRecording());
+    REQUIRE_FALSE (f.processor.isInputMonitoring());
+
+    constexpr int blocks = 24;
+    for (int b = 0; b < blocks; ++b)
+    {
+        for (int i = 0; i < blockSize; ++i)
+        {
+            const auto n = static_cast<double> (b * blockSize + i);
+            // Distinct known vocal test signal on input 1; unrelated signal on input 2.
+            f.inL[static_cast<size_t> (i)] = 0.5f * std::sin (2.0 * 3.14159265358979323846 * 440.0 * n / sampleRate);
+            f.inR[static_cast<size_t> (i)] = 0.25f;
+        }
+        f.process();
+    }
+
+    // Master output and master AudioLog captured the backing synth independently.
+    CHECK (f.processor.projectPlayer().audioLog().held() == blocks * blockSize);
+
+    // Recovered physical input history matches input 1 verbatim (zero backing synth bleed, zero input 2 bleed).
+    const auto snap = f.processor.inputHistory().snapshot();
+    REQUIRE (snap.totalFrames == blocks * blockSize);
+    REQUIRE (snap.segments.size() == 1);
+    CHECK_FALSE (snap.hasGaps());
+    const auto ex = snap.extractRange (0, snap.totalFrames);
+    REQUIRE (ex.valid);
+    CHECK (ex.unambiguousOriginalPlacement);
+    CHECK (ex.numChannels == 1);
+    float maxErr = 0.0f;
+    for (int i = 0; i < blocks * blockSize; ++i)
+    {
+        const float expected = 0.5f * std::sin (2.0 * 3.14159265358979323846 * 440.0 * static_cast<double> (i) / sampleRate);
+        maxErr = std::max (maxErr, std::abs (ex.left[static_cast<size_t> (i)] - expected));
+    }
+    CHECK (maxErr < 1.0e-6f);
+
+    // 3. Dropped & restarted device flags a visible gap without losing pre-drop audio.
+    f.processor.release();
+    f.processor.prepare (sampleRate, blockSize, 2, 2);
+    f.process();
+    const auto afterDrop = f.processor.inputHistory().snapshot();
+    CHECK (afterDrop.hasGaps());
+    CHECK (afterDrop.segments.size() == 2);
+
+    // 4. Opt-out clears volatile history immediately and never silently re-enables on prepare().
+    f.processor.configureInputHistory (false, 0, 1, 5.0);
+    CHECK_FALSE (f.processor.inputHistory().isEnabled());
+    CHECK (f.processor.inputHistory().snapshot().empty());
+    f.processor.release();
+    f.processor.prepare (sampleRate, blockSize, 2, 2);
+    CHECK_FALSE (f.processor.inputHistory().isEnabled());
+}

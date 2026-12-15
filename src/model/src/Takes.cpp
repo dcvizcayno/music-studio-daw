@@ -168,6 +168,58 @@ namespace ms::model
         return id;
     }
 
+    AddedTakeResult addTakePreservingComp (Project& song, Id trackId, double from, double to, Take take)
+    {
+        auto* track = trackOf (song, trackId);
+        if (track == nullptr || take.clips.empty() || to - from < minPiece)
+            return {};
+
+        TakeGroup* group = nullptr;
+        for (auto& g : track->takeGroups)
+        {
+            if (g.fromBeat < to - epsilon && g.toBeat > from + epsilon)
+            {
+                group = &g;
+                break;
+            }
+        }
+
+        const bool createdNew = (group == nullptr);
+        if (createdNew)
+        {
+            TakeGroup g;
+            g.id = song.newId();
+            g.fromBeat = from;
+            g.toBeat = to;
+            track->takeGroups.push_back (std::move (g));
+            group = &track->takeGroups.back();
+        }
+        else
+        {
+            group->fromBeat = std::min (group->fromBeat, from);
+            group->toBeat = std::max (group->toBeat, to);
+        }
+
+        if (take.id == invalidId)
+            take.id = song.newId();
+        for (auto& c : take.clips)
+        {
+            if (c.id == invalidId)
+                c.id = song.newId();
+            c.takeGroup = invalidId;
+        }
+        const auto takeId = take.id;
+        group->takes.push_back (std::move (take));
+
+        if (createdNew || group->comp.empty())
+            group->comp = { { from, to, takeId } };
+
+        const auto groupId = group->id;
+        rebuildComp (song, trackId, groupId);
+        song.changed();
+        return { groupId, takeId };
+    }
+
     bool setComp (Project& song, Id trackId, Id groupId, double from, double to, Id takeId)
     {
         auto* group = findTakeGroup (song, trackId, groupId);

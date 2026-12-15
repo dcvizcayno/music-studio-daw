@@ -1,5 +1,6 @@
 #include "TransportBar.h"
 #include "KeyPanel.h"
+#include "RetrospectiveRecordDialog.h"
 
 #include <ms/model/Groove.h>
 
@@ -215,18 +216,24 @@ namespace ms::app
         browserButton.setTooltip (keys::withKey ("Show or hide the browser", layout, g, A::browser));
         stopButton.setTooltip ("Stop. Press again to return to the start and silence stuck notes (MIDI panic, "
                                + keys::keyFor (layout, g, A::panic) + ")");
-        recordOptionsButton.setToggleState (studio.punchEnabled() || studio.countIn() != model::CountIn::off, juce::dontSendNotification);
+        recordOptionsButton.setToggleState (studio.punchEnabled() || studio.countIn() != model::CountIn::off || studio.inputHistorySettings().enabled,
+                                            juce::dontSendNotification);
         {
-            juce::String tip = "Recording options: count-in, punch, pre-roll and post-roll, offset, record filter, input quantize, score log, cancel";
+            juce::String tip = "Recording options: count-in, punch, pre-roll and post-roll, offset, retrospective input history, score log, audio logger, cancel";
             if (studio.countIn() != model::CountIn::off)
                 tip << ". Count-in: " << model::countInName (studio.countIn());
             if (studio.punchEnabled())
                 tip << ". Punch is on (records only inside the range, " << studio.preRollBars() << " bar pre-roll, "
                     << studio.postRollBars() << " bar post-roll)";
+            if (studio.inputHistorySettings().enabled)
+                tip << ". Input history ON: " << studio.inputHistorySourceLabel()
+                    << " (" << juce::String (studio.inputHistorySeconds(), 1) << " s held)";
             if (studio.recordOffsetMs() != 0.0)
                 tip << ". Offset " << juce::String (studio.recordOffsetMs(), 1) << " ms";
             recordOptionsButton.setTooltip (tip);
         }
+        if (studio.inputHistorySettings().enabled == inputHistoryArea.isEmpty())
+            resized();
         undoButton.setEnabled (studio.canUndo());
         redoButton.setEnabled (studio.canRedo());
         tempo.setValue (studio.project().bpm);
@@ -404,6 +411,28 @@ namespace ms::app
         g.setColour (colour::textDim);
         g.setFont (monoFont (type::caption));
         g.drawText (juce::String (juce::roundToInt (cpu * 100.0)) + "%", cpuR, juce::Justification::centredLeft);
+
+        // Persistent Retrospective Record capture indicator (P3-F01): visible even when transport is stopped.
+        if (studio.inputHistorySettings().enabled && ! inputHistoryArea.isEmpty())
+        {
+            const auto pill = inputHistoryArea.toFloat();
+            const bool gaps = studio.inputHistoryHasGaps();
+            const bool active = studio.isInputHistoryCapturing();
+            const auto badgeCol = gaps ? colour::warning : (active ? colour::record : colour::textFaint);
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (pill, size::radiusSmall);
+            g.setColour (badgeCol);
+            g.drawRoundedRectangle (pill.reduced (0.5f), size::radiusSmall, 1.25f);
+            g.fillEllipse (pill.getX() + 6.0f, pill.getCentreY() - 3.5f, 7.0f, 7.0f);
+
+            const int secs = static_cast<int> (std::floor (studio.inputHistorySeconds()));
+            juce::String label = "MIC " + juce::String (secs) + "s";
+            if (gaps)
+                label << "!";
+            g.setColour (colour::text);
+            g.setFont (monoFont (type::caption - 1.0f));
+            g.drawText (label, pill.withTrimmedLeft (15.0f).withTrimmedRight (4.0f), juce::Justification::centredLeft, false);
+        }
     }
 
     void TransportBar::resized()
@@ -420,7 +449,8 @@ namespace ms::app
         for (auto* button : { &undoButton, &redoButton })
             button->setBounds (r.removeFromLeft (b - 4));
 
-        auto right = r.removeFromRight (250 + b);
+        const bool showInputPill = studio.inputHistorySettings().enabled;
+        auto right = r.removeFromRight ((showInputPill ? 330 : 250) + b);
         settingsButton.setBounds (right.removeFromRight (b - 4));
         right.removeFromRight (space::xs);
         lookButton.setBounds (right.removeFromRight (b - 4));
@@ -434,6 +464,15 @@ namespace ms::app
         outputMeter.setBounds (right.removeFromRight (16).withTrimmedTop (-4).withTrimmedBottom (-4));
         right.removeFromRight (space::md);
         cpuArea = right.removeFromRight (64);
+        if (showInputPill)
+        {
+            right.removeFromRight (space::xs);
+            inputHistoryArea = right.removeFromRight (74).reduced (0, 6);
+        }
+        else
+        {
+            inputHistoryArea = {};
+        }
 
         // Centre cluster
         const int clusterWidth = 7 * (b + 2) + 76 + 12 + 200 + 8 + 84 + 8 + 68 + 8 + 64 + 8 + 80 + 8 + 76;
@@ -463,6 +502,11 @@ namespace ms::app
         cluster.removeFromLeft (8);
         transpose.setVisible (showTranspose);
         transpose.setBounds (cluster.removeFromLeft (76));
+    }
+
+    void TransportBar::openRetrospectiveRecord()
+    {
+        RetrospectiveRecordDialog::open (studio);
     }
 
     void TransportBar::saveAudioLogAs()
@@ -525,6 +569,34 @@ namespace ms::app
         log.addItem (6, "Clear the score log", logged > 0.0);
         m.addSubMenu ("Score log (every note you played, kept 30 minutes)", log);
         {
+            // Retrospective physical-input history (P3-F01): independent from master Audio logger and MIDI score log.
+            const auto cfg = studio.inputHistorySettings();
+            const double held = studio.inputHistorySeconds();
+            const auto dev = studio.engine().deviceStatus();
+            const double rate = dev.sampleRate > 0.0 ? dev.sampleRate : 48000.0;
+            juce::PopupMenu retro;
+            retro.addItem (800, "Capture selected input in RAM (off by default)", true, cfg.enabled);
+            retro.addItem (801, "Recover last... (" + studio.inputHistorySourceLabel() + ")");
+            retro.addItem (802, "Clear input history", held > 0.0);
+            retro.addSeparator();
+            juce::PopupMenu dur;
+            for (const int sec : { 30, 60, 120, 300 })
+            {
+                const double mb = static_cast<double> (dsp::InputHistoryLog::payloadMemoryBytes (rate, cfg.numChannels, static_cast<double> (sec))) / (1024.0 * 1024.0);
+                const auto label = (sec < 60 ? juce::String (sec) + " s" : juce::String (sec / 60) + " min")
+                                   + " (~" + juce::String (mb, mb < 10.0 ? 1 : 0) + " MB)";
+                dur.addItem (810 + sec, label, true, cfg.seconds == sec);
+            }
+            retro.addSubMenu ("Retained duration", dur);
+            juce::String title = "Retrospective input history (";
+            if (! cfg.enabled)
+                title << "off";
+            else
+                title << juce::String (held, 1) << " s held" << (studio.inputHistoryHasGaps() ? ", gaps" : "");
+            title << ")";
+            m.addSubMenu (title, retro);
+        }
+        {
             // Audio logger (ADR-0084): the last minutes of the master, in memory only.
             const auto logger = studio.audioLogger();
             const auto held = studio.audioLogSeconds();
@@ -551,6 +623,30 @@ namespace ms::app
 
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&recordOptionsButton), [this, grids] (int r)
         {
+            if (r == 800)
+            {
+                auto cfg = studio.inputHistorySettings();
+                cfg.enabled = ! cfg.enabled;
+                studio.setInputHistorySettings (cfg);
+                return;
+            }
+            if (r == 801)
+            {
+                openRetrospectiveRecord();
+                return;
+            }
+            if (r == 802)
+            {
+                studio.clearInputHistory();
+                return;
+            }
+            if (r >= 810)
+            {
+                auto cfg = studio.inputHistorySettings();
+                cfg.seconds = r - 810;
+                studio.setInputHistorySettings (cfg);
+                return;
+            }
             if (r >= 700)
             {
                 (void) studio.saveAudioLog (static_cast<double> (r - 700), true);
@@ -668,6 +764,10 @@ namespace ms::app
             if (onSongInfo)
                 onSongInfo();
         }
+        else if (studio.inputHistorySettings().enabled && inputHistoryArea.contains (e.getPosition()))
+        {
+            openRetrospectiveRecord();
+        }
         else if (positionArea.contains (e.getPosition()))
         {
             studio.setPlayhead (0.0);
@@ -678,7 +778,9 @@ namespace ms::app
     {
         const auto p = e.getPosition();
         const int now = songNameArea.contains (p) ? 1 : keyArea.contains (p) ? 2 : signatureArea.contains (p) ? 3 : 0;
-        setMouseCursor (now != 0 || positionArea.contains (p) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        setMouseCursor (now != 0 || positionArea.contains (p)
+                            || (studio.inputHistorySettings().enabled && inputHistoryArea.contains (p))
+                            ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         if (now != hovered)
         {
             hovered = now;

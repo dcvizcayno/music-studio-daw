@@ -8,6 +8,7 @@
 
 #include <ms/model/Arrangements.h>
 #include <ms/model/AutomationClips.h>
+#include <ms/model/Takes.h>
 
 #include <algorithm>
 #include <cmath>
@@ -276,6 +277,247 @@ namespace ms::app
         selectClip (clipId);
         setMessage ("Audio log: " + juce::String (seconds, 1) + " s on a new track at the playhead");
         return core::Result::success();
+    }
+
+    // ---- Retrospective physical-input history (P3-F01) ---------------------------------------
+
+    namespace
+    {
+        int validInputHistorySeconds (int s) noexcept
+        {
+            constexpr int choices[] { 30, 60, 120, 300 };
+            int best = 60;
+            int bestDiff = 1000000;
+            for (const int c : choices)
+            {
+                const int d = std::abs (s - c);
+                if (d < bestDiff)
+                {
+                    bestDiff = d;
+                    best = c;
+                }
+            }
+            return best;
+        }
+    }
+
+    void Studio::applyInputHistory()
+    {
+        const auto s = audio.deviceStatus();
+        lastInputHistoryDeviceKey = juce::String (s.deviceName) + "|" + juce::String (s.sampleRate, 1)
+                                    + "|" + juce::String (s.activeInputChannels);
+        audio.engineProcessor().configureInputHistory (inputHistoryConfig.enabled,
+                                                       inputHistoryConfig.firstInput,
+                                                       inputHistoryConfig.numChannels,
+                                                       static_cast<double> (inputHistoryConfig.seconds));
+    }
+
+    void Studio::pollInputHistory()
+    {
+        const auto s = audio.deviceStatus();
+        const auto key = juce::String (s.deviceName) + "|" + juce::String (s.sampleRate, 1)
+                         + "|" + juce::String (s.activeInputChannels);
+        if (lastInputHistoryDeviceKey.isNotEmpty() && key != lastInputHistoryDeviceKey)
+        {
+            // Device replacement (different device/rate/input layout): clear volatile history
+            // and never silently re-enable capture.
+            audio.engineProcessor().clearInputHistory();
+            applyInputHistory();
+            listeners.call ([] (Listener& l) { l.transportChanged(); });
+        }
+        else if (lastInputHistoryDeviceKey.isEmpty())
+        {
+            lastInputHistoryDeviceKey = key;
+        }
+        audio.engineProcessor().inputHistory().drain();
+    }
+
+    void Studio::setInputHistorySettings (InputHistorySettings s)
+    {
+        s.seconds = validInputHistorySeconds (s.seconds);
+        s.firstInput = std::max (0, s.firstInput);
+        s.numChannels = std::clamp (s.numChannels, 1, 2);
+        if (s == inputHistoryConfig)
+            return;
+
+        const bool turnedOff = inputHistoryConfig.enabled && ! s.enabled;
+        inputHistoryConfig = s;
+        if (turnedOff)
+            audio.engineProcessor().clearInputHistory();
+        applyInputHistory();
+        if (onAppSettingChanged)
+            onAppSettingChanged();
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+
+        if (! s.enabled)
+            setMessage ("Retrospective input history off (volatile history cleared)");
+        else if (isInputHistoryCapturing())
+            setMessage ("Retrospective input history on: " + inputHistorySourceLabel() + " (" + juce::String (s.seconds) + " s)");
+        else
+            setMessage ("Retrospective input history enabled — waiting for an active audio input");
+    }
+
+    bool Studio::isInputHistoryCapturing() const noexcept
+    {
+        return inputHistoryConfig.enabled && audio.engineProcessor().inputHistory().isEnabled();
+    }
+
+    double Studio::inputHistorySeconds() const noexcept
+    {
+        return audio.engineProcessor().inputHistory().heldSeconds();
+    }
+
+    std::uint64_t Studio::inputHistoryMemoryBytes() const noexcept
+    {
+        const auto& log = audio.engineProcessor().inputHistory();
+        if (log.isEnabled())
+            return log.memoryBytes();
+        if (! inputHistoryConfig.enabled)
+            return 0;
+        const auto rate = audio.deviceStatus().sampleRate > 0.0 ? audio.deviceStatus().sampleRate : 48000.0;
+        return dsp::InputHistoryLog::estimatedMemoryBytes (rate, inputHistoryConfig.numChannels,
+                                                           static_cast<double> (inputHistoryConfig.seconds));
+    }
+
+    bool Studio::inputHistoryHasGaps() const noexcept
+    {
+        return audio.engineProcessor().inputHistory().hasPendingGaps();
+    }
+
+    juce::String Studio::inputHistorySourceLabel() const
+    {
+        const auto names = inputNames();
+        const int first = inputHistoryConfig.firstInput;
+        const bool stereo = inputHistoryConfig.numChannels >= 2;
+        if (first >= 0 && first < static_cast<int> (names.size()))
+        {
+            const auto n0 = juce::String::fromUTF8 (names[static_cast<size_t> (first)].c_str());
+            if (stereo && first + 1 < static_cast<int> (names.size()))
+                return n0 + " / " + juce::String::fromUTF8 (names[static_cast<size_t> (first + 1)].c_str()) + " (Stereo)";
+            return n0 + " (Mono)";
+        }
+        if (stereo)
+            return "Inputs " + juce::String (first + 1) + "-" + juce::String (first + 2) + " (Stereo)";
+        return "Input " + juce::String (first + 1) + " (Mono)";
+    }
+
+    void Studio::clearInputHistory()
+    {
+        audio.engineProcessor().clearInputHistory();
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    dsp::InputHistorySnapshot Studio::snapshotInputHistory()
+    {
+        return audio.engineProcessor().inputHistory().snapshot();
+    }
+
+    Studio::RetrospectiveRecoveryResult Studio::recoverInputHistoryRange (const dsp::InputHistorySnapshot& snapshot,
+                                                                          std::int64_t startFrame,
+                                                                          std::int64_t endFrame,
+                                                                          RetrospectivePlacement placement,
+                                                                          model::Id targetTrackId,
+                                                                          const juce::File& targetFile)
+    {
+        RetrospectiveRecoveryResult out;
+        const auto extracted = snapshot.extractRange (startFrame, endFrame);
+        if (! extracted.valid)
+        {
+            out.result = core::Result::failure (extracted.placementReason.empty()
+                                                    ? "Could not extract the selected retrospective range."
+                                                    : extracted.placementReason);
+            return out;
+        }
+        if (snapshot.sampleRate <= 0.0 || extracted.numFrames <= 0)
+        {
+            out.result = core::Result::failure ("No valid sample rate or audio frames in selection.");
+            return out;
+        }
+
+        const int ch = std::clamp (extracted.numChannels, 1, 2);
+        const int frames = static_cast<int> (extracted.numFrames);
+        juce::AudioBuffer<float> buffer (ch, frames);
+        std::copy (extracted.left.begin(), extracted.left.end(), buffer.getWritePointer (0));
+        if (ch >= 2 && extracted.right.size() == extracted.left.size())
+            std::copy (extracted.right.begin(), extracted.right.end(), buffer.getWritePointer (1));
+
+        auto file = targetFile;
+        if (file == juce::File())
+            file = recordingsFolder().getChildFile ("Retrospective").getNonexistentChildFile (
+                songTitle() + " recovered " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
+
+        if (const auto written = writeFloatWav (file, buffer, snapshot.sampleRate); written.failed())
+        {
+            out.result = written;
+            setMessage ("Could not save recovered take: " + text (written.message()));
+            return out;
+        }
+
+        const bool useOriginal = (placement == RetrospectivePlacement::originalIfAvailable)
+                                 && extracted.unambiguousOriginalPlacement;
+        double startBeat = std::max (0.0, playhead());
+        double fileOffsetSeconds = 0.0;
+        double clipDurationSeconds = extracted.durationSeconds;
+
+        if (useOriginal)
+        {
+            // Apply latency compensation ONCE using the same path as live recording.
+            const auto placed = model::placeRecordedAudio (song, std::max (0.0, extracted.originalStartBeat),
+                                                           recordLatencySeconds());
+            startBeat = placed.startBeat;
+            fileOffsetSeconds = placed.fileOffsetSeconds;
+            clipDurationSeconds = std::max (0.05, extracted.durationSeconds - fileOffsetSeconds);
+        }
+
+        const double lengthBeats = std::max (0.25, song.beatsForSeconds (startBeat, clipDurationSeconds));
+        const double endBeat = startBeat + lengthBeats;
+
+        const auto before = song;
+        model::Id trackId = model::invalidId;
+        if (auto* explicitTrack = song.findTrack (targetTrackId); explicitTrack != nullptr && explicitTrack->kind == model::TrackKind::audio)
+            trackId = explicitTrack->id;
+        else if (auto* selTrack = song.findTrack (trackSel); selTrack != nullptr && selTrack->kind == model::TrackKind::audio)
+            trackId = selTrack->id;
+        else
+            trackId = song.addTrack ("Recovered input", model::TrackKind::audio);
+
+        model::Take take;
+        take.id = song.newId();
+        int takeNum = 1;
+        if (const auto* t = song.findTrack (trackId))
+            for (const auto& g : t->takeGroups)
+                takeNum = std::max (takeNum, static_cast<int> (g.takes.size()) + 1);
+        take.name = "Recovered " + std::to_string (takeNum);
+
+        model::Clip clip;
+        clip.id = song.newId();
+        clip.kind = model::ClipKind::audio;
+        clip.startBeat = startBeat;
+        clip.lengthBeats = lengthBeats;
+        clip.audioFile = file.getFullPathName().toStdString();
+        clip.audioOffsetSeconds = fileOffsetSeconds;
+        take.clips.push_back (std::move (clip));
+
+        const auto added = model::addTakePreservingComp (song, trackId, startBeat, endBeat, std::move (take));
+        if (added.groupId == model::invalidId)
+        {
+            song = before;
+            out.result = core::Result::failure ("Could not create a take from the recovered audio.");
+            return out;
+        }
+
+        checkpointFrom (before);
+        selectTrack (trackId);
+        out.result = core::Result::success();
+        out.trackId = trackId;
+        out.groupId = added.groupId;
+        out.takeId = added.takeId;
+        out.file = file;
+        out.startBeat = startBeat;
+        out.usedOriginalPlacement = useOriginal;
+        setMessage ("Recovered " + juce::String (clipDurationSeconds, 1) + " s as a new take"
+                    + (useOriginal ? " at original position" : " at playhead"));
+        return out;
     }
 
     int Studio::dumpScoreLog (double minutes)

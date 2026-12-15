@@ -572,6 +572,49 @@ namespace ms::app
         core::Result saveAudioLog (double minutes, bool addTrack, const juce::File& target = {});
         void clearAudioLog();
 
+        // Retrospective physical-input record (P3-F01): independent from master AudioLog and MIDI score log.
+        // Defaults strictly OFF and never silently re-enables capture.
+        struct InputHistorySettings
+        {
+            bool enabled = false;        ///< always defaults OFF
+            int firstInput = 0;          ///< 0-based physical input channel
+            int numChannels = 1;         ///< 1 = mono mic, 2 = stereo pair
+            int seconds = 60;            ///< bounded RAM window: 30, 60, 120 or 300 s
+            bool operator== (const InputHistorySettings&) const = default;
+        };
+        enum class RetrospectivePlacement
+        {
+            originalIfAvailable,
+            playhead,
+        };
+        struct RetrospectiveRecoveryResult
+        {
+            core::Result result = core::Result::failure ("Not recovered.");
+            model::Id trackId = model::invalidId;
+            model::Id groupId = model::invalidId;
+            model::Id takeId = model::invalidId;
+            juce::File file;
+            double startBeat = 0.0;
+            bool usedOriginalPlacement = false;
+        };
+        [[nodiscard]] InputHistorySettings inputHistorySettings() const noexcept { return inputHistoryConfig; }
+        void setInputHistorySettings (InputHistorySettings);
+        [[nodiscard]] bool isInputHistoryCapturing() const noexcept;
+        [[nodiscard]] double inputHistorySeconds() const noexcept;
+        [[nodiscard]] std::uint64_t inputHistoryMemoryBytes() const noexcept;
+        [[nodiscard]] bool inputHistoryHasGaps() const noexcept;
+        [[nodiscard]] juce::String inputHistorySourceLabel() const;
+        void clearInputHistory();
+        [[nodiscard]] dsp::InputHistorySnapshot snapshotInputHistory();
+        /** Writes WAV ONLY when called explicitly, adds one undoable take preserving any existing comp,
+            and applies latency compensation once for original placement. Refuses ranges crossing a gap. */
+        RetrospectiveRecoveryResult recoverInputHistoryRange (const dsp::InputHistorySnapshot& snapshot,
+                                                              std::int64_t startFrame,
+                                                              std::int64_t endFrame,
+                                                              RetrospectivePlacement placement,
+                                                              model::Id targetTrackId = model::invalidId,
+                                                              const juce::File& targetFile = {});
+
         /** The typing keyboard (Ctrl+T): letter keys play the selected instrument in every view
             (A is C, W is C#..., Z and X change the octave). Text fields still take their keys. */
         [[nodiscard]] bool typingKeyboard() const noexcept { return typing; }
@@ -895,5 +938,11 @@ namespace ms::app
         std::uint64_t editCount = 0, autosavedEdit = 0;   // edits since start, and the one autosaved
         bool autosaveHasCopy = false;
         juce::uint32 lastAutosaveCheck = 0;
+
+        // Retrospective input history state (P3-F01)
+        InputHistorySettings inputHistoryConfig;
+        juce::String lastInputHistoryDeviceKey;
+        void applyInputHistory();
+        void pollInputHistory();
     };
 }

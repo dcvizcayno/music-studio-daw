@@ -62,6 +62,7 @@ juce_add_binary_data(ms_guide_data
     NAMESPACE GuideData
     SOURCES
         ${PROJECT_SOURCE_DIR}/resources/guides/mastering.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/recording.json
         ${PROJECT_SOURCE_DIR}/resources/guides/stage.json
         ${PROJECT_SOURCE_DIR}/resources/guides/frequency.json
         ${PROJECT_SOURCE_DIR}/resources/guides/synth.json
@@ -197,6 +198,7 @@ target_sources(MusicStudio PRIVATE
     views/StudioEqView.cpp
     views/InstrumentPicker.cpp
     views/ExportDialog.cpp
+    views/RetrospectiveRecordDialog.cpp
     views/SongInfoDialog.cpp
     views/MidiImportDialog.cpp
     views/AutomationUi.cpp

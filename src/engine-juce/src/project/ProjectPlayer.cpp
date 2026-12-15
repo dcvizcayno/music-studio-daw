@@ -596,12 +596,14 @@ namespace ms::engine
         chasePending.store (true);
         looperRestart.store (true);
         countIn.store (std::clamp (beats, 0.0, 64.0));
+        epochCounter.fetch_add (1, std::memory_order_relaxed);
         playing.store (true);
     }
 
     void ProjectPlayer::stop() noexcept
     {
         playing.store (false);
+        epochCounter.fetch_add (1, std::memory_order_relaxed);
         for (auto& state : padStates)
             state.store (static_cast<int> (PadState::stopped));
         countIn.store (0.0);
@@ -613,6 +615,7 @@ namespace ms::engine
         beat = std::max (0.0, beat);
         pendingSeek.store (beat);
         chasePending.store (true);
+        epochCounter.fetch_add (1, std::memory_order_relaxed);
         playhead.store (beat);  // so the UI moves at once, even while stopped
     }
 
@@ -2805,6 +2808,7 @@ namespace ms::engine
             t.recording = isPlaying && capturing.load (std::memory_order_relaxed);
             t.looping = snap.loop;
             t.bpm = snap.tempoAt (std::max (0.0, at));
+            activeBpm.store (t.bpm, std::memory_order_relaxed);
             t.beat = at;
             t.seconds = at >= 0.0 ? snap.secondsAt (at) : at * 60.0 / t.bpm;
             t.samples = static_cast<std::int64_t> (std::llround (t.seconds * sampleRate));

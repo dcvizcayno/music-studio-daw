@@ -72,6 +72,11 @@ namespace ms::app
             loggerSettings.on = settings.getBoolValue (setup::key::audioLogOn, true);
             loggerSettings.minutes = setup::validLogMinutes (settings.getIntValue (setup::key::audioLogMinutes, 2));
             loggerSettings.beforeEffects = settings.getBoolValue (setup::key::audioLogBeforeEffects, true);
+            // P3-F01: Retrospective input history ALWAYS starts OFF; only preferred duration/channel are loaded.
+            inputHistoryConfig.enabled = false;
+            inputHistoryConfig.seconds = std::clamp (settings.getIntValue (setup::key::inputHistorySeconds, 60), 30, 300);
+            inputHistoryConfig.firstInput = std::max (0, settings.getIntValue (setup::key::inputHistoryFirst, 0));
+            inputHistoryConfig.numChannels = std::clamp (settings.getIntValue (setup::key::inputHistoryChannels, 1), 1, 2);
         }
         if (audio.openSavedDevice (8, 8, savedDevice.get()).failed() && audio.openDefaultDevice (2, 8).failed())
         {
@@ -3091,6 +3096,7 @@ namespace ms::app
         audio.projectPlayer().clearPitchTuneAudition();
         audio.projectPlayer().clearVocalRiderPreview();
         audio.projectPlayer().stop();
+        clearInputHistory();   // P3-F01: clear volatile microphone history on project close/switch
         song = std::move (p);
         chats = chatsForSong.isArray() ? chatsForSong : juce::var();
         ++generation;
@@ -3260,6 +3266,7 @@ namespace ms::app
             pushToEngine();   // a plugin or Oversample/Linear phase changed its latency: redo delay compensation
         if (audio.projectPlayer().sampleRateInUse() != loggerRate)
             applyAudioLogger();
+        pollInputHistory();
         pollLooper();
         pollAutomation();
         pollSampleScan();

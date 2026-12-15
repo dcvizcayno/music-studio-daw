@@ -63,6 +63,9 @@ namespace ms::engine
         // A device change while recording would mix sample rates in one file.
         stopRecording();
 
+        const double previousRate = preparedSampleRate;
+        const int previousInputs = preparedInputs;
+
         preparedSampleRate = sampleRate;
         preparedBlockSize = maximumBlockSize;
         preparedInputs = numInputChannels;
@@ -71,6 +74,33 @@ namespace ms::engine
         instrumentBuffer.setSize (2, maximumBlockSize);
         guard.prepare (sampleRate);
         player.prepare (sampleRate, maximumBlockSize);
+
+        // Retrospective input history (P3-F01): never silently re-enable; clear if topology changed,
+        // otherwise keep existing pre-drop audio separated by a device-restart gap.
+        if (inputHistoryDesiredEnabled)
+        {
+            const int first = inputHistoryFirst.load (std::memory_order_relaxed);
+            const int ch = std::clamp (inputHistoryChannels.load (std::memory_order_relaxed), 1, 2);
+            const bool canCapture = sampleRate > 0.0 && first >= 0 && first < numInputChannels;
+            if (! canCapture)
+            {
+                inputHistoryBuffer.configure (false, 0.0, ch, 0.0);
+            }
+            else if (previousRate > 0.0 && std::abs (previousRate - sampleRate) < 1.0e-3
+                     && previousInputs == numInputChannels && inputHistoryBuffer.isEnabled())
+            {
+                inputHistoryBuffer.markDeviceDiscontinuity (dsp::InputGapReason::deviceRestarted);
+            }
+            else
+            {
+                const int effectiveCh = (ch >= 2 && first + 1 < numInputChannels) ? 2 : 1;
+                inputHistoryChannels.store (effectiveCh, std::memory_order_relaxed);
+                inputHistoryBuffer.configure (true, sampleRate, effectiveCh, inputHistoryDesiredSeconds);
+            }
+            inputHistoryPrevPlaying = false;
+            inputHistoryPrevEndBeat = 0.0;
+            inputHistoryPrevEpoch = 0;
+        }
 
         // No audio callback runs during prepare(), so the instrument can be re-prepared in place.
         if (ownedInstrument != nullptr)
@@ -91,12 +121,63 @@ namespace ms::engine
     void EngineProcessor::release()
     {
         stopRecording();
+        if (inputHistoryBuffer.isEnabled())
+            inputHistoryBuffer.markDeviceDiscontinuity (dsp::InputGapReason::deviceRestarted);
         if (ownedInstrument != nullptr)
             ownedInstrument->release();
         player.release();
         preparedSampleRate = 0.0;
         preparedInputs = 0;
         preparedBlockSize = 0;
+    }
+
+    void EngineProcessor::configureInputHistory (bool enabled, int firstInput, int numChannels, double durationSeconds)
+    {
+        firstInput = std::max (0, firstInput);
+        numChannels = std::clamp (numChannels, 1, 2);
+        durationSeconds = std::clamp (durationSeconds, 1.0, 600.0);
+
+        const int prevFirst = inputHistoryFirst.load (std::memory_order_relaxed);
+        const int prevCh = inputHistoryChannels.load (std::memory_order_relaxed);
+        const bool sourceChanged = (firstInput != prevFirst || numChannels != prevCh);
+
+        inputHistoryDesiredEnabled = enabled;
+        inputHistoryDesiredSeconds = durationSeconds;
+        inputHistoryFirst.store (firstInput, std::memory_order_relaxed);
+
+        if (! enabled)
+        {
+            inputHistoryChannels.store (numChannels, std::memory_order_relaxed);
+            inputHistoryBuffer.configure (false, 0.0, numChannels, 0.0);
+            inputHistoryPrevPlaying = false;
+            inputHistoryPrevEndBeat = 0.0;
+            inputHistoryPrevEpoch = 0;
+            return;
+        }
+
+        if (preparedSampleRate <= 0.0 || firstInput >= preparedInputs)
+        {
+            inputHistoryChannels.store (numChannels, std::memory_order_relaxed);
+            inputHistoryBuffer.configure (false, 0.0, numChannels, 0.0);
+            return;
+        }
+
+        const int effectiveCh = (numChannels >= 2 && firstInput + 1 < preparedInputs) ? 2 : 1;
+        inputHistoryChannels.store (effectiveCh, std::memory_order_relaxed);
+        if (sourceChanged)
+            inputHistoryBuffer.clear();
+        inputHistoryBuffer.configure (true, preparedSampleRate, effectiveCh, durationSeconds);
+        inputHistoryPrevPlaying = false;
+        inputHistoryPrevEndBeat = 0.0;
+        inputHistoryPrevEpoch = 0;
+    }
+
+    void EngineProcessor::clearInputHistory()
+    {
+        inputHistoryBuffer.clear();
+        inputHistoryPrevPlaying = false;
+        inputHistoryPrevEndBeat = 0.0;
+        inputHistoryPrevEpoch = 0;
     }
 
     void EngineProcessor::process (const float* const* inputs, int numInputs,
@@ -110,7 +191,36 @@ namespace ms::engine
         insideProcess.store (true);  // seq_cst: pairs with setInstrument()
         const juce::ScopeGuard leave { [this] { insideProcess.store (false); } };
 
-        // 1. Input: meter and record the raw signal.
+        // 1a. Retrospective physical-input history (P3-F01): tapped before arming, monitoring and mix.
+        if (inputHistoryBuffer.isEnabled() && numInputs > 0 && inputs != nullptr)
+        {
+            const int first = inputHistoryFirst.load (std::memory_order_relaxed);
+            const int chCount = inputHistoryChannels.load (std::memory_order_relaxed);
+            if (first >= 0 && first < numInputs && inputs[first] != nullptr)
+            {
+                const float* ch0 = inputs[first];
+                const float* ch1 = (chCount >= 2 && first + 1 < numInputs && inputs[first + 1] != nullptr)
+                                       ? inputs[first + 1]
+                                       : nullptr;
+                const bool isPlayingNow = player.isPlaying();
+                const double countInLeft = isPlayingNow ? player.countInBeatsLeft() : 0.0;
+                const double startBeat = player.playheadBeat() - countInLeft;
+                const double bpm = std::max (1.0, player.currentBpm());
+                const double endBeat = isPlayingNow && preparedSampleRate > 0.0
+                                           ? startBeat + static_cast<double> (numSamples) * bpm / (60.0 * preparedSampleRate)
+                                           : startBeat;
+                const auto epoch = player.transportEpoch();
+                const bool wrapped = isPlayingNow && inputHistoryPrevPlaying
+                                     && epoch == inputHistoryPrevEpoch
+                                     && startBeat < inputHistoryPrevEndBeat - 1.0e-3;
+                inputHistoryBuffer.writeBlock (ch0, ch1, numSamples, startBeat, endBeat, bpm, isPlayingNow, wrapped, epoch);
+                inputHistoryPrevPlaying = isPlayingNow;
+                inputHistoryPrevEndBeat = endBeat;
+                inputHistoryPrevEpoch = epoch;
+            }
+        }
+
+        // 1b. Input: meter and record the raw signal.
         if (numInputs > 0 && inputs != nullptr && inputs[0] != nullptr)
         {
             const auto l = blockPeak (inputs[0], numSamples);

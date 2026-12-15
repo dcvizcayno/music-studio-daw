@@ -2,6 +2,7 @@
 
 #include <ms/core/Result.h>
 #include <ms/core/RoundTripDetector.h>
+#include <ms/dsp/InputHistoryLog.h>
 #include <ms/dsp/OutputGuard.h>
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/HostedPlugin.h>
@@ -63,6 +64,15 @@ namespace ms::engine
         /** The song player (arrangement, patterns, mixer). Its output is added after
             file playback. */
         [[nodiscard]] ProjectPlayer& projectPlayer() noexcept { return player; }
+
+        // Retrospective input history (P3-F01): independent physical input ring buffer (default OFF).
+        void configureInputHistory (bool enabled, int firstInput, int numChannels, double durationSeconds);
+        void clearInputHistory();
+        [[nodiscard]] dsp::InputHistoryLog& inputHistory() noexcept { return inputHistoryBuffer; }
+        [[nodiscard]] const dsp::InputHistoryLog& inputHistory() const noexcept { return inputHistoryBuffer; }
+        [[nodiscard]] int inputHistoryFirstChannel() const noexcept { return inputHistoryFirst.load (std::memory_order_relaxed); }
+        [[nodiscard]] int inputHistoryChannelCount() const noexcept { return inputHistoryChannels.load (std::memory_order_relaxed); }
+        [[nodiscard]] int preparedInputChannels() const noexcept { return preparedInputs; }
 
         // Monitoring, latency, meters
         void setInputMonitoring (bool on) noexcept { monitoring.store (on, std::memory_order_release); }
@@ -130,6 +140,16 @@ namespace ms::engine
         double preparedSampleRate = 0.0;
         int preparedInputs = 0;
         int preparedBlockSize = 0;
+
+        // Retrospective input history (P3-F01)
+        dsp::InputHistoryLog inputHistoryBuffer;
+        bool inputHistoryDesiredEnabled = false;
+        double inputHistoryDesiredSeconds = 60.0;
+        std::atomic<int> inputHistoryFirst { 0 };
+        std::atomic<int> inputHistoryChannels { 1 };
+        bool inputHistoryPrevPlaying = false;
+        double inputHistoryPrevEndBeat = 0.0;
+        std::uint64_t inputHistoryPrevEpoch = 0;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EngineProcessor)
     };

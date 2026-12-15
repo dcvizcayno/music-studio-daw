@@ -58,7 +58,7 @@ namespace ms::app
         ui::DragNumber transpose { -12.0, 12.0, 1.0, 0 };   ///< playback transpose of pitched instruments (ADR-0074)
         ui::DragNumber swing { 0.0, 100.0, 1.0, 0 };   ///< main swing in percent (ADR-0075)
         ui::LevelMeter outputMeter;
-        juce::Rectangle<int> positionArea, signatureArea, keyArea, cpuArea, titleArea, songNameArea;
+        juce::Rectangle<int> positionArea, signatureArea, keyArea, cpuArea, titleArea, songNameArea, inputHistoryArea;
         juce::String positionText, timeText;
         double cpu = 0.0;
         std::int64_t audioBytes = 0;   ///< decoded audio the song holds in memory (audit M1)
@@ -76,6 +76,7 @@ namespace ms::app
         void showTapTempo();
         int hovered = 0;   ///< 1 song name, 2 key, 3 meter (for the hover outline)
         void showRecordOptions();
+        void openRetrospectiveRecord();
         /** Asks where, then saves everything the audio logger holds as a WAV file. */
         void saveAudioLogAs();
         std::unique_ptr<juce::FileChooser> logChooser;
