@@ -878,9 +878,15 @@ namespace ms::engine
             if (! pad.audioFile.empty() && assets.count (pad.audioFile) == 0)
                 assets[pad.audioFile] = loadAudio (pad.audioFile);
 
-        for (const auto& inst : project.instruments)   // sampler instruments (ADR-0065)
-            if (inst.kind == model::InstrumentKind::sampler && ! inst.sampler.file.empty() && assets.count (inst.sampler.file) == 0)
-                assets[inst.sampler.file] = loadAudio (inst.sampler.file);
+        for (const auto& inst : project.instruments)   // sampler instruments (ADR-0065 / F09 ADR-0161)
+            if (inst.kind == model::InstrumentKind::sampler)
+            {
+                if (! inst.sampler.file.empty() && assets.count (inst.sampler.file) == 0)
+                    assets[inst.sampler.file] = loadAudio (inst.sampler.file);
+                for (const auto& z : inst.sampler.zones)
+                    if (! z.file.empty() && assets.count (z.file) == 0)
+                        assets[z.file] = loadAudio (z.file);
+            }
 
         const std::lock_guard lock (runtimeMutex);
         loadProblems.clear();
@@ -1223,9 +1229,15 @@ namespace ms::engine
             if (inst.kind != model::InstrumentKind::sampler)
                 return std::string();
             const auto& sm = inst.sampler;
-            return sm.file + "|" + std::to_string (sm.rootKey) + "|" + std::to_string (sm.pitch) + "|" + std::to_string (sm.attack)
-                   + "|" + std::to_string (sm.decay) + "|" + std::to_string (sm.sustain) + "|" + std::to_string (sm.release)
-                   + "|" + (sm.oneShot ? "1" : "0") + (sm.reverse ? "1" : "0") + "|" + std::to_string (sm.cutGroup);
+            auto key = sm.file + "|" + std::to_string (sm.rootKey) + "|" + std::to_string (sm.pitch) + "|" + std::to_string (sm.attack)
+                     + "|" + std::to_string (sm.decay) + "|" + std::to_string (sm.sustain) + "|" + std::to_string (sm.release)
+                     + "|" + (sm.oneShot ? "1" : "0") + (sm.reverse ? "1" : "0") + "|" + std::to_string (sm.cutGroup);
+            for (const auto& z : sm.zones)
+                key += ";" + z.file + ":" + std::to_string (z.rootKey) + ":" + std::to_string (z.lowKey) + "-" + std::to_string (z.highKey)
+                     + ":" + std::to_string (z.lowVelocity) + "-" + std::to_string (z.highVelocity)
+                     + ":rr" + std::to_string (z.roundRobinGroup) + (z.releaseTrigger ? ":rel" : "")
+                     + ":" + std::to_string (z.gainDb) + ":" + std::to_string (z.tuneCents);
+            return key;
         };
         for (const auto& inst : project.instruments)
         {
@@ -1271,7 +1283,19 @@ namespace ms::engine
                         loadProblems.push_back (inst.name + ": cannot read the sample " + inst.sampler.file);
                     if (sample != nullptr)
                         snap->keepAudio.push_back (sample);
-                    runtime->builtIn = std::make_unique<SamplerInstrument> (std::move (sample), inst.sampler);
+                    std::vector<SamplerZoneAsset> multiZones;
+                    multiZones.reserve (inst.sampler.zones.size());
+                    for (const auto& z : inst.sampler.zones)
+                    {
+                        const auto zIt = assets.find (z.file);
+                        auto zAsset = zIt != assets.end() ? zIt->second : nullptr;
+                        if (zAsset == nullptr && ! z.file.empty())
+                            loadProblems.push_back (inst.name + ": cannot read zone sample " + z.file);
+                        if (zAsset != nullptr)
+                            snap->keepAudio.push_back (zAsset);
+                        multiZones.push_back ({ z, std::move (zAsset) });
+                    }
+                    runtime->builtIn = std::make_unique<SamplerInstrument> (std::move (sample), inst.sampler, std::move (multiZones));
                 }
                 else if (inst.kind == model::InstrumentKind::soundfont)
                 {

@@ -118,6 +118,7 @@ namespace ms::app
         void saveZipped();
         void exportDawProjectFile();
         void importDawProjectFile();
+        void openPlayableInstrument (model::Id instrumentId);
         [[nodiscard]] juce::PopupMenu historyMenu();
         void saveTemplate();
         bool arrangementHidden = false, arrangementFull = false;

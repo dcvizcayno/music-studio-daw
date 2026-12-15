@@ -534,6 +534,7 @@ namespace ms::app
             const auto many = chosen.size() > 1 ? juce::String (" (") + juce::String (static_cast<int> (chosen.size())) + ")" : juce::String();
             auto label = [layout] (const juce::String& text, keys::Action a) { return keys::withKey (text, layout, keys::Scope::rack, a); };
             m.addSeparator();
+            m.addItem (19, "Create Playable Instrument / Mapping Editor...");
             m.addItem (803, "Solo", true, inst->solo);
             m.addItem (800, label ("Clone" + many, keys::Action::cloneChannels));
             m.addItem (801, label ("Move up" + many, keys::Action::moveChannelUp));
@@ -697,6 +698,8 @@ namespace ms::app
                                       juce::String::fromUTF8 (i->pluginPath.c_str()));
                 else if (r == 3 && owner.onOpenPianoRoll)
                     owner.onOpenPianoRoll (instrumentId);
+                else if (r == 19 && owner.onOpenPlayableInstrument)
+                    owner.onOpenPlayableInstrument (instrumentId);
                 else if (r == 4)
                 {
                     owner.studio.checkpoint();

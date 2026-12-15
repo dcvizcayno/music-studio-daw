@@ -46,6 +46,7 @@ namespace ms::app
         void mouseDown (const juce::MouseEvent&) override;
 
         std::function<void (model::Id instrument)> onOpenPianoRoll;
+        std::function<void (model::Id instrument)> onOpenPlayableInstrument;
 
         [[nodiscard]] int playingStep() const noexcept { return currentStep; }
 

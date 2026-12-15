@@ -93,18 +93,33 @@ namespace ms::model
     inline constexpr int programLane = 129;
     inline constexpr int lastControlLane = programLane;
 
-    /** A sampler instrument's sound (ADR-0065): one audio file played at its own pitch on
-        `rootKey` and transposed by the key played. Times are in seconds. */
+    /** One key/velocity zone in a multi-sampled playable instrument (F09, ADR-0161). */
+    struct SamplerZone
+    {
+        [[nodiscard]] bool operator== (const SamplerZone&) const = default;
+        std::string file;                  ///< UTF-8 path of the zone sample WAV
+        int rootKey = 60;                  ///< MIDI key where the sample plays at original pitch (0..127)
+        int lowKey = 0, highKey = 127;     ///< inclusive MIDI note range (0..127)
+        int lowVelocity = 1, highVelocity = 127;   ///< inclusive MIDI velocity range (1..127)
+        int roundRobinGroup = 0;           ///< 0 = always play; >0 = cycle among zones matching key/vel in same group
+        bool releaseTrigger = false;       ///< true = triggered on note-off (or sustain pedal release)
+        float gainDb = 0.0f;               ///< per-zone trim (-24..+12 dB)
+        float tuneCents = 0.0f;            ///< per-zone fine tuning (-100..+100 cents)
+    };
+
+    /** A sampler instrument's sound (ADR-0065; extended with multi-zone mapping F09, ADR-0161):
+        one audio file (legacy single-sample) or a vector of key/velocity/round-robin/release zones. */
     struct SamplerSettings
     {
         [[nodiscard]] bool operator== (const SamplerSettings&) const = default;
-        std::string file;           ///< UTF-8 path of the sample
+        std::string file;           ///< UTF-8 path of the sample (legacy single-sample mode)
         int rootKey = 60;           ///< the key that plays the file at its own pitch (C5 in FL's naming, MIDI 60)
         float pitch = 0.0f;         ///< extra transposition in semitones, -48..48 (fractions are cents)
         float attack = 0.0f, decay = 0.0f, sustain = 1.0f, release = 0.02f;   ///< volume envelope; sustain 0..1
         bool oneShot = true;        ///< plays the whole sample whatever the note length (FL's default); off: the note's end releases it
         bool reverse = false;
         int cutGroup = 0;           ///< 1..16: a note cuts every sound of the same group (open and closed hats); 0 = none
+        std::vector<SamplerZone> zones;   ///< empty = single-sample mode; non-empty = multi-zone playable instrument
 
         static constexpr int maxCutGroup = 16;
     };

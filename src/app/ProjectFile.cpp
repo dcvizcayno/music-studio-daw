@@ -392,6 +392,26 @@ namespace ms::app
                 set (so, "oneShot", sm.oneShot);
                 if (sm.reverse)         set (so, "reverse", true);
                 if (sm.cutGroup != 0)   set (so, "cutGroup", sm.cutGroup);
+                if (! sm.zones.empty())
+                {
+                    juce::Array<var> zArr;
+                    for (const auto& z : sm.zones)
+                    {
+                        auto zo = obj();
+                        set (zo, "file", utf8 (z.file));
+                        set (zo, "rootKey", z.rootKey);
+                        set (zo, "lowKey", z.lowKey);
+                        set (zo, "highKey", z.highKey);
+                        set (zo, "lowVel", z.lowVelocity);
+                        set (zo, "highVel", z.highVelocity);
+                        if (z.roundRobinGroup > 0) set (zo, "rrGroup", z.roundRobinGroup);
+                        if (z.releaseTrigger)      set (zo, "releaseTrigger", true);
+                        if (z.gainDb != 0.0f)      set (zo, "gainDb", z.gainDb);
+                        if (z.tuneCents != 0.0f)   set (zo, "tuneCents", z.tuneCents);
+                        zArr.add (zo);
+                    }
+                    set (so, "zones", zArr);
+                }
                 set (o, "sampler", so);
             }
             if (i.solo)
@@ -1125,6 +1145,24 @@ namespace ms::app
                     sm.oneShot = flag (so["oneShot"], true);
                     sm.reverse = flag (so["reverse"], false);
                     sm.cutGroup = std::clamp (static_cast<int> (num (so["cutGroup"], 0)), 0, model::SamplerSettings::maxCutGroup);
+                    if (const auto* zArr = so["zones"].getArray())
+                        for (const auto& zv : *zArr)
+                        {
+                            model::SamplerZone z;
+                            z.file = str (zv["file"]);
+                            if (z.file.empty())
+                                continue;
+                            z.rootKey = std::clamp (static_cast<int> (num (zv["rootKey"], 60)), 0, 127);
+                            z.lowKey = std::clamp (static_cast<int> (num (zv["lowKey"], 0)), 0, 127);
+                            z.highKey = std::clamp (static_cast<int> (num (zv["highKey"], 127)), z.lowKey, 127);
+                            z.lowVelocity = std::clamp (static_cast<int> (num (zv["lowVel"], 1)), 1, 127);
+                            z.highVelocity = std::clamp (static_cast<int> (num (zv["highVel"], 127)), z.lowVelocity, 127);
+                            z.roundRobinGroup = std::clamp (static_cast<int> (num (zv["rrGroup"], 0)), 0, 64);
+                            z.releaseTrigger = flag (zv["releaseTrigger"], false);
+                            z.gainDb = static_cast<float> (std::clamp (num (zv["gainDb"], 0.0), -24.0, 12.0));
+                            z.tuneCents = static_cast<float> (std::clamp (num (zv["tuneCents"], 0.0), -100.0, 100.0));
+                            sm.zones.push_back (std::move (z));
+                        }
                 }
                 p.instruments.push_back (i);
             }

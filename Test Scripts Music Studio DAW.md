@@ -1190,6 +1190,28 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Zero files are written outside the extraction directory, malformed/oversized archives fail cleanly with actionable errors, executable entries are never extracted or launched, missing media is explicitly listed, and cancelled operations leave no partial archives.
 
+## PI Create a Playable Instrument (F09)
+
+### PI-01 · Multi-zone soft/hard layers, round robins, sustain, release trigger and portable package
+
+**P0 | Setup.** Multi-zone sampler instrument mapped with soft (`vel 1..64`) + hard (`vel 65..127`) layers, two round-robin alternate takes (`RR Grp 1`), and a note-off release sample (`Release` enabled) over `C3..C5` (`48..72`).
+
+1. Trigger notes outside the mapped key range (`C2`), repeated soft notes (`vel 45`), hard notes (`vel 110`), and notes held with sustain pedal (`CC 64`).
+2. Click **Save .msinstrument...**, delete all original source WAV files from disk, and click **Load .msinstrument...** into a fresh empty song.
+
+**Pass when** Out-of-range keys stay silent, soft notes strictly alternate `RR1 -> RR2 -> RR1`, hard notes trigger the hard layer, sustain holds main voices and fires the release sample only upon pedal lift (or direct note-off when pedal is up), and the reopened `.msinstrument` plays identically without any source plugin or original WAVs.
+
+### PI-02 · Automatic instrument sampling estimate, progress, blocked-plugin guard and cancellation
+
+**P0 | Setup.** Rack containing a permitted built-in instrument (`Studio Synth`) and a disabled/quarantined third-party plugin. Open **Create Playable Instrument / Mapping Editor...**.
+
+1. Configure key range (`C3..C4`, step `12 st`), `2 Vel (Soft/Hard)`, `2 Round Robins`, and `Capture Release`. Verify live sample count and byte estimate update immediately.
+2. Attempt capture on the disabled/quarantined plugin and verify explicit refusal.
+3. Start capture on the permitted synth and click **Cancel** mid-capture; confirm existing instruments are untouched and no partial folder remains.
+4. Run capture to completion and verify the new standalone sampler instrument plays across keys and saves cleanly as `.msinstrument`.
+
+**Pass when** Size estimate matches captured files, blocked plugins are refused, Cancel leaves existing instruments untouched with zero leftover temporary files, and completed capture creates a playable standalone instrument.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)
