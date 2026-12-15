@@ -4378,6 +4378,56 @@ namespace ms::app
             studio.changed();
         }
 
+        // Factory preset banks (ADR-0151): preset browser on Mr Limiter (7 tabs) & Mr Reverb (6 tabs).
+        if (studio.project().mixer.size() > 1)
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            setLook ("studio-night", false);
+
+            const auto limId = studio.project().addEffect (0, dsp::toString (dsp::EffectType::limiter));
+            const auto revId = studio.project().addEffect (1, dsp::toString (dsp::EffectType::reverb));
+            studio.changed();
+
+            {
+                EffectPresetView view (studio, limId);
+                for (int i = 0; i < view.shownCount(); ++i)
+                    if (view.shownName (i) == "Default Clean")
+                        (void) view.apply (i);
+                for (int i = 0; i < view.shownCount(); ++i)
+                    if (view.shownName (i) == "Streaming Safe")
+                    {
+                        view.scrollToShow (i);
+                        view.setHovered (i);
+                    }
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot ("108-factory-presets-limiter");
+                removeChildComponent (&view);
+            }
+
+            {
+                EffectPresetView view (studio, revId);
+                for (int i = 0; i < view.shownCount(); ++i)
+                    if (view.shownName (i) == "Lead Plate")
+                        (void) view.apply (i);
+                for (int i = 0; i < view.shownCount(); ++i)
+                    if (view.shownName (i) == "Lush Hall")
+                    {
+                        view.scrollToShow (i);
+                        view.setHovered (i);
+                    }
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot ("109-factory-presets-reverb");
+                removeChildComponent (&view);
+            }
+
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
         if (offline)
             player.stop();
     }

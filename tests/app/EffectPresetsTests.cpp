@@ -1,5 +1,7 @@
 #include "EffectPresets.h"
 
+#include <ms/dsp/BuiltInPresets.h>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -81,5 +83,38 @@ TEST_CASE ("Effect presets save, list by name and replace a preset of the same n
     REQUIRE (merged.size() == 3);
     CHECK (merged[2].name == "Legacy Vocal");
     CHECK (app::effectPresets::save (folder, {}).failed());
+    root.deleteRecursively();
+}
+
+TEST_CASE ("User presets stay separate from factory banks across all 14 newly populated effects", "[effectPresets]")
+{
+    const auto root = juce::File::createTempFile ("ms-14banks-user-presets");
+    constexpr dsp::EffectType newlyPopulated[] {
+        dsp::EffectType::limiter, dsp::EffectType::compressor, dsp::EffectType::eq,
+        dsp::EffectType::deEsser, dsp::EffectType::reverb, dsp::EffectType::delay,
+        dsp::EffectType::gate, dsp::EffectType::saturator, dsp::EffectType::softClipper,
+        dsp::EffectType::transientShaper, dsp::EffectType::chorus, dsp::EffectType::pitchShift,
+        dsp::EffectType::phaser, dsp::EffectType::filter
+    };
+
+    for (auto type : newlyPopulated)
+    {
+        REQUIRE (! dsp::builtInPresets (type).empty());
+        const auto folder = app::effectPresets::folderFor (root, type);
+        app::effectPresets::UserPreset custom;
+        custom.type = type;
+        custom.name = "My Custom Setting";
+        custom.description = "User preset saved under Yours";
+        const auto& specs = dsp::paramSpecs (type);
+        REQUIRE (! specs.empty());
+        custom.params[specs.front().id] = specs.front().defaultValue;
+        REQUIRE (app::effectPresets::save (folder, custom).wasOk());
+
+        const auto listed = app::effectPresets::listFor (root, type);
+        REQUIRE (listed.size() == 1);
+        CHECK (listed.front().name == "My Custom Setting");
+        CHECK (listed.front().type == type);
+    }
+
     root.deleteRecursively();
 }

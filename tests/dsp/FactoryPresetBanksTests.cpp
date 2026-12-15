@@ -1,0 +1,330 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <ms/dsp/BuiltInPresets.h>
+#include <ms/dsp/Effects.h>
+#include <ms/dsp/StudioEq.h>
+#include <ms/dsp/StudioEqPresets.h>
+
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <set>
+#include <string>
+#include <vector>
+
+using Catch::Approx;
+using namespace ms::dsp;
+
+namespace
+{
+    struct BankExpectation
+    {
+        EffectType type;
+        size_t count;
+        std::map<std::string, size_t> groups;
+    };
+
+    const std::vector<BankExpectation>& batch1Banks()
+    {
+        static const std::vector<BankExpectation> banks {
+            { EffectType::limiter,    40, { { "Master", 8 }, { "Genre", 10 }, { "Vocals", 6 }, { "Bus", 8 }, { "Utility", 8 } } },
+            { EffectType::compressor, 40, { { "Vocals", 12 }, { "Drums", 8 }, { "Strings", 6 }, { "Bass", 6 }, { "Bus", 8 } } },
+            { EffectType::eq,         40, { { "Vocals", 12 }, { "Strings", 8 }, { "Rhythm", 10 }, { "Keys", 4 }, { "Bus", 6 } } },
+            { EffectType::deEsser,    20, { { "Vocals", 10 }, { "Stacks", 4 }, { "Speech", 2 }, { "Music", 4 } } },
+            { EffectType::reverb,     40, { { "Vocals", 12 }, { "Rooms", 8 }, { "Music", 12 }, { "Returns", 8 } } },
+            { EffectType::delay,      30, { { "Slap", 8 }, { "Sync", 10 }, { "Stereo", 7 }, { "Returns", 5 } } },
+            { EffectType::gate,       20, { { "Vocals", 7 }, { "Drums", 7 }, { "Music", 6 } } },
+        };
+        return banks;
+    }
+
+    const std::vector<BankExpectation>& batch2Banks()
+    {
+        static const std::vector<BankExpectation> banks {
+            { EffectType::saturator,       30, { { "Vocals", 7 }, { "Rhythm", 9 }, { "Music", 9 }, { "Bus", 5 } } },
+            { EffectType::softClipper,     20, { { "Drums", 8 }, { "Bass", 4 }, { "Bus", 6 }, { "Texture", 2 } } },
+            { EffectType::transientShaper, 20, { { "Drums", 10 }, { "Strings", 6 }, { "Keys", 2 }, { "Bus", 2 } } },
+            { EffectType::chorus,          25, { { "Vocals", 7 }, { "Guitar", 7 }, { "Keys", 6 }, { "Texture", 5 } } },
+            { EffectType::pitchShift,      20, { { "Doubles", 5 }, { "Intervals", 6 }, { "Octaves", 4 }, { "Shift", 5 } } },
+        };
+        return banks;
+    }
+
+    const std::vector<BankExpectation>& batch3Banks()
+    {
+        static const std::vector<BankExpectation> banks {
+            { EffectType::phaser, 20, { { "Guitar", 7 }, { "Keys", 5 }, { "Rhythm", 4 }, { "Texture", 4 } } },
+            { EffectType::filter, 15, { { "Tone", 6 }, { "Space", 4 }, { "Scenes", 5 } } },
+        };
+        return banks;
+    }
+
+    void verifyBanks (const std::vector<BankExpectation>& banks)
+    {
+        // Global ID set seeded with all Studio EQ preset IDs
+        std::set<std::string> globalIds;
+        for (const auto& sp : studioEq::presets())
+            REQUIRE (globalIds.insert (sp.id).second);
+
+        // Add all existing shared-provider IDs across all 34 effects to verify global uniqueness
+        for (auto type : allEffectTypes)
+            for (const auto& p : builtInPresets (type))
+            {
+                INFO ("Global ID uniqueness check: " << p.id);
+                REQUIRE (globalIds.insert (p.id).second);
+            }
+
+        for (const auto& bank : banks)
+        {
+            const auto& presets = builtInPresets (bank.type);
+            const auto& specs = paramSpecs (bank.type);
+            INFO ("Effect: " << displayName (bank.type) << " (" << toString (bank.type) << ")");
+            REQUIRE (presets.size() == bank.count);
+
+            std::map<std::string, size_t> groupCounts;
+            std::set<std::string> localNames;
+            std::set<std::vector<int>> distinctParamVectors;
+
+            for (const auto& p : presets)
+            {
+                INFO ("Preset: " << p.id << " / " << p.name);
+                REQUIRE_FALSE (p.id.empty());
+                REQUIRE_FALSE (p.name.empty());
+                REQUIRE_FALSE (p.group.empty());
+                REQUIRE_FALSE (p.description.empty());
+                REQUIRE (p.description.find ("\xe2\x80\x94") == std::string::npos); // no em-dashes
+                REQUIRE (localNames.insert (p.name).second);
+                ++groupCounts[p.group];
+
+                // Pairing & automatic routing must remain empty on these 14 banks
+                REQUIRE (p.pairWith.empty());
+                REQUIRE_FALSE (p.sendDb.has_value());
+                REQUIRE (p.feedsInto.empty());
+                REQUIRE (p.feedsIntoDb == 0.0f);
+
+                // Round-trip via findBuiltInPreset
+                EffectType foundType = EffectType::eq;
+                const auto* found = findBuiltInPreset (p.id, &foundType);
+                REQUIRE (found != nullptr);
+                REQUIRE (found == &p);
+                REQUIRE (foundType == bank.type);
+
+                // Raw parameter validation BEFORE valuesFor clamping
+                REQUIRE (p.params.size() == specs.size());
+                std::set<std::string> seenKeys;
+                for (const auto& [key, rawVal] : p.params)
+                {
+                    INFO ("Param key: " << key << " = " << rawVal);
+                    REQUIRE (seenKeys.insert (key).second); // no duplicate keys
+                    const int idx = paramIndex (bank.type, key);
+                    REQUIRE (idx >= 0);                     // no unknown keys
+                    const auto& spec = specs[static_cast<size_t> (idx)];
+                    REQUIRE (std::isfinite (rawVal));
+                    REQUIRE (rawVal >= spec.min);
+                    REQUIRE (rawVal <= spec.max);
+                    if (spec.toggle)
+                        REQUIRE ((rawVal == 0.0f || rawVal == 1.0f));
+                }
+
+                // valuesFor resolution matches raw input in paramSpecs order
+                const auto resolved = valuesFor (bank.type, p);
+                REQUIRE (resolved.size() == specs.size());
+                std::vector<int> quantized;
+                quantized.reserve (resolved.size());
+                for (const auto& [key, rawVal] : p.params)
+                {
+                    const int idx = paramIndex (bank.type, key);
+                    REQUIRE (resolved[static_cast<size_t> (idx)] == Approx (rawVal).margin (1.0e-6f));
+                }
+                for (float v : resolved)
+                    quantized.push_back (static_cast<int> (std::lround (v * 10000.0f)));
+                REQUIRE (distinctParamVectors.insert (quantized).second);
+
+                // Safety invariants
+                if (bank.type == EffectType::deEsser)
+                    REQUIRE (resolved[static_cast<size_t> (paramIndex (bank.type, "listen"))] == 0.0f);
+                if (bank.type == EffectType::saturator || bank.type == EffectType::softClipper)
+                    REQUIRE (resolved[static_cast<size_t> (paramIndex (bank.type, "oversample"))] == 1.0f);
+                if (p.group == "Returns")
+                    REQUIRE (resolved[static_cast<size_t> (paramIndex (bank.type, "mix"))] == 1.0f);
+            }
+
+            REQUIRE (groupCounts == bank.groups);
+        }
+    }
+
+    void verifyRecallAndDspEquivalence (const std::vector<BankExpectation>& banks)
+    {
+        for (const auto& bank : banks)
+        {
+            const auto& presets = builtInPresets (bank.type);
+            const auto& specs = paramSpecs (bank.type);
+            REQUIRE (presets.size() >= 2);
+
+            const auto& presetA = presets.front();
+            const auto& presetB = presets.back();
+            const auto valsA = valuesFor (bank.type, presetA);
+            const auto valsB = valuesFor (bank.type, presetB);
+
+            // Recall A -> B -> A from deliberately altered state
+            auto fxRecall = createEffect (bank.type);
+            REQUIRE (fxRecall != nullptr);
+            for (size_t i = 0; i < specs.size(); ++i)
+                fxRecall->setParam (static_cast<int> (i), specs[i].max);
+            for (size_t i = 0; i < specs.size(); ++i)
+                fxRecall->setParam (static_cast<int> (i), valsA[i]);
+            for (size_t i = 0; i < specs.size(); ++i)
+                fxRecall->setParam (static_cast<int> (i), valsB[i]);
+            for (size_t i = 0; i < specs.size(); ++i)
+                fxRecall->setParam (static_cast<int> (i), valsA[i]);
+            for (size_t i = 0; i < specs.size(); ++i)
+                REQUIRE (fxRecall->param (static_cast<int> (i)) == Approx (valsA[i]).margin (1.0e-6f));
+
+            // DSP equivalence against equivalent manual settings at 44.1 kHz & 48 kHz
+            for (double sr : { 44100.0, 48000.0 })
+            {
+                auto fxPreset = createEffect (bank.type);
+                auto fxManual = createEffect (bank.type);
+                fxPreset->prepare (sr, 256);
+                fxManual->prepare (sr, 256);
+
+                for (size_t i = 0; i < specs.size(); ++i)
+                    fxPreset->setParam (static_cast<int> (i), valsB[i]);
+                for (const auto& [key, rawVal] : presetB.params)
+                    fxManual->setParam (paramIndex (bank.type, key), rawVal);
+
+                REQUIRE (fxPreset->latencySamples() == fxManual->latencySamples());
+
+                const int total = 4096;
+                std::vector<float> l1 (static_cast<size_t> (total)), r1 (static_cast<size_t> (total));
+                for (int i = 0; i < total; ++i)
+                {
+                    const double t = static_cast<double> (i) / sr;
+                    const float env = i < 2048 ? 0.35f : 0.0f; // active phrase + tail flush
+                    l1[static_cast<size_t> (i)] = env * static_cast<float> (std::sin (2.0 * std::numbers::pi * 220.0 * t)
+                                                                            + 0.3 * std::sin (2.0 * std::numbers::pi * 1320.0 * t));
+                    r1[static_cast<size_t> (i)] = env * static_cast<float> (std::cos (2.0 * std::numbers::pi * 330.0 * t)
+                                                                            + 0.25 * std::sin (2.0 * std::numbers::pi * 2400.0 * t));
+                }
+                auto l2 = l1, r2 = r1;
+
+                for (int pos = 0; pos < total; pos += 256)
+                {
+                    fxPreset->process (l1.data() + pos, r1.data() + pos, 256, nullptr, nullptr, 120.0);
+                    fxManual->process (l2.data() + pos, r2.data() + pos, 256, nullptr, nullptr, 120.0);
+                }
+
+                for (int i = 0; i < total; ++i)
+                {
+                    REQUIRE (std::isfinite (l1[static_cast<size_t> (i)]));
+                    REQUIRE (std::isfinite (r1[static_cast<size_t> (i)]));
+                    REQUIRE (std::abs (l1[static_cast<size_t> (i)]) < 32.0f); // stable feedback
+                    REQUIRE (l1[static_cast<size_t> (i)] == l2[static_cast<size_t> (i)]);
+                    REQUIRE (r1[static_cast<size_t> (i)] == r2[static_cast<size_t> (i)]);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE ("Factory Preset Banks - Batch 1 (230 presets: Limiter, Compressor, EQ, De-esser, Reverb, Delay, Gate)", "[dsp][presets][factoryBanks]")
+{
+    verifyBanks (batch1Banks());
+    verifyRecallAndDspEquivalence (batch1Banks());
+
+    // Specific recall spot-checks from brief
+    EffectType foundType = EffectType::eq;
+    const auto* defClean = findBuiltInPreset ("mrLimiterDefaultClean", &foundType);
+    REQUIRE (defClean != nullptr);
+    REQUIRE (foundType == EffectType::limiter);
+    const auto defVals = valuesFor (EffectType::limiter, *defClean);
+    REQUIRE (defVals[static_cast<size_t> (paramIndex (EffectType::limiter, "ceiling"))] == Approx (-1.0f));
+    REQUIRE (defVals[static_cast<size_t> (paramIndex (EffectType::limiter, "gain"))] == Approx (0.0f));
+    REQUIRE (defVals[static_cast<size_t> (paramIndex (EffectType::limiter, "release"))] == Approx (60.0f));
+
+    const auto* stress = findBuiltInPreset ("mrLimiterLoudnessStressTest", &foundType);
+    REQUIRE (stress != nullptr);
+    const auto stressVals = valuesFor (EffectType::limiter, *stress);
+    REQUIRE (stressVals[static_cast<size_t> (paramIndex (EffectType::limiter, "ceiling"))] == Approx (-1.0f));
+    REQUIRE (stressVals[static_cast<size_t> (paramIndex (EffectType::limiter, "gain"))] == Approx (5.0f));
+    REQUIRE (stressVals[static_cast<size_t> (paramIndex (EffectType::limiter, "release"))] == Approx (65.0f));
+
+    // Spec spot-checks: Mr EQ Clear Verse and Mr Delay Slap/Sync mode switching
+    const auto* eqClearVerse = findBuiltInPreset ("mrEqClearVerse", &foundType);
+    REQUIRE (eqClearVerse != nullptr);
+    REQUIRE (foundType == EffectType::eq);
+    const auto eqVals = valuesFor (EffectType::eq, *eqClearVerse);
+    REQUIRE (eqVals[static_cast<size_t> (paramIndex (EffectType::eq, "midFreq"))] == Approx (290.0f));
+    REQUIRE (eqVals[static_cast<size_t> (paramIndex (EffectType::eq, "midGain"))] == Approx (-2.0f));
+    REQUIRE (eqVals[static_cast<size_t> (paramIndex (EffectType::eq, "midQ"))] == Approx (1.2f));
+
+    const auto* slap = findBuiltInPreset ("mrDelaySmallClubSlap", &foundType);
+    const auto* dotted = findBuiltInPreset ("mrDelayDottedEighthLead", &foundType);
+    REQUIRE (slap != nullptr);
+    REQUIRE (dotted != nullptr);
+    const auto slapVals = valuesFor (EffectType::delay, *slap);
+    const auto dottedVals = valuesFor (EffectType::delay, *dotted);
+    REQUIRE (slapVals[static_cast<size_t> (paramIndex (EffectType::delay, "sync"))] == Approx (0.0f));
+    REQUIRE (slapVals[static_cast<size_t> (paramIndex (EffectType::delay, "freeTime"))] == Approx (78.0f));
+    REQUIRE (slapVals[static_cast<size_t> (paramIndex (EffectType::delay, "time"))] == Approx (1.0f));
+    REQUIRE (dottedVals[static_cast<size_t> (paramIndex (EffectType::delay, "sync"))] == Approx (1.0f));
+    REQUIRE (dottedVals[static_cast<size_t> (paramIndex (EffectType::delay, "time"))] == Approx (0.75f));
+    REQUIRE (dottedVals[static_cast<size_t> (paramIndex (EffectType::delay, "freeTime"))] == Approx (250.0f));
+}
+
+TEST_CASE ("Factory Preset Banks - Batch 2 (115 presets: Saturator, Soft clipper, Transient shaper, Chorus, Pitch shifter)", "[dsp][presets][factoryBanks]")
+{
+    verifyBanks (batch2Banks());
+    verifyRecallAndDspEquivalence (batch2Banks());
+}
+
+TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter) and full 34-effect coverage", "[dsp][presets][factoryBanks]")
+{
+    verifyBanks (batch3Banks());
+    verifyRecallAndDspEquivalence (batch3Banks());
+
+    // Every built-in effect across all 34 EffectTypes must now expose >= 1 factory preset
+    // (33 via shared builtInPresets(type), plus Mr Studio EQ via studioEq::presets()).
+    size_t sharedTotal = 0;
+    size_t effectsWithPresets = 0;
+    std::set<std::string> allGlobalIds;
+
+    for (const auto& sp : studioEq::presets())
+        REQUIRE (allGlobalIds.insert (sp.id).second);
+
+    for (auto type : allEffectTypes)
+    {
+        if (type == EffectType::studioEq)
+        {
+            REQUIRE (studioEq::presets().size() == 23);
+            REQUIRE (builtInPresets (type).empty()); // Studio EQ stays on its dedicated provider
+            ++effectsWithPresets;
+            continue;
+        }
+
+        const auto& bank = builtInPresets (type);
+        INFO ("Effect coverage check: " << displayName (type) << " (" << toString (type) << ")");
+        REQUIRE (! bank.empty());
+        ++effectsWithPresets;
+        sharedTotal += bank.size();
+        for (const auto& p : bank)
+            REQUIRE (allGlobalIds.insert (p.id).second);
+    }
+
+    REQUIRE (allEffectTypes.size() == 34);
+    REQUIRE (effectsWithPresets == 34);
+
+    // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
+    size_t newBanksTotal = 0;
+    for (const auto& b : batch1Banks()) newBanksTotal += builtInPresets (b.type).size();
+    for (const auto& b : batch2Banks()) newBanksTotal += builtInPresets (b.type).size();
+    for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
+    REQUIRE (newBanksTotal == 380);
+
+    // On main (2dd4d3d, after Mr Vocal PitchTune added its 5th character preset), pre-existing
+    // banks total 146 (123 shared + 23 Studio EQ), so 146 + 380 = 526 across all 34 effects.
+    REQUIRE (sharedTotal == 503);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 526);
+    REQUIRE (allGlobalIds.size() == 526);
+}

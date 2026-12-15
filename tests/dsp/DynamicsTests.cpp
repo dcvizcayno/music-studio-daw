@@ -239,7 +239,7 @@ TEST_CASE ("Built-in dynamics presets are complete and in range", "[dsp][dynamic
 {
     CHECK (builtInPresets (EffectType::fetCompressor).size() == 10);
     CHECK (builtInPresets (EffectType::optoLeveler).size() == 10);
-    CHECK (builtInPresets (EffectType::reverb).empty());   // the old Reverb keeps no list
+    CHECK (builtInPresets (EffectType::reverb).size() == 40);   // Mr Reverb factory bank (40 presets)
     std::set<std::string> ids;
     for (auto type : { EffectType::fetCompressor, EffectType::optoLeveler })
         for (const auto& p : builtInPresets (type))

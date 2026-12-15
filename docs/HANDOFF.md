@@ -322,10 +322,23 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `tests/dsp/VocalPitchEditorTests.cpp`, `tests/app/VocalPitchTuneTests.cpp` — automated `VP01`, `VP06`–`VP08`, `VP11`–`VP20` verification suites.
 - **MODIFIED:** `Scales.h/.cpp`, `Project.h/.cpp`, `Files.cpp`, `PitchDetector.h/.cpp`, `MrAutoPitch.h/.cpp`, `Effects.cpp`, `BuiltInPresets.cpp`, `ProjectPlayer.h/.cpp`, `ProjectFile.cpp`, `MidiExport.h/.cpp`, `Studio.h/.cpp`, `EffectPresets.cpp`, `EffectPresetView.h/.cpp`, `MrAutoPitchView.h/.cpp`, `ArrangementView.cpp`, `AudioEditorView.cpp`, `MainComponent.cpp`, `ThirdPartyPluginsPage.h/.cpp`, `PluginCatalog.h/.cpp`, `PluginPolicy.h/.cpp`, `ViewUtils.h/.cpp`, `ExportDialog.h/.cpp`, `tests/dsp/MrAutoPitchTests.cpp`, `tests/engine/PluginManagerTests.cpp`, `docs/DECISIONS.md`, `docs/HANDOFF.md`.
 
+### 4.15 Pre-P2 Factory Preset Banks for All 14 Remaining Built-in Effects (`ADR-0151`, `feat/14-factory-preset-banks`)
+
+- **ADDED (1 file):**
+  - `tests/dsp/FactoryPresetBanksTests.cpp` — comprehensive Catch2 suite verifying all 3 batches (`380` new presets across 14 effects) + full `34/34` built-in effect coverage (`526` total factory presets: `503` shared + `23` `Mr Studio EQ`), global ID uniqueness (`526/526`), exact group counts, raw parameter bounds/toggles before clamping, empty pairing/routing, safety invariants, `A -> B -> A` recall, and bit-exact `44.1 kHz` / `48 kHz` DSP equivalence vs manual settings.
+- **MODIFIED (6 files):**
+  - `src/dsp/src/BuiltInPresets.cpp` — compiled in all `380` new factory presets across Batch 1 (`limiter` 40, `compressor` 40, `eq` 40, `deEsser` 20, `reverb` 40, `delay` 30, `gate` 20), Batch 2 (`saturator` 30, `softClipper` 20, `transientShaper` 20, `chorus` 25, `pitchShift` 20), and Batch 3 (`phaser` 20, `filter` 15), wired into `builtInPresets(EffectType)`.
+  - `tests/dsp/DynamicsTests.cpp` — updated obsolete empty-bank assertion on `EffectType::reverb` (`empty()` → `size() == 40`).
+  - `tests/app/EffectPresetsTests.cpp` — added user-preset separation test across all 14 newly populated built-in effects.
+  - `tests/CMakeLists.txt` — registered `dsp/FactoryPresetBanksTests.cpp` in `ms_dsp_tests`.
+  - `src/app/MainComponent.cpp` — added headless screenshot scenes `108-factory-presets-limiter` and `109-factory-presets-reverb` verifying `EffectPresetView` rendering.
+  - `docs/DECISIONS.md`, `docs/HANDOFF.md` — recorded `ADR-0151` and updated verification summary.
+
 ### 5.2 Automated Test Suites Verified
 - **On `origin/main` (`a84a2b8`, PR `#141 · D4 Mr Tape`):** `819 / 819` local `ctest` passed + 7/7 GitHub CI jobs green (`34/34` `"Mr "` built-ins complete).
 - **On `feat/prep2-third-party-plugins` (`ADR-0149`):** `MusicStudio` Release built cleanly and full Windows Release `ctest` **`100%` passed (`824 / 824`, `0` failed in `12.72 s`)**.
-- **On PR `#144` (`ADR-0149` Addendum + `ADR-0150` Mr Vocal PitchTune Stages A–C):** `MusicStudio` Release built cleanly, **`839 / 839` local `ctest` passed** (`830 passed`, `9 optional skipped`, `0` failed in `13.53 s`), and read-only real vocal stem benchmark (`0 Lead Vocals.wav`) verified `5.65%` Live CPU (`768 smp` APDC), `18.8×` RT analysis (`D major` detected at `89.9%` confidence), and `149.0×` RT Stage C render.
+- **On `origin/main` (`2dd4d3d`, PR `#144 · ADR-0149 Addendum + ADR-0150 Mr Vocal PitchTune Stages A–C`):** `MusicStudio` Release built cleanly, `839 / 839` local `ctest` passed, 7/7 GitHub CI jobs green, and read-only real vocal stem benchmark (`0 Lead Vocals.wav`) verified `5.65%` Live CPU (`768 smp` APDC), `18.8×` RT analysis (`D major` detected at `89.9%` confidence), and `149.0×` RT Stage C render.
+- **On `feat/14-factory-preset-banks` (`ADR-0151 · 14 Missing Factory Preset Banks`):** `MusicStudio` Release built cleanly, **`843 / 843` local `ctest` passed** (`834 passed`, `9 optional skipped`, `0` failed in `13.46 s`), `ms_dsp_tests "[presets],[factoryBanks],[dynamics]"` passed **`620,065` assertions in `17` test cases**, and live browser screenshots `108-factory-presets-limiter.png` / `109-factory-presets-reverb.png` verified clean rendering.
 
 ---
 
