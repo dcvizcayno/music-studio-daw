@@ -41,6 +41,7 @@
 #include "views/EffectEditor.h"
 #include "views/FrequencyView.h"
 #include "views/MrAutoPitchView.h"
+#include "views/MrSpectralDelayView.h"
 #include "views/MrVocalRiderView.h"
 #include "DawProjectExchange.h"
 #include "views/MrAmpView.h"
@@ -5309,6 +5310,46 @@ namespace ms::app
                 addAndMakeVisible (view);
                 view.setCentrePosition (getLocalBounds().getCentre());
                 shoot (juce::String ("120-single-cycle-scope-") + id);
+                removeChildComponent (&view);
+            }
+
+            setLook (lookBefore, false);
+            studio.project() = before;
+            studio.changed();
+        }
+
+        // F12 · Spectral Delay (ADR-0163): 3-region multiband spectral delay UI with draggable crossovers & echo ladder.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto before = studio.project();
+            studio.project() = model::Project();
+            model::MixerChannel ch;
+            ch.name = "Synth Pad";
+            studio.project().mixer.push_back (ch);
+            const auto fxId = studio.project().addEffect (1, "mrSpectralDelay");
+            if (auto* fx = studio.project().findEffect (fxId))
+            {
+                fx->params["lowMidHz"] = 250.0f;
+                fx->params["midHighHz"] = 2500.0f;
+                fx->params["lowMs"] = 340.0f;
+                fx->params["lowFb"] = 38.0f;
+                fx->params["midMs"] = 190.0f;
+                fx->params["midFb"] = 48.0f;
+                fx->params["highMs"] = 85.0f;
+                fx->params["highFb"] = 58.0f;
+                fx->params["highGain"] = 2.0f;
+                fx->params["mix"] = 52.0f;
+            }
+            studio.changed();
+
+            for (const auto* id : { "studio-night", "paper-atelier" })
+            {
+                setLook (id, false);
+                MrSpectralDelayView view (studio, fxId);
+                view.setSize (MrSpectralDelayView::defaultWidth, MrSpectralDelayView::defaultHeight);
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                shoot (juce::String ("121-spectral-delay-") + id);
                 removeChildComponent (&view);
             }
 

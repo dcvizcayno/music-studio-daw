@@ -182,7 +182,8 @@ target_sources(MusicStudio PRIVATE
     views/ScoreView.cpp
     views/SetupWindow.cpp
     views/TakesView.cpp
-    views/TransportBar.cpp)
+    views/TransportBar.cpp
+    views/MrSpectralDelayView.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(MusicStudio PRIVATE ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)

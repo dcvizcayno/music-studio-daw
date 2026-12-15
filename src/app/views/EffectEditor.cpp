@@ -9,6 +9,7 @@
 #include "MrMultiCompView.h"
 #include "MrPoorManTecView.h"
 #include "MrSolidEqView.h"
+#include "MrSpectralDelayView.h"
 #include "MrTapeView.h"
 #include "MrToneEqView.h"
 #include "MrToneShaperView.h"
@@ -399,6 +400,14 @@ namespace ms::app
             makeScalable (std::make_unique<MrTapeView> (studio, effectId));
         else if (*type == dsp::EffectType::mrVocalRider)
             makeScalable (std::make_unique<MrVocalRiderView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrSpectralDelay)
+        {
+            content = std::make_unique<MrSpectralDelayView> (studio, effectId);
+            content->setSize (MrSpectralDelayView::defaultWidth, MrSpectralDelayView::defaultHeight);
+            resizeSpec.resizable = true;
+            resizeSpec.minWidth = MrSpectralDelayView::minWidth;
+            resizeSpec.minHeight = MrSpectralDelayView::minHeight;
+        }
         else
             content = std::make_unique<EffectEditor> (studio, effectId);
         auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  " + juce::String::charToString (0x00b7) + "  " + where,

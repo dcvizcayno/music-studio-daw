@@ -2243,6 +2243,58 @@ namespace ms::dsp
                     { "sensitivity", 60.0f }, { "smoothing", 160.0f }, { "pauseThresh", -42.0f }, { "breathProtect", 1.0f } },
               std::nullopt, "", 0.0f },
         };
+
+        // Mr Spectral Delay (6)
+        const std::vector<BuiltInPreset> mrSpectralDelayPresets {
+            { "mrSpectralDelayCascadingTails", "Cascading Tails", "Creative",
+              "Long low bloom (320 ms), medium mid echo (180 ms) and crisp short high sparkle (85 ms).",
+              "", { { "lowMidHz", 250.0f }, { "midHighHz", 2500.0f }, { "sync", 0.0f },
+                    { "lowMs", 320.0f }, { "lowSync", 5.0f }, { "lowFb", 32.0f }, { "lowGain", 0.0f },
+                    { "midMs", 180.0f }, { "midSync", 3.0f }, { "midFb", 42.0f }, { "midGain", 0.0f },
+                    { "highMs", 85.0f }, { "highSync", 2.0f }, { "highFb", 50.0f }, { "highGain", 1.5f },
+                    { "glideMs", 35.0f }, { "mix", 48.0f }, { "tailPolicy", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSpectralDelayShimmerSweep", "Shimmer Sweep", "Creative",
+              "Tight bass anchor (60 ms) with wide mid body (220 ms) and long shimmering highs (420 ms, 60% fb).",
+              "", { { "lowMidHz", 220.0f }, { "midHighHz", 2800.0f }, { "sync", 0.0f },
+                    { "lowMs", 60.0f }, { "lowSync", 0.0f }, { "lowFb", 15.0f }, { "lowGain", -3.0f },
+                    { "midMs", 220.0f }, { "midSync", 3.0f }, { "midFb", 38.0f }, { "midGain", 0.0f },
+                    { "highMs", 420.0f }, { "highSync", 6.0f }, { "highFb", 60.0f }, { "highGain", 2.0f },
+                    { "glideMs", 45.0f }, { "mix", 52.0f }, { "tailPolicy", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSpectralDelaySyncedPolyrhythm", "Synced Polyrhythm", "Sync",
+              "Tempo-locked 1/2 lows, dotted-quarter mids and crisp 1/8 highs for rhythmic groove separation.",
+              "", { { "lowMidHz", 240.0f }, { "midHighHz", 2400.0f }, { "sync", 1.0f },
+                    { "lowMs", 500.0f }, { "lowSync", 7.0f }, { "lowFb", 30.0f }, { "lowGain", -1.5f },
+                    { "midMs", 375.0f }, { "midSync", 6.0f }, { "midFb", 46.0f }, { "midGain", 0.5f },
+                    { "highMs", 250.0f }, { "highSync", 2.0f }, { "highFb", 42.0f }, { "highGain", 1.0f },
+                    { "glideMs", 30.0f }, { "mix", 45.0f }, { "tailPolicy", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSpectralDelayDubSubAnchor", "Dub Sub Anchor", "Sync",
+              "Clean 1/8 low anchor with deep dub dotted-quarter mids (58% fb) and airy 1/16 top repeats.",
+              "", { { "lowMidHz", 200.0f }, { "midHighHz", 3200.0f }, { "sync", 1.0f },
+                    { "lowMs", 250.0f }, { "lowSync", 2.0f }, { "lowFb", 18.0f }, { "lowGain", -4.0f },
+                    { "midMs", 750.0f }, { "midSync", 6.0f }, { "midFb", 58.0f }, { "midGain", 1.5f },
+                    { "highMs", 125.0f }, { "highSync", 0.0f }, { "highFb", 48.0f }, { "highGain", 0.0f },
+                    { "glideMs", 40.0f }, { "mix", 50.0f }, { "tailPolicy", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSpectralDelayVocalAirHalo", "Vocal Air Halo", "Vocals",
+              "Mutes muddy low repeats (-24 dB) while adding subtle mid depth and a bright 220 ms air halo.",
+              "", { { "lowMidHz", 320.0f }, { "midHighHz", 3600.0f }, { "sync", 0.0f },
+                    { "lowMs", 120.0f }, { "lowSync", 2.0f }, { "lowFb", 0.0f }, { "lowGain", -24.0f },
+                    { "midMs", 145.0f }, { "midSync", 2.0f }, { "midFb", 26.0f }, { "midGain", -3.5f },
+                    { "highMs", 220.0f }, { "highSync", 3.0f }, { "highFb", 44.0f }, { "highGain", 2.0f },
+                    { "glideMs", 35.0f }, { "mix", 34.0f }, { "tailPolicy", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSpectralDelayGuitarSplitSpace", "Guitar Split Space", "Guitar",
+              "Tempo-synced 1/4 warm body, 1/8D pick mid presence and 1/16 crisp string shimmer.",
+              "", { { "lowMidHz", 280.0f }, { "midHighHz", 2200.0f }, { "sync", 1.0f },
+                    { "lowMs", 500.0f }, { "lowSync", 5.0f }, { "lowFb", 24.0f }, { "lowGain", -2.0f },
+                    { "midMs", 375.0f }, { "midSync", 3.0f }, { "midFb", 38.0f }, { "midGain", 0.5f },
+                    { "highMs", 125.0f }, { "highSync", 0.0f }, { "highFb", 34.0f }, { "highGain", 1.0f },
+                    { "glideMs", 30.0f }, { "mix", 38.0f }, { "tailPolicy", 0.0f } },
+              std::nullopt, "", 0.0f },
+        };
         const std::vector<BuiltInPreset> none;
     }
 
@@ -2284,6 +2336,7 @@ namespace ms::dsp
             case EffectType::phaser: return mrPhaserPresets;
             case EffectType::filter: return mrFilterPresets;
             case EffectType::mrVocalRider: return mrVocalRiderPresets;
+            case EffectType::mrSpectralDelay: return mrSpectralDelayPresets;
             default:                        return none;
         }
     }

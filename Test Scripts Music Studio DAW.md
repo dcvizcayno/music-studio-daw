@@ -1233,6 +1233,28 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Silence displays `Silent`, noise and polyphonic chords explicitly report `Unlocked`, drawing runs strictly off the audio thread, and audio output is bit-identical (`0.0` sample delta) with the view open and closed.
 
+## SD Spectral Delay - Mr Spectral Delay (F12)
+
+### SD-01 · Distinct frequency-region first-repeat times, crossovers, region gains and APDC
+
+**P0 | Setup.** Audio channel with **Mr Spectral Delay** inserted (`Mix: 100%`, `Low/Mid: 250 Hz`, `Mid/High: 2.5 kHz`, `Low Time: 220 ms`, `Mid Time: 140 ms`, `High Time: 70 ms`, `Feedback: 0%`). Feed a simultaneous short burst containing `100 Hz` (Low) and `6000 Hz` (High).
+
+1. Measure the arrival time of the first `6000 Hz` repeat and the first `100 Hz` repeat.
+2. Drag the `Low / Mid` and `Mid / High` crossover dividers on the spectral canvas and verify smooth region splitting; test `0%` dry mix on an impulse for exact `0`-sample APDC.
+3. Verify existing **Mr Delay** and **Mr Echo delay** still load and process unchanged.
+
+**Pass when** The `6000 Hz` first repeat arrives at `70 ms ± 4 ms`, the `100 Hz` first repeat arrives at `220 ms ± 8 ms`, APDC reports `0` samples with exact sample-0 dry impulse alignment, and existing delays remain unaffected.
+
+### SD-02 · Tempo sync changes, seek tail policy, bounded feedback decay, reset silence and live/offline parity
+
+**P0 | Setup.** Channel with **Mr Spectral Delay** in **Tempo Sync** mode (`Low 1/8`, `Mid 1/8D`, `High 1/16`, feedback `80–85%`, `Glide: 40 ms`).
+
+1. Trigger a burst across a live tempo change (`120 -> 160 BPM`) and measure finite monotonic feedback decay (`> 26 dB` drop by `3.5 s`), then trigger `reset()` and verify instant digital silence (`0.0`).
+2. Compare a transport seek jump with **Tail: Natural Decay** versus **Tail: Clear on Stop**.
+3. Compare live small-block (`64` samples) against offline large-block (`1024` samples) output across `44.1 / 48 / 96 kHz`.
+
+**Pass when** Tempo changes glide click-free with finite bounded feedback decay, `reset()` produces exact `0.0` silence, `Clear on Stop` fades and clears stale echoes on stop/seek while `Natural Decay` lets them ring, and live vs offline renders match within `< 1e-5`.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)
