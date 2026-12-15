@@ -213,6 +213,8 @@ namespace ms::engine
         void setSpectrumChannel (int channel) noexcept { spectrumChannel.store (channel, std::memory_order_relaxed); }
         [[nodiscard]] int spectrumChannelInUse() const noexcept { return spectrumChannel.load (std::memory_order_relaxed); }
         int readSpectrum (float* dest, int count) const noexcept;
+        /** Read-only pre-FX mono tap of the same channel for single-cycle before/after scope (ADR-0162). */
+        int readPreSpectrum (float* dest, int count) const noexcept;
         static constexpr int spectrumCapacity = 8192;
 
         /** The audio logger (ADR-0084): what the master played, kept in memory. Give it a capacity
@@ -575,6 +577,10 @@ namespace ms::engine
         std::atomic<bool> audioLogBefore { false };
         std::array<std::atomic<float>, spectrumCapacity> spectrumRing {};
         std::atomic<std::uint64_t> spectrumWritten { 0 };
+        std::unique_ptr<std::array<std::atomic<float>, spectrumCapacity>> spectrumPreRing {
+            std::make_unique<std::array<std::atomic<float>, spectrumCapacity>>()
+        };
+        std::atomic<std::uint64_t> spectrumPreWritten { 0 };
         std::array<float, numChannels> smoothedL {}, smoothedR {};
         std::array<float, numChannels> smoothedPreFader {};         // click-free mute ramp for pre-fader sends (ADR-0126)
         /** False until a channel's fader gain has been applied once after prepare(): the first

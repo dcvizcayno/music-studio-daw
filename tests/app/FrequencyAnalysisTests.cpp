@@ -1,9 +1,12 @@
 #include "FrequencyAnalysis.h"
 
+#include <ms/dsp/SingleCycleScope.h>
 #include <ms/dsp/StudioEq.h>
+#include <ms/engine/ProjectPlayer.h>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
@@ -109,4 +112,74 @@ TEST_CASE ("Frequency analysis: a Studio EQ low cut works in a rendered song", "
     const std::vector<double> bells { 150.0, 350.0, 1000.0, 3000.0, 5000.0 };
     for (int b = 1; b <= 5; ++b)
         CHECK (specs[static_cast<size_t> (dsp::studioEq::freqIndex (b))].defaultValue == static_cast<float> (bells[static_cast<size_t> (b - 1)]));
+}
+
+TEST_CASE ("F11 Single-Cycle Scope engine tap: bit-identical audio open vs closed and pre/post comparison", "[frequency][scope][f11]")
+{
+    Song s;
+    s.p.bpm = 120.0;
+    const auto bass = s.add ("Bass", 110.0);
+    // Insert a saturator on channel `bass` so pre-FX (clean sine) differs measurably from post-FX (driven bass).
+    auto fxId = s.p.addEffect (bass, "saturator");
+    REQUIRE (fxId != model::invalidId);
+    auto& fx = s.p.mixer[static_cast<size_t> (bass)].effects.back();
+    fx.params["drive"] = 8.0f;
+    fx.params["mix"] = 1.0f;
+
+    auto runPass = [&] (int tapChannel, std::vector<float>& preOut, std::vector<float>& postOut)
+    {
+        engine::ProjectPlayer player;
+        player.prepare (rate, 256);
+        player.setProject (s.p);
+        player.setSpectrumChannel (tapChannel);
+        player.setPlayheadBeat (0.0);
+        player.play();
+
+        constexpr int total = 16384;
+        std::vector<float> outL (static_cast<size_t> (total), 0.0f);
+        std::vector<float> outR (static_cast<size_t> (total), 0.0f);
+        juce::MidiBuffer midi;
+        for (int pos = 0; pos < total; pos += 256)
+        {
+            float* chans[2] { outL.data() + pos, outR.data() + pos };
+            player.process (chans, 2, 256, midi);
+        }
+
+        if (tapChannel >= 0)
+        {
+            preOut.resize (static_cast<size_t> (engine::ProjectPlayer::spectrumCapacity));
+            postOut.resize (static_cast<size_t> (engine::ProjectPlayer::spectrumCapacity));
+            preOut.resize (static_cast<size_t> (player.readPreSpectrum (preOut.data(), static_cast<int> (preOut.size()))));
+            postOut.resize (static_cast<size_t> (player.readSpectrum (postOut.data(), static_cast<int> (postOut.size()))));
+        }
+        return outL;
+    };
+
+    std::vector<float> preClosed, postClosed;
+    std::vector<float> preOpen, postOpen;
+    const auto audioClosed = runPass (-1, preClosed, postClosed);
+    const auto audioOpen   = runPass (bass, preOpen, postOpen);
+
+    REQUIRE (audioClosed.size() == audioOpen.size());
+    float maxDelta = 0.0f;
+    for (size_t i = 0; i < audioClosed.size(); ++i)
+        maxDelta = std::max (maxDelta, std::fabs (audioClosed[i] - audioOpen[i]));
+    CHECK (maxDelta == 0.0f);   // Strictly read-only tap: bit-identical audio output open vs closed.
+
+    REQUIRE (preOpen.size() >= 4096);
+    REQUIRE (postOpen.size() >= 4096);
+
+    dsp::scope::Options opt;
+    opt.averageCycles = true;
+    const auto pair = dsp::scope::analyzePair (preOpen.data(), static_cast<int> (preOpen.size()),
+                                               postOpen.data(), static_cast<int> (postOpen.size()),
+                                               rate, opt);
+    REQUIRE (pair.hasBefore);
+    REQUIRE (pair.after.state == dsp::scope::LockState::locked);
+    REQUIRE (pair.before.state == dsp::scope::LockState::locked);
+    CHECK (pair.after.frequencyHz == Catch::Approx (110.0).margin (1.0));
+    float maxWaveDiff = 0.0f;
+    for (size_t i = 0; i < pair.after.cycle.size(); ++i)
+        maxWaveDiff = std::max (maxWaveDiff, std::fabs (pair.after.cycle[i] - pair.before.cycle[i]));
+    CHECK (maxWaveDiff > 0.05f);   // Post-FX driven wave visibly differs from pre-FX clean sine.
 }

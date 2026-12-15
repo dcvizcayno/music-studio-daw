@@ -646,6 +646,19 @@ namespace ms::engine
         return n;
     }
 
+    int ProjectPlayer::readPreSpectrum (float* dest, int count) const noexcept
+    {
+        if (dest == nullptr || count <= 0 || spectrumPreRing == nullptr)
+            return 0;
+        const auto end = spectrumPreWritten.load (std::memory_order_acquire);
+        const auto n = static_cast<int> (std::min<std::uint64_t> ({ end, static_cast<std::uint64_t> (count),
+                                                                     static_cast<std::uint64_t> (spectrumCapacity) }));
+        const auto& ring = *spectrumPreRing;
+        for (int i = 0; i < n; ++i)
+            dest[i] = ring[static_cast<size_t> ((end - static_cast<std::uint64_t> (n) + static_cast<std::uint64_t> (i)) % spectrumCapacity)].load (std::memory_order_relaxed);
+        return n;
+    }
+
     LevelReading ProjectPlayer::takeChannelPeak (int channel) noexcept
     {
         if (channel < 0 || channel >= numChannels)
@@ -2979,6 +2992,16 @@ namespace ms::engine
             auto& bus = buses[static_cast<size_t> (c)];
             auto* l = bus.getWritePointer (0);
             auto* r = bus.getWritePointer (1);
+
+            // Read-only pre-FX mono tap for Single-Cycle Scope before/after comparison (ADR-0162).
+            if (c == spectrumChannel.load (std::memory_order_relaxed) && spectrumPreRing != nullptr)
+            {
+                auto& ring = *spectrumPreRing;
+                auto at = spectrumPreWritten.load (std::memory_order_relaxed);
+                for (int i = 0; i < n; ++i, ++at)
+                    ring[static_cast<size_t> (at % spectrumCapacity)].store (0.5f * (l[i] + r[i]), std::memory_order_relaxed);
+                spectrumPreWritten.store (at, std::memory_order_release);
+            }
 
             for (const auto& slot : state.effects)
             {

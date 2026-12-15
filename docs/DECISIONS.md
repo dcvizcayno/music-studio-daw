@@ -2017,6 +2017,20 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Consequences:** Completes Batch B (`F08`, `F07`, `F10`, `F09`) with zero external dependencies, zero audio-thread allocations/locks/I/O, and 100% backward compatibility for existing sampler channels.
 - **Tests:** `tests/app/PlayableInstrumentTests.cpp` (original instrument with soft/hard velocity layers, 2 round robins alternating `RR1->RR2->RR1`, key/velocity boundaries, CC 64 sustain hold + pedal-lift release trigger, note-off release trigger, portable `.msinstrument` save/delete-originals/reload independence, auto-sampler size estimate, blocked-plugin refusal, cancellation leaving existing instruments untouched, and full synth capture + portable reload); live screenshots `119-playable-instrument-studio-night.png` & `119-playable-instrument-paper-atelier.png`.
 
+## ADR-0162: F11 · Single-Cycle Scope (Read-Only Pitch-Locked Oscilloscope in Frequency View)
+
+- **Status:** Accepted (15 Dec 2026). First feature in Batch C (Sound design and analysis) of the 14-feature JUCE 8 delivery program.
+- **Context:** Sound designers and mix engineers inspecting bass saturation, waveshaping, and EQ phase behavior need a stable pitch-locked single-cycle oscilloscope right inside the Frequency view, with optional cycle averaging, Before (pre-FX) vs After (post-FX) overlay comparison, and an explicit Unlocked state when material is noisy or polyphonic—while keeping all analysis strictly read-only and moving every computation and drawing step off the audio thread.
+- **Decision:**
+  - **Pure C++20 Analysis Engine (`src/dsp/include/ms/dsp/SingleCycleScope.h`, `src/dsp/src/SingleCycleScope.cpp` in `ms_dsp`):**
+    - Computes exact `O(N log N)` YIN CMNDF via `dsp::spectrum::fft` cross-correlation with parabolic sub-sample period refinement across `27.5 Hz..2000 Hz`.
+    - Validates periodicity (`cmndf < 0.16`, normalized autocorrelation `> 0.85`, consecutive cycle RMS diff `< 0.25`, and fundamental energy presence `>= 8%` to reject polyphonic chords without missing driven-bass harmonics); cleanly reports `Silent` (`< -80 dBFS`), `Locked`, or `Unlocked (noise / polyphonic)`.
+    - Anchors single-cycle extraction to the fundamental rising zero-crossing phase (`atan2`), keeping distorted/harmonic waves rock-solid across sliding frames, with optional `4x` cycle averaging and phase-aligned `analyzePair()` for Before/After comparison.
+  - **Lock-Free Read-Only Engine Tap (`ProjectPlayer.h/.cpp`):** Added `spectrumPreRing` / `readPreSpectrum()` alongside `spectrumRing` / `readSpectrum()` to capture a pre-FX mono tap for the active `spectrumChannel` with zero heap allocations, zero locks, and zero audio modification (`0.0` sample delta open vs closed).
+  - **Frequency View Integration (`FrequencyView.h/.cpp`, `MainComponent.cpp`):** Added `Scope` toggle, `Avg 4x` toggle, `Before / After` toggle, live pitch/lock status badge (`110.0 Hz (A2) | Locked`), quarter-cycle phase grid (`0..360 deg`), dashed Before vs solid After waveform overlay, and `120-single-cycle-scope-*` headless screenshots.
+- **Consequences:** Zero external dependencies, zero audio-thread allocations/locks/I/O, bit-identical audio open vs closed, and full backward compatibility with existing `FrequencyView` plots and shortcuts.
+- **Tests:** `tests/dsp/SingleCycleScopeTests.cpp` (110 Hz, 440 Hz, driven 82.41 Hz bass across 44.1/48/96 kHz with sliding-frame stability, silence, white noise, polyphonic C-major triad unlock, 4x averaging noise reduction, Before/After pair alignment) and `tests/app/FrequencyAnalysisTests.cpp` (`ProjectPlayer` bit-identical output open vs closed and pre/post saturator capture); live screenshots `120-single-cycle-scope-studio-night.png` & `120-single-cycle-scope-paper-atelier.png`.
+
 ## Dependency and licence register
 
 | Dependency | Version | Licence | Used for | Shipped? |
