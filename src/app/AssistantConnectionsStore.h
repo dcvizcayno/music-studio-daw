@@ -22,9 +22,11 @@ namespace ms::app
         bool confirmRemovals = true;
         bool showToolDetails = false;
 
-        [[nodiscard]] const assistant::ConnectionProfile* findProfile (const juce::String& id) const;
-        [[nodiscard]] assistant::ConnectionProfile* findProfile (const juce::String& id);
-        [[nodiscard]] const assistant::ConnectionProfile* activeProfile() const;
+        [[nodiscard]] const assistant::ConnectionProfile* findProfile (const juce::String& id) const &;
+        [[nodiscard]] const assistant::ConnectionProfile* findProfile (const juce::String& id) const && = delete;
+        [[nodiscard]] assistant::ConnectionProfile* findProfile (const juce::String& id) &;
+        [[nodiscard]] const assistant::ConnectionProfile* activeProfile() const &;
+        [[nodiscard]] const assistant::ConnectionProfile* activeProfile() const && = delete;
     };
 
     /** How a profile save should treat its stored credential. */

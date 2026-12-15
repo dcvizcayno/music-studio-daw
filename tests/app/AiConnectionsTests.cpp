@@ -733,7 +733,9 @@ TEST_CASE ("CP-05: Custom server key isolation, origin change re-auth, env prece
     REQUIRE (store.upsertProfile (srv2, SecretUpdateMode::storeNew, "secret-beta-222", false).wasOk());
 
     // 2. Changing Server 1 origin requires re-authentication and blocks reuse of prior key
-    auto loaded1 = *store.load().findProfile ("srv_1");
+    const auto s1State = store.load();
+    REQUIRE (s1State.findProfile ("srv_1") != nullptr);
+    auto loaded1 = *s1State.findProfile ("srv_1");
     CHECK (store.resolveCredential (loaded1).secret == "secret-alpha-111");
     loaded1.baseUrl = "http://127.0.0.1:9999/v1";
     CHECK (ConnectionService::originChangedRequiresReauth (loaded1, "secret-alpha-111"));
@@ -743,14 +745,19 @@ TEST_CASE ("CP-05: Custom server key isolation, origin change re-auth, env prece
 
     // 3. Removing Server 1's key preserves Server 2's key
     REQUIRE (store.removeStoredCredential ("srv_1").wasOk());
-    CHECK (store.resolveCredential (*store.load().findProfile ("srv_1")).secret.isEmpty());
-    CHECK (store.resolveCredential (*store.load().findProfile ("srv_2")).secret == "secret-beta-222");
+    const auto afterRemoveState = store.load();
+    REQUIRE (afterRemoveState.findProfile ("srv_1") != nullptr);
+    REQUIRE (afterRemoveState.findProfile ("srv_2") != nullptr);
+    CHECK (store.resolveCredential (*afterRemoveState.findProfile ("srv_1")).secret.isEmpty());
+    CHECK (store.resolveCredential (*afterRemoveState.findProfile ("srv_2")).secret == "secret-beta-222");
 
     // 4. Environment key precedence and NEVER writing env key to disk
     auto claude = ConnectionProfile::makeDefault (ProviderKind::anthropic, "claude_env", "Claude Env");
     claude.modelId = "claude-sonnet-5-5";
     REQUIRE (store.upsertProfile (claude, SecretUpdateMode::keepExisting, {}, true).wasOk());
-    const auto resolvedEnv = store.resolveCredential (*store.load().findProfile ("claude_env"));
+    const auto envState = store.load();
+    REQUIRE (envState.findProfile ("claude_env") != nullptr);
+    const auto resolvedEnv = store.resolveCredential (*envState.findProfile ("claude_env"));
     CHECK (resolvedEnv.source == CredentialSource::environment);
     CHECK (resolvedEnv.secret == envAnthropic);
     // Raw settings file on disk must NEVER contain the environment key
@@ -827,14 +834,18 @@ TEST_CASE ("CP-06: Legacy v1 migration is idempotent, save failure rolls back, a
     // Simulated disk write failure -> returns error and preserves prior on-disk config
     bool failSaves = true;
     AssistantConnectionsStore failingStore (tmp.file, noEnv, [&] (juce::PropertiesFile&) { return ! failSaves; });
-    auto edited = *failingStore.load().findProfile ("legacy_local");
+    const auto failLoaded = failingStore.load();
+    REQUIRE (failLoaded.findProfile ("legacy_local") != nullptr);
+    auto edited = *failLoaded.findProfile ("legacy_local");
     edited.modelId = "should-not-persist";
     const auto failRes = failingStore.upsertProfile (edited, SecretUpdateMode::keepExisting, {}, true);
     CHECK (failRes.failed());
     // Prior on-disk state untouched
     AssistantConnectionsStore checkDisk (tmp.file, noEnv);
-    CHECK (checkDisk.load().findProfile ("legacy_local")->modelId == "qwen3.5:9b");
-    CHECK (checkDisk.load().activeProfileId == "legacy_gemini");
+    const auto diskAfterFail = checkDisk.load();
+    REQUIRE (diskAfterFail.findProfile ("legacy_local") != nullptr);
+    CHECK (diskAfterFail.findProfile ("legacy_local")->modelId == "qwen3.5:9b");
+    CHECK (diskAfterFail.activeProfileId == "legacy_gemini");
 
     // Cancel in UI discards edits without modifying store
     juce::ScopedJuceInitialiser_GUI guiInit;
@@ -842,7 +853,9 @@ TEST_CASE ("CP-06: Legacy v1 migration is idempotent, save failure rolls back, a
     dialog.selectProfileById ("legacy_local");
     dialog.setManualModelText ("unsaved-draft-model");
     dialog.cancelDialog();
-    CHECK (checkDisk.load().findProfile ("legacy_local")->modelId == "qwen3.5:9b");
+    const auto diskAfterCancel = checkDisk.load();
+    REQUIRE (diskAfterCancel.findProfile ("legacy_local") != nullptr);
+    CHECK (diskAfterCancel.findProfile ("legacy_local")->modelId == "qwen3.5:9b");
 }
 
 // =============================================================================
@@ -999,7 +1012,9 @@ TEST_CASE ("CP-10: Verified mock profile performs one reversible song edit via e
     song.bpm = 120.0;
     const auto beforeUndo = song;
 
-    const auto active = *store.load().activeProfile();
+    const auto loadedActiveState = store.load();
+    REQUIRE (loadedActiveState.activeProfile() != nullptr);
+    const auto active = *loadedActiveState.activeProfile();
     auto client = ConnectionService::createClient (active, {});
     REQUIRE (client != nullptr);
 

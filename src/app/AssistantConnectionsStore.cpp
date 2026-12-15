@@ -60,7 +60,7 @@ namespace ms::app
     }
 
     // ========================================================================= ConnectionsState
-    const as::ConnectionProfile* ConnectionsState::findProfile (const juce::String& id) const
+    const as::ConnectionProfile* ConnectionsState::findProfile (const juce::String& id) const &
     {
         for (const auto& p : profiles)
             if (p.id == id)
@@ -68,7 +68,7 @@ namespace ms::app
         return nullptr;
     }
 
-    as::ConnectionProfile* ConnectionsState::findProfile (const juce::String& id)
+    as::ConnectionProfile* ConnectionsState::findProfile (const juce::String& id) &
     {
         for (auto& p : profiles)
             if (p.id == id)
@@ -76,7 +76,7 @@ namespace ms::app
         return nullptr;
     }
 
-    const as::ConnectionProfile* ConnectionsState::activeProfile() const
+    const as::ConnectionProfile* ConnectionsState::activeProfile() const &
     {
         if (activeProfileId.isEmpty())
             return nullptr;

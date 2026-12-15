@@ -622,8 +622,11 @@ namespace ms::app
 
         studio.addListener (this);
         AssistantConnectionsStore::addGlobalListener (this);
-        if (const auto* active = store.load().activeProfile())
-            lastActiveProfileId = active->id;
+        {
+            const auto initialState = store.load();
+            if (const auto* active = initialState.activeProfile())
+                lastActiveProfileId = active->id;
+        }
         loadSongChats();
     }
 
