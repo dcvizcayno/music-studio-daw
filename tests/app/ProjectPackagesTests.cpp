@@ -204,3 +204,54 @@ TEST_CASE ("A zip that unpacks far larger than allowed, or holds too many files,
     CHECK (app::unzipProject (zip, tmp.dir.getChildFile ("full"), song, noRoom).failed());
     CHECK_FALSE (tmp.dir.getChildFile ("full").exists());
 }
+
+TEST_CASE ("F07 Mr Amp User Cabinet IR WAV files package into zipped projects and relink cleanly", "[zip][mrAmp][f07]")
+{
+    TempDir tmp;
+    const auto irDir = tmp.dir.getChildFile ("irs");
+    REQUIRE (irDir.createDirectory());
+    const auto irA = irDir.getChildFile ("4x12_SM57.wav");
+    const auto irB = irDir.getChildFile ("4x12_R121.wav");
+    REQUIRE (irA.replaceWithText ("RIFF IR A"));
+    REQUIRE (irB.replaceWithText ("RIFF IR B"));
+
+    model::Project song;
+    song.mixer.emplace_back();
+    song.mixer.back().name = "Lead Guitar";
+    const int ch = static_cast<int> (song.mixer.size()) - 1;
+    const auto ampId = song.addEffect (ch, "mrAmp");
+    auto* amp = song.findEffect (ampId);
+    REQUIRE (amp != nullptr);
+    amp->params["cabMode"] = 1.0f;
+    amp->params["irBlend"] = 0.35f;
+    amp->params["irAlign"] = 1.0f;
+    amp->params["irTrimDb"] = -2.5f;
+    amp->irPathA = irA.getFullPathName().toStdString();
+    amp->irPathB = irB.getFullPathName().toStdString();
+
+    const auto zip = tmp.dir.getChildFile ("GuitarSession.mszip");
+    app::ZipReport report;
+    REQUIRE (app::saveZippedProject (song, {}, zip, &report).ok());
+    CHECK (report.mediaFiles == 2);
+    CHECK (report.missing.empty());
+
+    // Delete original IR folder to simulate moving to another machine.
+    REQUIRE (irDir.deleteRecursively());
+    const auto unpackDir = app::unzipFolderFor (zip);
+    juce::File opened;
+    REQUIRE (app::unzipProject (zip, unpackDir, opened).ok());
+
+    const auto json = opened.loadFileAsString();
+    CHECK (json.contains ("\"Samples/4x12_SM57.wav\""));
+    CHECK (json.contains ("\"Samples/4x12_R121.wav\""));
+
+    model::Project loaded;
+    REQUIRE (app::loadProject (opened, loaded).ok());
+    REQUIRE (static_cast<int> (loaded.mixer.size()) > ch);
+    const auto* loadedAmp = loaded.mixer[static_cast<size_t> (ch)].effects.empty() ? nullptr : &loaded.mixer[static_cast<size_t> (ch)].effects[0];
+    REQUIRE (loadedAmp != nullptr);
+    CHECK (loadedAmp->params.at ("cabMode") == 1.0f);
+    CHECK (loadedAmp->params.at ("irBlend") == 0.35f);
+    CHECK (juce::File (u (loadedAmp->irPathA)).loadFileAsString() == "RIFF IR A");
+    CHECK (juce::File (u (loadedAmp->irPathB)).loadFileAsString() == "RIFF IR B");
+}

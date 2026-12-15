@@ -158,13 +158,23 @@ namespace ms::app
         drivenButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["mode"] = 2.0f; }, true); };
         addAndMakeVisible (drivenButton);
 
+        builtInModeButton.setClickingTogglesState (false);
+        builtInModeButton.setTooltip ("Use one of the four original built-in speaker cabinet models");
+        builtInModeButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["cabMode"] = 0.0f; }, true); };
+        addAndMakeVisible (builtInModeButton);
+
+        userIrModeButton.setClickingTogglesState (false);
+        userIrModeButton.setTooltip ("Use User Cabinet IR A/B slots (automatically bypasses built-in cab to prevent double processing)");
+        userIrModeButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["cabMode"] = 1.0f; }, true); };
+        addAndMakeVisible (userIrModeButton);
+
         cabSelectButton.setClickingTogglesState (false);
         cabSelectButton.setTooltip ("Choose one of 4 original built-in speaker cabinet models");
         cabSelectButton.onClick = [this] { showCabMenu(); };
         addAndMakeVisible (cabSelectButton);
 
         cabOnButton.setClickingTogglesState (false);
-        cabOnButton.setTooltip ("Toggle built-in speaker cabinet (bypass cab to use external IR loaders)");
+        cabOnButton.setTooltip ("Toggle speaker cabinet section (bypass both built-in cab and User IRs)");
         cabOnButton.onClick = [this]
         {
             const float nextBypass = cabOn ? 1.0f : 0.0f;
@@ -180,6 +190,41 @@ namespace ms::app
             edit ([nextOs] (model::Effect& e) { e.params["oversample"] = nextOs; }, true);
         };
         addAndMakeVisible (osButton);
+
+        irSlotAButton.setTooltip ("Load or relink a WAV impulse response for User Cabinet Slot A");
+        irSlotAButton.onClick = [this] { browseIrSlot (false); };
+        addAndMakeVisible (irSlotAButton);
+
+        irClearAButton.setTooltip ("Clear User Cabinet Slot A");
+        irClearAButton.onClick = [this] { clearIrSlot (false); };
+        addAndMakeVisible (irClearAButton);
+
+        irSlotBButton.setTooltip ("Load or relink a WAV impulse response for User Cabinet Slot B");
+        irSlotBButton.onClick = [this] { browseIrSlot (true); };
+        addAndMakeVisible (irSlotBButton);
+
+        irClearBButton.setTooltip ("Clear User Cabinet Slot B");
+        irClearBButton.onClick = [this] { clearIrSlot (true); };
+        addAndMakeVisible (irClearBButton);
+
+        irAlignButton.setClickingTogglesState (false);
+        irAlignButton.setTooltip ("Automatically time-align Slot B to Slot A via cross-correlation to avoid comb filtering");
+        irAlignButton.onClick = [this]
+        {
+            const float nextAlign = irAlignOn ? 0.0f : 1.0f;
+            edit ([nextAlign] (model::Effect& e) { e.params["irAlign"] = nextAlign; }, true);
+        };
+        addAndMakeVisible (irAlignButton);
+
+        irBlendSlider.setRange (0.0, 1.0, 0.01);
+        irBlendSlider.setDoubleClickReturnValue (true, 0.5);
+        irBlendSlider.setTooltip ("Blend between User IR Slot A (0%) and Slot B (100%)");
+        wireSlider (irBlendSlider, "irBlend");
+
+        irTrimSlider.setRange (-18.0, 18.0, 0.1);
+        irTrimSlider.setDoubleClickReturnValue (true, 0.0);
+        irTrimSlider.setTooltip ("User Cabinet IR output trim (-18 to +18 dB)");
+        wireSlider (irTrimSlider, "irTrimDb");
 
         inputKnob.setTooltip ("Input DI trim (-18 to +18 dB)");
         driveKnob.setTooltip ("Preamp gain / saturation (0% to 100%)");
@@ -249,6 +294,63 @@ namespace ms::app
         addAndMakeVisible (knob);
     }
 
+    void MrAmpView::wireSlider (juce::Slider& slider, const char* paramId)
+    {
+        slider.onDragStart = [this, paramId]
+        {
+            studio.checkpoint();
+            studio.automationGesture (model::AutomationTarget::effectParam, channel(), effectId, paramId, true);
+        };
+        slider.onDragEnd = [this, paramId]
+        {
+            studio.automationGesture (model::AutomationTarget::effectParam, channel(), effectId, paramId, false);
+        };
+        slider.onValueChange = [this, &slider, paramId]
+        {
+            const float v = static_cast<float> (slider.getValue());
+            edit ([paramId, v] (model::Effect& e) { e.params[paramId] = v; }, false);
+            repaint();
+        };
+        addAndMakeVisible (slider);
+    }
+
+    void MrAmpView::browseIrSlot (bool slotB)
+    {
+        const auto title = slotB ? "Load Cabinet IR - Slot B (WAV)" : "Load Cabinet IR - Slot A (WAV)";
+        irChooser = std::make_unique<juce::FileChooser> (title, studio.userLibraryFolder(), "*.wav");
+        irChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                [safe = juce::Component::SafePointer<MrAmpView> (this), slotB] (const juce::FileChooser& fc)
+                                {
+                                    if (safe == nullptr)
+                                        return;
+                                    const auto f = fc.getResult();
+                                    if (! f.existsAsFile())
+                                        return;
+                                    const auto path = f.getFullPathName().toStdString();
+                                    safe->edit ([slotB, path] (model::Effect& e)
+                                    {
+                                        if (slotB)
+                                            e.irPathB = path;
+                                        else
+                                            e.irPathA = path;
+                                        e.params["cabMode"] = 1.0f;
+                                        e.params["cabBypass"] = 0.0f;
+                                    }, true);
+                                    safe->studio.setMessage ("Loaded Cabinet IR " + juce::String (slotB ? "B: " : "A: ") + f.getFileName());
+                                });
+    }
+
+    void MrAmpView::clearIrSlot (bool slotB)
+    {
+        edit ([slotB] (model::Effect& e)
+        {
+            if (slotB)
+                e.irPathB.clear();
+            else
+                e.irPathA.clear();
+        }, true);
+    }
+
     void MrAmpView::showCabMenu()
     {
         juce::PopupMenu menu;
@@ -299,13 +401,55 @@ namespace ms::app
                                                             static_cast<float> (cabModel))).toUpperCase();
         cabSelectButton.setButtonText (cabName);
         cabOn = readParam ("cabBypass", 0.0f) < 0.5f;
-        cabSelectButton.setToggleState (cabOn, juce::dontSendNotification);
-        cabOnButton.setToggleState (cabOn, juce::dontSendNotification);
-        cabOnButton.setButtonText (cabOn ? "CAB: ON" : "CAB: OFF");
+        userIrMode = readParam ("cabMode", 0.0f) >= 0.5f;
+        irAlignOn = readParam ("irAlign", 1.0f) >= 0.5f;
+
+        builtInModeButton.setToggleState (! userIrMode, juce::dontSendNotification);
+        userIrModeButton.setToggleState  (userIrMode, juce::dontSendNotification);
+        cabSelectButton.setToggleState   (cabOn && ! userIrMode, juce::dontSendNotification);
+        cabSelectButton.setEnabled       (! userIrMode);
+        cabOnButton.setToggleState       (cabOn, juce::dontSendNotification);
+        cabOnButton.setButtonText        (cabOn ? "CAB: ON" : "CAB: OFF");
 
         oversampleOn = readParam ("oversample", 1.0f) >= 0.5f;
         osButton.setToggleState (oversampleOn, juce::dontSendNotification);
-        osButton.setButtonText (oversampleOn ? "4x OS: ON" : "4x OS: 1x");
+        osButton.setButtonText  (oversampleOn ? "4x OS" : "1x OS");
+
+        auto describeSlot = [] (const std::string& path, const char* prefix, bool& missingOut, juce::String& nameOut)
+        {
+            missingOut = false;
+            if (path.empty())
+            {
+                nameOut = juce::String (prefix) + ": Load WAV IR...";
+                return;
+            }
+            const juce::File f (juce::String::fromUTF8 (path.c_str()));
+            if (! f.existsAsFile())
+            {
+                missingOut = true;
+                nameOut = juce::String (prefix) + ": MISSING (" + f.getFileName() + ") - Relink...";
+                return;
+            }
+            nameOut = juce::String (prefix) + ": " + f.getFileNameWithoutExtension();
+        };
+        describeSlot (e->irPathA, "A", irMissingA, irNameA);
+        describeSlot (e->irPathB, "B", irMissingB, irNameB);
+        irSlotAButton.setButtonText (irNameA);
+        irSlotBButton.setButtonText (irNameB);
+        irClearAButton.setEnabled (! e->irPathA.empty());
+        irClearBButton.setEnabled (! e->irPathB.empty());
+
+        irAlignButton.setToggleState (irAlignOn, juce::dontSendNotification);
+        irAlignButton.setButtonText  (irAlignOn ? "ALIGN: ON" : "ALIGN: OFF");
+
+        irShiftSamples = 0;
+        if (const auto* running = studio.player().builtInEffect (effectId))
+            irShiftSamples = dsp::mrAmp::installedBankInfo (*running).alignmentShiftSamples;
+
+        if (! irBlendSlider.isMouseButtonDown())
+            irBlendSlider.setValue (readParam ("irBlend", 0.5f), juce::dontSendNotification);
+        if (! irTrimSlider.isMouseButtonDown())
+            irTrimSlider.setValue (readParam ("irTrimDb", 0.0f), juce::dontSendNotification);
 
         auto setIdle = [&] (ui::Knob& k, const char* id, float def)
         {
@@ -321,10 +465,17 @@ namespace ms::app
         setIdle (outputKnob,   "outputDb", 0.0f);
 
         const float alpha = bypassed ? 0.45f : 1.0f;
+        const float irAlpha = bypassed ? 0.45f : (userIrMode && cabOn ? 1.0f : 0.6f);
         for (auto* k : { &inputKnob, &driveKnob, &bassKnob, &midKnob, &trebleKnob, &presenceKnob, &outputKnob })
             k->setAlpha (alpha);
-        for (auto* b : { &cleanButton, &edgeButton, &drivenButton, &cabSelectButton, &cabOnButton, &osButton })
+        for (auto* b : { &cleanButton, &edgeButton, &drivenButton, &builtInModeButton, &userIrModeButton,
+                         &cabSelectButton, &cabOnButton, &osButton })
             b->setAlpha (alpha);
+        for (auto* c : { static_cast<juce::Component*> (&irSlotAButton), static_cast<juce::Component*> (&irClearAButton),
+                         static_cast<juce::Component*> (&irSlotBButton), static_cast<juce::Component*> (&irClearBButton),
+                         static_cast<juce::Component*> (&irAlignButton), static_cast<juce::Component*> (&irBlendSlider),
+                         static_cast<juce::Component*> (&irTrimSlider) })
+            c->setAlpha (irAlpha);
         repaint();
     }
 
@@ -371,19 +522,33 @@ namespace ms::app
         const float ox = (static_cast<float> (getWidth())  - static_cast<float> (baseWidth)  * s) * 0.5f;
         const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
 
-        presetsButton.setBounds (scaledRect (ox, oy, s, 464.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds   (scaledRect (ox, oy, s, 534.0f, 6.0f, 74.0f, 20.0f));
+        presetsButton.setBounds (scaledRect (ox, oy, s, 484.0f, 6.0f, 62.0f, 20.0f));
+        powerButton.setBounds   (scaledRect (ox, oy, s, 554.0f, 6.0f, 74.0f, 20.0f));
 
-        cleanButton.setBounds     (scaledRect (ox, oy, s, 26.0f,  62.0f, 66.0f, 22.0f));
-        edgeButton.setBounds      (scaledRect (ox, oy, s, 98.0f,  62.0f, 66.0f, 22.0f));
-        drivenButton.setBounds    (scaledRect (ox, oy, s, 170.0f, 62.0f, 70.0f, 22.0f));
-        cabSelectButton.setBounds (scaledRect (ox, oy, s, 268.0f, 62.0f, 134.0f, 22.0f));
-        cabOnButton.setBounds     (scaledRect (ox, oy, s, 410.0f, 62.0f, 92.0f, 22.0f));
-        osButton.setBounds        (scaledRect (ox, oy, s, 510.0f, 62.0f, 86.0f, 22.0f));
+        // Row 1: Voicing + Cabinet Mode / Built-in Selector / Bypass / OS
+        cleanButton.setBounds       (scaledRect (ox, oy, s, 26.0f,  62.0f, 56.0f, 22.0f));
+        edgeButton.setBounds        (scaledRect (ox, oy, s, 86.0f,  62.0f, 54.0f, 22.0f));
+        drivenButton.setBounds      (scaledRect (ox, oy, s, 144.0f, 62.0f, 60.0f, 22.0f));
+        builtInModeButton.setBounds (scaledRect (ox, oy, s, 224.0f, 62.0f, 64.0f, 22.0f));
+        userIrModeButton.setBounds  (scaledRect (ox, oy, s, 292.0f, 62.0f, 62.0f, 22.0f));
+        cabSelectButton.setBounds   (scaledRect (ox, oy, s, 360.0f, 62.0f, 114.0f, 22.0f));
+        cabOnButton.setBounds       (scaledRect (ox, oy, s, 480.0f, 62.0f, 74.0f, 22.0f));
+        osButton.setBounds          (scaledRect (ox, oy, s, 560.0f, 62.0f, 56.0f, 22.0f));
 
+        // Row 2: User Cabinet IR A/B strip
+        irSlotAButton.setBounds  (scaledRect (ox, oy, s, 26.0f,  122.0f, 224.0f, 22.0f));
+        irClearAButton.setBounds (scaledRect (ox, oy, s, 253.0f, 122.0f, 22.0f,  22.0f));
+        irSlotBButton.setBounds  (scaledRect (ox, oy, s, 286.0f, 122.0f, 224.0f, 22.0f));
+        irClearBButton.setBounds (scaledRect (ox, oy, s, 513.0f, 122.0f, 22.0f,  22.0f));
+        irAlignButton.setBounds  (scaledRect (ox, oy, s, 544.0f, 122.0f, 72.0f,  22.0f));
+
+        irBlendSlider.setBounds  (scaledRect (ox, oy, s, 94.0f,  151.0f, 238.0f, 22.0f));
+        irTrimSlider.setBounds   (scaledRect (ox, oy, s, 466.0f, 151.0f, 100.0f, 22.0f));
+
+        // Row 3: 7 Amp Knobs Deck
         const float knobD = 44.0f;
-        const float cy = 174.0f;
-        const float xs[7] = { 58.0f, 142.0f, 226.0f, 310.0f, 394.0f, 478.0f, 562.0f };
+        const float cy = 260.0f;
+        const float xs[7] = { 62.0f, 148.0f, 234.0f, 320.0f, 406.0f, 492.0f, 578.0f };
 
         inputKnob.setBounds    (scaledRect (ox, oy, s, xs[0] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
         driveKnob.setBounds    (scaledRect (ox, oy, s, xs[1] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
@@ -422,13 +587,14 @@ namespace ms::app
         g.setColour (colour::textFaint);
         g.setFont (font (10.5f * s, Weight::regular));
         const juce::String latText = oversampleOn ? "4x OS" + middot() + "16 smp APDC" : "1x OS" + middot() + "0 smp";
-        g.drawText ("Guitar Amp & Cabinet" + middot() + latText,
-                    scaledRect (ox, oy, s, 82.0f, 4.0f, 368.0f, 24.0f), juce::Justification::centredLeft, true);
+        const juce::String cabText = ! cabOn ? "Cab Bypass" : (userIrMode ? "User IR A/B" : "Built-in Cab");
+        g.drawText ("Guitar Amp & Cabinet" + middot() + cabText + middot() + latText,
+                    scaledRect (ox, oy, s, 82.0f, 4.0f, 392.0f, 24.0f), juce::Justification::centredLeft, true);
 
         const float bodyAlpha = bypassed ? 0.45f : 1.0f;
 
         // Top Mode + Cab Selector Strip
-        const auto strip = scaledRectF (ox, oy, s, 14.0f, 42.0f, 592.0f, 52.0f);
+        const auto strip = scaledRectF (ox, oy, s, 14.0f, 42.0f, 612.0f, 52.0f);
         g.setColour (colour::canvas);
         g.fillRoundedRectangle (strip, 6.0f * s);
         g.setColour (colour::hairline);
@@ -437,19 +603,56 @@ namespace ms::app
         g.setColour (colour::textFaint.withAlpha (bodyAlpha));
         g.setFont (font (9.0f * s, Weight::semibold));
         g.drawText ("VOICING", scaledRect (ox, oy, s, 26.0f, 46.0f, 120.0f, 13.0f), juce::Justification::centredLeft, false);
-        g.drawText ("CABINET (ORIGINAL BUILT-IN)", scaledRect (ox, oy, s, 268.0f, 46.0f, 240.0f, 13.0f), juce::Justification::centredLeft, false);
+        g.drawText ("CABINET MODE & BUILT-IN MODELS", scaledRect (ox, oy, s, 224.0f, 46.0f, 340.0f, 13.0f), juce::Justification::centredLeft, false);
 
         g.setColour (colour::hairline);
-        g.drawVerticalLine (juce::roundToInt (ox + 254.0f * s), oy + 48.0f * s, oy + 88.0f * s);
+        g.drawVerticalLine (juce::roundToInt (ox + 214.0f * s), oy + 48.0f * s, oy + 88.0f * s);
+
+        // Middle User Cabinet IR A/B Strip
+        const auto irStrip = scaledRectF (ox, oy, s, 14.0f, 102.0f, 612.0f, 80.0f);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (irStrip, 6.0f * s);
+        g.setColour (userIrMode && cabOn ? colour::accent.withAlpha (0.55f) : colour::hairline);
+        g.drawRoundedRectangle (irStrip, 6.0f * s, 1.0f);
+
+        const float irAlpha = bypassed ? 0.45f : (userIrMode && cabOn ? 1.0f : 0.6f);
+        g.setColour ((irMissingA || irMissingB ? colour::warning : colour::textFaint).withAlpha (bodyAlpha));
+        g.setFont (font (9.0f * s, Weight::semibold));
+        const juce::String irHeading = (irMissingA || irMissingB)
+            ? "USER CABINET IR A/B - MISSING WAV FILE (CLICK SLOT TO RELINK)"
+            : (userIrMode ? "USER CABINET IR A/B - ACTIVE (BUILT-IN CAB AUTO-BYPASSED)"
+                          : "USER CABINET IR A/B (SWITCH TO USER IR TO ENGAGE)");
+        g.drawText (irHeading, scaledRect (ox, oy, s, 26.0f, 106.0f, 450.0f, 13.0f), juce::Justification::centredLeft, true);
+
+        g.setColour (colour::textDim.withAlpha (irAlpha));
+        g.setFont (monoFont (9.0f * s));
+        const juce::String shiftText = irAlignOn
+            ? ("SHIFT: " + juce::String (irShiftSamples >= 0 ? "+" : "") + juce::String (irShiftSamples) + " smp")
+            : "ALIGN: OFF";
+        g.drawText (shiftText, scaledRect (ox, oy, s, 480.0f, 106.0f, 136.0f, 13.0f), juce::Justification::centredRight, false);
+
+        g.setColour (colour::textDim.withAlpha (irAlpha));
+        g.setFont (font (9.0f * s, Weight::semibold));
+        g.drawText ("A/B BLEND", scaledRect (ox, oy, s, 26.0f, 154.0f, 64.0f, 16.0f), juce::Justification::centredLeft, false);
+        g.drawText ("IR TRIM", scaledRect (ox, oy, s, 412.0f, 154.0f, 52.0f, 16.0f), juce::Justification::centredLeft, false);
+
+        g.setColour (colour::text.withAlpha (irAlpha));
+        g.setFont (monoFont (9.5f * s));
+        const int blendPct = juce::roundToInt (irBlendSlider.getValue() * 100.0);
+        const juce::String blendLabel = blendPct == 0 ? "100% A"
+                                      : blendPct == 100 ? "100% B"
+                                      : (juce::String (100 - blendPct) + "A / " + juce::String (blendPct) + "B");
+        g.drawText (blendLabel, scaledRect (ox, oy, s, 336.0f, 154.0f, 70.0f, 16.0f), juce::Justification::centredLeft, false);
+        g.drawText (formatDb (irTrimSlider.getValue()), scaledRect (ox, oy, s, 568.0f, 154.0f, 50.0f, 16.0f), juce::Justification::centredRight, false);
 
         // Bottom 7 Amp Knobs Deck
-        const auto deck = scaledRectF (ox, oy, s, 14.0f, 104.0f, 592.0f, 136.0f);
+        const auto deck = scaledRectF (ox, oy, s, 14.0f, 192.0f, 612.0f, 136.0f);
         g.setColour (colour::raised);
         g.fillRoundedRectangle (deck, 6.0f * s);
         g.setColour (colour::hairline);
         g.drawRoundedRectangle (deck, 6.0f * s, 1.0f);
 
-        const float xs[7] = { 58.0f, 142.0f, 226.0f, 310.0f, 394.0f, 478.0f, 562.0f };
+        const float xs[7] = { 62.0f, 148.0f, 234.0f, 320.0f, 406.0f, 492.0f, 578.0f };
         const char* labels[7] = { "INPUT", "DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "OUTPUT" };
         const juce::String values[7] = {
             formatDb (inputKnob.getValue()),
@@ -465,11 +668,11 @@ namespace ms::app
         {
             g.setColour (colour::textDim.withAlpha (bodyAlpha));
             g.setFont (font (9.5f * s, Weight::semibold));
-            g.drawText (labels[i], scaledRect (ox, oy, s, xs[i] - 38.0f, 132.0f, 76.0f, 15.0f), juce::Justification::centred, false);
+            g.drawText (labels[i], scaledRect (ox, oy, s, xs[i] - 38.0f, 218.0f, 76.0f, 15.0f), juce::Justification::centred, false);
 
             g.setColour (colour::text.withAlpha (bodyAlpha));
             g.setFont (monoFont (10.0f * s));
-            g.drawText (values[i], scaledRect (ox, oy, s, xs[i] - 40.0f, 202.0f, 80.0f, 16.0f), juce::Justification::centred, false);
+            g.drawText (values[i], scaledRect (ox, oy, s, xs[i] - 40.0f, 288.0f, 80.0f, 16.0f), juce::Justification::centred, false);
         }
 
         if (draggingScale)

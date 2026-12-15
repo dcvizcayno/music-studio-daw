@@ -139,6 +139,10 @@ namespace ms::app
                 }
                 if (e.windowScale > 0.0f && std::isfinite (e.windowScale))
                     set (eo, "windowScale", std::clamp (e.windowScale, 0.5f, 2.0f));
+                if (! e.irPathA.empty())
+                    set (eo, "irPathA", utf8 (e.irPathA));
+                if (! e.irPathB.empty())
+                    set (eo, "irPathB", utf8 (e.irPathB));
                 if (routing && e.sidechain > 0)
                     set (eo, "sidechain", e.sidechain);
                 auto params = obj();
@@ -243,6 +247,8 @@ namespace ms::app
                         if (std::isfinite (sc) && sc > 0.0)
                             e.windowScale = static_cast<float> (std::clamp (sc, 0.5, 2.0));
                     }
+                    e.irPathA = str (ev["irPathA"]);
+                    e.irPathB = str (ev["irPathB"]);
                     e.sidechain = routing ? static_cast<int> (num (ev["sidechain"], -1.0)) : -1;
                     if (auto* params = ev["params"].getDynamicObject())
                         for (const auto& prop : params->getProperties())

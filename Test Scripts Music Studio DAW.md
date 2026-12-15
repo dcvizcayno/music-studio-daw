@@ -1147,6 +1147,28 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Unchanged files reuse cached descriptors across sessions, the overwritten file is invalidated and its similarity rank drops accordingly, deleted candidates are skipped cleanly, a missing target reports an explicit error without crashing, and cancelling leaves existing library entries, stars, and tags untouched.
 
+## IR Cabinet IR A/B in Mr Amp (F07)
+
+### IR-01 · Unit impulse, identical pair stability, shifted pair alignment, SR compensation and no double cab
+
+**P0 | Setup.** Audio track with **Mr Amp** inserted. Prepare a unit impulse WAV (`[1, 0, ...]`), two identical cabinet IR captures, a `+27`-sample shifted copy of the capture, and a `44.1 kHz` IR loaded in `48 kHz` and `96 kHz` sessions.
+
+1. Switch **Mr Amp** to **USER IR** and load the unit impulse WAV into Slot A (`Blend: 100% A`, `IR Trim: 0.0 dB`, `CAB: ON`). Compare against **CAB: OFF** (Cab Bypass).
+2. Load two identical captures into Slot A and Slot B and sweep **A/B BLEND** across `0%`, `25%`, `50%`, `75%`, and `100%`.
+3. Replace Slot B with the `+27`-sample shifted capture. Compare `50%` blend with **ALIGN: ON** (`SHIFT: +27 smp`) versus **ALIGN: OFF**.
+4. Test **IR TRIM** (`+6 dB`), **CAB: OFF** bypass, and switching back to **BUILT-IN** across all 4 original cabinet models and existing factory presets.
+
+**Pass when** The unit impulse matches Cab Bypass within `< 1e-5` (proving zero double cabinet processing and unity gain), identical captures stay within `±0.05 dB` across the entire blend sweep, **ALIGN: ON** removes comb cancellation on the shifted pair, `44.1 kHz` IRs hold passband unity within `< 0.35 dB` at `48/96 kHz`, and all 4 built-in cabs and factory presets recall identically.
+
+### IR-02 · Packaging, missing IR safe reopen and relink
+
+**P0 | Setup.** Song using **Mr Amp** in **USER IR** mode with two WAV IR files loaded in Slots A and B.
+
+1. Export a zipped project (`.mszip`), remove the original IR folder, unpack the zip, and reopen the song.
+2. On a separate copy, delete Slot A's WAV file from disk, reopen the song, start playback, then click Slot A (`MISSING - Relink...`) to relink a valid WAV file.
+
+**Pass when** Both WAV IR files bundle into `Samples/` inside `.mszip` with relative paths and reload cleanly after relocation; reopening with a missing IR reports the missing file cleanly without crashing or producing non-finite audio; relinking restores Slot A and re-runs off-audio-thread alignment immediately.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)
