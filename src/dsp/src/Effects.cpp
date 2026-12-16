@@ -3,6 +3,7 @@
 #include <ms/dsp/MrAmp.h>
 #include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/MrCompero.h>
+#include <ms/dsp/MrOss.h>
 #include <ms/dsp/MrDenoise.h>
 #include <ms/dsp/MrDoubler.h>
 #include <ms/dsp/MrFlanger.h>
@@ -1259,6 +1260,7 @@ namespace ms::dsp
             case EffectType::mrMuComp:   return "mrMuComp";
             case EffectType::mrDiodeCrush: return "mrDiodeCrush";
             case EffectType::mrCompero:  return "mrCompero";
+            case EffectType::mrOss:      return "mrOss";
             case EffectType::mrMultiComp: return "mrMultiComp";
             case EffectType::mrDoubler:  return "mrDoubler";
             case EffectType::mrAutoPitch: return "mrAutoPitch";
@@ -1307,6 +1309,7 @@ namespace ms::dsp
             case EffectType::mrMuComp:   return "Mr MUComp";
             case EffectType::mrDiodeCrush: return "Mr Di-ODECrush";
             case EffectType::mrCompero:  return "Mr Compero";
+            case EffectType::mrOss:      return "Mr OSS";
             case EffectType::mrMultiComp: return "Mr MultiComp";
             case EffectType::mrDoubler:  return "Mr Doubler";
             case EffectType::mrAutoPitch: return "Mr Vocal PitchTune";
@@ -1355,6 +1358,7 @@ namespace ms::dsp
             case EffectType::mrMuComp:   return "Zero-latency Vari-Mu tube dynamics compressor (ADAA): input drive, continuous DC Bias ratio/knee morph, 6-step time constant, sidechain HPF, external key and parallel mix.";
             case EffectType::mrDiodeCrush: return "Zero-latency diode-bridge compressor (no oversampling): embedded ADAA analog grit, stepped ratio/attack/recovery, 10-200 Hz SC filter, clean makeup and parallel mix.";
             case EffectType::mrCompero:  return "Dual-stage serial compressor with blendable VCA, FET and OPTO circuits per stage, Stage 2 external sidechain, gain-compensated drive and 4x oversampling.";
+            case EffectType::mrOss:      return "Variable-mu tube feedback limiting amplifier: gain-compensated input drive, 4-control detector (HPF, Mid bell, HF comp), switchable interstage transformer, external key, parallel mix and 4x oversampling.";
             case EffectType::mrMultiComp: return "3-band Linkwitz-Riley (LR4) phase-matched multiband compressor with per-band solo, bypass and live gain-reduction meters.";
             case EffectType::mrDoubler:  return "Dual-voice vocal doubler with independent L/R micro-delay, signed cents detune, slow drift, wet HPF, stereo width and mono check.";
             case EffectType::mrAutoPitch: return "Real-time monophonic vocal pitch correction and note editing with automatic Song Info key sync, vibrato retention, slide protection and sustain release.";
@@ -1380,13 +1384,15 @@ namespace ms::dsp
                 return t;
         if (s == "mr_compero" || s == "native:mr_compero")
             return EffectType::mrCompero;
+        if (s == "mr_oss" || s == "native:mr_oss")
+            return EffectType::mrOss;
         return std::nullopt;
     }
 
     bool supportsSidechain (EffectType t) noexcept
     {
         return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler
-            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay;
+            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrOss || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay;
     }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
@@ -1419,6 +1425,7 @@ namespace ms::dsp
             case EffectType::mrMuComp:   return mrMuComp::specs();
             case EffectType::mrDiodeCrush: return mrDiodeCrush::specs();
             case EffectType::mrCompero:  return mrCompero::specs();
+            case EffectType::mrOss:      return mrOss::specs();
             case EffectType::mrMultiComp: return mrMultiComp::specs();
             case EffectType::mrDoubler:  return mrDoubler::specs();
             case EffectType::mrAutoPitch: return mrAutoPitch::specs();
@@ -1516,6 +1523,7 @@ namespace ms::dsp
             case EffectType::mrMuComp:   return mrMuComp::create();
             case EffectType::mrDiodeCrush: return mrDiodeCrush::create();
             case EffectType::mrCompero:  return mrCompero::create();
+            case EffectType::mrOss:      return mrOss::create();
             case EffectType::mrMultiComp: return mrMultiComp::create();
             case EffectType::mrDoubler:  return mrDoubler::create();
             case EffectType::mrAutoPitch: return mrAutoPitch::create();

@@ -12,11 +12,11 @@ namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
     enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq,
-                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMuComp, mrDiodeCrush, mrCompero, mrMultiComp, mrDoubler, mrAutoPitch, mrDenoise, mrFlanger, mrTremolo, mrAmp, mrToneShaper, mrPoorManTec, mrSolidEq, mrTape, mrVocalRider, mrSpectralDelay, mrGranular };
+                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMuComp, mrDiodeCrush, mrCompero, mrOss, mrMultiComp, mrDoubler, mrAutoPitch, mrDenoise, mrFlanger, mrTremolo, mrAmp, mrToneShaper, mrPoorManTec, mrSolidEq, mrTape, mrVocalRider, mrSpectralDelay, mrGranular };
 
-    inline constexpr std::array<EffectType, 40> allEffectTypes {
+    inline constexpr std::array<EffectType, 41> allEffectTypes {
         EffectType::eq, EffectType::studioEq, EffectType::mrToneEq, EffectType::mrToneShaper, EffectType::mrPoorManTec, EffectType::mrSolidEq, EffectType::filter, EffectType::compressor, EffectType::fetCompressor,
-        EffectType::optoLeveler, EffectType::mrGlue, EffectType::mrMuComp, EffectType::mrDiodeCrush, EffectType::mrCompero, EffectType::mrMultiComp, EffectType::mrVocalRider, EffectType::gate, EffectType::limiter,
+        EffectType::optoLeveler, EffectType::mrGlue, EffectType::mrMuComp, EffectType::mrDiodeCrush, EffectType::mrCompero, EffectType::mrOss, EffectType::mrMultiComp, EffectType::mrVocalRider, EffectType::gate, EffectType::limiter,
         EffectType::deEsser, EffectType::transientShaper, EffectType::softClipper, EffectType::spaceReverb, EffectType::echoDelay, EffectType::reverb, EffectType::delay, EffectType::mrSpectralDelay, EffectType::mrGranular, EffectType::chorus, EffectType::mrDoubler, EffectType::mrFlanger, EffectType::mrTremolo, EffectType::phaser, EffectType::saturator, EffectType::mrTape, EffectType::mrAmp,
         EffectType::pitchShift, EffectType::mrAutoPitch, EffectType::mrDenoise, EffectType::mrTuner, EffectType::mrUtility };
 

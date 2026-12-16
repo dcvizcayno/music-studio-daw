@@ -312,8 +312,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 40);
-    REQUIRE (effectsWithPresets == 40);
+    REQUIRE (allEffectTypes.size() == 41);
+    REQUIRE (effectsWithPresets == 41);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -322,10 +322,10 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 40/40 built-in effects covered: 549 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero) + 23 Studio EQ = 572 total.
-    REQUIRE (sharedTotal == 549);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 572);
-    REQUIRE (allGlobalIds.size() == 572);
+    // 41/41 built-in effects covered: 570 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS) + 23 Studio EQ = 593 total.
+    REQUIRE (sharedTotal == 570);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 593);
+    REQUIRE (allGlobalIds.size() == 593);
 }
 
 TEST_CASE ("Mr Compero factory preset bank (12 presets) meets all invariants and DSP equivalence", "[dsp][presets][factoryBanks][compero]")
@@ -365,4 +365,80 @@ TEST_CASE ("Mr Compero factory preset bank (12 presets) meets all invariants and
     REQUIRE (sc != nullptr);
     const auto scVals = valuesFor (EffectType::mrCompero, *sc);
     CHECK (scVals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "s2_ext"))] == Approx (1.0f));
+}
+
+TEST_CASE ("Mr OSS factory preset bank (21 presets) meets all invariants, ASCII clean-room hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][oss]")
+{
+    static const std::vector<BankExpectation> ossBank {
+        { EffectType::mrOss, 21,
+          { { "Utility", 1 }, { "Vocals", 7 }, { "Drums", 5 }, { "Bass", 2 },
+            { "Guitars", 2 }, { "Keys & Synths", 2 }, { "Mix Bus & Color", 2 } } },
+    };
+    verifyBanks (ossBank);
+    verifyRecallAndDspEquivalence (ossBank);
+
+    auto isPureAscii = [] (const std::string& s) -> bool
+    {
+        for (unsigned char c : s)
+            if (c < 0x20 || c > 0x7E)
+                return false;
+        return true;
+    };
+
+    // Every Mr OSS factory preset must keep power active (1.0f) and stay strictly clean-room ASCII
+    // (no em-dashes, en-dashes, or non-ASCII glyphs).
+    for (const auto& p : builtInPresets (EffectType::mrOss))
+    {
+        INFO ("Mr OSS preset: " << p.id << " (" << p.name << ")");
+        REQUIRE (isPureAscii (p.name));
+        REQUIRE (isPureAscii (p.description));
+        const auto vals = valuesFor (EffectType::mrOss, p);
+        REQUIRE (vals[static_cast<size_t> (paramIndex (EffectType::mrOss, "power"))] == Approx (1.0f));
+    }
+
+    EffectType foundType = EffectType::eq;
+
+    const auto* initPreset = findBuiltInPreset ("mrOssInitDefault", &foundType);
+    REQUIRE (initPreset != nullptr);
+    REQUIRE (foundType == EffectType::mrOss);
+    const auto initVals = valuesFor (EffectType::mrOss, *initPreset);
+    CHECK (initVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "input_db"))] == Approx (18.0f));
+    CHECK (initVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "output_db"))] == Approx (0.0f));
+    CHECK (initVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "ratio"))] == Approx (1.0f));
+    CHECK (initVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "attack_ms"))] == Approx (0.6f));
+    CHECK (initVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "release_ms"))] == Approx (160.0f));
+    CHECK (initVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "mix_pct"))] == Approx (1.0f));
+    CHECK (initVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "interstage"))] == Approx (1.0f));
+    CHECK (initVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "oversample_4x"))] == Approx (0.0f));
+
+    const auto* deess = findBuiltInPreset ("mrOssVocalDeessHarshness", &foundType);
+    REQUIRE (deess != nullptr);
+    REQUIRE (foundType == EffectType::mrOss);
+    const auto deessVals = valuesFor (EffectType::mrOss, *deess);
+    CHECK (deessVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "sc_hpf_hz"))] == Approx (200.0f));
+    CHECK (deessVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "sc_mid_freq_hz"))] == Approx (3800.0f));
+    CHECK (deessVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "sc_mid_gain_db"))] == Approx (4.0f));
+    CHECK (deessVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "sc_hf_db"))] == Approx (-11.0f));
+    CHECK (deessVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "interstage"))] == Approx (0.0f));
+    CHECK (deessVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "oversample_4x"))] == Approx (1.0f));
+
+    const auto* extDuck = findBuiltInPreset ("mrOssBassExtKickDuck", &foundType);
+    REQUIRE (extDuck != nullptr);
+    REQUIRE (foundType == EffectType::mrOss);
+    const auto extVals = valuesFor (EffectType::mrOss, *extDuck);
+    CHECK (extVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "ext_sc"))] == Approx (1.0f));
+    CHECK (extVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "ratio"))] == Approx (2.0f));
+    CHECK (extVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "input_db"))] == Approx (34.0f));
+    CHECK (extVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "oversample_4x"))] == Approx (0.0f));
+
+    const auto* toneBox = findBuiltInPreset ("mrOssToneBoxInterstageWarmth", &foundType);
+    REQUIRE (toneBox != nullptr);
+    REQUIRE (foundType == EffectType::mrOss);
+    const auto toneVals = valuesFor (EffectType::mrOss, *toneBox);
+    CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "input_db"))] == Approx (8.0f));
+    CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "ratio"))] == Approx (0.0f));
+    CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "sc_hpf_hz"))] == Approx (500.0f));
+    CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "sc_mid_gain_db"))] == Approx (-6.0f));
+    CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "interstage"))] == Approx (1.0f));
+    CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "oversample_4x"))] == Approx (1.0f));
 }

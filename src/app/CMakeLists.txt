@@ -190,6 +190,7 @@ target_sources(MusicStudio PRIVATE
     views/MrGlueView.cpp
     views/MrMuCompView.cpp
     views/MrMultiCompView.cpp
+    views/MrOssView.cpp
     views/MrPoorManTecView.cpp
     views/MrSolidEqView.cpp
     views/MrTapeView.cpp
