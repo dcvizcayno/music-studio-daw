@@ -1025,7 +1025,7 @@ namespace
     {
         fx.reset();
         prime (fx);
-        const size_t window = std::max (cycleWindow (probe, sr), cycleWindow (other, sr));
+        const size_t window = other > 0.0 ? std::max (cycleWindow (probe, sr), cycleWindow (other, sr)) : cycleWindow (probe, sr);
         const size_t settle = static_cast<size_t> (std::max (0, fx.latencySamples())) + static_cast<size_t> (0.6 * sr);
         const size_t total = settle + window;
         auto in = sine (total, probe, probeAmp, sr);
