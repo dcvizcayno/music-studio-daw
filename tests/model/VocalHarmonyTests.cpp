@@ -216,3 +216,88 @@ TEST_CASE ("F03 Harmony Builder - skips ambiguous pitch, sibilants, silence, and
         CHECK (plan.voices[i].notes[0].timingOffsetSec == Catch::Approx (plan2.voices[i].notes[0].timingOffsetSec));
     }
 }
+
+TEST_CASE ("VS-14 Eight-voice Harmony Builder - 8 independent voices, mute/solo/pan/formant/timing, chord-boundary follow", "[f03][harmony][model][vocalstudio]")
+{
+    CHECK (maxVoices == 8);
+    CHECK (defaultVoices().size() == 4);
+
+    const auto eight = defaultEightVoices();
+    REQUIRE (eight.size() == 8);
+
+    auto proj = makeProjectWithKey ("C", 120.0);
+    addChord (proj, 0.0, 2.0, 0); // C major {C, E, G}
+    addChord (proj, 2.0, 2.0, 5); // A minor {A, C, E}
+
+    LeadNoteInput e4;
+    e4.id = 42;
+    e4.startSec = 0.0;
+    e4.endSec = 2.0; // 4 beats at 120 BPM (splits at beat 2.0 chord boundary)
+    e4.midi = 64.0f; // E4
+    e4.confidence = 0.96f;
+    e4.rmsDb = -16.0f;
+    e4.isVoiced = true;
+
+    BuilderConfig cfg;
+    cfg.followSongKey = true;
+    cfg.voices = eight;
+    for (size_t i = 0; i < cfg.voices.size(); ++i)
+    {
+        cfg.voices[i].enabled = true;
+        cfg.voices[i].timingVariationMs = 0.0f;
+    }
+
+    // Exercise VS-14 per-voice extensions across voices 5..8
+    cfg.voices[4].mute = true;
+    cfg.voices[5].solo = true;
+    cfg.voices[5].pan = -0.8f;
+    cfg.voices[6].formantSemitones = 2.5f;
+    cfg.voices[7].timingOffsetMs = 18.0f;
+    cfg.voices[7].pan = 0.9f;
+
+    const auto plan = buildHarmonyPlan (proj, 0.0, 0.0, { e4 }, cfg);
+    REQUIRE (plan.resolvedKey.has_value());
+    CHECK (plan.summaryFallback == FallbackKind::none);
+    REQUIRE (plan.voices.size() == 8);
+
+    // Every chordFollow voice splits cleanly at beat 2.0; scaleFollow voices hold across 0..4 beats.
+    for (size_t i = 0; i < 8; ++i)
+    {
+        INFO ("voice " << i << " (" << plan.voices[i].spec.name << ")");
+        CHECK (plan.voices[i].voiceIndex == static_cast<int> (i));
+        REQUIRE_FALSE (plan.voices[i].notes.empty());
+        if (plan.voices[i].spec.mode == Mode::chordFollow)
+        {
+            REQUIRE (plan.voices[i].notes.size() == 2);
+            CHECK (plan.voices[i].notes[0].startBeat == Catch::Approx (0.0));
+            CHECK (plan.voices[i].notes[0].endBeat == Catch::Approx (2.0));
+            CHECK (plan.voices[i].notes[1].startBeat == Catch::Approx (2.0));
+            CHECK (plan.voices[i].notes[1].endBeat == Catch::Approx (4.0));
+        }
+        else
+        {
+            REQUIRE (plan.voices[i].notes.size() == 1);
+        }
+    }
+
+    // Verify Voice 1 (High 3rd) still follows C -> Am as G4 (67) -> A4 (69)
+    CHECK (plan.voices[0].notes[0].targetMidi == 67);
+    CHECK (plan.voices[0].notes[1].targetMidi == 69);
+
+    // Verify per-voice extensions survive into the plan
+    CHECK (plan.voices[4].spec.isMuted());
+    CHECK (plan.voices[5].spec.solo);
+    CHECK (plan.voices[5].spec.pan == Catch::Approx (-0.8f));
+    CHECK (plan.voices[6].spec.effectiveFormantShiftSt() == Catch::Approx (2.5f));
+    CHECK (plan.voices[7].spec.pan == Catch::Approx (0.9f));
+    CHECK (plan.voices[7].notes[0].timingOffsetSec == Catch::Approx (0.018).margin (1.0e-4));
+
+    // Voice 6 (Octave Down) targets E3 (52)
+    CHECK (plan.voices[5].notes[0].targetMidi == 52);
+
+    // Providing more than 8 voices caps safely at maxVoices == 8 without crashing
+    cfg.voices.push_back (eight[0]);
+    cfg.voices.push_back (eight[1]);
+    const auto capped = buildHarmonyPlan (proj, 0.0, 0.0, { e4 }, cfg);
+    CHECK (capped.voices.size() == 8);
+}

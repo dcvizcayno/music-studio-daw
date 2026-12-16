@@ -15,8 +15,8 @@
     without creating a second pitch corrector.
     - Extracts lead notes from accepted PitchTune edits (when present) or fresh VocalPitchEditor analysis
     - Step 1: Generates editable MIDI guide patterns/tracks for audition & Piano Roll editing
-    - Step 2: Renders deterministic, repeatable 32-bit float backing vocal WAV tracks (1..4 voices)
-              with per-voice gain, pan, formant shift, deterministic timing variation, and independent mute,
+    - Step 2: Renders deterministic, repeatable 32-bit float backing vocal WAV tracks (1..8 voices)
+              with per-voice gain, pan, formant shift, deterministic timing variation/offset, and independent mute/solo,
               preserving the original lead clip and accepted PitchTune edits 100% intact. */
 namespace ms::app::vocalHarmonyService
 {

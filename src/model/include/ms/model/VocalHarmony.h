@@ -4,6 +4,7 @@
 #include <ms/model/Project.h>
 #include <ms/model/Scales.h>
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -15,12 +16,12 @@
     - Follows Song Info -> Key by default; never silently invents C major when key is unset.
     - Supports Chord-follow (using Project::chords chord lane, splitting held notes across chord changes)
       and Scale-follow modes, plus explicit chromatic/scale fallback reporting.
-    - Supports 1 to 4 independent voices (above/below, chord/scale, octave, playable range,
-      gain, pan, formant shift, deterministic timing variation, independent mute).
+    - Supports 1 to 8 independent voices (above/below, chord/scale, octave, playable range,
+      gain, pan, formant shift, deterministic timing variation/offset, independent mute and solo).
     - Skips ambiguous pitch, unvoiced sibilants/breaths, and silence explicitly. */
 namespace ms::model::vocalHarmony
 {
-    inline constexpr int maxVoices = 4;
+    inline constexpr int maxVoices = 8;
 
     enum class Mode
     {
@@ -64,6 +65,17 @@ namespace ms::model::vocalHarmony
         float pan                 = 0.0f;  ///< -1..+1
         float formantShiftSt      = 0.6f;  ///< -6..+6 st
         float timingVariationMs   = 12.0f; ///< 0..35 ms deterministic micro-timing humanization
+        // VS-14 8-voice extensions (backward-compatible trailing defaults; existing 1..4 voice configs stay intact)
+        bool mute                 = false; ///< Alias for muted; either mute or muted mutes this voice
+        bool solo                 = false; ///< Isolates soloed voices when one or more voices are soloed
+        float formantSemitones    = 0.0f;  ///< Explicit formant override in semitones (-6..+6; 0 falls back to formantShiftSt)
+        float timingOffsetMs      = 0.0f;  ///< Explicit signed timing offset in ms (-40..+40 ms) added to micro-timing
+
+        [[nodiscard]] bool isMuted() const noexcept { return muted || mute; }
+        [[nodiscard]] float effectiveFormantShiftSt() const noexcept
+        {
+            return std::abs (formantSemitones) > 1.0e-5f ? formantSemitones : formantShiftSt;
+        }
         bool operator== (const VoiceSpec&) const = default;
     };
 
@@ -116,8 +128,11 @@ namespace ms::model::vocalHarmony
         std::vector<VoicePlan> voices;
     };
 
-    /** Returns the default 4-voice backing harmony setup (High 3rd, Low 3rd, High 5th, Octave Up). */
+    /** Returns the default 4-voice backing harmony setup (preserved for backward compatibility). */
     [[nodiscard]] std::vector<VoiceSpec> defaultVoices();
+
+    /** Returns the full 8-voice harmony setup (VS-14: 4 classic voices + 4 extended choir/stack voices). */
+    [[nodiscard]] std::vector<VoiceSpec> defaultEightVoices();
 
     /** Computes a complete deterministic harmony plan from `leadNotes` aligned to `clipStartBeat`,
         using `project`'s Song Info key (when followSongKey is on) and `project.chords` chord lane. */

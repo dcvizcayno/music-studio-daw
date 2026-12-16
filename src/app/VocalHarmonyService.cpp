@@ -147,11 +147,15 @@ namespace ms::app::vocalHarmonyService
         const int lengthSteps = std::clamp (static_cast<int> (std::ceil (clipLenBeats / model::beatsPerStep)),
                                             16, model::maxPatternSteps);
 
+        const bool anySolo = std::any_of (plan.voices.begin(), plan.voices.end(),
+                                          [] (const auto& vp) { return vp.spec.enabled && vp.spec.solo; });
+
         for (const auto& vp : plan.voices)
         {
             if (! vp.spec.enabled || vp.notes.empty())
                 continue;
 
+            const bool effMuted = vp.spec.isMuted() || (anySolo && ! vp.spec.solo);
             const std::string title = "Harmony Guide - " + vp.spec.name;
             const auto instId = project.addInstrument (title, model::InstrumentKind::synth);
             if (auto* inst = project.findInstrument (instId))
@@ -159,8 +163,8 @@ namespace ms::app::vocalHarmonyService
                 inst->preset = "keys";
                 inst->volume = std::clamp (0.65f * dbToLinear (vp.spec.gainDb), 0.0f, 1.25f);
                 inst->pan = std::clamp (vp.spec.pan, -1.0f, 1.0f);
-                inst->muted = vp.spec.muted;
-                inst->mixerChannel = allocateMixerChannel (project, title, vp.spec.gainDb, vp.spec.pan, vp.spec.muted);
+                inst->muted = effMuted;
+                inst->mixerChannel = allocateMixerChannel (project, title, vp.spec.gainDb, vp.spec.pan, effMuted);
             }
 
             const auto patId = project.addPattern (title);
@@ -186,7 +190,7 @@ namespace ms::app::vocalHarmonyService
             const auto trId = project.addTrack (title, model::TrackKind::midi);
             if (auto* tr = project.findTrack (trId))
             {
-                tr->muted = vp.spec.muted;
+                tr->muted = effMuted;
                 if (const auto* inst = project.findInstrument (instId))
                     tr->mixerChannel = inst->mixerChannel;
             }
@@ -246,6 +250,9 @@ namespace ms::app::vocalHarmonyService
         const auto* srcR = numCh > 1 ? srcAudio.getReadPointer (1) : nullptr;
         const int edgeSamples = std::max (64, static_cast<int> (std::lround (0.015 * sr))); // 15 ms smooth gate
 
+        const bool anySolo = std::any_of (plan.voices.begin(), plan.voices.end(),
+                                          [] (const auto& vp) { return vp.spec.enabled && vp.spec.solo; });
+
         for (const auto& vp : plan.voices)
         {
             if (cancel != nullptr && cancel->load (std::memory_order_relaxed))
@@ -269,7 +276,7 @@ namespace ms::app::vocalHarmonyService
                 ed.driftCorrection = 0.35f;
                 ed.vibratoScale = 0.90f;
                 ed.formantPreserve = true;
-                ed.formantShiftSt = std::clamp (vp.spec.formantShiftSt, -6.0f, 6.0f);
+                ed.formantShiftSt = std::clamp (vp.spec.effectiveFormantShiftSt(), -6.0f, 6.0f);
                 // Deterministic micro-timing shift within [0, duration]
                 const double shiftedStart = std::max (0.0, hn.startSec + hn.timingOffsetSec);
                 const double shiftedEnd = std::max (shiftedStart + 0.02, hn.endSec + hn.timingOffsetSec);
@@ -334,13 +341,14 @@ namespace ms::app::vocalHarmonyService
                 return res;
             }
 
+            const bool effMuted = vp.spec.isMuted() || (anySolo && ! vp.spec.solo);
             const std::string trackName = "Harmony - " + vp.spec.name;
-            const int chIdx = allocateMixerChannel (project, trackName, vp.spec.gainDb, vp.spec.pan, vp.spec.muted);
+            const int chIdx = allocateMixerChannel (project, trackName, vp.spec.gainDb, vp.spec.pan, effMuted);
             const auto trId = project.addTrack (trackName, model::TrackKind::audio);
             if (auto* tr = project.findTrack (trId))
             {
                 tr->mixerChannel = chIdx;
-                tr->muted = vp.spec.muted;
+                tr->muted = effMuted;
             }
             const auto clipId = project.addAudioClip (trId, targetWav.getFullPathName().toStdString(),
                                                       leadClip.startBeat, leadClip.lengthBeats);

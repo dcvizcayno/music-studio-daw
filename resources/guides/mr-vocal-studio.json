@@ -1,0 +1,88 @@
+{
+  "id": "mr-vocal-studio",
+  "title": "Mr. Vocal Studio: complete vocal rack and assistant",
+  "summary": "One insert holds a 16-slot reorderable vocal rack, six linked workspaces, smart local analysis, Reference Match, 8-voice harmonies, Moments and an approval-based assistant. Ten steps from your first acoustic vocal to troubleshooting.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "first-sound-workspaces",
+      "title": "First sound and the six workspaces",
+      "body": "Insert Mr. Vocal Studio on a vocal track and load Small Bar Performance for a close, lightly controlled acoustic lead in a compact room. One insert holds up to 16 internal stages (12 core modules, optional Mr. Soother and 3 spare slots). Vocal Desk, Quick Mix, Signal Rack, Reference Match, Moments and Preset Library all share one rack, preset and undo history without changing sound. Resize 50% to 200% via the corner grip (double-click to reset) across all 14 Looks or your custom palette.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Start with Small Bar Performance on a dry vocal, or Init for a unity-gain dry baseline."
+    },
+    {
+      "id": "macros-mix-controls",
+      "title": "Both macro banks and the three Mix controls",
+      "body": "Six rotary macros sit at the bottom at all times. Switch between Primary (Warmth, Presence, Air, Comp, De-Esser, Drive) and Creative (Tune, Width, Space, Punch, Motion, Mix) without interrupting audio; all twelve stay active and automatable. Keep the three blends separate: Mix blends the rack dry and wet with aligned delay; Analyzer Mix scales an Analyze proposal from 0% baseline to 100% without stacking edits; Match Strength scales Reference Match independently. Use level-matched A/B to judge tone fairly.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Compare A and B with level matching on so louder settings do not fool your ears."
+    },
+    {
+      "id": "analyze-key-song-info",
+      "title": "Smart Vocal Analyze, Key Finder and Song Info",
+      "body": "Run Analyze on a take or live playback to measure active level after clip gain, propose a safe input trim without double-gaining, profile register with manual override, learn the sibilant band with Listen, and suggest 0 to 5 narrow dynamic EQ cuts plus at most 1 broad fill. Re-analyzing updates generated bands instead of duplicating them. Smart Key Finder ranks backing key and scale candidates and flags drums or silence. Instances follow Song Info and tempo; manual overrides stay local until you confirm a song key edit.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Lock your vocal register or sibilance frequency before re-running Analyze if you like a manual choice."
+    },
+    {
+      "id": "reference-match",
+      "title": "Full-chain Reference Match and confidence",
+      "body": "Open Reference Match and pick a local WAV, clip, profile or sidechain vocal. Only measurements are saved in your song, never reference audio. It compares tone, dynamics, sibilance, air, reverb and delay, renders a candidate through the rack and re-measures distances. Review What changes beside How close: each row shows before/after values, confidence and a verdict (Matched, Closer, Further, No change or Insufficient evidence). Weak or worsening rows stay unchecked. Audition Before/After, accept once, or Restore Previous.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Uncertain reverb or delay estimates are marked Insufficient evidence rather than guessed."
+    },
+    {
+      "id": "tracking-quickmix-solo",
+      "title": "Tracking vs Mixing, Quick Mix and Solo",
+      "body": "Use Tracking mode while recording for a causal low-latency tuning path (~2 ms target at 48 kHz) and zero-sample Mr. Soother tracking. High-latency lookahead stages substitute cleanly and show in the header; Mixing restores full quality, phase and delay compensation. Quick Mix groups Dynamics, Tone, Space and SFX over the same rack with Open in Rack links. In Signal Rack, Advanced Solo isolates one module click-free and restores prior bypasses on exit (never saved or exported). Unlink freezes a value; Relink resumes jump-free.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Record in Tracking mode, then switch to Mixing before final EQ, reverb and export."
+    },
+    {
+      "id": "mr-soother-child",
+      "title": "Nested Mr. Soother, Delta and bus safety",
+      "body": "Stage 03b holds an optional Mr. Soother child (bypassed by default after Studio EQ, movable after compression for compressor bite). Open the mr-soother guide for full details. Its sensitivity bands weight where detection reacts and never boost like an EQ. Use Delta briefly to hear removed energy: clear lyrics or attacks mean back off Depth or Max Cut. Temporary Delta, Key and Band listen modes never save or export. Check the route notice before enabling so you avoid duplicate cuts on an active vocals bus.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Mr. Soother's 44 module presets load inside the child and stay separate from your 111 full-chain presets."
+    },
+    {
+      "id": "harmony-moments",
+      "title": "Eight-voice harmonies and Vocal Moments",
+      "body": "Harmony Builder now supports up to 8 independent generated voices beyond the dry lead, with per-voice interval, level, pan, timing, formant, mute, solo and chord or MIDI follow while preserving 1-to-4-voice songs. Open Moments to apply 12 non-destructive phrase actions (Last Word Echo, Emotional Bloom, Whisper Shadow, Reverse Entrance, Telephone Word, Stutter, Octave Drop, Octave Lift, Stereo Throw, Tape Stop, Underwater, Choir Bloom) to a word or lyric. Reverse Entrance uses safe pre-roll; all Moments undo in one step.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Check mono fold-down when widening doubles or multi-voice harmonies behind a center lead."
+    },
+    {
+      "id": "stabilizer-breath-flow",
+      "title": "Stabilizer, Breath Control and Custom Flow",
+      "body": "Vocal Stabilizer smooths broad, slow tonal shifts separately from Vocal Rider phrase volume and narrow Mr. Soother resonance cuts, so each tool owns a distinct job without stacking cuts. Adaptive Breath Control attenuates detected inhales and lifted tails with smooth fades while protecting soft consonants and phrasing. Custom Assistant Flow lets you order, skip, lock or retry analysis and treatment steps independently of rack insert order, running deterministically offline with per-stage approval and single-step undo.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Keep Stabilizer subtle on intimate acoustic vocals so natural mic proximity still breathes."
+    },
+    {
+      "id": "coproducer-presets-offline",
+      "title": "CO-PRODUCER privacy, presets and offline work",
+      "body": "Ask CO-PRODUCER in plain words to inspect the rack or propose edits (such as softening consonants without touching vibrato). Proposals bind to the active track and revision, preview on a temporary graph and apply only when approved (one undo step). Raw audio, paths, lyrics and credentials stay excluded by default; optional push-to-talk shows a live indicator with text fallback. Preset Library holds 111 factory sounds (Init, 98 vocal, 12 instrument with voice tools off), Signature Collections, Singer Profiles and local JSON exchange offline.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Factory presets stay read-only; save your own tweaks with Save As or export a portable JSON file."
+    },
+    {
+      "id": "keyboard-troubleshooting",
+      "title": "Keyboard reorder and troubleshooting",
+      "body": "Reorder rack stages with Move Up/Down buttons or keyboard navigation; automation stays tied to module identity, not visual slot. Troubleshooting: Missing key? Set a manual key or chromatic fallback (never guessed as C major). Missing module or offline AI? Manual editing and local analysis keep working. Stuck bypass or silence? Check header Active, Solo and stage power. High recording delay? Enable Tracking mode. Missing sidechain? When Choose a key appears, route a send; a disconnected key never self-keys.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Cancel discards any preview cleanly and restores your previous rack state without touching the song."
+    }
+  ]
+}

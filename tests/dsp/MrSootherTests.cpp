@@ -494,7 +494,7 @@ TEST_CASE ("Mr. Soother is registered with stable ids, aliases, display name and
     CHECK (effectTypeFromString ("mr_soother") == EffectType::mrSoother);
     CHECK (effectTypeFromString ("native:mr_soother") == EffectType::mrSoother);
     CHECK (supportsSidechain (EffectType::mrSoother));
-    CHECK (allEffectTypes.size() == 46);
+    CHECK (allEffectTypes.size() == 47);
     CHECK (maxParams >= soo::paramCount);
 
     // The description feeds search; it must not collide with the compressor and vintage searches.

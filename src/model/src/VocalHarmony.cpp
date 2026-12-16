@@ -113,6 +113,16 @@ namespace ms::model::vocalHarmony
         };
     }
 
+    std::vector<VoiceSpec> defaultEightVoices()
+    {
+        auto v = defaultVoices();
+        v.push_back ({ "Low 5th",     false, false, Mode::chordFollow, -2,  0, 42, 78, -9.0f,   0.75f, -1.2f, 22.0f });
+        v.push_back ({ "Octave Down", false, false, Mode::scaleFollow,  0, -1, 36, 72, -10.0f, -0.60f, -1.5f, 15.0f });
+        v.push_back ({ "Wide 3rd",    false, false, Mode::chordFollow,  1,  0, 48, 84, -8.5f,   0.85f,  0.5f, 24.0f });
+        v.push_back ({ "High Choir",  false, false, Mode::chordFollow,  3,  0, 52, 88, -11.0f, -0.85f,  1.8f, 26.0f });
+        return v;
+    }
+
     std::optional<ChordSymbol> activeChordAtBeat (const Project& project, double beat) noexcept
     {
         if (project.chords.empty())
@@ -322,7 +332,8 @@ namespace ms::model::vocalHarmony
                     const double sSec = songBeatToFileSec (sb);
                     const double eSec = songBeatToFileSec (eb);
                     const double jitterSec = deterministicJitter (config.humanizeSeed, v, fl.note.id, static_cast<int> (segIdx))
-                                             * static_cast<double> (std::clamp (vp.spec.timingVariationMs, 0.0f, 35.0f)) * 0.001;
+                                             * static_cast<double> (std::clamp (vp.spec.timingVariationMs, 0.0f, 35.0f)) * 0.001
+                                             + static_cast<double> (std::clamp (vp.spec.timingOffsetMs, -40.0f, 40.0f)) * 0.001;
 
                     HarmonyNote hn;
                     hn.sourceNoteId = fl.note.id;

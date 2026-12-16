@@ -2,6 +2,7 @@
 
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
+#include <ms/model/Project.h>
 #include <ms/model/Roles.h>
 
 #include <algorithm>
@@ -563,4 +564,71 @@ TEST_CASE ("Built-in signal chains expose optional bypassed Mr Soother hooks tha
     CHECK (user.chains[0].inserts[0].effect == "mrSoother");
     CHECK (user.chains[0].inserts[0].bypassed);
     CHECK (user.chains[0].inserts[0].params.at ("b01_sens") == 3.0f);
+}
+
+TEST_CASE ("Built-in signal chains expose optional bypassed Mr Vocal Studio hook with zero 10-insert overflow", "[chains][vocalstudio]")
+{
+    const auto& set = app::signalChains::builtIn();
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrVocalStudio);
+    REQUIRE (specs.size() == 30);
+
+    // Zero 10-insert overflow across EVERY bus and EVERY chain!
+    for (const auto& bus : set.buses)
+    {
+        INFO ("bus " << bus.id << " inserts=" << bus.inserts.size());
+        CHECK (bus.inserts.size() <= static_cast<size_t> (model::MixerChannel::maxEffects));
+    }
+    for (const auto& chain : set.chains)
+    {
+        INFO ("chain " << chain.role << " inserts=" << chain.inserts.size());
+        CHECK (chain.inserts.size() <= static_cast<size_t> (model::MixerChannel::maxEffects));
+    }
+
+    std::vector<const model::chains::Step*> hooks;
+    for (const auto& bus : set.buses)
+        for (const auto& step : bus.inserts)
+            if (step.effect == "mrVocalStudio")
+                hooks.push_back (&step);
+    for (const auto& chain : set.chains)
+        for (const auto& step : chain.inserts)
+            if (step.effect == "mrVocalStudio")
+                hooks.push_back (&step);
+    REQUIRE (hooks.size() >= 1);
+
+    for (const auto* step : hooks)
+    {
+        INFO (step->label);
+        CHECK (step->bypassed);
+        CHECK_FALSE (step->label.empty());
+        for (const auto& [k, v] : step->params)
+        {
+            const int idx = dsp::paramIndex (dsp::EffectType::mrVocalStudio, k);
+            REQUIRE (idx >= 0);
+            CHECK (std::isfinite (v));
+            CHECK (v >= specs[static_cast<size_t> (idx)].min);
+            CHECK (v <= specs[static_cast<size_t> (idx)].max);
+        }
+    }
+
+    // JSON round-trip preserves bypassed Mr Vocal Studio hook with zero problems
+    model::chains::ChainSet back;
+    const auto problems = app::signalChains::parse (app::signalChains::toJson (set), back);
+    INFO (problems.joinIntoString ("\n"));
+    CHECK (problems.isEmpty());
+    size_t backHooks = 0;
+    for (const auto& bus : back.buses)
+        for (const auto& step : bus.inserts)
+            if (step.effect == "mrVocalStudio")
+            {
+                ++backHooks;
+                CHECK (step.bypassed);
+            }
+    for (const auto& chain : back.chains)
+        for (const auto& step : chain.inserts)
+            if (step.effect == "mrVocalStudio")
+            {
+                ++backHooks;
+                CHECK (step.bypassed);
+            }
+    CHECK (backHooks == hooks.size());
 }

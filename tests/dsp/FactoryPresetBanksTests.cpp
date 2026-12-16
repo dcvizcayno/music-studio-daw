@@ -4,6 +4,7 @@
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/MrFabPi.h>
+#include <ms/dsp/MrVocalStudio.h>
 #include <ms/dsp/StudioEq.h>
 #include <ms/dsp/StudioEqPresets.h>
 
@@ -317,8 +318,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 46);
-    REQUIRE (effectsWithPresets == 46);
+    REQUIRE (allEffectTypes.size() == 47);
+    REQUIRE (effectsWithPresets == 47);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -327,10 +328,10 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 46/46 built-in effects covered: 742 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie + 45 Mr Machinist + 18 Mr Boss + 24 Mr Fab-pi + 44 Mr. Soother) + 23 Studio EQ = 765 total.
-    REQUIRE (sharedTotal == 742);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 765);
-    REQUIRE (allGlobalIds.size() == 765);
+    // 47/47 built-in effects covered: 853 shared (742 + 111 Mr. Vocal Studio) + 23 Studio EQ = 876 total.
+    REQUIRE (sharedTotal == 853);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 876);
+    REQUIRE (allGlobalIds.size() == 876);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -1009,4 +1010,72 @@ TEST_CASE ("Mr. Soother factory preset bank (44 presets) follows the section 7 r
         INFO (specs[i].id);
         CHECK (specs[i].defaultValue == Approx (r01v[i]).margin (1.0e-4));
     }
+}
+
+TEST_CASE ("Mr. Vocal Studio factory preset bank (111 presets) meets all invariants, 30 outer param specs, ASCII hygiene and instrument safety",
+           "[dsp][presets][factoryBanks][vocalstudio]")
+{
+    const auto& specs = paramSpecs (EffectType::mrVocalStudio);
+    REQUIRE (specs.size() == 30);
+    const auto& bank = builtInPresets (EffectType::mrVocalStudio);
+    REQUIRE (bank.size() == 111);
+
+    std::map<std::string, size_t> groups;
+    for (const auto& p : bank)
+        ++groups[p.group];
+    REQUIRE (groups.size() >= 10);
+
+    const std::vector<BankExpectation> vsBank { { EffectType::mrVocalStudio, 111, groups, true } };
+    verifyBanks (vsBank);
+    verifyRecallAndDspEquivalence (vsBank);
+
+    auto isPureAscii = [] (const std::string& s) -> bool
+    {
+        for (const unsigned char c : s)
+            if (c < 0x20 || c > 0x7E)
+                return false;
+        return true;
+    };
+
+    bool sawInit = false;
+    int vocalCount = 0;
+    int instCount = 0;
+    std::set<std::string> ids, names;
+    for (const auto& p : bank)
+    {
+        INFO (p.id << " / " << p.name);
+        CHECK (ids.insert (p.id).second);
+        CHECK (names.insert (p.name).second);
+        CHECK (isPureAscii (p.id));
+        CHECK (isPureAscii (p.name));
+        CHECK (isPureAscii (p.group));
+        CHECK (isPureAscii (p.description));
+        CHECK (p.pairWith.empty());
+        CHECK_FALSE (p.sendDb.has_value());
+        CHECK (p.feedsInto.empty());
+
+        const auto vals = valuesFor (EffectType::mrVocalStudio, p);
+        REQUIRE (vals.size() == 30);
+
+        if (p.id == "mrVocalStudioInit")
+        {
+            sawInit = true;
+            for (size_t i = 0; i < specs.size(); ++i)
+                CHECK (vals[i] == Approx (specs[i].defaultValue).margin (1.0e-5f));
+        }
+        else if (p.id.rfind ("mrVocalStudioV", 0) == 0)
+        {
+            ++vocalCount;
+        }
+        else if (p.id.rfind ("mrVocalStudioI", 0) == 0)
+        {
+            ++instCount;
+            CHECK (vals[static_cast<size_t> (mrVocalStudio::macroTuneIndex)] == Approx (0.0f));
+            CHECK (vals[static_cast<size_t> (mrVocalStudio::breathAttenDbIndex)] == Approx (0.0f));
+        }
+    }
+    CHECK (sawInit);
+    CHECK (vocalCount == 98);
+    CHECK (instCount == 12);
+    CHECK (findBuiltInPreset ("mrVocalStudioV83") != nullptr); // Small Bar Performance
 }

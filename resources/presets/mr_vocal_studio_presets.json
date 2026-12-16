@@ -1,0 +1,2175 @@
+{
+  "format": "mr-music-studio-factory-presets",
+  "version": 1,
+  "effect": "mrVocalStudio",
+  "pluginId": "native:mr_vocal_studio",
+  "displayName": "Mr. Vocal Studio",
+  "readOnly": true,
+  "collections": [
+    {
+      "id": "small-room",
+      "name": "Small Room",
+      "author": "Mr Music Studio",
+      "version": 1,
+      "description": "Intimate acoustic rooms and organic dynamics across lead, backing, harmony and live roles.",
+      "roles": {
+        "Lead": "mrVocalStudioV83",
+        "Acoustic": "mrVocalStudioV02",
+        "Backing": "mrVocalStudioV39",
+        "Double": "mrVocalStudioV47",
+        "Harmony": "mrVocalStudioV54",
+        "Choir": "mrVocalStudioV59"
+      }
+    },
+    {
+      "id": "midnight",
+      "name": "Midnight",
+      "author": "Mr Music Studio",
+      "version": 1,
+      "description": "Warm, dark, atmospheric vocal styling for R&B, ballads and moody late-night productions.",
+      "roles": {
+        "Lead": "mrVocalStudioV24",
+        "Ballad": "mrVocalStudioV04",
+        "Backing": "mrVocalStudioV42",
+        "Double": "mrVocalStudioV50",
+        "Ad-lib": "mrVocalStudioV65",
+        "Choir": "mrVocalStudioV60"
+      }
+    },
+    {
+      "id": "modern-pop",
+      "name": "Modern Pop",
+      "author": "Mr Music Studio",
+      "version": 1,
+      "description": "Forward presence, crisp silk air, controlled peaks and stereo hooks for modern pop and rap.",
+      "roles": {
+        "Lead": "mrVocalStudioV03",
+        "Chorus": "mrVocalStudioV09",
+        "Rap": "mrVocalStudioV16",
+        "Backing": "mrVocalStudioV40",
+        "Double": "mrVocalStudioV48",
+        "Harmony": "mrVocalStudioV56",
+        "Ad-lib": "mrVocalStudioV62"
+      }
+    },
+    {
+      "id": "vocal-restoration",
+      "name": "Vocal Restoration",
+      "author": "Mr Music Studio",
+      "version": 1,
+      "description": "Targeted corrective starting points for noise, harshness, sibilance, mud, plosives and dynamics.",
+      "roles": {
+        "Noise": "mrVocalStudioV91",
+        "Harshness": "mrVocalStudioV92",
+        "Sibilance": "mrVocalStudioV93",
+        "Mud": "mrVocalStudioV94",
+        "Plosives": "mrVocalStudioV95",
+        "Dynamics": "mrVocalStudioV98"
+      }
+    },
+    {
+      "id": "instrument-studio",
+      "name": "Instrument Studio",
+      "author": "Mr Music Studio",
+      "version": 1,
+      "description": "Voice-safe instrument starting points with tuning, breath control and song-key override disabled.",
+      "roles": {
+        "Drums": "mrVocalStudioI01",
+        "Kick": "mrVocalStudioI02",
+        "Guitar": "mrVocalStudioI05",
+        "Piano": "mrVocalStudioI07",
+        "Bass": "mrVocalStudioI08",
+        "Strings": "mrVocalStudioI10"
+      }
+    }
+  ],
+  "presets": [
+    {
+      "id": "mrVocalStudioInit",
+      "name": "Init Clean",
+      "group": "Utility",
+      "collection": "Small Room",
+      "description": "Dry unity-gain starting rack with all stages bypassed for clean comparison.",
+      "readOnly": true,
+      "params": {
+        "macroMix": 100.0,
+        "inputTrimDb": 0.0,
+        "outputTrimDb": 0.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV01",
+      "name": "V01 Natural Lead",
+      "group": "Lead Vocals",
+      "collection": "Small Room",
+      "description": "Transparent level and dynamics for a balanced front-of-mix lead.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "stabilizerStrength": 15.0,
+        "macroWarmth": 14.0,
+        "macroPresence": 18.0,
+        "macroAir": 12.0,
+        "macroComp": 24.0,
+        "macroDeEsser": 18.0,
+        "macroSpace": 10.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV02",
+      "name": "V02 Intimate Acoustic",
+      "group": "Lead Vocals",
+      "collection": "Small Room",
+      "description": "Close, warm vocal with a short room and natural breath preservation.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 18.0,
+        "macroWarmth": 32.0,
+        "macroPresence": 16.0,
+        "macroAir": 14.0,
+        "macroComp": 20.0,
+        "macroDeEsser": 22.0,
+        "macroDrive": 8.0,
+        "macroTune": 12.0,
+        "macroSpace": 14.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV03",
+      "name": "V03 Modern Pop",
+      "group": "Lead Vocals",
+      "collection": "Modern Pop",
+      "description": "Bright presence with a stable center, crisp air and controlled dynamics.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.8,
+        "macroWarmth": 18.0,
+        "macroPresence": 42.0,
+        "macroAir": 44.0,
+        "macroComp": 48.0,
+        "macroDeEsser": 36.0,
+        "macroDrive": 14.0,
+        "macroTune": 35.0,
+        "macroSpace": 22.0,
+        "macroPunch": 26.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV04",
+      "name": "V04 Emotional Ballad",
+      "group": "Lead Vocals",
+      "collection": "Midnight",
+      "description": "Retain the verse-to-chorus lift with lush space and gentle peak control.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 22.0,
+        "breathAttenDb": 3.0,
+        "macroWarmth": 28.0,
+        "macroPresence": 24.0,
+        "macroAir": 28.0,
+        "macroComp": 26.0,
+        "macroDeEsser": 24.0,
+        "macroTune": 18.0,
+        "macroSpace": 38.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV05",
+      "name": "V05 Warm Male Vocal",
+      "group": "Lead Vocals",
+      "collection": "Small Room",
+      "description": "Add low-mid weight without boom and keep consonant clarity forward.",
+      "readOnly": true,
+      "params": {
+        "voiceRegister": 1.0,
+        "stabilizerStrength": 25.0,
+        "macroWarmth": 38.0,
+        "macroPresence": 26.0,
+        "macroAir": 16.0,
+        "macroComp": 32.0,
+        "macroDeEsser": 20.0,
+        "macroDrive": 16.0,
+        "macroSpace": 16.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV06",
+      "name": "V06 Airy Female Vocal",
+      "group": "Lead Vocals",
+      "collection": "Modern Pop",
+      "description": "Bring silk air above controlled sibilance with smooth upper-mid polish.",
+      "readOnly": true,
+      "params": {
+        "voiceRegister": 3.0,
+        "breathAttenDb": 4.0,
+        "macroWarmth": 12.0,
+        "macroPresence": 28.0,
+        "macroAir": 52.0,
+        "macroComp": 30.0,
+        "macroDeEsser": 44.0,
+        "macroTune": 22.0,
+        "macroSpace": 26.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV07",
+      "name": "V07 Radio Ready",
+      "group": "Lead Vocals",
+      "collection": "Modern Pop",
+      "description": "Consistent broadcast level with clear words, tight peaks and assertive polish.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.5,
+        "stabilizerStrength": 35.0,
+        "macroWarmth": 22.0,
+        "macroPresence": 46.0,
+        "macroAir": 38.0,
+        "macroComp": 62.0,
+        "macroDeEsser": 42.0,
+        "macroDrive": 22.0,
+        "macroSpace": 18.0,
+        "macroPunch": 34.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV08",
+      "name": "V08 Soft Whisper",
+      "group": "Lead Vocals",
+      "collection": "Midnight",
+      "description": "Keep consonants and quiet breath intact while lifting subtle detail.",
+      "readOnly": true,
+      "params": {
+        "inputTrimDb": 2.0,
+        "stabilizerStrength": 10.0,
+        "macroWarmth": 20.0,
+        "macroPresence": 30.0,
+        "macroAir": 48.0,
+        "macroComp": 18.0,
+        "macroDeEsser": 14.0,
+        "macroSpace": 24.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV09",
+      "name": "V09 Powerful Chorus",
+      "group": "Lead Vocals",
+      "collection": "Modern Pop",
+      "description": "Catch loud chorus peaks while retaining impact, sheen and wide energy.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.6,
+        "macroWarmth": 24.0,
+        "macroPresence": 44.0,
+        "macroAir": 40.0,
+        "macroComp": 58.0,
+        "macroDeEsser": 38.0,
+        "macroDrive": 28.0,
+        "macroWidth": 22.0,
+        "macroSpace": 30.0,
+        "macroPunch": 45.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV10",
+      "name": "V10 Singer-Songwriter",
+      "group": "Lead Vocals",
+      "collection": "Small Room",
+      "description": "Preserve pitch slides and natural volume in an organic room setting.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 12.0,
+        "macroWarmth": 26.0,
+        "macroPresence": 15.0,
+        "macroAir": 18.0,
+        "macroComp": 16.0,
+        "macroDeEsser": 16.0,
+        "macroDrive": 6.0,
+        "macroSpace": 15.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV11",
+      "name": "V11 Vintage Soul",
+      "group": "Lead Vocals",
+      "collection": "Midnight",
+      "description": "Smooth opto leveling and warm tape color with restrained highs.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 24.0,
+        "stabilizerSpeed": 180.0,
+        "macroWarmth": 48.0,
+        "macroPresence": 20.0,
+        "macroAir": 10.0,
+        "macroComp": 40.0,
+        "macroDeEsser": 26.0,
+        "macroDrive": 34.0,
+        "macroSpace": 28.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV12",
+      "name": "V12 Cinematic Lead",
+      "group": "Lead Vocals",
+      "collection": "Midnight",
+      "description": "Keep a long lush tail below the lyric with controlled core focus.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "swellAmount": 16.0,
+        "macroWarmth": 25.0,
+        "macroPresence": 32.0,
+        "macroAir": 36.0,
+        "macroComp": 36.0,
+        "macroDeEsser": 30.0,
+        "macroWidth": 18.0,
+        "macroSpace": 64.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV13",
+      "name": "V13 Clean Rap",
+      "group": "Rap & Hip-Hop",
+      "collection": "Modern Pop",
+      "description": "Clear diction and short releases for tight rhythmic articulation.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.8,
+        "breathAttenDb": 5.0,
+        "macroWarmth": 16.0,
+        "macroPresence": 40.0,
+        "macroAir": 24.0,
+        "macroComp": 52.0,
+        "macroDeEsser": 34.0,
+        "macroSpace": 6.0,
+        "macroPunch": 42.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV14",
+      "name": "V14 Aggressive Rap",
+      "group": "Rap & Hip-Hop",
+      "collection": "Modern Pop",
+      "description": "Parallel bite and midrange urgency without harsh clipping.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.4,
+        "macroWarmth": 22.0,
+        "macroPresence": 52.0,
+        "macroAir": 28.0,
+        "macroComp": 68.0,
+        "macroDeEsser": 40.0,
+        "macroDrive": 46.0,
+        "macroSpace": 8.0,
+        "macroPunch": 60.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV15",
+      "name": "V15 Melodic Rap",
+      "group": "Rap & Hip-Hop",
+      "collection": "Midnight",
+      "description": "Audible pitch correction with soft transitions and glossy ambience.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 20.0,
+        "macroPresence": 34.0,
+        "macroAir": 42.0,
+        "macroComp": 46.0,
+        "macroDeEsser": 32.0,
+        "macroTune": 68.0,
+        "macroWidth": 20.0,
+        "macroSpace": 34.0,
+        "macroMotion": 12.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV16",
+      "name": "V16 Trap Lead",
+      "group": "Rap & Hip-Hop",
+      "collection": "Modern Pop",
+      "description": "Fast crisp tuning with a stable center and modern top-end sheen.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.5,
+        "macroWarmth": 14.0,
+        "macroPresence": 45.0,
+        "macroAir": 48.0,
+        "macroComp": 56.0,
+        "macroDeEsser": 38.0,
+        "macroDrive": 18.0,
+        "macroTune": 78.0,
+        "macroSpace": 26.0,
+        "macroPunch": 36.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV17",
+      "name": "V17 Dark Trap",
+      "group": "Rap & Hip-Hop",
+      "collection": "Midnight",
+      "description": "Darker upper mids, brooding low-mid body and sparse atmospheric repeats.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 28.0,
+        "macroWarmth": 44.0,
+        "macroPresence": 14.0,
+        "macroAir": 8.0,
+        "macroComp": 50.0,
+        "macroDeEsser": 46.0,
+        "macroDrive": 26.0,
+        "macroTune": 62.0,
+        "macroSpace": 42.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV18",
+      "name": "V18 Modern Drill",
+      "group": "Rap & Hip-Hop",
+      "collection": "Midnight",
+      "description": "Tight low mids, fast transient punch and razor-sharp delivery.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.5,
+        "breathAttenDb": 7.0,
+        "macroWarmth": 10.0,
+        "macroPresence": 50.0,
+        "macroAir": 32.0,
+        "macroComp": 64.0,
+        "macroDeEsser": 42.0,
+        "macroDrive": 32.0,
+        "macroSpace": 12.0,
+        "macroPunch": 68.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV19",
+      "name": "V19 Old School Hip-Hop",
+      "group": "Rap & Hip-Hop",
+      "collection": "Small Room",
+      "description": "Low tape color with dry center weight and classic punch.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 42.0,
+        "macroPresence": 28.0,
+        "macroAir": 12.0,
+        "macroComp": 48.0,
+        "macroDeEsser": 26.0,
+        "macroDrive": 38.0,
+        "macroSpace": 4.0,
+        "macroPunch": 44.0,
+        "macroMix": 94.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV20",
+      "name": "V20 Fast Delivery",
+      "group": "Rap & Hip-Hop",
+      "collection": "Modern Pop",
+      "description": "Leave clear space between quick syllables with agile compression.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 22.0,
+        "stabilizerSpeed": 55.0,
+        "breathAttenDb": 8.0,
+        "macroWarmth": 12.0,
+        "macroPresence": 48.0,
+        "macroAir": 34.0,
+        "macroComp": 44.0,
+        "macroDeEsser": 45.0,
+        "macroSpace": 3.0,
+        "macroPunch": 52.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV21",
+      "name": "V21 Deep Rap Vocal",
+      "group": "Rap & Hip-Hop",
+      "collection": "Midnight",
+      "description": "Control proximity buildup while preserving authoritative chest resonance.",
+      "readOnly": true,
+      "params": {
+        "voiceRegister": 1.0,
+        "stabilizerStrength": 40.0,
+        "stabilizerSpeed": 95.0,
+        "macroWarmth": 24.0,
+        "macroPresence": 38.0,
+        "macroAir": 22.0,
+        "macroComp": 54.0,
+        "macroDeEsser": 30.0,
+        "macroDrive": 24.0,
+        "macroPunch": 38.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV22",
+      "name": "V22 Atmospheric Rap",
+      "group": "Rap & Hip-Hop",
+      "collection": "Midnight",
+      "description": "Filtered delay and diffused stereo haze sitting behind the lead line.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 30.0,
+        "macroPresence": 26.0,
+        "macroAir": 30.0,
+        "macroComp": 42.0,
+        "macroDeEsser": 34.0,
+        "macroTune": 45.0,
+        "macroWidth": 28.0,
+        "macroSpace": 56.0,
+        "macroMotion": 18.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV23",
+      "name": "V23 Smooth R&B",
+      "group": "R&B & Soul",
+      "collection": "Midnight",
+      "description": "Gentle opto leveling, velvety warmth and a short polished plate.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 20.0,
+        "macroWarmth": 34.0,
+        "macroPresence": 24.0,
+        "macroAir": 32.0,
+        "macroComp": 36.0,
+        "macroDeEsser": 32.0,
+        "macroDrive": 12.0,
+        "macroTune": 24.0,
+        "macroSpace": 28.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV24",
+      "name": "V24 Midnight R&B",
+      "group": "R&B & Soul",
+      "collection": "Midnight",
+      "description": "Dark, ducked echoes and silky warmth for late-night vocal intimacy.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 42.0,
+        "macroPresence": 18.0,
+        "macroAir": 20.0,
+        "macroComp": 38.0,
+        "macroDeEsser": 38.0,
+        "macroDrive": 16.0,
+        "macroTune": 30.0,
+        "macroWidth": 22.0,
+        "macroSpace": 48.0,
+        "macroMotion": 14.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV25",
+      "name": "V25 Alternative R&B",
+      "group": "R&B & Soul",
+      "collection": "Midnight",
+      "description": "Subtle detune, stereo movement and modern moody tonal sculpting.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 28.0,
+        "macroPresence": 28.0,
+        "macroAir": 34.0,
+        "macroComp": 40.0,
+        "macroDeEsser": 30.0,
+        "macroDrive": 20.0,
+        "macroTune": 38.0,
+        "macroWidth": 36.0,
+        "macroSpace": 44.0,
+        "macroMotion": 32.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV26",
+      "name": "V26 Neo Soul",
+      "group": "R&B & Soul",
+      "collection": "Small Room",
+      "description": "Preserve organic dynamics and rich lower mids with warm saturation.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 18.0,
+        "macroWarmth": 46.0,
+        "macroPresence": 20.0,
+        "macroAir": 16.0,
+        "macroComp": 28.0,
+        "macroDeEsser": 22.0,
+        "macroDrive": 26.0,
+        "macroTune": 8.0,
+        "macroSpace": 20.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV27",
+      "name": "V27 Breathy Lead",
+      "group": "R&B & Soul",
+      "collection": "Midnight",
+      "description": "Protect delicate breaths from gating while adding luminous top air.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 14.0,
+        "macroWarmth": 24.0,
+        "macroPresence": 22.0,
+        "macroAir": 56.0,
+        "macroComp": 32.0,
+        "macroDeEsser": 26.0,
+        "macroWidth": 14.0,
+        "macroSpace": 34.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV28",
+      "name": "V28 Silky Falsetto",
+      "group": "R&B & Soul",
+      "collection": "Midnight",
+      "description": "Smooth thin high notes with warm body support and soft sibilance control.",
+      "readOnly": true,
+      "params": {
+        "voiceRegister": 3.0,
+        "stabilizerStrength": 32.0,
+        "macroWarmth": 40.0,
+        "macroPresence": 16.0,
+        "macroAir": 30.0,
+        "macroComp": 34.0,
+        "macroDeEsser": 44.0,
+        "macroTune": 26.0,
+        "macroSpace": 40.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV29",
+      "name": "V29 Romantic R&B",
+      "group": "R&B & Soul",
+      "collection": "Midnight",
+      "description": "Soft shimmering bloom around an intimate forward lead vocal.",
+      "readOnly": true,
+      "params": {
+        "swellAmount": 12.0,
+        "macroWarmth": 36.0,
+        "macroPresence": 26.0,
+        "macroAir": 40.0,
+        "macroComp": 34.0,
+        "macroDeEsser": 30.0,
+        "macroWidth": 24.0,
+        "macroSpace": 52.0,
+        "macroMotion": 16.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV30",
+      "name": "V30 Vintage Soul Lead",
+      "group": "R&B & Soul",
+      "collection": "Small Room",
+      "description": "Warm voiced mids and restrained highs with analog weight.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 52.0,
+        "macroPresence": 24.0,
+        "macroAir": 8.0,
+        "macroComp": 44.0,
+        "macroDeEsser": 28.0,
+        "macroDrive": 38.0,
+        "macroSpace": 24.0,
+        "macroPunch": 20.0,
+        "macroMix": 96.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV31",
+      "name": "V31 Clean Rock",
+      "group": "Rock & Alternative",
+      "collection": "Small Room",
+      "description": "Open transients with restrained drive and clear cut above guitars.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.8,
+        "macroWarmth": 20.0,
+        "macroPresence": 40.0,
+        "macroAir": 22.0,
+        "macroComp": 44.0,
+        "macroDeEsser": 28.0,
+        "macroDrive": 24.0,
+        "macroSpace": 18.0,
+        "macroPunch": 38.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV32",
+      "name": "V32 Alternative Rock",
+      "group": "Rock & Alternative",
+      "collection": "Small Room",
+      "description": "Wide room ambience and controlled upper-mid bite.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 24.0,
+        "macroPresence": 36.0,
+        "macroAir": 24.0,
+        "macroComp": 46.0,
+        "macroDeEsser": 32.0,
+        "macroDrive": 32.0,
+        "macroWidth": 20.0,
+        "macroSpace": 32.0,
+        "macroMotion": 14.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV33",
+      "name": "V33 Pop Punk Lead",
+      "group": "Rock & Alternative",
+      "collection": "Modern Pop",
+      "description": "Forward midrange with fast recovery and energetic punch.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.6,
+        "macroWarmth": 16.0,
+        "macroPresence": 54.0,
+        "macroAir": 36.0,
+        "macroComp": 60.0,
+        "macroDeEsser": 38.0,
+        "macroDrive": 34.0,
+        "macroTune": 28.0,
+        "macroSpace": 16.0,
+        "macroPunch": 54.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV34",
+      "name": "V34 Indie Vocal",
+      "group": "Rock & Alternative",
+      "collection": "Small Room",
+      "description": "Short colored slap echo and characterful mid-band warmth.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 32.0,
+        "macroPresence": 30.0,
+        "macroAir": 18.0,
+        "macroComp": 36.0,
+        "macroDeEsser": 24.0,
+        "macroDrive": 36.0,
+        "macroSpace": 28.0,
+        "macroMotion": 22.0,
+        "macroMix": 92.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV35",
+      "name": "V35 Gritty Rock",
+      "group": "Rock & Alternative",
+      "collection": "Small Room",
+      "description": "Parallel grit under clear words so lyrics cut through dense amps.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 26.0,
+        "macroPresence": 46.0,
+        "macroAir": 20.0,
+        "macroComp": 56.0,
+        "macroDeEsser": 36.0,
+        "macroDrive": 62.0,
+        "macroSpace": 14.0,
+        "macroPunch": 48.0,
+        "macroMix": 84.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV36",
+      "name": "V36 Powerful Rock Ballad",
+      "group": "Rock & Alternative",
+      "collection": "Midnight",
+      "description": "Tame loud belted notes with a grand long plate tail.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.7,
+        "macroWarmth": 30.0,
+        "macroPresence": 38.0,
+        "macroAir": 32.0,
+        "macroComp": 54.0,
+        "macroDeEsser": 36.0,
+        "macroDrive": 28.0,
+        "macroSpace": 54.0,
+        "macroPunch": 32.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV37",
+      "name": "V37 Vintage Rock",
+      "group": "Rock & Alternative",
+      "collection": "Small Room",
+      "description": "Tape saturation and compact chamber depth with solid weight.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 44.0,
+        "macroPresence": 34.0,
+        "macroAir": 14.0,
+        "macroComp": 46.0,
+        "macroDeEsser": 26.0,
+        "macroDrive": 44.0,
+        "macroSpace": 26.0,
+        "macroPunch": 28.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV38",
+      "name": "V38 Distorted Vocal",
+      "group": "Rock & Alternative",
+      "collection": "Modern Pop",
+      "description": "Band-limited distortion blended cleanly with dry vocal core.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "macroWarmth": 18.0,
+        "macroPresence": 48.0,
+        "macroAir": 12.0,
+        "macroComp": 62.0,
+        "macroDeEsser": 44.0,
+        "macroDrive": 86.0,
+        "macroSpace": 18.0,
+        "macroPunch": 50.0,
+        "macroMix": 72.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV39",
+      "name": "V39 Soft Backing",
+      "group": "Backing Vocals",
+      "collection": "Small Room",
+      "description": "Light dynamics and soft highs that cradle the lead without competing.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.0,
+        "macroWarmth": 26.0,
+        "macroPresence": 10.0,
+        "macroAir": 14.0,
+        "macroComp": 32.0,
+        "macroDeEsser": 38.0,
+        "macroWidth": 26.0,
+        "macroSpace": 34.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV40",
+      "name": "V40 Wide Backing",
+      "group": "Backing Vocals",
+      "collection": "Modern Pop",
+      "description": "Offset the sides around a clear center for effortless stereo framing.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -1.5,
+        "macroWarmth": 18.0,
+        "macroPresence": 16.0,
+        "macroAir": 26.0,
+        "macroComp": 38.0,
+        "macroDeEsser": 42.0,
+        "macroWidth": 62.0,
+        "macroSpace": 36.0,
+        "macroMotion": 20.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV41",
+      "name": "V41 Airy Backing",
+      "group": "Backing Vocals",
+      "collection": "Modern Pop",
+      "description": "Brighter supporting layer adding airy shimmer behind the chorus.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.5,
+        "macroWarmth": 8.0,
+        "macroPresence": 18.0,
+        "macroAir": 58.0,
+        "macroComp": 34.0,
+        "macroDeEsser": 48.0,
+        "macroWidth": 46.0,
+        "macroSpace": 44.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV42",
+      "name": "V42 Dark Backing",
+      "group": "Backing Vocals",
+      "collection": "Midnight",
+      "description": "Soften consonants and darken tails to sit warmly behind a bright lead.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.0,
+        "stabilizerStrength": 24.0,
+        "macroWarmth": 48.0,
+        "macroPresence": 4.0,
+        "macroAir": 4.0,
+        "macroComp": 36.0,
+        "macroDeEsser": 54.0,
+        "macroWidth": 34.0,
+        "macroSpace": 40.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV43",
+      "name": "V43 Tight Backing",
+      "group": "Backing Vocals",
+      "collection": "Modern Pop",
+      "description": "Short tails and controlled peaks for rhythmic ensemble phrases.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -1.0,
+        "breathAttenDb": 6.0,
+        "macroWarmth": 16.0,
+        "macroPresence": 22.0,
+        "macroAir": 20.0,
+        "macroComp": 56.0,
+        "macroDeEsser": 44.0,
+        "macroWidth": 32.0,
+        "macroSpace": 12.0,
+        "macroPunch": 34.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV44",
+      "name": "V44 Distant Backing",
+      "group": "Backing Vocals",
+      "collection": "Midnight",
+      "description": "Earlier reflections and generous ambience pushing layers behind the lead.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -3.0,
+        "macroWarmth": 22.0,
+        "macroPresence": 6.0,
+        "macroAir": 16.0,
+        "macroComp": 30.0,
+        "macroDeEsser": 46.0,
+        "macroWidth": 42.0,
+        "macroSpace": 68.0,
+        "macroMix": 88.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV45",
+      "name": "V45 Whisper Layer",
+      "group": "Backing Vocals",
+      "collection": "Midnight",
+      "description": "Preserve whispered airy detail tucked delicately wide behind the vocal.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.5,
+        "macroWarmth": 6.0,
+        "macroPresence": 24.0,
+        "macroAir": 64.0,
+        "macroComp": 26.0,
+        "macroDeEsser": 20.0,
+        "macroWidth": 54.0,
+        "macroSpace": 32.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV46",
+      "name": "V46 Behind the Lead",
+      "group": "Backing Vocals",
+      "collection": "Small Room",
+      "description": "Carve upper-mid presence gently so the center lead always stays in front.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.0,
+        "stabilizerStrength": 30.0,
+        "macroWarmth": 32.0,
+        "macroPresence": 5.0,
+        "macroAir": 18.0,
+        "macroComp": 42.0,
+        "macroDeEsser": 50.0,
+        "macroWidth": 48.0,
+        "macroSpace": 38.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV47",
+      "name": "V47 Natural Double",
+      "group": "Harmonies & Doubles",
+      "collection": "Small Room",
+      "description": "Subtle timing offsets and gentle widening for realistic doubled vocals.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 20.0,
+        "macroPresence": 18.0,
+        "macroAir": 18.0,
+        "macroComp": 32.0,
+        "macroDeEsser": 34.0,
+        "macroWidth": 38.0,
+        "macroSpace": 18.0,
+        "macroMotion": 12.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV48",
+      "name": "V48 Wide Stereo Double",
+      "group": "Harmonies & Doubles",
+      "collection": "Modern Pop",
+      "description": "Broad stereo spread with phase-safe mono fold-down stability.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 16.0,
+        "macroPresence": 22.0,
+        "macroAir": 28.0,
+        "macroComp": 40.0,
+        "macroDeEsser": 40.0,
+        "macroWidth": 72.0,
+        "macroSpace": 24.0,
+        "macroMotion": 18.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV49",
+      "name": "V49 Tight Double",
+      "group": "Harmonies & Doubles",
+      "collection": "Modern Pop",
+      "description": "Short offsets and low detune locking right behind a punchy lead.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 18.0,
+        "macroPresence": 26.0,
+        "macroAir": 22.0,
+        "macroComp": 48.0,
+        "macroDeEsser": 36.0,
+        "macroWidth": 28.0,
+        "macroSpace": 10.0,
+        "macroPunch": 26.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV50",
+      "name": "V50 Thick Chorus Double",
+      "group": "Harmonies & Doubles",
+      "collection": "Midnight",
+      "description": "Denser twin voices with rich chorus movement and soft edges.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 30.0,
+        "macroPresence": 16.0,
+        "macroAir": 24.0,
+        "macroComp": 38.0,
+        "macroDeEsser": 38.0,
+        "macroWidth": 64.0,
+        "macroSpace": 28.0,
+        "macroMotion": 52.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV51",
+      "name": "V51 Low Octave Support",
+      "group": "Harmonies & Doubles",
+      "collection": "Midnight",
+      "description": "Quiet lower-register support adding chest weight underneath the melody.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.0,
+        "voiceRegister": 1.0,
+        "macroWarmth": 54.0,
+        "macroPresence": 12.0,
+        "macroAir": 8.0,
+        "macroComp": 44.0,
+        "macroDeEsser": 42.0,
+        "macroWidth": 30.0,
+        "macroSpace": 22.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV52",
+      "name": "V52 High Octave Support",
+      "group": "Harmonies & Doubles",
+      "collection": "Modern Pop",
+      "description": "Soft upper-register shimmer lifting chorus hooks effortlessly.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.5,
+        "voiceRegister": 3.0,
+        "macroWarmth": 10.0,
+        "macroPresence": 20.0,
+        "macroAir": 56.0,
+        "macroComp": 36.0,
+        "macroDeEsser": 50.0,
+        "macroWidth": 44.0,
+        "macroSpace": 34.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV53",
+      "name": "V53 Third Above",
+      "group": "Harmonies & Doubles",
+      "collection": "Modern Pop",
+      "description": "Diatonic upper harmony voiced cleanly to blend with the lead.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 16.0,
+        "macroPresence": 20.0,
+        "macroAir": 30.0,
+        "macroComp": 38.0,
+        "macroDeEsser": 40.0,
+        "macroTune": 44.0,
+        "macroWidth": 42.0,
+        "macroSpace": 30.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV54",
+      "name": "V54 Third Below",
+      "group": "Harmonies & Doubles",
+      "collection": "Small Room",
+      "description": "Warm lower diatonic third supporting melody with controlled low mids.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 36.0,
+        "macroPresence": 16.0,
+        "macroAir": 16.0,
+        "macroComp": 40.0,
+        "macroDeEsser": 38.0,
+        "macroTune": 42.0,
+        "macroWidth": 40.0,
+        "macroSpace": 28.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV55",
+      "name": "V55 Fifth Harmony",
+      "group": "Harmonies & Doubles",
+      "collection": "Small Room",
+      "description": "Open fifth harmonic voicing with steady pitch alignment and room depth.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 26.0,
+        "macroPresence": 18.0,
+        "macroAir": 24.0,
+        "macroComp": 42.0,
+        "macroDeEsser": 36.0,
+        "macroTune": 48.0,
+        "macroWidth": 52.0,
+        "macroSpace": 32.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV56",
+      "name": "V56 Three-Part Harmony",
+      "group": "Harmonies & Doubles",
+      "collection": "Modern Pop",
+      "description": "Lead plus two balanced supporting voices framed in stereo.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 22.0,
+        "macroPresence": 22.0,
+        "macroAir": 28.0,
+        "macroComp": 44.0,
+        "macroDeEsser": 42.0,
+        "macroTune": 46.0,
+        "macroWidth": 58.0,
+        "macroSpace": 34.0,
+        "macroMotion": 16.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV57",
+      "name": "V57 Four-Part Harmony",
+      "group": "Harmonies & Doubles",
+      "collection": "Modern Pop",
+      "description": "Full quartet vocal blend with smooth dynamics and silky spread.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 28.0,
+        "macroPresence": 20.0,
+        "macroAir": 30.0,
+        "macroComp": 46.0,
+        "macroDeEsser": 44.0,
+        "macroTune": 50.0,
+        "macroWidth": 68.0,
+        "macroSpace": 38.0,
+        "macroMotion": 22.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV58",
+      "name": "V58 Gospel Choir",
+      "group": "Harmonies & Doubles",
+      "collection": "Small Room",
+      "description": "Wide expressive ensemble with warm saturation and vibrant hall lift.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 40.0,
+        "macroPresence": 28.0,
+        "macroAir": 34.0,
+        "macroComp": 50.0,
+        "macroDeEsser": 40.0,
+        "macroDrive": 18.0,
+        "macroWidth": 82.0,
+        "macroSpace": 54.0,
+        "macroMotion": 28.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV59",
+      "name": "V59 Chamber Choir",
+      "group": "Harmonies & Doubles",
+      "collection": "Small Room",
+      "description": "Close natural vocal blend with refined short hall reflections.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 22.0,
+        "macroWarmth": 32.0,
+        "macroPresence": 18.0,
+        "macroAir": 26.0,
+        "macroComp": 26.0,
+        "macroDeEsser": 32.0,
+        "macroWidth": 56.0,
+        "macroSpace": 46.0,
+        "macroMotion": 14.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV60",
+      "name": "V60 Cinematic Choir",
+      "group": "Harmonies & Doubles",
+      "collection": "Midnight",
+      "description": "Layered sustained voices with expansive tail and subtle swell bloom.",
+      "readOnly": true,
+      "params": {
+        "swellAmount": 26.0,
+        "macroWarmth": 34.0,
+        "macroPresence": 20.0,
+        "macroAir": 38.0,
+        "macroComp": 36.0,
+        "macroDeEsser": 38.0,
+        "macroWidth": 88.0,
+        "macroSpace": 76.0,
+        "macroMotion": 34.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV61",
+      "name": "V61 Clean Ad-lib",
+      "group": "Ad-libs",
+      "collection": "Modern Pop",
+      "description": "Short, clear reinforcement that punctuates lead phrases cleanly.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -1.5,
+        "macroWarmth": 14.0,
+        "macroPresence": 34.0,
+        "macroAir": 28.0,
+        "macroComp": 48.0,
+        "macroDeEsser": 38.0,
+        "macroSpace": 22.0,
+        "macroPunch": 28.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV62",
+      "name": "V62 Wide Ad-lib",
+      "group": "Ad-libs",
+      "collection": "Modern Pop",
+      "description": "Move ad-lib responses to the stereo sides around the center vocal.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.0,
+        "macroWarmth": 16.0,
+        "macroPresence": 28.0,
+        "macroAir": 34.0,
+        "macroComp": 46.0,
+        "macroDeEsser": 42.0,
+        "macroWidth": 76.0,
+        "macroSpace": 38.0,
+        "macroMotion": 24.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV63",
+      "name": "V63 Telephone Ad-lib",
+      "group": "Ad-libs",
+      "collection": "Midnight",
+      "description": "Focused narrow telephone midrange with crisp nostalgic grit.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -1.0,
+        "macroWarmth": 4.0,
+        "macroPresence": 64.0,
+        "macroComp": 58.0,
+        "macroDeEsser": 50.0,
+        "macroDrive": 54.0,
+        "macroSpace": 24.0,
+        "macroMix": 90.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV64",
+      "name": "V64 Distorted Ad-lib",
+      "group": "Ad-libs",
+      "collection": "Modern Pop",
+      "description": "Parallel saturated drive giving ad-lib replies energetic bite.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -1.5,
+        "macroWarmth": 20.0,
+        "macroPresence": 48.0,
+        "macroAir": 18.0,
+        "macroComp": 60.0,
+        "macroDeEsser": 44.0,
+        "macroDrive": 74.0,
+        "macroWidth": 34.0,
+        "macroSpace": 26.0,
+        "macroMix": 82.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV65",
+      "name": "V65 Floating Ad-lib",
+      "group": "Ad-libs",
+      "collection": "Midnight",
+      "description": "Airy halo with long shimmering decay floating above the track.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.5,
+        "macroWarmth": 12.0,
+        "macroPresence": 18.0,
+        "macroAir": 60.0,
+        "macroComp": 34.0,
+        "macroDeEsser": 42.0,
+        "macroWidth": 62.0,
+        "macroSpace": 74.0,
+        "macroMotion": 26.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV66",
+      "name": "V66 Reverse Ad-lib",
+      "group": "Ad-libs",
+      "collection": "Midnight",
+      "description": "Reverse approach swelling organically into accented ad-lib words.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -1.5,
+        "swellAmount": 58.0,
+        "macroWarmth": 20.0,
+        "macroPresence": 26.0,
+        "macroAir": 34.0,
+        "macroComp": 40.0,
+        "macroDeEsser": 36.0,
+        "macroWidth": 48.0,
+        "macroSpace": 50.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV67",
+      "name": "V67 Delay Throw",
+      "group": "Ad-libs",
+      "collection": "Modern Pop",
+      "description": "Tempo-synced last-word echo throw with airy tail decay.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -1.0,
+        "stutterRate": 0.0,
+        "macroWarmth": 18.0,
+        "macroPresence": 32.0,
+        "macroAir": 32.0,
+        "macroComp": 44.0,
+        "macroDeEsser": 36.0,
+        "macroWidth": 36.0,
+        "macroSpace": 68.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV68",
+      "name": "V68 Whisper Ad-lib",
+      "group": "Ad-libs",
+      "collection": "Midnight",
+      "description": "Subtle airy breath ad-lib layer with wide stereo halo.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.5,
+        "macroWarmth": 8.0,
+        "macroPresence": 26.0,
+        "macroAir": 68.0,
+        "macroComp": 30.0,
+        "macroDeEsser": 22.0,
+        "macroWidth": 58.0,
+        "macroSpace": 44.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV69",
+      "name": "V69 Deep Ad-lib",
+      "group": "Ad-libs",
+      "collection": "Midnight",
+      "description": "Lower ad-lib response with warm chest body and controlled lows.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -1.5,
+        "voiceRegister": 1.0,
+        "macroWarmth": 58.0,
+        "macroPresence": 20.0,
+        "macroAir": 10.0,
+        "macroComp": 48.0,
+        "macroDeEsser": 36.0,
+        "macroDrive": 24.0,
+        "macroSpace": 34.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV70",
+      "name": "V70 High Ad-lib",
+      "group": "Ad-libs",
+      "collection": "Modern Pop",
+      "description": "Higher expressive response with softened top edge and wide space.",
+      "readOnly": true,
+      "params": {
+        "outputTrimDb": -2.0,
+        "voiceRegister": 3.0,
+        "macroWarmth": 14.0,
+        "macroPresence": 24.0,
+        "macroAir": 46.0,
+        "macroComp": 42.0,
+        "macroDeEsser": 52.0,
+        "macroTune": 36.0,
+        "macroWidth": 50.0,
+        "macroSpace": 46.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV71",
+      "name": "V71 Robotic Vocal",
+      "group": "Creative FX",
+      "collection": "Modern Pop",
+      "description": "Stepped synthetic pitch lock with tight metallic modulation.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 10.0,
+        "macroPresence": 48.0,
+        "macroAir": 30.0,
+        "macroComp": 66.0,
+        "macroDeEsser": 38.0,
+        "macroDrive": 26.0,
+        "macroTune": 100.0,
+        "macroWidth": 32.0,
+        "macroMotion": 42.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV72",
+      "name": "V72 Hard Tune",
+      "group": "Creative FX",
+      "collection": "Modern Pop",
+      "description": "Fast zero-drift vocal retune with crisp pop sheen and stability.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.6,
+        "macroWarmth": 16.0,
+        "macroPresence": 44.0,
+        "macroAir": 46.0,
+        "macroComp": 58.0,
+        "macroDeEsser": 40.0,
+        "macroTune": 96.0,
+        "macroSpace": 28.0,
+        "macroPunch": 32.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV73",
+      "name": "V73 Underwater",
+      "group": "Creative FX",
+      "collection": "Midnight",
+      "description": "Rolled-off highs, warm body and hypnotic slow stereo modulation.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 64.0,
+        "macroComp": 40.0,
+        "macroDeEsser": 60.0,
+        "macroWidth": 46.0,
+        "macroSpace": 58.0,
+        "macroMotion": 68.0,
+        "macroMix": 88.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV74",
+      "name": "V74 Megaphone",
+      "group": "Creative FX",
+      "collection": "Modern Pop",
+      "description": "Forward band-limited midrange drive with assertive projection.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "macroWarmth": 6.0,
+        "macroPresence": 76.0,
+        "macroAir": 4.0,
+        "macroComp": 68.0,
+        "macroDeEsser": 48.0,
+        "macroDrive": 72.0,
+        "macroSpace": 14.0,
+        "macroPunch": 56.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV75",
+      "name": "V75 Old Radio",
+      "group": "Creative FX",
+      "collection": "Small Room",
+      "description": "Filtered midrange broadcast coloration with restrained analog grit.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 22.0,
+        "macroPresence": 58.0,
+        "macroAir": 2.0,
+        "macroComp": 54.0,
+        "macroDeEsser": 46.0,
+        "macroDrive": 48.0,
+        "macroSpace": 18.0,
+        "macroMotion": 12.0,
+        "macroMix": 92.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV76",
+      "name": "V76 Tape Vocal",
+      "group": "Creative FX",
+      "collection": "Small Room",
+      "description": "Warm magnetic tape saturation with gentle pitch-drift movement.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 50.0,
+        "macroPresence": 22.0,
+        "macroAir": 14.0,
+        "macroComp": 40.0,
+        "macroDeEsser": 28.0,
+        "macroDrive": 42.0,
+        "macroSpace": 22.0,
+        "macroMotion": 26.0,
+        "macroMix": 95.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV77",
+      "name": "V77 Dream Sequence",
+      "group": "Creative FX",
+      "collection": "Midnight",
+      "description": "Wide lush modulation, silky air and expansive dreamlike bloom.",
+      "readOnly": true,
+      "params": {
+        "swellAmount": 38.0,
+        "macroWarmth": 28.0,
+        "macroPresence": 18.0,
+        "macroAir": 48.0,
+        "macroComp": 32.0,
+        "macroDeEsser": 36.0,
+        "macroWidth": 78.0,
+        "macroSpace": 82.0,
+        "macroMotion": 60.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV78",
+      "name": "V78 Reverse Swell",
+      "group": "Creative FX",
+      "collection": "Midnight",
+      "description": "Causal reverse-grain swell rising smoothly under sustained phrases.",
+      "readOnly": true,
+      "params": {
+        "swellAmount": 76.0,
+        "macroWarmth": 22.0,
+        "macroPresence": 26.0,
+        "macroAir": 36.0,
+        "macroComp": 38.0,
+        "macroDeEsser": 32.0,
+        "macroWidth": 52.0,
+        "macroSpace": 54.0,
+        "macroMix": 90.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV79",
+      "name": "V79 Haunted Vocal",
+      "group": "Creative FX",
+      "collection": "Midnight",
+      "description": "Slow eerie detune with dark echoing repeats and ghostly tails.",
+      "readOnly": true,
+      "params": {
+        "swellAmount": 32.0,
+        "macroWarmth": 40.0,
+        "macroPresence": 16.0,
+        "macroAir": 12.0,
+        "macroComp": 44.0,
+        "macroDeEsser": 44.0,
+        "macroDrive": 22.0,
+        "macroWidth": 64.0,
+        "macroSpace": 78.0,
+        "macroMotion": 56.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV80",
+      "name": "V80 Glitch Vocal",
+      "group": "Creative FX",
+      "collection": "Modern Pop",
+      "description": "Crossfaded rhythmic vocal slices synced to the transport tempo grid.",
+      "readOnly": true,
+      "params": {
+        "swellAmount": 28.0,
+        "macroWarmth": 14.0,
+        "macroPresence": 42.0,
+        "macroAir": 34.0,
+        "macroComp": 56.0,
+        "macroDeEsser": 36.0,
+        "macroDrive": 30.0,
+        "macroWidth": 44.0,
+        "macroMotion": 48.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV81",
+      "name": "V81 Lo-Fi Cassette",
+      "group": "Creative FX",
+      "collection": "Midnight",
+      "description": "Warm low bandwidth, gentle tape wobble and intimate nostalgic grain.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 56.0,
+        "macroPresence": 18.0,
+        "macroAir": 4.0,
+        "macroComp": 46.0,
+        "macroDeEsser": 42.0,
+        "macroDrive": 52.0,
+        "macroSpace": 26.0,
+        "macroMotion": 44.0,
+        "macroMix": 88.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV82",
+      "name": "V82 Space Vocal",
+      "group": "Creative FX",
+      "collection": "Midnight",
+      "description": "Long filtered stereo echoes floating across an expansive soundstage.",
+      "readOnly": true,
+      "params": {
+        "swellAmount": 20.0,
+        "macroWarmth": 24.0,
+        "macroPresence": 28.0,
+        "macroAir": 44.0,
+        "macroComp": 38.0,
+        "macroDeEsser": 36.0,
+        "macroWidth": 68.0,
+        "macroSpace": 88.0,
+        "macroMotion": 30.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV83",
+      "name": "V83 Small Bar Performance",
+      "group": "Live & Acoustic",
+      "collection": "Small Room",
+      "description": "Close, lightly controlled lead vocal in a warm compact room.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 16.0,
+        "macroWarmth": 28.0,
+        "macroPresence": 24.0,
+        "macroAir": 16.0,
+        "macroComp": 24.0,
+        "macroDeEsser": 20.0,
+        "macroDrive": 10.0,
+        "macroSpace": 14.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV84",
+      "name": "V84 Coffee Shop Acoustic",
+      "group": "Live & Acoustic",
+      "collection": "Small Room",
+      "description": "Natural vocal dynamics with airy closeness and short warm reflections.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 14.0,
+        "breathAttenDb": 2.0,
+        "macroWarmth": 30.0,
+        "macroPresence": 20.0,
+        "macroAir": 22.0,
+        "macroComp": 18.0,
+        "macroDeEsser": 18.0,
+        "macroSpace": 16.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV85",
+      "name": "V85 Piano and Vocal",
+      "group": "Live & Acoustic",
+      "collection": "Small Room",
+      "description": "Keep lyric clarity floating naturally above rich piano sustain.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 24.0,
+        "stabilizerSpeed": 150.0,
+        "macroWarmth": 18.0,
+        "macroPresence": 30.0,
+        "macroAir": 26.0,
+        "macroComp": 26.0,
+        "macroDeEsser": 24.0,
+        "macroSpace": 22.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV86",
+      "name": "V86 Guitar and Vocal",
+      "group": "Live & Acoustic",
+      "collection": "Small Room",
+      "description": "Leave acoustic guitar pick articulation clear while grounding the voice.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 20.0,
+        "macroWarmth": 34.0,
+        "macroPresence": 22.0,
+        "macroAir": 20.0,
+        "macroComp": 28.0,
+        "macroDeEsser": 26.0,
+        "macroDrive": 8.0,
+        "macroSpace": 18.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV87",
+      "name": "V87 Small Studio Room",
+      "group": "Live & Acoustic",
+      "collection": "Small Room",
+      "description": "Early live-room reflections with tight decay and natural presence.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 18.0,
+        "macroWarmth": 24.0,
+        "macroPresence": 26.0,
+        "macroAir": 24.0,
+        "macroComp": 30.0,
+        "macroDeEsser": 22.0,
+        "macroSpace": 20.0,
+        "macroPunch": 16.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV88",
+      "name": "V88 Unplugged",
+      "group": "Live & Acoustic",
+      "collection": "Small Room",
+      "description": "Minimal transparent processing and zero forced pitch correction.",
+      "readOnly": true,
+      "params": {
+        "macroWarmth": 16.0,
+        "macroPresence": 14.0,
+        "macroAir": 14.0,
+        "macroComp": 14.0,
+        "macroDeEsser": 14.0,
+        "macroSpace": 10.0,
+        "macroMix": 85.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV89",
+      "name": "V89 Live Session",
+      "group": "Live & Acoustic",
+      "collection": "Small Room",
+      "description": "Maintain energetic live vocal intensity with controlled stage peaks.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.9,
+        "macroWarmth": 22.0,
+        "macroPresence": 36.0,
+        "macroAir": 24.0,
+        "macroComp": 44.0,
+        "macroDeEsser": 32.0,
+        "macroDrive": 18.0,
+        "macroSpace": 24.0,
+        "macroPunch": 30.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV90",
+      "name": "V90 Concert Vocal",
+      "group": "Live & Acoustic",
+      "collection": "Midnight",
+      "description": "Broad concert ambience paired with crisp, dry foreground articulation.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.8,
+        "macroWarmth": 24.0,
+        "macroPresence": 38.0,
+        "macroAir": 32.0,
+        "macroComp": 42.0,
+        "macroDeEsser": 30.0,
+        "macroWidth": 26.0,
+        "macroSpace": 48.0,
+        "macroPunch": 26.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV91",
+      "name": "V91 Remove Room Noise",
+      "group": "Vocal Restoration",
+      "collection": "Vocal Restoration",
+      "description": "Control moderate steady room background noise while preserving words.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 28.0,
+        "breathAttenDb": 9.0,
+        "breathSens": 62.0,
+        "macroWarmth": 12.0,
+        "macroPresence": 24.0,
+        "macroAir": 10.0,
+        "macroComp": 22.0,
+        "macroDeEsser": 20.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV92",
+      "name": "V92 Reduce Harshness",
+      "group": "Vocal Restoration",
+      "collection": "Vocal Restoration",
+      "description": "Tame moving upper-mid harshness and vocal glare smoothly.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 48.0,
+        "stabilizerSpeed": 85.0,
+        "macroWarmth": 24.0,
+        "macroPresence": 6.0,
+        "macroAir": 10.0,
+        "macroComp": 26.0,
+        "macroDeEsser": 34.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV93",
+      "name": "V93 Reduce Sibilance",
+      "group": "Vocal Restoration",
+      "collection": "Vocal Restoration",
+      "description": "Catch sharp sibilant bursts without dulling natural vowel sheen.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 20.0,
+        "breathAttenDb": 4.0,
+        "macroWarmth": 14.0,
+        "macroPresence": 14.0,
+        "macroAir": 12.0,
+        "macroComp": 24.0,
+        "macroDeEsser": 72.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV94",
+      "name": "V94 Remove Mud",
+      "group": "Vocal Restoration",
+      "collection": "Vocal Restoration",
+      "description": "Control low-mid buildup and boxy chest resonance cleanly.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 56.0,
+        "stabilizerSpeed": 110.0,
+        "macroWarmth": 4.0,
+        "macroPresence": 30.0,
+        "macroAir": 24.0,
+        "macroComp": 30.0,
+        "macroDeEsser": 22.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV95",
+      "name": "V95 Control Plosives",
+      "group": "Vocal Restoration",
+      "collection": "Vocal Restoration",
+      "description": "Suppress short low-frequency pops while keeping vocal weight steady.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -1.2,
+        "stabilizerStrength": 42.0,
+        "stabilizerSpeed": 45.0,
+        "macroWarmth": 8.0,
+        "macroPresence": 22.0,
+        "macroAir": 16.0,
+        "macroComp": 34.0,
+        "macroDeEsser": 20.0,
+        "macroPunch": 14.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV96",
+      "name": "V96 Reduce Nasality",
+      "group": "Vocal Restoration",
+      "collection": "Vocal Restoration",
+      "description": "Restrain narrow nasal midrange peaks for a more open tone.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 52.0,
+        "stabilizerSpeed": 100.0,
+        "macroWarmth": 26.0,
+        "macroPresence": 10.0,
+        "macroAir": 22.0,
+        "macroComp": 28.0,
+        "macroDeEsser": 28.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV97",
+      "name": "V97 Restore Clarity",
+      "group": "Vocal Restoration",
+      "collection": "Vocal Restoration",
+      "description": "Restore dull consonant definition and upper-mid articulation cleanly.",
+      "readOnly": true,
+      "params": {
+        "stabilizerStrength": 34.0,
+        "stabilizerSpeed": 90.0,
+        "macroWarmth": 10.0,
+        "macroPresence": 48.0,
+        "macroAir": 44.0,
+        "macroComp": 32.0,
+        "macroDeEsser": 30.0,
+        "macroPunch": 24.0
+      }
+    },
+    {
+      "id": "mrVocalStudioV98",
+      "name": "V98 Balance Vocal Dynamics",
+      "group": "Vocal Restoration",
+      "collection": "Vocal Restoration",
+      "description": "Even out phrase levels smoothly without obvious compression pumping.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "stabilizerStrength": 38.0,
+        "stabilizerSpeed": 220.0,
+        "breathAttenDb": 5.0,
+        "macroWarmth": 18.0,
+        "macroPresence": 22.0,
+        "macroAir": 18.0,
+        "macroComp": 50.0,
+        "macroDeEsser": 26.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI01",
+      "name": "I01 Drum Bus Glue",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Slow bus compression preserving drum attacks with subtle analog warmth.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "ceilingDb": -0.8,
+        "followSongKey": 0.0,
+        "macroWarmth": 22.0,
+        "macroPresence": 16.0,
+        "macroAir": 14.0,
+        "macroComp": 36.0,
+        "macroDrive": 18.0,
+        "macroPunch": 42.0,
+        "macroMix": 82.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI02",
+      "name": "I02 Kick Definition",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Tight transient click and low-end control leaving fundamental intact.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "followSongKey": 0.0,
+        "macroWarmth": 34.0,
+        "macroPresence": 28.0,
+        "macroAir": 6.0,
+        "macroComp": 40.0,
+        "macroDrive": 14.0,
+        "macroPunch": 58.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI03",
+      "name": "I03 Snare Snap",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Let the initial snare crack through with controlled sustain body.",
+      "readOnly": true,
+      "params": {
+        "followSongKey": 0.0,
+        "macroWarmth": 20.0,
+        "macroPresence": 40.0,
+        "macroAir": 22.0,
+        "macroComp": 44.0,
+        "macroDrive": 24.0,
+        "macroSpace": 12.0,
+        "macroPunch": 66.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI04",
+      "name": "I04 Cymbal Silk",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Reduce narrow metallic high peaks while keeping natural shimmer.",
+      "readOnly": true,
+      "params": {
+        "followSongKey": 0.0,
+        "stabilizerStrength": 32.0,
+        "stabilizerSpeed": 90.0,
+        "macroWarmth": 14.0,
+        "macroPresence": 6.0,
+        "macroAir": 18.0,
+        "macroComp": 18.0,
+        "macroDeEsser": 48.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI05",
+      "name": "I05 Acoustic Guitar Body",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Reduce close-mic boom while retaining wooden warmth and pick sparkle.",
+      "readOnly": true,
+      "params": {
+        "followSongKey": 0.0,
+        "stabilizerStrength": 34.0,
+        "macroWarmth": 16.0,
+        "macroPresence": 26.0,
+        "macroAir": 30.0,
+        "macroComp": 26.0,
+        "macroDeEsser": 16.0,
+        "macroSpace": 16.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI06",
+      "name": "I06 Electric Guitar Edge",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Tame harsh pick glare and add cohesive midrange harmonic density.",
+      "readOnly": true,
+      "params": {
+        "followSongKey": 0.0,
+        "stabilizerStrength": 26.0,
+        "macroWarmth": 28.0,
+        "macroPresence": 24.0,
+        "macroAir": 10.0,
+        "macroComp": 32.0,
+        "macroDeEsser": 36.0,
+        "macroDrive": 30.0,
+        "macroPunch": 26.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI07",
+      "name": "I07 Piano Felt",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Round hard hammer attacks with warm body and short stereo room.",
+      "readOnly": true,
+      "params": {
+        "followSongKey": 0.0,
+        "stabilizerStrength": 28.0,
+        "stabilizerSpeed": 160.0,
+        "macroWarmth": 38.0,
+        "macroPresence": 12.0,
+        "macroAir": 14.0,
+        "macroComp": 22.0,
+        "macroDeEsser": 24.0,
+        "macroSpace": 22.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI08",
+      "name": "I08 Bass Even",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Level low notes solidly while preserving pitch fundamentals and groove.",
+      "readOnly": true,
+      "params": {
+        "ceilingEnabled": 1.0,
+        "followSongKey": 0.0,
+        "macroWarmth": 44.0,
+        "macroPresence": 18.0,
+        "macroAir": 4.0,
+        "macroComp": 56.0,
+        "macroDrive": 22.0,
+        "macroPunch": 34.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI09",
+      "name": "I09 Violin Air",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Soften sharp bow edge and add natural airy upper sheen.",
+      "readOnly": true,
+      "params": {
+        "followSongKey": 0.0,
+        "stabilizerStrength": 30.0,
+        "macroWarmth": 22.0,
+        "macroPresence": 12.0,
+        "macroAir": 36.0,
+        "macroComp": 18.0,
+        "macroDeEsser": 34.0,
+        "macroSpace": 28.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI10",
+      "name": "I10 String Bus Depth",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Add lush orchestral depth without masking bow attacks.",
+      "readOnly": true,
+      "params": {
+        "followSongKey": 0.0,
+        "macroWarmth": 32.0,
+        "macroPresence": 16.0,
+        "macroAir": 28.0,
+        "macroComp": 24.0,
+        "macroWidth": 28.0,
+        "macroSpace": 44.0,
+        "macroMotion": 12.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI11",
+      "name": "I11 Synth Pad Width",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Widen lush synth pads safely with mono-compatible stereo motion.",
+      "readOnly": true,
+      "params": {
+        "followSongKey": 0.0,
+        "macroWarmth": 26.0,
+        "macroPresence": 14.0,
+        "macroAir": 32.0,
+        "macroComp": 20.0,
+        "macroWidth": 54.0,
+        "macroSpace": 40.0,
+        "macroMotion": 42.0
+      }
+    },
+    {
+      "id": "mrVocalStudioI12",
+      "name": "I12 Organ Room",
+      "group": "Instruments",
+      "collection": "Instrument Studio",
+      "description": "Short reflective stereo room with warm drive and subtle rotary motion.",
+      "readOnly": true,
+      "params": {
+        "followSongKey": 0.0,
+        "macroWarmth": 36.0,
+        "macroPresence": 26.0,
+        "macroAir": 16.0,
+        "macroComp": 28.0,
+        "macroDrive": 34.0,
+        "macroSpace": 26.0,
+        "macroMotion": 34.0
+      }
+    }
+  ]
+}
