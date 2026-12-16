@@ -230,12 +230,17 @@ namespace ms::assistant
                     const juce::String id (sp.id);
                     if (t == dsp::EffectType::mrFabPi && id.length() > 4 && id[0] == 'b' && id[3] == '_' && id.substring (1, 3) != "01")
                         continue;
+                    // Mr. Soother has 8 identical band blocks (b01_* .. b08_*): list the first, summarise the rest.
+                    if (t == dsp::EffectType::mrSoother && id.length() > 4 && id[0] == 'b' && id[3] == '_' && id.substring (1, 3) != "01")
+                        continue;
                     params.add (juce::String (sp.id) + " (" + (juce::String (sp.unit).isEmpty() ? juce::String() : juce::String (sp.unit) + " ")
                                 + juce::String (sp.min) + ".." + juce::String (sp.max) + ", default " + juce::String (sp.defaultValue)
                                 + (sp.choices != nullptr ? ", index of " + juce::String (sp.choices) : juce::String()) + ")");
                 }
                 if (t == dsp::EffectType::mrFabPi)
                     params.add ("b02_*..b24_* (same 18 per-band parameters as b01_* for bands 2..24)");
+                if (t == dsp::EffectType::mrSoother)
+                    params.add ("b02_*..b08_* (same 7 per-band parameters as b01_* for bands 2..8)");
                 lines.add (juce::String (dsp::toString (t)) + ": " + dsp::describe (t) + " Params: " + params.joinIntoString (", ") + ".");
             }
             return lines.joinIntoString ("\n");

@@ -462,3 +462,105 @@ TEST_CASE ("Built-in signal chains expose optional bypassed Mr Fab-pi hooks that
     CHECK (user.chains[0].inserts[0].bypassed);
     CHECK (user.chains[0].inserts[0].params.at ("b01_gain") == 3.0f);
 }
+
+TEST_CASE ("Built-in signal chains expose optional bypassed Mr Soother hooks that parse cleanly from factory presets", "[chains][soother]")
+{
+    const auto& set = app::signalChains::builtIn();
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrSoother);
+    REQUIRE (specs.size() == 80);
+    const auto& bank = dsp::builtInPresets (dsp::EffectType::mrSoother);
+    REQUIRE (bank.size() == 44);
+
+    std::vector<const model::chains::Step*> hooks;
+    for (const auto& bus : set.buses)
+        for (const auto& step : bus.inserts)
+            if (step.effect == "mrSoother")
+                hooks.push_back (&step);
+    for (const auto& chain : set.chains)
+        for (const auto& step : chain.inserts)
+            if (step.effect == "mrSoother")
+                hooks.push_back (&step);
+    REQUIRE (hooks.size() >= 2);   // the Vocal hook (R01) and the Master hook (M01)
+
+    bool sawVocalHook = false, sawMasterHook = false;
+    for (const auto* step : hooks)
+    {
+        INFO (step->label);
+        CHECK (step->bypassed);   // optional: loaded switched off, so a chain sounds exactly as before
+        CHECK_FALSE (step->label.empty());
+        REQUIRE (step->params.size() == specs.size());   // a preset fills every setting
+        for (const auto& spec : specs)
+        {
+            REQUIRE (step->params.count (spec.id) == 1);
+            const float v = step->params.at (spec.id);
+            CHECK (std::isfinite (v));
+            CHECK (v >= spec.min);
+            CHECK (v <= spec.max);
+        }
+        // The values are exactly one of the 44 factory presets.
+        const dsp::BuiltInPreset* matchedPreset = nullptr;
+        for (const auto& preset : bank)
+        {
+            const auto values = dsp::valuesFor (dsp::EffectType::mrSoother, preset);
+            bool same = true;
+            for (size_t i = 0; i < specs.size() && same; ++i)
+                same = std::abs (step->params.at (specs[i].id) - values[i]) < 1.0e-5f;
+            if (same)
+            {
+                matchedPreset = &preset;
+                break;
+            }
+        }
+        REQUIRE (matchedPreset != nullptr);
+        sawVocalHook = sawVocalHook || matchedPreset->id == "mrSootherR01";
+        sawMasterHook = sawMasterHook || matchedPreset->id == "mrSootherM01";
+        // A hook never asks for an external key or tracking by itself except where its preset does.
+        CHECK (step->params.at ("lowLatency") == 0.0f);
+    }
+    CHECK (sawVocalHook);
+    CHECK (sawMasterHook);
+
+    // Every existing insert keeps its own state: the hooks never switch anything else off.
+    const auto* vocals = set.bus ("vocals");
+    REQUIRE (vocals != nullptr);
+    CHECK_FALSE (vocals->inserts[0].bypassed);
+
+    // A JSON round trip reports no problems and keeps the hooks bypassed.
+    model::chains::ChainSet back;
+    const auto problems = app::signalChains::parse (app::signalChains::toJson (set), back);
+    INFO (problems.joinIntoString ("\n"));
+    CHECK (problems.isEmpty());
+    size_t backHooks = 0;
+    for (const auto& bus : back.buses)
+        for (const auto& step : bus.inserts)
+            if (step.effect == "mrSoother")
+            {
+                ++backHooks;
+                CHECK (step.bypassed);
+                CHECK (step.params.size() == specs.size());
+            }
+    for (const auto& chain : back.chains)
+        for (const auto& step : chain.inserts)
+            if (step.effect == "mrSoother")
+            {
+                ++backHooks;
+                CHECK (step.bypassed);
+                CHECK (step.params.size() == specs.size());
+            }
+    CHECK (backHooks == hooks.size());
+
+    // Invalid Mr Soother values in a user's chains file are refused with a reason; the rest still loads.
+    model::chains::ChainSet user;
+    const auto userProblems = app::signalChains::parse (R"({
+        "buses": [ { "id": "vocals", "name": "Vox bus" } ],
+        "chains": [ { "role": "leadVocal", "bus": "vocals", "inserts": [
+            { "effect": "mrSoother", "params": { "b01_enabled": 1, "b01_sens": 3.0, "depth": 30 }, "bypassed": true },
+            { "effect": "mrSoother", "params": { "b01_sens": 99.0 } },
+            { "effect": "mrSoother", "preset": "mrSootherNoSuchPreset" } ] } ] })", user);
+    CHECK (userProblems.size() == 2);   // out-of-range sensitivity, unknown preset
+    REQUIRE (user.chains.size() == 1);
+    REQUIRE (user.chains[0].inserts.size() == 1);
+    CHECK (user.chains[0].inserts[0].effect == "mrSoother");
+    CHECK (user.chains[0].inserts[0].bypassed);
+    CHECK (user.chains[0].inserts[0].params.at ("b01_sens") == 3.0f);
+}

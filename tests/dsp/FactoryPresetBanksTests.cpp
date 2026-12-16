@@ -317,8 +317,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 45);
-    REQUIRE (effectsWithPresets == 45);
+    REQUIRE (allEffectTypes.size() == 46);
+    REQUIRE (effectsWithPresets == 46);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -327,10 +327,10 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 45/45 built-in effects covered: 698 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie + 45 Mr Machinist + 18 Mr Boss + 24 Mr Fab-pi) + 23 Studio EQ = 721 total.
-    REQUIRE (sharedTotal == 698);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 721);
-    REQUIRE (allGlobalIds.size() == 721);
+    // 46/46 built-in effects covered: 742 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie + 45 Mr Machinist + 18 Mr Boss + 24 Mr Fab-pi + 44 Mr. Soother) + 23 Studio EQ = 765 total.
+    REQUIRE (sharedTotal == 742);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 765);
+    REQUIRE (allGlobalIds.size() == 765);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -800,4 +800,213 @@ TEST_CASE ("Mr Fab-pi factory preset bank (24 presets) meets all invariants, gro
     REQUIRE (iv.size() == specs.size());
     for (size_t i = 0; i < specs.size(); ++i)
         CHECK (iv[i] == Approx (specs[i].defaultValue));
+}
+
+namespace
+{
+    /** One Mr. Soother recipe as written in the implementation brief (section 7). */
+    struct SootherRow
+    {
+        const char* code;
+        const char* name;
+        float lowHz, highHz, target1, target2, depth, detail, attackMs, releaseMs, maxCutDb, mix;
+        int stereoMode;   // 0 L/R, 1 M/S
+        float link;
+        int mode;         // 0 Soft, 1 Hard
+        char tilt;        // N, V, B or G
+    };
+
+    const std::vector<SootherRow>& sootherRows()
+    {
+        static const std::vector<SootherRow> rows {
+            { "R01", "Mic edge",            250, 15000, 4800, 7200, 44, 68,  9, 105, 4.0f,  92, 0, 100, 0, 'V' },
+            { "R02", "Piano balance",       170, 14500, 1150, 2350, 26, 36, 28, 185, 2.0f,  86, 1,   0, 0, 'N' },
+            { "R03", "Crash rings",        3100, 17000, 6500, 10500, 55, 94,  4,  95, 6.0f,  95, 0,   0, 0, 'N' },
+            { "R04", "Close acoustic body",  58,   390,  145,  220, 47, 60, 19, 235, 5.0f,  97, 0,   0, 0, 'B' },
+            { "R05", "Violin bow edge",    1650, 15000, 5800, 8400, 37, 54, 12, 175, 3.0f,  92, 0, 100, 0, 'N' },
+            { "R06", "Space for lead",      270,  5200, 1150, 2600, 46, 24,  5, 112, 3.0f,  90, 1,   0, 1, 'N' },
+            { "R07", "Four guitar wall",     72,  4800,  140, 2000, 53, 72, 10, 120, 5.0f,  94, 0,   0, 0, 'G' },
+            { "R08", "Kick pocket",          32,   240,   68,  125, 64, 12,  3, 205, 6.0f, 100, 0, 100, 1, 'B' },
+            { "R09", "Lead pick control",   600,  8300, 2800, 4050, 39, 51,  7, 100, 3.5f,  91, 0,   0, 0, 'N' },
+            { "R10", "Kit polish",         1000, 12300, 3300, 5800, 28, 74, 15, 115, 2.0f,  80, 0,  50, 0, 'N' },
+            { "R11", "Upright even notes",   35,   220,   78,  135, 45, 76, 21, 285, 4.0f,  96, 0, 100, 0, 'B' },
+            { "V01", "Lead close verse",    145,  5300,  310, 2450, 28, 48, 15, 150, 2.5f,  85, 0, 100, 0, 'V' },
+            { "V02", "Lead belted chorus", 1100, 11200, 2950, 6100, 49, 71,  6, 112, 4.0f,  94, 0, 100, 0, 'V' },
+            { "V03", "Backing blend",      1150, 14000, 3400, 8000, 37, 43, 10, 156, 3.0f,  88, 0,  80, 0, 'N' },
+            { "V04", "Upper harmony",      1950, 14600, 4600, 9050, 35, 66,  8, 133, 3.0f,  90, 0,  85, 0, 'V' },
+            { "V05", "Lower harmony",       125,  2800,  285,  850, 30, 54, 24, 176, 3.0f,  88, 0,  90, 0, 'B' },
+            { "V06", "Wide double",         900, 12000, 2540, 6400, 32, 61,  9, 122, 2.5f,  85, 0,  65, 0, 'N' },
+            { "V07", "Choir hall",          220, 13000,  540, 3850, 24, 40, 32, 245, 2.0f,  76, 1,  85, 0, 'V' },
+            { "V08", "Rap consonants",     2100, 13400, 4250, 7650, 47, 80,  3,  66, 4.0f,  92, 0, 100, 1, 'V' },
+            { "V09", "Stack bus",           450,  9800, 1450, 5300, 25, 47, 18, 160, 2.0f,  78, 0, 100, 0, 'N' },
+            { "D01", "Kick shell",           46,   570,   88,  310, 41, 69, 22, 150, 4.0f,  90, 0, 100, 0, 'B' },
+            { "D02", "Snare overtone",      320,  4600,  820, 1670, 52, 88, 12, 108, 5.0f,  94, 0, 100, 0, 'N' },
+            { "D03", "Tom decay",            62,   720,  138,  380, 44, 76, 24, 197, 4.0f,  92, 0,  65, 0, 'B' },
+            { "D04", "Hi-hat ticks",       4800, 16500, 7900, 11200, 33, 70,  4,  78, 3.0f,  84, 0,  72, 0, 'N' },
+            { "D05", "Overhead wash",      2300, 15200, 5200, 9250, 35, 57, 14, 143, 3.0f,  82, 0,  84, 0, 'N' },
+            { "D06", "Room bite",           380, 10200,  690, 3500, 32, 44, 20, 190, 3.0f,  81, 1,  65, 0, 'N' },
+            { "G01", "Fingerstyle wood",     75,   950,  168,  390, 29, 65, 21, 221, 3.0f,  85, 0, 100, 0, 'B' },
+            { "G02", "Bright strumming",   1450, 12200, 3500, 6850, 32, 56, 13, 110, 2.5f,  86, 0,  90, 0, 'N' },
+            { "G03", "Clean electric chime", 1050, 10900, 2460, 4830, 30, 58, 11, 105, 3.0f,  87, 0,  88, 0, 'N' },
+            { "G04", "Gain stack fizz",    2600, 14100, 4400, 8200, 46, 78,  8, 126, 4.0f,  95, 0,  72, 0, 'N' },
+            { "G05", "Resonant cabinet",     80,  2400,  187, 1320, 42, 73, 18, 177, 4.0f,  89, 0, 100, 0, 'G' },
+            { "K01", "Felt piano",          120,  3500,  280, 1170, 23, 46, 34, 252, 2.0f,  80, 0, 100, 0, 'B' },
+            { "K02", "Electric piano tine", 800, 10000, 2400, 5100, 36, 64, 10, 143, 3.0f,  88, 0,  75, 0, 'N' },
+            { "K03", "Synth lead",         1300, 14800, 3100, 7100, 38, 72,  5,  85, 4.0f,  90, 0, 100, 0, 'N' },
+            { "K04", "Pad behind chorus",   280,  8400,  610, 2240, 25, 32, 40, 265, 2.0f,  74, 1,  60, 0, 'N' },
+            { "B01", "Picked electric",     480,  6100, 1200, 2850, 39, 68, 11, 126, 3.0f,  91, 0, 100, 0, 'N' },
+            { "B02", "Synth sub notes",      28,   180,   53,   97, 35, 60, 32, 310, 3.0f,  88, 0, 100, 0, 'B' },
+            { "B03", "Fingered DI",          50,   560,  107,  226, 34, 62, 25, 206, 3.0f,  90, 0, 100, 0, 'B' },
+            { "M01", "Transparent finish",  180, 16000, 2650, 8100, 15, 64, 25, 214, 1.2f,  75, 0, 100, 0, 'N' },
+            { "M02", "Low-mid balance",      65,   620,  172,  330, 19, 48, 42, 290, 1.5f,  78, 0, 100, 0, 'B' },
+            { "M03", "Bright mix guard",   2000, 17800, 4500, 10700, 17, 73, 13, 166, 1.5f,  72, 0, 100, 0, 'N' },
+            { "M04", "Side polish",         650, 15400, 3210, 8900, 14, 60, 29, 232, 1.0f,  70, 1,   0, 0, 'N' },
+            { "M05", "Bus glue companion",  260, 12500,  730, 3600, 13, 42, 35, 255, 1.0f,  68, 0, 100, 0, 'N' },
+            { "I00", "Clean reference",      20, 20000,  520, 4100,  0, 50, 15, 150, 3.0f, 100, 0, 100, 0, 'N' },
+        };
+        return rows;
+    }
+}
+
+TEST_CASE ("Mr. Soother factory preset bank (44 presets) follows the section 7 rules, meets all invariants and recalls cleanly", "[dsp][presets][factoryBanks][soother]")
+{
+    const auto& specs = paramSpecs (EffectType::mrSoother);
+    REQUIRE (specs.size() == 80);
+    const auto& bank = builtInPresets (EffectType::mrSoother);
+    REQUIRE (bank.size() == 44);
+    REQUIRE (sootherRows().size() == 44);
+
+    // The generic invariants (unique ids/names, ranges, round trip, recall, DSP equivalence at 44.1 and 48 kHz).
+    std::map<std::string, size_t> groups;
+    for (const auto& p : bank)
+        ++groups[p.group];
+    REQUIRE (groups.size() >= 7);   // Vocals, Drums, Guitars, Keys, Bass, Mastering, Utility (and the reference scenarios)
+    const std::vector<BankExpectation> sootherBank { { EffectType::mrSoother, 44, groups, true } };
+    verifyBanks (sootherBank);
+    verifyRecallAndDspEquivalence (sootherBank);
+
+    auto at = [&] (const std::vector<float>& values, const char* id) { return values[static_cast<size_t> (paramIndex (EffectType::mrSoother, id))]; };
+    auto bandAt = [&] (const std::vector<float>& values, int band, const char* suffix)
+    {
+        char buf[32];
+        std::snprintf (buf, sizeof buf, "b%02d_%s", band, suffix);
+        return at (values, buf);
+    };
+
+    std::set<std::string> ids;
+    for (const auto& row : sootherRows())
+    {
+        const std::string id = std::string ("mrSoother") + row.code;
+        INFO (id);
+        EffectType foundType = EffectType::eq;
+        const auto* preset = findBuiltInPreset (id, &foundType);
+        REQUIRE (preset != nullptr);
+        CHECK (foundType == EffectType::mrSoother);
+        CHECK (ids.insert (id).second);
+        CHECK (preset->name.find (row.name) != std::string::npos);
+        CHECK_FALSE (preset->group.empty());
+        const auto v = valuesFor (EffectType::mrSoother, *preset);
+        REQUIRE (v.size() == 80);
+
+        const float detail = row.detail;
+        CHECK (at (v, "mode") == Approx (static_cast<float> (row.mode)));
+        CHECK (at (v, "depth") == Approx (row.depth).margin (1.0e-3));
+        CHECK (at (v, "detail") == Approx (detail).margin (1.0e-3));
+        CHECK (at (v, "attackMs") == Approx (row.attackMs).margin (1.0e-3));
+        CHECK (at (v, "releaseMs") == Approx (row.releaseMs).margin (1.0e-3));
+        CHECK (at (v, "lowHz") == Approx (row.lowHz).margin (1.0e-2));
+        CHECK (at (v, "highHz") == Approx (row.highHz).margin (1.0e-2));
+        CHECK (at (v, "stereoMode") == Approx (static_cast<float> (row.stereoMode)));
+        CHECK (at (v, "link") == Approx (row.link).margin (1.0e-3));
+        CHECK (at (v, "maxCutDb") == Approx (row.maxCutDb).margin (1.0e-3));
+        CHECK (at (v, "mix") == Approx (row.mix).margin (1.0e-3));
+        CHECK (at (v, "wetTrimDb") == Approx (0.0f).margin (1.0e-6));   // both trims default to unity
+        CHECK (at (v, "outDb") == Approx (0.0f).margin (1.0e-6));
+        CHECK (at (v, "phase") == 0.0f);          // Minimum phase unless the user chooses Linear
+        CHECK (at (v, "lowLatency") == 0.0f);     // tracking is off unless explicitly selected
+
+        // Key request and focus: only R06 (external, Mid focus), R08 (external, even) and M04 (internal, Side focus).
+        const bool external = std::string (row.code) == "R06" || std::string (row.code) == "R08";
+        CHECK (at (v, "keyMode") == (external ? 1.0f : 0.0f));
+        const float focus = std::string (row.code) == "R06" ? -100.0f : std::string (row.code) == "M04" ? 100.0f : 0.0f;
+        CHECK (at (v, "focus") == Approx (focus));
+
+        // Quality: High at Detail >= 70 or a window edge under 80 Hz; the five M entries use Ultra.
+        float quality = (detail >= 70.0f || row.lowHz < 80.0f) ? 1.0f : 0.0f;
+        if (row.code[0] == 'M')
+            quality = 2.0f;
+        CHECK (at (v, "quality") == quality);
+
+        // Tilt vectors N, V, B, G.
+        float t[6] { 0, 0, 0, 0, 0, 0 };   // detail lo/hi, attack lo/hi, release lo/hi
+        if (row.tilt == 'V') { const float a[6] { -18, 20, 0.5f, -0.5f, 0.4f, -0.4f }; std::copy (a, a + 6, t); }
+        if (row.tilt == 'B') { const float a[6] { -8, 0, 0.6f, 0.0f, 0.65f, 0.0f };   std::copy (a, a + 6, t); }
+        if (row.tilt == 'G') { const float a[6] { -12, 15, 1.0f, -0.6f, 0.8f, -0.3f }; std::copy (a, a + 6, t); }
+        CHECK (at (v, "tiltDetailLo") == Approx (t[0]).margin (1.0e-4));
+        CHECK (at (v, "tiltDetailHi") == Approx (t[1]).margin (1.0e-4));
+        CHECK (at (v, "tiltAttackLo") == Approx (t[2]).margin (1.0e-4));
+        CHECK (at (v, "tiltAttackHi") == Approx (t[3]).margin (1.0e-4));
+        CHECK (at (v, "tiltReleaseLo") == Approx (t[4]).margin (1.0e-4));
+        CHECK (at (v, "tiltReleaseHi") == Approx (t[5]).margin (1.0e-4));
+
+        // Bands: slot 01 +5 dB, slot 02 +3 dB, Q 3 / 4 at Detail >= 70 else 1.35 / 1.7, both bells enabled and centred.
+        const bool sharp = detail >= 70.0f;
+        CHECK (bandAt (v, 1, "enabled") == 1.0f);
+        CHECK (bandAt (v, 2, "enabled") == 1.0f);
+        CHECK (bandAt (v, 1, "shape") == 0.0f);
+        CHECK (bandAt (v, 2, "shape") == 0.0f);
+        CHECK (bandAt (v, 1, "freq") == Approx (row.target1).margin (1.0e-2));
+        CHECK (bandAt (v, 2, "freq") == Approx (row.target2).margin (1.0e-2));
+        CHECK (bandAt (v, 1, "sens") == Approx (5.0f).margin (1.0e-4));
+        CHECK (bandAt (v, 2, "sens") == Approx (3.0f).margin (1.0e-4));
+        CHECK (bandAt (v, 1, "q") == Approx (sharp ? 3.0f : 1.35f).margin (1.0e-4));
+        CHECK (bandAt (v, 2, "q") == Approx (sharp ? 4.0f : 1.7f).margin (1.0e-4));
+        CHECK (bandAt (v, 1, "slope") == Approx (12.0f));
+        CHECK (bandAt (v, 2, "slope") == Approx (12.0f));
+        CHECK (bandAt (v, 1, "focus") == 0.0f);
+        CHECK (bandAt (v, 2, "focus") == 0.0f);
+        for (int b = 3; b <= 8; ++b)
+        {
+            INFO ("slot " << b);
+            CHECK (bandAt (v, b, "enabled") == 0.0f);
+            CHECK (bandAt (v, b, "shape") == 0.0f);
+            CHECK (bandAt (v, b, "freq") == Approx (1000.0f));
+            CHECK (bandAt (v, b, "sens") == Approx (0.0f).margin (1.0e-6));
+            CHECK (bandAt (v, b, "q") == Approx (1.0f));
+            CHECK (bandAt (v, b, "slope") == Approx (12.0f));
+            CHECK (bandAt (v, b, "focus") == 0.0f);
+        }
+
+        // No pairing, routing or key track is ever stored in a factory sound.
+        CHECK (preset->pairWith.empty());
+        CHECK_FALSE (preset->sendDb.has_value());
+        CHECK (preset->feedsInto.empty());
+    }
+    CHECK (ids.size() == 44);
+    CHECK (bank.size() == ids.size());
+
+    // I00 is transparent at zero Depth whatever the stored band positions are.
+    const auto* clean = findBuiltInPreset ("mrSootherI00");
+    REQUIRE (clean != nullptr);
+    CHECK (at (valuesFor (EffectType::mrSoother, *clean), "depth") == 0.0f);
+
+    // Group membership follows the prefix: every Vx, Dx, Gx, Kx, Bx and Mx sound sits in one group per prefix.
+    std::map<char, std::set<std::string>> groupsByPrefix;
+    for (const auto& p : bank)
+        groupsByPrefix[p.id[std::string ("mrSoother").size()]].insert (p.group);
+    for (const char prefix : { 'V', 'D', 'G', 'K', 'B', 'M', 'I' })
+    {
+        INFO (std::string (1, prefix));
+        CHECK (groupsByPrefix[prefix].size() == 1);
+    }
+
+    // Defaults of a fresh insert match R01 so a new Mr. Soother starts ready.
+    const auto* r01 = findBuiltInPreset ("mrSootherR01");
+    REQUIRE (r01 != nullptr);
+    const auto r01v = valuesFor (EffectType::mrSoother, *r01);
+    for (size_t i = 0; i < specs.size(); ++i)
+    {
+        INFO (specs[i].id);
+        CHECK (specs[i].defaultValue == Approx (r01v[i]).margin (1.0e-4));
+    }
 }

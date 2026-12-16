@@ -30,6 +30,12 @@
           "preset": "mrFabPiV01CleanPopPresence",
           "label": "Mastering-grade vocal EQ (optional)",
           "bypassed": true
+        },
+        {
+          "effect": "mrSoother",
+          "preset": "mrSootherR01",
+          "label": "Resonance control for harsh edges (optional)",
+          "bypassed": true
         }
       ]
     },
@@ -97,7 +103,14 @@
     {
       "id": "instrumentsAudio",
       "name": "Instruments (audio) bus",
-      "inserts": []
+      "inserts": [
+        {
+          "effect": "mrSoother",
+          "preset": "mrSootherM01",
+          "label": "Transparent resonance finish (optional)",
+          "bypassed": true
+        }
+      ]
     },
     {
       "id": "instrumentsMidi",

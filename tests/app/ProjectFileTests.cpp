@@ -3230,3 +3230,288 @@ TEST_CASE ("Mr Fab-pi saves and reloads globals, bands, state and window scale, 
         }
     }
 }
+
+TEST_CASE ("Mr Soother saves and reloads globals, bands, state and window scale, bounds hostile values, and matches its JSON preset file", "[songfile][soother]")
+{
+    CHECK (dsp::effectTypeFromString ("mrSoother") == dsp::EffectType::mrSoother);
+    CHECK (dsp::effectTypeFromString ("mr_soother") == dsp::EffectType::mrSoother);
+    CHECK (dsp::effectTypeFromString ("native:mr_soother") == dsp::EffectType::mrSoother);
+    CHECK (std::string (dsp::toString (dsp::EffectType::mrSoother)) == "mrSoother");
+    CHECK (std::string (dsp::displayName (dsp::EffectType::mrSoother)) == "Mr. Soother");
+    CHECK (dsp::supportsSidechain (dsp::EffectType::mrSoother));
+
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrSoother);
+    REQUIRE (specs.size() == 80);
+    auto bandId = [] (int band, const char* suffix)
+    {
+        char buf[32];
+        std::snprintf (buf, sizeof buf, "b%02d_%s", band + 1, suffix);
+        return std::string (buf);
+    };
+    const auto plainAscii = [] (const std::string& text)
+    {
+        for (const unsigned char c : text)
+            if (c < 0x20 || c > 0x7E)
+                return false;
+        return true;
+    };
+
+    SECTION ("globals, bands, state, host bypass and window scale round-trip next to a neighbouring effect")
+    {
+        auto original = model::Project::createDemo();
+        REQUIRE (original.mixer.size() >= 3);
+        const auto tapeId = original.addEffect (1, "mrTape");
+        const auto id = original.addEffect (1, "mrSoother");
+        REQUIRE (tapeId != model::invalidId);
+        REQUIRE (id != model::invalidId);
+
+        std::map<std::string, float> values {
+            { "mode", 1.0f }, { "depth", 72.5f }, { "detail", 81.0f }, { "attackMs", 14.5f }, { "releaseMs", 260.0f },
+            { "tiltDetailLo", -12.0f }, { "tiltDetailHi", 15.5f }, { "tiltAttackLo", 1.0f }, { "tiltAttackHi", -0.6f },
+            { "tiltReleaseLo", 0.8f }, { "tiltReleaseHi", -0.3f }, { "lowHz", 90.0f }, { "highHz", 12500.0f },
+            { "stereoMode", 1.0f }, { "link", 35.0f }, { "focus", -40.0f }, { "keyMode", 1.0f }, { "maxCutDb", 7.5f },
+            { "wetTrimDb", 1.5f }, { "mix", 63.0f }, { "outDb", -2.0f }, { "quality", 2.0f }, { "phase", 1.0f }, { "lowLatency", 0.0f } };
+        // Band 1: bell; band 3: tilt on the Side; band 8: high cut.
+        values[bandId (0, "enabled")] = 1.0f;  values[bandId (0, "shape")] = 0.0f;  values[bandId (0, "freq")] = 2750.5f;
+        values[bandId (0, "sens")] = 4.25f;    values[bandId (0, "q")] = 3.5f;      values[bandId (0, "slope")] = 18.0f;
+        values[bandId (0, "focus")] = -25.0f;
+        values[bandId (2, "enabled")] = 1.0f;  values[bandId (2, "shape")] = 7.0f;  values[bandId (2, "freq")] = 640.0f;
+        values[bandId (2, "sens")] = -6.0f;    values[bandId (2, "focus")] = 100.0f;
+        values[bandId (7, "enabled")] = 1.0f;  values[bandId (7, "shape")] = 4.0f;  values[bandId (7, "freq")] = 15000.0f;
+        values[bandId (7, "slope")] = 48.0f;
+
+        auto& fx = *original.findEffect (id);
+        for (const auto& [key, v] : values)
+            fx.params[key] = v;
+        fx.bypassed = true;       // the host bypass switch is separate from any parameter
+        fx.windowScale = 1.75f;   // the editor's remembered size
+
+        auto live = dsp::createEffect (dsp::EffectType::mrSoother);
+        fx.pluginState = live->saveState();   // UI and lock state only: printable ASCII
+        REQUIRE_FALSE (fx.pluginState.empty());
+        CHECK (plainAscii (fx.pluginState.str()));
+
+        const auto json = app::projectToJson (original);
+        CHECK (json.contains ("\"mrSoother\""));
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer.size() > 1);
+        REQUIRE (loaded.mixer[1].effects.size() >= 2);
+        const auto& lt = loaded.mixer[1].effects[loaded.mixer[1].effects.size() - 2];
+        const auto& lb = loaded.mixer[1].effects.back();
+
+        CHECK (lb.type == "mrSoother");
+        CHECK (lb.bypassed);
+        CHECK (lb.windowScale == Approx (1.75f));
+        REQUIRE (lb.params.size() == values.size());
+        for (const auto& [key, v] : values)
+        {
+            INFO (key);
+            REQUIRE (lb.params.count (key) == 1);
+            CHECK (lb.params.at (key) == Approx (v).margin (1.0e-5));
+        }
+        CHECK (lt.type == "mrTape");
+        CHECK_FALSE (lt.bypassed);
+        CHECK (lb.pluginState.str() == fx.pluginState.str());
+
+        // The state loads back into a fresh effect and saves identically.
+        auto restored = dsp::createEffect (dsp::EffectType::mrSoother);
+        restored->loadState (lb.pluginState.str());
+        CHECK (restored->saveState() == fx.pluginState.str());
+    }
+
+    SECTION ("alias type names deserialize to the same effect")
+    {
+        const juce::String aliasJson = R"({
+            "format": "music-studio-song", "version": 3, "nextId": "100", "bpm": 120.0,
+            "mixer": [
+                { "name": "Master", "volume": 1.0, "pan": 0.0, "effects": [] },
+                { "name": "Bus", "volume": 0.8, "pan": 0.0, "effects": [
+                    { "type": "mr_soother", "windowScale": 1.25, "params": { "depth": 55, "b01_enabled": 1, "b01_sens": 3.5 } },
+                    { "type": "native:mr_soother", "windowScale": 0.75, "params": { "outDb": -3.0 } } ] } ] })";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (aliasJson, loaded).ok());
+        REQUIRE (loaded.mixer[1].effects.size() == 2);
+        CHECK (dsp::effectTypeFromString (loaded.mixer[1].effects[0].type) == dsp::EffectType::mrSoother);
+        CHECK (dsp::effectTypeFromString (loaded.mixer[1].effects[1].type) == dsp::EffectType::mrSoother);
+        CHECK (loaded.mixer[1].effects[0].windowScale == Approx (1.25f));
+        CHECK (loaded.mixer[1].effects[1].windowScale == Approx (0.75f));
+        CHECK (loaded.mixer[1].effects[0].params.at ("b01_sens") == Approx (3.5f));
+        CHECK (loaded.mixer[1].effects[1].params.at ("outDb") == Approx (-3.0f));
+    }
+
+    SECTION ("every one of the 44 factory presets survives a save and reload unchanged")
+    {
+        const auto& bank = dsp::builtInPresets (dsp::EffectType::mrSoother);
+        REQUIRE (bank.size() == 44);
+        model::Project original;   // empty channels, so the effect order on each channel is exactly the order added
+        original.bpm = 120.0;
+        original.mixer.resize (9);
+        size_t placed = 0;
+        for (const auto& preset : bank)
+        {
+            const auto id = original.addEffect (1 + static_cast<int> (placed++ / 6), "mrSoother");
+            REQUIRE (id != model::invalidId);
+            const auto values = dsp::valuesFor (dsp::EffectType::mrSoother, preset);
+            for (size_t i = 0; i < specs.size(); ++i)
+                original.findEffect (id)->params[specs[i].id] = values[i];
+            // Each effect also carries its own printable-ASCII state.
+            auto live = dsp::createEffect (dsp::EffectType::mrSoother);
+            const auto state = live->saveState();
+            REQUIRE (plainAscii (state));
+            REQUIRE (state.size() <= 65536);
+            original.findEffect (id)->pluginState = state;
+        }
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 8);
+        for (size_t k = 0; k < bank.size(); ++k)
+        {
+            INFO (bank[k].id);
+            const auto values = dsp::valuesFor (dsp::EffectType::mrSoother, bank[k]);
+            REQUIRE (loaded.mixer[1 + k / 6].effects.size() >= k % 6 + 1);
+            const auto& got = loaded.mixer[1 + k / 6].effects[k % 6];
+            CHECK (got.type == "mrSoother");
+            CHECK (plainAscii (got.pluginState.str()));
+            // The song file keeps what differs from the default; anything it leaves out is the default.
+            REQUIRE (got.params.size() <= specs.size());
+            for (size_t i = 0; i < specs.size(); ++i)
+            {
+                const auto it = got.params.find (specs[i].id);
+                const float saved = it != got.params.end() ? it->second : specs[i].defaultValue;
+                CHECK (saved == Approx (values[i]).margin (1.0e-5));
+            }
+        }
+    }
+
+    SECTION ("non-finite and huge values are dropped; out-of-range values are clamped when the effect runs; bad state is dropped")
+    {
+        const juce::String json = "{\"format\":\"music-studio-song\",\"version\":3,\"nextId\":\"10\",\"bpm\":100,"
+            "\"mixer\":[{\"name\":\"Master\"},{\"name\":\"Ch\",\"effects\":["
+            "{\"type\":\"mrSoother\",\"windowScale\":42.0,\"pluginState\":\"caf\\u00e9 state\",\"params\":{"
+            "\"quality\":99,\"outDb\":-500,\"b01_freq\":1e308,\"b01_sens\":\"x\",\"b02_q\":-7.0,\"b02_slope\":123.0,\"maxCutDb\":99.0,\"mix\":250.0}},"
+            "{\"type\":\"mrSoother\",\"windowScale\":0.01,\"pluginState\":\"not a soother state\",\"params\":{}}]}]}";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 2);
+        REQUIRE (loaded.mixer[1].effects.size() == 2);
+        const auto& e = loaded.mixer[1].effects[0];
+        CHECK (e.windowScale == Approx (2.0f));   // the editor scale is bounded to 50 .. 200 percent
+        CHECK (loaded.mixer[1].effects[1].windowScale == Approx (0.5f));
+        CHECK (e.params.count ("b01_freq") == 0);
+        CHECK (e.params.count ("b01_sens") == 0);
+        CHECK (e.pluginState.empty());   // non-ASCII state is refused
+        for (const auto& [k, v] : e.params)
+            CHECK (std::isfinite (v));
+
+        auto fx = dsp::createEffect (dsp::EffectType::mrSoother);
+        REQUIRE (fx != nullptr);
+        fx->prepare (48000.0, 256);
+        for (const auto& [k, v] : e.params)
+        {
+            const int idx = dsp::paramIndex (dsp::EffectType::mrSoother, k);
+            if (idx >= 0)
+                fx->setParam (idx, v);
+        }
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrSoother, "quality")) == 2.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrSoother, "outDb")) == -12.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrSoother, "b02_q")) == Approx (0.3f));
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrSoother, "b02_slope")) == 48.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrSoother, "maxCutDb")) == 12.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrSoother, "mix")) == 100.0f);
+        for (size_t i = 0; i < specs.size(); ++i)
+        {
+            CHECK (fx->param (static_cast<int> (i)) >= specs[i].min);
+            CHECK (fx->param (static_cast<int> (i)) <= specs[i].max);
+        }
+        const auto before = fx->saveState();
+        fx->loadState (loaded.mixer[1].effects[1].pluginState.str());   // unrecognised state is ignored without harm
+        CHECK (fx->saveState() == before);
+        fx->reset();
+        std::vector<float> l (2048, 0.3f), r (2048, -0.3f);
+        fx->process (l.data(), r.data(), 2048, nullptr, nullptr, 120.0);
+        for (size_t i = 0; i < l.size(); ++i)
+        {
+            CHECK (std::isfinite (l[i]));
+            CHECK (std::isfinite (r[i]));
+        }
+    }
+
+    SECTION ("older songs without Mr Soother load unchanged")
+    {
+        const juce::String legacy = R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":100,
+            "mixer":[{"name":"Master"},{"name":"Ch","effects":[{"type":"mrTape","params":{"speed":2,"driveDb":11.5,"mix":0.5}},
+            {"type":"studioEq","params":{"resEnabled":1}}]}]})";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (legacy, loaded).ok());
+        REQUIRE (loaded.mixer[1].effects.size() == 2);
+        CHECK (loaded.mixer[1].effects[0].type == "mrTape");
+        CHECK (loaded.mixer[1].effects[0].params.at ("speed") == Approx (2.0f));
+        CHECK (loaded.mixer[1].effects[1].type == "studioEq");
+        CHECK (loaded.mixer[1].effects[1].params.at ("resEnabled") == Approx (1.0f));
+    }
+
+    SECTION ("resources/presets/mr_soother_presets.json has exact 44-for-44 parity with BuiltInPresets")
+    {
+        const auto jsonFile = juce::File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory()
+                                  .getChildFile ("resources").getChildFile ("presets").getChildFile ("mr_soother_presets.json");
+        REQUIRE (jsonFile.existsAsFile());
+
+        juce::var parsed;
+        const auto parseResult = juce::JSON::parse (jsonFile.loadFileAsString(), parsed);
+        INFO (parseResult.getErrorMessage().toStdString());
+        REQUIRE (parseResult.wasOk());
+        CHECK (parsed["format"].toString() == "mr-music-studio-factory-presets");
+        CHECK (static_cast<int> (parsed["version"]) == 1);
+        CHECK (parsed["effect"].toString() == "mrSoother");
+        CHECK (parsed["pluginId"].toString() == "native:mr_soother");
+        CHECK (parsed["displayName"].toString() == "Mr. Soother");
+        CHECK (static_cast<bool> (parsed["readOnly"]) == true);
+
+        const auto* arr = parsed["presets"].getArray();
+        REQUIRE (arr != nullptr);
+        const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrSoother);
+        REQUIRE (codeBank.size() == 44);
+        REQUIRE (arr->size() == static_cast<int> (codeBank.size()));
+
+        std::set<std::string> seen;
+        for (size_t i = 0; i < codeBank.size(); ++i)
+        {
+            const auto& jp = (*arr)[static_cast<int> (i)];
+            const auto& cp = codeBank[i];
+            INFO ("Preset index " << i << ": " << cp.id);
+            CHECK (jp["id"].toString().toStdString() == cp.id);
+            CHECK (jp["name"].toString().toStdString() == cp.name);
+            CHECK (jp["group"].toString().toStdString() == cp.group);
+            CHECK (jp["description"].toString().toStdString() == cp.description);
+            CHECK (seen.insert (cp.id).second);
+            CHECK (plainAscii (cp.id));
+            CHECK (plainAscii (cp.name));
+            CHECK (plainAscii (cp.group));
+            CHECK (plainAscii (cp.description));
+            CHECK (static_cast<bool> (jp["readOnly"]) == true);
+
+            const auto* jparams = jp["params"].getDynamicObject();
+            REQUIRE (jparams != nullptr);
+            CHECK (jparams->getProperties().size() == static_cast<int> (cp.params.size()));   // the same parameters are named on both sides
+            const auto resolved = dsp::valuesFor (dsp::EffectType::mrSoother, cp);
+            REQUIRE (resolved.size() == specs.size());
+            for (size_t pi = 0; pi < specs.size(); ++pi)
+            {
+                const auto& spec = specs[pi];
+                if (jparams->hasProperty (spec.id))
+                {
+                    const float jv = static_cast<float> (static_cast<double> (jparams->getProperty (spec.id)));
+                    CHECK (jv >= spec.min);
+                    CHECK (jv <= spec.max);
+                    CHECK (jv == Approx (resolved[pi]).margin (1.0e-6f));
+                }
+                else
+                    CHECK (resolved[pi] == Approx (spec.defaultValue));   // not named: the default
+            }
+            for (const auto& named : cp.params)
+                CHECK (jparams->hasProperty (named.first.c_str()));
+        }
+    }
+}

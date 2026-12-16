@@ -7,6 +7,7 @@
 #include <ms/dsp/MrMachinist.h>
 #include <ms/dsp/MrBoss.h>
 #include <ms/dsp/MrFabPi.h>
+#include <ms/dsp/MrSoother.h>
 #include <ms/dsp/MrOss.h>
 #include <ms/dsp/MrDenoise.h>
 #include <ms/dsp/MrDoubler.h>
@@ -1283,6 +1284,7 @@ namespace ms::dsp
             case EffectType::mrMachinist: return "mrMachinist";
             case EffectType::mrBoss:      return "mrBoss";
             case EffectType::mrFabPi:     return "mrFabPi";
+            case EffectType::mrSoother:   return "mrSoother";
         }
         return "eq";
     }
@@ -1336,6 +1338,7 @@ namespace ms::dsp
             case EffectType::mrMachinist: return "Mr Machinist";
             case EffectType::mrBoss:      return "Mr Boss";
             case EffectType::mrFabPi:     return "Mr. Fab-pi";
+            case EffectType::mrSoother:   return "Mr. Soother";
         }
         return "Mr EQ";
     }
@@ -1389,6 +1392,7 @@ namespace ms::dsp
             case EffectType::mrMachinist: return "Vintage tube-driven tape machine with level-matched input, 7.5/15 IPS, linked wow/flutter, calibrated hiss, and bias";
             case EffectType::mrBoss:      return "Mid-frequency targeted saturator and harmonic sweetener with 6 tonal voicings";
             case EffectType::mrFabPi:     return "24-band mastering and mixing equalizer with dynamic EQ, spectral dynamics, linear phase, and analyzer";
+            case EffectType::mrSoother:   return "Adaptive resonance control: finds ringing and harsh frequencies and cuts them only while they stick out. Eight sensitivity bands, Soft and Hard behaviour, M/S, external key, Delta and zero-latency tracking.";
         }
         return "";
     }
@@ -1410,13 +1414,15 @@ namespace ms::dsp
             return EffectType::mrBoss;
         if (s == "mrFabPi" || s == "mr_fab_pi" || s == "native:mr_fab_pi")
             return EffectType::mrFabPi;
+        if (s == "mrSoother" || s == "mr_soother" || s == "native:mr_soother")
+            return EffectType::mrSoother;
         return std::nullopt;
     }
 
     bool supportsSidechain (EffectType t) noexcept
     {
         return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler
-            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrOss || t == EffectType::mrBritie || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay || t == EffectType::mrFabPi;
+            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrOss || t == EffectType::mrBritie || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay || t == EffectType::mrFabPi || t == EffectType::mrSoother;
     }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
@@ -1468,6 +1474,7 @@ namespace ms::dsp
             case EffectType::mrMachinist: return mrMachinist::specs();
             case EffectType::mrBoss:      return mrBoss::specs();
             case EffectType::mrFabPi:     return mrFabPi::specs();
+            case EffectType::mrSoother:   return mrSoother::specs();
         }
         return eqSpecs;
     }
@@ -1573,6 +1580,7 @@ namespace ms::dsp
             case EffectType::mrMachinist: return mrMachinist::create();
             case EffectType::mrBoss:      return mrBoss::create();
             case EffectType::mrFabPi:     return mrFabPi::create();
+            case EffectType::mrSoother:   return mrSoother::create();
         }
         return nullptr;
     }
