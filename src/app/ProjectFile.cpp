@@ -175,13 +175,13 @@ namespace ms::app
 
         float finite (double v, double fallback) { return static_cast<float> (std::isfinite (v) ? v : fallback); }
 
-        /** SC-02: effect parameter maps read from a song are untrusted. At most 224 numeric keys are kept, and a value
+        /** SC-02: effect parameter maps read from a song are untrusted. At most 1024 numeric keys are kept, and a value
             must be finite with |d| <= 1e30 (so the float cast can never overflow to Inf). Anything else is dropped and
             the effect falls back to its default for that key. */
         template <typename ParamMap>
         void loadEffectParams (const var& paramsVar, ParamMap& out)
         {
-            constexpr int maxEffectParamKeys = 224;
+            constexpr int maxEffectParamKeys = 1024;
             constexpr double maxEffectParamMagnitude = 1.0e30;
             auto* params = paramsVar.getDynamicObject();
             if (params == nullptr)

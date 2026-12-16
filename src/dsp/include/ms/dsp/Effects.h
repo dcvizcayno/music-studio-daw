@@ -12,10 +12,10 @@ namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
     enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq,
-                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMuComp, mrDiodeCrush, mrCompero, mrOss, mrMultiComp, mrDoubler, mrAutoPitch, mrDenoise, mrFlanger, mrTremolo, mrAmp, mrToneShaper, mrPoorManTec, mrSolidEq, mrTape, mrVocalRider, mrSpectralDelay, mrGranular, mrBritie, mrMachinist, mrBoss };
+                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMuComp, mrDiodeCrush, mrCompero, mrOss, mrMultiComp, mrDoubler, mrAutoPitch, mrDenoise, mrFlanger, mrTremolo, mrAmp, mrToneShaper, mrPoorManTec, mrSolidEq, mrTape, mrVocalRider, mrSpectralDelay, mrGranular, mrBritie, mrMachinist, mrBoss, mrFabPi };
 
-    inline constexpr std::array<EffectType, 44> allEffectTypes {
-        EffectType::eq, EffectType::studioEq, EffectType::mrToneEq, EffectType::mrToneShaper, EffectType::mrPoorManTec, EffectType::mrSolidEq, EffectType::filter, EffectType::compressor, EffectType::fetCompressor,
+    inline constexpr std::array<EffectType, 45> allEffectTypes {
+        EffectType::eq, EffectType::studioEq, EffectType::mrFabPi, EffectType::mrToneEq, EffectType::mrToneShaper, EffectType::mrPoorManTec, EffectType::mrSolidEq, EffectType::filter, EffectType::compressor, EffectType::fetCompressor,
         EffectType::optoLeveler, EffectType::mrGlue, EffectType::mrMuComp, EffectType::mrDiodeCrush, EffectType::mrCompero, EffectType::mrOss, EffectType::mrBritie, EffectType::mrMultiComp, EffectType::mrVocalRider, EffectType::gate, EffectType::limiter,
         EffectType::deEsser, EffectType::transientShaper, EffectType::softClipper, EffectType::spaceReverb, EffectType::echoDelay, EffectType::reverb, EffectType::delay, EffectType::mrSpectralDelay, EffectType::mrGranular, EffectType::chorus, EffectType::mrDoubler, EffectType::mrFlanger, EffectType::mrTremolo, EffectType::phaser, EffectType::saturator, EffectType::mrTape, EffectType::mrMachinist, EffectType::mrBoss, EffectType::mrAmp,
         EffectType::pitchShift, EffectType::mrAutoPitch, EffectType::mrDenoise, EffectType::mrTuner, EffectType::mrUtility };
@@ -45,7 +45,7 @@ namespace ms::dsp
     [[nodiscard]] const std::vector<ParamSpec>& paramSpecs (EffectType);
     [[nodiscard]] int paramIndex (EffectType, std::string_view id) noexcept;  ///< -1 if unknown
 
-    inline constexpr int maxParams = 112;   ///< Studio EQ uses 98 params (ADR-0107, ADR-0108, ADR-0157)
+    inline constexpr int maxParams = 512;   ///< Mr. Fab-pi uses 454 params; Studio EQ uses 98 (ADR-0107, ADR-0108, ADR-0157)
 
     /** One built-in effect instance.
         Threading: prepare() and reset() on a non-audio thread while the effect is not processing.

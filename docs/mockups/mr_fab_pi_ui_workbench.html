@@ -1,0 +1,714 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mr. Fab-pi — Mr Music Studio v2 UI Workbench (3 Mock-ups)</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #141719;
+    color: #e9eeef;
+    font: 14px/1.45 "Inter", "Segoe UI", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #33383b;
+    padding: 14px 3.2vw;
+    background: #191d20;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .brand, .row, nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .brand { font-size: 17px; letter-spacing: -0.55px; font-weight: 700; }
+  .brand span {
+    font-weight: 400; font-size: 13px; letter-spacing: 0;
+    margin-left: 10px; padding-left: 16px;
+    border-left: 1px solid #455057; color: #b8c3c8;
+  }
+  button, select {
+    color: #e7eaee; background: #23282c; border: 1px solid #3e464b;
+    font: 500 13px/1.3 "Inter", "Segoe UI", Arial, sans-serif;
+    padding: 8px 12px; border-radius: 8px; cursor: pointer;
+  }
+  button:hover, select:hover { background: #343c40; }
+  button[aria-pressed="true"] {
+    background: #dae4e4; color: #182225; border-color: #dae4e4; font-weight: 700;
+  }
+  button:focus-visible, select:focus-visible { outline: 2px solid #93ddce; outline-offset: 3px; }
+  label { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; color: #d0d6d8; cursor: pointer; }
+  input[type="checkbox"] { accent-color: #5fe3c0; cursor: pointer; }
+  main { max-width: 1240px; margin: 0 auto; padding: 20px 24px 36px; }
+  .tools { justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .swatch { height: 15px; width: 15px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 1px #ffffff33 inset; }
+  .stage {
+    position: relative; margin: 14px auto 18px; width: 100%;
+    background: #1d2225; border: 1px solid #333a3f; border-radius: 18px;
+    padding: 26px 22px; overflow: auto; display: flex; justify-content: center;
+  }
+  .mount-wrap { position: relative; display: inline-block; max-width: 100%; }
+  .mount { width: 960px; max-width: 100%; box-shadow: 0 18px 34px -12px #050608cc; border-radius: 19px; position: relative; }
+  .mount svg { width: 100%; height: auto; display: block; }
+  .mount [data-act] { cursor: pointer; touch-action: manipulation; }
+  .mount [role="slider"] { cursor: ns-resize; touch-action: none; }
+  .mount [data-act]:focus { outline: 0; }
+  .mount [data-act]:focus-visible > rect:first-child,
+  .mount [data-act]:hover > rect:first-child { stroke: var(--focus); stroke-width: 2.2px; }
+  .mount text { pointer-events: none; }
+  .resize-handle {
+    position: absolute; right: 2px; bottom: 2px; width: 28px; height: 28px;
+    cursor: nwse-resize; touch-action: none; z-index: 5;
+    display: flex; align-items: flex-end; justify-content: flex-end; padding: 5px;
+  }
+  .resize-handle svg { width: 14px; height: 14px; opacity: 0.72; pointer-events: none; }
+  .resize-handle:hover svg { opacity: 1; }
+  section { display: flex; align-items: start; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  h1 { font: 600 21px/1.2 "Inter", "Segoe UI", Arial, sans-serif; letter-spacing: -0.45px; margin: 0 0 6px; }
+  p { max-width: 720px; margin: 0; color: #b8c3c8; }
+  footer {
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+    margin-top: 18px; padding-top: 14px; border-top: 1px solid #3f4a4c;
+    color: #b8c3c8; font-size: 13px;
+  }
+  #feedback { font-weight: 600; color: #dae4e4; }
+  aside { font-size: 13px; line-height: 1.65; color: #9eb0b5; margin-top: 10px; }
+  .compare-grid { display: grid; grid-template-columns: 1fr; gap: 22px; margin-top: 16px; }
+  .compare-card { background: #191d20; border: 1px solid #333a3f; border-radius: 14px; padding: 16px; }
+  .compare-card .cap { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; gap: 8px; flex-wrap: wrap; }
+  .compare-card .cap b { font-size: 16px; color: #edf2f3; }
+  .compare-card .cap span { font-size: 12px; color: #a9b8bd; }
+  .compare-card svg { width: 100%; height: auto; border-radius: 12px; cursor: pointer; }
+  dialog {
+    background: #1c2124; color: #eef4f4; border: 1px solid #566064; padding: 20px;
+    border-radius: 18px; width: min(460px, 92vw); max-height: 80vh; overflow: auto;
+    box-shadow: 0 16px 50px #0008;
+  }
+  dialog::backdrop { background: #0b151888; }
+  dialog .row { justify-content: space-between; margin-bottom: 12px; }
+  dialog h2 { font-size: 18px; margin: 0; }
+  dialog button.item { display: block; text-align: left; margin: 4px 0; width: 100%; }
+  [hidden] { display: none !important; }
+  .toast {
+    position: fixed; bottom: 20px; right: 20px; background: #23282c; border: 1px solid #566064;
+    color: #eef4f4; padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    box-shadow: 0 10px 28px #0008; opacity: 0; transform: translateY(8px);
+    transition: opacity 0.2s, transform 0.2s; pointer-events: none; z-index: 20;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <svg width="29" height="29" aria-hidden="true" viewBox="0 0 30 30">
+      <rect width="30" height="30" rx="8" fill="#354345"/>
+      <path stroke="#e4eded" stroke-linecap="round" stroke-width="2.2" d="M7 13v4m4-8v12m4-16v20m4-14v8m4-6v4"/>
+    </svg>
+    Mr Music Studio
+    <span>Mr. Fab-pi · 24-Band Mastering &amp; Spectral EQ · 3 Proposed v2 Mock-ups</span>
+  </div>
+  <div class="row">
+    <span id="swatch" class="swatch" aria-hidden="true"></span>
+    <select id="look" aria-label="DAW Look"></select>
+  </div>
+</header>
+
+<main>
+  <div class="row tools">
+    <nav aria-label="Mock-up concepts">
+      <button id="m0" type="button" aria-pressed="true">Mock-up 1 · Mastering Canvas</button>
+      <button id="m1" type="button" aria-pressed="false">Mock-up 2 · Studio Docked Strip</button>
+      <button id="m2" type="button" aria-pressed="false">Mock-up 3 · Instance Hub</button>
+      <button id="mAll" type="button" aria-pressed="false">Compare All 3</button>
+    </nav>
+    <div class="row">
+      <label><input type="checkbox" id="reduced"> Reduce motion</label>
+      <button id="togglePlay" type="button">Ⅱ Pause</button>
+      <select id="zoom" aria-label="GUI Scale">
+        <option value="0">Fit</option>
+        <option value="50">50%</option>
+        <option value="75">75%</option>
+        <option value="100" selected>100%</option>
+        <option value="125">125%</option>
+        <option value="150">150%</option>
+        <option value="200">200%</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="desk">
+    <div class="stage">
+      <div class="mount-wrap">
+        <div id="mount" class="mount"></div>
+        <div id="resizeHandle" class="resize-handle" title="Drag to resize (50%–200%) · Double-click to reset to 100%">
+          <svg viewBox="0 0 14 14"><path d="M3 13L13 3M7 13L13 7M11 13L13 11" stroke="#b8c3c8" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </div>
+      </div>
+    </div>
+
+    <section>
+      <div>
+        <h1 id="heading"></h1>
+        <p id="hint"></p>
+      </div>
+      <div class="row">
+        <span id="scaleBadge" style="font-family:Consolas,monospace;color:#b8c3c8">Scale: 100%</span>
+      </div>
+    </section>
+  </div>
+
+  <div id="compareGrid" class="compare-grid" hidden></div>
+
+  <footer>
+    <div>Mr Music Studio v2 Design Framework · 14 DAW Themes · 24-Band Dynamic &amp; Spectral Mastering EQ</div>
+    <div id="feedback" aria-live="polite">Ready</div>
+  </footer>
+  <aside>
+    Click any EQ band dot to select it · Toggle <b>Piano</b>, <b>Spectral</b>, <b>Range (±3/6/12/30 dB)</b>, <b>Phase Mode</b>, and <b>Character</b> right inside the footer · Click the Preset bar to preview Mastering, Vocal, Drum &amp; Instrument presets · Drag the bottom-right handle to test 50%–200% scaling.
+  </aside>
+</main>
+
+<dialog id="presetDialog">
+  <div class="row">
+    <h2>Mr. Fab-pi Factory Presets</h2>
+    <button type="button" onclick="this.closest('dialog').close()">Close</button>
+  </div>
+  <div id="presetList"></div>
+</dialog>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const themes = [
+    { title: "Studio Night",  base: "#12151a", panel: "#181c22", raised: "#20252d", line: "#2d333d", ring: "#3b4350", txt: "#e8eaf0", sub: "#a0a8b6", a: "#8b7cff", ink: "#0c0e12", dial: "#29303a", edge: "#313946", shade: "#0c0e12", plot: "#0c0e12", danger: "#ff5a5f", warn: "#f5b440" },
+    { title: "Paper Atelier", base: "#f8f5ef", panel: "#fffdf9", raised: "#ede7dc", line: "#d6cebf", ring: "#bfb5a3", txt: "#1e1a15", sub: "#5e554a", a: "#c4471f", ink: "#ffffff", dial: "#e5ded1", edge: "#dbd3c4", shade: "#f1ece3", plot: "#f1ece3", danger: "#cf3434", warn: "#b7790b" },
+    { title: "Moss & Signal", base: "#0f1c15", panel: "#14241b", raised: "#1b2e23", line: "#26392e", ring: "#34503f", txt: "#e9f2ea", sub: "#a3b8a8", a: "#c5f03a", ink: "#0b1510", dial: "#22392b", edge: "#2a4535", shade: "#0b1510", plot: "#0b1510", danger: "#ff6464", warn: "#f2c14e" },
+    { title: "Gallery",       base: "#ffffff", panel: "#ffffff", raised: "#f0f0ed", line: "#d9d9d4", ring: "#bdbdb7", txt: "#111111", sub: "#55554f", a: "#2b59ff", ink: "#ffffff", dial: "#e7e7e3", edge: "#dcdcd7", shade: "#f3f3f1", plot: "#f3f3f1", danger: "#d93636", warn: "#b5780a" },
+    { title: "Afterglow",     base: "#0a1020", panel: "#0f182c", raised: "#14203a", line: "#22324f", ring: "#2f4468", txt: "#ecf3ff", sub: "#a9b8d4", a: "#3ee0ff", ink: "#041018", dial: "#1b2a4a", edge: "#22345a", shade: "#060a14", plot: "#060a14", danger: "#ff6f86", warn: "#ffd166" },
+    { title: "Dusk Rose",     base: "#1e1622", panel: "#261e2a", raised: "#2e2631", line: "#39323d", ring: "#4b454e", txt: "#f3e9f0", sub: "#a89fa8", a: "#ff8fb1", ink: "#000000", dial: "#38313b", edge: "#433c46", shade: "#16101a", plot: "#16101a", danger: "#ff5a5f", warn: "#f5b440" },
+    { title: "Sea Glass",     base: "#11201f", panel: "#192827", raised: "#22302f", line: "#2e3b3a", ring: "#414d4c", txt: "#e4f2ef", sub: "#9aa9a6", a: "#5fe3c0", ink: "#000000", dial: "#2d3a39", edge: "#384544", shade: "#0b1517", plot: "#0b1517", danger: "#ff5a5f", warn: "#f5b440" },
+    { title: "Ember",         base: "#1d1410", panel: "#251c18", raised: "#2d2421", line: "#38302d", ring: "#4a4340", txt: "#f6ebe2", sub: "#aaa099", a: "#ff9a4d", ink: "#000000", dial: "#382f2c", edge: "#423a37", shade: "#140d0a", plot: "#140d0a", danger: "#ff5a5f", warn: "#f5b440" },
+    { title: "Linen",         base: "#fbf9f4", panel: "#fdfdfb", raised: "#eeede8", line: "#dad9d4", ring: "#bfbdb9", txt: "#1b1d1a", sub: "#696a66", a: "#2f6f4f", ink: "#ffffff", dial: "#e4e4df", edge: "#dbdad5", shade: "#f4f1ea", plot: "#f4f1ea", danger: "#cf3434", warn: "#b7790b" },
+    { title: "High Contrast", base: "#0a0a0a", panel: "#131313", raised: "#1b1b1b", line: "#555555", ring: "#8a8a8a", txt: "#ffffff", sub: "#d6d6d6", a: "#ffd400", ink: "#000000", dial: "#2a2a2a", edge: "#383838", shade: "#000000", plot: "#000000", danger: "#ff5a5f", warn: "#f5b440" },
+    { title: "Porcelain",     base: "#f6f5ef", panel: "#fffef9", raised: "#efeee8", line: "#d6d8d2", ring: "#bbc5c2", txt: "#17292c", sub: "#49595d", a: "#086e68", ink: "#ffffff", dial: "#f6f7f3", edge: "#ffffff", shade: "#d3d9d4", plot: "#eff3ed", danger: "#b52825", warn: "#8c5100" }
+  ];
+  const softOverrides = {
+    1: { base: "#C9BDA9", panel: "#DBCFBD", raised: "#E5D9C7", plot: "#D2C5B0", line: "#B6A993", ring: "#94846E", edge: "#C7B69C", dial: "#E0D4C0", shade: "#BCAE99", sub: "#493E30" },
+    3: { base: "#B2C0CE", panel: "#CBD5DE", raised: "#D6E0E7", plot: "#BECBD7", line: "#A3B2C0", ring: "#7E8F9D", edge: "#A6B6C7", dial: "#D2DCE6", shade: "#A8B6C4", sub: "#344455" },
+    8: { base: "#B8C3B4", panel: "#D0D8C9", raised: "#DCE3D4", plot: "#C2CFBE", line: "#A6B59F", ring: "#83947F", edge: "#ADBEA6", dial: "#D9E2D1", shade: "#AFBEAA", sub: "#384A3F" }
+  };
+  for (const [i, t] of [[1,"Paper Atelier Soft"],[3,"Gallery Soft"],[8,"Linen Soft"]]) {
+    themes.push({ ...themes[i], ...softOverrides[i], title: t });
+  }
+
+  const PRESETS = [
+    { name: "M01 Master · Clean Sub & Air (Linear)", range: 6, mode: 2, char: 0, bands: [
+      { f: 28, g: 0, q: 0.7, shape: "Low Cut", slope: "24 dB/oct", place: "Mid", dyn: 0, spec: false },
+      { f: 110, g: 0, q: 0.7, shape: "Low Cut", slope: "12 dB/oct", place: "Side", dyn: 0, spec: false },
+      { f: 280, g: -0.9, q: 1.4, shape: "Bell", slope: "12 dB/oct", place: "Stereo", dyn: -1.5, spec: false },
+      { f: 3200, g: 0.0, q: 1.8, shape: "Bell", slope: "12 dB/oct", place: "Stereo", dyn: -2.4, spec: true },
+      { f: 12000, g: 1.1, q: 0.8, shape: "High Shelf", slope: "12 dB/oct", place: "Side", dyn: 0, spec: false }
+    ]},
+    { name: "M02 Master · Warm Analog Tilt", range: 3, mode: 1, char: 2, bands: [
+      { f: 24, g: 0, q: 0.7, shape: "Low Cut", slope: "18 dB/oct", place: "Stereo", dyn: 0, spec: false },
+      { f: 800, g: 0.7, q: 0.7, shape: "Flat Tilt", slope: "6 dB/oct", place: "Stereo", dyn: 0, spec: false },
+      { f: 240, g: -0.6, q: 1.2, shape: "Bell", slope: "12 dB/oct", place: "Mid", dyn: -0.8, spec: false },
+      { f: 9500, g: 0.8, q: 0.8, shape: "High Shelf", slope: "12 dB/oct", place: "Stereo", dyn: 0, spec: false }
+    ]},
+    { name: "V01 Lead Vocal · Presence & Spectral De-Ess", range: 12, mode: 1, char: 1, bands: [
+      { f: 85, g: 0, q: 0.7, shape: "Low Cut", slope: "18 dB/oct", place: "Stereo", dyn: 0, spec: false },
+      { f: 280, g: -2.2, q: 1.6, shape: "Bell", slope: "12 dB/oct", place: "Stereo", dyn: -2.0, spec: false },
+      { f: 3200, g: 2.1, q: 1.1, shape: "Bell", slope: "12 dB/oct", place: "Stereo", dyn: 0, spec: false },
+      { f: 6800, g: 0.0, q: 2.4, shape: "Bell", slope: "12 dB/oct", place: "Stereo", dyn: -4.8, spec: true },
+      { f: 12500, g: 1.8, q: 0.7, shape: "High Shelf", slope: "12 dB/oct", place: "Stereo", dyn: 0, spec: false }
+    ]},
+    { name: "D01 Drum Bus · Punch & Open Top", range: 12, mode: 0, char: 2, bands: [
+      { f: 30, g: 0, q: 0.7, shape: "Low Cut", slope: "18 dB/oct", place: "Stereo", dyn: 0, spec: false },
+      { f: 62, g: 1.8, q: 1.1, shape: "Bell", slope: "12 dB/oct", place: "Mid", dyn: 1.5, spec: false },
+      { f: 380, g: -2.1, q: 1.4, shape: "Bell", slope: "12 dB/oct", place: "Stereo", dyn: -1.5, spec: false },
+      { f: 10000, g: 2.0, q: 0.8, shape: "High Shelf", slope: "12 dB/oct", place: "Stereo", dyn: 0, spec: false }
+    ]},
+    { name: "G02 Electric Guitar · Mix Cut & Fizz Roll", range: 12, mode: 0, char: 1, bands: [
+      { f: 100, g: 0, q: 0.7, shape: "Low Cut", slope: "18 dB/oct", place: "Stereo", dyn: 0, spec: false },
+      { f: 320, g: -2.4, q: 1.3, shape: "Bell", slope: "12 dB/oct", place: "Side", dyn: -1.8, spec: false },
+      { f: 2200, g: 2.0, q: 1.2, shape: "Bell", slope: "12 dB/oct", place: "Stereo", dyn: 0, spec: false },
+      { f: 8500, g: 0, q: 0.7, shape: "High Cut", slope: "18 dB/oct", place: "Stereo", dyn: 0, spec: false }
+    ]},
+    { name: "Init · Default (Empty Canvas)", range: 12, mode: 1, char: 0, bands: [] }
+  ];
+
+  const MOCKUPS = [
+    {
+      name: "Mock-up 1 · Mastering Canvas (Recommended)",
+      sub: "Full-Bleed Interactive EQ + Floating Band Pill + Integrated Peak Meter",
+      desc: "Maximizes the interactive mastering EQ & FFT spectrum canvas (±3/6/12/30 dB), with a compact floating band inspector pill, toggleable 88-key Piano Roll, EQ Sketch, Spectral Dynamics overlay, and vertical stereo Peak Output Meter—100% tokenized in Mr Music Studio v2."
+    },
+    {
+      name: "Mock-up 2 · Studio Docked Strip",
+      sub: "Classic v2 Two-Panel Split with Permanent 272° Vector Dials",
+      desc: "Follows the exact Mr Music Studio v2 two-panel chassis (Upper EQ Plot + Lower Docked Control Strip) so Freq, Gain, Q, Dynamic Range, Slope, and Output dials never obscure the EQ graph—ideal for touchscreen and muscle-memory mixing."
+    },
+    {
+      name: "Mock-up 3 · Dual-View Instance Hub",
+      sub: "Session Instance Rail + Collision Detection + Mastering Canvas",
+      desc: "Pairs a left-hand live Instance List rail (Master, Lead Vocal, Drum Bus, Bass, Guitars with collision badges) alongside the main mastering EQ canvas for instant cross-track unmasking and EQ Match workflows."
+    }
+  ];
+
+  const MODES = ["Zero Latency", "Natural Phase", "Linear Phase · Med"];
+  const CHARS = ["Clean", "Subtle", "Warm"];
+  const RANGES = [3, 6, 12, 30];
+
+  const state = {
+    mockup: 0,
+    compare: false,
+    theme: 0, // Studio Night
+    scale: 100,
+    playing: true,
+    time: 1.1,
+    ab: 0,
+    active: true,
+    preset: 0,
+    selBand: 3,
+    piano: false,
+    sketch: false,
+    autoGain: true,
+    phaseInv: false,
+    rangeIdx: 1, // 6 dB
+    modeIdx: 2,  // Linear Phase
+    charIdx: 0,  // Clean
+    instIdx: 0
+  };
+
+  const $ = id => document.getElementById(id);
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const esc = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+  const rad = Math.PI / 180;
+  const lum = hex => hex.slice(1).match(/../g).map(p=>parseInt(p,16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+  const point = (x,y,r,a) => [+(x+r*Math.sin(a*rad)).toFixed(2), +(y-r*Math.cos(a*rad)).toFixed(2)];
+  const arc = (x,y,r,a,b) => `M${point(x,y,r,a)} A${r} ${r} 0 ${b-a>180?1:0} 1 ${point(x,y,r,b)}`;
+  const freqToX = (f, x1, x2) => x1 + (Math.log(clamp(f, 15, 25000) / 15) / Math.log(25000 / 15)) * (x2 - x1);
+  const fmtFreq = f => f >= 1000 ? (f/1000).toFixed(2) + ' kHz' : Math.round(f) + ' Hz';
+
+  function renderSVG(mockupIdx, themeIdx, uid = 'fp') {
+    const c = themes[themeIdx];
+    const on = state.active;
+    const hi = on ? c.a : c.sub;
+    const light = lum(c.base) > 0.3;
+    const acText = light ? c.txt : hi;
+    const pr = PRESETS[state.preset];
+    const bands = pr.bands;
+    const sel = bands[Math.min(state.selBand, Math.max(0, bands.length - 1))] || null;
+    const rangeDb = RANGES[state.rangeIdx];
+    const t = (on && state.playing && !$('reduced').checked) ? state.time : 0.8;
+    const H = 508;
+    const id = x => uid + x;
+
+    let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 ${H}" width="960" height="${H}" style="font-family:Inter,'Segoe UI',Arial,sans-serif;user-select:none;display:block;max-width:100%;height:auto" aria-label="Mr. Fab-pi interface">`;
+    const put = x => { out += x; };
+    const rect = (x,y,w,h,fill,r=0,stroke='none',more='') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}" ${more}/>`;
+    const line = (x,y,X,Y,col,w=1,more='') => `<path d="M${x} ${y}L${X} ${Y}" fill="none" stroke="${col}" stroke-width="${w}" ${more}/>`;
+    const circ = (x,y,r,col,stroke='none',w=1) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${col}" stroke="${stroke}" stroke-width="${w}"/>`;
+    const path = (d,col,w=1,more='') => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" ${more}/>`;
+    const txt = (x,y,str,size=13,col=c.txt,anchor='middle',weight=500,space=0,mono=false) =>
+      `<text x="${x}" y="${y}" fill="${col}" font-size="${size}" font-weight="${weight}" text-anchor="${anchor}" letter-spacing="${space}" ${mono?'font-family="Consolas, monospace"':''}>${esc(str)}</text>`;
+    const el = (act,label,body,extra='') => `<g data-act="${act}" role="button" tabindex="0" aria-label="${esc(label)}" ${extra}>${body}</g>`;
+    const btn = (x,y,w,h,label,act,active=false,solid=false) => {
+      const col = active ? (solid ? c.ink : acText) : c.txt;
+      return el(act, label, rect(x,y,w,h,active&&solid?hi:c.raised,7,active?hi:c.line) + txt(x+w/2,y+h/2+4.5,label,12,col,'middle',600), `aria-pressed="${!!active}"`);
+    };
+
+    function drawMiniDial(x, y, r, label, valText, normVal, bipolar = false) {
+      const a = -136 + 272 * clamp(normVal);
+      const z = bipolar ? 0 : -136;
+      put(txt(x, y - r - 10, label, 12, c.sub, 'middle', 600));
+      put(path(arc(x, y, r + 4, -136, 136), c.ring, 3.2));
+      if (Math.abs(a - z) > 0.5) put(path(arc(x, y, r + 4, Math.min(a, z), Math.max(a, z)), hi, 3.2));
+      put(circ(x, y + 1.5, r - 1, c.shade));
+      put(circ(x, y, r - 2, `url(#${id('rim')})`, c.edge, 1));
+      put(circ(x, y, r - 5.5, `url(#${id('knob')})`, c.line, 1));
+      const p1 = point(x, y, r * 0.35, a), p2 = point(x, y, r - 6, a);
+      put(line(p1[0], p1[1], p2[0], p2[1], c.txt, 2.4, 'stroke-linecap="round"'));
+      put(txt(x, y + r + 18, valText, 12, acText, 'middle', 600, 0, true));
+    }
+
+    function drawEQPlot(x, y, w, h, showMeter = true, showFloatingPill = false) {
+      const meterW = showMeter ? 34 : 0;
+      const pw = w - meterW - (showMeter ? 8 : 0);
+      put(rect(x, y, pw, h, c.plot, 10, c.line));
+
+      const gx1 = x + 16, gx2 = x + pw - 36;
+      const gy1 = y + 18, gy2 = y + h - (state.piano ? 36 : 22);
+      const gh = gy2 - gy1, midY = gy1 + gh * 0.5;
+
+      // Frequency grid lines
+      [30, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].forEach(f => {
+        const fx = freqToX(f, gx1, gx2);
+        put(line(fx, gy1, fx, gy2, c.line, 0.8));
+        if (!state.piano) {
+          const lbl = f >= 1000 ? (f/1000)+'k' : String(f);
+          put(txt(fx, gy2 + 14, lbl, 10, c.sub, 'middle', 500, 0, true));
+        }
+      });
+      // Horizontal dB lines
+      [-1, -0.5, 0, 0.5, 1].forEach(k => {
+        const ly = midY - k * (gh * 0.44);
+        put(line(gx1, ly, gx2, ly, k === 0 ? c.ring : c.line, k === 0 ? 1.2 : 0.8));
+        const dbVal = (k * rangeDb);
+        put(txt(x + pw - 8, ly + 3.5, (dbVal > 0 ? '+' : '') + dbVal, 10, c.sub, 'end', 600, 0, true));
+      });
+
+      // Pre/Post FFT Spectrum fill
+      let specD = `M${gx1} ${gy2}`;
+      for (let i = 0; i <= 90; i++) {
+        const u = i / 90;
+        const sx = gx1 + u * (gx2 - gx1);
+        const env = 0.25 + 0.42 * Math.sin(u * 3.1) + 0.18 * Math.sin(u * 19 + t * 2.1) + 0.09 * Math.cos(u * 47 - t * 3.0);
+        const sy = clamp(gy2 - env * gh * (on ? 0.72 : 0.35), gy1 + 8, gy2 - 2);
+        specD += ` L${sx.toFixed(1)} ${sy.toFixed(1)}`;
+      }
+      specD += ` L${gx2} ${gy2} Z`;
+      put(`<path d="${specD}" fill="${c.ring}" opacity="0.22"/>`);
+
+      // Compute combined EQ response
+      const evalBand = (b, f) => {
+        const oct = Math.log2(f / b.f);
+        if (b.shape === "Low Cut") return f < b.f ? -Math.min(rangeDb * 1.4, -oct * 18) : 0;
+        if (b.shape === "High Cut") return f > b.f ? -Math.min(rangeDb * 1.4, oct * 18) : 0;
+        if (b.shape === "High Shelf") return b.g / (1 + Math.exp(-oct * 2.6));
+        if (b.shape === "Flat Tilt") return clamp(b.g * oct * 0.6, -rangeDb, rangeDb);
+        const wOct = 1 / Math.max(0.35, b.q * 0.9);
+        return b.g * Math.exp(-Math.pow(oct / wOct, 2));
+      };
+
+      // Spectral dynamic band fill & jagged live spectral trace
+      bands.forEach((b, bi) => {
+        if (b.dyn !== 0) {
+          let fd = `M${gx1} ${midY}`;
+          for (let i = 0; i <= 70; i++) {
+            const u = i / 70;
+            const f = 15 * Math.pow(25000 / 15, u);
+            const oct = Math.log2(f / b.f);
+            const wOct = 1 / Math.max(0.4, b.q * 0.85);
+            const dAmt = b.dyn * Math.exp(-Math.pow(oct / wOct, 2)) * (0.65 + 0.35 * Math.sin(t * 2.6 + bi));
+            const sy = clamp(midY - (dAmt / rangeDb) * (gh * 0.44), gy1 + 4, gy2 - 4);
+            fd += ` L${(gx1 + u * (gx2 - gx1)).toFixed(1)} ${sy.toFixed(1)}`;
+          }
+          fd += ` L${gx2} ${midY} Z`;
+          put(`<path d="${fd}" fill="${b.spec ? c.warn : hi}" opacity="0.24"/>`);
+        }
+      });
+
+      // Overall EQ curve
+      let eqD = '';
+      for (let i = 0; i <= 120; i++) {
+        const u = i / 120;
+        const f = 15 * Math.pow(25000 / 15, u);
+        let sumDb = 0;
+        bands.forEach((b, bi) => {
+          sumDb += evalBand(b, f);
+          if (b.spec && b.dyn !== 0 && on) {
+            const oct = Math.log2(f / b.f);
+            const mask = Math.exp(-Math.pow(oct / 0.45, 2));
+            sumDb += b.dyn * mask * (0.45 + 0.45 * Math.abs(Math.sin(u * 68 + t * 3.2 + bi)));
+          }
+        });
+        const sy = clamp(midY - ((on ? sumDb : 0) / rangeDb) * (gh * 0.44), gy1 + 4, gy2 - 4);
+        eqD += (i ? 'L' : 'M') + (gx1 + u * (gx2 - gx1)).toFixed(1) + ' ' + sy.toFixed(1);
+      }
+      put(path(eqD, hi, 2.6));
+
+      // Band nodes
+      bands.forEach((b, bi) => {
+        const bx = freqToX(b.f, gx1, gx2);
+        const by = clamp(midY - (b.g / rangeDb) * (gh * 0.44), gy1 + 10, gy2 - 10);
+        const isSel = bi === state.selBand;
+        const nodeCol = b.spec ? c.warn : hi;
+        put(el('band' + bi, `Band ${bi + 1} ${b.shape}`,
+          (isSel ? circ(bx, by, 10, nodeCol, 'none', 0).replace('/>', ' opacity="0.28"/>') : '') +
+          circ(bx, by, isSel ? 6.5 : 5, isSel ? c.txt : nodeCol, nodeCol, 2)
+        ));
+      });
+
+      // Display range pill (top-right inside plot)
+      put(el('range', 'Display range',
+        rect(x + pw - 62, y + 8, 52, 22, c.raised, 5, c.line) +
+        txt(x + pw - 36, y + 23, `±${rangeDb} dB`, 11, acText, 'middle', 700, 0, true)
+      ));
+
+      // Piano Roll toggleable strip
+      if (state.piano) {
+        const py = gy2 + 2, ph = 28;
+        const keys = 42, kw = (gx2 - gx1) / keys;
+        for (let k = 0; k < keys; k++) {
+          put(rect(gx1 + k * kw, py, kw - 1, ph, light ? '#e2e2dd' : '#2a3038', 1.5, c.line));
+          if (![2, 6].includes(k % 7) && k < keys - 1) {
+            put(rect(gx1 + (k + 0.65) * kw, py, kw * 0.65, ph * 0.58, '#0b0e12', 1));
+          }
+        }
+      }
+
+      // Floating Band Inspector Pill (Mock-up 1)
+      if (showFloatingPill && sel) {
+        const px = x + pw / 2 - 220, py = gy2 - 82;
+        put(rect(px, py, 440, 72, c.panel, 12, hi, 'opacity="0.96"'));
+        put(txt(px + 16, py + 24, `BAND ${state.selBand + 1} · ${sel.shape.toUpperCase()}`, 11, acText, 'start', 700, 0.7));
+        put(txt(px + 16, py + 43, `${sel.slope} · ${sel.place}`, 11, c.sub, 'start', 500));
+        put(txt(px + 16, py + 60, sel.spec ? 'SPECTRAL ON' : (sel.dyn ? `DYN ${sel.dyn} dB` : 'STATIC'), 11, sel.spec ? c.warn : c.sub, 'start', 700, 0, true));
+        drawMiniDial(px + 178, py + 36, 17, 'FREQ', fmtFreq(sel.f), Math.log(sel.f/20)/Math.log(20000/20));
+        drawMiniDial(px + 258, py + 36, 17, 'GAIN', (sel.g>=0?'+':'')+sel.g.toFixed(1)+' dB', (sel.g+12)/24, true);
+        drawMiniDial(px + 336, py + 36, 17, 'Q', sel.q.toFixed(2), clamp(sel.q/6));
+        put(btn(px + 378, py + 12, 48, 22, 'Solo', 'solo', false));
+        put(btn(px + 378, py + 40, 48, 22, 'Spec', 'spec', sel.spec, true));
+      }
+
+      // Vertical Stereo Peak Output Meter
+      if (showMeter) {
+        const mx = x + pw + 8;
+        put(rect(mx, y, meterW, h, c.plot, 8, c.line));
+        const lvlL = on ? 0.62 + 0.16 * Math.sin(t * 3.1) : 0.04;
+        const lvlR = on ? 0.59 + 0.17 * Math.sin(t * 3.4 + 0.5) : 0.04;
+        const barH = h - 38;
+        put(rect(mx + 6, y + 26 + barH * (1 - lvlL), 8, barH * lvlL, hi, 2));
+        put(rect(mx + 19, y + 26 + barH * (1 - lvlR), 8, barH * lvlR, hi, 2));
+        put(txt(mx + meterW / 2, y + 17, on ? '-1.4' : '--', 10, acText, 'middle', 700, 0, true));
+      }
+    }
+
+    // Gradients
+    put(`<defs>
+      <linearGradient id="${id('rim')}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${c.edge}"/><stop offset="1" stop-color="${c.shade}"/></linearGradient>
+      <linearGradient id="${id('knob')}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${c.dial}"/><stop offset="1" stop-color="${c.raised}"/></linearGradient>
+    </defs>`);
+
+    // Outer 960x508 v2 Chassis
+    put(rect(1, 1, 958, H - 2, c.base, 19, c.line));
+
+    // Unified v2 Header
+    [9, 20, 31, 15, 7].forEach((bh, i) => put(line(28 + i * 5, 40 - bh / 2, 28 + i * 5, 40 + bh / 2, hi, 3.1, 'stroke-linecap="round"')));
+    put(txt(65, 37, 'Mr. Fab-pi', 22, c.txt, 'start', 700, -0.65));
+    put(txt(65, 57, '24-Band Mastering & Spectral Equalizer', 13, c.sub, 'start', 500));
+
+    put(el('prev', 'Previous preset', rect(267, 20, 34, 40, c.raised, 7, c.line) + path('M287 34l-6 6 6 6', c.txt, 1.8)));
+    put(el('presets', 'Choose preset', rect(305, 20, 315, 40, c.raised, 7, c.line) + txt(318, 45, pr.name, 13, c.txt, 'start', 600) + path('M596 38l5 5 5-5', c.sub, 1.5)));
+    put(el('next', 'Next preset', rect(624, 20, 34, 40, c.raised, 7, c.line) + path('M638 34l6 6-6 6', c.txt, 1.8)));
+
+    put(btn(684, 23, 38, 34, 'A', 'a', state.ab === 0));
+    put(btn(725, 23, 38, 34, 'B', 'b', state.ab === 1));
+    put(btn(767, 23, 54, 34, state.ab ? 'B→A' : 'A→B', 'copy', false));
+    put(el('power', on ? 'Bypass' : 'Activate',
+      rect(838, 20, 99, 40, on ? c.a : c.raised, 8, on ? 'none' : c.ring) +
+      path('M858 34a8 8 0 1 0 10 0 M863 30v10', on ? c.ink : c.txt, 2) +
+      txt(901, 45, on ? 'Active' : 'Bypass', 14, on ? c.ink : c.txt, 'middle', 700),
+      `aria-pressed="${on}"`
+    ));
+
+    // Mock-up Specific Layouts
+    if (mockupIdx === 0) {
+      // Mock-up 1: Full-Bleed Mastering Canvas
+      put(rect(12, 79, 936, 368, c.panel, 12));
+      drawEQPlot(24, 91, 912, 344, true, true);
+    } else if (mockupIdx === 1) {
+      // Mock-up 2: Studio Docked Strip (Classic v2 Two-Panel Split)
+      put(rect(12, 79, 936, 222, c.panel, 12));
+      put(rect(12, 311, 936, 132, c.panel, 12));
+      drawEQPlot(24, 90, 912, 200, true, false);
+      const b = sel || { f: 1000, g: 0, q: 1, dyn: 0, slope: "12 dB/oct" };
+      const dials = [
+        ["Freq", fmtFreq(b.f), Math.log(b.f/20)/Math.log(20000/20), false],
+        ["Gain", (b.g>=0?'+':'')+b.g.toFixed(1)+' dB', (b.g+12)/24, true],
+        ["Q", b.q.toFixed(2), clamp(b.q/6), false],
+        ["Dyn Range", (b.dyn>=0?'+':'')+b.dyn.toFixed(1)+' dB', (b.dyn+12)/24, true],
+        ["Slope", b.slope.replace(' dB/oct',' dB'), 0.35, false],
+        ["Output", "0.0 dB", 0.5, true]
+      ];
+      dials.forEach((d, idx) => {
+        const dx = 12 + 936 * (idx + 0.5) / 6;
+        drawMiniDial(dx, 376, 26, d[0], d[1], d[2], d[3]);
+        if (idx > 0) put(line(12 + idx * 156, 336, 12 + idx * 156, 418, c.line));
+      });
+    } else {
+      // Mock-up 3: Dual-View Instance Hub
+      put(rect(12, 79, 214, 368, c.panel, 12));
+      put(txt(26, 102, 'INSTANCE LIST', 11, c.sub, 'start', 700, 0.8));
+      put(txt(212, 102, '5 TRACKS', 11, acText, 'end', 600, 0, true));
+      const insts = [
+        { name: "Master Bus", col: hi, warn: false },
+        { name: "Lead Vocal", col: c.warn, warn: true },
+        { name: "Drum Bus", col: c.sub, warn: false },
+        { name: "Bass DI", col: c.danger, warn: true },
+        { name: "Guitars L/R", col: c.sub, warn: false }
+      ];
+      insts.forEach((ins, idx) => {
+        const iy = 114 + idx * 64;
+        const active = idx === state.instIdx;
+        put(el('inst' + idx, ins.name,
+          rect(22, iy, 194, 56, active ? c.raised : c.plot, 8, active ? hi : c.line) +
+          circ(35, iy + 18, 4, ins.col) +
+          txt(46, iy + 22, ins.name, 12, c.txt, 'start', active ? 700 : 500) +
+          (ins.warn ? rect(154, iy + 10, 52, 16, c.danger, 4) + txt(180, iy + 21, 'MASK', 9, '#fff', 'middle', 700) : '') +
+          path(`M30 ${iy + 42} Q80 ${iy + 30 + idx * 3} 120 ${iy + 40} T206 ${iy + 36}`, active ? hi : c.ring, 1.8)
+        ));
+      });
+      put(rect(236, 79, 712, 368, c.panel, 12));
+      drawEQPlot(248, 91, 688, 344, true, true);
+    }
+
+    // Unified Footer Utility Bar (y=460)
+    put(btn(20, 460, 78, 34, 'EQ Sketch', 'sketch', state.sketch, true));
+    put(btn(104, 460, 62, 34, 'Piano', 'piano', state.piano, true));
+    put(btn(172, 460, 146, 34, MODES[state.modeIdx], 'mode', state.modeIdx === 2));
+    put(btn(324, 460, 114, 34, 'Analyzer: Pre+Post', 'analyzer', true));
+    put(btn(444, 460, 92, 34, `Char: ${CHARS[state.charIdx]}`, 'char', state.charIdx > 0));
+    put(btn(542, 460, 82, 34, 'Auto Gain', 'autogain', state.autoGain));
+    put(btn(630, 460, 44, 34, 'Ø', 'phase', state.phaseInv, true));
+    put(btn(680, 460, 96, 34, 'EQ Match', 'match', false));
+    put(txt(936, 482, 'Mastering · 100% · 0.0 dB', 13, c.sub, 'end', 600, 0, true));
+
+    return out + '</svg>';
+  }
+
+  function showToast(text) {
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(showToast._tm);
+    showToast._tm = setTimeout(() => t.classList.remove('show'), 2000);
+  }
+
+  function applyScale(pct) {
+    state.scale = pct === 0 ? 0 : clamp(Math.round(pct), 50, 200);
+    const m = $('mount');
+    if (state.scale === 0) {
+      m.style.width = '100%'; m.style.maxWidth = '960px';
+      $('scaleBadge').textContent = 'Scale: Fit';
+    } else {
+      m.style.maxWidth = 'none'; m.style.width = (9.6 * state.scale) + 'px';
+      $('scaleBadge').textContent = `Scale: ${state.scale}%`;
+    }
+  }
+
+  function render() {
+    const c = themes[state.theme];
+    $('swatch').style.background = c.a;
+    $('look').value = state.theme;
+    ['m0','m1','m2','mAll'].forEach((id, i) => $(id).setAttribute('aria-pressed', state.compare ? i === 3 : i === state.mockup));
+    $('desk').hidden = state.compare;
+    $('compareGrid').hidden = !state.compare;
+
+    if (state.compare) {
+      $('compareGrid').innerHTML = MOCKUPS.map((m, idx) => `
+        <div class="compare-card" data-pick-mockup="${idx}">
+          <div class="cap"><b>${m.name}</b><span>${m.sub} · Click to open</span></div>
+          ${renderSVG(idx, state.theme, 'cmp' + idx + '_').replaceAll('tabindex="0"', 'tabindex="-1"')}
+        </div>
+      `).join('');
+      return;
+    }
+
+    $('mount').innerHTML = renderSVG(state.mockup, state.theme, 'main_');
+    $('mount').style.setProperty('--focus', c.a);
+    $('heading').textContent = MOCKUPS[state.mockup].name;
+    $('hint').textContent = MOCKUPS[state.mockup].desc;
+  }
+
+  function loadPreset(i) {
+    state.preset = (i + PRESETS.length) % PRESETS.length;
+    const p = PRESETS[state.preset];
+    state.rangeIdx = RANGES.indexOf(p.range);
+    state.modeIdx = p.mode;
+    state.charIdx = p.char;
+    state.selBand = Math.min(state.selBand, Math.max(0, p.bands.length - 1));
+    render();
+    $('feedback').textContent = `Preset · ${p.name}`;
+  }
+
+  $('look').innerHTML = themes.map((t, i) => `<option value="${i}">${esc(t.title)}</option>`).join('');
+  $('look').onchange = e => { state.theme = +e.target.value; render(); $('feedback').textContent = `Theme · ${themes[state.theme].title}`; };
+  ['m0','m1','m2'].forEach((id, i) => { $(id).onclick = () => { state.compare = false; state.mockup = i; render(); }; });
+  $('mAll').onclick = () => { state.compare = true; render(); };
+  $('compareGrid').onclick = e => {
+    const card = e.target.closest('[data-pick-mockup]');
+    if (!card) return;
+    state.mockup = +card.dataset.pickMockup; state.compare = false; render();
+  };
+  $('zoom').onchange = e => applyScale(+e.target.value);
+  $('togglePlay').onclick = () => { state.playing = !state.playing; $('togglePlay').textContent = state.playing ? 'Ⅱ Pause' : '▷ Play'; };
+  $('reduced').onchange = () => render();
+  $('presetList').onclick = e => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    $('presetDialog').close();
+    loadPreset(+b.dataset.preset);
+  };
+
+  $('mount').addEventListener('click', e => {
+    const a = e.target.closest('[data-act]')?.dataset.act;
+    if (!a) return;
+    if (a === 'prev') return loadPreset(state.preset - 1);
+    if (a === 'next') return loadPreset(state.preset + 1);
+    if (a === 'presets') {
+      $('presetList').innerHTML = PRESETS.map((p, idx) =>
+        `<button type="button" class="item" data-preset="${idx}" aria-pressed="${idx===state.preset}">${idx===state.preset?'✓ ':''}${esc(p.name)}</button>`
+      ).join('');
+      $('presetDialog').showModal();
+      return;
+    }
+    if (a === 'a' || a === 'b') { state.ab = a === 'b' ? 1 : 0; render(); return; }
+    if (a === 'copy') { showToast(state.ab ? 'Copied B → A' : 'Copied A → B'); return; }
+    if (a === 'power') { state.active = !state.active; render(); return; }
+    if (a === 'range') { state.rangeIdx = (state.rangeIdx + 1) % RANGES.length; render(); showToast(`Display Range: ±${RANGES[state.rangeIdx]} dB`); return; }
+    if (a === 'piano') { state.piano = !state.piano; render(); return; }
+    if (a === 'sketch') { state.sketch = !state.sketch; render(); showToast(state.sketch ? 'EQ Sketch Mode Active' : 'EQ Sketch Off'); return; }
+    if (a === 'mode') { state.modeIdx = (state.modeIdx + 1) % MODES.length; render(); showToast(`Processing: ${MODES[state.modeIdx]}`); return; }
+    if (a === 'char') { state.charIdx = (state.charIdx + 1) % CHARS.length; render(); showToast(`Character: ${CHARS[state.charIdx]}`); return; }
+    if (a === 'autogain') { state.autoGain = !state.autoGain; render(); return; }
+    if (a === 'phase') { state.phaseInv = !state.phaseInv; render(); return; }
+    if (a === 'match') { showToast('EQ Match: Ready to analyze reference spectrum'); return; }
+    if (a === 'spec') {
+      const b = PRESETS[state.preset].bands[state.selBand];
+      if (b) { b.spec = !b.spec; if (b.spec && b.dyn === 0) b.dyn = -2.5; render(); }
+      return;
+    }
+    if (a.startsWith('band')) { state.selBand = +a.slice(4); render(); return; }
+    if (a.startsWith('inst')) { state.instIdx = +a.slice(4); render(); return; }
+  });
+
+  let rDrag = null;
+  $('resizeHandle').addEventListener('pointerdown', e => {
+    e.preventDefault();
+    rDrag = { x: e.clientX, startPct: Math.round($('mount').getBoundingClientRect().width / 9.6), id: e.pointerId };
+    $('resizeHandle').setPointerCapture(e.pointerId);
+  });
+  $('resizeHandle').addEventListener('pointermove', e => {
+    if (!rDrag || e.pointerId !== rDrag.id) return;
+    applyScale(rDrag.startPct + Math.round((e.clientX - rDrag.x) / 9.6));
+  });
+  ['pointerup','pointercancel','lostpointercapture'].forEach(ev => $('resizeHandle').addEventListener(ev, () => { rDrag = null; }));
+  $('resizeHandle').addEventListener('dblclick', () => { applyScale(100); showToast('Reset GUI scale to 100%'); });
+
+  let lastFrame = 0;
+  function loop(now) {
+    if (now - lastFrame > 120 && !state.compare && state.playing && !$('reduced').checked && !rDrag && !document.querySelector('dialog[open]') && !$('mount').matches(':hover')) {
+      lastFrame = now;
+      state.time += 0.14;
+      if (state.active) render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  applyScale(100);
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+{
+  "id": "mr-fab-pi",
+  "title": "Mr. Fab-pi: 24-band mastering and spectral equalizer",
+  "summary": "A 24-band mastering equalizer with dynamic and spectral dynamics, three phase modes, Mid/Side and immersive routing, EQ Match and a resizable canvas. Eight short walkthroughs from first bands to presets.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "overview",
+      "title": "What Mr. Fab-pi does and the Mastering Canvas",
+      "body": "Mr. Fab-pi is a 24-band mastering and spectral equalizer. Click the canvas to add a band, then drag it to set frequency and gain. Each band has one of 10 shapes: Bell, Low Shelf, High Shelf, Low Cut, High Cut, Notch, Band Pass, Tilt Shelf, Flat Tilt and All Pass. Cut and shelf slopes are fractional from 0 to 96 dB/oct, plus a Brickwall option. Choose a gain range of 3, 6, 12 or 30 dB for finer control. Double-click a value to type it: 1k for a frequency, A4 for a note, or C#3+13 for a note plus cents.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Start with a gentle Bell and a Low Cut, then widen the gain range only when you need it."
+    },
+    {
+      "id": "processing-modes",
+      "title": "Zero Latency, Natural Phase and Linear Phase",
+      "body": "Three processing modes trade latency for phase behaviour. Zero Latency adds 0 samples and behaves like a classic analog-style curve. Natural Phase adds 16 samples and keeps phase shifts gentle. Linear Phase keeps every frequency in time and offers five resolutions: Low 3072, Medium 5120, High 9216, Very High 17408 and Max 66560 samples at 44.1 kHz. Higher resolution gives tighter low-end detail but more delay. Mr. Fab-pi reports its latency to your host so tracks stay aligned (PDC). Dynamic and Spectral bands work in Linear Phase up to High.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use Zero Latency while tracking and Linear Phase for the final master."
+    },
+    {
+      "id": "dynamic-spectral",
+      "title": "Dynamic EQ and Spectral Dynamics",
+      "body": "Turn a band into a Dynamic EQ band to make its gain follow the signal. Threshold can be Auto or Manual, with Attack and Release controls. The detector listens to the Band itself, a Free range you choose, or an External sidechain from another track. Spectral Dynamics works per frequency bin with linear phase, so it can tame a resonance without touching the rest. Density sets how many bins react, and a 3 dB/oct Tilt rebalances the response across the spectrum. Start with small amounts and compare with Bypass.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Try an External sidechain to duck a bass band under the kick."
+    },
+    {
+      "id": "ms-character-immersive",
+      "title": "Mid/Side, Character and immersive routing",
+      "body": "Every band can act on Stereo, Left, Right, Mid or Side. Mastering tip: lift the air on Side only, or cut mud on Mid. Character offers Clean for transparent results, Subtle for a hint of analog colour and Warm for a richer, rounder tone. For surround and immersive projects, bands can target individual speakers up to 9.1.6, so you can shape the height channels apart from the bed. Use the band target menu to choose where each band acts.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Compare Clean and Warm at matched loudness."
+    },
+    {
+      "id": "sketch-grab-piano",
+      "title": "EQ Sketch, Spectrum Grab, Piano and Solo",
+      "body": "EQ Sketch lets you draw a curve with the mouse and turns it into bands. Spectrum Grab lets you click a peak in the analyzer to create a band right on it. The Piano Display shows notes from A0 to C8 under the curve, so you can set a band by pitch. Intelligent Band Solo lets you hear only the range a band is affecting, which makes it easy to find a harsh or boomy spot before you cut it.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Solo a band, sweep it until the problem jumps out, then cut."
+    },
+    {
+      "id": "analyzer-instances-match",
+      "title": "Analyzer, Instance List, Collisions and EQ Match",
+      "body": "The spectrum analyzer can show Pre, Post or Sidechain signal, with 1024 to 8192 points and a Freeze button. Collision detection highlights where another track fights your band. Open the Instance List to see every Mr. Fab-pi in the project and jump between them. EQ Match captures a reference spectrum and builds a matching curve, so you can nudge a track toward a reference master. Review the generated bands by ear and trim them.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use Freeze to compare a problem moment with a calm one."
+    },
+    {
+      "id": "output-ab-learn",
+      "title": "Output, A/B, Undo/Redo and MIDI Learn",
+      "body": "Output options sit beside the canvas. Gain Scale scales every band gain at once, Auto Gain keeps the loudness steady, Phase Invert flips polarity, and Output Pan works in L/R or M/S. Bypass is click-free, and your settings are kept. The A and B buttons hold two complete setups, with a Copy button to duplicate one into the other. Undo and Redo step through your edits. Use MIDI Learn on a control to map it to a hardware knob or fader.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Match levels with Auto Gain before judging A against B."
+    },
+    {
+      "id": "resize-and-presets",
+      "title": "Resizing and the 24 factory presets",
+      "body": "Drag the handle at the bottom right to resize from 50% to 200%, or double-click it to return to 100%. Open the Size menu and choose Set Current Size as Default to use this size for future windows. Full Screen fills the display for detailed work. Mr. Fab-pi ships with 24 factory presets: 6 for mastering, 6 for vocals, 4 for drums, 2 for bass, 3 for guitars, 2 for keys and 1 default. Load one close to your source, then adjust by ear and save your own versions as user presets.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Start from the closest preset and change only one band at a time."
+    }
+  ]
+}
