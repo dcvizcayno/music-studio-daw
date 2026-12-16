@@ -7,6 +7,7 @@
 #include <ms/dsp/MrMachinist.h>
 #include <ms/dsp/MrBoss.h>
 #include <ms/dsp/MrFabPi.h>
+#include <ms/dsp/MrSoother.h>
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
@@ -4674,6 +4675,586 @@ TEST_CASE ("Mr Fab-pi engine integration: exact PDC in all modes, live and offli
         INFO ("late difference " << lateDiff);
         CHECK (lateDiff > 0.05f);
         CHECK (rSweep.peak() < 4.0f);
+        } ();
+    }
+
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Mr Soother engine integration: exact PDC, bypass null, external key ducking and disconnected-key safety, block-size independence, audition exclusion", "[player][soother]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("ms-soother-engine-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+
+    auto writeWav = [&folder] (const juce::String& name, const std::vector<float>& samples)
+    {
+        const auto file = folder.getChildFile (name);
+        const int frames = static_cast<int> (samples.size());
+        juce::AudioBuffer<float> buf (2, frames);
+        for (int i = 0; i < frames; ++i)
+        {
+            buf.setSample (0, i, samples[static_cast<size_t> (i)]);
+            buf.setSample (1, i, samples[static_cast<size_t> (i)]);
+        }
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat fmt;
+        auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+        return file.getFullPathName().toStdString();
+    };
+    auto sineVec = [] (double seconds, double freq, float amp, double from = 0.0, double to = -1.0)
+    {
+        std::vector<float> v (static_cast<size_t> (seconds * sr), 0.0f);
+        const size_t a = static_cast<size_t> (from * sr), b = to < 0.0 ? v.size() : std::min (v.size(), static_cast<size_t> (to * sr));
+        for (size_t i = a; i < b; ++i)
+            v[i] = amp * std::sin (2.0f * juce::MathConstants<float>::pi * static_cast<float> (freq) * static_cast<float> (i) / static_cast<float> (sr));
+        return v;
+    };
+    auto noiseVec = [] (double seconds, float amp, std::uint32_t seed)
+    {
+        std::vector<float> v (static_cast<size_t> (seconds * sr), 0.0f);
+        std::uint32_t s = seed;
+        for (auto& x : v)
+        {
+            s = s * 1664525u + 1013904223u;
+            x = amp * (static_cast<float> (s >> 8) / 8388608.0f - 1.0f);
+        }
+        return v;
+    };
+    auto plus = [] (std::vector<float> a, const std::vector<float>& b)
+    {
+        for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+            a[i] += b[i];
+        return a;
+    };
+
+    // A tonal program (a prominent 3.15 kHz partial over a faint bed), a flat noise pad, a lead-like key and a click.
+    const auto toneWav = writeWav ("tone_3k15.wav", plus (sineVec (4.0, 3150.0, 0.2f), noiseVec (4.0, 0.004f, 5u)));
+    const auto padWav = writeWav ("pad_noise.wav", noiseVec (4.0, 0.05f, 9u));
+    const auto keyWav = writeWav ("key_lead.wav", plus (sineVec (4.0, 1150.0, 0.5f, 0.35, 2.4), sineVec (4.0, 2600.0, 0.4f, 0.35, 2.4)));
+    std::vector<float> click (static_cast<size_t> (2.0 * sr), 0.0f);
+    const size_t clickAt = 4800;
+    click[clickAt] = 0.5f;
+    const auto clickWav = writeWav ("click.wav", click);
+
+    auto channelSong = [] ()
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (3);
+        for (auto& ch : song.mixer)
+            ch.volume = 1.0f;
+        return song;
+    };
+    auto addSoother = [] (model::Project& song, int channel)
+    {
+        const auto id = song.addEffect (channel, "mrSoother");
+        REQUIRE (id != model::invalidId);
+        return id;
+    };
+    // Strong, simple settings: the prominent partial is cut by the full 12 dB allowed.
+    auto strong = [] (model::Project& song, model::Id id)
+    {
+        auto& fx = *song.findEffect (id);
+        for (const char* band : { "b01_enabled", "b02_enabled" })
+            fx.params[band] = 0.0f;
+        fx.params["depth"] = 100.0f;
+        fx.params["detail"] = 60.0f;
+        fx.params["maxCutDb"] = 12.0f;
+        fx.params["mix"] = 100.0f;
+        fx.params["lowHz"] = 200.0f;
+        fx.params["highHz"] = 8000.0f;
+    };
+    auto maxAbsDiff = [] (const Render& a, const Render& b, size_t from = 0, size_t shiftA = 0)
+    {
+        // a is delayed by shiftA samples relative to b.
+        float m = 0.0f;
+        for (size_t i = std::max (from, shiftA); i < std::min (a.left.size(), b.left.size() + shiftA); ++i)
+            m = std::max ({ m, std::fabs (a.left[i] - b.left[i - shiftA]), std::fabs (a.right[i] - b.right[i - shiftA]) });
+        return m;
+    };
+    auto peakIdx = [] (const Render& r)
+    {
+        size_t best = 0;
+        float bestAbs = 0.0f;
+        for (size_t i = 0; i < r.left.size(); ++i)
+            if (std::fabs (r.left[i]) > bestAbs)
+            {
+                bestAbs = std::fabs (r.left[i]);
+                best = i;
+            }
+        return best;
+    };
+    auto rmsRange = [] (const std::vector<float>& v, size_t from, size_t to)
+    {
+        double sum = 0.0;
+        for (size_t i = from; i < std::min (to, v.size()); ++i)
+            sum += static_cast<double> (v[i]) * static_cast<double> (v[i]);
+        return static_cast<float> (std::sqrt (sum / static_cast<double> (std::max<size_t> (1, to - from))));
+    };
+    // Magnitude of the component at f over whole cycles starting at `from`.
+    auto toneMag = [] (const std::vector<float>& v, double f, size_t from, double seconds)
+    {
+        const double cycles = std::floor (seconds * f);
+        const size_t count = static_cast<size_t> (std::llround (cycles * sr / f));
+        double re = 0.0, im = 0.0;
+        for (size_t i = from; i < from + count && i < v.size(); ++i)
+        {
+            const double ph = 2.0 * 3.14159265358979323846 * f * static_cast<double> (i) / sr;
+            re += static_cast<double> (v[i]) * std::cos (ph);
+            im -= static_cast<double> (v[i]) * std::sin (ph);
+        }
+        return std::sqrt (re * re + im * im);
+    };
+    auto dbRatio = [] (double a, double b) { return 20.0 * std::log10 (std::max (1.0e-12, a) / std::max (1.0e-12, b)); };
+
+    struct PathCase { const char* name; float quality; float phase; float lowLatency; int latency; };
+    const PathCase paths[] {
+        { "Normal, Minimum", 0.0f, 0.0f, 0.0f, 1024 },
+        { "High, Linear", 1.0f, 1.0f, 0.0f, 1024 },
+        { "Ultra, Minimum", 2.0f, 0.0f, 0.0f, 1024 },
+        { "Low-latency tracking", 0.0f, 0.0f, 1.0f, 0 } };
+
+    SECTION ("live render reports the exact delay of each path; telemetry is live; host bypass is an exact null against no effect")
+    {
+        [&] ()
+        {
+        auto dry = channelSong();
+        const auto t = dry.addTrack ("Tone", model::TrackKind::audio);
+        dry.findTrack (t)->mixerChannel = 1;
+        dry.addAudioClip (t, toneWav, 0.0, 8.0);
+        engine::ProjectPlayer plain;
+        plain.prepare (sr, block);
+        plain.setProject (dry);
+        CHECK (plain.channelLatencySamples (1) == 0);
+        plain.play();
+        const auto rDry = render (plain, static_cast<int> (1.5 * sr / block));
+        REQUIRE (rDry.finite());
+        CHECK (rDry.peak() > 0.15f);
+
+        for (const auto& m : paths)
+        {
+            INFO (m.name);
+            auto withFx = dry;
+            const auto fxId = addSoother (withFx, 1);
+            strong (withFx, fxId);
+            auto& fx = *withFx.findEffect (fxId);
+            fx.params["quality"] = m.quality;
+            fx.params["phase"] = m.phase;
+            fx.params["lowLatency"] = m.lowLatency;
+
+            engine::ProjectPlayer active;
+            active.prepare (sr, block);
+            active.setProject (withFx);
+            CHECK (active.channelLatencySamples (1) == m.latency);
+            CHECK (active.outputLatencySamples() == m.latency);
+            active.play();
+            const auto rActive = render (active, static_cast<int> (1.5 * sr / block));
+            REQUIRE (rActive.finite());
+            CHECK_FALSE (active.latencyChanged());   // the delay the player reported is the delay it kept
+
+            // Really processed: the prominent partial is cut by at least 3 dB once the cut has settled.
+            const size_t from = static_cast<size_t> (1.0 * sr);
+            const double cut = dbRatio (toneMag (rActive.left, 3150.0, from + static_cast<size_t> (m.latency), 0.3), toneMag (rDry.left, 3150.0, from, 0.3));
+            INFO ("3.15 kHz partial: " << cut << " dB");
+            CHECK (cut <= -3.0);
+
+            const auto* running = active.builtInEffect (fxId);
+            REQUIRE (running != nullptr);
+            const auto tel = dsp::mrSoother::readTelemetry (*running);
+            CHECK (tel.latencySamples == m.latency);
+            CHECK (tel.activeLowLatency == (m.lowLatency > 0.5f));
+            CHECK (tel.peakDbL > -30.0f);
+            CHECK (tel.deepestCutDb > 3.0f);
+            CHECK (tel.keyStatus == dsp::mrSoother::KeyStatus::internal);
+
+            // Host bypass: no latency, exact dry signal.
+            withFx.findEffect (fxId)->bypassed = true;
+            engine::ProjectPlayer bypassed;
+            bypassed.prepare (sr, block);
+            bypassed.setProject (withFx);
+            CHECK (bypassed.channelLatencySamples (1) == 0);
+            CHECK (bypassed.outputLatencySamples() == 0);
+            bypassed.play();
+            const auto rBypass = render (bypassed, static_cast<int> (1.5 * sr / block));
+            REQUIRE (rBypass.finite());
+            const float nullPeak = maxAbsDiff (rBypass, rDry);
+            INFO ("host bypass null peak " << nullPeak);
+            CHECK (nullPeak < 3.2e-6f);   // below -110 dBFS
+        }
+        } ();
+    }
+
+    SECTION ("Depth 0 and Mix 0 null against the PDC-aligned dry below -100 dBFS on every path")
+    {
+        [&] ()
+        {
+        auto base = channelSong();
+        const auto t = base.addTrack ("Tone", model::TrackKind::audio);
+        base.findTrack (t)->mixerChannel = 1;
+        base.addAudioClip (t, toneWav, 0.0, 8.0);
+        engine::ProjectPlayer plain;
+        plain.prepare (sr, block);
+        plain.setProject (base);
+        plain.play();
+        const auto rDry = render (plain, static_cast<int> (1.0 * sr / block));
+        REQUIRE (rDry.finite());
+
+        for (const auto& m : paths)
+            for (const bool useMix : { false, true })
+            {
+                INFO (m.name << (useMix ? ", Mix 0" : ", Depth 0"));
+                auto song = base;
+                const auto fxId = addSoother (song, 1);
+                strong (song, fxId);
+                auto& fx = *song.findEffect (fxId);
+                fx.params["quality"] = m.quality;
+                fx.params["phase"] = m.phase;
+                fx.params["lowLatency"] = m.lowLatency;
+                fx.params[useMix ? "mix" : "depth"] = 0.0f;
+                engine::ProjectPlayer player;
+                player.prepare (sr, block);
+                player.setProject (song);
+                CHECK (player.channelLatencySamples (1) == m.latency);
+                player.play();
+                const auto r = render (player, static_cast<int> (1.0 * sr / block));
+                REQUIRE (r.finite());
+                const float nullPeak = maxAbsDiff (r, rDry, 4096, static_cast<size_t> (m.latency));
+                INFO ("null peak " << nullPeak);
+                CHECK (nullPeak < 1.0e-5f);
+            }
+        } ();
+    }
+
+    SECTION ("other channels are delayed by the Soother latency so a click stays aligned on every path")
+    {
+        [&] ()
+        {
+        for (const auto& m : paths)
+        {
+            INFO (m.name);
+            auto song = channelSong();
+            const auto t1 = song.addTrack ("Through", model::TrackKind::audio);
+            const auto t2 = song.addTrack ("Parallel", model::TrackKind::audio);
+            song.findTrack (t1)->mixerChannel = 1;
+            song.findTrack (t2)->mixerChannel = 2;
+            song.addAudioClip (t1, clickWav, 0.0, 4.0);
+            song.addAudioClip (t2, clickWav, 0.0, 4.0);
+            const auto fxId = addSoother (song, 1);
+            auto& fx = *song.findEffect (fxId);
+            fx.params["depth"] = 0.0f;   // nothing is cut: the path is the delayed dry signal
+            fx.params["quality"] = m.quality;
+            fx.params["phase"] = m.phase;
+            fx.params["lowLatency"] = m.lowLatency;
+
+            auto peakFor = [&] (bool muteThrough)
+            {
+                auto s = song;
+                s.mixer[1].muted = muteThrough;
+                s.mixer[2].muted = ! muteThrough;
+                engine::ProjectPlayer player;
+                player.prepare (sr, block);
+                player.setProject (s);
+                CHECK (player.channelLatencySamples (1) == m.latency);
+                CHECK (player.outputLatencySamples() == m.latency);
+                player.play();
+                const auto r = render (player, static_cast<int> (0.5 * sr / block));
+                REQUIRE (r.finite());
+                REQUIRE (r.peak() > 0.05f);
+                return peakIdx (r);
+            };
+            const auto through = peakFor (false);
+            const auto parallel = peakFor (true);
+            INFO ("through " << through << " parallel " << parallel);
+            CHECK (through == parallel);
+            CHECK (through == clickAt + static_cast<size_t> (m.latency));
+        }
+        } ();
+    }
+
+    SECTION ("small and large block sizes render the same audio")
+    {
+        [&] ()
+        {
+        for (const auto& m : { paths[0], paths[1], paths[3] })
+        {
+            INFO (m.name);
+            auto song = channelSong();
+            const auto t = song.addTrack ("Tone", model::TrackKind::audio);
+            song.findTrack (t)->mixerChannel = 1;
+            song.addAudioClip (t, toneWav, 0.0, 8.0);
+            const auto fxId = addSoother (song, 1);
+            strong (song, fxId);
+            auto& fx = *song.findEffect (fxId);
+            fx.params["quality"] = m.quality;
+            fx.params["phase"] = m.phase;
+            fx.params["lowLatency"] = m.lowLatency;
+
+            const int totalSamples = 65536;
+            auto renderWith = [&] (int blockLen)
+            {
+                engine::ProjectPlayer player;
+                player.prepare (sr, 512);
+                player.setProject (song);
+                player.play();
+                return render (player, totalSamples / blockLen, blockLen);
+            };
+            const auto rt = renderWith (64);
+            const auto off = renderWith (512);
+            REQUIRE (rt.finite());
+            REQUIRE (off.finite());
+            CHECK (rt.peak() > 0.05f);
+            CHECK (maxAbsDiff (rt, off) < 3.2e-5f);   // below -90 dBFS
+        }
+        } ();
+    }
+
+    SECTION ("an external key ducks the program where the key is; a disconnected, silent or absent key never does")
+    {
+        [&] ()
+        {
+        auto build = [&] (bool withProgram, int keyChannel, bool keyHasAudio = true)
+        {
+            model::Project song;
+            song.bpm = 120.0;
+            song.mixer.resize (3);
+            for (auto& ch : song.mixer)
+                ch.volume = 1.0f;
+            song.mixer[2].muted = true;   // the key is silent on the master but still feeds the key tap
+            const auto tPad = song.addTrack ("Pad", model::TrackKind::audio);
+            const auto tKey = song.addTrack ("Key", model::TrackKind::audio);
+            song.findTrack (tPad)->mixerChannel = 1;
+            song.findTrack (tKey)->mixerChannel = 2;
+            if (withProgram)
+                song.addAudioClip (tPad, padWav, 0.0, 6.0);
+            if (keyHasAudio)
+                song.addAudioClip (tKey, keyWav, 0.0, 6.0);
+            const auto fxId = addSoother (song, 1);
+            strong (song, fxId);
+            auto& fx = *song.findEffect (fxId);
+            fx.params["keyMode"] = 1.0f;
+            fx.params["mode"] = 1.0f;
+            fx.params["detail"] = 40.0f;
+            fx.params["attackMs"] = 5.0f;
+            fx.params["releaseMs"] = 100.0f;
+            fx.sidechain = keyChannel;
+            return std::make_pair (song, fxId);
+        };
+        auto renderSeconds = [&] (const model::Project& song, double seconds, std::vector<const dsp::Effect*>* tap = nullptr, model::Id id = model::invalidId)
+        {
+            engine::ProjectPlayer player;
+            player.prepare (sr, block);
+            player.setProject (song);
+            player.play();
+            auto r = render (player, static_cast<int> (seconds * sr / block));
+            if (tap != nullptr)
+                tap->push_back (player.builtInEffect (id));
+            return r;
+        };
+        const size_t lat = 1024;
+
+        // The pad on its own: the reference (no effect).
+        auto noFx = build (true, 2).first;
+        noFx.mixer[1].effects.clear();
+        const auto rPlain = renderSeconds (noFx, 2.0);
+        REQUIRE (rPlain.finite());
+
+        // Connected to the key track: ducked at the key's partials, protected elsewhere, recovered after the key.
+        {
+            auto [song, fxId] = build (true, 2);
+            engine::ProjectPlayer player;
+            player.prepare (sr, block);
+            player.setProject (song);
+            player.play();
+            const auto r = render (player, static_cast<int> (1.7 * sr / block));
+            REQUIRE (r.finite());
+            const auto* running = player.builtInEffect (fxId);
+            REQUIRE (running != nullptr);
+            const auto tel = dsp::mrSoother::readTelemetry (*running);
+            CHECK (tel.keyStatus == dsp::mrSoother::KeyStatus::connectedActive);   // the key plays until 2.4 s
+            CHECK (tel.deepestCutDb > 1.0f);
+            const size_t from = static_cast<size_t> (1.0 * sr);
+            const double duck1150 = dbRatio (toneMag (r.left, 1150.0, from + lat, 0.4), toneMag (rPlain.left, 1150.0, from, 0.4));
+            const double duck2600 = dbRatio (toneMag (r.left, 2600.0, from + lat, 0.4), toneMag (rPlain.left, 2600.0, from, 0.4));
+            const double keep5200 = dbRatio (toneMag (r.left, 5200.0, from + lat, 0.4), toneMag (rPlain.left, 5200.0, from, 0.4));
+            INFO ("ducking at 1150 Hz " << duck1150 << " dB, 2600 Hz " << duck2600 << " dB, protected 5200 Hz " << keep5200 << " dB");
+            CHECK (duck1150 <= -1.5);
+            CHECK (duck2600 <= -1.0);
+            CHECK (keep5200 >= -0.5);
+        }
+
+        // Disconnected: a request for an external key with no key route is Missing and never self-keys: an exact null.
+        {
+            auto [song, fxId] = build (true, -1);
+            engine::ProjectPlayer player;
+            player.prepare (sr, block);
+            player.setProject (song);
+            player.play();
+            const auto r = render (player, static_cast<int> (2.0 * sr / block));
+            REQUIRE (r.finite());
+            const auto* running = player.builtInEffect (fxId);
+            REQUIRE (running != nullptr);
+            CHECK (dsp::mrSoother::readTelemetry (*running).keyStatus == dsp::mrSoother::KeyStatus::missing);
+            const float nullPeak = maxAbsDiff (r, rPlain, 4096, lat);
+            INFO ("disconnected key null " << nullPeak);
+            CHECK (nullPeak < 1.0e-5f);
+        }
+
+        // Connected to a track that carries no audio: silent key, no cut.
+        {
+            auto [song, fxId] = build (true, 2, false);
+            engine::ProjectPlayer player;
+            player.prepare (sr, block);
+            player.setProject (song);
+            player.play();
+            const auto r = render (player, static_cast<int> (1.5 * sr / block));
+            REQUIRE (r.finite());
+            const auto* running = player.builtInEffect (fxId);
+            REQUIRE (running != nullptr);
+            CHECK (dsp::mrSoother::readTelemetry (*running).keyStatus == dsp::mrSoother::KeyStatus::connectedSilent);
+            CHECK (maxAbsDiff (r, rPlain, 4096, lat) < 1.0e-5f);
+        }
+
+        // A key route that loops back (the effect's own channel) or that no longer exists (a deleted track) is refused:
+        // the effect is Missing, never self-keys, and the program passes through as an exact null.
+        for (const int badKey : { 1, 7 })
+        {
+            auto [song, fxId] = build (true, badKey);
+            INFO ("key route " << badKey);
+            engine::ProjectPlayer player;
+            player.prepare (sr, block);
+            player.setProject (song);
+            player.play();
+            const auto r = render (player, static_cast<int> (2.0 * sr / block));
+            REQUIRE (r.finite());
+            const auto* running = player.builtInEffect (fxId);
+            REQUIRE (running != nullptr);
+            CHECK (dsp::mrSoother::readTelemetry (*running).keyStatus == dsp::mrSoother::KeyStatus::missing);
+            CHECK (maxAbsDiff (r, rPlain, 4096, lat) < 1.0e-5f);
+        }
+
+        // A silent program with a loud key: the output stays silent (the key never leaks into the program).
+        {
+            auto [song, fxId] = build (false, 2);
+            engine::ProjectPlayer player;
+            player.prepare (sr, block);
+            player.setProject (song);
+            player.play();
+            const auto r = render (player, static_cast<int> (1.5 * sr / block));
+            REQUIRE (r.finite());
+            CHECK (r.peak() < 1.0e-6f);
+        }
+        } ();
+    }
+
+    SECTION ("an automation sweep of Mix keeps the latency constant and changes only the sound")
+    {
+        [&] ()
+        {
+        auto swept = channelSong();
+        const auto t = swept.addTrack ("Tone", model::TrackKind::audio);
+        swept.findTrack (t)->mixerChannel = 1;
+        swept.addAudioClip (t, toneWav, 0.0, 8.0);
+        const auto fxId = addSoother (swept, 1);
+        strong (swept, fxId);
+        swept.findEffect (fxId)->params["mix"] = 0.0f;
+        auto still = swept;   // the same song with Mix fixed at 0 %
+        const auto laneId = swept.addAutomationLane (model::AutomationTarget::effectParam, 1, fxId, "mix");
+        REQUIRE (laneId != model::invalidId);
+        auto* lane = swept.findLane (laneId);
+        lane->setPoint ({ 0.0, 0.0f });   // lane values are the parameter's own units: 0 %, then up to 100 %
+        lane->setPoint ({ 1.0, 0.0f });
+        lane->setPoint ({ 3.0, 100.0f });
+
+        auto renderSong = [&] (const model::Project& s, int blockLen, int* latency = nullptr)
+        {
+            engine::ProjectPlayer player;
+            player.prepare (sr, 512);
+            player.setProject (s);
+            if (latency != nullptr)
+                *latency = player.outputLatencySamples();
+            player.play();
+            const auto r = render (player, static_cast<int> (2.0 * sr / blockLen), blockLen);
+            CHECK_FALSE (player.latencyChanged());
+            CHECK (player.outputLatencySamples() == 1024);
+            return r;
+        };
+        int latency = 0;
+        const auto rSweep = renderSong (swept, 128, &latency);
+        const auto rStill = renderSong (still, 128);
+        CHECK (latency == 1024);
+        REQUIRE (rSweep.finite());
+        REQUIRE (rStill.finite());
+        float earlyDiff = 0.0f;
+        for (size_t i = 0; i < static_cast<size_t> (0.45 * sr); ++i)
+            earlyDiff = std::max (earlyDiff, std::fabs (rSweep.left[i] - rStill.left[i]));
+        CHECK (earlyDiff < 1.0e-4f);
+        float lateDiff = 0.0f;
+        for (size_t i = static_cast<size_t> (1.7 * sr); i < rSweep.left.size(); ++i)
+            lateDiff = std::max (lateDiff, std::fabs (rSweep.left[i] - rStill.left[i]));
+        INFO ("late difference " << lateDiff);
+        CHECK (lateDiff > 0.05f);
+        CHECK (rSweep.peak() < 4.0f);
+        } ();
+    }
+
+    SECTION ("live auditions never reach a fresh render (offline export, freeze, stems) or the saved state")
+    {
+        [&] ()
+        {
+        auto song = channelSong();
+        const auto t = song.addTrack ("Tone", model::TrackKind::audio);
+        song.findTrack (t)->mixerChannel = 1;
+        song.addAudioClip (t, toneWav, 0.0, 8.0);
+        const auto fxId = addSoother (song, 1);
+        strong (song, fxId);
+
+        engine::ProjectPlayer normal;
+        normal.prepare (sr, block);
+        normal.setProject (song);
+        normal.play();
+        const auto rNormal = render (normal, static_cast<int> (1.2 * sr / block));
+        REQUIRE (rNormal.finite());
+
+        // A live player with Delta engaged: the audition is audible there...
+        engine::ProjectPlayer live;
+        live.prepare (sr, block);
+        live.setProject (song);
+        auto* running = const_cast<dsp::Effect*> (live.builtInEffect (fxId));
+        REQUIRE (running != nullptr);
+        const auto savedBefore = running->saveState();
+        dsp::mrSoother::setAuditionMode (*running, dsp::mrSoother::AuditionMode::delta);
+        live.play();
+        const auto rLive = render (live, static_cast<int> (1.2 * sr / block));
+        REQUIRE (rLive.finite());
+        CHECK (dsp::mrSoother::auditionMode (*running) == dsp::mrSoother::AuditionMode::delta);
+        CHECK (maxAbsDiff (rLive, rNormal) > 0.05f);
+        // Delta plays what was removed (the 12 dB cut of the partial), so it is far from the normal output.
+        CHECK (rmsRange (rLive.left, static_cast<size_t> (0.8 * sr), static_cast<size_t> (1.1 * sr))
+               > 1.5f * rmsRange (rNormal.left, static_cast<size_t> (0.8 * sr), static_cast<size_t> (1.1 * sr)));
+        // ...but it is not part of the effect's saved state...
+        CHECK (running->saveState() == savedBefore);
+
+        // ...and a render that starts from the same project (offline export, freeze, stems) is the normal sound.
+        engine::ProjectPlayer exported;
+        exported.prepare (sr, 8192);
+        exported.setProject (song);
+        const auto* exportFx = exported.builtInEffect (fxId);
+        REQUIRE (exportFx != nullptr);
+        CHECK (dsp::mrSoother::auditionMode (*exportFx) == dsp::mrSoother::AuditionMode::normal);
+        exported.play();
+        const auto rExport = render (exported, static_cast<int> (1.2 * sr / 8192) + 1, 8192);
+        REQUIRE (rExport.finite());
+        float worst = 0.0f;
+        for (size_t i = 0; i < rNormal.left.size(); ++i)
+            worst = std::max (worst, std::fabs (rExport.left[i] - rNormal.left[i]));
+        INFO ("export versus normal live render: " << worst);
+        CHECK (worst < 3.2e-5f);
         } ();
     }
 

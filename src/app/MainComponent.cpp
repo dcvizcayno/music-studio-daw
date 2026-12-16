@@ -49,6 +49,7 @@
 #include "views/MrMachinistView.h"
 #include "views/MrBossView.h"
 #include "views/MrFabPiView.h"
+#include "views/MrSootherView.h"
 #include "views/MrGranularView.h"
 #include "views/MrSpectralDelayView.h"
 #include "views/MrVocalRiderView.h"
@@ -3036,7 +3037,105 @@ namespace ms::app
             setLook (lookBeforeFab, false);
             song.mixer[1].effects = savedEffects;
             studio.changed();
-        }        // The co-producer: first its empty state, then a scripted demo. The edits in the demo
+        }
+
+        // Mr. Soother (ADR-0193): the Spectrum Desk as a child so the capture includes it. Five looks at 100%, 75% and the
+        // compact 50% header, the Preset Studio drawer, the Mastering Monitor, eight overlapping bands, a missing external
+        // key ("Choose a key"), bypassed and the Help guide.
+        {
+            auto& song = studio.project();
+            const auto savedEffects = song.mixer[1].effects;
+            const auto sooId = song.addEffect (1, "mrSoother");
+            auto setSoo = [&] (const juce::String& id, float v)
+            {
+                if (auto* fx = studio.project().findEffect (sooId))
+                    fx->params[id.toStdString()] = v;
+            };
+            auto setSooBand = [&] (int band, int shape, float freq, float sens, float q, float slope)
+            {
+                const juce::String pre = "b" + juce::String (band).paddedLeft ('0', 2) + "_";
+                setSoo (pre + "enabled", 1.0f);
+                setSoo (pre + "shape", static_cast<float> (shape));
+                setSoo (pre + "freq", freq);
+                setSoo (pre + "sens", sens);
+                setSoo (pre + "q", q);
+                setSoo (pre + "slope", slope);
+            };
+            auto shootSoo = [&] (const juce::String& name, float scale, int selected, bool drawer, bool monitor, bool tilt, int keyOverride)
+            {
+                MrSootherView view (studio, sooId);
+                view.setReducedMotion (true);
+                view.setPreviewTelemetry (true);
+                if (keyOverride >= 0)
+                    view.setPreviewKeyStatus (static_cast<dsp::mrSoother::KeyStatus> (keyOverride));
+                view.setPresetStudioOpen (drawer);
+                view.setMonitorView (monitor);
+                view.setTiltDrawerOpen (tilt);
+                view.setSize (juce::roundToInt (static_cast<float> (MrSootherView::baseWidth) * scale),
+                              juce::roundToInt (static_cast<float> (MrSootherView::baseHeight) * scale));
+                view.selectBand (selected);
+                addAndMakeVisible (view);
+                view.setTopLeftPosition (24, 24);
+                view.toFront (false);
+                shoot (name);
+                removeChildComponent (&view);
+            };
+
+            const auto lookBeforeSoo = currentLook().id;
+            setSooBand (1, 0, 4800.0f, 5.0f, 1.35f, 12.0f);
+            setSooBand (2, 0, 7200.0f, 3.0f, 1.7f, 12.0f);
+            setSooBand (3, 1, 220.0f, 2.0f, 1.0f, 18.0f);
+            setSoo ("depth", 62.0f);
+            for (const char* lookId : { "studio-night", "paper-atelier", "high-contrast", "sea-glass", "linen" })
+            {
+                setLook (lookId, false);
+                shootSoo (juce::String ("mr-soother-100-") + lookId, 1.0f, 0, false, false, false, -1);
+            }
+            setLook ("studio-night", false);
+            shootSoo ("mr-soother-75-studio-night", 0.75f, 0, false, false, false, -1);
+            for (const char* lookId : { "studio-night", "paper-atelier" })
+            {
+                setLook (lookId, false);
+                shootSoo (juce::String ("mr-soother-50-compact-") + lookId, 0.5f, 0, false, false, false, -1);
+            }
+            setLook ("studio-night", false);
+            shootSoo ("mr-soother-drawer-studio-night", 1.0f, 0, true, false, false, -1);
+            shootSoo ("mr-soother-monitor-studio-night", 1.0f, 0, false, true, false, -1);
+            shootSoo ("mr-soother-tilt-studio-night", 1.0f, 0, false, false, true, -1);
+            {
+                const float f8[] { 900.0f, 1150.0f, 1400.0f, 1750.0f, 2150.0f, 2700.0f, 3400.0f, 4300.0f };
+                const float s8[] { 4.0f, -3.0f, 6.0f, 2.0f, 8.0f, -5.0f, 3.0f, 7.0f };
+                for (int b = 0; b < 8; ++b)
+                    setSooBand (b + 1, b % 3 == 2 ? 5 : 0, f8[b], s8[b], 1.0f + 0.4f * static_cast<float> (b % 4), 12.0f);
+                shootSoo ("mr-soother-8-bands-studio-night", 1.0f, 4, false, false, false, -1);
+                setSooBand (1, 0, 4800.0f, 5.0f, 1.35f, 12.0f);
+                setSooBand (2, 0, 7200.0f, 3.0f, 1.7f, 12.0f);
+                for (int b = 3; b <= 8; ++b)
+                    setSoo ("b" + juce::String (b).paddedLeft ('0', 2) + "_enabled", 0.0f);
+            }
+            setSoo ("keyMode", 1.0f);
+            shootSoo ("mr-soother-missing-key-studio-night", 1.0f, 0, false, false, false, static_cast<int> (dsp::mrSoother::KeyStatus::missing));
+            setSoo ("keyMode", 0.0f);
+            if (auto* fx = studio.project().findEffect (sooId))
+                fx->bypassed = true;
+            shootSoo ("mr-soother-bypassed-studio-night", 1.0f, 0, false, false, false, -1);
+            if (auto* fx = studio.project().findEffect (sooId))
+                fx->bypassed = false;
+
+            if (auto help = MrSootherView::createHelpContent (720, 640))
+            {
+                addAndMakeVisible (*help);
+                help->setTopLeftPosition (24, 24);
+                shoot ("mr-soother-help-studio-night");
+                removeChildComponent (help.get());
+            }
+
+            setLook (lookBeforeSoo, false);
+            song.mixer[1].effects = savedEffects;
+            studio.changed();
+        }
+
+        // The co-producer: first its empty state, then a scripted demo. The edits in the demo
         // are real tool calls on the song; the reply text is illustrative, not live model output.
         showDock (Dock::rack);
         assistantVisible = false;

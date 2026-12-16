@@ -6,6 +6,7 @@
 #include "MrMachinistView.h"
 #include "MrBossView.h"
 #include "MrFabPiView.h"
+#include "MrSootherView.h"
 #include "MrComperoView.h"
 #include "MrDenoiseView.h"
 #include "MrDiodeCrushView.h"
@@ -398,6 +399,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrBossView> (studio, effectId));
         else if (*type == dsp::EffectType::mrFabPi)
             makeScalable (std::make_unique<MrFabPiView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrSoother)
+            makeScalable (std::make_unique<MrSootherView> (studio, effectId));
         else if (*type == dsp::EffectType::mrBritie)
             makeScalable (std::make_unique<MrBritieView> (studio, effectId));
         else if (*type == dsp::EffectType::mrDiodeCrush)

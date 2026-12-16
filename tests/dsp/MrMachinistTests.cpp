@@ -198,7 +198,7 @@ namespace
 // =================================================================================================
 TEST_CASE ("Mr Machinist T01 registry, 7-param contract, aliases and Mr Tape left untouched", "[dsp][mrMachinist][machinist]")
 {
-    CHECK (allEffectTypes.size() == 45);
+    CHECK (allEffectTypes.size() == 46);
     CHECK (std::string (toString (EffectType::mrMachinist)) == "mrMachinist");
     CHECK (std::string (displayName (EffectType::mrMachinist)) == "Mr Machinist");
     CHECK_FALSE (std::string (describe (EffectType::mrMachinist)).empty());

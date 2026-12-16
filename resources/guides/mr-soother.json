@@ -1,0 +1,72 @@
+{
+  "id": "mr-soother",
+  "title": "Mr. Soother: adaptive resonance control",
+  "summary": "Finds the frequencies that stick out, cuts them only while they do, and lets go when they pass. Eight short steps from the Spectrum Desk to harsh vocals, guitars, sidechain ducking and mastering.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "overview-views",
+      "title": "What Mr. Soother does and its three views",
+      "body": "Mr. Soother listens for frequencies that stand out from the sound around them and pulls them down only while they stand out. Depth sets how strongly, Detail goes from broad balancing to narrow cuts, and Max Cut caps the reduction. The Spectrum Desk is the main editor. The Preset Studio drawer opens a searchable list of 44 factory sounds, and the Mastering Monitor adds an output meter, peak and clip readout, deepest cut and a 6 second history. Switching views never changes the sound.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Start from Mic edge on a vocal, or Clean reference to hear the unprocessed sound."
+    },
+    {
+      "id": "bands-window-tilt",
+      "title": "Sensitivity bands, window and frequency tilts",
+      "body": "The plot shows where Mr. Soother is more or less sensitive, not an EQ curve. Raising a band node makes that area react sooner and never boosts the audio. Add up to 8 bands (double-click the plot) as Bell, Shelf, Cut, Band Pass, Band Reject or Tilt shapes, each with its own Q, slope and focus. The window ends set the range that is listened to. The Low and High tilts shift Detail, attack and release between the low and high ends, so lows can stay broad and slow while highs stay sharp and quick.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click empty plot to add a band. Select a band to see its shape, Q, slope and focus."
+    },
+    {
+      "id": "stereo-focus-listen",
+      "title": "Stereo, Link, Focus and listening modes",
+      "body": "Process Left/Right or Mid/Side. Link 100% gives both sides the same reduction, 0% treats them separately, and values between blend the two. Focus leans the cut toward Left or Mid (negative) or Right or Side (positive); at either end the other side is left untouched. Delta plays only what is being removed, so lyrics or attacks in it mean you are cutting too much. Key Listen plays the external key, Band Listen plays the range of the selected band. These listening modes are never saved or exported.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use Delta briefly, then switch back to Normal and judge in context."
+    },
+    {
+      "id": "quality-phase-locks",
+      "title": "Quality, phase, Low-Latency Tracking and locks",
+      "body": "Quality is Normal, High or Ultra: higher settings follow fast changes more finely at the cost of CPU. Phase is Minimum (causal, no pre-ringing) or Linear (symmetric, may ring slightly before sharp sounds). Low-Latency Tracking uses a separate path with 0 samples of added delay for recording; it runs Normal and Minimum while on and your earlier choices return when you switch it off. Quality and Low-Latency locks keep those choices when you recall presets. The host is told the exact delay, so tracks stay aligned.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Track with Low-Latency Tracking on, then turn it off for mixing."
+    },
+    {
+      "id": "harsh-vocal",
+      "title": "Workflow: harsh vocal with Mic edge (R01)",
+      "body": "First fix edits and clip gain. Load Mic edge (R01) on the vocal, ideally before heavy compression. Raise Depth until the problem is obvious, listen to Delta for a moment, then back off until the words are clear again. If the compressor adds new bite, try the insert after it instead and keep whichever sounds better. Do not stack a strong de-esser on top automatically. If you can recognise whole words in Delta, ease off Depth or lower Max Cut.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Compare at matched loudness. Use Output to balance, not to hide a cut."
+    },
+    {
+      "id": "guitar-bass",
+      "title": "Workflow: acoustic guitar and upright bass (R04, R11)",
+      "body": "Use Close acoustic body (R04) for a boomy soundhole or Upright even notes (R11) for uneven bass notes. Play the problem note, then drag the target onto it and compare short attacks with long sustained notes. If every bass note seems to vanish, narrow the window or lower Depth. Once the notes are even, you may add a low shelf after Mr. Soother for weight, but check headroom afterwards. Keep strum or finger detail by leaving the upper window edge below the bright range.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Loop one loud note and one quiet note while you adjust."
+    },
+    {
+      "id": "sidechain-ducking",
+      "title": "Workflow: vocal and kick sidechain ducking",
+      "body": "Three separate pieces: the source track has a send, Mr. Soother sits on the destination as an insert, and the key picker chooses the source. For Space for lead (R06) key a music bus without drums from the lead vocal. For Kick pocket (R08) key the synth from the kick, which stays on its normal path. Use Key Listen to confirm the source, then turn it off. If it shows Choose a key, no source is picked. If nothing ducks, check the send level and that the key is not muted or silent. If it ducks late, check delay compensation and the send position.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Mute the key send briefly: the cut should relax smoothly back to nothing."
+    },
+    {
+      "id": "mastering",
+      "title": "Workflow: mastering with Transparent finish (M01)",
+      "body": "Fix big tonal problems with corrective EQ first. Then place Transparent finish (M01) either before or after the bus compressor, listen to both, and keep one. Finish with your limiter. Compare a verse and the loudest chorus at matched monitoring level, keep Max Cut modest and Link high, and check mono fold-down and true peaks after limiting. Try Linear against Minimum phase for pre-ringing or image changes. If treatment adds nothing, leave the insert bypassed. The Mastering Monitor shows brief cuts against constant activity.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Watch the deepest cut readout: constant deep cuts mean the mix needs attention."
+    }
+  ]
+}

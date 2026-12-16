@@ -196,7 +196,7 @@ namespace
 // =================================================================================================
 TEST_CASE ("Mr Britie A01 registry, 34-param contract, aliases and constant 48-sample latency", "[dsp][britie][mrBritie]")
 {
-    CHECK (allEffectTypes.size() == 45);
+    CHECK (allEffectTypes.size() == 46);
     CHECK (std::string (toString (EffectType::mrBritie)) == "mrBritie");
     CHECK (std::string (displayName (EffectType::mrBritie)) == "Mr Britie");
     CHECK_FALSE (std::string (describe (EffectType::mrBritie)).empty());
