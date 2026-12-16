@@ -46,6 +46,7 @@
 #include "views/FrequencyView.h"
 #include "views/MrAutoPitchView.h"
 #include "views/MrBritieView.h"
+#include "views/MrMachinistView.h"
 #include "views/MrGranularView.h"
 #include "views/MrSpectralDelayView.h"
 #include "views/MrVocalRiderView.h"
@@ -2818,6 +2819,69 @@ namespace ms::app
             studio.changed();
         }
 
+        // Mr Machinist (ADR-0190): the real editor view as a child so the capture includes it. Looks at 100%,
+        // 75%, the compact arrangement at 50%, active / bypassed / hiss / overload states and the Help page.
+        {
+            auto& song = studio.project();
+            const auto savedEffects = song.mixer[1].effects;
+            const auto machinistId = song.addEffect (1, "mrMachinist");
+            auto setMachinist = [&] (const char* id, float v)
+            {
+                if (auto* fx = studio.project().findEffect (machinistId))
+                    fx->params[id] = v;
+            };
+            auto shootMachinist = [&] (const juce::String& name, float scale, float vuDb, bool overload)
+            {
+                MrMachinistView view (studio, machinistId);
+                view.setSize (juce::roundToInt (static_cast<float> (MrMachinistView::baseWidth) * scale),
+                              juce::roundToInt (static_cast<float> (MrMachinistView::baseHeight) * scale));
+                view.setPreviewTelemetry (vuDb, overload, overload ? 0.9f : 0.4f);
+                addAndMakeVisible (view);
+                view.setTopLeftPosition (24, 24);
+                view.toFront (false);
+                shoot (name);
+                removeChildComponent (&view);
+            };
+
+            const auto lookBeforeMachinist = currentLook().id;
+            setMachinist ("inputDb", 3.0f);
+            setMachinist ("drive", 2.6f);
+            setMachinist ("outputDb", -0.5f);
+            setMachinist ("wowFlutter", 0.12f);
+            setMachinist ("bias", -0.05f);
+            for (const char* lookId : { "studio-night", "paper-atelier", "gallery", "afterglow", "high-contrast" })
+            {
+                setLook (lookId, false);
+                shootMachinist (juce::String ("mr-machinist-100-") + lookId, 1.0f, -2.5f, false);
+            }
+            for (const char* lookId : { "studio-night", "paper-atelier" })
+            {
+                setLook (lookId, false);
+                shootMachinist (juce::String ("mr-machinist-75-") + lookId, 0.75f, -2.5f, false);
+                shootMachinist (juce::String ("mr-machinist-50-compact-") + lookId, 0.5f, -2.5f, false);
+            }
+
+            setLook ("studio-night", false);
+            setMachinist ("noise", 43.0f);
+            setMachinist ("ips", 0.0f);
+            shootMachinist ("mr-machinist-hiss-studio-night", 1.0f, -4.0f, false);
+            shootMachinist ("mr-machinist-overload-studio-night", 1.0f, 2.2f, true);
+            if (auto* fx = studio.project().findEffect (machinistId))
+                fx->bypassed = true;
+            shootMachinist ("mr-machinist-bypassed-studio-night", 1.0f, -20.0f, false);
+
+            if (auto help = MrMachinistView::createHelpContent (720, 640))
+            {
+                addAndMakeVisible (*help);
+                help->setTopLeftPosition (24, 24);
+                shoot ("mr-machinist-help-studio-night");
+                removeChildComponent (help.get());
+            }
+
+            setLook (lookBeforeMachinist, false);
+            song.mixer[1].effects = savedEffects;
+            studio.changed();
+        }
         // The co-producer: first its empty state, then a scripted demo. The edits in the demo
         // are real tool calls on the song; the reply text is illustrative, not live model output.
         showDock (Dock::rack);

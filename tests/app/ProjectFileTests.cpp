@@ -2608,3 +2608,116 @@ TEST_CASE ("Mr Britie settings survive a song save and load; hostile effect para
         CHECK (loaded.mixer[1].effects[1].params.at ("input_db") == Approx (12.0f));
     }
 }
+
+
+TEST_CASE ("Mr Machinist settings survive a song save and load; hostile parameters are bounded; Mr Tape is unchanged", "[songfile][machinist]")
+{
+    CHECK (dsp::effectTypeFromString ("mrMachinist") == dsp::EffectType::mrMachinist);
+    CHECK (dsp::effectTypeFromString ("mr_machinist") == dsp::EffectType::mrMachinist);
+    CHECK (dsp::effectTypeFromString ("native:mr_machinist") == dsp::EffectType::mrMachinist);
+    CHECK (std::string (dsp::toString (dsp::EffectType::mrMachinist)) == "mrMachinist");
+
+    const auto specs = dsp::paramSpecs (dsp::EffectType::mrMachinist);
+    REQUIRE (specs.size() == 7);
+
+    SECTION ("7 parameters, bypass and window size round-trip next to a legacy Mr Tape")
+    {
+        auto original = model::Project::createDemo();
+        REQUIRE (original.mixer.size() >= 3);
+        const auto tapeId = original.addEffect (1, "mrTape");
+        const auto id = original.addEffect (1, "mrMachinist");
+        REQUIRE (tapeId != model::invalidId);
+        REQUIRE (id != model::invalidId);
+
+        auto& tape = *original.findEffect (tapeId);
+        tape.params["speed"] = 0.0f;
+        tape.params["driveDb"] = 9.0f;
+        tape.params["noiseOn"] = 1.0f;
+        tape.params["mix"] = 0.75f;
+        tape.params["outputDb"] = -1.5f;
+
+        auto& fx = *original.findEffect (id);
+        const std::vector<std::pair<const char*, float>> values {
+            { "inputDb", -7.5f }, { "drive", 6.25f }, { "outputDb", 3.5f }, { "ips", 0.0f },
+            { "wowFlutter", 0.375f }, { "noise", 43.0f }, { "bias", -0.4f } };
+        for (const auto& [key, v] : values)
+            fx.params[key] = v;
+        fx.bypassed = true;
+        fx.windowScale = 1.5f;
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+        REQUIRE (loaded.mixer.size() > 1);
+        REQUIRE (loaded.mixer[1].effects.size() >= 2);
+        const auto& lt = loaded.mixer[1].effects[loaded.mixer[1].effects.size() - 2];
+        const auto& lm = loaded.mixer[1].effects.back();
+
+        CHECK (lm.type == "mrMachinist");
+        CHECK (lm.bypassed);
+        CHECK (lm.windowScale == Approx (1.5f));
+        REQUIRE (lm.params.size() == 7);
+        for (const auto& [key, v] : values)
+        {
+            INFO (key);
+            REQUIRE (lm.params.count (key) == 1);
+            CHECK (lm.params.at (key) == Approx (v).margin (1.0e-4));
+        }
+
+        CHECK (lt.type == "mrTape");
+        CHECK_FALSE (lt.bypassed);
+        CHECK (lt.params.at ("speed") == Approx (0.0f));
+        CHECK (lt.params.at ("driveDb") == Approx (9.0f));
+        CHECK (lt.params.at ("noiseOn") == Approx (1.0f));
+        CHECK (lt.params.at ("mix") == Approx (0.75f));
+        CHECK (lt.params.at ("outputDb") == Approx (-1.5f));
+    }
+
+    SECTION ("non-finite and huge values are dropped; out-of-range values are clamped when the effect runs")
+    {
+        const juce::String json = "{\"format\":\"music-studio-song\",\"version\":3,\"nextId\":\"10\",\"bpm\":100,"
+            "\"mixer\":[{\"name\":\"Master\"},{\"name\":\"Ch\",\"effects\":[{\"type\":\"mrMachinist\",\"params\":{"
+            "\"inputDb\":1e308,\"drive\":-1e308,\"outputDb\":1e999,\"ips\":\"x\",\"wowFlutter\":7.5,\"noise\":500,\"bias\":-9.0}}]}]}";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 2);
+        REQUIRE (loaded.mixer[1].effects.size() == 1);
+        const auto& p = loaded.mixer[1].effects[0].params;
+        CHECK (p.count ("inputDb") == 0);
+        CHECK (p.count ("drive") == 0);
+        CHECK (p.count ("outputDb") == 0);
+        CHECK (p.count ("ips") == 0);
+        for (const auto& [k, v] : p)
+            CHECK (std::isfinite (v));
+
+        // Whatever survives the file is bounded by the effect itself.
+        auto fx = dsp::createEffect (dsp::EffectType::mrMachinist);
+        REQUIRE (fx != nullptr);
+        for (const auto& [k, v] : p)
+        {
+            const int idx = dsp::paramIndex (dsp::EffectType::mrMachinist, k);
+            if (idx >= 0)
+                fx->setParam (idx, v);
+        }
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrMachinist, "wowFlutter")) == 1.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrMachinist, "noise")) == 81.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrMachinist, "bias")) == -1.0f);
+    }
+
+    SECTION ("older songs with only Mr Tape load unchanged")
+    {
+        const juce::String legacy = R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":100,
+            "mixer":[{"name":"Master"},{"name":"Ch","effects":[{"type":"mrTape","params":{"speed":2,"driveDb":11.5,"wowFlutter":0.25,"noiseOn":1,"mix":0.5,"outputDb":-2}}]}]})";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (legacy, loaded).ok());
+        REQUIRE (loaded.mixer[1].effects.size() == 1);
+        const auto& e = loaded.mixer[1].effects[0];
+        CHECK (e.type == "mrTape");
+        CHECK (e.params.size() == 6);
+        CHECK (e.params.at ("speed") == Approx (2.0f));
+        CHECK (e.params.at ("driveDb") == Approx (11.5f));
+        CHECK (e.params.at ("wowFlutter") == Approx (0.25f));
+        CHECK (e.params.at ("noiseOn") == Approx (1.0f));
+        CHECK (e.params.at ("mix") == Approx (0.5f));
+        CHECK (e.params.at ("outputDb") == Approx (-2.0f));
+    }
+}
