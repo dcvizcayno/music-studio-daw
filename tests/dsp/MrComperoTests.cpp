@@ -91,7 +91,7 @@ namespace
 
 TEST_CASE ("Mr Compero registry, 23-param contract, aliases and latency reporting", "[dsp][compero][mrCompero]")
 {
-    CHECK (allEffectTypes.size() == 41);
+    CHECK (allEffectTypes.size() == 42);
     CHECK (std::string (toString (EffectType::mrCompero)) == "mrCompero");
     CHECK (std::string (displayName (EffectType::mrCompero)) == "Mr Compero");
     CHECK (effectTypeFromString ("mrCompero") == EffectType::mrCompero);

@@ -155,3 +155,107 @@ TEST_CASE ("Mr Limiter user presets coexist with 40 factory presets and preserve
     CHECK (dsp::builtInPresets (dsp::EffectType::limiter).size() == 40);
     root.deleteRecursively();
 }
+
+TEST_CASE ("User presets are guarded: size cap, numeric values only, reserved names and atomic save", "[effectPresets][presets][britie]")
+{
+    const auto root = juce::File::createTempFile ("ms-britie-presets");
+    const auto folder = app::effectPresets::folderFor (root, dsp::EffectType::mrBritie);
+    CHECK (folder.getFileName() == juce::String (dsp::displayName (dsp::EffectType::mrBritie)));
+    REQUIRE (folder.createDirectory());
+
+    SECTION ("Reserved, dot-only and traversing names never produce a file outside the folder")
+    {
+        for (const char* bad : { "", "   ", ".", "..", "...", "///", "\\\\", "CON", "con", "NUL", "aux", "PRN", "COM1", "lpt9", "CON.txt" })
+        {
+            INFO ("name '" << bad << "'");
+            app::effectPresets::UserPreset p;
+            p.type = dsp::EffectType::mrBritie;
+            p.name = bad;
+            CHECK (app::effectPresets::fileFor (folder, p.name) == juce::File());
+            CHECK (app::effectPresets::save (folder, p).failed());
+        }
+
+        app::effectPresets::UserPreset evil;
+        evil.type = dsp::EffectType::mrBritie;
+        evil.name = "../../evil";
+        const auto target = app::effectPresets::fileFor (folder, evil.name);
+        if (target != juce::File())
+            CHECK (target.isAChildOf (folder));
+        (void) app::effectPresets::save (folder, evil);
+        CHECK_FALSE (root.getChildFile ("evil.mseffect").exists());
+        CHECK_FALSE (root.getParentDirectory().getChildFile ("evil.mseffect").exists());
+        CHECK_FALSE (folder.getParentDirectory().getChildFile ("evil.mseffect").exists());
+        for (const auto& f : root.findChildFiles (juce::File::findFiles, false))
+            CHECK (f.getFileName() != "evil.mseffect");
+    }
+
+    SECTION ("An oversized preset file and oversized text are ignored")
+    {
+        juce::String big = "{\"format\":\"mseffect\",\"version\":1,\"effect\":\"mrBritie\",\"name\":\"Huge\",\"description\":\"";
+        big += juce::String::repeatedString ("x", 1024 * 1024 + 16);
+        big += "\",\"params\":{}}";
+        CHECK_FALSE (app::effectPresets::fromJson (big).has_value());
+        REQUIRE (folder.getChildFile ("Huge.mseffect").replaceWithText (big));
+        app::effectPresets::UserPreset ok;
+        ok.type = dsp::EffectType::mrBritie;
+        ok.name = "Small";
+        REQUIRE (app::effectPresets::save (folder, ok).wasOk());
+        const auto listed = app::effectPresets::list (folder);
+        REQUIRE (listed.size() == 1);
+        CHECK (listed[0].name == "Small");
+    }
+
+    SECTION ("Only numeric values are accepted and everything is clamped to the spec range")
+    {
+        const juce::String text = R"({"format":"mseffect","version":1,"effect":"mrBritie","name":"Mixed","params":{
+            "pre_output":"loud","ch_gain":true,"ch_trim":[1,2],"dyn_gain":2.5,"dyn_mix":1e308,"ch_low_gain":-1e308,"lim_thresh":1000,"ch_mid_gain":-999}})";
+        const auto p = app::effectPresets::fromJson (text);
+        REQUIRE (p.has_value());
+        CHECK (p->params.count ("pre_output") == 0);
+        CHECK (p->params.count ("ch_gain") == 0);
+        CHECK (p->params.count ("ch_trim") == 0);
+        CHECK (p->params.count ("dyn_mix") == 0);
+        CHECK (p->params.count ("ch_low_gain") == 0);
+        REQUIRE (p->params.count ("dyn_gain") == 1);
+        CHECK (p->params.at ("dyn_gain") == Approx (2.5f));
+        for (const auto& spec : dsp::paramSpecs (dsp::EffectType::mrBritie))
+            if (const auto it = p->params.find (spec.id); it != p->params.end())
+            {
+                CHECK (it->second >= spec.min);
+                CHECK (it->second <= spec.max);
+            }
+        CHECK (p->params.at ("ch_mid_gain") == Approx (-15.0f));
+    }
+
+    SECTION ("Saves are atomic (no temp leftovers, replace in place), never write view state, and stay apart from the 41 factory presets")
+    {
+        app::effectPresets::UserPreset a;
+        a.type = dsp::EffectType::mrBritie;
+        a.name = "Init / Clean";   // same display name as a factory preset
+        a.params = { { "dyn_gain", 3.0f }, { "ch_trim", -2.0f } };
+        REQUIRE (app::effectPresets::save (folder, a).wasOk());
+        a.params = { { "dyn_gain", 4.0f } };
+        REQUIRE (app::effectPresets::save (folder, a).wasOk());
+
+        const auto files = folder.findChildFiles (juce::File::findFiles, false);
+        REQUIRE (files.size() == 1);
+        CHECK (files[0].hasFileExtension (".mseffect"));
+        CHECK (files[0].getFileName().startsWith ("temp_") == false);
+
+        const auto text = files[0].loadFileAsString();
+        for (const char* viewState : { "windowScale", "windowX", "windowY", "sidechain", "bypassed" })
+            CHECK_FALSE (text.contains (viewState));
+
+        const auto listed = app::effectPresets::listFor (root, dsp::EffectType::mrBritie);
+        REQUIRE (listed.size() == 1);
+        CHECK (listed[0].params.at ("dyn_gain") == Approx (4.0f));
+        CHECK (listed[0].params.count ("ch_trim") == 0);
+
+        const auto& factory = dsp::builtInPresets (dsp::EffectType::mrBritie);
+        CHECK (factory.size() == 41);
+        CHECK (factory.front().id == "mrBritieInitClean");
+        CHECK (dsp::valuesFor (dsp::EffectType::mrBritie, factory.front())[static_cast<size_t> (dsp::paramIndex (dsp::EffectType::mrBritie, "dyn_gain"))] == Approx (0.0f));
+    }
+
+    root.deleteRecursively();
+}

@@ -20,6 +20,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ms;
+using Catch::Approx;
 
 TEST_CASE ("Songs survive a save and load round trip", "[songfile]")
 {
@@ -2515,5 +2516,95 @@ TEST_CASE ("Mr OSS saves and reloads all 14 parameters, windowScale, sidechain, 
                 CHECK (jv == Catch::Approx (cv).margin (1.0e-6f));
             }
         }
+    }
+}
+
+TEST_CASE ("Mr Britie settings survive a song save and load; hostile effect parameters are bounded", "[songfile][britie]")
+{
+    // Aliases resolve to the same effect.
+    CHECK (dsp::effectTypeFromString ("mrBritie") == dsp::EffectType::mrBritie);
+    CHECK (dsp::effectTypeFromString ("mr_britie") == dsp::EffectType::mrBritie);
+    CHECK (dsp::effectTypeFromString ("native:mr_britie") == dsp::EffectType::mrBritie);
+    CHECK (std::string (dsp::toString (dsp::EffectType::mrBritie)) == "mrBritie");
+
+    const auto specs = dsp::paramSpecs (dsp::EffectType::mrBritie);
+    REQUIRE (specs.size() == 34);
+
+    SECTION ("34 parameters, windowScale and sidechain round-trip")
+    {
+        auto original = model::Project::createDemo();
+        REQUIRE (original.mixer.size() >= 3);
+        const auto id = original.addEffect (1, "mrBritie");
+        REQUIRE (id != model::invalidId);
+        auto& fx = *original.findEffect (id);
+        for (size_t i = 0; i < specs.size(); ++i)
+        {
+            float v = specs[i].min + (specs[i].max - specs[i].min) * 0.37f;
+            if (specs[i].toggle || specs[i].choices != nullptr)
+                v = std::round (v);
+            fx.params[specs[i].id] = std::clamp (v, specs[i].min, specs[i].max);
+        }
+        fx.windowScale = 1.5f;
+        fx.sidechain = 2;
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+        // Effect ids are reissued on load, so find it by position (it was the last one added to channel 1).
+        REQUIRE (loaded.mixer.size() > 1);
+        REQUIRE (! loaded.mixer[1].effects.empty());
+        const auto* lfx = &loaded.mixer[1].effects.back();
+        CHECK (lfx->type == "mrBritie");
+        CHECK (lfx->windowScale == Approx (1.5f));
+        CHECK (lfx->sidechain == 2);
+        REQUIRE (lfx->params.size() == 34);
+        for (const auto& spec : specs)
+        {
+            INFO (spec.id);
+            REQUIRE (lfx->params.count (spec.id) == 1);
+            CHECK (lfx->params.at (spec.id) == Approx (fx.params.at (spec.id)).margin (1.0e-4));
+        }
+    }
+
+    SECTION ("SC-02: non-finite, huge and surplus parameters are dropped or capped")
+    {
+        juce::String keys;
+        for (int i = 0; i < 1000; ++i)
+            keys += "\"bogus" + juce::String (i) + "\":" + juce::String (i) + ",";
+        const juce::String json = "{\"format\":\"music-studio-song\",\"version\":3,\"nextId\":\"10\",\"bpm\":100,"
+            "\"mixer\":[{\"name\":\"Master\"},{\"name\":\"Ch\",\"effects\":[{\"type\":\"mrBritie\",\"params\":{"
+            "\"pre_output\":1e308,\"ch_gain\":-1e308,\"ch_trim\":1e999,\"dyn_gain\":3.5,\"dyn_mix\":\"x\",\"ch_mid_gain\":1e30,"
+            + keys + "\"ch_low_gain\":2.0}}]}]}";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 2);
+        REQUIRE (loaded.mixer[1].effects.size() == 1);
+        const auto& p = loaded.mixer[1].effects[0].params;
+        CHECK (p.count ("pre_output") == 0);
+        CHECK (p.count ("ch_gain") == 0);
+        CHECK (p.count ("dyn_mix") == 0);
+        CHECK (p.at ("dyn_gain") == Approx (3.5f));
+        CHECK (p.size() <= 224);
+        for (const auto& [k, v] : p)
+        {
+            CHECK (std::isfinite (v));
+            CHECK (std::fabs (v) <= 1.0e30f);
+        }
+        // The 224-key cap keeps the first keys in file order, so the late known key is dropped.
+        CHECK (p.count ("ch_low_gain") == 0);
+    }
+
+    SECTION ("Older songs without Mr Britie load unchanged")
+    {
+        const juce::String legacy = R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":100,
+            "mixer":[{"name":"Master"},{"name":"Ch","effects":[{"type":"compressor","windowScale":1.25,"params":{"threshold":-18.5,"ratio":4}},
+                                                               {"type":"mrOss","params":{"input_db":12}}]}]})";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (legacy, loaded).ok());
+        REQUIRE (loaded.mixer[1].effects.size() == 2);
+        CHECK (loaded.mixer[1].effects[0].type == "compressor");
+        CHECK (loaded.mixer[1].effects[0].windowScale == Approx (1.25f));
+        CHECK (loaded.mixer[1].effects[0].params.at ("threshold") == Approx (-18.5f));
+        CHECK (loaded.mixer[1].effects[0].params.at ("ratio") == Approx (4.0f));
+        CHECK (loaded.mixer[1].effects[1].params.at ("input_db") == Approx (12.0f));
     }
 }

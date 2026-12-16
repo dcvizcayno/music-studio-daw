@@ -312,8 +312,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 41);
-    REQUIRE (effectsWithPresets == 41);
+    REQUIRE (allEffectTypes.size() == 42);
+    REQUIRE (effectsWithPresets == 42);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -322,12 +322,98 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 41/41 built-in effects covered: 570 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS) + 23 Studio EQ = 593 total.
-    REQUIRE (sharedTotal == 570);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 593);
-    REQUIRE (allGlobalIds.size() == 593);
+    // 42/42 built-in effects covered: 611 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie) + 23 Studio EQ = 634 total.
+    REQUIRE (sharedTotal == 611);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 634);
+    REQUIRE (allGlobalIds.size() == 634);
 }
 
+TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
+{
+    static const std::vector<BankExpectation> britieBank {
+        { EffectType::mrBritie, 41,
+          { { "Default", 1 }, { "Vocals", 12 }, { "Drums", 8 }, { "Guitars", 6 }, { "Bass", 4 }, { "Keys", 4 }, { "Bus", 6 } } },
+    };
+    verifyBanks (britieBank);
+    verifyRecallAndDspEquivalence (britieBank);
+
+    const auto& bank = builtInPresets (EffectType::mrBritie);
+    REQUIRE (bank.size() == 41);
+
+    // Exact group order in the picker: 1 / 12 / 8 / 6 / 4 / 4 / 6.
+    const std::vector<std::pair<std::string, size_t>> expectedOrder {
+        { "Default", 1 }, { "Vocals", 12 }, { "Drums", 8 }, { "Guitars", 6 }, { "Bass", 4 }, { "Keys", 4 }, { "Bus", 6 } };
+    std::vector<std::pair<std::string, size_t>> seenOrder;
+    for (const auto& p : bank)
+    {
+        if (seenOrder.empty() || seenOrder.back().first != p.group)
+            seenOrder.emplace_back (p.group, 0);
+        ++seenOrder.back().second;
+    }
+    CHECK (seenOrder == expectedOrder);
+
+    const auto specs = paramSpecs (EffectType::mrBritie);
+    REQUIRE (specs.size() == 34);
+
+    auto isPureAscii = [] (const std::string& s) -> bool
+    {
+        for (unsigned char c : s)
+            if (c < 0x20 || c > 0x7E)
+                return false;
+        return true;
+    };
+
+    std::set<std::string> ids, names;
+    std::set<std::vector<float>> vectors;
+    for (const auto& p : bank)
+    {
+        INFO ("Mr Britie preset: " << p.id << " (" << p.name << ")");
+        REQUIRE (ids.insert (p.id).second);
+        REQUIRE (names.insert (p.name).second);
+        REQUIRE (p.id.rfind ("mrBritie", 0) == 0);
+        REQUIRE (isPureAscii (p.name));
+        REQUIRE (isPureAscii (p.description));
+        REQUIRE (isPureAscii (p.group));   // also rules out em-dashes
+        // Every row states all 34 parameters, with raw values inside the spec ranges.
+        REQUIRE (p.params.size() == 34);
+        for (const auto& [pid, value] : p.params)
+        {
+            const int idx = paramIndex (EffectType::mrBritie, pid);
+            REQUIRE (idx >= 0);
+            const auto& spec = specs[static_cast<size_t> (idx)];
+            REQUIRE (std::isfinite (value));
+            REQUIRE (value >= spec.min);
+            REQUIRE (value <= spec.max);
+        }
+        REQUIRE (vectors.insert (valuesFor (EffectType::mrBritie, p)).second);
+    }
+    CHECK (vectors.size() == 41);
+
+    // Init / Clean is the neutral reset: Direct, Channel and Dynamics out, MIX 100 %, all gains 0.
+    EffectType foundType = EffectType::eq;
+    const auto* init = findBuiltInPreset ("mrBritieInitClean", &foundType);
+    REQUIRE (init != nullptr);
+    REQUIRE (foundType == EffectType::mrBritie);
+    CHECK (bank.front().id == "mrBritieInitClean");
+    const auto iv = valuesFor (EffectType::mrBritie, *init);
+    auto at = [&] (const char* id) { return iv[static_cast<size_t> (paramIndex (EffectType::mrBritie, id))]; };
+    CHECK (at ("via_preamp") == Approx (0.0f));
+    CHECK (at ("ch_in") == Approx (0.0f));
+    CHECK (at ("dyn_in") == Approx (0.0f));
+    CHECK (at ("dyn_mix") == Approx (1.0f));
+    CHECK (at ("dyn_gain") == Approx (0.0f));
+    CHECK (at ("ch_trim") == Approx (0.0f));
+    CHECK (at ("pre_output") == Approx (0.0f));
+    CHECK (at ("ch_gain") == Approx (0.0f));
+    CHECK (at ("dyn_ext") == Approx (0.0f));
+    CHECK (at ("pre_os") == Approx (0.0f));
+    CHECK (at ("ch_os") == Approx (0.0f));
+    CHECK (at ("dyn_os") == Approx (0.0f));
+    // The effect's own defaults equal Init / Clean.
+    REQUIRE (iv.size() == specs.size());
+    for (size_t i = 0; i < specs.size(); ++i)
+        CHECK (iv[i] == Approx (specs[i].defaultValue));
+}
 TEST_CASE ("Mr Compero factory preset bank (12 presets) meets all invariants and DSP equivalence", "[dsp][presets][factoryBanks][compero]")
 {
     static const std::vector<BankExpectation> comperoBank {
