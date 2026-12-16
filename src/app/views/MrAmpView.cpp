@@ -12,99 +12,11 @@ namespace ms::app
 
     namespace
     {
-        juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
-        {
-            return { juce::roundToInt (ox + x * s), juce::roundToInt (oy + y * s),
-                     std::max (1, juce::roundToInt (w * s)), std::max (1, juce::roundToInt (h * s)) };
-        }
-
-        juce::Rectangle<float> scaledRectF (float ox, float oy, float s, float x, float y, float w, float h)
-        {
-            return { ox + x * s, oy + y * s, w * s, h * s };
-        }
-
-        juce::String middot()
-        {
-            return juce::String (" ") + juce::String::charToString (0x00b7) + " ";
-        }
-
         juce::String formatDb (double v)
         {
             return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB";
         }
     }
-
-    // -----------------------------------------------------------------------------------------
-    struct MrAmpView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrAmpView& o) : owner (o)
-        {
-            setTooltip ("Drag to resize (50% - 200%). Double-click resets to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim.withAlpha (0.65f));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-            owner.repaint();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrAmpView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrAmpView::baseHeight);
-            const float next = MrAmpView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-            owner.repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            dragging = false;
-            owner.draggingScale = false;
-            owner.repaint();
-        }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (MrAmpView::defaultScale);
-        }
-
-        MrAmpView& owner;
-        bool hovering = false;
-        bool dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
 
     // -----------------------------------------------------------------------------------------
     float MrAmpView::loadDefaultScale()
@@ -134,62 +46,63 @@ namespace ms::app
         setOpaque (true);
         setWantsKeyboardFocus (true);
 
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Toggle Mr Amp active or bypassed");
-        powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrAmp, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next)
+        {
+            if (onScaleRequested)
+                onScaleRequested (next);
+        };
+        chrome->onSaveDefaultScale = [] (float sc) { MrAmpView::saveDefaultScale (sc); };
+        chrome->onResetDefaultScale = [this]
+        {
+            MrAmpView::resetDefaultScale();
+            if (onScaleRequested)
+                onScaleRequested (MrAmpView::defaultScale);
+        };
+        chrome->attachToHost();
 
-        presetsButton.setTooltip ("Browse Mr Amp guitar & cab presets or save your own");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
+        voicingSelector.setAccentSelected (true);
+        voicingSelector.setTitle ("Amp voicing");
+        voicingSelector.onChange = [this] (int idx)
+        {
+            const float m = static_cast<float> (juce::jlimit (0, 2, idx));
+            edit ([m] (model::Effect& e) { e.params["mode"] = m; }, true);
+        };
+        addAndMakeVisible (voicingSelector);
 
-        cleanButton.setClickingTogglesState (false);
-        cleanButton.setTooltip ("Clean voicing: high-headroom warm tube clean");
-        cleanButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["mode"] = 0.0f; }, true); };
-        addAndMakeVisible (cleanButton);
+        cabModeSelector.setAccentSelected (true);
+        cabModeSelector.setTitle ("Cabinet mode");
+        cabModeSelector.onChange = [this] (int idx)
+        {
+            const float m = static_cast<float> (juce::jlimit (0, 1, idx));
+            edit ([m] (model::Effect& e) { e.params["cabMode"] = m; }, true);
+        };
+        addAndMakeVisible (cabModeSelector);
 
-        edgeButton.setClickingTogglesState (false);
-        edgeButton.setTooltip ("Edge voicing: touch-sensitive breakup and british crunch");
-        edgeButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["mode"] = 1.0f; }, true); };
-        addAndMakeVisible (edgeButton);
-
-        drivenButton.setClickingTogglesState (false);
-        drivenButton.setTooltip ("Driven voicing: tight multi-stage high-gain lead & rhythm");
-        drivenButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["mode"] = 2.0f; }, true); };
-        addAndMakeVisible (drivenButton);
-
-        builtInModeButton.setClickingTogglesState (false);
-        builtInModeButton.setTooltip ("Use one of the four original built-in speaker cabinet models");
-        builtInModeButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["cabMode"] = 0.0f; }, true); };
-        addAndMakeVisible (builtInModeButton);
-
-        userIrModeButton.setClickingTogglesState (false);
-        userIrModeButton.setTooltip ("Use User Cabinet IR A/B slots (automatically bypasses built-in cab to prevent double processing)");
-        userIrModeButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["cabMode"] = 1.0f; }, true); };
-        addAndMakeVisible (userIrModeButton);
-
-        cabSelectButton.setClickingTogglesState (false);
+        cabSelectButton.setTitle ("Built-in cabinet model");
         cabSelectButton.setTooltip ("Choose one of 4 original built-in speaker cabinet models");
         cabSelectButton.onClick = [this] { showCabMenu(); };
         addAndMakeVisible (cabSelectButton);
 
-        cabOnButton.setClickingTogglesState (false);
-        cabOnButton.setTooltip ("Toggle speaker cabinet section (bypass both built-in cab and User IRs)");
-        cabOnButton.onClick = [this]
+        cabOnSwitch.setClickingTogglesState (false);
+        cabOnSwitch.setTitle ("Cabinet active");
+        cabOnSwitch.setTooltip ("Toggle speaker cabinet section (bypass both built-in cab and User IRs)");
+        cabOnSwitch.onClick = [this]
         {
             const float nextBypass = cabOn ? 1.0f : 0.0f;
             edit ([nextBypass] (model::Effect& e) { e.params["cabBypass"] = nextBypass; }, true);
         };
-        addAndMakeVisible (cabOnButton);
+        addAndMakeVisible (cabOnSwitch);
 
-        osButton.setClickingTogglesState (false);
-        osButton.setTooltip ("Toggle 4x linear-phase oversampling (16 samples APDC) for alias-free high gain");
-        osButton.onClick = [this]
+        osSwitch.setClickingTogglesState (false);
+        osSwitch.setTitle ("4x oversampling");
+        osSwitch.setTooltip ("Toggle 4x linear-phase oversampling (16 samples APDC) for alias-free high gain");
+        osSwitch.onClick = [this]
         {
             const float nextOs = oversampleOn ? 0.0f : 1.0f;
             edit ([nextOs] (model::Effect& e) { e.params["oversample"] = nextOs; }, true);
         };
-        addAndMakeVisible (osButton);
+        addAndMakeVisible (osSwitch);
 
         irSlotAButton.setTooltip ("Load or relink a WAV impulse response for User Cabinet Slot A");
         irSlotAButton.onClick = [this] { browseIrSlot (false); };
@@ -207,14 +120,15 @@ namespace ms::app
         irClearBButton.onClick = [this] { clearIrSlot (true); };
         addAndMakeVisible (irClearBButton);
 
-        irAlignButton.setClickingTogglesState (false);
-        irAlignButton.setTooltip ("Automatically time-align Slot B to Slot A via cross-correlation to avoid comb filtering");
-        irAlignButton.onClick = [this]
+        irAlignSwitch.setClickingTogglesState (false);
+        irAlignSwitch.setTitle ("Auto align IR slots");
+        irAlignSwitch.setTooltip ("Automatically time-align Slot B to Slot A via cross-correlation");
+        irAlignSwitch.onClick = [this]
         {
             const float nextAlign = irAlignOn ? 0.0f : 1.0f;
             edit ([nextAlign] (model::Effect& e) { e.params["irAlign"] = nextAlign; }, true);
         };
-        addAndMakeVisible (irAlignButton);
+        addAndMakeVisible (irAlignSwitch);
 
         irBlendSlider.setRange (0.0, 1.0, 0.01);
         irBlendSlider.setDoubleClickReturnValue (true, 0.5);
@@ -242,9 +156,7 @@ namespace ms::app
         wireKnob (presenceKnob, "presence");
         wireKnob (outputKnob,   "outputDb");
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
-
+        setSize (baseWidth, baseHeight);
         studio.addListener (this);
         refresh();
     }
@@ -253,6 +165,9 @@ namespace ms::app
     {
         studio.removeListener (this);
     }
+
+    void MrAmpView::setControlsDrawerOpen (bool open) { if (chrome != nullptr) chrome->setControlsDrawerOpen (open); }
+    bool MrAmpView::isControlsDrawerOpen() const noexcept { return chrome != nullptr && chrome->isControlsDrawerOpen(); }
 
     model::Effect* MrAmpView::effect() { return studio.project().findEffect (effectId); }
 
@@ -369,16 +284,16 @@ namespace ms::app
                             });
     }
 
-    void MrAmpView::projectChanged()
-    {
-        refresh();
-    }
+    void MrAmpView::projectChanged() { refresh(); }
 
     void MrAmpView::refresh()
     {
         const auto* e = effect();
         if (e == nullptr)
             return;
+
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         auto readParam = [e] (const char* id, float fallback) -> float
         {
@@ -388,32 +303,23 @@ namespace ms::app
         };
 
         bypassed = e->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
-
         mode = std::clamp (juce::roundToInt (readParam ("mode", 1.0f)), 0, 2);
-        cleanButton.setToggleState  (mode == 0, juce::dontSendNotification);
-        edgeButton.setToggleState   (mode == 1, juce::dontSendNotification);
-        drivenButton.setToggleState (mode == 2, juce::dontSendNotification);
+        voicingSelector.setSelected (mode, false);
 
         cabModel = std::clamp (juce::roundToInt (readParam ("cabModel", 0.0f)), 0, 3);
         const auto cabName = juce::String (dsp::choiceName (dsp::mrAmp::specs()[dsp::mrAmp::cabModelIndex],
-                                                            static_cast<float> (cabModel))).toUpperCase();
+                                                            static_cast<float> (cabModel)));
         cabSelectButton.setButtonText (cabName);
         cabOn = readParam ("cabBypass", 0.0f) < 0.5f;
         userIrMode = readParam ("cabMode", 0.0f) >= 0.5f;
         irAlignOn = readParam ("irAlign", 1.0f) >= 0.5f;
 
-        builtInModeButton.setToggleState (! userIrMode, juce::dontSendNotification);
-        userIrModeButton.setToggleState  (userIrMode, juce::dontSendNotification);
-        cabSelectButton.setToggleState   (cabOn && ! userIrMode, juce::dontSendNotification);
-        cabSelectButton.setEnabled       (! userIrMode);
-        cabOnButton.setToggleState       (cabOn, juce::dontSendNotification);
-        cabOnButton.setButtonText        (cabOn ? "CAB: ON" : "CAB: OFF");
+        cabModeSelector.setSelected (userIrMode ? 1 : 0, false);
+        cabSelectButton.setEnabled (! userIrMode);
+        cabOnSwitch.setToggleState (cabOn, juce::dontSendNotification);
 
         oversampleOn = readParam ("oversample", 1.0f) >= 0.5f;
-        osButton.setToggleState (oversampleOn, juce::dontSendNotification);
-        osButton.setButtonText  (oversampleOn ? "4x OS" : "1x OS");
+        osSwitch.setToggleState (oversampleOn, juce::dontSendNotification);
 
         auto describeSlot = [] (const std::string& path, const char* prefix, bool& missingOut, juce::String& nameOut)
         {
@@ -427,7 +333,7 @@ namespace ms::app
             if (! f.existsAsFile())
             {
                 missingOut = true;
-                nameOut = juce::String (prefix) + ": MISSING (" + f.getFileName() + ") - Relink...";
+                nameOut = juce::String (prefix) + ": MISSING (" + f.getFileName() + ")";
                 return;
             }
             nameOut = juce::String (prefix) + ": " + f.getFileNameWithoutExtension();
@@ -438,9 +344,7 @@ namespace ms::app
         irSlotBButton.setButtonText (irNameB);
         irClearAButton.setEnabled (! e->irPathA.empty());
         irClearBButton.setEnabled (! e->irPathB.empty());
-
-        irAlignButton.setToggleState (irAlignOn, juce::dontSendNotification);
-        irAlignButton.setButtonText  (irAlignOn ? "ALIGN: ON" : "ALIGN: OFF");
+        irAlignSwitch.setToggleState (irAlignOn, juce::dontSendNotification);
 
         irShiftSamples = 0;
         if (const auto* running = studio.player().builtInEffect (effectId))
@@ -465,195 +369,259 @@ namespace ms::app
         setIdle (outputKnob,   "outputDb", 0.0f);
 
         const float alpha = bypassed ? 0.45f : 1.0f;
-        const float irAlpha = bypassed ? 0.45f : (userIrMode && cabOn ? 1.0f : 0.6f);
+        const float irAlpha = bypassed ? 0.45f : (userIrMode && cabOn ? 1.0f : 0.65f);
         for (auto* k : { &inputKnob, &driveKnob, &bassKnob, &midKnob, &trebleKnob, &presenceKnob, &outputKnob })
             k->setAlpha (alpha);
-        for (auto* b : { &cleanButton, &edgeButton, &drivenButton, &builtInModeButton, &userIrModeButton,
-                         &cabSelectButton, &cabOnButton, &osButton })
-            b->setAlpha (alpha);
+        voicingSelector.setAlpha (alpha);
+        cabModeSelector.setAlpha (alpha);
+        cabSelectButton.setAlpha (alpha);
+        cabOnSwitch.setAlpha (alpha);
+        osSwitch.setAlpha (alpha);
         for (auto* c : { static_cast<juce::Component*> (&irSlotAButton), static_cast<juce::Component*> (&irClearAButton),
                          static_cast<juce::Component*> (&irSlotBButton), static_cast<juce::Component*> (&irClearBButton),
-                         static_cast<juce::Component*> (&irAlignButton), static_cast<juce::Component*> (&irBlendSlider),
+                         static_cast<juce::Component*> (&irAlignSwitch), static_cast<juce::Component*> (&irBlendSlider),
                          static_cast<juce::Component*> (&irTrimSlider) })
             c->setAlpha (irAlpha);
         repaint();
     }
 
-    void MrAmpView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int id = juce::roundToInt (pct * 100.0f);
-            menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
-        }
-        menu.addSeparator();
-        menu.addItem (1001, "Set current size as default for Mr Amp");
-        menu.addItem (1002, "Reset Mr Amp default size (100%)");
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }),
-                            [safe = juce::Component::SafePointer<MrAmpView> (this)] (int result)
-                            {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1001)
-                                    MrAmpView::saveDefaultScale (safe->currentScale());
-                                else if (result == 1002)
-                                {
-                                    MrAmpView::resetDefaultScale();
-                                    if (safe->onScaleRequested)
-                                        safe->onScaleRequested (MrAmpView::defaultScale);
-                                }
-                                else if (result >= 50 && result <= 200 && safe->onScaleRequested)
-                                    safe->onScaleRequested (static_cast<float> (result) / 100.0f);
-                            });
-    }
-
     void MrAmpView::mouseDown (const juce::MouseEvent& e)
     {
-        if (e.mods.isPopupMenu())
-            showScaleMenu (e.getScreenPosition());
+        if (e.mods.isPopupMenu() && chrome != nullptr)
+            chrome->showZoomMenu (e.getScreenPosition());
+    }
+
+    void MrAmpView::paintCabinetCurve (juce::Graphics& g, juce::Rectangle<float> area, float s) const
+    {
+        auto hdr = area.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        const juce::String cabStatus = ! cabOn ? "CABINET BYPASSED (TONE STACK ONLY)"
+                                     : userIrMode ? "CABINET RESPONSE  (USER IR A/B)"
+                                                  : ("CABINET RESPONSE  (" + cabSelectButton.getButtonText().toUpperCase() + ")");
+        g.drawText (cabStatus, hdr, juce::Justification::centredLeft, true);
+
+        area.removeFromTop (4.0f * s);
+        auto plot = area.withTrimmedLeft (30.0f * s).withTrimmedRight (6.0f * s).withTrimmedBottom (16.0f * s);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (plot, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (plot.reduced (0.5f), 6.0f * s, 1.0f);
+
+        auto freqToX = [&] (double hz) -> float
+        {
+            const double norm = std::log10 (std::clamp (hz, 20.0, 20000.0) / 20.0) / 3.0;
+            return plot.getX() + static_cast<float> (norm) * plot.getWidth();
+        };
+        auto dbToY = [&] (double db) -> float
+        {
+            const double norm = (18.0 - std::clamp (db, -24.0, 18.0)) / 42.0;
+            return plot.getY() + static_cast<float> (norm) * plot.getHeight();
+        };
+
+        g.setFont (monoFont (std::clamp (9.0f * s, 7.5f, 11.0f)));
+        for (double db : { 12.0, 0.0, -12.0 })
+        {
+            const float y = dbToY (db);
+            g.setColour (std::abs (db) < 0.1 ? colour::lineStrong : colour::hairline);
+            g.drawHorizontalLine (juce::roundToInt (y), plot.getX() + 1.0f, plot.getRight() - 1.0f);
+            g.setColour (colour::textFaint);
+            g.drawText (juce::String (static_cast<int> (db)), juce::Rectangle<float> (area.getX(), y - 6.0f * s, 26.0f * s, 12.0f * s), juce::Justification::centredRight);
+        }
+        const std::pair<double, const char*> freqs[] = { { 50.0, "50" }, { 200.0, "200" }, { 1000.0, "1k" }, { 4000.0, "4k" }, { 10000.0, "10k" } };
+        for (const auto& [hz, lbl] : freqs)
+        {
+            const float x = freqToX (hz);
+            g.setColour (colour::hairline);
+            g.drawVerticalLine (juce::roundToInt (x), plot.getY() + 1.0f, plot.getBottom() - 1.0f);
+            g.setColour (colour::textFaint);
+            g.drawText (lbl, juce::Rectangle<float> (x - 16.0f * s, plot.getBottom() + 1.0f * s, 32.0f * s, 14.0f * s), juce::Justification::centred);
+        }
+
+        // Compute real parameter-driven tone-stack + built-in cabinet frequency response
+        const float bassDb = static_cast<float> (bassKnob.getValue() - 5.0) * 1.8f;
+        const float midDb = static_cast<float> (midKnob.getValue() - 5.0) * 1.8f;
+        const float trebleDb = static_cast<float> (trebleKnob.getValue() - 5.0) * 1.8f;
+        const float presDb = static_cast<float> (presenceKnob.getValue() - 5.0) * 1.2f;
+
+        // Built-in cab resonance & roll-off parameters per cabinet model (1x12 Open, 2x12 Tweed, 4x12 Vintage, 4x12 Tight)
+        const float cabHp[4]   = { 95.0f,  85.0f,  72.0f,  82.0f };
+        const float cabLp[4]   = { 4800.0f, 4400.0f, 5200.0f, 5600.0f };
+        const float cabResF[4] = { 135.0f, 120.0f, 105.0f, 118.0f };
+        const float cabResG[4] = { 2.8f,   3.4f,   4.2f,   3.0f };
+        const int cm = std::clamp (cabModel, 0, 3);
+
+        juce::Path curve, fill;
+        const float zeroY = dbToY (0.0);
+        constexpr int samples = 140;
+        for (int i = 0; i <= samples; ++i)
+        {
+            const double t = static_cast<double> (i) / static_cast<double> (samples);
+            const double hz = 20.0 * std::pow (1000.0, t);
+            double db = PluginChrome::computeEqMagnitudeDb (hz,
+                                                            cabOn ? cabHp[cm] : 20.0f,
+                                                            bassDb + (cabOn ? cabResG[cm] * 0.5f : 0.0f),
+                                                            750.0f,
+                                                            midDb + (mode == 2 ? -1.5f : (mode == 1 ? 1.0f : 0.0f)),
+                                                            1.1f,
+                                                            trebleDb + presDb * 0.6f,
+                                                            cabOn ? cabLp[cm] : 20000.0f);
+            if (cabOn && ! userIrMode)
+            {
+                const double resDist = std::log2 (hz / static_cast<double> (cabResF[cm]));
+                db += static_cast<double> (cabResG[cm]) * std::exp (-resDist * resDist * 6.0);
+                const double coneDist = std::log2 (hz / 2600.0);
+                db += (cm == 3 ? 2.4 : 1.5) * std::exp (-coneDist * coneDist * 5.0);
+            }
+            const float px = plot.getX() + static_cast<float> (t) * plot.getWidth();
+            const float py = dbToY (db);
+            if (i == 0)
+            {
+                curve.startNewSubPath (px, py);
+                fill.startNewSubPath (px, zeroY);
+                fill.lineTo (px, py);
+            }
+            else
+            {
+                curve.lineTo (px, py);
+                fill.lineTo (px, py);
+            }
+        }
+        fill.lineTo (plot.getRight(), zeroY);
+        fill.closeSubPath();
+
+        {
+            juce::Graphics::ScopedSaveState clip (g);
+            g.reduceClipRegion (plot.toNearestInt());
+            g.setColour (colour::accentSoft);
+            g.fillPath (fill);
+            g.setColour (colour::accent);
+            g.strokePath (curve, juce::PathStrokeType (std::max (1.6f, 2.2f * s)));
+        }
     }
 
     void MrAmpView::resized()
     {
         const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth())  - static_cast<float> (baseWidth)  * s) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
+        if (chrome == nullptr)
+            return;
+        chrome->layout (getLocalBounds(), s);
 
-        presetsButton.setBounds (scaledRect (ox, oy, s, 484.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds   (scaledRect (ox, oy, s, 554.0f, 6.0f, 74.0f, 20.0f));
+        // Upper deck: left 48% Cabinet Response plot, right 52% Amp Voicing + Cabinet + User IR A/B controls
+        auto upper = chrome->upperDeckArea (getLocalBounds(), s).reduced (std::max (8, juce::roundToInt (14.0f * s)),
+                                                                          std::max (6, juce::roundToInt (10.0f * s)));
+        const int rightW = std::max (220, juce::roundToInt (static_cast<float> (upper.getWidth()) * 0.52f));
+        auto rightCol = upper.removeFromRight (rightW);
 
-        // Row 1: Voicing + Cabinet Mode / Built-in Selector / Bypass / OS
-        cleanButton.setBounds       (scaledRect (ox, oy, s, 26.0f,  62.0f, 56.0f, 22.0f));
-        edgeButton.setBounds        (scaledRect (ox, oy, s, 86.0f,  62.0f, 54.0f, 22.0f));
-        drivenButton.setBounds      (scaledRect (ox, oy, s, 144.0f, 62.0f, 60.0f, 22.0f));
-        builtInModeButton.setBounds (scaledRect (ox, oy, s, 224.0f, 62.0f, 64.0f, 22.0f));
-        userIrModeButton.setBounds  (scaledRect (ox, oy, s, 292.0f, 62.0f, 62.0f, 22.0f));
-        cabSelectButton.setBounds   (scaledRect (ox, oy, s, 360.0f, 62.0f, 114.0f, 22.0f));
-        cabOnButton.setBounds       (scaledRect (ox, oy, s, 480.0f, 62.0f, 74.0f, 22.0f));
-        osButton.setBounds          (scaledRect (ox, oy, s, 560.0f, 62.0f, 56.0f, 22.0f));
+        const int rowH = std::max (20, juce::roundToInt (30.0f * s));
+        const int gap = std::max (4, juce::roundToInt (8.0f * s));
 
-        // Row 2: User Cabinet IR A/B strip
-        irSlotAButton.setBounds  (scaledRect (ox, oy, s, 26.0f,  122.0f, 224.0f, 22.0f));
-        irClearAButton.setBounds (scaledRect (ox, oy, s, 253.0f, 122.0f, 22.0f,  22.0f));
-        irSlotBButton.setBounds  (scaledRect (ox, oy, s, 286.0f, 122.0f, 224.0f, 22.0f));
-        irClearBButton.setBounds (scaledRect (ox, oy, s, 513.0f, 122.0f, 22.0f,  22.0f));
-        irAlignButton.setBounds  (scaledRect (ox, oy, s, 544.0f, 122.0f, 72.0f,  22.0f));
+        // Row 1: Voicing segmented + 4x OS switch
+        auto r1 = rightCol.removeFromTop (rowH);
+        const int osW = std::max (66, juce::roundToInt (92.0f * s));
+        osSwitch.setBounds (r1.removeFromRight (osW));
+        r1.removeFromRight (gap);
+        voicingSelector.setBounds (r1);
+        rightCol.removeFromTop (gap);
 
-        irBlendSlider.setBounds  (scaledRect (ox, oy, s, 94.0f,  151.0f, 238.0f, 22.0f));
-        irTrimSlider.setBounds   (scaledRect (ox, oy, s, 466.0f, 151.0f, 100.0f, 22.0f));
+        // Row 2: Cab Mode (Built-in | User IR) + Cab Model selector + Cab On switch
+        auto r2 = rightCol.removeFromTop (rowH);
+        const int cabOnW = std::max (66, juce::roundToInt (86.0f * s));
+        cabOnSwitch.setBounds (r2.removeFromRight (cabOnW));
+        r2.removeFromRight (gap);
+        const int cabSelW = std::max (90, juce::roundToInt (126.0f * s));
+        cabSelectButton.setBounds (r2.removeFromRight (cabSelW));
+        r2.removeFromRight (gap);
+        cabModeSelector.setBounds (r2);
+        rightCol.removeFromTop (gap + std::max (10, juce::roundToInt (14.0f * s))); // label room for User IR A/B
 
-        // Row 3: 7 Amp Knobs Deck
-        const float knobD = 44.0f;
-        const float cy = 260.0f;
-        const float xs[7] = { 62.0f, 148.0f, 234.0f, 320.0f, 406.0f, 492.0f, 578.0f };
+        // Row 3: User IR Slot A + Clear + Slot B + Clear
+        auto r3 = rightCol.removeFromTop (std::max (18, juce::roundToInt (26.0f * s)));
+        const int clearW = std::max (20, juce::roundToInt (24.0f * s));
+        const int halfSlot = (r3.getWidth() - gap) / 2;
+        auto slotA = r3.removeFromLeft (halfSlot);
+        irClearAButton.setBounds (slotA.removeFromRight (clearW));
+        slotA.removeFromRight (2);
+        irSlotAButton.setBounds (slotA);
+        r3.removeFromLeft (gap);
+        irClearBButton.setBounds (r3.removeFromRight (clearW));
+        r3.removeFromRight (2);
+        irSlotBButton.setBounds (r3);
+        rightCol.removeFromTop (gap);
 
-        inputKnob.setBounds    (scaledRect (ox, oy, s, xs[0] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        driveKnob.setBounds    (scaledRect (ox, oy, s, xs[1] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        bassKnob.setBounds     (scaledRect (ox, oy, s, xs[2] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        midKnob.setBounds      (scaledRect (ox, oy, s, xs[3] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        trebleKnob.setBounds   (scaledRect (ox, oy, s, xs[4] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        presenceKnob.setBounds (scaledRect (ox, oy, s, xs[5] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        outputKnob.setBounds   (scaledRect (ox, oy, s, xs[6] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
+        // Row 4: IR Blend slider + IR Trim slider + Align switch
+        auto r4 = rightCol.removeFromTop (std::max (18, juce::roundToInt (26.0f * s)));
+        const int alignW = std::max (66, juce::roundToInt (86.0f * s));
+        irAlignSwitch.setBounds (r4.removeFromRight (alignW));
+        r4.removeFromRight (gap);
+        const int trimW = std::max (70, juce::roundToInt (110.0f * s));
+        irTrimSlider.setBounds (r4.removeFromRight (trimW));
+        r4.removeFromRight (gap);
+        irBlendSlider.setBounds (r4);
 
-        if (resizeHandle != nullptr)
+        // Lower deck: single horizontal row of 7 v5 amp knobs
+        auto lower = chrome->lowerDeckArea (getLocalBounds(), s).reduced (std::max (8, juce::roundToInt (14.0f * s)),
+                                                                          std::max (4, juce::roundToInt (8.0f * s)));
+        ui::Knob* knobs[7] = { &inputKnob, &driveKnob, &bassKnob, &midKnob, &trebleKnob, &presenceKnob, &outputKnob };
+        const int cellW = std::max (56, lower.getWidth() / 7);
+        const int labelH = std::max (14, juce::roundToInt (20.0f * s));
+        const int pillH = std::max (16, juce::roundToInt (24.0f * s));
+        for (int i = 0; i < 7; ++i)
         {
-            const int grip = std::max (14, juce::roundToInt (18.0f * s));
-            resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
+            auto cell = juce::Rectangle<int> (lower.getX() + i * cellW, lower.getY(), cellW, lower.getHeight());
+            cell.removeFromTop (labelH);
+            cell.removeFromBottom (pillH);
+            const int d = std::max (36, std::min (std::min (cell.getWidth(), cell.getHeight()) - 2, juce::roundToInt (72.0f * s)));
+            knobs[i]->setBounds (cell.withSizeKeepingCentre (d, d));
         }
     }
 
     void MrAmpView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
-
         const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth())  - static_cast<float> (baseWidth)  * s) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
+        if (chrome == nullptr)
+            return;
 
-        // Header bar
-        const auto header = scaledRectF (ox, oy, s, 0.0f, 0.0f, static_cast<float> (baseWidth), 32.0f);
-        g.setColour (colour::raised);
-        g.fillRect (header);
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (juce::roundToInt (header.getBottom()), header.getX(), header.getRight());
+        chrome->paint (g, getLocalBounds(), s, true);
 
-        g.setColour (colour::text);
-        g.setFont (font (13.0f * s, Weight::semibold));
-        g.drawText ("Mr Amp", scaledRect (ox, oy, s, 14.0f, 4.0f, 68.0f, 24.0f), juce::Justification::centredLeft, false);
+        const auto upper = chrome->upperDeckArea (getLocalBounds(), s).toFloat();
+        PluginChrome::paintDeckCard (g, upper, s);
+        const auto upperInner = upper.reduced (14.0f * s, 10.0f * s);
+        const float rightW = std::max (220.0f, upperInner.getWidth() * 0.52f);
+        auto curveArea = upperInner.withTrimmedRight (rightW + 14.0f * s);
+        paintCabinetCurve (g, curveArea, s);
 
-        g.setColour (colour::textFaint);
-        g.setFont (font (10.5f * s, Weight::regular));
-        const juce::String latText = oversampleOn ? "4x OS" + middot() + "16 smp APDC" : "1x OS" + middot() + "0 smp";
-        const juce::String cabText = ! cabOn ? "Cab Bypass" : (userIrMode ? "User IR A/B" : "Built-in Cab");
-        g.drawText ("Guitar Amp & Cabinet" + middot() + cabText + middot() + latText,
-                    scaledRect (ox, oy, s, 82.0f, 4.0f, 392.0f, 24.0f), juce::Justification::centredLeft, true);
+        // User IR A/B section caption & Blend/Trim readout in upper right
+        auto rightX = upperInner.getRight() - rightW;
+        const int irHeaderY = irSlotAButton.getY() - std::max (13, juce::roundToInt (15.0f * s));
+        g.setColour ((irMissingA || irMissingB) ? colour::warning : colour::textFaint);
+        g.setFont (font (std::clamp (10.5f * s, 8.0f, 12.5f), Weight::semibold));
+        const juce::String irTitle = (irMissingA || irMissingB)
+            ? "USER IR A/B - MISSING WAV (CLICK SLOT TO RELINK)"
+            : (userIrMode ? "USER CABINET IR A/B (ACTIVE)" : "USER CABINET IR A/B");
+        g.drawText (irTitle, juce::Rectangle<int> (juce::roundToInt (rightX), irHeaderY, juce::roundToInt (rightW * 0.68f), 14),
+                    juce::Justification::centredLeft, true);
 
-        const float bodyAlpha = bypassed ? 0.45f : 1.0f;
-
-        // Top Mode + Cab Selector Strip
-        const auto strip = scaledRectF (ox, oy, s, 14.0f, 42.0f, 612.0f, 52.0f);
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (strip, 6.0f * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (strip, 6.0f * s, 1.0f);
-
-        g.setColour (colour::textFaint.withAlpha (bodyAlpha));
-        g.setFont (font (9.0f * s, Weight::semibold));
-        g.drawText ("VOICING", scaledRect (ox, oy, s, 26.0f, 46.0f, 120.0f, 13.0f), juce::Justification::centredLeft, false);
-        g.drawText ("CABINET MODE & BUILT-IN MODELS", scaledRect (ox, oy, s, 224.0f, 46.0f, 340.0f, 13.0f), juce::Justification::centredLeft, false);
-
-        g.setColour (colour::hairline);
-        g.drawVerticalLine (juce::roundToInt (ox + 214.0f * s), oy + 48.0f * s, oy + 88.0f * s);
-
-        // Middle User Cabinet IR A/B Strip
-        const auto irStrip = scaledRectF (ox, oy, s, 14.0f, 102.0f, 612.0f, 80.0f);
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (irStrip, 6.0f * s);
-        g.setColour (userIrMode && cabOn ? colour::accent.withAlpha (0.55f) : colour::hairline);
-        g.drawRoundedRectangle (irStrip, 6.0f * s, 1.0f);
-
-        const float irAlpha = bypassed ? 0.45f : (userIrMode && cabOn ? 1.0f : 0.6f);
-        g.setColour ((irMissingA || irMissingB ? colour::warning : colour::textFaint).withAlpha (bodyAlpha));
-        g.setFont (font (9.0f * s, Weight::semibold));
-        const juce::String irHeading = (irMissingA || irMissingB)
-            ? "USER CABINET IR A/B - MISSING WAV FILE (CLICK SLOT TO RELINK)"
-            : (userIrMode ? "USER CABINET IR A/B - ACTIVE (BUILT-IN CAB AUTO-BYPASSED)"
-                          : "USER CABINET IR A/B (SWITCH TO USER IR TO ENGAGE)");
-        g.drawText (irHeading, scaledRect (ox, oy, s, 26.0f, 106.0f, 450.0f, 13.0f), juce::Justification::centredLeft, true);
-
-        g.setColour (colour::textDim.withAlpha (irAlpha));
-        g.setFont (monoFont (9.0f * s));
-        const juce::String shiftText = irAlignOn
-            ? ("SHIFT: " + juce::String (irShiftSamples >= 0 ? "+" : "") + juce::String (irShiftSamples) + " smp")
-            : "ALIGN: OFF";
-        g.drawText (shiftText, scaledRect (ox, oy, s, 480.0f, 106.0f, 136.0f, 13.0f), juce::Justification::centredRight, false);
-
-        g.setColour (colour::textDim.withAlpha (irAlpha));
-        g.setFont (font (9.0f * s, Weight::semibold));
-        g.drawText ("A/B BLEND", scaledRect (ox, oy, s, 26.0f, 154.0f, 64.0f, 16.0f), juce::Justification::centredLeft, false);
-        g.drawText ("IR TRIM", scaledRect (ox, oy, s, 412.0f, 154.0f, 52.0f, 16.0f), juce::Justification::centredLeft, false);
-
-        g.setColour (colour::text.withAlpha (irAlpha));
-        g.setFont (monoFont (9.5f * s));
+        g.setColour (colour::textDim);
+        g.setFont (monoFont (std::clamp (10.0f * s, 8.0f, 12.0f)));
         const int blendPct = juce::roundToInt (irBlendSlider.getValue() * 100.0);
-        const juce::String blendLabel = blendPct == 0 ? "100% A"
-                                      : blendPct == 100 ? "100% B"
-                                      : (juce::String (100 - blendPct) + "A / " + juce::String (blendPct) + "B");
-        g.drawText (blendLabel, scaledRect (ox, oy, s, 336.0f, 154.0f, 70.0f, 16.0f), juce::Justification::centredLeft, false);
-        g.drawText (formatDb (irTrimSlider.getValue()), scaledRect (ox, oy, s, 568.0f, 154.0f, 50.0f, 16.0f), juce::Justification::centredRight, false);
+        const juce::String irMeta = "A/B " + juce::String (100 - blendPct) + "/" + juce::String (blendPct)
+                                  + "  |  " + formatDb (irTrimSlider.getValue())
+                                  + (irAlignOn ? ("  |  " + juce::String (irShiftSamples) + " smp") : "");
+        g.drawText (irMeta, juce::Rectangle<int> (juce::roundToInt (rightX), irBlendSlider.getBottom() + 2, juce::roundToInt (rightW), 16),
+                    juce::Justification::centredLeft, true);
 
-        // Bottom 7 Amp Knobs Deck
-        const auto deck = scaledRectF (ox, oy, s, 14.0f, 192.0f, 612.0f, 136.0f);
-        g.setColour (colour::raised);
-        g.fillRoundedRectangle (deck, 6.0f * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (deck, 6.0f * s, 1.0f);
+        // Lower single-row 7-knob control deck
+        const auto lower = chrome->lowerDeckArea (getLocalBounds(), s);
+        PluginChrome::paintDeckCard (g, lower.toFloat(), s);
 
-        const float xs[7] = { 62.0f, 148.0f, 234.0f, 320.0f, 406.0f, 492.0f, 578.0f };
-        const char* labels[7] = { "INPUT", "DRIVE", "BASS", "MID", "TREBLE", "PRESENCE", "OUTPUT" };
+        auto lowerInner = lower.reduced (std::max (8, juce::roundToInt (14.0f * s)),
+                                         std::max (4, juce::roundToInt (8.0f * s)));
+        const int cellW = std::max (56, lowerInner.getWidth() / 7);
+        const int labelH = std::max (14, juce::roundToInt (20.0f * s));
+        const int pillH = std::max (16, juce::roundToInt (24.0f * s));
+
+        const char* labels[7] = { "Input", "Drive", "Bass", "Mid", "Treble", "Presence", "Output" };
         const juce::String values[7] = {
             formatDb (inputKnob.getValue()),
             juce::String (juce::roundToInt (driveKnob.getValue() * 100.0)) + "%",
@@ -666,25 +634,11 @@ namespace ms::app
 
         for (int i = 0; i < 7; ++i)
         {
-            g.setColour (colour::textDim.withAlpha (bodyAlpha));
-            g.setFont (font (9.5f * s, Weight::semibold));
-            g.drawText (labels[i], scaledRect (ox, oy, s, xs[i] - 38.0f, 218.0f, 76.0f, 15.0f), juce::Justification::centred, false);
-
-            g.setColour (colour::text.withAlpha (bodyAlpha));
-            g.setFont (monoFont (10.0f * s));
-            g.drawText (values[i], scaledRect (ox, oy, s, xs[i] - 40.0f, 288.0f, 80.0f, 16.0f), juce::Justification::centred, false);
-        }
-
-        if (draggingScale)
-        {
-            const auto badge = scaledRectF (ox, oy, s, baseWidth - 78.0f, baseHeight - 26.0f, 54.0f, 18.0f);
-            g.setColour (colour::control);
-            g.fillRoundedRectangle (badge, 4.0f * s);
-            g.setColour (colour::accent);
-            g.drawRoundedRectangle (badge, 4.0f * s, 1.0f);
+            auto cell = juce::Rectangle<int> (lowerInner.getX() + i * cellW, lowerInner.getY(), cellW, lowerInner.getHeight());
             g.setColour (colour::text);
-            g.setFont (monoFont (9.5f * s));
-            g.drawText (juce::String (juce::roundToInt (liveDragScale * 100.0f)) + "%", badge.toNearestInt(), juce::Justification::centred, false);
+            g.setFont (font (std::clamp (13.5f * s, 9.5f, 16.0f), Weight::semibold));
+            g.drawText (labels[i], cell.removeFromTop (labelH), juce::Justification::centred, true);
+            PluginChrome::paintKnobReadout (g, cell.removeFromBottom (pillH), values[i], s);
         }
     }
 }

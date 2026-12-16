@@ -137,32 +137,32 @@ namespace ms::ui
         const auto centre = bounds.getCentre();
         const auto radius = diameter * 0.5f;
         const auto angle = start + pos * (end - start);
-        const auto stroke = std::max (2.0f, diameter * 0.10f);
+        const auto stroke = std::clamp (diameter * 0.068f, 2.2f, 4.2f);
 
-        // Fine tick marks + thicker major divisions around the dial perimeter (v5 control standard)
+        // Exact v5 knob standard: 17 radial tick marks (5 thicker major + 12 minor) around dial perimeter
         if (diameter >= 32.0f)
         {
-            constexpr int totalTicks = 20;
+            constexpr int tickIntervals = 16; // 17 marks total: 0..16, major at 0, 4, 8, 12, 16
             const float tickOuter = radius;
-            for (int i = 0; i <= totalTicks; ++i)
+            for (int i = 0; i <= tickIntervals; ++i)
             {
-                const bool major = (i % 5 == 0);
-                const float frac = static_cast<float> (i) / static_cast<float> (totalTicks);
+                const bool major = (i % 4 == 0);
+                const float frac = static_cast<float> (i) / static_cast<float> (tickIntervals);
                 const float ta = start + frac * (end - start);
-                const float tickInner = tickOuter - (major ? 4.0f : 2.2f);
-                g.setColour (major ? colour::lineStrong : colour::hairline);
+                const float tickInner = tickOuter - (major ? std::max (3.5f, diameter * 0.065f) : std::max (2.0f, diameter * 0.036f));
+                g.setColour (major ? colour::textDim : colour::lineStrong);
                 g.drawLine ({ centre.getPointOnCircumference (tickInner, ta),
                               centre.getPointOnCircumference (tickOuter, ta) },
-                            major ? 1.3f : 0.85f);
+                            major ? 1.45f : 0.95f);
             }
         }
 
-        const float arcRadius = (diameter >= 32.0f ? radius - 4.5f : radius) - stroke * 0.5f;
+        const float arcRadius = (diameter >= 32.0f ? radius - std::max (4.5f, diameter * 0.085f) : radius) - stroke * 0.5f;
 
-        // Track
+        // Track arc (colour::lineStrong per v5 standard)
         juce::Path track;
         track.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, start, end, true);
-        g.setColour (colour::canvas);
+        g.setColour (colour::lineStrong);
         g.strokePath (track, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         // Value arc: zero-anchored for bipolar ranges (min < 0 && max > 0), start-anchored otherwise.
@@ -178,18 +178,31 @@ namespace ms::ui
             g.strokePath (value, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
-        // Cap and pointer
-        const auto capRadius = std::max (4.0f, arcRadius - stroke * 0.5f - 2.0f);
+        // Subtle recessed drop + metallic rim + knob cap
+        const auto capRadius = std::max (4.0f, arcRadius - stroke * 0.5f - 2.4f);
+        g.setColour (colour::canvas);
+        g.fillEllipse (juce::Rectangle<float> (capRadius * 2.06f, capRadius * 2.06f).withCentre (centre.translated (0.0f, 1.2f)));
         g.setColour (colour::control);
         g.fillEllipse (juce::Rectangle<float> (capRadius * 2.0f, capRadius * 2.0f).withCentre (centre));
-        g.setColour (s.hasKeyboardFocus (false) ? colour::accent : colour::lineStrong);
+        g.setColour (s.hasKeyboardFocus (false) ? colour::accent : colour::line);
         g.drawEllipse (juce::Rectangle<float> (capRadius * 2.0f, capRadius * 2.0f).withCentre (centre),
                        s.hasKeyboardFocus (false) ? 1.6f : 1.0f);
 
-        const auto pointerStart = centre.getPointOnCircumference (capRadius * 0.25f, angle);
-        const auto pointerEnd = centre.getPointOnCircumference (capRadius * 0.9f, angle);
+        // Clean high-contrast pointer on cap + circular endpoint dot on value ring
+        const auto pointerStart = centre.getPointOnCircumference (capRadius * 0.38f, angle);
+        const auto pointerEnd = centre.getPointOnCircumference (capRadius * 0.88f, angle);
         g.setColour (colour::text);
-        g.drawLine ({ pointerStart, pointerEnd }, 1.7f);
+        g.drawLine ({ pointerStart, pointerEnd }, std::clamp (diameter * 0.042f, 1.6f, 2.8f));
+
+        if (diameter >= 30.0f)
+        {
+            const auto dotPt = centre.getPointOnCircumference (arcRadius, angle);
+            const float dotR = std::clamp (stroke * 0.78f, 2.2f, 3.4f);
+            g.setColour (colour::text);
+            g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt));
+            g.setColour (colour::raised);
+            g.drawEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt), 1.1f);
+        }
     }
 
     void StudioLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,

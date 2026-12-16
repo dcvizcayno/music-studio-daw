@@ -868,11 +868,55 @@ namespace ms::ui
 
     void PillSwitch::paintButton (juce::Graphics& g, bool highlighted, bool down)
     {
-        const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+        const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
         const bool on = getToggleState();
-        const float trackH = std::min (bounds.getHeight() - 4.0f, 18.0f);
+
+        if (framedRightThumb)
+        {
+            const float cardR = std::min (9.0f, bounds.getHeight() * 0.28f);
+            auto cardFill = down ? colour::controlDown : highlighted ? colour::controlHover : colour::control;
+            if (! isEnabled())
+                cardFill = cardFill.withMultipliedAlpha (0.5f);
+            g.setColour (cardFill);
+            g.fillRoundedRectangle (bounds, cardR);
+            g.setColour (hasKeyboardFocus (false) ? colour::accent : colour::line);
+            g.drawRoundedRectangle (bounds, cardR, hasKeyboardFocus (false) ? 1.8f : 1.0f);
+
+            const float trackH = std::clamp (bounds.getHeight() * 0.56f, 12.0f, 22.0f);
+            const float trackW = trackH * 1.75f;
+            const float padX = std::max (6.0f, bounds.getHeight() * 0.22f);
+            const auto track = juce::Rectangle<float> (bounds.getRight() - padX - trackW,
+                                                       bounds.getCentreY() - trackH * 0.5f,
+                                                       trackW, trackH);
+            const float trackR = trackH * 0.5f;
+
+            auto trackFill = on ? *onColour : colour::canvas;
+            if (! isEnabled())
+                trackFill = trackFill.withMultipliedAlpha (0.45f);
+            g.setColour (trackFill);
+            g.fillRoundedRectangle (track, trackR);
+            g.setColour (on ? *onColour : colour::lineStrong);
+            g.drawRoundedRectangle (track.reduced (0.5f), trackR, 1.0f);
+
+            const float thumbD = std::max (6.0f, trackH - 6.0f);
+            const float thumbX = on ? (track.getRight() - thumbD - 3.0f) : (track.getX() + 3.0f);
+            const auto thumb = juce::Rectangle<float> (thumbX, track.getCentreY() - thumbD * 0.5f, thumbD, thumbD);
+            g.setColour (on ? colour::onAccent : colour::text);
+            g.fillEllipse (thumb);
+
+            const auto labelArea = juce::Rectangle<float> (bounds.getX() + padX, bounds.getY(),
+                                                           std::max (8.0f, track.getX() - bounds.getX() - padX - 4.0f),
+                                                           bounds.getHeight());
+            g.setColour (isEnabled() ? (on ? colour::text : colour::textDim) : colour::textFaint);
+            g.setFont (font (std::clamp (bounds.getHeight() * 0.36f, 9.5f, 14.0f), Weight::semibold));
+            g.drawText (on ? labelOn : labelOff, labelArea, juce::Justification::centredLeft, true);
+            return;
+        }
+
+        const auto inner = bounds.reduced (0.5f);
+        const float trackH = std::min (inner.getHeight() - 4.0f, 18.0f);
         const float trackW = trackH * 1.85f;
-        const auto track = juce::Rectangle<float> (bounds.getX() + 4.0f, bounds.getCentreY() - trackH * 0.5f, trackW, trackH);
+        const auto track = juce::Rectangle<float> (inner.getX() + 4.0f, inner.getCentreY() - trackH * 0.5f, trackW, trackH);
         const float trackR = trackH * 0.5f;
 
         // Track fill: distinct active fill + visible outline so state is legible even in monochrome
@@ -894,7 +938,7 @@ namespace ms::ui
         g.drawEllipse (thumb, 1.0f);
 
         // Label to the right of the pill track
-        const auto labelArea = bounds.withTrimmedLeft (trackW + 10.0f);
+        const auto labelArea = inner.withTrimmedLeft (trackW + 10.0f);
         if (labelArea.getWidth() > 8.0f)
         {
             g.setColour (isEnabled() ? (on ? colour::text : colour::textDim) : colour::textFaint);
@@ -906,7 +950,7 @@ namespace ms::ui
         if (hasKeyboardFocus (false))
         {
             g.setColour (colour::accent);
-            g.drawRoundedRectangle (bounds, size::radiusSmall, 1.8f);
+            g.drawRoundedRectangle (inner, size::radiusSmall, 1.8f);
         }
     }
 
@@ -1285,7 +1329,18 @@ namespace ms::ui
     void Segmented::paint (juce::Graphics& g)
     {
         auto r = getLocalBounds().toFloat();
-        drawSunkenField (g, r);
+        if (accentSelected)
+        {
+            const float trackR = std::min (10.0f, r.getHeight() * 0.28f);
+            g.setColour (colour::canvas);
+            g.fillRoundedRectangle (r, trackR);
+            g.setColour (colour::line);
+            g.drawRoundedRectangle (r.reduced (0.5f), trackR, 1.0f);
+        }
+        else
+        {
+            drawSunkenField (g, r);
+        }
 
         const auto n = static_cast<int> (items.size());
         for (int i = 0; i < n; ++i)
@@ -1293,43 +1348,64 @@ namespace ms::ui
             const auto& item = items[static_cast<size_t> (i)];
             auto cell = cellArea (i).reduced (3.0f);
             const bool on = i == selected;
+            const float cellR = accentSelected ? std::min (7.0f, cell.getHeight() * 0.25f) : (size::radius - 2.0f);
 
-            if (on)
+            if (accentSelected)
+            {
+                if (on)
+                {
+                    g.setColour (colour::accent);
+                    g.fillRoundedRectangle (cell, cellR);
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (cell.reduced (0.5f), cellR, 1.0f);
+                }
+                else
+                {
+                    g.setColour (i == hover ? colour::controlHover : colour::control);
+                    g.fillRoundedRectangle (cell, cellR);
+                    g.setColour (colour::line);
+                    g.drawRoundedRectangle (cell.reduced (0.5f), cellR, 1.0f);
+                }
+            }
+            else if (on)
             {
                 g.setColour (colour::control.brighter (0.06f));
-                g.fillRoundedRectangle (cell, size::radius - 2.0f);
+                g.fillRoundedRectangle (cell, cellR);
                 g.setColour (colour::lineStrong);
-                g.drawRoundedRectangle (cell.reduced (0.5f), size::radius - 2.0f, 1.0f);
+                g.drawRoundedRectangle (cell.reduced (0.5f), cellR, 1.0f);
             }
             else if (i == hover)
             {
                 g.setColour (colour::control.withAlpha (0.6f));
-                g.fillRoundedRectangle (cell, size::radius - 2.0f);
+                g.fillRoundedRectangle (cell, cellR);
             }
 
-            const auto f = font (type::label, Weight::medium);
+            const auto f = font (accentSelected ? std::clamp (cell.getHeight() * 0.38f, 9.5f, 13.0f) : type::label,
+                                 (accentSelected && on) ? Weight::semibold : Weight::medium);
             const bool hasIcon = ! item.icon.isEmpty();   // text-only segments use the whole cell
             const auto label = compact && hasIcon ? juce::String() : item.label;
             const auto textWidth = juce::GlyphArrangement::getStringWidth (f, label);
             const auto iconSize = hasIcon ? 16.0f : 0.0f;
             const auto total = iconSize + (label.isNotEmpty() ? (hasIcon ? 6.0f : 0.0f) + textWidth : 0.0f);
             auto row = cell.withSizeKeepingCentre (std::min (total, cell.getWidth()), cell.getHeight());
-            const auto fg = on ? colour::text : colour::textDim;
+            const auto fg = accentSelected ? (on ? colour::onAccent : colour::text)
+                                           : (on ? colour::text : colour::textDim);
             if (hasIcon)
-                drawIcon (g, item.icon, row.removeFromLeft (iconSize).withSizeKeepingCentre (iconSize, iconSize), on ? colour::accent : fg);
+                drawIcon (g, item.icon, row.removeFromLeft (iconSize).withSizeKeepingCentre (iconSize, iconSize),
+                          (on && ! accentSelected) ? colour::accent : fg);
             if (label.isNotEmpty())
             {
                 if (hasIcon)
                     row.removeFromLeft (6.0f);
                 g.setColour (fg);
                 g.setFont (f);
-                g.drawText (label, row, juce::Justification::centredLeft, false);
+                g.drawText (label, row, hasIcon ? juce::Justification::centredLeft : juce::Justification::centred, false);
             }
         }
         if (hasKeyboardFocus (false))
         {
             g.setColour (colour::accent);
-            g.drawRoundedRectangle (r.reduced (0.5f), size::radius, 1.5f);
+            g.drawRoundedRectangle (r.reduced (0.5f), accentSelected ? std::min (10.0f, r.getHeight() * 0.28f) : size::radius, 1.5f);
         }
     }
 

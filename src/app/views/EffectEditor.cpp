@@ -43,12 +43,13 @@ namespace ms::app
     struct EffectEditor::Cell final : public juce::Component
     {
         Cell (EffectEditor& o, int idx, const dsp::ParamSpec& s)
-            : owner (o), index (idx), spec (s), knob (s.min, s.max, s.defaultValue), toggle ("On", "Off", colour::accent)
+            : owner (o), index (idx), spec (s), knob (s.min, s.max, s.defaultValue, colour::accent), toggle ("On", "Off", colour::accent)
         {
             if (dsp::choiceCount (spec) > 0)
             {
                 for (int i = 0; i < dsp::choiceCount (spec); ++i)
                     choice.addItem (juce::String::fromUTF8 (dsp::choiceName (spec, static_cast<float> (i)).c_str()), i + 1);
+                choice.setTitle (spec.name);
                 choice.setTooltip (spec.name);
                 choice.onChange = [this]
                 {
@@ -74,6 +75,7 @@ namespace ms::app
             {
                 if (spec.logarithmic && spec.min > 0.0f)
                     knob.setSkewFactorFromMidPoint (std::sqrt (static_cast<double> (spec.min) * spec.max));
+                knob.setTitle (spec.name);
                 knob.setTooltip (juce::String (spec.name) + " (double-click resets)");
                 knob.onDragStart = [this]
                 {
@@ -88,6 +90,7 @@ namespace ms::app
                 {
                     const auto v = static_cast<float> (knob.getValue());
                     owner.edit ([this, v] (model::Effect& e) { e.params[spec.id] = v; }, false);
+                    owner.repaint();
                     repaint();
                 };
                 addAndMakeVisible (knob);
@@ -107,34 +110,37 @@ namespace ms::app
 
         void paint (juce::Graphics& g) override
         {
+            const float s = owner.currentScale();
             auto r = getLocalBounds();
-            g.setColour (colour::textDim);
-            g.setFont (font (type::caption, Weight::medium));
-            g.drawText (spec.name, r.removeFromTop (16), juce::Justification::centred, true);
+            const int labelH = std::max (14, juce::roundToInt (20.0f * s));
+            g.setColour (colour::text);
+            g.setFont (font (std::clamp (13.5f * s, 9.5f, 16.0f), Weight::semibold));
+            g.drawText (spec.name, r.removeFromTop (labelH), juce::Justification::centred, true);
+
             if (! spec.toggle && dsp::choiceCount (spec) == 0)
             {
-                auto pillArea = r.removeFromBottom (18).reduced (6, 0).toFloat();
-                g.setColour (colour::canvas);
-                g.fillRoundedRectangle (pillArea, size::radiusSmall);
-                g.setColour (colour::line);
-                g.drawRoundedRectangle (pillArea.reduced (0.5f), size::radiusSmall, 1.0f);
-                g.setColour (colour::text);
-                g.setFont (monoFont (type::caption));
-                g.drawText (formatValue (spec, knob.getValue()), pillArea.reduced (3.0f, 0.0f), juce::Justification::centred, true);
+                const int pillH = std::max (16, juce::roundToInt (24.0f * s));
+                PluginChrome::paintKnobReadout (g, r.removeFromBottom (pillH), formatValue (spec, knob.getValue()), s);
             }
         }
 
         void resized() override
         {
+            const float s = owner.currentScale();
             auto r = getLocalBounds();
-            r.removeFromTop (18);
-            r.removeFromBottom (20);
+            r.removeFromTop (std::max (14, juce::roundToInt (20.0f * s)));
+            r.removeFromBottom (std::max (16, juce::roundToInt (24.0f * s)));
             if (dsp::choiceCount (spec) > 0)
-                choice.setBounds (r.withSizeKeepingCentre (std::min (r.getWidth() - 8, 104), 26));
+                choice.setBounds (r.withSizeKeepingCentre (std::min (r.getWidth() - 8, juce::roundToInt (120.0f * s)),
+                                                           std::clamp (juce::roundToInt (28.0f * s), 20, 34)));
             else if (spec.toggle)
-                toggle.setBounds (r.withSizeKeepingCentre (std::min (r.getWidth() - 6, 78), 24));
+                toggle.setBounds (r.withSizeKeepingCentre (std::min (r.getWidth() - 6, juce::roundToInt (86.0f * s)),
+                                                           std::clamp (juce::roundToInt (26.0f * s), 18, 32)));
             else
-                knob.setBounds (r.withSizeKeepingCentre (52, 52));
+            {
+                const int d = std::max (36, std::min (std::min (r.getWidth(), r.getHeight()) - 2, juce::roundToInt (74.0f * s)));
+                knob.setBounds (r.withSizeKeepingCentre (d, d));
+            }
         }
 
         EffectEditor& owner;
@@ -146,171 +152,37 @@ namespace ms::app
     };
 
     // ---------------------------------------------------------------------------------
-    struct EffectEditor::ResizeGrip final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeGrip (EffectEditor& o) : owner (o)
-        {
-            setWantsKeyboardFocus (true);
-            setTitle ("Resize editor (50% to 200%)");
-            setTooltip ("Drag to resize (50% - 200%). Double-click or press Enter to reset to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            tabler::draw (g, tabler::Icon::resizeCorner, r,
-                          hovering || dragging || hasKeyboardFocus (false) ? colour::accent : colour::textDim, 1.8f);
-            if (hasKeyboardFocus (false))
-            {
-                g.setColour (colour::accent);
-                g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 3.0f, 1.4f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-        void focusGained (FocusChangeType) override { repaint(); }
-        void focusLost (FocusChangeType) override { repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showZoomMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging || owner.baseWidth <= 0)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (owner.baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (std::max (1, owner.baseHeight));
-            const float next = EffectEditor::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-        }
-
-        void mouseUp (const juce::MouseEvent&) override { dragging = false; repaint(); }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (EffectEditor::defaultScale);
-        }
-
-        bool keyPressed (const juce::KeyPress& k) override
-        {
-            if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
-            {
-                if (owner.onScaleRequested)
-                    owner.onScaleRequested (EffectEditor::defaultScale);
-                return true;
-            }
-            return false;
-        }
-
-        EffectEditor& owner;
-        bool hovering = false, dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
-
-    // ---------------------------------------------------------------------------------
     EffectEditor::EffectEditor (Studio& s, model::Id id) : studio (s), effectId (id), fxType (dsp::EffectType::eq)
     {
         if (auto* e = effect())
             if (const auto t = dsp::effectTypeFromString (e->type))
                 fxType = *t;
 
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, fxType, standardWidth, standardHeight);
+        chrome->onScaleRequested = [this] (float next)
+        {
+            if (onScaleRequested)
+                onScaleRequested (next);
+        };
+        chrome->attachToHost();
+
         const auto& specs = dsp::paramSpecs (fxType);
-        for (size_t i = 0; i < specs.size(); ++i)
-            addAndMakeVisible (cells.add (new Cell (*this, static_cast<int> (i), specs[i])));
-
-        // Capture default baseline for Restore
-        for (const auto& sp : specs)
-            loadedPresetBaseline[sp.id] = sp.defaultValue;
-        reloadPresetList();
-
-        prevPresetBtn.setTooltip ("Previous preset");
-        prevPresetBtn.setTitle ("Previous preset");
-        prevPresetBtn.onClick = [this] { stepPreset (-1); };
-        addAndMakeVisible (prevPresetBtn);
-
-        presetsButton.setTooltip (EffectPresetView::hasBuiltInPresets (fxType) ? "Search and browse presets across all banks, or save your own"
-                                                                               : "Your saved presets for this effect, and Save as preset");
-        presetsButton.setTitle ("Preset browser");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
-
-        nextPresetBtn.setTooltip ("Next preset");
-        nextPresetBtn.setTitle ("Next preset");
-        nextPresetBtn.onClick = [this] { stepPreset (1); };
-        addAndMakeVisible (nextPresetBtn);
-
-        restorePresetBtn.setTooltip ("Restore active bank only to current preset (preserves the other A/B bank and outer bypass; Undo supported)");
-        restorePresetBtn.setTitle ("Restore active bank to preset");
-        restorePresetBtn.onClick = [this] { restoreActiveBankToPreset(); };
-        addAndMakeVisible (restorePresetBtn);
-
-        abSelector.setSelected (0, false);
-        abSelector.setTitle ("A/B comparison bank selector");
-        abSelector.onChange = [this] (int idx) { selectBank (idx); };
-        addAndMakeVisible (abSelector);
-
-        copyAbBtn.setTooltip ("Copy active bank settings into the other bank");
-        copyAbBtn.onClick = [this] { copyActiveBankToOther(); };
-        addAndMakeVisible (copyAbBtn);
-
-        onButton.setTooltip ("Host processing Active / Bypassed (independent of module power)");
-        onButton.setTitle ("Effect active");
-        onButton.setClickingTogglesState (false);
-        onButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (onButton);
-
-        zoomBtn.setTooltip ("Editor zoom (50% - 200%). Click for zoom menu.");
-        zoomBtn.setTitle ("Zoom");
-        zoomBtn.onClick = [this] { showZoomMenu (zoomBtn.getScreenBounds().getBottomLeft()); };
-        addAndMakeVisible (zoomBtn);
-
-        resizeGrip = std::make_unique<ResizeGrip> (*this);
-        addAndMakeVisible (*resizeGrip);
+        const auto primaryIdx = PluginChrome::primaryParamIndices (fxType);
+        for (size_t idx : primaryIdx)
+            if (idx < specs.size())
+                addAndMakeVisible (cells.add (new Cell (*this, static_cast<int> (idx), specs[idx])));
 
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
                     || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper
                     || fxType == dsp::EffectType::fetCompressor || fxType == dsp::EffectType::optoLeveler
-                    || fxType == dsp::EffectType::mrMuComp
-                    || fxType == dsp::EffectType::mrDiodeCrush
-                    || fxType == dsp::EffectType::mrCompero
-                    || fxType == dsp::EffectType::mrOss
-                    || fxType == dsp::EffectType::mrBritie
-                    || fxType == dsp::EffectType::spaceReverb || fxType == dsp::EffectType::echoDelay;   // duck depth
-        if (dsp::supportsSidechain (fxType))
-        {
-            keyBox.setTooltip ("Sidechain: the channel whose level drives this effect");
-            keyBox.onChange = [this]
-            {
-                const auto key = keyBox.getSelectedId() - 1;
-                edit ([key] (model::Effect& e) { e.sidechain = key > 0 ? key : -1; }, true);
-            };
-            addAndMakeVisible (keyBox);
-        }
+                    || fxType == dsp::EffectType::spaceReverb || fxType == dsp::EffectType::echoDelay;
 
-        const auto rows = std::max (1, (static_cast<int> (specs.size()) + columns - 1) / columns);
-        const auto footer = (dsp::supportsSidechain (fxType) || hasReduction) ? 46 : 18;
-        baseWidth = std::max (540, pad * 2 + columns * cellWidth);
-        baseHeight = headerHeight + rows * cellHeight + footer + pad;
+        baseWidth = standardWidth;
+        baseHeight = standardHeight;
         setSize (baseWidth, baseHeight);
 
         studio.addListener (this);
         refresh();
-        syncBankActionLabels();
         if (hasReduction)
             startTimerHz (30);
     }
@@ -656,170 +528,22 @@ namespace ms::app
         return ch;
     }
 
-    juce::String EffectEditor::channelLabel() const
+    float EffectEditor::readParam (const char* id, float fallback) const
     {
-        const int ch = channel();
-        if (ch <= 0)
-            return "Master";
-        const auto& mixer = studio.project().mixer;
-        if (ch < static_cast<int> (mixer.size()))
-            return "Ch " + juce::String (ch) + " " + juce::String::fromUTF8 (mixer[static_cast<size_t> (ch)].name.c_str());
-        return "Ch " + juce::String (ch);
+        if (const auto* e = studio.project().findEffect (effectId))
+            if (const auto it = e->params.find (id); it != e->params.end())
+                return it->second;
+        return fallback;
     }
 
-    tabler::Icon EffectEditor::familyIcon() const noexcept
-    {
-        switch (fxType)
-        {
-            case dsp::EffectType::compressor:
-            case dsp::EffectType::fetCompressor:
-            case dsp::EffectType::optoLeveler:
-            case dsp::EffectType::gate:
-            case dsp::EffectType::limiter:
-            case dsp::EffectType::deEsser:
-            case dsp::EffectType::transientShaper:
-            case dsp::EffectType::softClipper:
-                return tabler::Icon::gauge;
-            case dsp::EffectType::eq:
-            case dsp::EffectType::filter:
-                return tabler::Icon::filter;
-            case dsp::EffectType::saturator:
-                return tabler::Icon::tape;
-            case dsp::EffectType::reverb:
-            case dsp::EffectType::spaceReverb:
-            case dsp::EffectType::delay:
-            case dsp::EffectType::echoDelay:
-            case dsp::EffectType::chorus:
-            case dsp::EffectType::phaser:
-            case dsp::EffectType::pitchShift:
-                return tabler::Icon::waveform;
-            default:
-                return tabler::Icon::sliders;
-        }
-    }
-
-    void EffectEditor::reloadPresetList()
-    {
-        presetList.clear();
-        const auto& specs = dsp::paramSpecs (fxType);
-        for (const auto& bp : dsp::builtInPresets (fxType))
-        {
-            PresetEntry pe;
-            pe.name = juce::String::fromUTF8 (bp.name.c_str());
-            const auto vals = dsp::valuesFor (fxType, bp);
-            for (size_t i = 0; i < specs.size() && i < vals.size(); ++i)
-                pe.params[specs[i].id] = vals[i];
-            presetList.push_back (std::move (pe));
-        }
-        for (const auto& up : effectPresets::listFor (studio.userLibraryFolder(), fxType))
-        {
-            PresetEntry pe;
-            pe.name = up.name;
-            const auto vals = effectPresets::valuesFor (up);
-            for (size_t i = 0; i < specs.size() && i < vals.size(); ++i)
-                pe.params[specs[i].id] = vals[i];
-            presetList.push_back (std::move (pe));
-        }
-        prevPresetBtn.setEnabled (! presetList.empty());
-        nextPresetBtn.setEnabled (! presetList.empty());
-    }
-
-    void EffectEditor::stepPreset (int delta)
-    {
-        reloadPresetList();
-        if (presetList.empty())
-            return;
-        const int n = static_cast<int> (presetList.size());
-        currentPresetIndex = currentPresetIndex < 0 ? (delta >= 0 ? 0 : n - 1)
-                                                    : ((currentPresetIndex + delta) % n + n) % n;
-        const auto& chosen = presetList[static_cast<size_t> (currentPresetIndex)];
-        loadedPresetBaseline = chosen.params;
-        loadedPresetName = chosen.name;
-        bankParams[activeBank] = chosen.params;
-        bankInitialised[activeBank] = true;
-        edit ([&chosen] (model::Effect& e)
-        {
-            for (const auto& [k, v] : chosen.params)
-                e.params[k] = v;
-        }, true);
-        presetsButton.setButtonText (loadedPresetName);
-    }
-
-    void EffectEditor::selectBank (int bankIndex)
-    {
-        bankIndex = juce::jlimit (0, 1, bankIndex);
-        if (bankIndex == activeBank)
-            return;
-        if (const auto* e = effect())
-        {
-            // Store current bank before switching (never overwrites target bank if already populated)
-            bankParams[activeBank] = e->params;
-            bankInitialised[activeBank] = true;
-            activeBank = bankIndex;
-            abSelector.setSelected (activeBank, false);
-            if (! bankInitialised[activeBank])
-            {
-                bankParams[activeBank] = e->params;
-                bankInitialised[activeBank] = true;
-            }
-            else
-            {
-                const auto target = bankParams[activeBank];
-                edit ([&target] (model::Effect& fx) { fx.params = target; }, true);
-            }
-            syncBankActionLabels();
-        }
-    }
-
-    void EffectEditor::copyActiveBankToOther()
-    {
-        const int other = 1 - activeBank;
-        if (const auto* e = effect())
-        {
-            bankParams[activeBank] = e->params;
-            bankInitialised[activeBank] = true;
-            bankParams[other] = e->params;
-            bankInitialised[other] = true;
-            syncBankActionLabels();
-            repaint();
-        }
-    }
-
-    void EffectEditor::restoreActiveBankToPreset()
-    {
-        // Restores ONLY the active bank's parameters to the loaded preset baseline;
-        // preserves the OTHER A/B bank AND preserves outer e.bypassed + provides native Undo!
-        const auto baseline = loadedPresetBaseline;
-        bankParams[activeBank] = baseline;
-        bankInitialised[activeBank] = true;
-        edit ([&baseline] (model::Effect& e)
-        {
-            for (const auto& [k, v] : baseline)
-                e.params[k] = v;
-        }, true);
-    }
-
-    void EffectEditor::syncBankActionLabels()
-    {
-        copyAbBtn.setButtonText (activeBank == 0 ? "A -> B" : "B -> A");
-        copyAbBtn.setTooltip (activeBank == 0 ? "Copy Bank A into Bank B" : "Copy Bank B into Bank A");
-    }
-
-    void EffectEditor::showZoomMenu (juce::Point<int> screenPos)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int pctInt = juce::roundToInt (pct * 100.0f);
-            menu.addItem (juce::String (pctInt) + "%", true, std::abs (cur - pct) < 0.03f,
-                          [this, pct] { if (onScaleRequested) onScaleRequested (pct); });
-        }
-        menu.addSeparator();
-        menu.addItem ("Reset to 100%", true, false,
-                      [this] { if (onScaleRequested) onScaleRequested (defaultScale); });
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }));
-    }
+    void EffectEditor::selectBank (int bankIndex) { if (chrome != nullptr) chrome->selectBank (bankIndex); }
+    void EffectEditor::copyActiveBankToOther() { if (chrome != nullptr) chrome->copyActiveBankToOther(); }
+    void EffectEditor::restoreActiveBankToPreset() { if (chrome != nullptr) chrome->restoreActiveBankToPreset(); }
+    int EffectEditor::activeBankIndex() const noexcept { return chrome != nullptr ? chrome->activeBankIndex() : 0; }
+    void EffectEditor::setControlsDrawerOpen (bool open) { if (chrome != nullptr) chrome->setControlsDrawerOpen (open); }
+    bool EffectEditor::isControlsDrawerOpen() const noexcept { return chrome != nullptr && chrome->isControlsDrawerOpen(); }
+    int EffectEditor::controlsDrawerParamCount() const noexcept { return chrome != nullptr ? chrome->controlsDrawerParamCount() : 0; }
+    juce::String EffectEditor::currentPresetLabel() const { return chrome != nullptr ? chrome->currentPresetLabel() : juce::String ("Default"); }
 
     void EffectEditor::lookAndFeelChanged()
     {
@@ -842,7 +566,6 @@ namespace ms::app
         auto* e = effect();
         if (e == nullptr)
         {
-            // The effect is gone (removed, or undone): its window goes too.
             juce::MessageManager::callAsync ([id = effectId] { closeLater (id); });
             return;
         }
@@ -851,27 +574,8 @@ namespace ms::app
             const auto it = e->params.find (c->spec.id);
             c->setValue (it != e->params.end() ? it->second : c->spec.defaultValue);
         }
-        onButton.setToggleState (! e->bypassed, juce::dontSendNotification);
-        bankParams[activeBank] = e->params;
-        bankInitialised[activeBank] = true;
-
-        if (dsp::supportsSidechain (fxType))
-        {
-            keyBox.clear (juce::dontSendNotification);
-            keyBox.addItem ("Key: itself", 1);
-            const auto& mixer = studio.project().mixer;
-            const auto ch = channel();
-            for (int c = 1; c < static_cast<int> (mixer.size()); ++c)
-            {
-                if (c == ch)
-                    continue;
-                auto test = studio.project();
-                if (auto* t = test.findEffect (effectId)) t->sidechain = -1;
-                keyBox.addItem ("Key: " + juce::String (c) + " " + juce::String::fromUTF8 (mixer[static_cast<size_t> (c)].name.c_str()), c + 1);
-                keyBox.setItemEnabled (c + 1, ch > 0 && test.canRoute (c, ch));
-            }
-            keyBox.setSelectedId (e->sidechain > 0 ? e->sidechain + 1 : 1, juce::dontSendNotification);
-        }
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
         repaint();
     }
 
@@ -879,11 +583,13 @@ namespace ms::app
 
     void EffectEditor::timerCallback()
     {
-        // Knobs follow their automation while it plays.
         if (const auto ch = channel(); ch >= 0)
             for (auto* c : cells)
                 if (const auto v = studio.automatedValue (model::AutomationTarget::effectParam, ch, effectId, c->spec.id))
                     c->setValue (*v);
+
+        if (chrome != nullptr)
+            chrome->syncAutomatedValues();
 
         if (const auto* fx = studio.player().builtInEffect (effectId))
         {
@@ -895,138 +601,728 @@ namespace ms::app
         }
         else
             reductionDb = 0.0f;
-        repaint (0, getHeight() - 40, getWidth(), 40);
+
+        if (chrome != nullptr)
+            repaint (chrome->upperDeckArea (getLocalBounds(), uiScale));
     }
 
     juce::String EffectEditor::formatValue (const dsp::ParamSpec& s, double v)
     {
-        if (dsp::choiceCount (s) > 0)
-            return juce::String::fromUTF8 (dsp::choiceName (s, static_cast<float> (v)).c_str());
-        const juce::String unit (s.unit);
-        if (unit == "s")
-            return juce::String (v, v < 10.0 ? 2 : 1) + " s";
-        if (unit == "%")
-            return juce::String (juce::roundToInt (v * 100.0)) + "%";
-        if (unit == "Hz")
-            return v >= 1000.0 ? juce::String (v / 1000.0, v >= 10000.0 ? 1 : 2) + " kHz"
-                 : v < 10.0 ? juce::String (v, 2) + " Hz" : juce::String (juce::roundToInt (v)) + " Hz";
-        if (unit == "ms")
-            return juce::String (v, v < 10.0 ? 1 : 0) + " ms";
-        if (unit == "dB")
-            return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB";
-        if (unit == "st")
-            return (std::round (v) > 0.0 ? "+" : "") + juce::String (juce::roundToInt (v)) + " st";
-        if (unit == "ct")
-            return (v > 0.5 ? "+" : "") + juce::String (juce::roundToInt (v)) + " ct";
-        if (unit == ":1")
-            return juce::String (v, 1) + ":1";
-        if (unit == "beats")
+        return PluginChrome::formatParamValue (s, v);
+    }
+
+    // ---------------------------------------------------------------------- Parameter-driven DSP visualizations
+    void EffectEditor::paintEqVisualization (juce::Graphics& g, juce::Rectangle<float> inner, float s) const
+    {
+        const float lowCut = readParam ("lowCut", 20.0f);
+        const float lowGain = readParam ("lowGain", 0.0f);
+        const float midFreq = readParam ("midFreq", 1000.0f);
+        const float midGain = readParam ("midGain", 0.0f);
+        const float midQ = readParam ("midQ", 1.0f);
+        const float highGain = readParam ("highGain", 0.0f);
+        const float highCut = readParam ("highCut", 20000.0f);
+
+        auto hdr = inner.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        g.drawText ("FREQUENCY RESPONSE  (20 Hz - 20 kHz)", hdr.removeFromLeft (hdr.getWidth() * 0.65f), juce::Justification::centredLeft);
+        g.setFont (monoFont (std::clamp (10.5f * s, 8.0f, 12.5f)));
+        g.drawText ("Mid Q: " + juce::String (midQ, 2), hdr, juce::Justification::centredRight);
+
+        inner.removeFromTop (4.0f * s);
+        auto plot = inner.withTrimmedLeft (34.0f * s).withTrimmedRight (10.0f * s).withTrimmedBottom (18.0f * s);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (plot, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (plot.reduced (0.5f), 6.0f * s, 1.0f);
+
+        auto freqToX = [&] (double hz) -> float
         {
-            static const std::pair<double, const char*> names[] = { { 0.0625, "1/64" }, { 0.125, "1/32" }, { 0.25, "1/16" }, { 0.375, "1/16 dot" },
-                                                                    { 0.5, "1/8" }, { 0.75, "1/8 dot" }, { 1.0, "1/4" }, { 1.5, "1/4 dot" }, { 2.0, "1/2" } };
-            for (const auto& [beats, name] : names)
-                if (std::abs (v - beats) < 0.01)
-                    return name;
-            return juce::String (v, 2) + " beats";
+            const double norm = std::log10 (std::clamp (hz, 20.0, 20000.0) / 20.0) / 3.0;
+            return plot.getX() + static_cast<float> (norm) * plot.getWidth();
+        };
+        auto dbToY = [&] (double db) -> float
+        {
+            const double norm = 0.5 - std::clamp (db, -18.0, 18.0) / 36.0;
+            return plot.getY() + static_cast<float> (norm) * plot.getHeight();
+        };
+
+        // dB grid lines
+        g.setFont (monoFont (std::clamp (9.5f * s, 7.5f, 11.5f)));
+        for (double db : { 12.0, 6.0, 0.0, -6.0, -12.0 })
+        {
+            const float y = dbToY (db);
+            g.setColour (std::abs (db) < 0.1 ? colour::lineStrong : colour::hairline);
+            g.drawHorizontalLine (juce::roundToInt (y), plot.getX() + 1.0f, plot.getRight() - 1.0f);
+            g.setColour (colour::textFaint);
+            const juce::String lbl = (db > 0 ? "+" : "") + juce::String (static_cast<int> (db));
+            g.drawText (lbl, juce::Rectangle<float> (inner.getX(), y - 7.0f * s, 30.0f * s, 14.0f * s), juce::Justification::centredRight);
         }
-        return juce::String (v, 2);
+
+        // Frequency vertical grid lines
+        const std::pair<double, const char*> freqs[] = {
+            { 20.0, "20" }, { 100.0, "100" }, { 500.0, "500" }, { 2000.0, "2k" }, { 10000.0, "10k" }, { 20000.0, "20k" }
+        };
+        for (const auto& [hz, lbl] : freqs)
+        {
+            const float x = freqToX (hz);
+            g.setColour (colour::hairline);
+            g.drawVerticalLine (juce::roundToInt (x), plot.getY() + 1.0f, plot.getBottom() - 1.0f);
+            g.setColour (colour::textFaint);
+            g.drawText (lbl, juce::Rectangle<float> (x - 18.0f * s, plot.getBottom() + 2.0f * s, 36.0f * s, 14.0f * s), juce::Justification::centred);
+        }
+
+        // Real computed combined biquad magnitude curve
+        juce::Path curve, fill;
+        const float zeroY = dbToY (0.0);
+        constexpr int samples = 160;
+        for (int i = 0; i <= samples; ++i)
+        {
+            const double t = static_cast<double> (i) / static_cast<double> (samples);
+            const double hz = 20.0 * std::pow (1000.0, t);
+            const double db = PluginChrome::computeEqMagnitudeDb (hz, lowCut, lowGain, midFreq, midGain, midQ, highGain, highCut);
+            const float px = plot.getX() + static_cast<float> (t) * plot.getWidth();
+            const float py = dbToY (db);
+            if (i == 0)
+            {
+                curve.startNewSubPath (px, py);
+                fill.startNewSubPath (px, zeroY);
+                fill.lineTo (px, py);
+            }
+            else
+            {
+                curve.lineTo (px, py);
+                fill.lineTo (px, py);
+            }
+        }
+        fill.lineTo (plot.getRight(), zeroY);
+        fill.closeSubPath();
+
+        {
+            juce::Graphics::ScopedSaveState clipState (g);
+            g.reduceClipRegion (plot.toNearestInt());
+            g.setColour (colour::accentSoft);
+            g.fillPath (fill);
+            g.setColour (colour::accent);
+            g.strokePath (curve, juce::PathStrokeType (std::max (1.6f, 2.2f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        // Marked band dots (Low, Mid, High) stroked in colour::accent with colour::canvas fill
+        auto drawBandDot = [&] (double hz, double db)
+        {
+            const float cx = freqToX (hz);
+            const float cy = dbToY (db);
+            const float r = std::clamp (5.0f * s, 3.5f, 7.0f);
+            g.setColour (colour::canvas);
+            g.fillEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
+            g.setColour (colour::accent);
+            g.drawEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f, std::max (1.5f, 2.0f * s));
+        };
+        drawBandDot (120.0, PluginChrome::computeEqMagnitudeDb (120.0, lowCut, lowGain, midFreq, midGain, midQ, highGain, highCut));
+        drawBandDot (midFreq, PluginChrome::computeEqMagnitudeDb (midFreq, lowCut, lowGain, midFreq, midGain, midQ, highGain, highCut));
+        drawBandDot (8000.0, PluginChrome::computeEqMagnitudeDb (8000.0, lowCut, lowGain, midFreq, midGain, midQ, highGain, highCut));
+    }
+
+    void EffectEditor::paintFilterVisualization (juce::Graphics& g, juce::Rectangle<float> inner, float s) const
+    {
+        const float cutoff = readParam ("cutoff", 20000.0f);
+        const float reso = readParam ("resonance", 0.7071f);
+        const bool steep = readParam ("steep", 0.0f) >= 0.5f;
+
+        auto hdr = inner.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        g.drawText ("LOW-PASS FILTER RESPONSE", hdr.removeFromLeft (hdr.getWidth() * 0.65f), juce::Justification::centredLeft);
+        g.setFont (monoFont (std::clamp (10.5f * s, 8.0f, 12.5f)));
+        g.drawText (steep ? "24 dB/oct" : "12 dB/oct", hdr, juce::Justification::centredRight);
+
+        inner.removeFromTop (4.0f * s);
+        auto plot = inner.withTrimmedLeft (34.0f * s).withTrimmedRight (10.0f * s).withTrimmedBottom (18.0f * s);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (plot, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (plot.reduced (0.5f), 6.0f * s, 1.0f);
+
+        auto freqToX = [&] (double hz) -> float
+        {
+            const double norm = std::log10 (std::clamp (hz, 20.0, 20000.0) / 20.0) / 3.0;
+            return plot.getX() + static_cast<float> (norm) * plot.getWidth();
+        };
+        auto dbToY = [&] (double db) -> float
+        {
+            const double norm = (18.0 - std::clamp (db, -36.0, 18.0)) / 54.0;
+            return plot.getY() + static_cast<float> (norm) * plot.getHeight();
+        };
+
+        g.setFont (monoFont (std::clamp (9.5f * s, 7.5f, 11.5f)));
+        for (double db : { 12.0, 0.0, -12.0, -24.0 })
+        {
+            const float y = dbToY (db);
+            g.setColour (std::abs (db) < 0.1 ? colour::lineStrong : colour::hairline);
+            g.drawHorizontalLine (juce::roundToInt (y), plot.getX() + 1.0f, plot.getRight() - 1.0f);
+            g.setColour (colour::textFaint);
+            g.drawText (juce::String (static_cast<int> (db)), juce::Rectangle<float> (inner.getX(), y - 7.0f * s, 30.0f * s, 14.0f * s), juce::Justification::centredRight);
+        }
+
+        const std::pair<double, const char*> freqs[] = {
+            { 20.0, "20" }, { 100.0, "100" }, { 500.0, "500" }, { 2000.0, "2k" }, { 10000.0, "10k" }, { 20000.0, "20k" }
+        };
+        for (const auto& [hz, lbl] : freqs)
+        {
+            const float x = freqToX (hz);
+            g.setColour (colour::hairline);
+            g.drawVerticalLine (juce::roundToInt (x), plot.getY() + 1.0f, plot.getBottom() - 1.0f);
+            g.setColour (colour::textFaint);
+            g.drawText (lbl, juce::Rectangle<float> (x - 18.0f * s, plot.getBottom() + 2.0f * s, 36.0f * s, 14.0f * s), juce::Justification::centred);
+        }
+
+        juce::Path curve;
+        constexpr int samples = 160;
+        for (int i = 0; i <= samples; ++i)
+        {
+            const double t = static_cast<double> (i) / static_cast<double> (samples);
+            const double hz = 20.0 * std::pow (1000.0, t);
+            const double db = PluginChrome::computeFilterMagnitudeDb (hz, cutoff, reso, steep);
+            const float px = plot.getX() + static_cast<float> (t) * plot.getWidth();
+            const float py = dbToY (db);
+            if (i == 0) curve.startNewSubPath (px, py); else curve.lineTo (px, py);
+        }
+        {
+            juce::Graphics::ScopedSaveState clipState (g);
+            g.reduceClipRegion (plot.toNearestInt());
+            g.setColour (colour::accent);
+            g.strokePath (curve, juce::PathStrokeType (std::max (1.6f, 2.2f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        const float cx = freqToX (cutoff);
+        const float cy = dbToY (PluginChrome::computeFilterMagnitudeDb (cutoff, cutoff, reso, steep));
+        const float r = std::clamp (5.0f * s, 3.5f, 7.0f);
+        g.setColour (colour::canvas);
+        g.fillEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
+        g.setColour (colour::accent);
+        g.drawEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f, 2.0f);
+    }
+
+    void EffectEditor::paintDynamicsVisualization (juce::Graphics& g, juce::Rectangle<float> inner, float s) const
+    {
+        auto hdr = inner.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        const char* title = fxType == dsp::EffectType::gate            ? "GATE TRANSFER CURVE + GAIN REDUCTION"
+                          : fxType == dsp::EffectType::limiter         ? "TRUE-PEAK LIMITER CEILING + GAIN REDUCTION"
+                          : fxType == dsp::EffectType::deEsser         ? "SIBILANCE DETECTOR BAND + GAIN REDUCTION"
+                          : fxType == dsp::EffectType::softClipper     ? "SOFT CLIPPER TRANSFER CURVE + REDUCTION"
+                          : fxType == dsp::EffectType::transientShaper ? "TRANSIENT ATTACK / SUSTAIN ENVELOPE"
+                                                                       : "DYNAMICS TRANSFER CURVE + GAIN REDUCTION";
+        g.drawText (title, hdr, juce::Justification::centredLeft);
+
+        inner.removeFromTop (4.0f * s);
+        auto meterCol = inner.removeFromRight (std::max (120.0f * s, inner.getWidth() * 0.28f));
+        inner.removeFromRight (12.0f * s);
+
+        // Left: parameter-driven curve plot
+        auto plot = inner;
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (plot, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (plot.reduced (0.5f), 6.0f * s, 1.0f);
+
+        // 1:1 unity reference line
+        g.setColour (colour::hairline);
+        g.drawLine (plot.getX() + 6.0f, plot.getBottom() - 6.0f, plot.getRight() - 6.0f, plot.getY() + 6.0f, 1.0f);
+
+        juce::Path curve;
+        constexpr int pts = 120;
+        for (int i = 0; i <= pts; ++i)
+        {
+            const float t = static_cast<float> (i) / static_cast<float> (pts);
+            float xNorm = t;
+            float yNorm = t;
+            if (fxType == dsp::EffectType::transientShaper)
+            {
+                const float atk = readParam ("attack", 0.0f);
+                const float sus = readParam ("sustain", 0.0f);
+                const float baseEnv = std::exp (-t * 4.2f) * (1.0f - std::exp (-t * 45.0f));
+                const float attackBoost = std::exp (-std::pow ((t - 0.08f) / 0.07f, 2.0f)) * atk * 0.42f;
+                const float sustainBoost = std::exp (-std::pow ((t - 0.45f) / 0.28f, 2.0f)) * sus * 0.32f;
+                yNorm = std::clamp (baseEnv * 0.95f + attackBoost + sustainBoost, 0.02f, 0.96f);
+            }
+            else if (fxType == dsp::EffectType::deEsser)
+            {
+                const float freq = readParam ("freq", 6500.0f);
+                const float range = readParam ("range", -8.0f);
+                const bool wide = readParam ("wide", 0.0f) >= 0.5f;
+                const double hz = 20.0 * std::pow (1000.0, static_cast<double> (t));
+                const double weight = wide ? 1.0 : (1.0 / (1.0 + std::pow (static_cast<double> (freq) / std::max (20.0, hz), 4.0)));
+                const double cutDb = static_cast<double> (range) * weight;
+                yNorm = static_cast<float> (std::clamp (0.78 + cutDb / 30.0, 0.08, 0.92));
+            }
+            else
+            {
+                const float inDb = -60.0f + t * 60.0f;
+                float outDb = inDb;
+                if (fxType == dsp::EffectType::compressor)
+                {
+                    const float thr = readParam ("threshold", -18.0f);
+                    const float ratio = std::max (1.0f, readParam ("ratio", 4.0f));
+                    const float knee = std::max (0.0f, readParam ("knee", 6.0f));
+                    const float makeup = readParam ("makeup", 0.0f);
+                    if (knee > 0.1f && std::abs (inDb - thr) < knee * 0.5f)
+                    {
+                        const float diff = inDb - thr + knee * 0.5f;
+                        outDb = inDb + (1.0f / ratio - 1.0f) * diff * diff / (2.0f * knee);
+                    }
+                    else if (inDb > thr)
+                    {
+                        outDb = thr + (inDb - thr) / ratio;
+                    }
+                    outDb += makeup;
+                }
+                else if (fxType == dsp::EffectType::gate)
+                {
+                    const float thr = readParam ("threshold", -50.0f);
+                    const float range = readParam ("range", -60.0f);
+                    if (inDb < thr)
+                        outDb = std::max (inDb + range, thr - (thr - inDb) * 4.0f);
+                }
+                else if (fxType == dsp::EffectType::limiter)
+                {
+                    const float ceil = readParam ("ceiling", -1.0f);
+                    const float gain = readParam ("gain", 0.0f);
+                    outDb = std::min (ceil, inDb + gain);
+                }
+                else if (fxType == dsp::EffectType::softClipper)
+                {
+                    const float drive = readParam ("drive", 0.0f);
+                    const float ceil = readParam ("ceiling", -0.3f);
+                    const float soft = readParam ("softness", 0.5f);
+                    const float driven = inDb + drive;
+                    const float kneeStart = ceil - soft * 10.0f;
+                    if (driven <= kneeStart) outDb = driven;
+                    else outDb = kneeStart + (ceil - kneeStart) * std::tanh ((driven - kneeStart) / std::max (0.5f, ceil - kneeStart));
+                }
+                yNorm = std::clamp ((outDb + 60.0f) / 60.0f, 0.0f, 1.0f);
+            }
+            const float px = plot.getX() + 6.0f + xNorm * (plot.getWidth() - 12.0f);
+            const float py = plot.getBottom() - 6.0f - yNorm * (plot.getHeight() - 12.0f);
+            if (i == 0) curve.startNewSubPath (px, py); else curve.lineTo (px, py);
+        }
+        g.setColour (colour::accent);
+        g.strokePath (curve, juce::PathStrokeType (std::max (1.6f, 2.2f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // Right: live Gain Reduction meter card
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (meterCol, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (meterCol.reduced (0.5f), 6.0f * s, 1.0f);
+
+        auto mr = meterCol.reduced (10.0f * s, 8.0f * s);
+        g.setColour (colour::textDim);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        g.drawText (fxType == dsp::EffectType::transientShaper ? "OUTPUT / MIX" : "GAIN REDUCTION",
+                    mr.removeFromTop (16.0f * s), juce::Justification::centredLeft);
+
+        g.setColour (colour::accent);
+        g.setFont (monoFont (std::clamp (20.0f * s, 13.0f, 26.0f)));
+        const juce::String grText = fxType == dsp::EffectType::transientShaper
+            ? PluginChrome::formatParamValue (dsp::paramSpecs (fxType)[2], readParam ("output", 0.0f))
+            : (juce::String (reductionDb, 1) + " dB");
+        g.drawText (grText, mr.removeFromTop (32.0f * s), juce::Justification::centredLeft);
+
+        mr.removeFromTop (8.0f * s);
+        auto bar = mr.removeFromTop (14.0f * s);
+        g.setColour (colour::meterTrack);
+        g.fillRoundedRectangle (bar, 4.0f * s);
+        const float amount = juce::jlimit (0.0f, 1.0f, -reductionDb / 24.0f);
+        if (amount > 0.005f)
+        {
+            g.setColour (colour::accent);
+            g.fillRoundedRectangle (bar.withLeft (bar.getRight() - bar.getWidth() * amount), 4.0f * s);
+        }
+        mr.removeFromTop (6.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (monoFont (std::clamp (9.5f * s, 7.5f, 11.5f)));
+        g.drawText ("-24 dB", mr.withWidth (mr.getWidth() * 0.5f), juce::Justification::topLeft);
+        g.drawText ("0 dB", mr.withLeft (mr.getCentreX()), juce::Justification::topRight);
+    }
+
+    void EffectEditor::paintAnalogVuVisualization (juce::Graphics& g, juce::Rectangle<float> inner, float s) const
+    {
+        auto hdr = inner.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        g.drawText (fxType == dsp::EffectType::fetCompressor ? "FET GAIN REDUCTION VU + LEVELING CURVE" : "OPTO GAIN REDUCTION VU + LEVELING CURVE",
+                    hdr, juce::Justification::centredLeft);
+
+        inner.removeFromTop (4.0f * s);
+        auto vuArea = inner.removeFromRight (inner.getWidth() * 0.56f);
+        inner.removeFromRight (12.0f * s);
+
+        // Left: leveling transfer curve
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (inner, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (inner.reduced (0.5f), 6.0f * s, 1.0f);
+        g.setColour (colour::hairline);
+        g.drawLine (inner.getX() + 6.0f, inner.getBottom() - 6.0f, inner.getRight() - 6.0f, inner.getY() + 6.0f, 1.0f);
+
+        const float driveAmt = fxType == dsp::EffectType::fetCompressor
+            ? (readParam ("input", 0.0f) / 36.0f)
+            : (readParam ("peakReduction", 0.3f));
+        const float ratioScale = fxType == dsp::EffectType::fetCompressor ? (0.35f + 0.5f * std::clamp (driveAmt, 0.0f, 1.0f)) : (0.25f + 0.55f * driveAmt);
+        juce::Path lvl;
+        for (int i = 0; i <= 80; ++i)
+        {
+            const float t = static_cast<float> (i) / 80.0f;
+            const float y = t < 0.35f ? t : (0.35f + (t - 0.35f) * (1.0f - ratioScale));
+            const float px = inner.getX() + 6.0f + t * (inner.getWidth() - 12.0f);
+            const float py = inner.getBottom() - 6.0f - std::clamp (y, 0.0f, 1.0f) * (inner.getHeight() - 12.0f);
+            if (i == 0) lvl.startNewSubPath (px, py); else lvl.lineTo (px, py);
+        }
+        g.setColour (colour::accent);
+        g.strokePath (lvl, juce::PathStrokeType (std::max (1.6f, 2.2f * s)));
+
+        // Right: crisp high-contrast tokenized analog GR VU needle meter
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (vuArea, 8.0f * s);
+        g.setColour (colour::line);
+        g.drawRoundedRectangle (vuArea.reduced (0.5f), 8.0f * s, 1.0f);
+
+        const auto pivot = juce::Point<float> (vuArea.getCentreX(), vuArea.getBottom() - 14.0f * s);
+        const float arcR = std::min (vuArea.getWidth() * 0.44f, vuArea.getHeight() * 0.74f);
+        const float startA = -0.82f;
+        const float endA = 0.82f;
+
+        juce::Path scaleArc;
+        scaleArc.addCentredArc (pivot.x, pivot.y, arcR, arcR, 0.0f, startA, endA, true);
+        g.setColour (colour::lineStrong);
+        g.strokePath (scaleArc, juce::PathStrokeType (1.5f * s));
+
+        g.setFont (monoFont (std::clamp (9.5f * s, 7.5f, 11.5f)));
+        const std::pair<float, const char*> marks[] = {
+            { 0.0f, "-20" }, { 0.25f, "-10" }, { 0.5f, "-5" }, { 0.75f, "-2" }, { 1.0f, "0" }
+        };
+        for (const auto& [frac, lbl] : marks)
+        {
+            const float a = startA + frac * (endA - startA);
+            g.setColour (colour::textDim);
+            g.drawLine ({ pivot.getPointOnCircumference (arcR - 6.0f * s, a),
+                          pivot.getPointOnCircumference (arcR + 3.0f * s, a) }, 1.4f);
+            const auto pt = pivot.getPointOnCircumference (arcR - 18.0f * s, a);
+            g.drawText (lbl, juce::Rectangle<float> (pt.x - 16.0f * s, pt.y - 7.0f * s, 32.0f * s, 14.0f * s), juce::Justification::centred);
+        }
+
+        // Needle driven by real measured reductionDb (0 dB rests on right, deeper GR swings left)
+        const float grNorm = juce::jlimit (0.0f, 1.0f, 1.0f + reductionDb / 20.0f);
+        const float needleA = startA + grNorm * (endA - startA);
+        g.setColour (colour::accent);
+        g.drawLine ({ pivot, pivot.getPointOnCircumference (arcR + 2.0f * s, needleA) }, std::max (1.6f, 2.2f * s));
+        g.setColour (colour::control);
+        g.fillEllipse (pivot.x - 6.0f * s, pivot.y - 6.0f * s, 12.0f * s, 12.0f * s);
+        g.setColour (colour::lineStrong);
+        g.drawEllipse (pivot.x - 6.0f * s, pivot.y - 6.0f * s, 12.0f * s, 12.0f * s, 1.2f);
+
+        g.setColour (colour::accent);
+        g.setFont (monoFont (std::clamp (12.0f * s, 9.0f, 14.5f)));
+        g.drawText ("GR " + juce::String (reductionDb, 1) + " dB",
+                    juce::Rectangle<float> (vuArea.getX() + 10.0f * s, vuArea.getBottom() - 24.0f * s, vuArea.getWidth() - 20.0f * s, 18.0f * s),
+                    juce::Justification::centredRight);
+    }
+
+    void EffectEditor::paintReverbVisualization (juce::Graphics& g, juce::Rectangle<float> inner, float s) const
+    {
+        const float sizeOrDecay = fxType == dsp::EffectType::spaceReverb ? readParam ("decay", 2.0f) / 10.0f : readParam ("size", 0.6f);
+        const float predelay = readParam ("predelay", 10.0f);
+        const float damping = readParam ("damping", 0.5f);
+
+        auto hdr = inner.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        g.drawText ("REVERB DECAY ENVELOPE + EARLY REFLECTIONS", hdr, juce::Justification::centredLeft);
+
+        inner.removeFromTop (4.0f * s);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (inner, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (inner.reduced (0.5f), 6.0f * s, 1.0f);
+
+        auto plot = inner.reduced (10.0f * s, 8.0f * s);
+        const float preFrac = std::clamp (predelay / 200.0f, 0.0f, 0.25f);
+        const float tailStart = plot.getX() + preFrac * plot.getWidth();
+
+        // Deterministic early reflection impulses
+        g.setColour (colour::lineStrong);
+        for (int i = 0; i < 6; ++i)
+        {
+            const float ex = tailStart + (static_cast<float> (i) * 0.032f) * plot.getWidth();
+            const float eh = plot.getHeight() * (0.78f - static_cast<float> (i) * 0.08f);
+            g.drawLine (ex, plot.getBottom(), ex, plot.getBottom() - eh, 1.5f);
+        }
+
+        // Exponential decay curve shaped by size/decay & damping
+        juce::Path env, fill;
+        const float decayRate = 1.6f + (1.0f - std::clamp (sizeOrDecay, 0.05f, 1.0f)) * 4.5f + damping * 1.4f;
+        fill.startNewSubPath (tailStart, plot.getBottom());
+        for (int i = 0; i <= 100; ++i)
+        {
+            const float t = static_cast<float> (i) / 100.0f;
+            const float px = tailStart + t * (plot.getRight() - tailStart);
+            const float amp = std::exp (-t * decayRate);
+            const float py = plot.getBottom() - amp * plot.getHeight() * 0.9f;
+            if (i == 0) env.startNewSubPath (px, py); else env.lineTo (px, py);
+            fill.lineTo (px, py);
+        }
+        fill.lineTo (plot.getRight(), plot.getBottom());
+        fill.closeSubPath();
+        g.setColour (colour::accentSoft);
+        g.fillPath (fill);
+        g.setColour (colour::accent);
+        g.strokePath (env, juce::PathStrokeType (std::max (1.6f, 2.2f * s)));
+    }
+
+    void EffectEditor::paintDelayVisualization (juce::Graphics& g, juce::Rectangle<float> inner, float s) const
+    {
+        const float fb = std::clamp (readParam ("feedback", 0.35f), 0.0f, 0.95f);
+        const float timeVal = readParam ("time", 0.5f);
+        const bool pingPong = readParam ("pingPong", 0.0f) >= 0.5f || (fxType == dsp::EffectType::echoDelay && juce::roundToInt (readParam ("mode", 0.0f)) == 2);
+
+        auto hdr = inner.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        g.drawText (pingPong ? "REPEAT TAP TIMELINE (PING-PONG L/R)" : "REPEAT TAP IMPULSE TIMELINE", hdr, juce::Justification::centredLeft);
+
+        inner.removeFromTop (4.0f * s);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (inner, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (inner.reduced (0.5f), 6.0f * s, 1.0f);
+
+        auto plot = inner.reduced (14.0f * s, 12.0f * s);
+        const float midY = plot.getCentreY();
+        g.setColour (colour::hairline);
+        g.drawHorizontalLine (juce::roundToInt (midY), plot.getX(), plot.getRight());
+
+        const int taps = 10;
+        const float spacing = std::clamp (0.055f + timeVal * 0.035f, 0.06f, 0.11f) * plot.getWidth();
+        for (int i = 0; i < taps; ++i)
+        {
+            const float x = plot.getX() + static_cast<float> (i) * spacing;
+            if (x > plot.getRight() - 4.0f)
+                break;
+            const float amp = (i == 0) ? 1.0f : std::pow (std::max (0.05f, fb), static_cast<float> (i));
+            const float h = amp * plot.getHeight() * 0.44f;
+            const bool up = ! pingPong || (i % 2 == 0);
+            g.setColour (i == 0 ? colour::text : colour::accent);
+            g.drawLine (x, midY, x, up ? (midY - h) : (midY + h), std::max (2.0f, 3.0f * s));
+            g.fillEllipse (x - 3.0f * s, (up ? (midY - h) : (midY + h)) - 3.0f * s, 6.0f * s, 6.0f * s);
+        }
+    }
+
+    void EffectEditor::paintModulationVisualization (juce::Graphics& g, juce::Rectangle<float> inner, float s) const
+    {
+        auto hdr = inner.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        g.drawText (fxType == dsp::EffectType::phaser ? "PHASER SWEPT NOTCH RESPONSE" : "CHORUS DUAL-VOICE MODULATION",
+                    hdr, juce::Justification::centredLeft);
+
+        inner.removeFromTop (4.0f * s);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (inner, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (inner.reduced (0.5f), 6.0f * s, 1.0f);
+
+        auto plot = inner.reduced (12.0f * s, 10.0f * s);
+        juce::Path p1, p2;
+        if (fxType == dsp::EffectType::phaser)
+        {
+            const float centre = readParam ("centre", 700.0f);
+            const float depth = readParam ("depth", 0.7f);
+            const float fb = readParam ("feedback", 0.5f);
+            const double cLog = std::log10 (std::clamp (static_cast<double> (centre), 100.0, 4000.0) / 20.0) / 3.0;
+            for (int i = 0; i <= 140; ++i)
+            {
+                const float t = static_cast<float> (i) / 140.0f;
+                const double dist = (t - cLog) * 14.0;
+                const double notches = std::cos (dist * juce::MathConstants<double>::pi * 0.85) * (0.45 + 0.5 * depth) * (0.5 + 0.5 * fb);
+                const float px = plot.getX() + t * plot.getWidth();
+                const float py = plot.getCentreY() - static_cast<float> (notches) * plot.getHeight() * 0.42f;
+                if (i == 0) p1.startNewSubPath (px, py); else p1.lineTo (px, py);
+            }
+            g.setColour (colour::accent);
+            g.strokePath (p1, juce::PathStrokeType (std::max (1.6f, 2.2f * s)));
+        }
+        else
+        {
+            const float rate = readParam ("rate", 0.8f);
+            const float depth = readParam ("depth", 3.0f) / 10.0f;
+            const float cycles = 1.2f + std::clamp (rate, 0.05f, 5.0f) * 0.65f;
+            for (int i = 0; i <= 120; ++i)
+            {
+                const float t = static_cast<float> (i) / 120.0f;
+                const float px = plot.getX() + t * plot.getWidth();
+                const float y1 = plot.getCentreY() - std::sin (t * cycles * 2.0f * juce::MathConstants<float>::pi) * depth * plot.getHeight() * 0.38f;
+                const float y2 = plot.getCentreY() - std::cos (t * cycles * 2.0f * juce::MathConstants<float>::pi) * depth * plot.getHeight() * 0.38f;
+                if (i == 0) { p1.startNewSubPath (px, y1); p2.startNewSubPath (px, y2); }
+                else { p1.lineTo (px, y1); p2.lineTo (px, y2); }
+            }
+            g.setColour (colour::lineStrong);
+            g.strokePath (p2, juce::PathStrokeType (std::max (1.4f, 1.8f * s)));
+            g.setColour (colour::accent);
+            g.strokePath (p1, juce::PathStrokeType (std::max (1.6f, 2.2f * s)));
+        }
+    }
+
+    void EffectEditor::paintSaturatorVisualization (juce::Graphics& g, juce::Rectangle<float> inner, float s) const
+    {
+        const float driveDb = readParam ("drive", 6.0f);
+        const float driveLin = std::pow (10.0f, driveDb / 20.0f);
+        const bool os4x = readParam ("oversample", 1.0f) >= 0.5f;
+
+        auto hdr = inner.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        g.drawText ("WAVESHAPER TRANSFER CURVE", hdr.removeFromLeft (hdr.getWidth() * 0.65f), juce::Justification::centredLeft);
+        g.setFont (monoFont (std::clamp (10.5f * s, 8.0f, 12.5f)));
+        g.drawText (os4x ? "4x OS Active" : "1x Direct", hdr, juce::Justification::centredRight);
+
+        inner.removeFromTop (4.0f * s);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (inner, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (inner.reduced (0.5f), 6.0f * s, 1.0f);
+
+        auto plot = inner.reduced (16.0f * s, 10.0f * s);
+        g.setColour (colour::hairline);
+        g.drawHorizontalLine (juce::roundToInt (plot.getCentreY()), plot.getX(), plot.getRight());
+        g.drawVerticalLine (juce::roundToInt (plot.getCentreX()), plot.getY(), plot.getBottom());
+
+        juce::Path curve;
+        for (int i = 0; i <= 120; ++i)
+        {
+            const float x = -1.0f + 2.0f * static_cast<float> (i) / 120.0f;
+            const float y = std::tanh (x * driveLin) / std::max (0.2f, std::tanh (driveLin));
+            const float px = plot.getCentreX() + x * plot.getWidth() * 0.46f;
+            const float py = plot.getCentreY() - y * plot.getHeight() * 0.44f;
+            if (i == 0) curve.startNewSubPath (px, py); else curve.lineTo (px, py);
+        }
+        g.setColour (colour::accent);
+        g.strokePath (curve, juce::PathStrokeType (std::max (1.6f, 2.2f * s)));
+    }
+
+    void EffectEditor::paintPitchVisualization (juce::Graphics& g, juce::Rectangle<float> inner, float s) const
+    {
+        const float semi = readParam ("semitones", 0.0f);
+        const float fine = readParam ("fine", 0.0f);
+        const float totalSt = semi + fine * 0.01f;
+        const double ratio = std::pow (2.0, static_cast<double> (totalSt) / 12.0);
+
+        auto hdr = inner.removeFromTop (18.0f * s);
+        g.setColour (colour::textFaint);
+        g.setFont (font (std::clamp (11.0f * s, 8.5f, 13.0f), Weight::semibold));
+        g.drawText ("PITCH INTERVAL + RATIO", hdr, juce::Justification::centredLeft);
+
+        inner.removeFromTop (4.0f * s);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (inner, 6.0f * s);
+        g.setColour (colour::hairline);
+        g.drawRoundedRectangle (inner.reduced (0.5f), 6.0f * s, 1.0f);
+
+        auto plot = inner.reduced (18.0f * s, 12.0f * s);
+        g.setColour (colour::accent);
+        g.setFont (monoFont (std::clamp (26.0f * s, 16.0f, 34.0f)));
+        const juce::String intervalStr = (totalSt >= 0.0f ? "+" : "") + juce::String (totalSt, 2) + " st   (" + juce::String (ratio, 3) + "x)";
+        g.drawText (intervalStr, plot.removeFromTop (44.0f * s), juce::Justification::centred);
+
+        auto track = plot.withSizeKeepingCentre (plot.getWidth() * 0.85f, 10.0f * s);
+        g.setColour (colour::meterTrack);
+        g.fillRoundedRectangle (track, 5.0f * s);
+        const float midX = track.getCentreX();
+        const float targetX = track.getX() + std::clamp ((totalSt + 24.0f) / 48.0f, 0.0f, 1.0f) * track.getWidth();
+        g.setColour (colour::accent);
+        g.fillRoundedRectangle (juce::Rectangle<float> (std::min (midX, targetX), track.getY(), std::max (4.0f, std::abs (targetX - midX)), track.getHeight()), 4.0f * s);
+    }
+
+    void EffectEditor::paintVisualizationDeck (juce::Graphics& g, juce::Rectangle<float> deck, float s) const
+    {
+        PluginChrome::paintDeckCard (g, deck, s);
+        const auto inner = deck.reduced (14.0f * s, 10.0f * s);
+        switch (fxType)
+        {
+            case dsp::EffectType::eq:
+                paintEqVisualization (g, inner, s);
+                break;
+            case dsp::EffectType::filter:
+                paintFilterVisualization (g, inner, s);
+                break;
+            case dsp::EffectType::fetCompressor:
+            case dsp::EffectType::optoLeveler:
+                paintAnalogVuVisualization (g, inner, s);
+                break;
+            case dsp::EffectType::compressor:
+            case dsp::EffectType::gate:
+            case dsp::EffectType::limiter:
+            case dsp::EffectType::deEsser:
+            case dsp::EffectType::softClipper:
+            case dsp::EffectType::transientShaper:
+                paintDynamicsVisualization (g, inner, s);
+                break;
+            case dsp::EffectType::reverb:
+            case dsp::EffectType::spaceReverb:
+                paintReverbVisualization (g, inner, s);
+                break;
+            case dsp::EffectType::delay:
+            case dsp::EffectType::echoDelay:
+                paintDelayVisualization (g, inner, s);
+                break;
+            case dsp::EffectType::chorus:
+            case dsp::EffectType::phaser:
+                paintModulationVisualization (g, inner, s);
+                break;
+            case dsp::EffectType::saturator:
+                paintSaturatorVisualization (g, inner, s);
+                break;
+            case dsp::EffectType::pitchShift:
+                paintPitchVisualization (g, inner, s);
+                break;
+            default:
+                paintEqVisualization (g, inner, s);
+                break;
+        }
     }
 
     void EffectEditor::paint (juce::Graphics& g)
     {
-        if (findParentComponentOfClass<juce::CallOutBox>() == nullptr)
-        {
-            // Docked or captured outside a call-out: draw our own card.
-            g.setColour (colour::raised);
-            g.fillRoundedRectangle (getLocalBounds().toFloat(), size::radius);
-            g.setColour (colour::lineStrong);
-            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), size::radius, 1.0f);
-        }
-        auto r = getLocalBounds().reduced (pad, 10);
-        auto topRow = r.removeFromTop (36);
-        // Shared v5 identity glyph + title + function + channel/bus
-        auto iconBox = topRow.removeFromLeft (26).withSizeKeepingCentre (22, 22).toFloat();
-        tabler::draw (g, familyIcon(), iconBox, colour::accent, 1.8f);
-        topRow.removeFromLeft (8);
-        auto titleBlock = topRow.withTrimmedRight (220);
-        auto titleLine = titleBlock.removeFromTop (22);
-        g.setColour (colour::text);
-        g.setFont (currentLook().editorialHeadings ? displayFont (22.0f) : font (type::title + 1.0f, Weight::semibold));
-        g.drawFittedText (dsp::displayName (fxType), titleLine.removeFromLeft (180), juce::Justification::centredLeft, 1, 0.75f);
-        g.setColour (colour::textFaint);
-        g.setFont (monoFont (type::caption));
-        g.drawText (channelLabel(), titleLine, juce::Justification::centredLeft, true);
+        if (chrome == nullptr)
+            return;
+        chrome->paint (g, getLocalBounds(), uiScale, true);
 
-        g.setColour (colour::textDim);
-        g.setFont (font (type::caption));
-        g.drawText (dsp::describe (fxType), titleBlock, juce::Justification::centredLeft, true);
+        const auto upper = chrome->upperDeckArea (getLocalBounds(), uiScale).toFloat();
+        paintVisualizationDeck (g, upper, uiScale);
 
-        g.setColour (colour::hairline);
-        g.fillRect (pad, headerHeight - 4, getWidth() - 2 * pad, 1);
-
-        if (hasReduction)
-        {
-            auto bar = getLocalBounds().reduced (pad, 0).removeFromBottom (pad + 18).removeFromTop (16).withTrimmedRight (24);
-            if (dsp::supportsSidechain (fxType))
-                bar = bar.withTrimmedLeft (bar.getWidth() / 2 + 8);
-            g.setColour (colour::textFaint);
-            g.setFont (monoFont (type::caption));
-            g.drawText ("GR " + juce::String (reductionDb, 1) + " dB", bar.removeFromLeft (80), juce::Justification::centredLeft);
-            const auto track = bar.toFloat().reduced (0.0f, 5.0f);
-            g.setColour (colour::meterTrack);
-            g.fillRoundedRectangle (track, 3.0f);
-            const auto amount = juce::jlimit (0.0f, 1.0f, -reductionDb / 24.0f);
-            g.setColour (colour::warning);
-            g.fillRoundedRectangle (track.withLeft (track.getRight() - track.getWidth() * amount), 3.0f);
-        }
+        const auto lower = chrome->lowerDeckArea (getLocalBounds(), uiScale).toFloat();
+        PluginChrome::paintDeckCard (g, lower, uiScale);
     }
 
     void EffectEditor::resized()
     {
         if (baseWidth > 0)
+            uiScale = clampScale (std::min (static_cast<float> (getWidth()) / static_cast<float> (baseWidth),
+                                            static_cast<float> (getHeight()) / static_cast<float> (baseHeight)));
+
+        if (chrome == nullptr)
+            return;
+        chrome->layout (getLocalBounds(), uiScale);
+
+        // Lower single-row control deck: up to 6 evenly spaced primary controls in ONE horizontal row
+        const auto lower = chrome->lowerDeckArea (getLocalBounds(), uiScale).reduced (std::max (8, juce::roundToInt (14.0f * uiScale)),
+                                                                                      std::max (4, juce::roundToInt (8.0f * uiScale)));
+        const int count = cells.size();
+        if (count > 0)
         {
-            uiScale = clampScale (static_cast<float> (getWidth()) / static_cast<float> (baseWidth));
-            zoomBtn.setButtonText (juce::String (juce::roundToInt (uiScale * 100.0f)) + "%");
+            const int cellW = std::max (56, lower.getWidth() / count);
+            for (int i = 0; i < count; ++i)
+                cells[i]->setBounds (lower.getX() + i * cellW, lower.getY(), cellW, lower.getHeight());
         }
-        const int w = getWidth();
-        // Top-right: Active/Bypassed PillSwitch + Zoom button
-        auto topRight = juce::Rectangle<int> (w - pad - 176, 12, 176, 26);
-        zoomBtn.setBounds (topRight.removeFromRight (52));
-        topRight.removeFromRight (6);
-        onButton.setBounds (topRight);
-
-        // Second header row: Prev / Preset selector / Next / Restore  +  A/B / Copy direction
-        auto bar = juce::Rectangle<int> (pad, 48, w - 2 * pad, 26);
-        prevPresetBtn.setBounds (bar.removeFromLeft (26));
-        bar.removeFromLeft (2);
-        const int presetW = std::clamp (bar.getWidth() - 230, 88, 220);
-        presetsButton.setBounds (bar.removeFromLeft (presetW));
-        bar.removeFromLeft (2);
-        nextPresetBtn.setBounds (bar.removeFromLeft (26));
-        bar.removeFromLeft (4);
-        restorePresetBtn.setBounds (bar.removeFromLeft (62));
-
-        copyAbBtn.setBounds (bar.removeFromRight (62));
-        bar.removeFromRight (4);
-        abSelector.setBounds (bar.removeFromRight (64));
-
-        // Parameter grid scaled cleanly within content area
-        auto grid = getLocalBounds().reduced (pad, 0).withTrimmedTop (headerHeight);
-        const int footerH = (dsp::supportsSidechain (fxType) || hasReduction) ? 46 : 18;
-        grid.removeFromBottom (footerH);
-        const int cols = std::max (1, columns);
-        const int rows = std::max (1, (cells.size() + cols - 1) / cols);
-        const int cw = std::max (56, grid.getWidth() / cols);
-        const int ch = std::max (68, grid.getHeight() / rows);
-        for (int i = 0; i < cells.size(); ++i)
-            cells[i]->setBounds (grid.getX() + (i % cols) * cw, grid.getY() + (i / cols) * ch, cw, ch);
-
-        if (dsp::supportsSidechain (fxType))
-        {
-            auto footer = getLocalBounds().reduced (pad, 0).removeFromBottom (pad + 24).removeFromTop (24).withTrimmedRight (24);
-            keyBox.setBounds (footer.removeFromLeft (footer.getWidth() / 2));
-        }
-        if (resizeGrip != nullptr)
-            resizeGrip->setBounds (getWidth() - 20, getHeight() - 20, 18, 18);
     }
 }

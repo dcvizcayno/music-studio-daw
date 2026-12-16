@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrToneShaper.h>
 
@@ -21,13 +22,13 @@ namespace ms::app
         MrToneShaperView (Studio&, model::Id effectId);
         ~MrToneShaperView() override;
 
-        static constexpr int baseWidth = 500;
-        static constexpr int baseHeight = 214;
+        static constexpr int baseWidth = PluginChrome::standardWidth;
+        static constexpr int baseHeight = PluginChrome::standardHeight;
         static constexpr float minScale = 0.5f;
         static constexpr float maxScale = 2.0f;
         static constexpr float defaultScale = 1.0f;
 
-        [[nodiscard]] static float clampScale (float s) noexcept { return juce::jlimit (minScale, maxScale, std::isfinite (s) ? s : defaultScale); }
+        [[nodiscard]] static float clampScale (float s) noexcept { return PluginChrome::clampScale (s); }
         [[nodiscard]] static float loadDefaultScale();
         static void saveDefaultScale (float scale);
         static void resetDefaultScale();
@@ -46,32 +47,24 @@ namespace ms::app
         void mouseDown (const juce::MouseEvent&) override;
 
     private:
-        struct ResizeHandle;
-
         void projectChanged() override;
         void refresh();
         [[nodiscard]] model::Effect* effect();
         [[nodiscard]] int channel() const;
         void edit (const std::function<void (model::Effect&)>&, bool checkpoint);
         void wireKnob (ui::Knob&, const char* paramId);
-        void showScaleMenu (juce::Point<int> screenPoint);
 
         Studio& studio;
         model::Id effectId;
+        std::unique_ptr<PluginChrome> chrome;
 
         bool bypassed = false;
-        bool draggingScale = false;
-        float liveDragScale = 1.0f;
 
-        ui::PillToggle powerButton { "ACTIVE", ui::colour::success };
-        juce::TextButton presetsButton { "Presets" };
-        ui::PillToggle ioButton { "IN", ui::colour::success };
+        ui::PillSwitch ioSwitch { "In", "Out", ui::colour::accent };
 
         ui::Knob toneKnob   { -10.0, 10.0, 0.0, ui::colour::accent };
-        ui::Knob bodyKnob   { -10.0, 10.0, 0.0, ui::colour::warning };
-        ui::Knob outputKnob { -18.0, 18.0, 0.0, ui::colour::success };
-
-        std::unique_ptr<ResizeHandle> resizeHandle;
+        ui::Knob bodyKnob   { -10.0, 10.0, 0.0, ui::colour::accent };
+        ui::Knob outputKnob { -18.0, 18.0, 0.0, ui::colour::accent };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrToneShaperView)
     };

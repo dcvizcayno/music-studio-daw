@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://musicstudio.local/schemas/mrtheme.schema.json",
   "title": "Mr Music Studio Theme v1 (.mrtheme.json / .mrthemes.json / current-look.json)",
-  "description": "Portable visual theme contract for Mr Music Studio Looks. Carries colours, radii, and style flags only — no fonts, scripts, SVGs, paths, or executable code.",
+  "description": "Portable visual theme contract for Mr Music Studio Looks. Carries colours, radii, and style flags only -- no fonts, scripts, SVGs, paths, or executable code.",
   "oneOf": [
     { "$ref": "#/$defs/theme" },
     { "$ref": "#/$defs/themePack" },

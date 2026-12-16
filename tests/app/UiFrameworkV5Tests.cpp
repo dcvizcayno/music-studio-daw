@@ -2,8 +2,11 @@
 #include <Theme.h>
 #include <ThemeManager.h>
 #include <ui/LookAndFeel.h>
+#include <ui/PluginChrome.h>
 #include <ui/TablerIcons.h>
 #include <ui/Widgets.h>
+#include <views/EffectEditor.h>
+#include <views/MrAmpView.h>
 
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
@@ -22,6 +25,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <sstream>
@@ -229,6 +233,27 @@ TEST_CASE ("PillSwitch, Segmented, and Knob v5 semantics: thumb position, keyboa
 
         sw.setLabels ("Active", "Bypassed");
         CHECK (sw.getWantsKeyboardFocus());
+
+        // v5 framed header switch card: label on left, accent-filled moving thumb on right (ADR-0196)
+        PillSwitch framed ("Active", "Bypass", colour::accent);
+        framed.setFramedRightThumb (true);
+        CHECK (framed.isFramedRightThumb());
+        framed.setSize (109, 36);
+        auto renderFramed = [&] (bool state)
+        {
+            framed.setToggleState (state, juce::dontSendNotification);
+            juce::Image img (juce::Image::ARGB, framed.getWidth(), framed.getHeight(), true);
+            img.clear (img.getBounds(), colour::panel);
+            juce::Graphics g (img);
+            framed.paintButton (g, false, false);
+            return img;
+        };
+        const auto framedOff = renderFramed (false);
+        const auto framedOn = renderFramed (true);
+        // Right half (x >= 55) hosts the accent-filled pill track when ON (uses colour::accent, NOT green!)
+        const int rightAccentOff = countNearColourPixels (framedOff, colour::accent, { 55, 0, 54, 36 });
+        const int rightAccentOn = countNearColourPixels (framedOn, colour::accent, { 55, 0, 54, 36 });
+        CHECK (rightAccentOn > rightAccentOff + 60);
     }
 
     SECTION ("Segmented: selection, callback, keyboard navigation, compact tooltip, paint")
@@ -264,6 +289,32 @@ TEST_CASE ("PillSwitch, Segmented, and Knob v5 semantics: thumb position, keyboa
             seg.paint (g);
         }
         CHECK (countNonMatchingPixels (img, juce::Colours::transparentBlack, img.getBounds()) > 100);
+
+        // v5 solid-accent A | B selector fills active segment SOLID with colour::accent (ADR-0196)
+        Segmented ab ({ { "A", {}, "Bank A" }, { "B", {}, "Bank B" } });
+        ab.setAccentSelected (true);
+        CHECK (ab.isAccentSelected());
+        ab.setSize (70, 40);
+
+        auto renderAb = [&] (int sel)
+        {
+            ab.setSelected (sel, false);
+            juce::Image im (juce::Image::ARGB, ab.getWidth(), ab.getHeight(), true);
+            im.clear (im.getBounds(), colour::panel);
+            juce::Graphics g (im);
+            ab.paint (g);
+            return im;
+        };
+        const auto abA = renderAb (0);
+        const auto abB = renderAb (1);
+        const int leftAccentA = countNearColourPixels (abA, colour::accent, { 0, 0, 35, 40 });
+        const int rightAccentA = countNearColourPixels (abA, colour::accent, { 35, 0, 35, 40 });
+        const int leftAccentB = countNearColourPixels (abB, colour::accent, { 0, 0, 35, 40 });
+        const int rightAccentB = countNearColourPixels (abB, colour::accent, { 35, 0, 35, 40 });
+        CHECK (leftAccentA > 200);
+        CHECK (rightAccentA < 20);
+        CHECK (rightAccentB > 200);
+        CHECK (leftAccentB < 20);
     }
 
     SECTION ("Knob: bipolar zero-anchor, arrow/Shift/Home/End/Return reset, and live Look colour token update")
@@ -646,6 +697,196 @@ TEST_CASE ("UI-04 / TM-10: Deterministic offline renders across Pilot 4 + Soothe
         CHECK (song.findLane (laneId)->points[i].beat == savedLanePoints[i].beat);
         CHECK (song.findLane (laneId)->points[i].value == savedLanePoints[i].value);
     }
+
+    applyLook ("studio-night");
+    tmpDir.deleteRecursively();
+}
+
+TEST_CASE ("ADR-0196 v5 PluginChrome, EffectEditor, and MrAmpView: 960x508 chassis, full Controls drawer params, clean-room tokens, and audio parity",
+           "[uiV5][pluginChrome][effectEditor][mrAmp][adr0196]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+
+    // 1. Exact v5 960x508 base geometry & 50%..200% scale clamping across PluginChrome, EffectEditor, and MrAmpView
+    CHECK (PluginChrome::standardWidth == 960);
+    CHECK (PluginChrome::standardHeight == 508);
+    CHECK (PluginChrome::headerHeight == 78);
+    CHECK (PluginChrome::footerHeight == 44);
+    CHECK (EffectEditor::standardWidth == 960);
+    CHECK (EffectEditor::standardHeight == 508);
+    CHECK (MrAmpView::baseWidth == 960);
+    CHECK (MrAmpView::baseHeight == 508);
+
+    CHECK_THAT (PluginChrome::clampScale (0.25f), Catch::Matchers::WithinAbs (0.5f, 1e-6));
+    CHECK_THAT (PluginChrome::clampScale (1.0f), Catch::Matchers::WithinAbs (1.0f, 1e-6));
+    CHECK_THAT (PluginChrome::clampScale (3.0f), Catch::Matchers::WithinAbs (2.0f, 1e-6));
+    CHECK_THAT (PluginChrome::clampScale (std::numeric_limits<float>::quiet_NaN()), Catch::Matchers::WithinAbs (1.0f, 1e-6));
+    CHECK_THAT (EffectEditor::clampScale (0.1f), Catch::Matchers::WithinAbs (0.5f, 1e-6));
+    CHECK_THAT (MrAmpView::clampScale (5.0f), Catch::Matchers::WithinAbs (2.0f, 1e-6));
+
+    // 2. Full parameter reachability across all 18 EffectEditor generic effects + Mr Amp
+    const std::array<dsp::EffectType, 19> v5CoreEffects { {
+        dsp::EffectType::eq,
+        dsp::EffectType::filter,
+        dsp::EffectType::compressor,
+        dsp::EffectType::fetCompressor,
+        dsp::EffectType::optoLeveler,
+        dsp::EffectType::gate,
+        dsp::EffectType::limiter,
+        dsp::EffectType::deEsser,
+        dsp::EffectType::transientShaper,
+        dsp::EffectType::softClipper,
+        dsp::EffectType::spaceReverb,
+        dsp::EffectType::echoDelay,
+        dsp::EffectType::reverb,
+        dsp::EffectType::delay,
+        dsp::EffectType::chorus,
+        dsp::EffectType::phaser,
+        dsp::EffectType::saturator,
+        dsp::EffectType::pitchShift,
+        dsp::EffectType::mrAmp
+    } };
+    for (const auto fxType : v5CoreEffects)
+    {
+        const auto& specs = dsp::paramSpecs (fxType);
+        INFO ("EffectType=" << static_cast<int> (fxType) << " params=" << specs.size());
+        CHECK_FALSE (specs.empty());
+        CHECK (dsp::createEffect (fxType) != nullptr);
+    }
+
+    // Mr EQ exposes all 7 parameters (including Mid width / midQ reachable in Controls drawer)
+    const auto& eqSpecs = dsp::paramSpecs (dsp::EffectType::eq);
+    REQUIRE (eqSpecs.size() == 7u);
+    bool hasMidWidth = false;
+    for (const auto& sp : eqSpecs)
+        if (std::string_view (sp.id) == "midQ" || std::string_view (sp.name).find ("Mid width") != std::string_view::npos)
+            hasMidWidth = true;
+    CHECK (hasMidWidth);
+
+    // Mr Amp exposes all 15 parameters; Mr Echo delay exposes all 17 parameters
+    CHECK (dsp::paramSpecs (dsp::EffectType::mrAmp).size() == 15u);
+    CHECK (dsp::paramSpecs (dsp::EffectType::echoDelay).size() == 17u);
+
+    // 3. Static clean-room & v5 chrome source invariants (0 hardcoded colours, 0 juce::Colours::, 0 non-ASCII)
+    const std::filesystem::path srcRoot (MS_SOURCE_DIR);
+    const std::array<const char*, 6> strictZeroHardcodedFiles { {
+        "src/app/ui/PluginChrome.h",
+        "src/app/ui/PluginChrome.cpp",
+        "src/app/views/EffectEditor.h",
+        "src/app/views/EffectEditor.cpp",
+        "src/app/views/MrAmpView.h",
+        "src/app/views/MrAmpView.cpp"
+    } };
+    for (const char* rel : strictZeroHardcodedFiles)
+    {
+        const auto text = readWholeFile (srcRoot / rel);
+        INFO ("Auditing file: " << rel);
+        CHECK (text.find ("juce::Colours::") == std::string::npos);
+        CHECK (text.find ("juce::Colour (0x") == std::string::npos);
+        CHECK (text.find ("juce::Colour(0x") == std::string::npos);
+        int nonAsciiCount = 0;
+        for (const unsigned char ch : text)
+            if (ch > 127u)
+                ++nonAsciiCount;
+        CHECK (nonAsciiCount == 0);
+    }
+
+    // Pure-ASCII verification across all Theme Manager files (LOW-01 closure)
+    const std::array<const char*, 7> pureAsciiThemeFiles { {
+        "src/app/ThemeManager.h",
+        "src/app/ThemeManager.cpp",
+        "src/app/views/LooksView.h",
+        "src/app/views/LooksView.cpp",
+        "resources/themes/mrtheme.schema.json",
+        "src/model/include/ms/model/ThemeCodec.h",
+        "src/model/src/ThemeCodec.cpp"
+    } };
+    for (const char* rel : pureAsciiThemeFiles)
+    {
+        const auto text = readWholeFile (srcRoot / rel);
+        INFO ("ASCII check: " << rel);
+        int nonAsciiCount = 0;
+        for (const unsigned char ch : text)
+            if (ch > 127u)
+                ++nonAsciiCount;
+        CHECK (nonAsciiCount == 0);
+    }
+
+    // Verify PluginChrome implements ControlsDrawer over dsp::paramSpecs, framed accent Active, solid-accent A|B, and EQ curve
+    const auto chromeSrc = readWholeFile (srcRoot / "src/app/ui/PluginChrome.cpp");
+    CHECK (chromeSrc.find ("setFramedRightThumb (true)") != std::string::npos);
+    CHECK (chromeSrc.find ("setAccentSelected (true)") != std::string::npos);
+    CHECK (chromeSrc.find ("dsp::paramSpecs (fxType)") != std::string::npos);
+    CHECK (chromeSrc.find ("computeEqMagnitudeDb") != std::string::npos);
+    CHECK (chromeSrc.find ("computeFilterMagnitudeDb") != std::string::npos);
+
+    const auto ampSrc = readWholeFile (srcRoot / "src/app/views/MrAmpView.cpp");
+    CHECK (ampSrc.find ("PluginChrome") != std::string::npos);
+    CHECK (ampSrc.find ("paintCabinetCurve") != std::string::npos);
+
+    // 4. Deterministic 0.0f audio parity across Mr EQ, Mr Amp, Mr Compressor, Mr FET, and Mr Echo delay under rapid Look switching
+    const auto tmpDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("ms-v5-chrome-audio-" + juce::Uuid().toString().substring (0, 12));
+    REQUIRE (tmpDir.createDirectory());
+
+    constexpr int frames = 8192;
+    std::vector<float> srcL (frames), srcR (frames);
+    for (int i = 0; i < frames; ++i)
+    {
+        const double t = static_cast<double> (i) / kSr;
+        srcL[static_cast<size_t> (i)] = 0.25f * static_cast<float> (std::sin (2.0 * std::numbers::pi * 330.0 * t)
+                                                                    + 0.35 * std::sin (2.0 * std::numbers::pi * 1320.0 * t));
+        srcR[static_cast<size_t> (i)] = 0.25f * static_cast<float> (std::cos (2.0 * std::numbers::pi * 330.0 * t)
+                                                                    + 0.35 * std::cos (2.0 * std::numbers::pi * 1650.0 * t));
+    }
+    const auto wav = writeStereoWav (tmpDir, "v5chain.wav", srcL, srcR).getFullPathName().toStdString();
+
+    model::Project song;
+    song.bpm = 120.0;
+    song.loopEnabled = false;
+    song.mixer.resize (2);
+    song.mixer[0].volume = 1.0f;
+    song.mixer[1].volume = 1.0f;
+    const auto trackId = song.addTrack ("V5 Chrome Bus", model::TrackKind::audio);
+    song.findTrack (trackId)->mixerChannel = 1;
+    song.addAudioClip (trackId, wav, 0.0, 2.0);
+
+    for (const char* fxName : { "eq", "mrAmp", "compressor", "fetCompressor", "echoDelay" })
+        REQUIRE (song.addEffect (1, fxName) != model::invalidId);
+
+    auto renderPass = [&] (bool rapidSwitch)
+    {
+        auto player = std::make_unique<engine::ProjectPlayer>();
+        player->prepare (kSr, kBlock);
+        player->setProject (song);
+        player->play();
+
+        const auto factoryIds = model::theme::reservedFactoryIds();
+        std::vector<float> outL (frames, 0.0f), outR (frames, 0.0f);
+        int blk = 0;
+        for (int off = 0; off < frames; off += kBlock, ++blk)
+        {
+            if (rapidSwitch)
+                applyLook (factoryIds[static_cast<size_t> (blk) % factoryIds.size()]);
+            const int n = std::min (kBlock, frames - off);
+            float* ptrs[2] { outL.data() + off, outR.data() + off };
+            player->process (ptrs, 2, n, juce::MidiBuffer());
+        }
+        return std::pair { std::move (outL), std::move (outR) };
+    };
+
+    const auto [baseL, baseR] = renderPass (false);
+    const auto [swL, swR] = renderPass (true);
+    float maxSig = 0.0f;
+    float maxDiff = 0.0f;
+    for (int i = 0; i < frames; ++i)
+    {
+        const auto idx = static_cast<size_t> (i);
+        maxSig = std::max (maxSig, std::max (std::fabs (baseL[idx]), std::fabs (baseR[idx])));
+        maxDiff = std::max (maxDiff, std::max (std::fabs (baseL[idx] - swL[idx]), std::fabs (baseR[idx] - swR[idx])));
+    }
+    CHECK (maxSig > 0.01f);
+    CHECK (maxDiff == 0.0f);
 
     applyLook ("studio-night");
     tmpDir.deleteRecursively();

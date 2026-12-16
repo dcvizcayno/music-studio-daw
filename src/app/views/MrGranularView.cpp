@@ -1,5 +1,4 @@
 #include "MrGranularView.h"
-#include "EffectPresetView.h"
 
 #include <algorithm>
 #include <cmath>
@@ -39,22 +38,6 @@ namespace ms::app
                 persistCaptureToModel();
         };
         addAndMakeVisible (holdBtn);
-
-        presetsBtn.onClick = [this] { EffectPresetView::open (studio, effectId, presetsBtn); };
-        addAndMakeVisible (presetsBtn);
-
-        bypassBtn.setClickingTogglesState (false);
-        bypassBtn.onClick = [this]
-        {
-            if (effect() != nullptr)
-            {
-                studio.checkpoint();
-                if (auto* cur = effect())
-                    cur->bypassed = ! cur->bypassed;
-                studio.changed();
-            }
-        };
-        addAndMakeVisible (bypassBtn);
 
         rollSeedBtn.setTooltip ("Choose a new deterministic random seed for repeatable grain scatter");
         rollSeedBtn.onClick = [this]
@@ -97,6 +80,10 @@ namespace ms::app
 
         setupSlider (seedSlider, 1.0, 9999.0, 1.0);
         wire (seedSlider, "seed", "");
+
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrGranular, defaultWidth, defaultHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->attachToHost();
 
         studio.addListener (this);
         refresh();
@@ -179,6 +166,8 @@ namespace ms::app
 
     void MrGranularView::timerCallback()
     {
+        if (chrome != nullptr)
+            chrome->syncAutomatedValues();
         if (usePreviewTel)
             return;
         if (const auto* engineFx = studio.player().builtInEffect (effectId))
@@ -197,10 +186,8 @@ namespace ms::app
     void MrGranularView::refresh()
     {
         refreshing = true;
-        const auto* fx = effect();
-        const bool byp = fx != nullptr && fx->bypassed;
-        bypassBtn.setButtonText (byp ? "Bypassed" : "Active");
-        bypassBtn.setToggleState (! byp, juce::dontSendNotification);
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         const bool holdOn = paramVal ("hold") >= 0.5f;
         holdBtn.setToggleState (holdOn, juce::dontSendNotification);
@@ -218,25 +205,36 @@ namespace ms::app
         repaint();
     }
 
+    void MrGranularView::mouseDown (const juce::MouseEvent& e)
+    {
+        if (e.mods.isPopupMenu() && chrome != nullptr)
+            chrome->showZoomMenu (e.getScreenPosition());
+    }
+
     void MrGranularView::resized()
     {
-        auto b = getLocalBounds();
-        auto hdr = b.removeFromTop (42).reduced (12, 8);
-        bypassBtn.setBounds (hdr.removeFromRight (76));
-        hdr.removeFromRight (6);
-        presetsBtn.setBounds (hdr.removeFromRight (74));
-        hdr.removeFromRight (8);
-        holdBtn.setBounds (hdr.removeFromRight (118));
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->layout (getLocalBounds(), cs);
 
-        auto body = b.reduced (12, 10);
-        waveRect = body.removeFromTop (148).toFloat();
-        body.removeFromTop (12);
+        auto body = (chrome != nullptr ? chrome->contentArea (getLocalBounds(), cs) : getLocalBounds()).reduced (12, 6);
+
+        statusRowRect = body.removeFromTop (24);
+        holdBtn.setBounds (statusRowRect.removeFromRight (126));
+        body.removeFromTop (6);
+
+        const int waveH = std::max (110, juce::roundToInt (static_cast<float> (body.getHeight()) * 0.46f));
+        waveRect = body.removeFromTop (waveH).toFloat();
+        body.removeFromTop (10);
 
         // Two-column parameter card grid (4 rows x 2 cols)
         const int colW = (body.getWidth() - 12) / 2;
-        auto leftCol = body.removeFromLeft (colW).reduced (10, 8);
+        leftBoxRect = body.removeFromLeft (colW);
         body.removeFromLeft (12);
-        auto rightCol = body.reduced (10, 8);
+        rightBoxRect = body;
+
+        auto leftCol = leftBoxRect.reduced (10, 8);
+        auto rightCol = rightBoxRect.reduced (10, 8);
 
         auto placeRow = [] (juce::Rectangle<int>& col, juce::Slider& sl)
         {
@@ -263,18 +261,9 @@ namespace ms::app
 
     void MrGranularView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
-
-        // Header bar
-        auto header = getLocalBounds().removeFromTop (42);
-        g.setColour (colour::raised);
-        g.fillRect (header);
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (header.getBottom() - 1, 0.0f, static_cast<float> (getWidth()));
-
-        g.setColour (colour::text);
-        g.setFont (font (14.0f, Weight::semibold));
-        g.drawText ("Mr Granular", header.reduced (14, 0).removeFromLeft (112), juce::Justification::centredLeft, false);
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->paint (g, getLocalBounds(), cs, true);
 
         const auto& tel = usePreviewTel ? previewTel : liveTel;
         const bool holdOn = paramVal ("hold") >= 0.5f;
@@ -300,14 +289,16 @@ namespace ms::app
             statusCol = colour::accent;
         }
         g.setColour (statusCol);
-        g.setFont (monoFont (10.0f));
-        g.drawText (status, header.reduced (14, 0).withTrimmedLeft (114).withTrimmedRight (290), juce::Justification::centredLeft, true);
+        g.setFont (monoFont (10.5f));
+        g.drawText (status, statusRowRect.withTrimmedRight (8), juce::Justification::centredLeft, true);
 
         // Waveform & Grain Cloud Canvas
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (waveRect, 5.0f);
-        g.setColour (missing ? colour::warning : (holdOn ? colour::success : colour::hairline));
-        g.drawRoundedRectangle (waveRect, 5.0f, (holdOn || missing) ? 1.5f : 1.0f);
+        PluginChrome::paintDeckCard (g, waveRect, cs);
+        if (holdOn || missing)
+        {
+            g.setColour (missing ? colour::warning : colour::success);
+            g.drawRoundedRectangle (waveRect, 12.0f * cs, 1.5f);
+        }
 
         const float midY = waveRect.getCentreY();
         const float halfH = waveRect.getHeight() * 0.40f;
@@ -359,20 +350,11 @@ namespace ms::app
         g.drawText ("0.0 s (latest)", waveRect.reduced (8.0f, 4.0f).removeFromBottom (14.0f).toNearestInt(), juce::Justification::centredRight, false);
 
         // Two parameter group cards + labels
-        auto body = getLocalBounds().withTrimmedTop (42).reduced (12, 10);
-        body.removeFromTop (160);
-        const int colW = (body.getWidth() - 12) / 2;
-        auto leftBox = body.removeFromLeft (colW);
-        body.removeFromLeft (12);
-        auto rightBox = body;
+        auto leftBox = leftBoxRect;
+        auto rightBox = rightBoxRect;
 
-        for (const auto& box : { leftBox, rightBox })
-        {
-            g.setColour (colour::raised);
-            g.fillRoundedRectangle (box.toFloat(), 5.0f);
-            g.setColour (colour::hairline);
-            g.drawRoundedRectangle (box.toFloat(), 5.0f, 1.0f);
-        }
+        PluginChrome::paintDeckCard (g, leftBox.toFloat(), cs);
+        PluginChrome::paintDeckCard (g, rightBox.toFloat(), cs);
 
         g.setColour (colour::textDim);
         g.setFont (font (10.5f, Weight::medium));

@@ -89,78 +89,6 @@ namespace ms::app
     };
 
     // -----------------------------------------------------------------------------------------
-    struct MrSolidEqView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrSolidEqView& o) : owner (o)
-        {
-            setTooltip ("Drag to resize (50% - 200%). Double-click resets to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim.withAlpha (0.65f));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-            owner.repaint();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrSolidEqView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrSolidEqView::baseHeight);
-            const float next = MrSolidEqView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-            owner.repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            dragging = false;
-            owner.draggingScale = false;
-            owner.repaint();
-        }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (MrSolidEqView::defaultScale);
-        }
-
-        MrSolidEqView& owner;
-        bool hovering = false;
-        bool dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
-
-    // -----------------------------------------------------------------------------------------
     float MrSolidEqView::loadDefaultScale()
     {
         juce::PropertiesFile props (setup::appSettingsOptions());
@@ -188,24 +116,24 @@ namespace ms::app
         setOpaque (true);
         setWantsKeyboardFocus (true);
 
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Toggle Mr Solid-EQ active or bypassed");
-        powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrSolidEq, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->onSaveDefaultScale = [] (float sc) { MrSolidEqView::saveDefaultScale (sc); };
+        chrome->onResetDefaultScale = [this]
+        {
+            MrSolidEqView::resetDefaultScale();
+            if (onScaleRequested)
+                onScaleRequested (MrSolidEqView::defaultScale);
+        };
+        chrome->attachToHost();
 
-        presetsButton.setTooltip ("Browse Mr Solid-EQ console presets or save your own");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
-
-        brownButton.setClickingTogglesState (false);
-        brownButton.setTooltip ("Brown curve mode: broad musical console shelves & proportional-Q bells");
-        brownButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["mode"] = 0.0f; }, true); };
-        addAndMakeVisible (brownButton);
-
-        blackButton.setClickingTogglesState (false);
-        blackButton.setTooltip ("Black curve mode: tighter, punchier console shelves & steeper proportional-Q");
-        blackButton.onClick = [this] { edit ([] (model::Effect& e) { e.params["mode"] = 1.0f; }, true); };
-        addAndMakeVisible (blackButton);
+        curveSelector.setAccentSelected (true);
+        curveSelector.setTitle ("Console EQ curve mode");
+        curveSelector.onChange = [this] (int idx)
+        {
+            edit ([idx] (model::Effect& e) { e.params["mode"] = idx > 0 ? 1.0f : 0.0f; }, true);
+        };
+        addAndMakeVisible (curveSelector);
 
         lfBellButton.setClickingTogglesState (false);
         lfBellButton.setTooltip ("Switch LF band between Shelf and Bell mode");
@@ -272,9 +200,7 @@ namespace ms::app
         wireKnob (hfGainKnob,  "hfGain");
         wireKnob (hfFreqKnob,  "hfFreq");
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
-
+        setSize (baseWidth, baseHeight);
         studio.addListener (this);
         refresh();
     }
@@ -343,12 +269,11 @@ namespace ms::app
         };
 
         bypassed = e->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         blackMode = readParam ("mode", 0.0f) >= 0.5f;
-        brownButton.setToggleState (! blackMode, juce::dontSendNotification);
-        blackButton.setToggleState (blackMode, juce::dontSendNotification);
+        curveSelector.setSelected (blackMode ? 1 : 0, false);
 
         lfBellOn = readParam ("lfBell", 0.0f) >= 0.5f;
         lfBellButton.setToggleState (lfBellOn, juce::dontSendNotification);
@@ -385,62 +310,32 @@ namespace ms::app
                          &lfGainKnob, &lfFreqKnob, &lmfGainKnob, &lmfFreqKnob, &lmfQKnob,
                          &hmfGainKnob, &hmfFreqKnob, &hmfQKnob, &hfGainKnob, &hfFreqKnob })
             k->setAlpha (alpha);
-        for (auto* b : { &brownButton, &blackButton, &lfBellButton, &hfBellButton })
+        curveSelector.setAlpha (alpha);
+        for (auto* b : { &lfBellButton, &hfBellButton })
             b->setAlpha (alpha);
         if (mrLogoOsButton != nullptr)
             mrLogoOsButton->repaint();
         repaint();
     }
 
-    void MrSolidEqView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int id = juce::roundToInt (pct * 100.0f);
-            menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
-        }
-        menu.addSeparator();
-        menu.addItem (1001, "Set current size as default for Mr Solid-EQ");
-        menu.addItem (1002, "Reset Mr Solid-EQ default size (100%)");
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }),
-                            [safe = juce::Component::SafePointer<MrSolidEqView> (this)] (int result)
-                            {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1001)
-                                    MrSolidEqView::saveDefaultScale (safe->currentScale());
-                                else if (result == 1002)
-                                {
-                                    MrSolidEqView::resetDefaultScale();
-                                    if (safe->onScaleRequested)
-                                        safe->onScaleRequested (MrSolidEqView::defaultScale);
-                                }
-                                else if (result >= 50 && result <= 200 && safe->onScaleRequested)
-                                    safe->onScaleRequested (static_cast<float> (result) / 100.0f);
-                            });
-    }
-
     void MrSolidEqView::mouseDown (const juce::MouseEvent& e)
     {
-        if (e.mods.isPopupMenu())
-            showScaleMenu (e.getScreenPosition());
+        if (e.mods.isPopupMenu() && chrome != nullptr)
+            chrome->showZoomMenu (e.getScreenPosition());
     }
 
     void MrSolidEqView::resized()
     {
-        const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth())  - static_cast<float> (baseWidth)  * s) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
+        const float cs = currentScale();
+        if (chrome == nullptr)
+            return;
+        chrome->layout (getLocalBounds(), cs);
 
-        presetsButton.setBounds (scaledRect (ox, oy, s, 524.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds   (scaledRect (ox, oy, s, 594.0f, 6.0f, 74.0f, 20.0f));
+        const auto bf = chrome->computeBodyFrame (getLocalBounds(), cs, 680, 308, 32);
+        const float s = bf.scale, ox = bf.ox, oy = bf.oy;
 
         // Top mode / filter / drive / Mr logo 4x OS strip
-        brownButton.setBounds (scaledRect (ox, oy, s, 24.0f,  52.0f, 74.0f, 22.0f));
-        blackButton.setBounds (scaledRect (ox, oy, s, 104.0f, 52.0f, 74.0f, 22.0f));
+        curveSelector.setBounds (scaledRect (ox, oy, s, 24.0f, 50.0f, 154.0f, 26.0f));
 
         const float dTop = 32.0f;
         const float topY = 73.0f;
@@ -472,38 +367,18 @@ namespace ms::app
         hfGainKnob.setBounds   (scaledRect (ox, oy, s, bx[3] + 77.0f  - dGain * 0.5f, 174.0f - dGain * 0.5f, dGain, dGain));
         hfFreqKnob.setBounds   (scaledRect (ox, oy, s, bx[3] + 42.0f  - dSub  * 0.5f, 246.0f - dSub  * 0.5f, dSub,  dSub));
         hfBellButton.setBounds (scaledRect (ox, oy, s, bx[3] + 86.0f, 236.0f, 56.0f, 22.0f));
-
-        if (resizeHandle != nullptr)
-        {
-            const int grip = std::max (14, juce::roundToInt (18.0f * s));
-            resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
-        }
     }
 
     void MrSolidEqView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
+        const float cs = currentScale();
+        if (chrome == nullptr)
+            return;
+        chrome->paint (g, getLocalBounds(), cs, true);
 
-        const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth())  - static_cast<float> (baseWidth)  * s) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
-
-        // Header bar
-        const auto header = scaledRectF (ox, oy, s, 0.0f, 0.0f, static_cast<float> (baseWidth), 32.0f);
-        g.setColour (colour::raised);
-        g.fillRect (header);
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (juce::roundToInt (header.getBottom()), header.getX(), header.getRight());
-
-        g.setColour (colour::text);
-        g.setFont (font (13.0f * s, Weight::semibold));
-        g.drawText ("Mr Solid-EQ", scaledRect (ox, oy, s, 14.0f, 4.0f, 94.0f, 24.0f), juce::Justification::centredLeft, false);
-
-        g.setColour (colour::textFaint);
-        g.setFont (font (10.5f * s, Weight::regular));
-        g.drawText ("4-Band Console EQ" + middot() + "Brown / Black" + middot() + "1x / 4x OS",
-                    scaledRect (ox, oy, s, 106.0f, 4.0f, 400.0f, 24.0f), juce::Justification::centredLeft, true);
-
+        const auto bf = chrome->computeBodyFrame (getLocalBounds(), cs, 680, 308, 32);
+        PluginChrome::paintDeckCard (g, bf.content.toFloat(), cs);
+        const float s = bf.scale, ox = bf.ox, oy = bf.oy;
         const float bodyAlpha = bypassed ? 0.45f : 1.0f;
 
         // Top control strip
@@ -523,18 +398,15 @@ namespace ms::app
             g.setColour (colour::textDim.withAlpha (bodyAlpha));
             g.setFont (font (8.6f * s, Weight::semibold));
             g.drawText (lbl, scaledRect (ox, oy, s, cx - 34.0f, 44.0f, 68.0f, 13.0f), juce::Justification::centred, false);
-
-            g.setColour (colour::text.withAlpha (bodyAlpha));
-            g.setFont (monoFont (8.8f * s));
-            g.drawText (val, scaledRect (ox, oy, s, cx - 34.0f, 90.0f, 68.0f, 13.0f), juce::Justification::centred, false);
+            PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, cx - 34.0f, 89.0f, 68.0f, 15.0f), val, cs * 0.72f);
         };
 
         const auto hpfTxt = hpfKnob.getValue() <= 20.5 ? juce::String ("Off") : formatFreq (hpfKnob.getValue());
         const auto lpfTxt = lpfKnob.getValue() >= 19900.0 ? juce::String ("Off") : formatFreq (lpfKnob.getValue());
         drawCompactKnob (236.0f, "HPF",    hpfTxt);
         drawCompactKnob (310.0f, "LPF",    lpfTxt);
-        drawCompactKnob (392.0f, "DRIVE",  formatDb (driveKnob.getValue()));
-        drawCompactKnob (470.0f, "OUTPUT", formatDb (outputKnob.getValue()));
+        drawCompactKnob (392.0f, "Drive",  formatDb (driveKnob.getValue()));
+        drawCompactKnob (470.0f, "Output", formatDb (outputKnob.getValue()));
 
         // 4 equal band columns
         struct BandDesc
@@ -548,74 +420,51 @@ namespace ms::app
             double q;
         };
         const BandDesc descs[4] = {
-            { "LF BAND",  colour::band3, 14.0f,  lfGainKnob.getValue(),  lfFreqKnob.getValue(),  true,  0.0 },
-            { "LMF BAND", colour::band5, 180.0f, lmfGainKnob.getValue(), lmfFreqKnob.getValue(), false, lmfQKnob.getValue() },
-            { "HMF BAND", colour::band6, 346.0f, hmfGainKnob.getValue(), hmfFreqKnob.getValue(), false, hmfQKnob.getValue() },
-            { "HF BAND",  colour::band7, 512.0f, hfGainKnob.getValue(),  hfFreqKnob.getValue(),  true,  0.0 }
+            { "LF BAND",  colour::accent, 14.0f,  lfGainKnob.getValue(),  lfFreqKnob.getValue(),  true,  0.0 },
+            { "LMF BAND", colour::accent, 180.0f, lmfGainKnob.getValue(), lmfFreqKnob.getValue(), false, lmfQKnob.getValue() },
+            { "HMF BAND", colour::accent, 346.0f, hmfGainKnob.getValue(), hmfFreqKnob.getValue(), false, hmfQKnob.getValue() },
+            { "HF BAND",  colour::accent, 512.0f, hfGainKnob.getValue(),  hfFreqKnob.getValue(),  true,  0.0 }
         };
 
         for (const auto& b : descs)
         {
             const auto card = scaledRectF (ox, oy, s, b.x, 114.0f, 154.0f, 178.0f);
-            g.setColour (colour::raised);
+            g.setColour (colour::panel);
             g.fillRoundedRectangle (card, 6.0f * s);
             g.setColour (colour::hairline);
             g.drawRoundedRectangle (card, 6.0f * s, 1.0f);
 
-            const auto bar = scaledRectF (ox, oy, s, b.x, 114.0f, 154.0f, 4.0f);
+            const auto bar = scaledRectF (ox, oy, s, b.x, 114.0f, 154.0f, 3.0f);
             g.setColour (b.col.withAlpha (bypassed ? 0.35f : 0.90f));
             g.fillRoundedRectangle (bar, 2.0f * s);
 
-            g.setColour (b.col.withAlpha (bodyAlpha));
+            g.setColour (colour::text.withAlpha (bodyAlpha));
             g.setFont (font (10.0f * s, Weight::semibold));
             g.drawText (b.name, scaledRect (ox, oy, s, b.x + 10.0f, 122.0f, 134.0f, 16.0f), juce::Justification::centredLeft, false);
 
-            // GAIN label & value
             g.setColour (colour::textDim.withAlpha (bodyAlpha));
             g.setFont (font (8.8f * s, Weight::semibold));
-            g.drawText ("GAIN", scaledRect (ox, oy, s, b.x + 37.0f, 139.0f, 80.0f, 13.0f), juce::Justification::centred, false);
+            g.drawText ("Gain", scaledRect (ox, oy, s, b.x + 37.0f, 139.0f, 80.0f, 13.0f), juce::Justification::centred, false);
+            PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, b.x + 37.0f, 197.0f, 80.0f, 16.0f), formatDb (b.gain), cs * 0.78f);
 
-            g.setColour (colour::text.withAlpha (bodyAlpha));
-            g.setFont (monoFont (9.8f * s));
-            g.drawText (formatDb (b.gain), scaledRect (ox, oy, s, b.x + 37.0f, 198.0f, 80.0f, 15.0f), juce::Justification::centred, false);
-
-            // FREQ label & value
             g.setColour (colour::textDim.withAlpha (bodyAlpha));
             g.setFont (font (8.6f * s, Weight::semibold));
-            g.drawText ("FREQ", scaledRect (ox, oy, s, b.x + 8.0f, 215.0f, 68.0f, 13.0f), juce::Justification::centred, false);
-
-            g.setColour (colour::text.withAlpha (bodyAlpha));
-            g.setFont (monoFont (9.2f * s));
-            g.drawText (formatFreq (b.freq), scaledRect (ox, oy, s, b.x + 6.0f, 267.0f, 72.0f, 15.0f), juce::Justification::centred, false);
+            g.drawText ("Freq", scaledRect (ox, oy, s, b.x + 8.0f, 215.0f, 68.0f, 13.0f), juce::Justification::centred, false);
+            PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, b.x + 6.0f, 266.0f, 72.0f, 16.0f), formatFreq (b.freq), cs * 0.75f);
 
             if (b.isShelfBand)
             {
                 g.setColour (colour::textDim.withAlpha (bodyAlpha));
                 g.setFont (font (8.6f * s, Weight::semibold));
-                g.drawText ("SHAPE", scaledRect (ox, oy, s, b.x + 82.0f, 215.0f, 64.0f, 13.0f), juce::Justification::centred, false);
+                g.drawText ("Shape", scaledRect (ox, oy, s, b.x + 82.0f, 215.0f, 64.0f, 13.0f), juce::Justification::centred, false);
             }
             else
             {
                 g.setColour (colour::textDim.withAlpha (bodyAlpha));
                 g.setFont (font (8.6f * s, Weight::semibold));
                 g.drawText ("Q", scaledRect (ox, oy, s, b.x + 80.0f, 215.0f, 68.0f, 13.0f), juce::Justification::centred, false);
-
-                g.setColour (colour::text.withAlpha (bodyAlpha));
-                g.setFont (monoFont (9.2f * s));
-                g.drawText ("Q " + juce::String (b.q, 2), scaledRect (ox, oy, s, b.x + 80.0f, 267.0f, 68.0f, 15.0f), juce::Justification::centred, false);
+                PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, b.x + 80.0f, 266.0f, 68.0f, 16.0f), "Q " + juce::String (b.q, 2), cs * 0.75f);
             }
-        }
-
-        if (draggingScale)
-        {
-            const auto badge = scaledRectF (ox, oy, s, baseWidth - 78.0f, baseHeight - 26.0f, 54.0f, 18.0f);
-            g.setColour (colour::control);
-            g.fillRoundedRectangle (badge, 4.0f * s);
-            g.setColour (colour::accent);
-            g.drawRoundedRectangle (badge, 4.0f * s, 1.0f);
-            g.setColour (colour::text);
-            g.setFont (monoFont (9.5f * s));
-            g.drawText (juce::String (juce::roundToInt (liveDragScale * 100.0f)) + "%", badge.toNearestInt(), juce::Justification::centred, false);
         }
     }
 }

@@ -60,6 +60,588 @@ namespace ms::app
                 if (juce::String::fromUTF8 (tag.c_str()).toLowerCase().contains (q)) return true;
             return false;
         }
+
+        bool itemIsValid (const ThemeManager::ImportPlanItem& item) noexcept
+        {
+            return item.theme.has_value()
+                && item.errors.empty()
+                && item.contrast.passes()
+                && item.conflict != ThemeManager::ImportPlanItem::ConflictKind::invalid;
+        }
+
+        bool itemCanReplaceExisting (const ThemeManager::ImportPlanItem& item) noexcept
+        {
+            return itemIsValid (item)
+                && item.conflict == ThemeManager::ImportPlanItem::ConflictKind::sameIdChangedContent
+                && item.theme.has_value()
+                && ! th::isReservedFactoryId (item.theme->id);
+        }
+
+        /** Styled read-only comparison view for dirty-draft external-edit conflicts (100% token-driven). */
+        class ConflictCompareContent final : public juce::Component
+        {
+        public:
+            ConflictCompareContent (const juce::String& lookName, const std::vector<std::string>& diffLines)
+                : titleText ("Compare Local Draft vs External File: " + lookName), lines (diffLines)
+            {
+                closeBtn.setTooltip ("Close comparison without changing local draft or disk file");
+                closeBtn.onClick = [this]
+                {
+                    if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
+                        dw->exitModalState (0);
+                };
+                addAndMakeVisible (closeBtn);
+                setSize (560, 380);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                g.fillAll (colour::panel);
+                auto area = getLocalBounds().reduced (space::lg);
+                g.setColour (colour::text);
+                g.setFont (font (type::title, Weight::semibold));
+                g.drawText (titleText, area.removeFromTop (26), juce::Justification::centredLeft, true);
+
+                g.setColour (colour::textDim);
+                g.setFont (font (type::caption));
+                g.drawText ("Read-only diff (neither your local draft nor the external file has been overwritten):",
+                            area.removeFromTop (20), juce::Justification::centredLeft, true);
+
+                area.removeFromTop (space::sm);
+                area.removeFromBottom (38);
+                g.setColour (colour::raised);
+                g.fillRoundedRectangle (area.toFloat(), size::radiusSmall);
+                g.setColour (colour::line);
+                g.drawRoundedRectangle (area.toFloat().reduced (0.5f), size::radiusSmall, 1.0f);
+
+                auto inner = area.reduced (space::md, space::sm);
+                g.setFont (monoFont (type::caption));
+                if (lines.empty())
+                {
+                    g.setColour (colour::textDim);
+                    g.drawText ("No visual or metadata differences detected.", inner.removeFromTop (20), juce::Justification::centredLeft);
+                }
+                else
+                {
+                    for (const auto& line : lines)
+                    {
+                        if (inner.getHeight() < 18)
+                            break;
+                        g.setColour (colour::text);
+                        g.drawText ("- " + juce::String::fromUTF8 (line.c_str()),
+                                    inner.removeFromTop (18), juce::Justification::centredLeft, true);
+                    }
+                }
+            }
+
+            void resized() override
+            {
+                auto footer = getLocalBounds().reduced (space::lg).removeFromBottom (28);
+                closeBtn.setBounds (footer.removeFromRight (92));
+            }
+
+        private:
+            juce::String titleText;
+            std::vector<std::string> lines;
+            juce::TextButton closeBtn { "Close" };
+        };
+    }
+
+    // ---------------------------------------------------------------------- ImportReviewDialog
+    struct ImportReviewDialog::Row final : public juce::Component
+    {
+        Row (size_t idx, const ThemeManager::ImportPlanItem& initialItem)
+            : index (idx), item (initialItem)
+        {
+            actionBox.setTitle ("Import action for " + juce::String::fromUTF8 (item.sourceLabel.c_str()));
+            populateActionBox();
+            actionBox.onChange = [this]
+            {
+                const int sel = actionBox.getSelectedId();
+                ThemeManager::ImportPlanItem::Action next = ThemeManager::ImportPlanItem::Action::skip;
+                if (sel == 1) next = ThemeManager::ImportPlanItem::Action::importNew;
+                else if (sel == 2) next = ThemeManager::ImportPlanItem::Action::keepBothNewId;
+                else if (sel == 3) next = ThemeManager::ImportPlanItem::Action::replaceExisting;
+                else next = ThemeManager::ImportPlanItem::Action::skip;
+
+                const bool replaceChosen = (next == ThemeManager::ImportPlanItem::Action::replaceExisting);
+                confirmReplaceToggle.setVisible (replaceChosen);
+                if (! replaceChosen)
+                    confirmReplaceToggle.setToggleState (false, juce::dontSendNotification);
+                if (onDecisionChanged)
+                    onDecisionChanged (index, next, confirmReplaceToggle.getToggleState());
+            };
+            addAndMakeVisible (actionBox);
+
+            confirmReplaceToggle.setButtonText ("Confirm overwrite");
+            confirmReplaceToggle.setTooltip ("Explicitly confirm overwriting your existing user Look file on disk");
+            confirmReplaceToggle.onClick = [this]
+            {
+                if (onDecisionChanged)
+                    onDecisionChanged (index, item.action, confirmReplaceToggle.getToggleState());
+            };
+            addChildComponent (confirmReplaceToggle);
+
+            syncFromItem (initialItem);
+        }
+
+        void syncFromItem (const ThemeManager::ImportPlanItem& updated)
+        {
+            item = updated;
+            int targetId = 4; // skip
+            switch (item.action)
+            {
+                case ThemeManager::ImportPlanItem::Action::importNew:       targetId = 1; break;
+                case ThemeManager::ImportPlanItem::Action::keepBothNewId:   targetId = 2; break;
+                case ThemeManager::ImportPlanItem::Action::replaceExisting: targetId = 3; break;
+                case ThemeManager::ImportPlanItem::Action::skip:            targetId = 4; break;
+            }
+            actionBox.setSelectedId (targetId, juce::dontSendNotification);
+            const bool showReplaceConfirm = (item.action == ThemeManager::ImportPlanItem::Action::replaceExisting)
+                                            && itemCanReplaceExisting (item);
+            confirmReplaceToggle.setVisible (showReplaceConfirm);
+            confirmReplaceToggle.setToggleState (item.replaceConfirmed && showReplaceConfirm, juce::dontSendNotification);
+            resized();
+            repaint();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto r = getLocalBounds().toFloat().reduced (0.0f, 3.0f);
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (r, size::radiusSmall);
+            g.setColour (item.conflict == ThemeManager::ImportPlanItem::ConflictKind::invalid ? colour::danger : colour::line);
+            g.drawRoundedRectangle (r.reduced (0.5f), size::radiusSmall, 1.0f);
+
+            auto inner = getLocalBounds().reduced (space::sm, 8);
+            // Color swatch thumbnail (canvas, panel, accent, text)
+            auto swatchBox = inner.removeFromLeft (68).reduced (0, 2).toFloat();
+            if (item.theme.has_value())
+            {
+                const auto& doc = *item.theme;
+                g.setColour (tokenOf (doc, "canvas"));
+                g.fillRoundedRectangle (swatchBox, 5.0f);
+                auto swInner = swatchBox.reduced (5.0f);
+                auto topHalf = swInner.removeFromTop (swInner.getHeight() * 0.52f);
+                g.setColour (tokenOf (doc, "panel"));
+                g.fillRoundedRectangle (topHalf.removeFromLeft (topHalf.getWidth() * 0.55f), 2.5f);
+                topHalf.removeFromLeft (3.0f);
+                g.setColour (tokenOf (doc, "accent"));
+                g.fillRoundedRectangle (topHalf, 2.5f);
+                swInner.removeFromTop (4.0f);
+                g.setColour (tokenOf (doc, "text"));
+                g.fillRoundedRectangle (swInner.removeFromTop (5.0f).withWidth (swInner.getWidth() * 0.72f), 2.0f);
+                g.setColour (colour::line);
+                g.drawRoundedRectangle (swatchBox.reduced (0.5f), 5.0f, 1.0f);
+            }
+            else
+            {
+                g.setColour (colour::control);
+                g.fillRoundedRectangle (swatchBox, 5.0f);
+                g.setColour (colour::danger);
+                g.drawRoundedRectangle (swatchBox.reduced (0.5f), 5.0f, 1.0f);
+                tabler::draw (g, tabler::Icon::alertTriangle, swatchBox.withSizeKeepingCentre (22.0f, 22.0f), colour::danger, 1.8f);
+            }
+
+            inner.removeFromLeft (space::sm);
+            inner.removeFromRight (184); // reserve right column for ComboBox + overwrite checkbox
+
+            // Row 1: Name + Status Badge
+            auto topLine = inner.removeFromTop (20);
+            juce::String badgeText;
+            juce::Colour badgeCol = colour::textDim;
+            switch (item.conflict)
+            {
+                case ThemeManager::ImportPlanItem::ConflictKind::none:
+                    badgeText = "New";
+                    badgeCol = colour::success;
+                    break;
+                case ThemeManager::ImportPlanItem::ConflictKind::identicalToExisting:
+                    badgeText = "Identical";
+                    badgeCol = colour::textDim;
+                    break;
+                case ThemeManager::ImportPlanItem::ConflictKind::sameIdChangedContent:
+                    badgeText = "Conflict";
+                    badgeCol = colour::warning;
+                    break;
+                case ThemeManager::ImportPlanItem::ConflictKind::identicalToFactory:
+                    badgeText = "Factory Match";
+                    badgeCol = colour::accent;
+                    break;
+                case ThemeManager::ImportPlanItem::ConflictKind::invalid:
+                    badgeText = "Invalid";
+                    badgeCol = colour::danger;
+                    break;
+            }
+            const int badgeW = std::max (66, juce::GlyphArrangement::getStringWidthInt (font (type::caption, Weight::semibold), badgeText) + 16);
+            auto badgeRect = topLine.removeFromRight (badgeW).toFloat().reduced (0.0f, 1.0f);
+            g.setColour (badgeCol.withAlpha (0.18f));
+            g.fillRoundedRectangle (badgeRect, 4.0f);
+            g.setColour (badgeCol);
+            g.drawRoundedRectangle (badgeRect.reduced (0.5f), 4.0f, 1.0f);
+            g.setFont (font (type::caption, Weight::semibold));
+            g.drawText (badgeText, badgeRect, juce::Justification::centred);
+
+            topLine.removeFromRight (6);
+            g.setColour (colour::text);
+            g.setFont (font (type::label, Weight::semibold));
+            g.drawText (juce::String::fromUTF8 (item.sourceLabel.c_str()), topLine, juce::Justification::centredLeft, true);
+
+            // Row 2: Creator (plain text) + Stable ID
+            auto metaLine = inner.removeFromTop (16);
+            juce::String meta;
+            if (item.theme.has_value())
+            {
+                if (! item.theme->creator.empty())
+                    meta << "by " << juce::String::fromUTF8 (item.theme->creator.c_str()) << "  |  ";
+                meta << "ID: " << juce::String::fromUTF8 (item.theme->id.c_str());
+                if (item.glowRestored)
+                    meta << "  |  glow restored";
+            }
+            else
+            {
+                meta << "Entry #" << (item.sourceIndex + 1);
+            }
+            g.setColour (colour::textFaint);
+            g.setFont (monoFont (type::caption - 0.5f));
+            g.drawText (meta, metaLine, juce::Justification::centredLeft, true);
+
+            // Row 3: Exact diff summary / field-level error list
+            juce::String detail = juce::String::fromUTF8 (item.diffSummary.c_str());
+            if (! item.errors.empty())
+            {
+                juce::StringArray errs;
+                for (const auto& fe : item.errors)
+                {
+                    juce::String s;
+                    if (! fe.field.empty())
+                        s << juce::String::fromUTF8 (fe.field.c_str()) << ": ";
+                    s << juce::String::fromUTF8 (fe.message.c_str());
+                    errs.add (s);
+                }
+                detail = errs.joinIntoString (" | ");
+            }
+            g.setColour (item.conflict == ThemeManager::ImportPlanItem::ConflictKind::invalid ? colour::danger : colour::textDim);
+            g.setFont (font (type::caption));
+            g.drawFittedText (detail, inner, juce::Justification::topLeft, 2);
+        }
+
+        void resized() override
+        {
+            auto right = getLocalBounds().reduced (space::sm, 8).removeFromRight (174);
+            actionBox.setBounds (right.removeFromTop (26));
+            right.removeFromTop (4);
+            confirmReplaceToggle.setBounds (right.removeFromTop (22));
+        }
+
+        size_t index = 0;
+        ThemeManager::ImportPlanItem item;
+        juce::ComboBox actionBox;
+        juce::ToggleButton confirmReplaceToggle;
+        std::function<void (size_t, ThemeManager::ImportPlanItem::Action, bool)> onDecisionChanged;
+
+    private:
+        void populateActionBox()
+        {
+            actionBox.clear (juce::dontSendNotification);
+            if (! itemIsValid (item))
+            {
+                actionBox.addItem ("Skip (invalid)", 4);
+                actionBox.setEnabled (false);
+                return;
+            }
+            actionBox.setEnabled (true);
+            switch (item.conflict)
+            {
+                case ThemeManager::ImportPlanItem::ConflictKind::none:
+                    actionBox.addItem ("Import", 1);
+                    actionBox.addItem ("Skip", 4);
+                    break;
+                case ThemeManager::ImportPlanItem::ConflictKind::sameIdChangedContent:
+                    actionBox.addItem ("Keep Both (new ID)", 2);
+                    if (itemCanReplaceExisting (item))
+                        actionBox.addItem ("Replace (overwrite)", 3);
+                    actionBox.addItem ("Skip", 4);
+                    break;
+                case ThemeManager::ImportPlanItem::ConflictKind::identicalToFactory:
+                case ThemeManager::ImportPlanItem::ConflictKind::identicalToExisting:
+                    actionBox.addItem ("Skip", 4);
+                    actionBox.addItem ("Import as Copy", 2);
+                    break;
+                case ThemeManager::ImportPlanItem::ConflictKind::invalid:
+                    actionBox.addItem ("Skip (invalid)", 4);
+                    actionBox.setEnabled (false);
+                    break;
+            }
+        }
+    };
+
+    struct ImportReviewDialog::RowList final : public juce::Component
+    {
+        static constexpr int rowHeight = 82;
+        juce::OwnedArray<Row> rows;
+
+        void layoutRows (int width)
+        {
+            const int w = std::max (200, width);
+            int y = 0;
+            for (auto* row : rows)
+            {
+                row->setBounds (0, y, w, rowHeight);
+                y += rowHeight + 4;
+            }
+            setSize (w, std::max (rowHeight, y));
+        }
+    };
+
+    ImportReviewDialog::ImportReviewDialog (ThemeManager::ImportPlan p)
+        : plan (std::move (p)),
+          rowList (std::make_unique<RowList>())
+    {
+        setWantsKeyboardFocus (true);
+        setTitle ("Import Review");
+
+        viewport.setViewedComponent (rowList.get(), false);
+        viewport.setScrollBarsShown (true, false);
+        addAndMakeVisible (viewport);
+
+        selectValidSubsetBtn.setTooltip ("Explicitly opt into importing only the valid Looks from this pack (invalid entries remain skipped)");
+        selectValidSubsetBtn.onClick = [this] { (void) selectValidSubset(); };
+        addChildComponent (selectValidSubsetBtn);
+
+        skipAllBtn.setTooltip ("Set every entry to Skip");
+        skipAllBtn.onClick = [this] { skipAll(); };
+        addChildComponent (skipAllBtn);
+
+        cancelBtn.setTooltip ("Cancel import without writing any files (Esc)");
+        cancelBtn.onClick = [this]
+        {
+            if (onCancel)
+                onCancel();
+            if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
+                dw->exitModalState (0);
+        };
+        addAndMakeVisible (cancelBtn);
+
+        confirmBtn.setTooltip ("Commit selected Looks into Themes/User (active Look stays unchanged until you Apply)");
+        confirmBtn.onClick = [this] { confirmImport(); };
+        addAndMakeVisible (confirmBtn);
+
+        rebuildRows();
+        setSize (defaultWidth, defaultHeight);
+    }
+
+    ImportReviewDialog::~ImportReviewDialog() = default;
+
+    void ImportReviewDialog::rebuildRows()
+    {
+        rowList->rows.clear();
+        for (size_t i = 0; i < plan.items.size(); ++i)
+        {
+            auto* row = rowList->rows.add (new Row (i, plan.items[i]));
+            row->onDecisionChanged = [this] (size_t idx, ThemeManager::ImportPlanItem::Action act, bool confirmRep)
+            {
+                (void) setItemAction (idx, act, confirmRep);
+            };
+            rowList->addAndMakeVisible (row);
+        }
+        syncFooterState();
+        resized();
+    }
+
+    int ImportReviewDialog::selectedImportCount() const noexcept
+    {
+        int n = 0;
+        for (const auto& item : plan.items)
+            if (item.action != ThemeManager::ImportPlanItem::Action::skip && itemIsValid (item))
+                ++n;
+        return n;
+    }
+
+    bool ImportReviewDialog::hasUnconfirmedReplace() const noexcept
+    {
+        for (const auto& item : plan.items)
+            if (item.action == ThemeManager::ImportPlanItem::Action::replaceExisting && ! item.replaceConfirmed)
+                return true;
+        return false;
+    }
+
+    bool ImportReviewDialog::canConfirmImport() const noexcept
+    {
+        return selectedImportCount() > 0 && ! hasUnconfirmedReplace();
+    }
+
+    int ImportReviewDialog::selectValidSubset()
+    {
+        const int count = ThemeManager::prepareFailedPackSubset (plan);
+        for (size_t i = 0; i < plan.items.size() && static_cast<int> (i) < rowList->rows.size(); ++i)
+            rowList->rows[static_cast<int> (i)]->syncFromItem (plan.items[i]);
+        syncFooterState();
+        repaint();
+        return count;
+    }
+
+    void ImportReviewDialog::skipAll()
+    {
+        for (auto& item : plan.items)
+        {
+            item.action = ThemeManager::ImportPlanItem::Action::skip;
+            item.replaceConfirmed = false;
+        }
+        for (size_t i = 0; i < plan.items.size() && static_cast<int> (i) < rowList->rows.size(); ++i)
+            rowList->rows[static_cast<int> (i)]->syncFromItem (plan.items[i]);
+        syncFooterState();
+        repaint();
+    }
+
+    bool ImportReviewDialog::setItemAction (size_t index, ThemeManager::ImportPlanItem::Action action, bool confirmReplace)
+    {
+        const bool ok = LooksView::applyImportReviewDecision (plan, index, action, confirmReplace);
+        if (index < plan.items.size() && static_cast<int> (index) < rowList->rows.size())
+            rowList->rows[static_cast<int> (index)]->syncFromItem (plan.items[index]);
+        syncFooterState();
+        repaint();
+        return ok;
+    }
+
+    void ImportReviewDialog::confirmImport()
+    {
+        if (! canConfirmImport())
+            return;
+        if (onConfirm)
+            onConfirm (plan);
+        if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
+            dw->exitModalState (1);
+    }
+
+    void ImportReviewDialog::syncFooterState()
+    {
+        const int count = selectedImportCount();
+        confirmBtn.setButtonText ("Import " + juce::String (count) + " Look(s)");
+        confirmBtn.setEnabled (canConfirmImport());
+        const bool showFailedPack = plan.hasAnyErrors() && plan.items.size() > 1u;
+        selectValidSubsetBtn.setVisible (showFailedPack && plan.hasAnyValid());
+        skipAllBtn.setVisible (showFailedPack);
+    }
+
+    void ImportReviewDialog::paint (juce::Graphics& g)
+    {
+        g.fillAll (colour::panel);
+
+        // Header
+        {
+            auto h = headerRect;
+            g.setColour (colour::text);
+            g.setFont (font (type::title, Weight::semibold));
+            g.drawText ("Import Review", h.removeFromTop (24), juce::Justification::centredLeft);
+
+            juce::String fmt = plan.isLegacyReference ? "Legacy Reference"
+                             : plan.isPack            ? "Theme Pack (.mrthemes.json)"
+                                                      : "Single Look (.mrtheme.json)";
+            juce::String meta = "Source: " + plan.sourceFile.getFileName() + "  |  Format: " + fmt
+                              + "  |  Entries: " + juce::String (static_cast<int> (plan.items.size()));
+            g.setColour (colour::textDim);
+            g.setFont (font (type::caption));
+            g.drawText (meta, h, juce::Justification::centredLeft, true);
+        }
+
+        // Failed-pack safeguard banner
+        if (! failedPackBannerRect.isEmpty())
+        {
+            const auto br = failedPackBannerRect.toFloat();
+            g.setColour (colour::warning.withAlpha (0.14f));
+            g.fillRoundedRectangle (br, size::radiusSmall);
+            g.setColour (colour::warning);
+            g.drawRoundedRectangle (br.reduced (0.5f), size::radiusSmall, 1.0f);
+
+            auto textRect = failedPackBannerRect.reduced (space::sm, 6).withTrimmedRight (236);
+            g.setColour (colour::text);
+            g.setFont (font (type::caption, Weight::semibold));
+            const juce::String msg = plan.failedPackDefaultSkipped
+                ? "Pack contains invalid entries -- all entries defaulted to Skip (zero writes). Click Select Valid Subset to opt in."
+                : "Valid subset selected -- invalid entries remain locked to Skip.";
+            g.drawFittedText (msg, textRect, juce::Justification::centredLeft, 2);
+        }
+
+        // Top-level error fallback when no items were parsed
+        if (plan.items.empty() && ! plan.topLevelErrors.empty())
+        {
+            auto errBox = viewport.getBounds().reduced (space::sm);
+            g.setColour (colour::danger);
+            g.setFont (font (type::label, Weight::semibold));
+            int y = errBox.getY();
+            for (const auto& fe : plan.topLevelErrors)
+            {
+                g.drawText (juce::String::fromUTF8 ((fe.field + ": " + fe.message).c_str()),
+                            errBox.getX(), y, errBox.getWidth(), 20, juce::Justification::centredLeft, true);
+                y += 22;
+            }
+        }
+
+        // Footer divider & guidance
+        g.setColour (colour::hairline);
+        g.fillRect (footerRect.getX(), footerRect.getY() - 8, footerRect.getWidth(), 1);
+        auto noteArea = footerRect.withTrimmedRight (250);
+        g.setColour (hasUnconfirmedReplace() ? colour::warning : colour::textDim);
+        g.setFont (font (type::caption));
+        const juce::String note = hasUnconfirmedReplace()
+            ? "Check Confirm overwrite on every Replace entry before importing."
+            : "Active Look stays unchanged until you Apply an imported Look.";
+        g.drawText (note, noteArea, juce::Justification::centredLeft, true);
+    }
+
+    void ImportReviewDialog::resized()
+    {
+        auto area = getLocalBounds().reduced (space::lg);
+        headerRect = area.removeFromTop (44);
+        area.removeFromTop (space::sm);
+
+        const bool showFailedPack = plan.hasAnyErrors() && plan.items.size() > 1u;
+        if (showFailedPack)
+        {
+            failedPackBannerRect = area.removeFromTop (46);
+            auto br = failedPackBannerRect.reduced (space::sm, 9);
+            skipAllBtn.setBounds (br.removeFromRight (72));
+            br.removeFromRight (space::xs);
+            selectValidSubsetBtn.setBounds (br.removeFromRight (148));
+            area.removeFromTop (space::sm);
+        }
+        else
+        {
+            failedPackBannerRect = {};
+        }
+
+        footerRect = area.removeFromBottom (30);
+        area.removeFromBottom (14);
+
+        auto fr = footerRect;
+        confirmBtn.setBounds (fr.removeFromRight (146));
+        fr.removeFromRight (space::sm);
+        cancelBtn.setBounds (fr.removeFromRight (86));
+
+        viewport.setBounds (area);
+        const int scrollW = viewport.getScrollBarThickness();
+        rowList->layoutRows (std::max (200, area.getWidth() - scrollW - 2));
+    }
+
+    bool ImportReviewDialog::keyPressed (const juce::KeyPress& k)
+    {
+        if (k == juce::KeyPress::escapeKey)
+        {
+            cancelBtn.triggerClick();
+            return true;
+        }
+        if (k == juce::KeyPress::returnKey && canConfirmImport())
+        {
+            confirmImport();
+            return true;
+        }
+        return false;
+    }
+
+    void ImportReviewDialog::lookAndFeelChanged()
+    {
+        repaint();
     }
 
     // ---------------------------------------------------------------------- TokenRow
@@ -280,6 +862,22 @@ namespace ms::app
             repaint();
         };
         addChildComponent (repairLegacyButton);
+
+        // Inline dirty-draft external-edit conflict bar (ADR-0196)
+        conflictCompareBtn.setTitle ("Compare local draft and external disk file");
+        conflictCompareBtn.setTooltip ("Show every changed token, style flag, and metadata field without overwriting either version");
+        conflictCompareBtn.onClick = [this] { showExternalConflictCompareDialog(); };
+        conflictReloadBtn.setTitle ("Reload external Look");
+        conflictReloadBtn.setTooltip ("Load the external disk version into the draft (preserves an undo step for your local edits)");
+        conflictReloadBtn.onClick = [this] { (void) resolveExternalConflictReload(); };
+        conflictSaveAsNewBtn.setTitle ("Save local draft as new Look");
+        conflictSaveAsNewBtn.setTooltip ("Save your local unsaved edits under a fresh user ID while keeping the external file intact");
+        conflictSaveAsNewBtn.onClick = [this] { (void) resolveExternalConflictSaveLocalAsNew(); };
+        conflictKeepLocalBtn.setTitle ("Keep local draft");
+        conflictKeepLocalBtn.setTooltip ("Dismiss this prompt and suppress repeat alerts for this exact external file hash");
+        conflictKeepLocalBtn.onClick = [this] { (void) resolveExternalConflictKeepLocal(); };
+        for (auto* b : { &conflictCompareBtn, &conflictReloadBtn, &conflictSaveAsNewBtn, &conflictKeepLocalBtn })
+            addChildComponent (*b);
 
         // Filter & search
         filterBar.setTitle ("Filter Looks");
@@ -620,18 +1218,169 @@ namespace ms::app
 
     void LooksView::externalActiveThemeModified (const std::string& id,
                                                  const th::ThemeDocument& updated,
-                                                 const std::string&)
+                                                 const std::string& fileHash)
     {
         if (draftDirty && draftDoc.id == id)
         {
-            statusBanner = "Active Look was edited externally while you have local changes. Use Reload (Rescan) or Save As New to keep both.";
+            externalConflictActive = true;
+            pendingExternalDoc = updated;
+            pendingExternalHash = fileHash;
+            for (auto* b : { &conflictCompareBtn, &conflictReloadBtn, &conflictSaveAsNewBtn, &conflictKeepLocalBtn })
+                b->setVisible (true);
+            statusBanner = "External edit detected for '" + juce::String::fromUTF8 (updated.name.c_str())
+                           + "' while you have unsaved local edits. Choose Compare, Reload External, Save Local As New, or Keep Local.";
+            if (onNeedsLayout)
+                onNeedsLayout();
+            if (getWidth() > 0)
+                (void) layout (getWidth());
         }
         else
         {
             statusBanner = "Detected external edit to '" + juce::String::fromUTF8 (updated.name.c_str())
-                           + "'. Previewing for 15s — Keep & Apply or Revert.";
+                           + "'. Previewing for 15s -- Keep & Apply or Revert.";
         }
         repaint();
+    }
+
+    bool LooksView::applyImportReviewDecision (ThemeManager::ImportPlan& plan,
+                                               size_t itemIndex,
+                                               ThemeManager::ImportPlanItem::Action action,
+                                               bool confirmReplace)
+    {
+        if (itemIndex >= plan.items.size())
+            return false;
+        auto& item = plan.items[itemIndex];
+        if (! itemIsValid (item))
+        {
+            item.action = ThemeManager::ImportPlanItem::Action::skip;
+            item.replaceConfirmed = false;
+            return action == ThemeManager::ImportPlanItem::Action::skip;
+        }
+        if (action == ThemeManager::ImportPlanItem::Action::replaceExisting && ! itemCanReplaceExisting (item))
+            return false;
+        item.action = action;
+        item.replaceConfirmed = (action == ThemeManager::ImportPlanItem::Action::replaceExisting) && confirmReplace;
+        if (action != ThemeManager::ImportPlanItem::Action::skip)
+            plan.failedPackDefaultSkipped = false;
+        return true;
+    }
+
+    std::vector<std::string> LooksView::compareExternalConflictDiff() const
+    {
+        if (! externalConflictActive || ! pendingExternalDoc.has_value())
+            return {};
+        return ThemeManager::describeDocumentDiff (draftDoc, *pendingExternalDoc);
+    }
+
+    void LooksView::showExternalConflictCompareDialog()
+    {
+        if (! externalConflictActive || ! pendingExternalDoc.has_value())
+            return;
+        const auto diffs = compareExternalConflictDiff();
+        juce::DialogWindow::LaunchOptions opts;
+        opts.dialogTitle = "Compare Local Draft vs External File";
+        opts.dialogBackgroundColour = colour::panel;
+        opts.content.setOwned (new ConflictCompareContent (juce::String::fromUTF8 (draftDoc.name.c_str()), diffs));
+        opts.componentToCentreAround = this;
+        opts.escapeKeyTriggersCloseButton = true;
+        opts.useNativeTitleBar = true;
+        opts.resizable = false;
+        opts.launchAsync();
+    }
+
+    bool LooksView::resolveExternalConflictReload()
+    {
+        if (! externalConflictActive || ! pendingExternalDoc.has_value())
+            return false;
+        // Preserve local draft on the undo stack before loading the external disk version
+        pushDraftUndoState();
+        draftDoc = *pendingExternalDoc;
+        draftOriginal = *pendingExternalDoc;
+        draftExpectedFileHash = pendingExternalHash;
+        draftDirty = false;
+        externalConflictActive = false;
+        const auto reloadedId = draftDoc.id;
+        pendingExternalDoc.reset();
+        pendingExternalHash.clear();
+        for (auto* b : { &conflictCompareBtn, &conflictReloadBtn, &conflictSaveAsNewBtn, &conflictKeepLocalBtn })
+            b->setVisible (false);
+        if (manager != nullptr && manager->findEntry (reloadedId).has_value())
+            (void) manager->applyConfirmedLook (reloadedId, false);
+        syncDraftControlsFromModel();
+        statusBanner = "Reloaded external version of '" + juce::String::fromUTF8 (draftDoc.name.c_str())
+                       + "' into draft (use Undo to restore your previous local edits).";
+        if (onNeedsLayout)
+            onNeedsLayout();
+        if (getWidth() > 0)
+            (void) layout (getWidth());
+        repaint();
+        return true;
+    }
+
+    ThemeManager::OperationResult LooksView::resolveExternalConflictSaveLocalAsNew()
+    {
+        ThemeManager::OperationResult res;
+        if (manager == nullptr)
+        {
+            res.message = "Theme Manager is unavailable.";
+            return res;
+        }
+        auto copy = draftDoc;
+        copy.id = th::generateUserThemeId();
+        copy.revision = 1;
+        if (pendingExternalDoc.has_value() && copy.name == pendingExternalDoc->name)
+        {
+            std::string suffix = " (Local Copy)";
+            if (copy.name.size() + suffix.size() <= 80u)
+                copy.name += suffix;
+        }
+        res = manager->saveUserTheme (std::move (copy), {}, false, ThemeManager::Origin::user);
+        statusBanner = res.message;
+        if (res.ok)
+        {
+            externalConflictActive = false;
+            pendingExternalDoc.reset();
+            pendingExternalHash.clear();
+            for (auto* b : { &conflictCompareBtn, &conflictReloadBtn, &conflictSaveAsNewBtn, &conflictKeepLocalBtn })
+                b->setVisible (false);
+            if (manager->isPreviewActive())
+                manager->revertPreview (false);
+            selectedId = res.id;
+            refresh();
+            beginEditingLook (res.id);
+            if (onNeedsLayout)
+                onNeedsLayout();
+            if (getWidth() > 0)
+                (void) layout (getWidth());
+        }
+        repaint();
+        return res;
+    }
+
+    bool LooksView::resolveExternalConflictKeepLocal()
+    {
+        if (! externalConflictActive)
+            return false;
+        const auto hashToSuppress = pendingExternalHash;
+        externalConflictActive = false;
+        pendingExternalDoc.reset();
+        pendingExternalHash.clear();
+        for (auto* b : { &conflictCompareBtn, &conflictReloadBtn, &conflictSaveAsNewBtn, &conflictKeepLocalBtn })
+            b->setVisible (false);
+        if (manager != nullptr)
+        {
+            if (! hashToSuppress.empty())
+                manager->suppressExternalHash (hashToSuppress);
+            if (manager->isPreviewActive())
+                manager->revertPreview (true);
+        }
+        statusBanner = "Kept local unsaved draft and suppressed repeat alerts for that external file version.";
+        if (onNeedsLayout)
+            onNeedsLayout();
+        if (getWidth() > 0)
+            (void) layout (getWidth());
+        repaint();
+        return true;
     }
 
     void LooksView::refresh()
@@ -1053,64 +1802,26 @@ namespace ms::app
 
     void LooksView::showImportReviewDialog (ThemeManager::ImportPlan plan)
     {
-        juce::String summary;
-        summary << "Source: " << plan.sourceFile.getFileName() << "\n";
-        if (plan.isLegacyReference)
-            summary << "Format: Legacy built-in Looks reference (glow restored for Afterglow)\n";
-        else if (plan.isPack)
-            summary << "Format: Theme Pack (.mrthemes.json)\n";
-        else
-            summary << "Format: Single Look (.mrtheme.json)\n";
-        summary << "\n";
-
-        int willImport = 0, skipped = 0, invalid = 0;
-        for (const auto& item : plan.items)
+        auto dlg = std::make_unique<ImportReviewDialog> (std::move (plan));
+        dlg->onConfirm = [safe = juce::Component::SafePointer<LooksView> (this)] (ThemeManager::ImportPlan confirmedPlan)
         {
-            const auto name = juce::String::fromUTF8 (item.sourceLabel.c_str());
-            const auto diff = juce::String::fromUTF8 (item.diffSummary.c_str());
-            juce::String actionText;
-            switch (item.action)
+            if (safe != nullptr && safe->manager != nullptr)
             {
-                case ThemeManager::ImportPlanItem::Action::importNew:       actionText = "Import"; ++willImport; break;
-                case ThemeManager::ImportPlanItem::Action::keepBothNewId:   actionText = "Keep Both (new ID)"; ++willImport; break;
-                case ThemeManager::ImportPlanItem::Action::replaceExisting: actionText = "Replace"; ++willImport; break;
-                case ThemeManager::ImportPlanItem::Action::skip:            actionText = "Skip"; ++skipped; break;
+                const auto res = safe->manager->commitImportPlan (confirmedPlan);
+                safe->statusBanner = res.message;
+                safe->refresh();
             }
-            if (item.conflict == ThemeManager::ImportPlanItem::ConflictKind::invalid)
-                ++invalid;
-            summary << "- " << name << " [" << actionText << "] — " << diff << "\n";
-        }
-        if (! plan.topLevelErrors.empty() && plan.items.empty())
-            for (const auto& e : plan.topLevelErrors)
-                summary << "- Error (" << juce::String::fromUTF8 (e.field.c_str()) << "): " << juce::String::fromUTF8 (e.message.c_str()) << "\n";
+        };
 
-        if (willImport == 0)
-        {
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Import Review",
-                                                    summary + "\nNothing new to import (existing identical or invalid entries skipped).");
-            return;
-        }
-
-        summary << "\nImport " << willImport << " valid Look(s)? (Active Look stays unchanged until you Apply.)";
-        if (invalid > 0)
-            summary << "\nNote: " << invalid << " invalid entry/entries will be skipped.";
-
-        juce::AlertWindow::showOkCancelBox (
-            juce::MessageBoxIconType::QuestionIcon,
-            "Import Review",
-            summary,
-            "Import Valid Entries",
-            "Cancel",
-            this,
-            juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<LooksView> (this), p = std::move (plan)] (int ok)
-            {
-                if (ok != 0 && safe != nullptr && safe->manager != nullptr)
-                {
-                    const auto res = safe->manager->commitImportPlan (p);
-                    safe->statusBanner = res.message;
-                    safe->refresh();
-                }
-            }));
+        juce::DialogWindow::LaunchOptions opts;
+        opts.dialogTitle = "Import Review";
+        opts.dialogBackgroundColour = colour::panel;
+        opts.content.setOwned (dlg.release());
+        opts.componentToCentreAround = this;
+        opts.escapeKeyTriggersCloseButton = true;
+        opts.useNativeTitleBar = true;
+        opts.resizable = true;
+        opts.launchAsync();
     }
 
     void LooksView::exportSelectedLook()
@@ -1173,7 +1884,7 @@ namespace ms::app
                                     + (json.size() > 900 ? "\n... (" + juce::String (static_cast<int> (json.size())) + " bytes total)" : "");
         juce::AlertWindow::showOkCancelBox (
             juce::MessageBoxIconType::InfoIcon,
-            "Share Preview — Exact Portable JSON",
+            "Share Preview -- Exact Portable JSON",
             "Only visual tokens, style flags, and plain-text metadata leave your machine (no paths, project data, or credentials):\n\n" + previewSnippet,
             "Save Portable File...",
             "Close",
@@ -1345,6 +2056,44 @@ namespace ms::app
             revertPreviewButton.setVisible (false);
         }
 
+        // 2.5 Inline Dirty-Draft External-Edit Conflict Bar (ADR-0196)
+        if (externalConflictActive && pendingExternalDoc.has_value())
+        {
+            const int barH = inner >= 820 ? 44 : 72;
+            conflictBarRect = { pad, y, inner, barH };
+            auto cb = conflictBarRect.reduced (space::sm, 8);
+            if (inner >= 820)
+            {
+                conflictKeepLocalBtn.setBounds (cb.removeFromRight (88));
+                cb.removeFromRight (space::xs);
+                conflictSaveAsNewBtn.setBounds (cb.removeFromRight (136));
+                cb.removeFromRight (space::xs);
+                conflictReloadBtn.setBounds (cb.removeFromRight (116));
+                cb.removeFromRight (space::xs);
+                conflictCompareBtn.setBounds (cb.removeFromRight (78));
+            }
+            else
+            {
+                auto btnRow = cb.removeFromBottom (26);
+                conflictCompareBtn.setBounds (btnRow.removeFromLeft (78));
+                btnRow.removeFromLeft (space::xs);
+                conflictReloadBtn.setBounds (btnRow.removeFromLeft (116));
+                btnRow.removeFromLeft (space::xs);
+                conflictSaveAsNewBtn.setBounds (btnRow.removeFromLeft (136));
+                btnRow.removeFromLeft (space::xs);
+                conflictKeepLocalBtn.setBounds (btnRow.removeFromLeft (88));
+            }
+            for (auto* b : { &conflictCompareBtn, &conflictReloadBtn, &conflictSaveAsNewBtn, &conflictKeepLocalBtn })
+                b->setVisible (true);
+            y = conflictBarRect.getBottom() + space::sm;
+        }
+        else
+        {
+            conflictBarRect = {};
+            for (auto* b : { &conflictCompareBtn, &conflictReloadBtn, &conflictSaveAsNewBtn, &conflictKeepLocalBtn })
+                b->setVisible (false);
+        }
+
         // 3. Legacy customLook repair banner (when needed)
         if (snap.legacyCustomRepairAvailable)
         {
@@ -1368,7 +2117,7 @@ namespace ms::app
         filterBar.setBounds (fr);
         y = filterRect.getBottom() + space::sm;
 
-        // 5. Responsive Looks card grid (supports 14 + 250+ items cleanly — NO fixed row cap!)
+        // 5. Responsive Looks card grid (supports 14 + 250+ items cleanly -- NO fixed row cap!)
         gridColumns = std::clamp ((inner + space::sm) / (178 + space::sm), 2, 6);
         const int cardRows = std::max (1, static_cast<int> ((filtered.size() + static_cast<size_t> (gridColumns) - 1u) / static_cast<size_t> (gridColumns)));
         const int cardsH = cardRows * cardHeight + std::max (0, cardRows - 1) * space::sm;
@@ -1772,8 +2521,32 @@ namespace ms::app
             g.setColour (juce::Colour (0xFFFFFFFF));
             g.setFont (font (type::label, Weight::semibold));
             const auto pname = snap.previewTheme ? juce::String::fromUTF8 (snap.previewTheme->name.c_str()) : juce::String ("Preview");
-            g.drawText ("Live Preview: " + pname + "  —  reverting in " + juce::String (snap.previewSecondsRemaining) + "s (Press Esc to cancel)",
+            g.drawText ("Live Preview: " + pname + "  --  reverting in " + juce::String (snap.previewSecondsRemaining) + "s (Press Esc to cancel)",
                         previewBarRect.reduced (space::md, 0).withTrimmedRight (230), juce::Justification::centredLeft, true);
+        }
+
+        // 2.5 Inline Dirty-Draft External-Edit Conflict Bar (100% tokenized)
+        if (! conflictBarRect.isEmpty() && pendingExternalDoc.has_value())
+        {
+            const auto cr = conflictBarRect.toFloat();
+            g.setColour (colour::warning.withAlpha (0.16f));
+            g.fillRoundedRectangle (cr, size::radiusSmall);
+            g.setColour (colour::warning);
+            g.drawRoundedRectangle (cr.reduced (0.5f), size::radiusSmall, 1.4f);
+
+            const auto diffs = compareExternalConflictDiff();
+            const auto msg = "External file edit detected for '"
+                           + juce::String::fromUTF8 (pendingExternalDoc->name.c_str())
+                           + "' while local draft has unsaved changes ("
+                           + juce::String (static_cast<int> (diffs.size())) + " difference(s)).";
+            auto textArea = conflictBarRect.reduced (space::md, 6);
+            if (conflictBarRect.getHeight() <= 50)
+                textArea = textArea.withTrimmedRight (442);
+            else
+                textArea = textArea.removeFromTop (24);
+            g.setColour (colour::text);
+            g.setFont (font (type::label, Weight::semibold));
+            g.drawText (msg, textArea, juce::Justification::centredLeft, true);
         }
 
         // 3. Legacy customLook repair banner
@@ -1811,7 +2584,7 @@ namespace ms::app
             }
         }
 
-        // 5. Cards (render ALL filtered cards — 14 built-ins + 250+ user looks cleanly!)
+        // 5. Cards (render ALL filtered cards -- 14 built-ins + 250+ user looks cleanly!)
         // Compare strictly against immutable live active ID (never leaving a prior built-in marked "in use").
         const std::string liveActiveId = snap.previewActive ? snap.activeId : currentLook().id.toStdString();
         for (size_t i = 0; i < filtered.size(); ++i)

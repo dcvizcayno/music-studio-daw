@@ -1,16 +1,19 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrSpectralDelay.h>
 
 #include <array>
+#include <functional>
+#include <memory>
 
 namespace ms::app
 {
-    /** F12 · Mr Spectral Delay editor (ADR-0163): interactive 3-region multiband spectral delay UI
-        with draggable/editable crossover dividers, visual tap-decay canvas, Free (ms) / Tempo Sync toggle,
-        per-region Time/Feedback/Gain controls, Glide, Mix, Tail Policy, Presets and Bypass. */
+    /** F12 - Mr Spectral Delay editor (ADR-0163, v5 PluginChrome): interactive 3-region multiband
+        spectral delay UI with draggable crossover dividers, visual tap-decay canvas, Free (ms) /
+        Tempo Sync toggle, per-region Time/Feedback/Gain controls, Glide, Mix, and Tail Policy. */
     class MrSpectralDelayView final : public juce::Component,
                                       private Studio::Listener
     {
@@ -18,10 +21,18 @@ namespace ms::app
         MrSpectralDelayView (Studio&, model::Id effectId);
         ~MrSpectralDelayView() override;
 
-        static constexpr int defaultWidth = 680;
-        static constexpr int defaultHeight = 430;
-        static constexpr int minWidth = 580;
-        static constexpr int minHeight = 380;
+        static constexpr int defaultWidth = PluginChrome::standardWidth;
+        static constexpr int defaultHeight = PluginChrome::standardHeight;
+        static constexpr int minWidth = 540;
+        static constexpr int minHeight = 320;
+
+        std::function<void (float scale)> onScaleRequested;
+
+        [[nodiscard]] float currentScale() const noexcept
+        {
+            return PluginChrome::clampScale (std::min (static_cast<float> (getWidth()) / static_cast<float> (defaultWidth),
+                                                       static_cast<float> (getHeight()) / static_cast<float> (defaultHeight)));
+        }
 
         void paint (juce::Graphics&) override;
         void resized() override;
@@ -43,8 +54,7 @@ namespace ms::app
         Studio& studio;
         model::Id effectId;
 
-        juce::TextButton bypassBtn { "Active" };
-        juce::TextButton presetsBtn { "Presets" };
+        std::unique_ptr<PluginChrome> chrome;
         juce::TextButton syncBtn { "Tempo Sync" };
         juce::ComboBox tailBox;
 
@@ -60,6 +70,8 @@ namespace ms::app
         std::array<RegionControls, 3> regionUi;
 
         juce::Rectangle<float> canvasRect;
+        juce::Rectangle<int> globalRowRect;
+        std::array<juce::Rectangle<int>, 3> regionCardRects;
         int dragCrossover = 0;   // 0 = none, 1 = low/mid, 2 = mid/high
         bool dragCheckpointed = false;
         bool refreshing = false;

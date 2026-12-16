@@ -1,5 +1,4 @@
 #include "MrTapeView.h"
-#include "EffectPresetView.h"
 
 #include "../SetupSettings.h"
 
@@ -12,101 +11,12 @@ namespace ms::app
 
     namespace
     {
-        juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
-        {
-            return { juce::roundToInt (ox + x * s), juce::roundToInt (oy + y * s),
-                     std::max (1, juce::roundToInt (w * s)), std::max (1, juce::roundToInt (h * s)) };
-        }
-
-        juce::Rectangle<float> scaledRectF (float ox, float oy, float s, float x, float y, float w, float h)
-        {
-            return { ox + x * s, oy + y * s, w * s, h * s };
-        }
-
-        juce::String middot()
-        {
-            return juce::String (" ") + juce::String::charToString (0x00b7) + " ";
-        }
-
         juce::String formatDb (double v)
         {
             return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB";
         }
     }
 
-    // -----------------------------------------------------------------------------------------
-    struct MrTapeView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrTapeView& o) : owner (o)
-        {
-            setTooltip ("Drag to resize (50% - 200%). Double-click resets to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim.withAlpha (0.65f));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-            owner.repaint();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrTapeView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrTapeView::baseHeight);
-            const float next = MrTapeView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-            owner.repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            dragging = false;
-            owner.draggingScale = false;
-            owner.repaint();
-        }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (MrTapeView::defaultScale);
-        }
-
-        MrTapeView& owner;
-        bool hovering = false;
-        bool dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
-
-    // -----------------------------------------------------------------------------------------
     float MrTapeView::loadDefaultScale()
     {
         juce::PropertiesFile props (setup::appSettingsOptions());
@@ -128,47 +38,42 @@ namespace ms::app
         props.saveIfNeeded();
     }
 
-    // -----------------------------------------------------------------------------------------
     MrTapeView::MrTapeView (Studio& s, model::Id id) : studio (s), effectId (id)
     {
         setOpaque (true);
         setWantsKeyboardFocus (true);
 
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Toggle Mr Tape active or bypassed");
-        powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrTape, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->onSaveDefaultScale = [] (float sc) { MrTapeView::saveDefaultScale (sc); };
+        chrome->onResetDefaultScale = [this]
+        {
+            MrTapeView::resetDefaultScale();
+            if (onScaleRequested)
+                onScaleRequested (MrTapeView::defaultScale);
+        };
+        chrome->attachToHost();
 
-        presetsButton.setTooltip ("Browse Mr Tape machine presets or save your own");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
+        speedSelector.setAccentSelected (true);
+        speedSelector.setTitle ("Tape speed (IPS)");
+        speedSelector.onChange = [this] (int idx)
+        {
+            const float sp = static_cast<float> (juce::jlimit (0, 2, idx));
+            edit ([sp] (model::Effect& e) { e.params["speed"] = sp; }, true);
+        };
+        addAndMakeVisible (speedSelector);
 
-        speed75Button.setClickingTogglesState (false);
-        speed75Button.setTooltip ("7.5 IPS: warm vintage 55 Hz head bump, thicker saturation, softer highs");
-        speed75Button.onClick = [this] { edit ([] (model::Effect& e) { e.params["speed"] = 0.0f; }, true); };
-        addAndMakeVisible (speed75Button);
-
-        speed15Button.setClickingTogglesState (false);
-        speed15Button.setTooltip ("15 IPS: classic studio 85 Hz head bump and balanced musical saturation");
-        speed15Button.onClick = [this] { edit ([] (model::Effect& e) { e.params["speed"] = 1.0f; }, true); };
-        addAndMakeVisible (speed15Button);
-
-        speed30Button.setClickingTogglesState (false);
-        speed30Button.setTooltip ("30 IPS: mastering-grade 120 Hz head bump, highest headroom, open top end");
-        speed30Button.onClick = [this] { edit ([] (model::Effect& e) { e.params["speed"] = 2.0f; }, true); };
-        addAndMakeVisible (speed30Button);
-
-        noiseButton.setClickingTogglesState (false);
-        noiseButton.setTooltip ("Toggle optional analog tape hiss (OFF by default so silent stems stay -inf dBFS)");
-        noiseButton.onClick = [this]
+        noiseSwitch.setClickingTogglesState (false);
+        noiseSwitch.setTitle ("Analog tape hiss");
+        noiseSwitch.setTooltip ("Toggle optional analog tape hiss (OFF by default so silent stems stay -inf dBFS)");
+        noiseSwitch.onClick = [this]
         {
             const float next = noiseOn ? 0.0f : 1.0f;
             edit ([next] (model::Effect& e) { e.params["noiseOn"] = next; }, true);
         };
-        addAndMakeVisible (noiseButton);
+        addAndMakeVisible (noiseSwitch);
 
         hfRollKnob.setSkewFactorFromMidPoint (std::sqrt (6000.0 * 20000.0));
-
         driveKnob.setTooltip ("4x oversampled tape flux saturation drive (0 to +24 dB)");
         bumpKnob.setTooltip ("Magnetic head low-end resonance boost (0 to +6 dB)");
         hfRollKnob.setTooltip ("Smooth tape high-frequency roll-off (6 to 20 kHz)");
@@ -183,9 +88,7 @@ namespace ms::app
         wireKnob (mixKnob,    "mix");
         wireKnob (outputKnob, "outputDb");
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
-
+        setSize (baseWidth, baseHeight);
         studio.addListener (this);
         refresh();
         startTimerHz (30);
@@ -237,16 +140,15 @@ namespace ms::app
         addAndMakeVisible (knob);
     }
 
-    void MrTapeView::projectChanged()
-    {
-        refresh();
-    }
+    void MrTapeView::projectChanged() { refresh(); }
 
     void MrTapeView::refresh()
     {
         const auto* e = effect();
         if (e == nullptr)
             return;
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         auto readParam = [e] (const char* id, float fallback) -> float
         {
@@ -256,17 +158,11 @@ namespace ms::app
         };
 
         bypassed = e->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
-
         speed = std::clamp (juce::roundToInt (readParam ("speed", 1.0f)), 0, 2);
-        speed75Button.setToggleState (speed == 0, juce::dontSendNotification);
-        speed15Button.setToggleState (speed == 1, juce::dontSendNotification);
-        speed30Button.setToggleState (speed == 2, juce::dontSendNotification);
+        speedSelector.setSelected (speed, false);
 
         noiseOn = readParam ("noiseOn", 0.0f) >= 0.5f;
-        noiseButton.setToggleState (noiseOn, juce::dontSendNotification);
-        noiseButton.setButtonText (noiseOn ? "NOISE: ON (-68 dB)" : "NOISE: OFF (SILENT)");
+        noiseSwitch.setToggleState (noiseOn, juce::dontSendNotification);
 
         auto setIdle = [&] (ui::Knob& k, const char* id, float def)
         {
@@ -283,8 +179,8 @@ namespace ms::app
         const float alpha = bypassed ? 0.45f : 1.0f;
         for (auto* k : { &driveKnob, &bumpKnob, &hfRollKnob, &wowKnob, &mixKnob, &outputKnob })
             k->setAlpha (alpha);
-        for (auto* b : { &speed75Button, &speed15Button, &speed30Button, &noiseButton })
-            b->setAlpha (alpha);
+        speedSelector.setAlpha (alpha);
+        noiseSwitch.setAlpha (alpha);
         repaint();
     }
 
@@ -298,170 +194,157 @@ namespace ms::app
             if (std::fabs (next.reelAngle - tel.reelAngle) > 0.01f || std::fabs (next.saturation - tel.saturation) > 0.01f)
             {
                 tel = next;
-                repaint();
+                if (chrome != nullptr)
+                    repaint (chrome->upperDeckArea (getLocalBounds(), currentScale()));
             }
         }
     }
 
-    void MrTapeView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int id = juce::roundToInt (pct * 100.0f);
-            menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
-        }
-        menu.addSeparator();
-        menu.addItem (1001, "Set current size as default for Mr Tape");
-        menu.addItem (1002, "Reset Mr Tape default size (100%)");
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }),
-                            [safe = juce::Component::SafePointer<MrTapeView> (this)] (int result)
-                            {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1001)
-                                    MrTapeView::saveDefaultScale (safe->currentScale());
-                                else if (result == 1002)
-                                {
-                                    MrTapeView::resetDefaultScale();
-                                    if (safe->onScaleRequested)
-                                        safe->onScaleRequested (MrTapeView::defaultScale);
-                                }
-                                else if (result >= 50 && result <= 200 && safe->onScaleRequested)
-                                    safe->onScaleRequested (static_cast<float> (result) / 100.0f);
-                            });
-    }
-
     void MrTapeView::mouseDown (const juce::MouseEvent& e)
     {
-        if (e.mods.isPopupMenu())
-            showScaleMenu (e.getScreenPosition());
+        if (e.mods.isPopupMenu() && chrome != nullptr)
+            chrome->showZoomMenu (e.getScreenPosition());
     }
 
     void MrTapeView::resized()
     {
         const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth())  - static_cast<float> (baseWidth)  * s) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
+        if (chrome == nullptr)
+            return;
+        chrome->layout (getLocalBounds(), s);
 
-        presetsButton.setBounds (scaledRect (ox, oy, s, 424.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds   (scaledRect (ox, oy, s, 494.0f, 6.0f, 74.0f, 20.0f));
+        // Upper deck: left 55% twin magnetic tape reels, right 45% speed selector + hiss toggle
+        auto upper = chrome->upperDeckArea (getLocalBounds(), s).reduced (std::max (10, juce::roundToInt (18.0f * s)),
+                                                                          std::max (8, juce::roundToInt (14.0f * s)));
+        auto rightCol = upper.removeFromRight (std::max (200, juce::roundToInt (static_cast<float> (upper.getWidth()) * 0.44f)));
+        rightCol.removeFromTop (std::max (20, juce::roundToInt (32.0f * s)));
+        speedSelector.setBounds (rightCol.removeFromTop (std::max (24, juce::roundToInt (36.0f * s))));
+        rightCol.removeFromTop (std::max (18, juce::roundToInt (28.0f * s)));
+        noiseSwitch.setBounds (rightCol.removeFromTop (std::max (24, juce::roundToInt (30.0f * s))).withWidth (std::min (rightCol.getWidth(), juce::roundToInt (220.0f * s))));
 
-        speed75Button.setBounds (scaledRect (ox, oy, s, 154.0f, 67.0f, 68.0f, 24.0f));
-        speed15Button.setBounds (scaledRect (ox, oy, s, 228.0f, 67.0f, 68.0f, 24.0f));
-        speed30Button.setBounds (scaledRect (ox, oy, s, 302.0f, 67.0f, 68.0f, 24.0f));
-        noiseButton.setBounds   (scaledRect (ox, oy, s, 402.0f, 67.0f, 148.0f, 24.0f));
-
-        const float knobD = 44.0f;
-        const float cy = 176.0f;
-        const float xs[6] = { 62.0f, 152.0f, 242.0f, 332.0f, 422.0f, 512.0f };
-
-        driveKnob.setBounds  (scaledRect (ox, oy, s, xs[0] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        bumpKnob.setBounds   (scaledRect (ox, oy, s, xs[1] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        hfRollKnob.setBounds (scaledRect (ox, oy, s, xs[2] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        wowKnob.setBounds    (scaledRect (ox, oy, s, xs[3] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        mixKnob.setBounds    (scaledRect (ox, oy, s, xs[4] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-        outputKnob.setBounds (scaledRect (ox, oy, s, xs[5] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-
-        if (resizeHandle != nullptr)
+        // Lower deck: single row of 6 v5 knobs
+        auto lower = chrome->lowerDeckArea (getLocalBounds(), s).reduced (std::max (8, juce::roundToInt (14.0f * s)),
+                                                                          std::max (4, juce::roundToInt (8.0f * s)));
+        ui::Knob* knobs[6] = { &driveKnob, &bumpKnob, &hfRollKnob, &wowKnob, &mixKnob, &outputKnob };
+        const int cellW = std::max (56, lower.getWidth() / 6);
+        const int labelH = std::max (14, juce::roundToInt (20.0f * s));
+        const int pillH = std::max (16, juce::roundToInt (24.0f * s));
+        for (int i = 0; i < 6; ++i)
         {
-            const int grip = std::max (14, juce::roundToInt (18.0f * s));
-            resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
+            auto cell = juce::Rectangle<int> (lower.getX() + i * cellW, lower.getY(), cellW, lower.getHeight());
+            cell.removeFromTop (labelH);
+            cell.removeFromBottom (pillH);
+            const int d = std::max (36, std::min (std::min (cell.getWidth(), cell.getHeight()) - 2, juce::roundToInt (74.0f * s)));
+            knobs[i]->setBounds (cell.withSizeKeepingCentre (d, d));
         }
     }
 
     void MrTapeView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
-
         const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth())  - static_cast<float> (baseWidth)  * s) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
+        if (chrome == nullptr)
+            return;
 
-        // Header bar
-        const auto header = scaledRectF (ox, oy, s, 0.0f, 0.0f, static_cast<float> (baseWidth), 32.0f);
-        g.setColour (colour::raised);
-        g.fillRect (header);
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (juce::roundToInt (header.getBottom()), header.getX(), header.getRight());
-
-        g.setColour (colour::text);
-        g.setFont (font (13.0f * s, Weight::semibold));
-        g.drawText ("Mr Tape", scaledRect (ox, oy, s, 14.0f, 4.0f, 68.0f, 24.0f), juce::Justification::centredLeft, false);
-
-        g.setColour (colour::textFaint);
-        g.setFont (font (10.5f * s, Weight::regular));
-        g.drawText ("Magnetic Tape Machine" + middot() + "4x OS" + middot() + "16 smp APDC",
-                    scaledRect (ox, oy, s, 82.0f, 4.0f, 332.0f, 24.0f), juce::Justification::centredLeft, true);
-
+        chrome->paint (g, getLocalBounds(), s, true);
         const float bodyAlpha = bypassed ? 0.45f : 1.0f;
 
-        // Top Reel / Speed / Hiss strip
-        const auto strip = scaledRectF (ox, oy, s, 14.0f, 42.0f, 552.0f, 70.0f);
+        // Upper deck: twin animated magnetic tape reels + tape transport controls
+        const auto upper = chrome->upperDeckArea (getLocalBounds(), s).toFloat();
+        PluginChrome::paintDeckCard (g, upper, s);
+        auto inner = upper.reduced (18.0f * s, 14.0f * s);
+        const float rightW = std::max (200.0f, inner.getWidth() * 0.44f);
+        auto reelsBox = inner.withTrimmedRight (rightW + 18.0f * s);
+
         g.setColour (colour::canvas);
-        g.fillRoundedRectangle (strip, 6.0f * s);
+        g.fillRoundedRectangle (reelsBox, 8.0f * s);
         g.setColour (colour::hairline);
-        g.drawRoundedRectangle (strip, 6.0f * s, 1.0f);
+        g.drawRoundedRectangle (reelsBox.reduced (0.5f), 8.0f * s, 1.0f);
 
-        // Stylized animated twin magnetic reels
-        const float rOuter = 22.0f * s;
-        const float rHub   = 7.0f * s;
-        const float ry     = oy + 77.0f * s;
-        const float rxL    = ox + 52.0f * s;
-        const float rxR    = ox + 114.0f * s;
+        // Twin magnetic reels rotating at real tel.reelAngle (1.6 / 3.2 / 6.4 rad/s)
+        const float rOuter = std::min (reelsBox.getHeight() * 0.38f, reelsBox.getWidth() * 0.19f);
+        const float rHub = rOuter * 0.30f;
+        const float ry = reelsBox.getCentreY() + 4.0f * s;
+        const float rxL = reelsBox.getX() + reelsBox.getWidth() * 0.28f;
+        const float rxR = reelsBox.getX() + reelsBox.getWidth() * 0.72f;
 
-        g.setColour (colour::warning.withAlpha (0.85f * bodyAlpha));
-        g.drawLine (rxL, ry - rOuter, rxR, ry - rOuter, 1.6f * s);
+        g.setColour (colour::textFaint.withAlpha (bodyAlpha));
+        g.setFont (font (std::clamp (10.5f * s, 8.0f, 12.5f), Weight::semibold));
+        const char* speedLbl = speed == 0 ? "7.5 IPS  (55 Hz BUMP)" : speed == 1 ? "15 IPS  (85 Hz BUMP)" : "30 IPS  (120 Hz BUMP)";
+        g.drawText (juce::String ("MAGNETIC TAPE TRANSPORT  |  ") + speedLbl,
+                    reelsBox.reduced (12.0f * s, 6.0f * s).removeFromTop (16.0f * s), juce::Justification::centredLeft);
+
+        // Tape bridge connecting reels
+        g.setColour (colour::accent.withAlpha (0.85f * bodyAlpha));
+        g.drawLine (rxL, ry - rOuter, rxR, ry - rOuter, std::max (1.6f, 2.2f * s));
+        g.setColour (colour::lineStrong.withAlpha (bodyAlpha));
+        g.drawLine (rxL, ry + rOuter, rxR, ry + rOuter, std::max (1.2f, 1.5f * s));
 
         for (const float rx : { rxL, rxR })
         {
             g.setColour (colour::raised.withAlpha (bodyAlpha));
             g.fillEllipse (rx - rOuter, ry - rOuter, rOuter * 2.0f, rOuter * 2.0f);
             g.setColour (colour::lineStrong.withAlpha (bodyAlpha));
-            g.drawEllipse (rx - rOuter, ry - rOuter, rOuter * 2.0f, rOuter * 2.0f, 1.4f * s);
+            g.drawEllipse (rx - rOuter, ry - rOuter, rOuter * 2.0f, rOuter * 2.0f, 1.8f * s);
 
             // 3 rotating reel spokes
-            g.setColour (colour::textFaint.withAlpha (0.55f * bodyAlpha));
+            g.setColour (colour::textDim.withAlpha (0.65f * bodyAlpha));
             for (int sp = 0; sp < 3; ++sp)
             {
                 const float ang = tel.reelAngle + static_cast<float> (sp) * (juce::MathConstants<float>::twoPi / 3.0f);
                 g.drawLine (rx + std::cos (ang) * rHub, ry + std::sin (ang) * rHub,
-                            rx + std::cos (ang) * (rOuter - 3.0f * s), ry + std::sin (ang) * (rOuter - 3.0f * s),
-                            1.4f * s);
+                            rx + std::cos (ang) * (rOuter - 4.0f * s), ry + std::sin (ang) * (rOuter - 4.0f * s),
+                            std::max (1.5f, 2.0f * s));
             }
 
             g.setColour (colour::panel.withAlpha (bodyAlpha));
             g.fillEllipse (rx - rHub, ry - rHub, rHub * 2.0f, rHub * 2.0f);
             g.setColour (colour::accent.withAlpha (bodyAlpha));
-            g.drawEllipse (rx - rHub, ry - rHub, rHub * 2.0f, rHub * 2.0f, 1.4f * s);
+            g.drawEllipse (rx - rHub, ry - rHub, rHub * 2.0f, rHub * 2.0f, 1.8f * s);
         }
 
+        // Right column labels
+        const float rxText = inner.getRight() - rightW;
         g.setColour (colour::textFaint.withAlpha (bodyAlpha));
-        g.setFont (font (9.0f * s, Weight::semibold));
-        g.drawText ("TAPE SPEED (HEAD BUMP & HF ROLL-OFF)", scaledRect (ox, oy, s, 154.0f, 48.0f, 224.0f, 14.0f), juce::Justification::centredLeft, false);
-        g.drawText ("TAPE HISS (DEFAULT OFF)", scaledRect (ox, oy, s, 402.0f, 48.0f, 150.0f, 14.0f), juce::Justification::centredLeft, false);
+        g.setFont (font (std::clamp (10.5f * s, 8.0f, 12.5f), Weight::semibold));
+        g.drawText ("TAPE SPEED (HEAD BUMP & HF ROLL-OFF)",
+                    juce::Rectangle<int> (juce::roundToInt (rxText), speedSelector.getY() - std::max (16, juce::roundToInt (20.0f * s)),
+                                          juce::roundToInt (rightW), 16),
+                    juce::Justification::centredLeft);
+        g.drawText ("ANALOG TAPE HISS (SILENT BY DEFAULT)",
+                    juce::Rectangle<int> (juce::roundToInt (rxText), noiseSwitch.getY() - std::max (16, juce::roundToInt (20.0f * s)),
+                                          juce::roundToInt (rightW), 16),
+                    juce::Justification::centredLeft);
 
-        g.setColour (colour::hairline);
-        g.drawVerticalLine (juce::roundToInt (ox + 386.0f * s), oy + 48.0f * s, oy + 104.0f * s);
+        // Saturation bar at bottom of right column
+        auto satBar = juce::Rectangle<float> (rxText, static_cast<float> (noiseSwitch.getBottom()) + 18.0f * s, rightW, 10.0f * s);
+        g.setColour (colour::textFaint.withAlpha (bodyAlpha));
+        g.drawText ("FLUX SATURATION  (4x OS / 16 smp APDC)",
+                    juce::Rectangle<int> (juce::roundToInt (rxText), juce::roundToInt (satBar.getY() - 16.0f * s), juce::roundToInt (rightW), 14),
+                    juce::Justification::centredLeft);
+        g.setColour (colour::meterTrack);
+        g.fillRoundedRectangle (satBar, 4.0f * s);
+        const float satAmt = std::clamp (tel.saturation, 0.0f, 1.0f);
+        if (satAmt > 0.01f)
+        {
+            g.setColour (colour::accent);
+            g.fillRoundedRectangle (satBar.withWidth (satBar.getWidth() * satAmt), 4.0f * s);
+        }
 
-        // Bottom 6 Tape Knobs deck
-        const auto deck = scaledRectF (ox, oy, s, 14.0f, 122.0f, 552.0f, 108.0f);
-        g.setColour (colour::raised);
-        g.fillRoundedRectangle (deck, 6.0f * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (deck, 6.0f * s, 1.0f);
+        // Lower single-row 6-knob deck
+        const auto lower = chrome->lowerDeckArea (getLocalBounds(), s);
+        PluginChrome::paintDeckCard (g, lower.toFloat(), s);
 
-        const double hfHz = hfRollKnob.getValue();
-        const auto hfTxt = hfHz >= 19900.0 ? juce::String ("Open") : (juce::String (hfHz / 1000.0, 1) + " kHz");
+        auto lowerInner = lower.reduced (std::max (8, juce::roundToInt (14.0f * s)),
+                                         std::max (4, juce::roundToInt (8.0f * s)));
+        const int cellW = std::max (56, lowerInner.getWidth() / 6);
+        const int labelH = std::max (14, juce::roundToInt (20.0f * s));
+        const int pillH = std::max (16, juce::roundToInt (24.0f * s));
 
-        const float xs[6] = { 62.0f, 152.0f, 242.0f, 332.0f, 422.0f, 512.0f };
-        const char* labels[6] = { "DRIVE", "HEAD BUMP", "HF ROLL", "WOW/FLUT", "MIX", "OUTPUT" };
+        const char* labels[6] = { "Drive", "Head Bump", "HF Roll", "Wow / Flut", "Mix", "Output" };
         const juce::String values[6] = {
             formatDb (driveKnob.getValue()),
             formatDb (bumpKnob.getValue()),
-            hfTxt,
+            juce::String (hfRollKnob.getValue() / 1000.0, 1) + " kHz",
             juce::String (juce::roundToInt (wowKnob.getValue() * 100.0)) + "%",
             juce::String (juce::roundToInt (mixKnob.getValue() * 100.0)) + "%",
             formatDb (outputKnob.getValue())
@@ -469,25 +352,11 @@ namespace ms::app
 
         for (int i = 0; i < 6; ++i)
         {
-            g.setColour (colour::textDim.withAlpha (bodyAlpha));
-            g.setFont (font (9.2f * s, Weight::semibold));
-            g.drawText (labels[i], scaledRect (ox, oy, s, xs[i] - 42.0f, 134.0f, 84.0f, 15.0f), juce::Justification::centred, false);
-
+            auto cell = juce::Rectangle<int> (lowerInner.getX() + i * cellW, lowerInner.getY(), cellW, lowerInner.getHeight());
             g.setColour (colour::text.withAlpha (bodyAlpha));
-            g.setFont (monoFont (9.8f * s));
-            g.drawText (values[i], scaledRect (ox, oy, s, xs[i] - 42.0f, 203.0f, 84.0f, 16.0f), juce::Justification::centred, false);
-        }
-
-        if (draggingScale)
-        {
-            const auto badge = scaledRectF (ox, oy, s, baseWidth - 78.0f, baseHeight - 26.0f, 54.0f, 18.0f);
-            g.setColour (colour::control);
-            g.fillRoundedRectangle (badge, 4.0f * s);
-            g.setColour (colour::accent);
-            g.drawRoundedRectangle (badge, 4.0f * s, 1.0f);
-            g.setColour (colour::text);
-            g.setFont (monoFont (9.5f * s));
-            g.drawText (juce::String (juce::roundToInt (liveDragScale * 100.0f)) + "%", badge.toNearestInt(), juce::Justification::centred, false);
+            g.setFont (font (std::clamp (13.5f * s, 9.5f, 16.0f), Weight::semibold));
+            g.drawText (labels[i], cell.removeFromTop (labelH), juce::Justification::centred, true);
+            PluginChrome::paintKnobReadout (g, cell.removeFromBottom (pillH), values[i], s);
         }
     }
 }
