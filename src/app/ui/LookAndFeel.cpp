@@ -137,37 +137,59 @@ namespace ms::ui
         const auto centre = bounds.getCentre();
         const auto radius = diameter * 0.5f;
         const auto angle = start + pos * (end - start);
-        const auto stroke = std::max (2.0f, diameter * 0.11f);
+        const auto stroke = std::max (2.0f, diameter * 0.10f);
+
+        // Fine tick marks + thicker major divisions around the dial perimeter (v5 control standard)
+        if (diameter >= 32.0f)
+        {
+            constexpr int totalTicks = 20;
+            const float tickOuter = radius;
+            for (int i = 0; i <= totalTicks; ++i)
+            {
+                const bool major = (i % 5 == 0);
+                const float frac = static_cast<float> (i) / static_cast<float> (totalTicks);
+                const float ta = start + frac * (end - start);
+                const float tickInner = tickOuter - (major ? 4.0f : 2.2f);
+                g.setColour (major ? colour::lineStrong : colour::hairline);
+                g.drawLine ({ centre.getPointOnCircumference (tickInner, ta),
+                              centre.getPointOnCircumference (tickOuter, ta) },
+                            major ? 1.3f : 0.85f);
+            }
+        }
+
+        const float arcRadius = (diameter >= 32.0f ? radius - 4.5f : radius) - stroke * 0.5f;
 
         // Track
         juce::Path track;
-        track.addCentredArc (centre.x, centre.y, radius - stroke * 0.5f, radius - stroke * 0.5f, 0.0f, start, end, true);
+        track.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, start, end, true);
         g.setColour (colour::canvas);
         g.strokePath (track, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        // Value arc: bipolar sliders (pan) fill from the centre.
+        // Value arc: zero-anchored for bipolar ranges (min < 0 && max > 0), start-anchored otherwise.
         const bool bipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
-        const auto from = bipolar ? (start + end) * 0.5f : start;
+        const float zeroProp = bipolar ? static_cast<float> (juce::jlimit (0.0, 1.0, s.valueToProportionOfLength (0.0))) : 0.0f;
+        const auto from = bipolar ? (start + zeroProp * (end - start)) : start;
         if (std::abs (angle - from) > 0.01f)
         {
             juce::Path value;
-            value.addCentredArc (centre.x, centre.y, radius - stroke * 0.5f, radius - stroke * 0.5f, 0.0f,
+            value.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f,
                                  std::min (from, angle), std::max (from, angle), true);
             g.setColour (s.findColour (juce::Slider::rotarySliderFillColourId));
             g.strokePath (value, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
         // Cap and pointer
-        const auto capRadius = radius - stroke - 2.0f;
+        const auto capRadius = std::max (4.0f, arcRadius - stroke * 0.5f - 2.0f);
         g.setColour (colour::control);
         g.fillEllipse (juce::Rectangle<float> (capRadius * 2.0f, capRadius * 2.0f).withCentre (centre));
-        g.setColour (colour::lineStrong);
-        g.drawEllipse (juce::Rectangle<float> (capRadius * 2.0f, capRadius * 2.0f).withCentre (centre), 1.0f);
+        g.setColour (s.hasKeyboardFocus (false) ? colour::accent : colour::lineStrong);
+        g.drawEllipse (juce::Rectangle<float> (capRadius * 2.0f, capRadius * 2.0f).withCentre (centre),
+                       s.hasKeyboardFocus (false) ? 1.6f : 1.0f);
 
         const auto pointerStart = centre.getPointOnCircumference (capRadius * 0.25f, angle);
         const auto pointerEnd = centre.getPointOnCircumference (capRadius * 0.9f, angle);
         g.setColour (colour::text);
-        g.drawLine ({ pointerStart, pointerEnd }, 1.6f);
+        g.drawLine ({ pointerStart, pointerEnd }, 1.7f);
     }
 
     void StudioLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,

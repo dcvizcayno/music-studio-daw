@@ -46,6 +46,7 @@ namespace ms::app
 
         void paint (juce::Graphics&) override;
         void resized() override;
+        void lookAndFeelChanged() override { repaint(); }
         void mouseMove (const juce::MouseEvent&) override;
         void mouseDown (const juce::MouseEvent&) override;
         void mouseDrag (const juce::MouseEvent&) override;

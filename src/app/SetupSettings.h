@@ -12,6 +12,13 @@ namespace ms::app::setup
     /** Per-user keyboard shortcut overrides file ("shortcuts.json") stored beside app.settings (ADR-0182). */
     [[nodiscard]] juce::File shortcutsOverridesFile();
 
+    /** Per-user external Themes root folder ("Themes") stored beside app.settings (ADR-0195). */
+    [[nodiscard]] juce::File themesRootFolder();
+
+    /** Global reduced-motion flag (UI framework v5, ADR-0195). Lock-free atomic read safe on UI timers. */
+    [[nodiscard]] bool reducedMotionEnabled() noexcept;
+    void setReducedMotionEnabled (bool enabled) noexcept;
+
     /** Keys in app.settings written by the Setup window. */
     namespace key
     {
@@ -55,7 +62,10 @@ namespace ms::app::setup
         inline constexpr const char* mrVocalStudioDefaultScale = "mrVocalStudioDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr. Vocal Studio instances (ADR-0194)
         inline constexpr const char* mrFabPiDefaultScale = "mrFabPiDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr. Fab-pi instances (ADR-0192)
     inline constexpr const char* mrBossDefaultScale = "mrBossDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr Boss instances (ADR-0191)
-inline constexpr const char* mrBritieDefaultScale = "mrBritieDefaultScale";         ///< default GUI scale 0.5..2.0 for new Mr Britie instances (ADR-0189)
+    inline constexpr const char* mrBritieDefaultScale = "mrBritieDefaultScale";         ///< default GUI scale 0.5..2.0 for new Mr Britie instances (ADR-0189)
+        inline constexpr const char* reducedMotion = "reducedMotion";                   ///< reduce decorative/reel/needle motion (ADR-0195)
+        inline constexpr const char* publishLookEnabled = "publishLookEnabled";         ///< opt-in current-look.json publishing (off by default)
+        inline constexpr const char* publishLookFolder = "publishLookFolder";           ///< user-approved exchange folder for current-look.json
     }
 
     /** The audio logger's lengths: 1, 2, 5 or 10 minutes. Anything else becomes the nearest. */

@@ -23,6 +23,7 @@ namespace ms::app
 
         void paint (juce::Graphics&) override;
         void resized() override;
+        void lookAndFeelChanged() override { repaint(); }
 
     private:
         struct Cell;

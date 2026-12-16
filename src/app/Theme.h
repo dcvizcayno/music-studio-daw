@@ -3,7 +3,10 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <ms/model/ThemeCodec.h>
+
 #include <map>
+#include <vector>
 
 /** Design tokens: the only place where colours, spacing, sizes and type live.
     Components never hardcode visual values; they ask for a token.
@@ -142,18 +145,29 @@ namespace ms::ui
     };
 
     [[nodiscard]] const std::vector<Look>& looks();
+    [[nodiscard]] const std::vector<Look>& factoryLooks();
     [[nodiscard]] const Look& currentLook();
     /** Writes the look's values into the tokens. Unknown ids fall back to the first look. */
     void applyLook (const juce::String& id);
 
-    /** The id of the user's own look (ADR-0097), listed last once it exists. */
+    /** Applies a validated portable ThemeDocument directly into ms::ui::colour::* and size::radius*.
+        Does not mutate the factory catalog; used by ThemeManager for confirmed looks & live preview. */
+    void applyThemeDocument (const model::theme::ThemeDocument& doc);
+    /** Replaces the non-factory portion of looks() with the current ThemeManager catalog (factory 14 stay first & read-only). */
+    void syncCatalogLooks (const std::vector<Look>& userAndImportedLooks);
+    /** Converts between ui::Look and portable model::theme::ThemeDocument. */
+    [[nodiscard]] model::theme::ThemeDocument lookToThemeDocument (const Look& look);
+    [[nodiscard]] Look themeDocumentToLook (const model::theme::ThemeDocument& doc);
+    [[nodiscard]] std::vector<model::theme::ThemeDocument> factoryThemeDocuments();
+
+    /** The id of the user's own look (ADR-0097), kept for legacy migration compatibility. */
     inline const juce::String customLookId { "custom" };
     /** Adds or replaces the user's own look with these colours (a full token set, see
         model::palette::derive). Re-applies it when it is the current look. */
     void setCustomLook (const juce::String& name, bool dark, const std::map<juce::String, juce::Colour>& colours);
     /** Removes the user's own look; when it was current the first look is applied. */
     void clearCustomLook();
-    /** The looks that ship with the app (every look but the user's own). */
+    /** The looks that ship with the app (all 14 factory looks). */
     [[nodiscard]] size_t builtInLookCount();
 
     /** Display serif (Instrument Serif) for editorial headings in web-style looks. */

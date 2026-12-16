@@ -56,11 +56,17 @@
 #include "views/MrVocalRiderView.h"
 #include "DawProjectExchange.h"
 #include "views/MrAmpView.h"
+#include "views/MrComperoView.h"
+#include "views/MrDiodeCrushView.h"
+#include "views/MrMuCompView.h"
+#include "views/MrOssView.h"
+#include "views/MrTapeView.h"
 #include "views/PlayableInstrumentView.h"
 #include "views/PluckedStringEditor.h"
 #include "views/StudioEqView.h"
 #include "views/VocalHarmonyView.h"
 #include "views/VocalPitchEditorView.h"
+#include <ms/model/ThemeCodec.h>
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -92,7 +98,7 @@ namespace ms::app
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
             cmdLoopIn, cmdLoopOut, cmdPunch,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
-            cmdSetupAudio = 85, cmdSetupMidi, cmdSetupFiles, cmdSetupThirdPartyPlugins, cmdSetupLocalAi,
+            cmdSetupAudio = 85, cmdSetupMidi, cmdSetupFiles, cmdSetupThirdPartyPlugins, cmdSetupLocalAi, cmdSetupAppearance,
             cmdImportVideo = 90, cmdVideoLane, cmdVideoPlayer, cmdRemoveVideo,
             cmdSaveNewVersion = 400, cmdKeysFl, cmdKeysClassic, cmdSongPatternMode, cmdNextEmptyPattern, cmdShowArrangement,
             cmdPluginPicker, cmdBrowserSearch, cmdCommandPalette, cmdSetupShortcuts,
@@ -101,7 +107,7 @@ namespace ms::app
             cmdLooksWindow = 430,
             cmdHistoryBase = 1000, // + state index (ADR-0075)
             cmdRecentBase = 100,   // + index
-            cmdLookBase = 200      // + index
+            cmdLookBase = 10000    // + immutable lookMenuIds index (safe at 250+ Looks)
         };
 
         juce::String keyName (int key, juce::ModifierKeys mods = {})
@@ -413,14 +419,11 @@ namespace ms::app
                 dockShare[static_cast<size_t> (i)] = v >= 0.05 && v <= 0.98 ? v : 0.0;
             }
         }
-        {
-            // The user's own look (ADR-0097) is stored as its name and five codes and worked out
-            // again here, so it always holds every token, including ones added since it was saved.
-            const auto mine = juce::StringArray::fromLines (appSettings->getValue ("customLook"));
-            if (mine.size() >= 2)
-                setCustomLookFrom (mine[0], mine[1], false);
-        }
-        setLook (appSettings->getValue ("look", looks().front().id));
+        themeManager = std::make_unique<ThemeManager> (setup::themesRootFolder(), appSettings.get());
+        ThemeManager::setGlobalInstance (themeManager.get());
+        themeManager->onBroadcastLookChange = [this] { broadcastLookChange(); };
+        themeManager->initialize (false);
+        themeManager->setWatchingEnabled (true);
         recentSongs.addLines (appSettings->getValue ("recentSongs"));
         recentSongs.removeEmptyStrings();
         transport.onOpen = [this] { showOpenMenu(); };
@@ -435,6 +438,12 @@ namespace ms::app
     {
         studio.engine().deviceManager().removeChangeListener (&deviceWatcher);
         setupWindow.reset();
+        if (themeManager != nullptr)
+        {
+            themeManager->revertPreview (false);
+            themeManager->setWatchingEnabled (false);
+            ThemeManager::setGlobalInstance (nullptr);
+        }
        #if JUCE_MAC
         juce::MenuBarModel::setMacMainMenu (nullptr);
        #endif
@@ -564,7 +573,8 @@ namespace ms::app
         addCmd ("cmd:chordLane", "Views", "Toggle Chord Lane", cmdChordLane, "arrangement harmony");
         addCmd ("cmd:lyricsLane", "Views", "Toggle Lyrics Lane", cmdLyricsLane, "arrangement vocals");
         addCmd ("cmd:bigDock", "Views", "Toggle Larger Dock", cmdBigDock, "layout resize");
-        addCmd ("cmd:looksWindow", "Views", "Looks, Themes & Icons...", cmdLooksWindow, "appearance dark light theme");
+        addCmd ("cmd:looksWindow", "Setup", "Setup: Appearance — Theme Manager, Looks & Icons...", cmdLooksWindow,
+                "settings setup appearance looks theme theme manager icons dark light");
         addCmd ("cmd:videoLane", "Views", "Toggle Video Lane", cmdVideoLane, "film sync");
         addCmd ("cmd:videoPlayer", "Views", "Toggle Video Player Window", cmdVideoPlayer, "film sync");
 
@@ -603,6 +613,8 @@ namespace ms::app
         addCmd ("cmd:quarantine", "Plugins", "Plugins: Quarantine & Crash Recovery...", 0, "blocked crashed retest");
         addCmd ("cmd:setupAi", "Setup", "Setup: Co-Producer AI Connections & GPU...", cmdSetupLocalAi, "ollama claude gemini");
         addCmd ("cmd:setupShortcuts", "Setup", "Setup: Keyboard Shortcuts Editor...", cmdSetupShortcuts, "rebind keymap bindings");
+        addCmd ("cmd:setupAppearance", "Setup", "Setup: Appearance (Theme Manager)...", cmdLooksWindow,
+                "settings setup appearance looks theme theme manager icons");
         addCmd ("cmd:keysFl", "Setup", "Keyboard Layout: FL Studio Keys", cmdKeysFl, "keymap preset");
         addCmd ("cmd:keysClassic", "Setup", "Keyboard Layout: Music Studio Classic Keys", cmdKeysClassic, "keymap preset");
 
@@ -1018,20 +1030,48 @@ namespace ms::app
             assistant.focusPrompt();
     }
 
-    void MainComponent::setLook (const juce::String& id, bool remember)
+    void MainComponent::broadcastLookChange()
     {
-        applyLook (id);
         if (auto* lnf = dynamic_cast<StudioLookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
             lnf->applyTokens();
+
+        auto& desktop = juce::Desktop::getInstance();
+        auto* mainTop = getTopLevelComponent();
+        for (int i = 0; i < desktop.getNumComponents(); ++i)
+        {
+            auto* comp = desktop.getComponent (i);
+            if (comp == nullptr)
+                continue;
+            // UI-06: Third-party plugin windows update host frame ONLY (never forcing third-party editor paint).
+            if (dynamic_cast<PluginWindow*> (comp) != nullptr)
+                continue;
+            if (auto* win = dynamic_cast<juce::DocumentWindow*> (comp))
+                win->setBackgroundColour (comp == mainTop ? colour::canvas : colour::panel);
+            comp->sendLookAndFeelChange();
+            comp->repaint();
+        }
+        // Host frame ONLY for open third-party plugin editors (safe during close / rapid switches).
+        refreshPluginWindowHostFrames();
+        sendLookAndFeelChange();
+        repaint();
+        menuItemsChanged();
+    }
+
+    void MainComponent::setLook (const juce::String& id, bool remember)
+    {
+        if (themeManager != nullptr)
+        {
+            const auto res = themeManager->applyConfirmedLook (id.toStdString(), remember);
+            if (res.ok)
+                return;
+        }
+        applyLook (id);
         if (appSettings != nullptr && remember)
         {
             appSettings->setValue ("look", currentLook().id);
             appSettings->saveIfNeeded();
         }
-        if (auto* window = dynamic_cast<juce::DocumentWindow*> (getTopLevelComponent()))
-            window->setBackgroundColour (colour::canvas);
-        sendLookAndFeelChange();
-        repaint();
+        broadcastLookChange();
     }
 
     bool MainComponent::setCustomLookFrom (const juce::String& name, const juce::String& codes, bool remember)
@@ -1042,6 +1082,17 @@ namespace ms::app
         const auto result = model::palette::derive (*input);
         if (! result.passes())
             return false;
+        if (remember && themeManager != nullptr)
+        {
+            model::theme::ThemeDocument doc;
+            doc.id = model::theme::generateUserThemeId();
+            doc.revision = 1;
+            doc.name = name.trim().isNotEmpty() ? name.trim().toStdString() : "My Look";
+            doc.description = "Created with Make Your Own";
+            doc.dark = result.dark;
+            doc.colours = result.colours;
+            return themeManager->saveUserTheme (doc, {}, true, ThemeManager::Origin::user).ok;
+        }
         std::map<juce::String, juce::Colour> colours;
         for (const auto& [token, value] : result.colours)
             colours[juce::String (token)] = juce::Colour (value);
@@ -1054,38 +1105,20 @@ namespace ms::app
         return true;
     }
 
-    void MainComponent::showLooksWindow (juce::Component& anchor)
+    void MainComponent::showLooksWindow (juce::Component&)
     {
-        LooksView::open (anchor, [safe = juce::Component::SafePointer<MainComponent> (this)] (LooksView& view)
-        {
-            view.onUseLook = [safe] (const juce::String& id) { if (safe != nullptr) safe->setLook (id); };
-            view.onSaveLook = [safe] (const juce::String& name, const juce::String& codes)
-            {
-                if (safe != nullptr && safe->setCustomLookFrom (name, codes, true))
-                    safe->setLook (customLookId);
-            };
-            view.onRemoveLook = [safe]
-            {
-                if (safe == nullptr)
-                    return;
-                clearCustomLook();
-                if (safe->appSettings != nullptr)
-                {
-                    safe->appSettings->removeValue ("customLook");
-                    safe->appSettings->saveIfNeeded();
-                }
-                safe->setLook (currentLook().id);
-            };
-        });
+        // Standalone Looks popover retired (ADR-0195): route every entry point to Setup -> Appearance -> Theme Manager.
+        showSetup (SetupWindow::Page::appearance);
     }
 
     void MainComponent::showLookMenu()
     {
         juce::PopupMenu menu;
         menu.addSectionHeader ("Look");
-        for (size_t i = 0; i < looks().size(); ++i)
+        std::vector<std::string> ids;
+        const auto activeId = themeManager != nullptr ? themeManager->snapshot().activeId : currentLook().id.toStdString();
+        for (const auto& look : looks())
         {
-            const auto& look = looks()[i];
             juce::Image swatch (juce::Image::ARGB, 36, 18, true);
             {
                 juce::Graphics g (swatch);
@@ -1102,17 +1135,29 @@ namespace ms::app
             auto image = std::make_unique<juce::DrawableImage>();
             image->setImage (swatch);
 
-            juce::PopupMenu::Item item (look.name + "   " + look.mood);
-            item.itemID = static_cast<int> (i) + 1;
-            item.isTicked = look.id == currentLook().id;
+            ids.push_back (look.id.toStdString());
+            juce::PopupMenu::Item item (look.name + (look.mood.isNotEmpty() ? ("   " + look.mood) : ""));
+            item.itemID = static_cast<int> (ids.size());
+            item.isTicked = (look.id.toStdString() == activeId);
             item.image = std::move (image);
             menu.addItem (std::move (item));
         }
+        menu.addSeparator();
+        const int managerItemId = static_cast<int> (ids.size()) + 1;
+        menu.addItem (managerItemId, "Theme Manager...");
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&transport.lookButton),
-                            [safe = juce::Component::SafePointer<MainComponent> (this)] (int result)
+                            [safe = juce::Component::SafePointer<MainComponent> (this), ids = std::move (ids), managerItemId] (int result)
                             {
-                                if (result > 0 && safe != nullptr)
-                                    safe->setLook (looks()[static_cast<size_t> (result - 1)].id);
+                                if (safe == nullptr || result <= 0)
+                                    return;
+                                if (result == managerItemId)
+                                {
+                                    safe->showSetup (SetupWindow::Page::appearance);
+                                    return;
+                                }
+                                const auto idx = static_cast<size_t> (result - 1);
+                                if (idx < ids.size())
+                                    safe->setLook (juce::String::fromUTF8 (ids[idx].c_str()));
                             });
     }
 
@@ -2000,11 +2045,16 @@ namespace ms::app
             }
             m.addSeparator();
             juce::PopupMenu lookMenu;
-            const auto current = appSettings != nullptr ? appSettings->getValue ("look", looks().front().id) : juce::String();
-            for (size_t i = 0; i < looks().size(); ++i)
-                lookMenu.addItem (item (cmdLookBase + static_cast<int> (i), looks()[i].name, {}, true, looks()[i].id == current));
+            lookMenuIds.clear();
+            const auto activeId = themeManager != nullptr ? themeManager->snapshot().activeId : currentLook().id.toStdString();
+            for (const auto& l : looks())
+            {
+                const int cmdId = cmdLookBase + static_cast<int> (lookMenuIds.size());
+                lookMenuIds.push_back (l.id.toStdString());
+                lookMenu.addItem (item (cmdId, l.name, {}, true, l.id.toStdString() == activeId));
+            }
             lookMenu.addSeparator();
-            lookMenu.addItem (item (cmdLooksWindow, "Looks, your own look and icons..."));
+            lookMenu.addItem (item (cmdLooksWindow, "Theme Manager..."));
             m.addSubMenu ("Look", lookMenu);
             juce::PopupMenu keyMenu;
             keyMenu.addItem (item (cmdKeysFl, keys::layoutName (keys::Layout::fl), {}, true, studio.keyLayout() == keys::Layout::fl));
@@ -2039,6 +2089,7 @@ namespace ms::app
             m.addItem (item (cmdSetupThirdPartyPlugins, "Third-party plugins..."));
             m.addItem (item (cmdSetupLocalAi, "Co-Producer..."));
             m.addItem (item (cmdSetupShortcuts, "Shortcuts..."));
+            m.addItem (item (cmdSetupAppearance, "Appearance (Theme Manager)..."));
         }
         else if (index == 5)
         {
@@ -2060,14 +2111,17 @@ namespace ms::app
 
     void MainComponent::perform (int c)
     {
-        if (c >= cmdLookBase && c < cmdLookBase + static_cast<int> (looks().size()))
+        if (c >= cmdLookBase && c < cmdLookBase + static_cast<int> (lookMenuIds.size()))
         {
-            setLook (looks()[static_cast<size_t> (c - cmdLookBase)].id);
+            const auto targetId = lookMenuIds[static_cast<size_t> (c - cmdLookBase)];
+            if (themeManager != nullptr)
+                themeManager->revertPreview (false);
+            setLook (juce::String::fromUTF8 (targetId.c_str()));
             return;
         }
-        if (c == cmdLooksWindow)
+        if (c == cmdLooksWindow || c == cmdSetupAppearance)
         {
-            showLooksWindow (transport.lookButton);
+            showSetup (SetupWindow::Page::appearance);
             return;
         }
         if (c >= cmdHistoryBase)
@@ -6254,6 +6308,144 @@ namespace ms::app
             }
 
             setSize (sizeBefore.getWidth(), sizeBefore.getHeight());
+            setLook (lookBefore, false);
+        }
+
+        // Phase 1 UI Framework v5 & External JSON Theme Manager (ADR-0195):
+        // Setup -> Appearance -> Theme Manager, Pilot 4, migrated vintage views, and 5 instrument families.
+        {
+            const auto lookBefore = currentLook().id;
+            const auto songBefore = studio.project();
+            const auto saveImage = [&folder] (const juce::String& name, const juce::Image& img)
+            {
+                juce::PNGImageFormat png;
+                juce::FileOutputStream out (folder.getChildFile (name + ".png"));
+                if (out.openedOk())
+                {
+                    out.setPosition (0);
+                    out.truncate();
+                    png.writeImageToStream (img, out);
+                }
+            };
+
+            // Build Midnight Mint in-memory from High Contrast (verbatim brief Section 5 colours)
+            model::theme::ThemeDocument midnightMint;
+            for (const auto& f : factoryThemeDocuments())
+                if (f.id == "high-contrast")
+                    midnightMint = f;
+            midnightMint.id = "user.4ec5e2da-9321-4f4f-8279-376dbfb7635d";
+            midnightMint.name = "Midnight Mint";
+            midnightMint.description = "High Contrast with a mint signal and cool playhead";
+            midnightMint.colours["accent"] = 0xff62e2c3u;
+            midnightMint.colours["accentSoft"] = 0x3362e2c3u;
+            midnightMint.colours["playhead"] = 0xffb7f6e6u;
+
+            // 1. Setup -> Appearance -> Theme Manager in High Contrast, Porcelain, 3 Soft Looks, and Midnight Mint
+            {
+                SetupWindow setupWin (studio, *appSettings, {});
+                setupWin.showPage (SetupWindow::Page::appearance);
+                setupWin.setVisible (false);
+                setupWin.content().setSize (1100, 760);
+
+                for (const auto* id : { "high-contrast", "porcelain", "paper-atelier-soft", "gallery-soft", "linen-soft" })
+                {
+                    setLook (id, false);
+                    setupWin.content().sendLookAndFeelChange();
+                    saveImage (juce::String ("130-v5-theme-manager-") + id,
+                               setupWin.content().createComponentSnapshot (setupWin.content().getLocalBounds()));
+                }
+                // Capture Midnight Mint using an isolated temporary ThemeManager so Midnight Mint is
+                // genuinely card #15 ("15 of 15 Looks") and marked "in use" without touching %APPDATA%.
+                {
+                    const auto tempRoot = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                              .getChildFile ("ms-shot-midnight-mint-" + juce::String (juce::Random::getSystemRandom().nextInt (999999)));
+                    tempRoot.createDirectory();
+                    ThemeManager shotMgr (tempRoot, nullptr);
+                    shotMgr.onBroadcastLookChange = [this] { broadcastLookChange(); };
+                    shotMgr.initialize (false);
+                    (void) shotMgr.saveUserTheme (midnightMint, {}, true, ThemeManager::Origin::user);
+                    auto* prevGlobal = ThemeManager::globalInstance();
+                    ThemeManager::setGlobalInstance (&shotMgr);
+
+                    SetupWindow mintWin (studio, *appSettings, {});
+                    mintWin.showPage (SetupWindow::Page::appearance);
+                    mintWin.setVisible (false);
+                    mintWin.content().setSize (1100, 760);
+                    mintWin.content().sendLookAndFeelChange();
+                    saveImage ("130-v5-theme-manager-midnight-mint",
+                               mintWin.content().createComponentSnapshot (mintWin.content().getLocalBounds()));
+
+                    ThemeManager::setGlobalInstance (prevGlobal);
+                    tempRoot.deleteRecursively();
+                    if (themeManager != nullptr)
+                        themeManager->rescan();
+                }
+            }
+
+            // 2. Pilot 4 (Mr Tape, Mr OSS, Mr De-esser via EffectEditor, Mr Studio EQ) & migrated vintage views
+            studio.project() = model::Project();
+            model::MixerChannel ch;
+            ch.name = "Lead Vox";
+            studio.project().mixer.push_back (ch);
+            const auto tapeId = studio.project().addEffect (1, "mrTape");
+            const auto ossId = studio.project().addEffect (1, "mrOss");
+            const auto deEsserId = studio.project().addEffect (1, "deEsser");
+            const auto eqId = studio.project().addEffect (1, "studioEq");
+            const auto comperoId = studio.project().addEffect (1, "mrCompero");
+            const auto diodeId = studio.project().addEffect (1, "mrDiodeCrush");
+            const auto muId = studio.project().addEffect (1, "mrMuComp");
+            studio.changed();
+
+            auto capturePlugin = [&] (const juce::String& prefix, juce::Component& view, int w, int h, bool includeMidnightMint)
+            {
+                view.setSize (w, h);
+                addAndMakeVisible (view);
+                view.setCentrePosition (getLocalBounds().getCentre());
+                for (const auto* id : { "high-contrast", "porcelain" })
+                {
+                    setLook (id, false);
+                    view.sendLookAndFeelChange();
+                    saveImage (prefix + "-" + id, view.createComponentSnapshot (view.getLocalBounds()));
+                }
+                if (includeMidnightMint)
+                {
+                    applyThemeDocument (midnightMint);
+                    broadcastLookChange();
+                    view.sendLookAndFeelChange();
+                    saveImage (prefix + "-midnight-mint", view.createComponentSnapshot (view.getLocalBounds()));
+                }
+                removeChildComponent (&view);
+            };
+
+            { MrTapeView v (studio, tapeId); capturePlugin ("131-v5-pilot-mr-tape", v, MrTapeView::baseWidth, MrTapeView::baseHeight, true); }
+            { MrOssView v (studio, ossId); capturePlugin ("132-v5-pilot-mr-oss", v, MrOssView::baseWidth, MrOssView::baseHeight, false); }
+            { EffectEditor v (studio, deEsserId); capturePlugin ("133-v5-pilot-de-esser", v, v.getWidth(), v.getHeight(), true); }
+            { StudioEqView v (studio, eqId); capturePlugin ("134-v5-pilot-studio-eq", v, StudioEqView::defaultWidth, StudioEqView::defaultHeight, false); }
+            { MrComperoView v (studio, comperoId); capturePlugin ("135-v5-migrated-mr-compero", v, MrComperoView::baseWidth, MrComperoView::baseHeight, false); }
+            { MrDiodeCrushView v (studio, diodeId); capturePlugin ("136-v5-migrated-mr-diode-crush", v, MrDiodeCrushView::baseWidth, MrDiodeCrushView::baseHeight, false); }
+            { MrMuCompView v (studio, muId); capturePlugin ("137-v5-migrated-mr-mu-comp", v, MrMuCompView::baseWidth, MrMuCompView::baseHeight, false); }
+
+            // 3. All 5 Instrument Families (Studio Synth, Plucked Strings, Drums, General MIDI, Sampler)
+            studio.project() = model::Project();
+            const auto synthId = studio.project().addInstrument ("Lead Synth", model::InstrumentKind::synth);
+            const auto pluckedId = studio.project().addInstrument ("Steel Guitar", model::InstrumentKind::plucked);
+            (void) studio.project().addInstrument ("Kick", model::InstrumentKind::kick);
+            (void) studio.project().addInstrument ("Acoustic Piano (GM)", model::InstrumentKind::soundfont);
+            (void) studio.project().addInstrument ("Vocal Chop Sampler", model::InstrumentKind::sampler);
+            studio.selectInstrument (synthId);
+            studio.changed();
+            showDock (Dock::rack);
+
+            for (const auto* id : { "high-contrast", "porcelain" })
+            {
+                setLook (id, false);
+                shoot (juce::String ("138-v5-instruments-5-families-rack-") + id);
+            }
+            { SynthEditor v (studio, synthId); capturePlugin ("139-v5-instrument-synth", v, 860, 520, false); }
+            { PluckedStringEditor v (studio, pluckedId); capturePlugin ("140-v5-instrument-plucked", v, PluckedStringEditor::defaultWidth, PluckedStringEditor::defaultHeight, false); }
+
+            studio.project() = songBefore;
+            studio.changed();
             setLook (lookBefore, false);
         }
 

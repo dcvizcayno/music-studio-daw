@@ -1,5 +1,9 @@
 #include "EffectEditor.h"
 #include "EffectPresetView.h"
+#include "../EffectPresets.h"
+#include "../SetupSettings.h"
+#include "../ui/TablerIcons.h"
+#include <ms/dsp/BuiltInPresets.h>
 #include "MrAmpView.h"
 #include "MrAutoPitchView.h"
 #include "MrBritieView.h"
@@ -39,7 +43,7 @@ namespace ms::app
     struct EffectEditor::Cell final : public juce::Component
     {
         Cell (EffectEditor& o, int idx, const dsp::ParamSpec& s)
-            : owner (o), index (idx), spec (s), knob (s.min, s.max, s.defaultValue), toggle (s.name, colour::accent)
+            : owner (o), index (idx), spec (s), knob (s.min, s.max, s.defaultValue), toggle ("On", "Off", colour::accent)
         {
             if (dsp::choiceCount (spec) > 0)
             {
@@ -56,6 +60,8 @@ namespace ms::app
             }
             else if (spec.toggle)
             {
+                toggle.setTitle (spec.name);
+                toggle.setTooltip (juce::String (spec.name) + " (Space or Enter toggles)");
                 toggle.setClickingTogglesState (false);
                 toggle.onClick = [this]
                 {
@@ -107,9 +113,14 @@ namespace ms::app
             g.drawText (spec.name, r.removeFromTop (16), juce::Justification::centred, true);
             if (! spec.toggle && dsp::choiceCount (spec) == 0)
             {
+                auto pillArea = r.removeFromBottom (18).reduced (6, 0).toFloat();
+                g.setColour (colour::canvas);
+                g.fillRoundedRectangle (pillArea, size::radiusSmall);
+                g.setColour (colour::line);
+                g.drawRoundedRectangle (pillArea.reduced (0.5f), size::radiusSmall, 1.0f);
                 g.setColour (colour::text);
                 g.setFont (monoFont (type::caption));
-                g.drawText (formatValue (spec, knob.getValue()), r.removeFromBottom (16), juce::Justification::centred, true);
+                g.drawText (formatValue (spec, knob.getValue()), pillArea.reduced (3.0f, 0.0f), juce::Justification::centred, true);
             }
         }
 
@@ -117,11 +128,11 @@ namespace ms::app
         {
             auto r = getLocalBounds();
             r.removeFromTop (18);
-            r.removeFromBottom (18);
+            r.removeFromBottom (20);
             if (dsp::choiceCount (spec) > 0)
                 choice.setBounds (r.withSizeKeepingCentre (std::min (r.getWidth() - 8, 104), 26));
             else if (spec.toggle)
-                toggle.setBounds (r.withSizeKeepingCentre (56, 24));
+                toggle.setBounds (r.withSizeKeepingCentre (std::min (r.getWidth() - 6, 78), 24));
             else
                 knob.setBounds (r.withSizeKeepingCentre (52, 52));
         }
@@ -130,8 +141,85 @@ namespace ms::app
         int index;
         dsp::ParamSpec spec;
         Knob knob;
-        PillToggle toggle;
+        PillSwitch toggle;
         juce::ComboBox choice;
+    };
+
+    // ---------------------------------------------------------------------------------
+    struct EffectEditor::ResizeGrip final : public juce::Component, public juce::SettableTooltipClient
+    {
+        explicit ResizeGrip (EffectEditor& o) : owner (o)
+        {
+            setWantsKeyboardFocus (true);
+            setTitle ("Resize editor (50% to 200%)");
+            setTooltip ("Drag to resize (50% - 200%). Double-click or press Enter to reset to 100%. Right-click for zoom menu.");
+            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto r = getLocalBounds().toFloat().reduced (2.0f);
+            tabler::draw (g, tabler::Icon::resizeCorner, r,
+                          hovering || dragging || hasKeyboardFocus (false) ? colour::accent : colour::textDim, 1.8f);
+            if (hasKeyboardFocus (false))
+            {
+                g.setColour (colour::accent);
+                g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 3.0f, 1.4f);
+            }
+        }
+
+        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
+        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
+        void focusGained (FocusChangeType) override { repaint(); }
+        void focusLost (FocusChangeType) override { repaint(); }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu())
+            {
+                owner.showZoomMenu (e.getScreenPosition());
+                return;
+            }
+            dragging = true;
+            startScale = owner.currentScale();
+            startScreen = e.getScreenPosition();
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (! dragging || owner.baseWidth <= 0)
+                return;
+            const auto delta = e.getScreenPosition() - startScreen;
+            const float dx = static_cast<float> (delta.x) / static_cast<float> (owner.baseWidth);
+            const float dy = static_cast<float> (delta.y) / static_cast<float> (std::max (1, owner.baseHeight));
+            const float next = EffectEditor::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
+            if (owner.onScaleRequested)
+                owner.onScaleRequested (next);
+        }
+
+        void mouseUp (const juce::MouseEvent&) override { dragging = false; repaint(); }
+
+        void mouseDoubleClick (const juce::MouseEvent&) override
+        {
+            if (owner.onScaleRequested)
+                owner.onScaleRequested (EffectEditor::defaultScale);
+        }
+
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+            {
+                if (owner.onScaleRequested)
+                    owner.onScaleRequested (EffectEditor::defaultScale);
+                return true;
+            }
+            return false;
+        }
+
+        EffectEditor& owner;
+        bool hovering = false, dragging = false;
+        float startScale = 1.0f;
+        juce::Point<int> startScreen;
     };
 
     // ---------------------------------------------------------------------------------
@@ -145,14 +233,54 @@ namespace ms::app
         for (size_t i = 0; i < specs.size(); ++i)
             addAndMakeVisible (cells.add (new Cell (*this, static_cast<int> (i), specs[i])));
 
-        onButton.setTooltip ("Turn the effect on or off (bypass)");
+        // Capture default baseline for Restore
+        for (const auto& sp : specs)
+            loadedPresetBaseline[sp.id] = sp.defaultValue;
+        reloadPresetList();
+
+        prevPresetBtn.setTooltip ("Previous preset");
+        prevPresetBtn.setTitle ("Previous preset");
+        prevPresetBtn.onClick = [this] { stepPreset (-1); };
+        addAndMakeVisible (prevPresetBtn);
+
+        presetsButton.setTooltip (EffectPresetView::hasBuiltInPresets (fxType) ? "Search and browse presets across all banks, or save your own"
+                                                                               : "Your saved presets for this effect, and Save as preset");
+        presetsButton.setTitle ("Preset browser");
+        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
+        addAndMakeVisible (presetsButton);
+
+        nextPresetBtn.setTooltip ("Next preset");
+        nextPresetBtn.setTitle ("Next preset");
+        nextPresetBtn.onClick = [this] { stepPreset (1); };
+        addAndMakeVisible (nextPresetBtn);
+
+        restorePresetBtn.setTooltip ("Restore active bank only to current preset (preserves the other A/B bank and outer bypass; Undo supported)");
+        restorePresetBtn.setTitle ("Restore active bank to preset");
+        restorePresetBtn.onClick = [this] { restoreActiveBankToPreset(); };
+        addAndMakeVisible (restorePresetBtn);
+
+        abSelector.setSelected (0, false);
+        abSelector.setTitle ("A/B comparison bank selector");
+        abSelector.onChange = [this] (int idx) { selectBank (idx); };
+        addAndMakeVisible (abSelector);
+
+        copyAbBtn.setTooltip ("Copy active bank settings into the other bank");
+        copyAbBtn.onClick = [this] { copyActiveBankToOther(); };
+        addAndMakeVisible (copyAbBtn);
+
+        onButton.setTooltip ("Host processing Active / Bypassed (independent of module power)");
+        onButton.setTitle ("Effect active");
         onButton.setClickingTogglesState (false);
         onButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
         addAndMakeVisible (onButton);
-        presetsButton.setTooltip (EffectPresetView::hasBuiltInPresets (fxType) ? "Browse presets, hear them, and save your own"
-                                                                               : "Your saved presets for this effect, and Save as preset");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
+
+        zoomBtn.setTooltip ("Editor zoom (50% - 200%). Click for zoom menu.");
+        zoomBtn.setTitle ("Zoom");
+        zoomBtn.onClick = [this] { showZoomMenu (zoomBtn.getScreenBounds().getBottomLeft()); };
+        addAndMakeVisible (zoomBtn);
+
+        resizeGrip = std::make_unique<ResizeGrip> (*this);
+        addAndMakeVisible (*resizeGrip);
 
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
                     || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper
@@ -174,12 +302,15 @@ namespace ms::app
             addAndMakeVisible (keyBox);
         }
 
-        const auto rows = (static_cast<int> (specs.size()) + columns - 1) / columns;
-        const auto footer = (dsp::supportsSidechain (fxType) || hasReduction) ? 44 : 8;
-        setSize (pad * 2 + columns * cellWidth, headerHeight + rows * cellHeight + footer + pad);
+        const auto rows = std::max (1, (static_cast<int> (specs.size()) + columns - 1) / columns);
+        const auto footer = (dsp::supportsSidechain (fxType) || hasReduction) ? 46 : 18;
+        baseWidth = std::max (540, pad * 2 + columns * cellWidth);
+        baseHeight = headerHeight + rows * cellHeight + footer + pad;
+        setSize (baseWidth, baseHeight);
 
         studio.addListener (this);
         refresh();
+        syncBankActionLabels();
         if (hasReduction)
             startTimerHz (30);
     }
@@ -453,7 +584,27 @@ namespace ms::app
             resizeSpec.minHeight = MrGranularView::minHeight;
         }
         else
-            content = std::make_unique<EffectEditor> (studio, effectId);
+        {
+            auto ed = std::make_unique<EffectEditor> (studio, effectId);
+            auto* raw = ed.get();
+            const int bw = raw->getWidth(), bh = raw->getHeight();
+            const float initialScale = savedScale > 0.0f ? EffectEditor::clampScale (savedScale) : EffectEditor::defaultScale;
+            raw->setSize (juce::roundToInt (static_cast<float> (bw) * initialScale),
+                          juce::roundToInt (static_cast<float> (bh) * initialScale));
+            content = std::move (ed);
+            resizeSpec.resizable = true;
+            resizeSpec.minWidth = juce::roundToInt (static_cast<float> (bw) * EffectEditor::minScale);
+            resizeSpec.minHeight = juce::roundToInt (static_cast<float> (bh) * EffectEditor::minScale);
+            resizeSpec.maxWidth = juce::roundToInt (static_cast<float> (bw) * EffectEditor::maxScale);
+            resizeSpec.maxHeight = juce::roundToInt (static_cast<float> (bh) * EffectEditor::maxScale);
+            resizeSpec.fixedAspect = static_cast<double> (bw) / static_cast<double> (std::max (1, bh));
+            resizeSpec.scaleBaseWidth = bw;
+            resizeSpec.scaleBaseHeight = bh;
+            bindScaleCallback = [raw] (EffectWindow* winPtr)
+            {
+                raw->onScaleRequested = [winPtr] (float sc) { winPtr->applyScale (sc); };
+            };
+        }
         auto window = std::make_unique<EffectWindow> (studio, effectId, juce::String (dsp::displayName (*type)) + "  " + juce::String::charToString (0x00b7) + "  " + where,
                                                       std::move (content), resizeSpec);
         if (bindScaleCallback)
@@ -505,6 +656,176 @@ namespace ms::app
         return ch;
     }
 
+    juce::String EffectEditor::channelLabel() const
+    {
+        const int ch = channel();
+        if (ch <= 0)
+            return "Master";
+        const auto& mixer = studio.project().mixer;
+        if (ch < static_cast<int> (mixer.size()))
+            return "Ch " + juce::String (ch) + " " + juce::String::fromUTF8 (mixer[static_cast<size_t> (ch)].name.c_str());
+        return "Ch " + juce::String (ch);
+    }
+
+    tabler::Icon EffectEditor::familyIcon() const noexcept
+    {
+        switch (fxType)
+        {
+            case dsp::EffectType::compressor:
+            case dsp::EffectType::fetCompressor:
+            case dsp::EffectType::optoLeveler:
+            case dsp::EffectType::gate:
+            case dsp::EffectType::limiter:
+            case dsp::EffectType::deEsser:
+            case dsp::EffectType::transientShaper:
+            case dsp::EffectType::softClipper:
+                return tabler::Icon::gauge;
+            case dsp::EffectType::eq:
+            case dsp::EffectType::filter:
+                return tabler::Icon::filter;
+            case dsp::EffectType::saturator:
+                return tabler::Icon::tape;
+            case dsp::EffectType::reverb:
+            case dsp::EffectType::spaceReverb:
+            case dsp::EffectType::delay:
+            case dsp::EffectType::echoDelay:
+            case dsp::EffectType::chorus:
+            case dsp::EffectType::phaser:
+            case dsp::EffectType::pitchShift:
+                return tabler::Icon::waveform;
+            default:
+                return tabler::Icon::sliders;
+        }
+    }
+
+    void EffectEditor::reloadPresetList()
+    {
+        presetList.clear();
+        const auto& specs = dsp::paramSpecs (fxType);
+        for (const auto& bp : dsp::builtInPresets (fxType))
+        {
+            PresetEntry pe;
+            pe.name = juce::String::fromUTF8 (bp.name.c_str());
+            const auto vals = dsp::valuesFor (fxType, bp);
+            for (size_t i = 0; i < specs.size() && i < vals.size(); ++i)
+                pe.params[specs[i].id] = vals[i];
+            presetList.push_back (std::move (pe));
+        }
+        for (const auto& up : effectPresets::listFor (studio.userLibraryFolder(), fxType))
+        {
+            PresetEntry pe;
+            pe.name = up.name;
+            const auto vals = effectPresets::valuesFor (up);
+            for (size_t i = 0; i < specs.size() && i < vals.size(); ++i)
+                pe.params[specs[i].id] = vals[i];
+            presetList.push_back (std::move (pe));
+        }
+        prevPresetBtn.setEnabled (! presetList.empty());
+        nextPresetBtn.setEnabled (! presetList.empty());
+    }
+
+    void EffectEditor::stepPreset (int delta)
+    {
+        reloadPresetList();
+        if (presetList.empty())
+            return;
+        const int n = static_cast<int> (presetList.size());
+        currentPresetIndex = currentPresetIndex < 0 ? (delta >= 0 ? 0 : n - 1)
+                                                    : ((currentPresetIndex + delta) % n + n) % n;
+        const auto& chosen = presetList[static_cast<size_t> (currentPresetIndex)];
+        loadedPresetBaseline = chosen.params;
+        loadedPresetName = chosen.name;
+        bankParams[activeBank] = chosen.params;
+        bankInitialised[activeBank] = true;
+        edit ([&chosen] (model::Effect& e)
+        {
+            for (const auto& [k, v] : chosen.params)
+                e.params[k] = v;
+        }, true);
+        presetsButton.setButtonText (loadedPresetName);
+    }
+
+    void EffectEditor::selectBank (int bankIndex)
+    {
+        bankIndex = juce::jlimit (0, 1, bankIndex);
+        if (bankIndex == activeBank)
+            return;
+        if (const auto* e = effect())
+        {
+            // Store current bank before switching (never overwrites target bank if already populated)
+            bankParams[activeBank] = e->params;
+            bankInitialised[activeBank] = true;
+            activeBank = bankIndex;
+            abSelector.setSelected (activeBank, false);
+            if (! bankInitialised[activeBank])
+            {
+                bankParams[activeBank] = e->params;
+                bankInitialised[activeBank] = true;
+            }
+            else
+            {
+                const auto target = bankParams[activeBank];
+                edit ([&target] (model::Effect& fx) { fx.params = target; }, true);
+            }
+            syncBankActionLabels();
+        }
+    }
+
+    void EffectEditor::copyActiveBankToOther()
+    {
+        const int other = 1 - activeBank;
+        if (const auto* e = effect())
+        {
+            bankParams[activeBank] = e->params;
+            bankInitialised[activeBank] = true;
+            bankParams[other] = e->params;
+            bankInitialised[other] = true;
+            syncBankActionLabels();
+            repaint();
+        }
+    }
+
+    void EffectEditor::restoreActiveBankToPreset()
+    {
+        // Restores ONLY the active bank's parameters to the loaded preset baseline;
+        // preserves the OTHER A/B bank AND preserves outer e.bypassed + provides native Undo!
+        const auto baseline = loadedPresetBaseline;
+        bankParams[activeBank] = baseline;
+        bankInitialised[activeBank] = true;
+        edit ([&baseline] (model::Effect& e)
+        {
+            for (const auto& [k, v] : baseline)
+                e.params[k] = v;
+        }, true);
+    }
+
+    void EffectEditor::syncBankActionLabels()
+    {
+        copyAbBtn.setButtonText (activeBank == 0 ? "A -> B" : "B -> A");
+        copyAbBtn.setTooltip (activeBank == 0 ? "Copy Bank A into Bank B" : "Copy Bank B into Bank A");
+    }
+
+    void EffectEditor::showZoomMenu (juce::Point<int> screenPos)
+    {
+        juce::PopupMenu menu;
+        const float cur = currentScale();
+        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
+        {
+            const int pctInt = juce::roundToInt (pct * 100.0f);
+            menu.addItem (juce::String (pctInt) + "%", true, std::abs (cur - pct) < 0.03f,
+                          [this, pct] { if (onScaleRequested) onScaleRequested (pct); });
+        }
+        menu.addSeparator();
+        menu.addItem ("Reset to 100%", true, false,
+                      [this] { if (onScaleRequested) onScaleRequested (defaultScale); });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }));
+    }
+
+    void EffectEditor::lookAndFeelChanged()
+    {
+        repaint();
+    }
+
     void EffectEditor::edit (const std::function<void (model::Effect&)>& fn, bool checkpoint)
     {
         if (effect() == nullptr)
@@ -531,6 +852,8 @@ namespace ms::app
             c->setValue (it != e->params.end() ? it->second : c->spec.defaultValue);
         }
         onButton.setToggleState (! e->bypassed, juce::dontSendNotification);
+        bankParams[activeBank] = e->params;
+        bankInitialised[activeBank] = true;
 
         if (dsp::supportsSidechain (fxType))
         {
@@ -565,7 +888,10 @@ namespace ms::app
         if (const auto* fx = studio.player().builtInEffect (effectId))
         {
             const auto now = fx->gainReductionDb();
-            reductionDb = now < reductionDb ? now : reductionDb + (now - reductionDb) * 0.2f;
+            if (setup::reducedMotionEnabled())
+                reductionDb = now;
+            else
+                reductionDb = now < reductionDb ? now : reductionDb + (now - reductionDb) * 0.2f;
         }
         else
             reductionDb = 0.0f;
@@ -616,18 +942,31 @@ namespace ms::app
             g.setColour (colour::lineStrong);
             g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), size::radius, 1.0f);
         }
-        auto r = getLocalBounds().reduced (pad, 12);
-        auto header = r.removeFromTop (headerHeight - 12);
+        auto r = getLocalBounds().reduced (pad, 10);
+        auto topRow = r.removeFromTop (36);
+        // Shared v5 identity glyph + title + function + channel/bus
+        auto iconBox = topRow.removeFromLeft (26).withSizeKeepingCentre (22, 22).toFloat();
+        tabler::draw (g, familyIcon(), iconBox, colour::accent, 1.8f);
+        topRow.removeFromLeft (8);
+        auto titleBlock = topRow.withTrimmedRight (220);
+        auto titleLine = titleBlock.removeFromTop (22);
         g.setColour (colour::text);
-        g.setFont (displayFont (22.0f));
-        g.drawFittedText (dsp::displayName (fxType), header.removeFromTop (26).withTrimmedRight (150), juce::Justification::centredLeft, 1, 0.7f);
+        g.setFont (currentLook().editorialHeadings ? displayFont (22.0f) : font (type::title + 1.0f, Weight::semibold));
+        g.drawFittedText (dsp::displayName (fxType), titleLine.removeFromLeft (180), juce::Justification::centredLeft, 1, 0.75f);
+        g.setColour (colour::textFaint);
+        g.setFont (monoFont (type::caption));
+        g.drawText (channelLabel(), titleLine, juce::Justification::centredLeft, true);
+
         g.setColour (colour::textDim);
         g.setFont (font (type::caption));
-        g.drawText (dsp::describe (fxType), header, juce::Justification::centredLeft, true);
+        g.drawText (dsp::describe (fxType), titleBlock, juce::Justification::centredLeft, true);
+
+        g.setColour (colour::hairline);
+        g.fillRect (pad, headerHeight - 4, getWidth() - 2 * pad, 1);
 
         if (hasReduction)
         {
-            auto bar = getLocalBounds().reduced (pad, 0).removeFromBottom (pad + 16).removeFromTop (16);
+            auto bar = getLocalBounds().reduced (pad, 0).removeFromBottom (pad + 18).removeFromTop (16).withTrimmedRight (24);
             if (dsp::supportsSidechain (fxType))
                 bar = bar.withTrimmedLeft (bar.getWidth() / 2 + 8);
             g.setColour (colour::textFaint);
@@ -644,15 +983,50 @@ namespace ms::app
 
     void EffectEditor::resized()
     {
-        onButton.setBounds (getWidth() - pad - 56, 14, 56, 24);
-        presetsButton.setBounds (onButton.getX() - 76, 14, 70, 24);
+        if (baseWidth > 0)
+        {
+            uiScale = clampScale (static_cast<float> (getWidth()) / static_cast<float> (baseWidth));
+            zoomBtn.setButtonText (juce::String (juce::roundToInt (uiScale * 100.0f)) + "%");
+        }
+        const int w = getWidth();
+        // Top-right: Active/Bypassed PillSwitch + Zoom button
+        auto topRight = juce::Rectangle<int> (w - pad - 176, 12, 176, 26);
+        zoomBtn.setBounds (topRight.removeFromRight (52));
+        topRight.removeFromRight (6);
+        onButton.setBounds (topRight);
+
+        // Second header row: Prev / Preset selector / Next / Restore  +  A/B / Copy direction
+        auto bar = juce::Rectangle<int> (pad, 48, w - 2 * pad, 26);
+        prevPresetBtn.setBounds (bar.removeFromLeft (26));
+        bar.removeFromLeft (2);
+        const int presetW = std::clamp (bar.getWidth() - 230, 88, 220);
+        presetsButton.setBounds (bar.removeFromLeft (presetW));
+        bar.removeFromLeft (2);
+        nextPresetBtn.setBounds (bar.removeFromLeft (26));
+        bar.removeFromLeft (4);
+        restorePresetBtn.setBounds (bar.removeFromLeft (62));
+
+        copyAbBtn.setBounds (bar.removeFromRight (62));
+        bar.removeFromRight (4);
+        abSelector.setBounds (bar.removeFromRight (64));
+
+        // Parameter grid scaled cleanly within content area
         auto grid = getLocalBounds().reduced (pad, 0).withTrimmedTop (headerHeight);
+        const int footerH = (dsp::supportsSidechain (fxType) || hasReduction) ? 46 : 18;
+        grid.removeFromBottom (footerH);
+        const int cols = std::max (1, columns);
+        const int rows = std::max (1, (cells.size() + cols - 1) / cols);
+        const int cw = std::max (56, grid.getWidth() / cols);
+        const int ch = std::max (68, grid.getHeight() / rows);
         for (int i = 0; i < cells.size(); ++i)
-            cells[i]->setBounds (grid.getX() + (i % columns) * cellWidth, grid.getY() + (i / columns) * cellHeight, cellWidth, cellHeight);
+            cells[i]->setBounds (grid.getX() + (i % cols) * cw, grid.getY() + (i / cols) * ch, cw, ch);
+
         if (dsp::supportsSidechain (fxType))
         {
-            auto footer = getLocalBounds().reduced (pad, 0).removeFromBottom (pad + 24).removeFromTop (24);
+            auto footer = getLocalBounds().reduced (pad, 0).removeFromBottom (pad + 24).removeFromTop (24).withTrimmedRight (24);
             keyBox.setBounds (footer.removeFromLeft (footer.getWidth() / 2));
         }
+        if (resizeGrip != nullptr)
+            resizeGrip->setBounds (getWidth() - 20, getHeight() - 20, 18, 18);
     }
 }

@@ -7,7 +7,7 @@
     {
       "id": "first-sound-workspaces",
       "title": "First sound and the six workspaces",
-      "body": "Insert Mr. Vocal Studio on a vocal track and load Small Bar Performance for a close, lightly controlled acoustic lead in a compact room. One insert holds up to 16 internal stages (12 core modules, optional Mr. Soother and 3 spare slots). Vocal Desk, Quick Mix, Signal Rack, Reference Match, Moments and Preset Library all share one rack, preset and undo history without changing sound. Resize 50% to 200% via the corner grip (double-click to reset) across all 14 Looks or your custom palette.",
+      "body": "Insert Mr. Vocal Studio on a vocal track and load Small Bar Performance for a close, lightly controlled acoustic lead in a compact room. One insert holds up to 16 internal stages (12 core modules, optional Mr. Soother and 3 spare slots). Vocal Desk, Quick Mix, Signal Rack, Reference Match, Moments and Preset Library all share one rack, preset and undo history without changing sound. Resize 50% to 200% via the corner grip (double-click to reset); manage Looks in Setup -> Appearance -> Theme Manager.",
       "showMe": "mixer",
       "check": "manual",
       "hint": "Start with Small Bar Performance on a dry vocal, or Init for a unity-gain dry baseline."

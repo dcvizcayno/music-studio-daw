@@ -204,6 +204,9 @@ namespace ms::app
     void closeAllPluginEditors();
     /** Closes windows whose plugin is no longer part of the song. */
     void closePluginEditorsExcept (const std::vector<engine::HostedPlugin*>& alive);
+    /** Refreshes ONLY the DAW host frame/bar around open third-party plugin editors on theme change,
+        never forcing a third-party editor repaint or invalid callback (UI-06). */
+    void refreshPluginWindowHostFrames();
     /** True when any visible editor window belongs to the plugin at `normalizedPathKey`. */
     [[nodiscard]] bool hasOpenPluginEditorForPath (const juce::String& normalizedPathKey);
 
