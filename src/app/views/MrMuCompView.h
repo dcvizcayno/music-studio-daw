@@ -62,6 +62,7 @@ namespace ms::app
 
         void paint (juce::Graphics&) override;
         void resized() override;
+        void lookAndFeelChanged() override { repaint(); }
         void mouseDown (const juce::MouseEvent&) override;
 
     private:
@@ -136,7 +137,7 @@ namespace ms::app
         juce::ComboBox keyBox;
         ui::PillToggle slotAButton { "A", ui::colour::accent };
         ui::PillToggle slotBButton { "B", ui::colour::accent };
-        juce::TextButton abCopyButton { "Copy" };
+        juce::TextButton abCopyButton { "A -> B" };
         ui::PillToggle powerButton { "ACTIVE", ui::colour::success };
 
         // Vintage hardware faceplate controls (pure vector)

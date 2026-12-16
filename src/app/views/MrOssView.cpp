@@ -33,28 +33,75 @@ namespace ms::app
         constexpr float kRatioStart  = -kPi * 0.583333f; // -105 deg
         constexpr float kRatioEnd    =  kPi * 0.583333f; // +105 deg
 
-        // Matte charcoal-olive vintage hardware faceplate palette (pure vector, zero bitmaps)
-        const juce::Colour kBezelBg         { 0xff191816 };
-        const juce::Colour kBezelLine       { 0xff36342f };
-        const juce::Colour kChassisTop      { 0xff4a4740 };
-        const juce::Colour kChassisMid      { 0xff3f3d37 };
-        const juce::Colour kChassisBottom   { 0xff34322d };
-        const juce::Colour kStripFill       { 0x30181714 };
-        const juce::Colour kSilkText        { 0xffece8dd };
-        const juce::Colour kSilkDim         { 0xffbeb8aa };
-        const juce::Colour kReadoutInk      { 0xfff0e2c0 };
-        const juce::Colour kCrimsonOs       { 0xffe0463a };
-        const juce::Colour kAmberLit        { 0xfff2a93b };
-        const juce::Colour kExtTeal         { 0xff4bd4b8 };
-        const juce::Colour kVuCreamCenter   { 0xfff8edd2 };
-        const juce::Colour kVuCreamEdge     { 0xffd7bc83 };
-        const juce::Colour kVuDimCenter     { 0xff756f60 };
-        const juce::Colour kVuDimEdge       { 0xff524e44 };
-        const juce::Colour kVuInk           { 0xff1e1a15 };
-        const juce::Colour kVuCrimson       { 0xffbf2c25 };
-        const juce::Colour kCapIvoryHi      { 0xffefeae0 };
-        const juce::Colour kCapIvoryMid     { 0xffddd6c5 };
-        const juce::Colour kCapIvoryLo      { 0xffc4bca8 };
+        struct LiveColour
+        {
+            juce::Colour (*fn)();
+            operator juce::Colour() const { return fn(); }
+            juce::Colour withAlpha (float a) const { return fn().withAlpha (a); }
+            juce::Colour withMultipliedAlpha (float a) const { return fn().withMultipliedAlpha (a); }
+            juce::Colour brighter (float a = 0.4f) const { return fn().brighter (a); }
+            juce::Colour darker (float a = 0.4f) const { return fn().darker (a); }
+            juce::Colour interpolatedWith (juce::Colour other, float p) const { return fn().interpolatedWith (other, p); }
+        };
+
+        // Semantic theme-derived helpers (live on every paint; warm analog VU stays legible in High Contrast)
+        inline juce::Colour tShadow()    { return colour::onContent; }
+        inline juce::Colour tSheen()     { return colour::text; }
+        inline juce::Colour tClear()     { return colour::canvas.withAlpha (0.0f); }
+        inline juce::Colour tDeep()      { return colour::canvas; }
+        inline juce::Colour tPanel()     { return colour::panel; }
+        inline juce::Colour tRaised()    { return colour::raised; }
+        inline juce::Colour tCtrl()      { return colour::control; }
+        inline juce::Colour tCtrlHov()   { return colour::controlHover; }
+        inline juce::Colour tCtrlDown()  { return colour::controlDown; }
+        inline juce::Colour tLine()      { return colour::line; }
+        inline juce::Colour tLineStr()   { return colour::lineStrong; }
+        inline juce::Colour tHair()      { return colour::hairline; }
+        inline juce::Colour tText()      { return colour::text; }
+        inline juce::Colour tTextDim()   { return colour::textDim; }
+        inline juce::Colour tTextFaint() { return colour::textFaint; }
+        inline juce::Colour tVuCentre()
+        {
+            return currentLook().id == "high-contrast"
+                ? colour::text.interpolatedWith (colour::meterMid, 0.14f)
+                : colour::pianoWhite.interpolatedWith (colour::meterMid, 0.28f);
+        }
+        inline juce::Colour tVuEdge()
+        {
+            return currentLook().id == "high-contrast"
+                ? colour::textDim.interpolatedWith (colour::meterMid, 0.22f)
+                : colour::pianoWhite.interpolatedWith (colour::warning, 0.42f);
+        }
+        inline juce::Colour tVuDimCentre() { return colour::control.interpolatedWith (colour::lineStrong, 0.35f); }
+        inline juce::Colour tVuDimEdge()   { return colour::panel.interpolatedWith (colour::line, 0.35f); }
+        inline juce::Colour tVuInk()
+        {
+            return currentLook().id == "high-contrast" ? colour::canvas : colour::onContent;
+        }
+        inline juce::Colour tVuRed()       { return colour::danger; }
+
+        // Live theme-bound faceplate palette (ADR-0195, zero hardcoded hex)
+        constexpr LiveColour kBezelBg       { [] { return tDeep(); } };
+        constexpr LiveColour kBezelLine     { [] { return tLine(); } };
+        constexpr LiveColour kChassisTop    { [] { return tRaised().interpolatedWith (tCtrl(), 0.35f); } };
+        constexpr LiveColour kChassisMid    { [] { return tPanel().interpolatedWith (tCtrl(), 0.25f); } };
+        constexpr LiveColour kChassisBottom { [] { return tDeep().interpolatedWith (tPanel(), 0.55f); } };
+        constexpr LiveColour kStripFill     { [] { return tDeep().withAlpha (0.22f); } };
+        constexpr LiveColour kSilkText      { [] { return tText(); } };
+        constexpr LiveColour kSilkDim       { [] { return tTextDim(); } };
+        constexpr LiveColour kReadoutInk    { [] { return tText().interpolatedWith (colour::warning, 0.16f); } };
+        constexpr LiveColour kCrimsonOs     { [] { return colour::danger; } };
+        constexpr LiveColour kAmberLit      { [] { return colour::warning; } };
+        constexpr LiveColour kExtTeal       { [] { return colour::solo; } };
+        constexpr LiveColour kVuCreamCenter { [] { return tVuCentre(); } };
+        constexpr LiveColour kVuCreamEdge   { [] { return tVuEdge(); } };
+        constexpr LiveColour kVuDimCenter   { [] { return tVuDimCentre(); } };
+        constexpr LiveColour kVuDimEdge     { [] { return tVuDimEdge(); } };
+        constexpr LiveColour kVuInk         { [] { return tVuInk(); } };
+        constexpr LiveColour kVuCrimson     { [] { return tVuRed(); } };
+        constexpr LiveColour kCapIvoryHi    { [] { return tRaised().interpolatedWith (tText(), currentLook().dark ? 0.24f : 0.08f); } };
+        constexpr LiveColour kCapIvoryMid   { [] { return tCtrl().interpolatedWith (tText(), currentLook().dark ? 0.16f : 0.04f); } };
+        constexpr LiveColour kCapIvoryLo    { [] { return tCtrlDown(); } };
 
         juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
         {
@@ -152,9 +199,9 @@ namespace ms::app
             const float s = owner.currentScale();
             const auto r = getLocalBounds().toFloat().reduced (0.5f);
 
-            g.setColour (hovered ? juce::Colour (0xff2b2925) : juce::Colour (0xff22201d));
+            g.setColour (hovered ? tRaised() : tPanel());
             g.fillRoundedRectangle (r, 3.5f * s);
-            g.setColour (hovered ? juce::Colour (0xff666155) : juce::Colour (0xff3f3c35));
+            g.setColour (hovered ? tCtrlDown() : tCtrl());
             g.drawRoundedRectangle (r, 3.5f * s, std::max (0.8f, 1.0f * s));
 
             const float chevAreaW = 18.0f * s;
@@ -377,22 +424,22 @@ namespace ms::app
                 const float rCap = rOuter * 0.62f;
 
                 // Soft multi-layer hardware drop shadow
-                g.setColour (juce::Colours::black.withAlpha (0.50f * alpha));
+                g.setColour (tShadow().withAlpha (0.50f * alpha));
                 g.fillEllipse (c.x - rOuter * 1.01f, c.y - rOuter * 0.94f + 3.2f * s, rOuter * 2.02f, rOuter * 2.02f);
-                g.setColour (juce::Colours::black.withAlpha (0.24f * alpha));
+                g.setColour (tShadow().withAlpha (0.24f * alpha));
                 g.fillEllipse (c.x - rOuter * 1.08f, c.y - rOuter * 0.96f + 4.4f * s, rOuter * 2.16f, rOuter * 2.16f);
 
                 // Wide black vintage bakelite skirt base
-                juce::ColourGradient baseGrad (juce::Colour (0xff2b2927).withAlpha (alpha),
+                juce::ColourGradient baseGrad (tRaised().withAlpha (alpha),
                                                c.x - rOuter * 0.55f, c.y - rOuter * 0.70f,
-                                               juce::Colour (0xff0b0a09).withAlpha (alpha),
+                                               tDeep().withAlpha (alpha),
                                                c.x + rOuter * 0.55f, c.y + rOuter * 0.75f, false);
-                baseGrad.addColour (0.45, juce::Colour (0xff171614).withAlpha (alpha));
+                baseGrad.addColour (0.45, colour::meterTrack.withAlpha (alpha));
                 g.setGradientFill (baseGrad);
                 g.fillEllipse (c.x - rOuter, c.y - rOuter, rOuter * 2.0f, rOuter * 2.0f);
 
                 // Subtle outer chamfer rim
-                g.setColour ((hovered || dragging ? kSilkText : juce::Colour (0xff4d4942)).withAlpha ((hovered || dragging ? 0.42f : 0.55f) * alpha));
+                g.setColour ((hovered || dragging ? kSilkText : tCtrlHov()).withAlpha ((hovered || dragging ? 0.42f : 0.55f) * alpha));
                 g.drawEllipse (c.x - rOuter, c.y - rOuter, rOuter * 2.0f, rOuter * 2.0f, std::max (0.9f, 1.15f * s));
 
                 // Tactile scalloped 16-flute bakelite grip body inside skirt
@@ -411,17 +458,17 @@ namespace ms::app
                 }
                 flutes.closeSubPath();
 
-                juce::ColourGradient fluteGrad (juce::Colour (0xff35332f).withAlpha (alpha),
+                juce::ColourGradient fluteGrad (tCtrl().withAlpha (alpha),
                                                 c.x - rSkirtInner * 0.5f, c.y - rSkirtInner * 0.7f,
-                                                juce::Colour (0xff0d0c0b).withAlpha (alpha),
+                                                tDeep().withAlpha (alpha),
                                                 c.x + rSkirtInner * 0.5f, c.y + rSkirtInner * 0.7f, false);
                 g.setGradientFill (fluteGrad);
                 g.fillPath (flutes);
-                g.setColour (juce::Colour (0xff070606).withAlpha (0.85f * alpha));
+                g.setColour (tDeep().withAlpha (0.85f * alpha));
                 g.strokePath (flutes, juce::PathStrokeType (std::max (0.8f, 1.0f * s)));
 
                 // Recessed dark bevel groove surrounding the matte off-white center cap
-                g.setColour (juce::Colour (0xff0a0908).withAlpha (alpha));
+                g.setColour (tDeep().withAlpha (alpha));
                 g.fillEllipse (c.x - rCap - 1.6f * s, c.y - rCap - 1.6f * s,
                                (rCap + 1.6f * s) * 2.0f, (rCap + 1.6f * s) * 2.0f);
 
@@ -434,7 +481,7 @@ namespace ms::app
                 g.fillEllipse (capRect);
 
                 // Subtle top specular highlight on matte ivory cap
-                g.setColour (juce::Colours::white.withAlpha ((hovered || dragging ? 0.45f : 0.25f) * alpha));
+                g.setColour (tSheen().withAlpha ((hovered || dragging ? 0.45f : 0.25f) * alpha));
                 g.drawEllipse (capRect.reduced (0.8f * s), std::max (0.8f, 1.0f * s));
 
                 // Milled dark indicator pointer extending across ivory cap + matching skirt notch
@@ -449,9 +496,9 @@ namespace ms::app
                     // Milled dark indicator line on off-white cap
                     const float lineW = std::max (2.0f, rCap * 0.145f);
                     const juce::Rectangle<float> slot (c.x - lineW * 0.5f, c.y - rCap * 0.94f, lineW, rCap * 0.86f);
-                    g.setColour (juce::Colours::white.withAlpha (0.28f * alpha));
+                    g.setColour (tSheen().withAlpha (0.28f * alpha));
                     g.fillRoundedRectangle (slot.translated (0.6f * s, 0.5f * s), lineW * 0.35f);
-                    g.setColour (juce::Colour (0xff171512).withAlpha (alpha));
+                    g.setColour (colour::meterTrack.withAlpha (alpha));
                     g.fillRoundedRectangle (slot, lineW * 0.35f);
                 }
             }
@@ -465,7 +512,7 @@ namespace ms::app
                 const float rCap = rOuter * 0.72f;
 
                 // Soft cast drop shadow
-                g.setColour (juce::Colours::black.withAlpha (0.54f * alpha));
+                g.setColour (tShadow().withAlpha (0.54f * alpha));
                 g.fillEllipse (c.x - rOuter * 0.98f, c.y - rOuter * 0.92f + 2.2f * s, rOuter * 1.96f, rOuter * 1.96f);
 
                 // Subtle hover/drag focus halo
@@ -493,18 +540,18 @@ namespace ms::app
                 }
                 skirt.closeSubPath();
 
-                juce::ColourGradient skirtGrad (juce::Colour (0xff353330).withAlpha (alpha),
+                juce::ColourGradient skirtGrad (tCtrl().withAlpha (alpha),
                                                 c.x - rOuter * 0.45f, c.y - rOuter * 0.80f,
-                                                juce::Colour (0xff0c0b0a).withAlpha (alpha),
+                                                tDeep().withAlpha (alpha),
                                                 c.x + rOuter * 0.45f, c.y + rOuter * 0.80f, false);
                 g.setGradientFill (skirtGrad);
                 g.fillPath (skirt);
-                g.setColour (juce::Colour (hovered || dragging ? 0xff6e6a60 : 0xff23211e).withAlpha (alpha));
+                g.setColour (((hovered || dragging) ? tCtrlDown() : tPanel()).withAlpha (alpha));
                 g.strokePath (skirt, juce::PathStrokeType (std::max (0.8f, 0.95f * s)));
 
                 // Recessed inner charcoal-black cap
-                juce::ColourGradient capGrad (juce::Colour (0xff272522).withAlpha (alpha), c.x, c.y - rCap,
-                                              juce::Colour (0xff12110f).withAlpha (alpha), c.x, c.y + rCap, false);
+                juce::ColourGradient capGrad (tRaised().withAlpha (alpha), c.x, c.y - rCap,
+                                              colour::meterTrack.withAlpha (alpha), c.x, c.y + rCap, false);
                 g.setGradientFill (capGrad);
                 g.fillEllipse (c.x - rCap, c.y - rCap, rCap * 2.0f, rCap * 2.0f);
 
@@ -700,12 +747,12 @@ namespace ms::app
 
             // Cast drop shadow under circular mounting washer
             const float washerR = unit * 0.78f;
-            g.setColour (juce::Colours::black.withAlpha (0.54f));
+            g.setColour (tShadow().withAlpha (0.54f));
             g.fillEllipse (c.x - washerR, c.y - washerR + unit * 0.10f, washerR * 2.0f, washerR * 2.0f);
 
             // Outer brushed metallic washer
-            juce::ColourGradient washerGrad (juce::Colour (0xff78756e), c.x - washerR, c.y - washerR,
-                                             juce::Colour (0xff201e1b), c.x + washerR, c.y + washerR, false);
+            juce::ColourGradient washerGrad (tLineStr(), c.x - washerR, c.y - washerR,
+                                             tPanel(), c.x + washerR, c.y + washerR, false);
             g.setGradientFill (washerGrad);
             g.fillEllipse (c.x - washerR, c.y - washerR, washerR * 2.0f, washerR * 2.0f);
 
@@ -722,21 +769,21 @@ namespace ms::app
             }
             hex.closeSubPath();
 
-            juce::ColourGradient hexGrad (juce::Colour (hovered ? 0xffc6c4beu : 0xffaba79eu),
+            juce::ColourGradient hexGrad (((hovered) ? tText().interpolatedWith (tTextDim(), 0.25f) : tTextDim()),
                                           c.x - hexR, c.y - hexR,
-                                          juce::Colour (0xff363430),
+                                          tCtrl(),
                                           c.x + hexR, c.y + hexR, false);
             g.setGradientFill (hexGrad);
             g.fillPath (hex);
-            g.setColour (juce::Colour (0xff171614));
+            g.setColour (colour::meterTrack);
             g.strokePath (hex, juce::PathStrokeType (std::max (0.85f, unit * 0.05f)));
 
             // Threaded bushing & recessed socket well
             const float bushR = unit * 0.39f;
-            g.setColour (juce::Colour (0xff58554f));
+            g.setColour (tCtrlDown());
             g.fillEllipse (c.x - bushR, c.y - bushR, bushR * 2.0f, bushR * 2.0f);
             const float wellR = unit * 0.27f;
-            g.setColour (juce::Colour (0xff0b0a09));
+            g.setColour (tDeep());
             g.fillEllipse (c.x - wellR, c.y - wellR, wellR * 2.0f, wellR * 2.0f);
 
             // Tapered chrome bat-handle lever (vertical: UP=on/DOWN=off; horizontal: RIGHT=IN/LEFT=OUT)
@@ -760,7 +807,7 @@ namespace ms::app
             const auto xform = juce::AffineTransform::rotation (rotRad).translated (c.x, c.y);
 
             // Cast shadow onto faceplate
-            g.setColour (juce::Colours::black.withAlpha (0.50f));
+            g.setColour (tShadow().withAlpha (0.50f));
             g.fillPath (lever, xform.translated (unit * 0.10f, unit * 0.15f));
 
             // Cylindrical brushed chrome gradient
@@ -768,18 +815,18 @@ namespace ms::app
                 juce::Graphics::ScopedSaveState save (g);
                 g.addTransform (xform);
 
-                juce::ColourGradient chromeGrad (juce::Colour (0xff4e4d49), -tipR, 0.0f,
-                                                 juce::Colour (0xff242320),  tipR, 0.0f, false);
-                chromeGrad.addColour (0.34, juce::Colour (0xfff2f0ea));
-                chromeGrad.addColour (0.60, juce::Colour (0xffa6a39a));
+                juce::ColourGradient chromeGrad (tCtrlHov(), -tipR, 0.0f,
+                                                 tPanel(),  tipR, 0.0f, false);
+                chromeGrad.addColour (0.34, tText());
+                chromeGrad.addColour (0.60, tTextDim());
                 g.setGradientFill (chromeGrad);
                 g.fillPath (lever);
 
                 const float specR = tipR * 0.44f;
-                g.setColour (juce::Colours::white.withAlpha (hovered ? 0.82f : 0.60f));
+                g.setColour (tSheen().withAlpha (hovered ? 0.82f : 0.60f));
                 g.fillEllipse (-specR * 1.0f, -len - specR * 0.85f, specR * 1.45f, specR * 1.25f);
 
-                g.setColour (juce::Colour (0xff191815).withAlpha (0.72f));
+                g.setColour (colour::meterTrack.withAlpha (0.72f));
                 g.strokePath (lever, juce::PathStrokeType (std::max (0.8f, unit * 0.042f)));
             }
         }
@@ -837,7 +884,7 @@ namespace ms::app
                 const auto frame = b.reduced (2.0f * s, 4.0f * s);
                 if (hovered || pressed)
                 {
-                    g.setColour (juce::Colours::black.withAlpha (pressed ? 0.24f : 0.14f));
+                    g.setColour (tShadow().withAlpha (pressed ? 0.24f : 0.14f));
                     g.fillRoundedRectangle (frame, 4.0f * s);
                 }
                 g.setColour ((is4x ? kCrimsonOs : kSilkText).withAlpha ((hovered ? 0.55f : 0.22f) * alpha));
@@ -853,7 +900,7 @@ namespace ms::app
             // Line 1: MR. MUSIC STUDIO (small)
             const auto line1 = juce::Rectangle<float> (b.getX(), b.getY() + 10.0f * s, b.getWidth(), 14.0f * s);
             g.setFont (font (std::max (6.8f, 8.6f * s), Weight::semibold));
-            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.setColour (tShadow().withAlpha (0.35f));
             g.drawFittedText ("MR. MUSIC STUDIO", line1.translated (0.0f, shY).toNearestInt(), juce::Justification::centred, 1, 0.85f);
             g.setColour (subCol);
             g.drawFittedText ("MR. MUSIC STUDIO", line1.toNearestInt(), juce::Justification::centred, 1, 0.85f);
@@ -861,7 +908,7 @@ namespace ms::app
             // Line 2: MR OSS (bold)
             const auto line2 = juce::Rectangle<float> (b.getX(), b.getY() + 25.0f * s, b.getWidth(), 28.0f * s);
             g.setFont (font (std::max (13.0f, 22.0f * s), Weight::semibold));
-            g.setColour (juce::Colours::black.withAlpha (0.42f));
+            g.setColour (tShadow().withAlpha (0.42f));
             g.drawFittedText ("MR OSS", line2.translated (0.0f, shY).toNearestInt(), juce::Justification::centred, 1, 0.80f);
             g.setColour (textCol);
             g.drawFittedText ("MR OSS", line2.toNearestInt(), juce::Justification::centred, 1, 0.80f);
@@ -869,7 +916,7 @@ namespace ms::app
             // Line 3: LIMITING AMPLIFIER (medium)
             const auto line3 = juce::Rectangle<float> (b.getX(), b.getY() + 53.0f * s, b.getWidth(), 15.0f * s);
             g.setFont (font (std::max (7.2f, 9.8f * s), Weight::medium));
-            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.setColour (tShadow().withAlpha (0.35f));
             g.drawFittedText ("LIMITING AMPLIFIER", line3.translated (0.0f, shY).toNearestInt(), juce::Justification::centred, 1, 0.85f);
             g.setColour (textCol.withAlpha (0.92f * alpha));
             g.drawFittedText ("LIMITING AMPLIFIER", line3.toNearestInt(), juce::Justification::centred, 1, 0.85f);
@@ -1900,9 +1947,9 @@ namespace ms::app
 
         // Compact 1X / 4X indicator pill next to Size button
         const auto osPill = scaledRectF (ox, oy, s, 708.0f, 7.0f, 35.0f, 20.0f);
-        g.setColour (oversample4x ? kCrimsonOs.withAlpha (0.20f) : juce::Colour (0xff24221e));
+        g.setColour (oversample4x ? kCrimsonOs.withAlpha (0.20f) : tPanel());
         g.fillRoundedRectangle (osPill, 3.0f * s);
-        g.setColour (oversample4x ? kCrimsonOs : juce::Colour (0xff434039));
+        g.setColour (oversample4x ? kCrimsonOs : tCtrlHov());
         g.drawRoundedRectangle (osPill, 3.0f * s, std::max (0.8f, 1.0f * s));
         g.setColour (oversample4x ? kCrimsonOs.brighter (0.15f) : kSilkDim);
         g.setFont (monoFont (std::max (7.5f, 9.0f * s)));
@@ -1912,22 +1959,22 @@ namespace ms::app
     void MrOssView::paintRackScrew (juce::Graphics& g, float cx, float cy, float r) const
     {
         // Cast shadow
-        g.setColour (juce::Colours::black.withAlpha (0.48f));
+        g.setColour (tShadow().withAlpha (0.48f));
         g.fillEllipse (cx - r, cy - r + r * 0.16f, r * 2.0f, r * 2.0f);
 
         // Darkened brushed steel screw head
-        juce::ColourGradient headGrad (juce::Colour (0xff67645c), cx - r * 0.65f, cy - r * 0.70f,
-                                       juce::Colour (0xff24221e), cx + r * 0.65f, cy + r * 0.70f, false);
+        juce::ColourGradient headGrad (tCtrlDown(), cx - r * 0.65f, cy - r * 0.70f,
+                                       tPanel(), cx + r * 0.65f, cy + r * 0.70f, false);
         g.setGradientFill (headGrad);
         g.fillEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f);
 
-        g.setColour (juce::Colour (0xff151411));
+        g.setColour (colour::meterTrack);
         g.drawEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f, std::max (0.8f, r * 0.14f));
 
         // Slotted screw groove
-        g.setColour (juce::Colour (0xff131210));
+        g.setColour (colour::meterTrack);
         g.drawLine (cx - r * 0.62f, cy - r * 0.24f, cx + r * 0.62f, cy + r * 0.24f, std::max (1.1f, r * 0.22f));
-        g.setColour (juce::Colours::white.withAlpha (0.14f));
+        g.setColour (tSheen().withAlpha (0.14f));
         g.drawLine (cx - r * 0.58f, cy - r * 0.10f, cx + r * 0.58f, cy + r * 0.36f, std::max (0.6f, r * 0.10f));
     }
 
@@ -1954,16 +2001,16 @@ namespace ms::app
                 const float h = std::sin (static_cast<float> (i) * 19.371f) * 43758.5453f;
                 const float n = h - std::floor (h);
                 const float a = 0.012f + 0.020f * n;
-                g.setColour ((i & 1) == 0 ? juce::Colours::white.withAlpha (a)
-                                          : juce::Colours::black.withAlpha (a * 1.25f));
+                g.setColour ((i & 1) == 0 ? tSheen().withAlpha (a)
+                                          : tShadow().withAlpha (a * 1.25f));
                 g.drawLine (plate.getX(), y, plate.getRight(), y, std::max (0.65f, 0.85f * s));
             }
         }
 
         // Hairline chassis bevel framing
-        g.setColour (juce::Colours::white.withAlpha (0.14f));
+        g.setColour (tSheen().withAlpha (0.14f));
         g.drawHorizontalLine (juce::roundToInt (plate.getY()), plate.getX(), plate.getRight());
-        g.setColour (juce::Colours::black.withAlpha (0.50f));
+        g.setColour (tShadow().withAlpha (0.50f));
         g.drawHorizontalLine (juce::roundToInt (plate.getBottom() - 1.0f), plate.getX(), plate.getRight());
         g.drawVerticalLine (juce::roundToInt (plate.getX()), plate.getY(), plate.getBottom());
         g.drawVerticalLine (juce::roundToInt (plate.getRight() - 1.0f), plate.getY(), plate.getBottom());
@@ -1994,17 +2041,17 @@ namespace ms::app
         const float corner = 7.0f * s;
 
         // Cast drop shadow under recessed VU bezel
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.setColour (tShadow().withAlpha (0.55f));
         g.fillRoundedRectangle (bezel.translated (0.0f, 3.0f * s).expanded (1.0f * s), corner + 1.0f * s);
 
         // Dark recessed bakelite housing
-        juce::ColourGradient houseGrad (juce::Colour (0xff262420), bezel.getX(), bezel.getY(),
-                                        juce::Colour (0xff0c0b0a), bezel.getX(), bezel.getBottom(), false);
-        houseGrad.addColour (0.45, juce::Colour (0xff151412));
+        juce::ColourGradient houseGrad (tRaised(), bezel.getX(), bezel.getY(),
+                                        tDeep(), bezel.getX(), bezel.getBottom(), false);
+        houseGrad.addColour (0.45, colour::meterTrack);
         g.setGradientFill (houseGrad);
         g.fillRoundedRectangle (bezel, corner);
 
-        g.setColour (juce::Colours::white.withAlpha (0.16f));
+        g.setColour (tSheen().withAlpha (0.16f));
         g.drawRoundedRectangle (bezel.reduced (0.5f), corner, std::max (0.9f, 1.1f * s));
 
         // Illuminated dial window inside bezel
@@ -2027,8 +2074,8 @@ namespace ms::app
             g.fillRect (glass);
 
             // Inner top shadow vignette
-            juce::ColourGradient topShade (juce::Colours::black.withAlpha (0.28f), glass.getCentreX(), glass.getY(),
-                                           juce::Colours::transparentBlack, glass.getCentreX(), glass.getY() + glass.getHeight() * 0.30f, false);
+            juce::ColourGradient topShade (tShadow().withAlpha (0.28f), glass.getCentreX(), glass.getY(),
+                                           tClear(), glass.getCentreX(), glass.getY() + glass.getHeight() * 0.30f, false);
             g.setGradientFill (topShade);
             g.fillRect (glass);
 
@@ -2130,14 +2177,14 @@ namespace ms::app
             const auto nBase = pivot.getPointOnCircumference (arcR * 0.28f, needleAng);
             const auto nTip  = pivot.getPointOnCircumference (arcR + 3.5f * s, needleAng);
 
-            g.setColour (juce::Colours::black.withAlpha (0.22f));
+            g.setColour (tShadow().withAlpha (0.22f));
             g.drawLine (nBase.x + 1.5f * s, nBase.y + 1.4f * s, nTip.x + 1.5f * s, nTip.y + 1.4f * s, std::max (1.2f, 1.7f * s));
-            g.setColour (lit ? juce::Colour (0xff191512) : juce::Colour (0xff3c3a35));
+            g.setColour (lit ? colour::meterTrack : tCtrl());
             g.drawLine ({ nBase, nTip }, std::max (1.15f, 1.55f * s));
 
             // Semi-circular dark pivot hub at bottom center
             const float hubR = 13.0f * s;
-            g.setColour (juce::Colour (0xff12110f));
+            g.setColour (colour::meterTrack);
             g.fillEllipse (glass.getCentreX() - hubR, glass.getBottom() - hubR * 0.52f, hubR * 2.0f, hubR * 1.4f);
 
             // Curved subtle glass highlight glare
@@ -2148,27 +2195,27 @@ namespace ms::app
             glare.quadraticTo (glass.getCentreX(), glass.getY() + glass.getHeight() * 0.38f,
                                glass.getX(), glass.getY() + glass.getHeight() * 0.30f);
             glare.closeSubPath();
-            juce::ColourGradient glareGrad (juce::Colours::white.withAlpha (0.18f), glass.getX(), glass.getY(),
-                                            juce::Colours::transparentWhite, glass.getCentreX(), glass.getY() + glass.getHeight() * 0.38f, false);
+            juce::ColourGradient glareGrad (tSheen().withAlpha (0.18f), glass.getX(), glass.getY(),
+                                            tClear(), glass.getCentreX(), glass.getY() + glass.getHeight() * 0.38f, false);
             g.setGradientFill (glareGrad);
             g.fillPath (glare);
         }
 
         // Recessed inner glass rim
-        g.setColour (juce::Colour (0xff070706));
+        g.setColour (tDeep());
         g.drawRoundedRectangle (glass, glassCorner, std::max (1.0f, 1.35f * s));
 
         // Lower bakelite meter bezel detail: center zero-adjust screw
         const float screwCx = bezel.getCentreX();
         const float screwCy = (glass.getBottom() + bezel.getBottom()) * 0.52f;
         const float screwR = 6.2f * s;
-        g.setColour (juce::Colour (0xff080706));
+        g.setColour (tDeep());
         g.fillEllipse (screwCx - screwR, screwCy - screwR, screwR * 2.0f, screwR * 2.0f);
-        g.setColour (juce::Colour (0xff302d28));
+        g.setColour (tRaised());
         g.drawEllipse (screwCx - screwR, screwCy - screwR, screwR * 2.0f, screwR * 2.0f, std::max (0.8f, 0.95f * s));
-        g.setColour (juce::Colour (0xff1b1916));
+        g.setColour (colour::meterTrack);
         g.fillEllipse (screwCx - screwR * 0.65f, screwCy - screwR * 0.65f, screwR * 1.3f, screwR * 1.3f);
-        g.setColour (juce::Colour (0xff050504));
+        g.setColour (tDeep());
         g.drawLine (screwCx - screwR * 0.45f, screwCy - screwR * 0.22f,
                     screwCx + screwR * 0.45f, screwCy + screwR * 0.22f, std::max (0.9f, 1.2f * s));
 
@@ -2447,7 +2494,7 @@ namespace ms::app
                 g.fillEllipse (x - r * 3.0f, y - r * 3.0f, r * 6.0f, r * 6.0f);
             }
 
-            g.setColour (juce::Colour (0xff151412));
+            g.setColour (colour::meterTrack);
             g.fillEllipse (x - r - 1.1f * s, y - r - 1.1f * s, (r + 1.1f * s) * 2.0f, (r + 1.1f * s) * 2.0f);
 
             if (lit)
@@ -2458,11 +2505,11 @@ namespace ms::app
             }
             else
             {
-                g.setColour (juce::Colour (0xff2c2a26));
+                g.setColour (tRaised());
             }
             g.fillEllipse (x - r, y - r, r * 2.0f, r * 2.0f);
 
-            g.setColour (juce::Colours::white.withAlpha (lit ? 0.72f : 0.16f));
+            g.setColour (tSheen().withAlpha (lit ? 0.72f : 0.16f));
             g.fillEllipse (x - r * 0.45f, y - r * 0.50f, r * 0.55f, r * 0.45f);
         };
 
@@ -2523,7 +2570,7 @@ namespace ms::app
             const float ty = juce::jlimit (38.0f * s, static_cast<float> (getHeight()) - h - 8.0f, activeDragAnchor.y - 54.0f * s);
             const juce::Rectangle<float> tip (tx, ty, w, h);
 
-            g.setColour (juce::Colour (0xf0151412));
+            g.setColour ((colour::meterTrack).withAlpha (0.94f));
             g.fillRoundedRectangle (tip, 4.0f * s);
             g.setColour (dragFineMode ? kAmberLit : kSilkText.withAlpha (0.85f));
             g.drawRoundedRectangle (tip, 4.0f * s, std::max (1.0f, 1.2f * s));
@@ -2541,7 +2588,7 @@ namespace ms::app
             const float h = 28.0f * s;
             const auto box = juce::Rectangle<float> (w, h).withCentre ({ ox + 420.0f * s, oy + 244.0f * s });
 
-            g.setColour (juce::Colour (0xee161513).withAlpha (0.94f * fade));
+            g.setColour ((colour::meterTrack).withAlpha (0.93f).withAlpha (0.94f * fade));
             g.fillRoundedRectangle (box, 5.0f * s);
             g.setColour ((oversample4x ? kCrimsonOs : kSilkText).withAlpha (0.85f * fade));
             g.drawRoundedRectangle (box, 5.0f * s, std::max (1.0f, 1.25f * s));

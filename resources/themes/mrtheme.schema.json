@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://musicstudio.local/schemas/mrtheme.schema.json",
+  "title": "Mr Music Studio Theme v1 (.mrtheme.json / .mrthemes.json / current-look.json)",
+  "description": "Portable visual theme contract for Mr Music Studio Looks. Carries colours, radii, and style flags only — no fonts, scripts, SVGs, paths, or executable code.",
+  "oneOf": [
+    { "$ref": "#/$defs/theme" },
+    { "$ref": "#/$defs/themePack" },
+    { "$ref": "#/$defs/currentLookSnapshot" }
+  ],
+  "$defs": {
+    "hexRgb": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$"
+    },
+    "hexRgbOrRgba": {
+      "type": "string",
+      "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"
+    },
+    "themeId": {
+      "type": "string",
+      "pattern": "^(user\\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9]+(?:-[a-z0-9]+)*)$"
+    },
+    "colours": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "canvas", "panel", "raised", "control", "controlHover", "controlDown",
+        "hairline", "line", "lineStrong",
+        "text", "textDim", "textFaint",
+        "accent", "accentSoft", "onAccent", "playhead", "record",
+        "success", "warning", "danger", "mute", "solo",
+        "gridBar", "gridBeat", "gridStep", "blackKeyRow", "whiteKeyRow",
+        "meterLow", "meterMid", "meterHigh", "meterTrack",
+        "onContent",
+        "band1", "band2", "band3", "band4", "band5", "band6", "band7"
+      ],
+      "properties": {
+        "canvas": { "$ref": "#/$defs/hexRgb" },
+        "panel": { "$ref": "#/$defs/hexRgb" },
+        "raised": { "$ref": "#/$defs/hexRgb" },
+        "control": { "$ref": "#/$defs/hexRgb" },
+        "controlHover": { "$ref": "#/$defs/hexRgb" },
+        "controlDown": { "$ref": "#/$defs/hexRgb" },
+        "hairline": { "$ref": "#/$defs/hexRgb" },
+        "line": { "$ref": "#/$defs/hexRgb" },
+        "lineStrong": { "$ref": "#/$defs/hexRgb" },
+        "text": { "$ref": "#/$defs/hexRgb" },
+        "textDim": { "$ref": "#/$defs/hexRgb" },
+        "textFaint": { "$ref": "#/$defs/hexRgb" },
+        "accent": { "$ref": "#/$defs/hexRgb" },
+        "accentSoft": { "$ref": "#/$defs/hexRgbOrRgba" },
+        "onAccent": { "$ref": "#/$defs/hexRgb" },
+        "playhead": { "$ref": "#/$defs/hexRgb" },
+        "record": { "$ref": "#/$defs/hexRgb" },
+        "success": { "$ref": "#/$defs/hexRgb" },
+        "warning": { "$ref": "#/$defs/hexRgb" },
+        "danger": { "$ref": "#/$defs/hexRgb" },
+        "mute": { "$ref": "#/$defs/hexRgb" },
+        "solo": { "$ref": "#/$defs/hexRgb" },
+        "gridBar": { "$ref": "#/$defs/hexRgb" },
+        "gridBeat": { "$ref": "#/$defs/hexRgb" },
+        "gridStep": { "$ref": "#/$defs/hexRgb" },
+        "blackKeyRow": { "$ref": "#/$defs/hexRgb" },
+        "whiteKeyRow": { "$ref": "#/$defs/hexRgb" },
+        "meterLow": { "$ref": "#/$defs/hexRgb" },
+        "meterMid": { "$ref": "#/$defs/hexRgb" },
+        "meterHigh": { "$ref": "#/$defs/hexRgb" },
+        "meterTrack": { "$ref": "#/$defs/hexRgb" },
+        "onContent": { "$ref": "#/$defs/hexRgb" },
+        "band1": { "$ref": "#/$defs/hexRgb" },
+        "band2": { "$ref": "#/$defs/hexRgb" },
+        "band3": { "$ref": "#/$defs/hexRgb" },
+        "band4": { "$ref": "#/$defs/hexRgb" },
+        "band5": { "$ref": "#/$defs/hexRgb" },
+        "band6": { "$ref": "#/$defs/hexRgb" },
+        "band7": { "$ref": "#/$defs/hexRgb" }
+      }
+    },
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format", "schemaVersion", "id", "revision", "name",
+        "dark", "editorialHeadings", "glow", "radius", "radiusSmall", "colours"
+      ],
+      "properties": {
+        "format": { "const": "mr-music-studio.theme" },
+        "schemaVersion": { "const": 1 },
+        "id": { "$ref": "#/$defs/themeId" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "creator": { "type": "string", "maxLength": 80 },
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+        },
+        "dark": { "type": "boolean" },
+        "editorialHeadings": { "type": "boolean" },
+        "glow": { "type": "boolean" },
+        "radius": { "type": "number", "minimum": 0, "maximum": 24 },
+        "radiusSmall": { "type": "number", "minimum": 0, "maximum": 24 },
+        "colours": { "$ref": "#/$defs/colours" }
+      }
+    },
+    "themePack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "schemaVersion", "themes"],
+      "properties": {
+        "format": { "const": "mr-music-studio.theme-pack" },
+        "schemaVersion": { "const": 1 },
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "creator": { "type": "string", "maxLength": 80 },
+        "themes": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/theme" }
+        }
+      }
+    },
+    "currentLookSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "schemaVersion", "generation", "theme"],
+      "properties": {
+        "format": { "const": "mr-music-studio.current-look" },
+        "schemaVersion": { "const": 1 },
+        "generation": { "type": "integer", "minimum": 1 },
+        "theme": { "$ref": "#/$defs/theme" }
+      }
+    }
+  }
+}

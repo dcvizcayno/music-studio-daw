@@ -1,6 +1,7 @@
 #include "SetupWindow.h"
 #include "ThirdPartyPluginsPage.h"
 #include "ShortcutsPage.h"
+#include "LooksView.h"
 #include "AssistantPanel.h"
 
 #include <ms/dsp/Interpolation.h>
@@ -1481,7 +1482,10 @@ namespace ms::app
         private:
             juce::Rectangle<int> itemBounds (int i) const
             {
-                return { space::sm, 76 + i * 52, getWidth() - 2 * space::sm - 1, 48 };
+                const int n = std::max (1, static_cast<int> (entries.size()));
+                const int avail = std::max (240, getHeight() - 84);
+                const int step = std::min (52, std::max (40, avail / n));
+                return { space::sm, 72 + i * step, getWidth() - 2 * space::sm - 1, step - 4 };
             }
             int indexAt (juce::Point<int> p) const
             {
@@ -1516,28 +1520,93 @@ namespace ms::app
                       { "Files", "Songs and samples", icons::folder() },
                       { "Third-party plugins", "Scan, organize, recover", icons::plug() },
                       { "Co-Producer", "Connections, models, GPU", icons::sparkle() },
-                      { "Shortcuts", "Keys and custom bindings", icons::details() } })
+                      { "Shortcuts", "Keys and custom bindings", icons::details() },
+                      { "Appearance", "Theme Manager, Looks, icons", icons::look() } })
         {
             addAndMakeVisible (rail);
             addAndMakeVisible (viewport);
             viewport.setScrollBarsShown (true, false);
             viewport.setScrollBarThickness (10);
-            rail.onSelect = [this] (int i) { show (static_cast<Page> (i)); };
+            rail.onSelect = [this] (int i) { requestShow (static_cast<Page> (i)); };
             studio.addListener (this);
             updateRailBadge();
-            setSize (900, 640);
-            show (Page::audio);
+            setSize (980, 680);
+            showImmediate (Page::audio);
             startTimerHz (20);
         }
 
         ~Content() override
         {
+            if (appearancePage != nullptr)
+                appearancePage->revertActivePreview();
             studio.removeListener (this);
             viewport.setViewedComponent (nullptr, false);
         }
 
-        void show (Page p)
+        void guardAppearanceExit (std::function<void (bool allowed)> then)
         {
+            if (current != Page::appearance || appearancePage == nullptr)
+            {
+                if (then) then (true);
+                return;
+            }
+            // Always revert any unconfirmed full-app preview before leaving Appearance.
+            appearancePage->revertActivePreview();
+            if (! appearancePage->hasUnsavedDraft())
+            {
+                if (then) then (true);
+                return;
+            }
+            juce::AlertWindow::showYesNoCancelBox (
+                juce::MessageBoxIconType::QuestionIcon,
+                "Unsaved Look Changes",
+                "You have unsaved edits in Theme Manager. Save them before leaving?",
+                "Save",
+                "Discard",
+                "Cancel",
+                this,
+                juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<Content> (this), cb = std::move (then)] (int choice)
+                {
+                    if (safe == nullptr)
+                        return;
+                    if (choice == 1) // Save
+                    {
+                        const bool saved = safe->appearancePage != nullptr && safe->appearancePage->saveCurrentDraft (false);
+                        if (cb) cb (saved);
+                    }
+                    else if (choice == 2) // Discard
+                    {
+                        if (safe->appearancePage != nullptr)
+                            safe->appearancePage->discardDraftAndRevertPreview();
+                        if (cb) cb (true);
+                    }
+                    else // Cancel: stay on Appearance and keep draft + focus
+                    {
+                        safe->rail.setSelected (static_cast<int> (Page::appearance));
+                        if (cb) cb (false);
+                    }
+                }));
+        }
+
+        void requestShow (Page p)
+        {
+            if (p == current && (p != Page::appearance || appearancePage != nullptr))
+            {
+                rail.setSelected (static_cast<int> (p));
+                return;
+            }
+            guardAppearanceExit ([safe = juce::Component::SafePointer<Content> (this), p] (bool allowed)
+            {
+                if (allowed && safe != nullptr)
+                    safe->showImmediate (p);
+            });
+        }
+
+        void showImmediate (Page p)
+        {
+            if (current == Page::appearance && appearancePage != nullptr)
+                savedAppearanceScrollY = viewport.getViewPositionY();
+
             current = p;
             rail.setSelected (static_cast<int> (p));
             viewport.setViewedComponent (nullptr, false);
@@ -1549,7 +1618,7 @@ namespace ms::app
                 case Page::audio:   page = std::make_unique<AudioPage> (studio, props); break;
                 case Page::midi:    page = std::make_unique<MidiPage> (studio, props); break;
                 case Page::files:   page = std::make_unique<FilesPage> (studio, props, hooks.foldersChanged,
-                                                                        [this] { show (Page::thirdPartyPlugins); }); break;
+                                                                        [this] { requestShow (Page::thirdPartyPlugins); }); break;
                 case Page::thirdPartyPlugins:
                     pluginsPage = std::make_unique<ThirdPartyPluginsPage> (studio, props, hooks.foldersChanged);
                     pluginsPage->onNeedsLayout = [this] { layoutPage(); };
@@ -1565,6 +1634,20 @@ namespace ms::app
                     layoutPage();
                     viewport.setViewPosition (0, 0);
                     return;
+                case Page::appearance:
+                    if (appearancePage == nullptr)
+                    {
+                        appearancePage = std::make_unique<LooksView> (ThemeManager::globalInstance(), &props);
+                        appearancePage->onNeedsLayout = [this] { layoutPage(); };
+                    }
+                    else
+                    {
+                        appearancePage->refresh();
+                    }
+                    viewport.setViewedComponent (appearancePage.get(), false);
+                    layoutPage();
+                    viewport.setViewPosition (0, savedAppearanceScrollY);
+                    return;
             }
             page->onNeedsLayout = [this] { layoutPage(); };
             viewport.setViewedComponent (page.get(), false);
@@ -1572,11 +1655,19 @@ namespace ms::app
             viewport.setViewPosition (0, 0);
         }
 
+        void show (Page p) { requestShow (p); }
+
+        LooksView* appearanceView() noexcept { return appearancePage.get(); }
+
         void showThirdPartyTab (int subTabIndex)
         {
-            show (Page::thirdPartyPlugins);
-            if (pluginsPage != nullptr)
-                pluginsPage->setSubTab (static_cast<ThirdPartyPluginsPage::SubTab> (juce::jlimit (0, 3, subTabIndex)));
+            guardAppearanceExit ([safe = juce::Component::SafePointer<Content> (this), subTabIndex] (bool allowed)
+            {
+                if (! allowed || safe == nullptr) return;
+                safe->showImmediate (Page::thirdPartyPlugins);
+                if (safe->pluginsPage != nullptr)
+                    safe->pluginsPage->setSubTab (static_cast<ThirdPartyPluginsPage::SubTab> (juce::jlimit (0, 3, subTabIndex)));
+            });
         }
 
         void refreshPage()
@@ -1587,6 +1678,8 @@ namespace ms::app
                 pluginsPage->refresh();
             if (shortcutsPage != nullptr)
                 shortcutsPage->refresh();
+            if (appearancePage != nullptr)
+                appearancePage->refresh();
             updateRailBadge();
         }
 
@@ -1627,6 +1720,14 @@ namespace ms::app
                 shortcutsPage->layout (width);
                 return;
             }
+            if (current == Page::appearance && appearancePage != nullptr)
+            {
+                const int width = std::max (480, viewport.getMaximumVisibleWidth());
+                const int h = appearancePage->layout (width);
+                appearancePage->setSize (width, std::max (h, viewport.getHeight()));
+                appearancePage->layout (width);
+                return;
+            }
             if (page == nullptr)
                 return;
             const int width = std::min (maxPageWidth, viewport.getMaximumVisibleWidth());
@@ -1651,6 +1752,8 @@ namespace ms::app
         std::unique_ptr<FormPage> page;
         std::unique_ptr<ThirdPartyPluginsPage> pluginsPage;
         std::unique_ptr<ShortcutsPage> shortcutsPage;
+        std::unique_ptr<LooksView> appearancePage;
+        int savedAppearanceScrollY = 0;
         Page current = Page::audio;
         juce::TooltipWindow tooltips { this, 600 };
     };
@@ -1686,6 +1789,30 @@ namespace ms::app
             centreWindowOnActiveMonitor (*this);
         setVisible (true);
         toFront (true);
+    }
+
+    void SetupWindow::closeButtonPressed()
+    {
+        requestCloseOrLeave ([safe = juce::Component::SafePointer<SetupWindow> (this)] (bool allowed)
+        {
+            if (allowed && safe != nullptr)
+                safe->setVisible (false);
+        });
+    }
+
+    void SetupWindow::requestCloseOrLeave (std::function<void (bool allowed)> then)
+    {
+        if (auto* c = dynamic_cast<Content*> (getContentComponent()))
+            c->guardAppearanceExit (std::move (then));
+        else if (then)
+            then (true);
+    }
+
+    LooksView* SetupWindow::appearanceView()
+    {
+        if (auto* c = dynamic_cast<Content*> (getContentComponent()))
+            return c->appearanceView();
+        return nullptr;
     }
 
     juce::Component& SetupWindow::content()

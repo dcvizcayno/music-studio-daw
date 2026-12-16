@@ -28,26 +28,73 @@ namespace ms::app
         constexpr float kRotaryStart = kPi * 1.25f;
         constexpr float kRotaryEnd = kPi * 2.75f;
 
-        // Clean-room matte charcoal rack faceplate palette (WCAG >= 4.5:1 text contrast on dark slate)
-        const juce::Colour kChassisTop      { 0xff1e2125 };
-        const juce::Colour kChassisBottom   { 0xff141619 };
-        const juce::Colour kRackEarBg       { 0xff111316 };
-        const juce::Colour kPanelFill       { 0xff191c20 };
-        const juce::Colour kPanelBorder     { 0xd8dce1e8 };
-        const juce::Colour kSilkText        { 0xffe4e8ef };
-        const juce::Colour kSilkDim         { 0xffadb5c2 };
-        const juce::Colour kVuCreamCenter   { 0xfff8edd0 };
-        const juce::Colour kVuCreamEdge     { 0xffd5be87 };
-        const juce::Colour kVuDimCenter     { 0xff7b735e };
-        const juce::Colour kVuDimEdge       { 0xff575141 };
-        const juce::Colour kVuInk           { 0xff1a1712 };
-        const juce::Colour kVuRed           { 0xffc62828 };
-        const juce::Colour kVcaGlow         { 0xff6ee7f5 };
-        const juce::Colour kFetGlow         { 0xfff5b440 };
-        const juce::Colour kOptoGlow        { 0xff4ce0a0 };
-        const juce::Colour kExtAmber        { 0xfff5a631 };
-        const juce::Colour kPowerWhite      { 0xfff4f7fb };
-        const juce::Colour kOsGlow          { 0xff38bdf8 };
+        struct LiveColour
+        {
+            juce::Colour (*fn)();
+            operator juce::Colour() const { return fn(); }
+            juce::Colour withAlpha (float a) const { return fn().withAlpha (a); }
+            juce::Colour withMultipliedAlpha (float a) const { return fn().withMultipliedAlpha (a); }
+            juce::Colour brighter (float a = 0.4f) const { return fn().brighter (a); }
+            juce::Colour darker (float a = 0.4f) const { return fn().darker (a); }
+            juce::Colour interpolatedWith (juce::Colour other, float p) const { return fn().interpolatedWith (other, p); }
+        };
+
+        // Semantic theme-derived helpers (live on every paint; warm analog VU stays legible in High Contrast)
+        inline juce::Colour tShadow()    { return colour::onContent; }
+        inline juce::Colour tSheen()     { return colour::text; }
+        inline juce::Colour tClear()     { return colour::canvas.withAlpha (0.0f); }
+        inline juce::Colour tDeep()      { return colour::canvas; }
+        inline juce::Colour tPanel()     { return colour::panel; }
+        inline juce::Colour tRaised()    { return colour::raised; }
+        inline juce::Colour tCtrl()      { return colour::control; }
+        inline juce::Colour tCtrlHov()   { return colour::controlHover; }
+        inline juce::Colour tCtrlDown()  { return colour::controlDown; }
+        inline juce::Colour tLine()      { return colour::line; }
+        inline juce::Colour tLineStr()   { return colour::lineStrong; }
+        inline juce::Colour tHair()      { return colour::hairline; }
+        inline juce::Colour tText()      { return colour::text; }
+        inline juce::Colour tTextDim()   { return colour::textDim; }
+        inline juce::Colour tTextFaint() { return colour::textFaint; }
+        inline juce::Colour tVuCentre()
+        {
+            return currentLook().id == "high-contrast"
+                ? colour::text.interpolatedWith (colour::meterMid, 0.14f)
+                : colour::pianoWhite.interpolatedWith (colour::meterMid, 0.28f);
+        }
+        inline juce::Colour tVuEdge()
+        {
+            return currentLook().id == "high-contrast"
+                ? colour::textDim.interpolatedWith (colour::meterMid, 0.22f)
+                : colour::pianoWhite.interpolatedWith (colour::warning, 0.42f);
+        }
+        inline juce::Colour tVuDimCentre() { return colour::control.interpolatedWith (colour::lineStrong, 0.35f); }
+        inline juce::Colour tVuDimEdge()   { return colour::panel.interpolatedWith (colour::line, 0.35f); }
+        inline juce::Colour tVuInk()
+        {
+            return currentLook().id == "high-contrast" ? colour::canvas : colour::onContent;
+        }
+        inline juce::Colour tVuRed()       { return colour::danger; }
+
+        // Live theme-bound rack faceplate palette (ADR-0195, zero hardcoded hex)
+        constexpr LiveColour kChassisTop    { [] { return tRaised().interpolatedWith (tCtrl(), 0.25f); } };
+        constexpr LiveColour kChassisBottom { [] { return tDeep().interpolatedWith (tPanel(), 0.55f); } };
+        constexpr LiveColour kRackEarBg     { [] { return tDeep(); } };
+        constexpr LiveColour kPanelFill     { [] { return tPanel(); } };
+        constexpr LiveColour kPanelBorder   { [] { return tLineStr().withAlpha (0.85f); } };
+        constexpr LiveColour kSilkText      { [] { return tText(); } };
+        constexpr LiveColour kSilkDim       { [] { return tTextDim(); } };
+        constexpr LiveColour kVuCreamCenter { [] { return tVuCentre(); } };
+        constexpr LiveColour kVuCreamEdge   { [] { return tVuEdge(); } };
+        constexpr LiveColour kVuDimCenter   { [] { return tVuDimCentre(); } };
+        constexpr LiveColour kVuDimEdge     { [] { return tVuDimEdge(); } };
+        constexpr LiveColour kVuInk         { [] { return tVuInk(); } };
+        constexpr LiveColour kVuRed         { [] { return tVuRed(); } };
+        constexpr LiveColour kVcaGlow       { [] { return colour::solo; } };
+        constexpr LiveColour kFetGlow       { [] { return colour::warning; } };
+        constexpr LiveColour kOptoGlow      { [] { return colour::success; } };
+        constexpr LiveColour kExtAmber      { [] { return colour::warning; } };
+        constexpr LiveColour kPowerWhite    { [] { return tText(); } };
+        constexpr LiveColour kOsGlow        { [] { return colour::accent; } };
 
         juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
         {
@@ -254,7 +301,7 @@ namespace ms::app
                 }
 
                 // Soft drop shadow
-                g.setColour (juce::Colours::black.withAlpha (0.55f * alpha));
+                g.setColour (tShadow().withAlpha (0.55f * alpha));
                 g.fillEllipse (centre.x - rBody + 1.0f * s, centre.y - rBody + 2.4f * s, rBody * 2.0f, rBody * 2.0f);
 
                 // Fluted scalloped outer skirt (12 tactile flutes)
@@ -273,18 +320,18 @@ namespace ms::app
                 }
                 flutePath.closeSubPath();
 
-                juce::ColourGradient skirtGrad (juce::Colour (0xff353940).withAlpha (alpha), centre.x - rBody * 0.4f, centre.y - rBody,
-                                                juce::Colour (0xff121417).withAlpha (alpha), centre.x + rBody * 0.4f, centre.y + rBody, false);
+                juce::ColourGradient skirtGrad (tCtrl().withAlpha (alpha), centre.x - rBody * 0.4f, centre.y - rBody,
+                                                colour::meterTrack.withAlpha (alpha), centre.x + rBody * 0.4f, centre.y + rBody, false);
                 g.setGradientFill (skirtGrad);
                 g.fillPath (flutePath);
 
-                g.setColour (juce::Colour (dragging || hovered ? 0xff768399 : 0xff444a54).withAlpha (alpha * 0.85f));
+                g.setColour (((dragging || hovered) ? tLineStr() : tCtrlHov()).withAlpha (alpha * 0.85f));
                 g.strokePath (flutePath, juce::PathStrokeType (std::max (0.8f, 1.0f * s)));
 
                 // Inner beveled matte charcoal cap
                 const float rCap = rBody * 0.78f;
-                juce::ColourGradient capGrad (juce::Colour (0xff2b2f36).withAlpha (alpha), centre.x, centre.y - rCap,
-                                              juce::Colour (0xff17191d).withAlpha (alpha), centre.x, centre.y + rCap, false);
+                juce::ColourGradient capGrad (tRaised().withAlpha (alpha), centre.x, centre.y - rCap,
+                                              colour::meterTrack.withAlpha (alpha), centre.x, centre.y + rCap, false);
                 g.setGradientFill (capGrad);
                 g.fillEllipse (centre.x - rCap, centre.y - rCap, rCap * 2.0f, rCap * 2.0f);
 
@@ -314,12 +361,12 @@ namespace ms::app
                 }
 
                 // Drop shadow
-                g.setColour (juce::Colours::black.withAlpha (0.60f * alpha));
+                g.setColour (tShadow().withAlpha (0.60f * alpha));
                 g.fillEllipse (centre.x - rOuter + 0.8f * s, centre.y - rOuter + 1.8f * s, rOuter * 2.0f, rOuter * 2.0f);
 
                 // Outer washer ring
-                juce::ColourGradient washerGrad (juce::Colour (0xffc2c7cf).withAlpha (alpha), centre.x - rOuter, centre.y - rOuter,
-                                                 juce::Colour (0xff4a505a).withAlpha (alpha), centre.x + rOuter, centre.y + rOuter, false);
+                juce::ColourGradient washerGrad (tText().interpolatedWith (tTextDim(), 0.25f).withAlpha (alpha), centre.x - rOuter, centre.y - rOuter,
+                                                 tCtrlHov().withAlpha (alpha), centre.x + rOuter, centre.y + rOuter, false);
                 g.setGradientFill (washerGrad);
                 g.fillEllipse (centre.x - rOuter, centre.y - rOuter, rOuter * 2.0f, rOuter * 2.0f);
 
@@ -334,25 +381,25 @@ namespace ms::app
                     else hex.lineTo (px, py);
                 }
                 hex.closeSubPath();
-                juce::ColourGradient nutGrad (juce::Colour (0xff8a919c).withAlpha (alpha), centre.x, centre.y - rNut,
-                                              juce::Colour (0xff353941).withAlpha (alpha), centre.x, centre.y + rNut, false);
+                juce::ColourGradient nutGrad (tTextDim().withAlpha (alpha), centre.x, centre.y - rNut,
+                                              tCtrl().withAlpha (alpha), centre.x, centre.y + rNut, false);
                 g.setGradientFill (nutGrad);
                 g.fillPath (hex);
-                g.setColour (juce::Colour (0xff15171a).withAlpha (alpha));
+                g.setColour (colour::meterTrack.withAlpha (alpha));
                 g.strokePath (hex, juce::PathStrokeType (std::max (0.7f, 0.9f * s)));
 
                 // Inner rotary metal cap
-                juce::ColourGradient shaftGrad (juce::Colour (0xff464c56).withAlpha (alpha), centre.x - rShaft, centre.y - rShaft,
-                                                juce::Colour (0xff1a1d22).withAlpha (alpha), centre.x + rShaft, centre.y + rShaft, false);
+                juce::ColourGradient shaftGrad (tCtrlHov().withAlpha (alpha), centre.x - rShaft, centre.y - rShaft,
+                                                tPanel().withAlpha (alpha), centre.x + rShaft, centre.y + rShaft, false);
                 g.setGradientFill (shaftGrad);
                 g.fillEllipse (centre.x - rShaft, centre.y - rShaft, rShaft * 2.0f, rShaft * 2.0f);
-                g.setColour (juce::Colour (0xffa8b0bc).withAlpha (0.55f * alpha));
+                g.setColour (tTextDim().withAlpha (0.55f * alpha));
                 g.drawEllipse (centre.x - rShaft, centre.y - rShaft, rShaft * 2.0f, rShaft * 2.0f, std::max (0.7f, 0.9f * s));
 
                 // Red/white micro-dot pointer matching classic rack trim pots
                 const auto p1 = centre.getPointOnCircumference (rShaft * 0.15f, angle);
                 const auto p2 = centre.getPointOnCircumference (rShaft * 0.88f, angle);
-                g.setColour (juce::Colour (0xffe85a4f).withAlpha (alpha));
+                g.setColour (colour::danger.withAlpha (alpha));
                 g.drawLine ({ p1, p2 }, std::max (1.4f, 1.8f * s));
                 const auto tip = centre.getPointOnCircumference (rShaft * 0.80f, angle);
                 g.setColour (kSilkText.withAlpha (alpha));
@@ -512,9 +559,9 @@ namespace ms::app
                 const auto lens = bezel.reduced (2.0f * s);
 
                 // Recessed dark housing
-                g.setColour (juce::Colour (0xff0b0c0e).withAlpha (unitAlpha));
+                g.setColour (tDeep().withAlpha (unitAlpha));
                 g.fillRoundedRectangle (bezel, 3.0f * s);
-                g.setColour (juce::Colour (hovered ? 0xff7b8596 : 0xff434952).withAlpha (unitAlpha));
+                g.setColour (((hovered) ? tLineStr() : tCtrlHov()).withAlpha (unitAlpha));
                 g.drawRoundedRectangle (bezel, 3.0f * s, std::max (0.8f, 1.0f * s));
 
                 if (active)
@@ -533,16 +580,16 @@ namespace ms::app
                     g.fillRoundedRectangle (lens, 2.0f * s);
 
                     // Bright inner filament core
-                    g.setColour (juce::Colours::white.withAlpha (0.45f * unitAlpha));
+                    g.setColour (tSheen().withAlpha (0.45f * unitAlpha));
                     g.fillRoundedRectangle (lens.reduced (3.5f * s, 4.0f * s), 1.5f * s);
                 }
                 else
                 {
-                    juce::ColourGradient offGrad (juce::Colour (0xff2c3037).withAlpha (unitAlpha), lens.getCentreX(), lens.getY(),
-                                                  juce::Colour (0xff191c21).withAlpha (unitAlpha), lens.getCentreX(), lens.getBottom(), false);
+                    juce::ColourGradient offGrad (tRaised().withAlpha (unitAlpha), lens.getCentreX(), lens.getY(),
+                                                  tPanel().withAlpha (unitAlpha), lens.getCentreX(), lens.getBottom(), false);
                     g.setGradientFill (offGrad);
                     g.fillRoundedRectangle (lens, 2.0f * s);
-                    g.setColour (juce::Colour (0xff4a515d).withAlpha (0.6f * unitAlpha));
+                    g.setColour (tCtrlHov().withAlpha (0.6f * unitAlpha));
                     g.drawRoundedRectangle (lens, 2.0f * s, std::max (0.7f, 0.8f * s));
                 }
 
@@ -566,9 +613,9 @@ namespace ms::app
                 const auto cap = bezel.reduced (2.0f * s);
 
                 // Recessed switch socket
-                g.setColour (juce::Colour (0xff0a0b0d).withAlpha (unitAlpha));
+                g.setColour (tDeep().withAlpha (unitAlpha));
                 g.fillRoundedRectangle (bezel, 3.0f * s);
-                g.setColour (juce::Colour (hovered ? 0xff7b8596 : 0xff3f454f).withAlpha (unitAlpha));
+                g.setColour (((hovered) ? tLineStr() : tCtrlHov()).withAlpha (unitAlpha));
                 g.drawRoundedRectangle (bezel, 3.0f * s, std::max (0.8f, 1.0f * s));
 
                 if (active)
@@ -577,9 +624,9 @@ namespace ms::app
                     g.setColour (glowColour.withAlpha (0.20f * unitAlpha));
                     g.fillRoundedRectangle (bezel.expanded (1.5f * s), 4.0f * s);
 
-                    juce::ColourGradient capGrad (glowColour.interpolatedWith (juce::Colour (0xff2c3139), 0.58f).withAlpha (unitAlpha),
+                    juce::ColourGradient capGrad (glowColour.interpolatedWith (tCtrl(), 0.58f).withAlpha (unitAlpha),
                                                   cap.getCentreX(), cap.getY(),
-                                                  juce::Colour (0xff1d2127).withAlpha (unitAlpha),
+                                                  tPanel().withAlpha (unitAlpha),
                                                   cap.getCentreX(), cap.getBottom(), false);
                     g.setGradientFill (capGrad);
                     g.fillRoundedRectangle (cap, 2.0f * s);
@@ -600,27 +647,27 @@ namespace ms::app
                 }
                 else
                 {
-                    juce::ColourGradient capGrad (juce::Colour (0xff2e323a).withAlpha (unitAlpha), cap.getCentreX(), cap.getY(),
-                                                  juce::Colour (0xff1b1e23).withAlpha (unitAlpha), cap.getCentreX(), cap.getBottom(), false);
+                    juce::ColourGradient capGrad (tCtrl().withAlpha (unitAlpha), cap.getCentreX(), cap.getY(),
+                                                  tPanel().withAlpha (unitAlpha), cap.getCentreX(), cap.getBottom(), false);
                     g.setGradientFill (capGrad);
                     g.fillRoundedRectangle (cap, 2.0f * s);
 
                     const auto led = juce::Rectangle<float> (cap.getX() + 6.0f * s, cap.getY() + 3.0f * s,
                                                              cap.getWidth() - 12.0f * s, 2.6f * s);
-                    g.setColour (juce::Colour (0xff121418).withAlpha (unitAlpha));
+                    g.setColour (colour::meterTrack.withAlpha (unitAlpha));
                     g.fillRoundedRectangle (led, 1.2f * s);
 
                     g.setColour (kSilkDim.withAlpha (0.55f * unitAlpha));
                     g.setFont (monoFont (std::max (7.0f, 8.0f * s)));
                     g.drawText ("OFF", cap.withTrimmedTop (6.5f * s).toNearestInt(), juce::Justification::centred, false);
 
-                    g.setColour (juce::Colour (0xff49505c).withAlpha (0.65f * unitAlpha));
+                    g.setColour (tCtrlHov().withAlpha (0.65f * unitAlpha));
                     g.drawRoundedRectangle (cap, 2.0f * s, std::max (0.7f, 0.85f * s));
                 }
 
                 if (pressed)
                 {
-                    g.setColour (juce::Colours::black.withAlpha (0.18f));
+                    g.setColour (tShadow().withAlpha (0.18f));
                     g.fillRoundedRectangle (cap, 2.0f * s);
                 }
             }
@@ -690,10 +737,10 @@ namespace ms::app
                                                       b.getWidth() - 8.0f * s, 26.0f * s);
 
             // Subtle hover / active frame
-            g.setColour (juce::Colour (is4x ? 0xff192734 : (hovered ? 0xff22262d : 0xff16181c)));
+            g.setColour (((is4x) ? tRaised() : ((hovered) ? tRaised() : colour::meterTrack)));
             g.fillRoundedRectangle (pill, 4.0f * s);
             g.setColour (is4x ? kOsGlow.withAlpha (0.85f)
-                              : juce::Colour (hovered ? 0xff6d7787 : 0xff343a44));
+                              : ((hovered) ? tLineStr() : tCtrl()));
             g.drawRoundedRectangle (pill, 4.0f * s, std::max (0.9f, (is4x ? 1.3f : 0.9f) * s));
 
             // Left "4x OS" status pill
@@ -705,13 +752,13 @@ namespace ms::app
                 g.fillRoundedRectangle (osTag.expanded (1.5f * s), 4.0f * s);
                 g.setColour (kOsGlow);
                 g.fillRoundedRectangle (osTag, 3.0f * s);
-                g.setColour (juce::Colour (0xff0b1219));
+                g.setColour (colour::meterTrack);
                 g.setFont (monoFont (std::max (7.5f, 9.0f * s)));
                 g.drawText ("4x OS", osTag.toNearestInt(), juce::Justification::centred, false);
             }
             else
             {
-                g.setColour (juce::Colour (0xff23272e));
+                g.setColour (tRaised());
                 g.fillRoundedRectangle (osTag, 3.0f * s);
                 g.setColour (kSilkDim);
                 g.setFont (monoFont (std::max (7.5f, 8.8f * s)));
@@ -721,7 +768,7 @@ namespace ms::app
             // Right bold "MR COMPERO" nameplate
             const auto titleRect = juce::Rectangle<float> (osTag.getRight() + 6.0f * s, pill.getY(),
                                                            pill.getRight() - osTag.getRight() - 10.0f * s, pill.getHeight());
-            g.setColour (is4x ? juce::Colours::white : kSilkText);
+            g.setColour (is4x ? tSheen() : kSilkText);
             g.setFont (font (std::max (9.0f, 12.8f * s), Weight::semibold));
             g.drawFittedText ("MR COMPERO", titleRect.toNearestInt(), juce::Justification::centredRight, 1, 0.8f);
         }
@@ -1749,7 +1796,7 @@ namespace ms::app
         {
             const float y = chassis.getY() + static_cast<float> (row) * (chassis.getHeight() / 52.0f);
             const float alpha = ((row % 3 == 0) ? 0.032f : 0.015f);
-            g.setColour ((row % 2 == 0 ? juce::Colours::white : juce::Colours::black).withAlpha (alpha));
+            g.setColour ((row % 2 == 0 ? tSheen() : tShadow()).withAlpha (alpha));
             g.drawHorizontalLine (juce::roundToInt (y), chassis.getX(), chassis.getRight());
         }
 
@@ -1769,9 +1816,9 @@ namespace ms::app
         };
         for (const auto& sl : slots)
         {
-            g.setColour (juce::Colour (0xff050607));
+            g.setColour (tDeep());
             g.fillRoundedRectangle (sl, 2.5f * s);
-            g.setColour (juce::Colour (0xff3a404a).withAlpha (0.7f));
+            g.setColour (tCtrl().withAlpha (0.7f));
             g.drawRoundedRectangle (sl, 2.5f * s, std::max (0.8f, 1.0f * s));
         }
 
@@ -1794,7 +1841,7 @@ namespace ms::app
         const bool lit = stageActive && ! unitBypassed;
 
         // Outer recessed bezel
-        g.setColour (juce::Colour (0xff090a0c));
+        g.setColour (tDeep());
         g.fillRoundedRectangle (bounds, 6.0f * s);
 
         // Arched analog VU window clipped inside bezel
@@ -1900,25 +1947,25 @@ namespace ms::app
             const auto nBase = pivot.getPointOnCircumference (rArc * 0.25f, needleAngle);
             const auto nTip  = pivot.getPointOnCircumference (rArc + 2.0f * s, needleAngle);
 
-            g.setColour (juce::Colours::black.withAlpha (0.20f));
+            g.setColour (tShadow().withAlpha (0.20f));
             g.drawLine (nBase.x + 1.5f * s, nBase.y + 1.5f * s, nTip.x + 1.5f * s, nTip.y + 1.5f * s, std::max (1.2f, 1.7f * s));
-            g.setColour (juce::Colour (0xff141210));
+            g.setColour (colour::meterTrack);
             g.drawLine ({ nBase, nTip }, std::max (1.1f, 1.5f * s));
 
             // Pivot hood at bottom center
             const float hoodR = 11.0f * s;
-            g.setColour (juce::Colour (0xff191b1f));
+            g.setColour (tPanel());
             g.fillEllipse (glass.getCentreX() - hoodR, glass.getBottom() - hoodR * 0.55f, hoodR * 2.0f, hoodR * 1.4f);
 
             // Subtle top glass reflection sheen & inner top vignette
-            juce::ColourGradient topShadow (juce::Colours::black.withAlpha (0.35f), glass.getCentreX(), glass.getY(),
-                                            juce::Colours::transparentBlack, glass.getCentreX(), glass.getY() + 18.0f * s, false);
+            juce::ColourGradient topShadow (tShadow().withAlpha (0.35f), glass.getCentreX(), glass.getY(),
+                                            tClear(), glass.getCentreX(), glass.getY() + 18.0f * s, false);
             g.setGradientFill (topShadow);
             g.fillRect (glass.withHeight (20.0f * s));
         }
 
         // Crisp arched metallic bezel highlight
-        g.setColour (juce::Colour (0xff565d6a).withAlpha (0.75f));
+        g.setColour (tCtrlDown().withAlpha (0.75f));
         g.strokePath (arch, juce::PathStrokeType (std::max (0.9f, 1.2f * s)));
     }
 
@@ -2021,9 +2068,9 @@ namespace ms::app
             const bool extRouted = s2Ext && (sidechainChannel > 0);
             const bool extFallback = s2Ext && (sidechainChannel <= 0);
 
-            g.setColour (juce::Colour (0xff121418).withAlpha (alpha));
+            g.setColour (colour::meterTrack.withAlpha (alpha));
             g.fillRoundedRectangle (scPill, 4.0f * s);
-            g.setColour ((extRouted ? kExtAmber : (extFallback ? colour::warning : juce::Colour (0xff3c424d))).withAlpha (alpha * 0.85f));
+            g.setColour ((extRouted ? kExtAmber : (extFallback ? colour::warning : tCtrlHov())).withAlpha (alpha * 0.85f));
             g.drawRoundedRectangle (scPill, 4.0f * s, std::max (0.8f, 1.0f * s));
 
             // Key status LED dot
@@ -2066,7 +2113,7 @@ namespace ms::app
         const juce::String blendTxt = isS1 ? blendSummaryText (s1Vca, s1Fet, s1Opto)
                                            : blendSummaryText (s2Vca, s2Fet, s2Opto);
         const auto blendPill = scaledRectF (ox, oy, s, 713.0f, panelY + 158.0f, 98.0f, 18.0f);
-        g.setColour ((stageHasMode ? juce::Colour (0xff232830) : juce::Colour (0xff2d201c)).withAlpha (alpha));
+        g.setColour ((stageHasMode ? tRaised() : tPanel()).withAlpha (alpha));
         g.fillRoundedRectangle (blendPill, 3.5f * s);
         g.setColour ((stageHasMode ? kSilkDim : colour::warning).withAlpha (alpha * 0.75f));
         g.drawRoundedRectangle (blendPill, 3.5f * s, std::max (0.8f, 0.95f * s));
@@ -2087,7 +2134,7 @@ namespace ms::app
             const float ty = juce::jlimit (38.0f * s, static_cast<float> (getHeight()) - h - 8.0f, activeDragAnchor.y - 46.0f * s);
             const juce::Rectangle<float> tip (tx, ty, w, h);
 
-            g.setColour (juce::Colour (0xee101317));
+            g.setColour ((colour::meterTrack).withAlpha (0.93f));
             g.fillRoundedRectangle (tip, 4.0f * s);
             g.setColour (colour::accent);
             g.drawRoundedRectangle (tip, 4.0f * s, std::max (1.0f, 1.2f * s));

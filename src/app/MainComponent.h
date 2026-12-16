@@ -1,8 +1,11 @@
 #pragma once
 
 #include "Studio.h"
+#include "ThemeManager.h"
 
 #include <array>
+#include <string>
+#include <vector>
 
 #include "views/ArrangementView.h"
 #include "views/AssistantPanel.h"
@@ -60,11 +63,15 @@ namespace ms::app
         void quickPrompt();
         /** Switches the whole app to another look, live, and remembers it. */
         void setLook (const juce::String& id, bool remember = true);
+        /** Single-source live theme refresh across MainComponent, SetupWindow, all detached
+            built-in windows, and host frame ONLY on third-party plugin windows (UI-06). */
+        void broadcastLookChange();
         void showLookMenu();
-        /** The Looks window (ADR-0097): every look, make your own, the instrument icons. */
+        /** Opens Setup -> Appearance -> Theme Manager (retires legacy standalone Looks popover). */
         void showLooksWindow (juce::Component& anchor);
         /** Works out the user's look from its name and codes; false when they do not parse or pass. */
         bool setCustomLookFrom (const juce::String& name, const juce::String& codes, bool remember);
+        [[nodiscard]] ThemeManager& themes() noexcept { return *themeManager; }
         [[nodiscard]] Studio& getStudio() noexcept { return studio; }
 
         /** Headless screenshots of every dock view (used for docs and reviews). */
@@ -196,6 +203,8 @@ namespace ms::app
         juce::TooltipWindow tooltips { this, 600 };
         std::unique_ptr<juce::FileChooser> chooser;
         std::unique_ptr<juce::PropertiesFile> appSettings;
+        std::unique_ptr<ThemeManager> themeManager;
+        std::vector<std::string> lookMenuIds;   ///< immutable IDs mapped to View -> Look menu items (no index collisions)
 
         // Setup window (ADR-0057) and keeping its device choices.
         std::unique_ptr<SetupWindow> setupWindow;

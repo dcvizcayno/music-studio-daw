@@ -91,6 +91,17 @@ namespace ms::app
                 editor->setTopLeftPosition (0, barHeight);
             }
 
+            /** Updates ONLY the DAW-owned header bar and buttons; never touches the third-party editor (UI-06). */
+            void refreshHostFrameOnly()
+            {
+                for (auto* b : { &presetsButton, &saveButton, &storeButton, &swapButton })
+                {
+                    b->sendLookAndFeelChange();
+                    b->repaint();
+                }
+                repaint (0, 0, getWidth(), barHeight);
+            }
+
         private:
             void componentMovedOrResized (juce::Component&, bool, bool wasResized) override
             {
@@ -308,6 +319,19 @@ namespace ms::app
         auto& spare = spares();
         for (auto it = spare.begin(); it != spare.end();)
             it = std::find (alive.begin(), alive.end(), it->first) == alive.end() ? spare.erase (it) : std::next (it);
+    }
+
+    void refreshPluginWindowHostFrames()
+    {
+        auto& all = windows();
+        for (auto& [ptr, win] : all)
+        {
+            if (win == nullptr || ! win->isVisible())
+                continue;
+            win->setBackgroundColour (ui::colour::panel);
+            if (auto* frame = dynamic_cast<PluginFrame*> (win->getContentComponent()))
+                frame->refreshHostFrameOnly();
+        }
     }
 
     bool hasOpenPluginEditorForPath (const juce::String& normalizedPathKey)
