@@ -1,0 +1,679 @@
+name: Mr. Vocal Studio Desktop
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/vocal-studio/**'
+      - 'src/dsp/**'
+      - 'packaging/vocal-studio/**'
+      - 'tests/vocal-studio/**'
+      - 'CMakeLists.txt'
+      - 'cmake/GenerateMvsBuildId.cmake'
+      - 'tools/packaging/generate_mvs_manifest.mjs'
+      - '.github/workflows/vocal-studio-desktop.yml'
+  pull_request:
+    paths:
+      - 'src/vocal-studio/**'
+      - 'src/dsp/**'
+      - 'packaging/vocal-studio/**'
+      - 'tests/vocal-studio/**'
+      - 'CMakeLists.txt'
+      - 'cmake/GenerateMvsBuildId.cmake'
+      - 'tools/packaging/generate_mvs_manifest.mjs'
+      - '.github/workflows/vocal-studio-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vocal-studio-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CCACHE_VERSION: 4.14.4
+  CCACHE_WINDOWS_SHA256: e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e
+  PLUGINVAL_VERSION: 1.0.3
+
+jobs:
+  windows:
+    name: Windows x64 (Standalone + VST3)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Windows build tools (MSVC environment, ccache)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "$env:RUNNER_TEMP\ccache.zip"
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip "https://github.com/ccache/ccache/releases/download/v$env:CCACHE_VERSION/ccache-$env:CCACHE_VERSION-windows-x86_64.zip"
+          $have = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          if ($have -ne $env:CCACHE_WINDOWS_SHA256) { throw "ccache download checksum mismatch: $have" }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\ccache"
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\ccache\ccache-$env:CCACHE_VERSION-windows-x86_64"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "Visual Studio C++ tools not found" }
+          $before = @{}; Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$' -and $before[$matches[1]] -ne $matches[2]) {
+              Add-Content $env:GITHUB_ENV "$($matches[1])=$($matches[2])"
+            }
+          }
+
+      - name: Cache compiled objects
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.ccache
+          key: mvs-ccache-windows-${{ github.sha }}
+          restore-keys: mvs-ccache-windows-
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/_deps/*-src
+          key: mvs-deps-windows-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        shell: bash
+        run: |
+          set -euo pipefail
+          ccache_dir="$(cygpath -w "$HOME/.ccache")"
+          export CCACHE_DIR="$ccache_dir"
+          echo "CCACHE_DIR=$ccache_dir" >> "$GITHUB_ENV"
+          command -v ninja >/dev/null || choco install ninja --no-progress -y
+          ccache --max-size=2G
+          ccache --zero-stats
+          head_sha="${{ github.event.pull_request.head.sha || github.sha }}"
+          version="$(sed -nE 's/^set\(MVS_DESKTOP_VERSION "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' CMakeLists.txt | head -n 1)"
+          [[ -n "$version" ]] || version="1.0.0"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DMS_BUILD_DAW=OFF \
+            -DMS_BUILD_VOCAL_STUDIO_DESKTOP=ON \
+            -DMS_BUILD_TESTS=ON \
+            -DMS_LTO=OFF \
+            -DMS_BUILD_ID="${head_sha:0:7}" \
+            -DMS_BUILD_NUMBER="${GITHUB_RUN_NUMBER}" \
+            -DMS_BUILD_ATTEMPT="${GITHUB_RUN_ATTEMPT}" \
+            -DMS_BUILD_KIND="CI"
+          echo "MVS_VERSION=$version" >> "$GITHUB_ENV"
+          echo "MVS_BUILD_ID=${head_sha:0:7}" >> "$GITHUB_ENV"
+          echo "MVS_BUILD_NUMBER=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Run mvs_desktop_tests
+        run: ctest --test-dir build --build-config Release -R mvs_desktop_tests --output-on-failure
+
+      - name: Locate built artefacts and run standalone self-test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem -Path build/src/vocal-studio -Recurse -Filter "Mr. Vocal Studio.exe" -File | Select-Object -First 1
+          if (-not $exe) { throw "Built standalone executable 'Mr. Vocal Studio.exe' not found under build/src/vocal-studio" }
+          $vst3 = Get-ChildItem -Path build/src/vocal-studio -Recurse -Filter "Mr. Vocal Studio.vst3" -Directory | Select-Object -First 1
+          if (-not $vst3) { throw "Built VST3 bundle 'Mr. Vocal Studio.vst3' not found under build/src/vocal-studio" }
+
+          Write-Host "Standalone EXE: $($exe.FullName)"
+          Write-Host "VST3 Bundle:    $($vst3.FullName)"
+          Add-Content $env:GITHUB_ENV "MVS_WIN_EXE=$($exe.FullName)"
+          Add-Content $env:GITHUB_ENV "MVS_WIN_VST3=$($vst3.FullName)"
+
+          & $exe.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw "Standalone --version exited with $LASTEXITCODE" }
+
+          & $exe.FullName --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Standalone --self-test exited with $LASTEXITCODE" }
+
+      - name: Validate VST3 with Tracktion pluginval (strictness 5)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pvZip = "$env:RUNNER_TEMP\pluginval_Windows.zip"
+          $pvDir = "$env:RUNNER_TEMP\pluginval"
+          Invoke-WebRequest -UseBasicParsing -OutFile $pvZip "https://github.com/Tracktion/pluginval/releases/download/v$env:PLUGINVAL_VERSION/pluginval_Windows.zip"
+          Expand-Archive -Path $pvZip -DestinationPath $pvDir -Force
+          $pvExe = Get-ChildItem -Path $pvDir -Recurse -Filter "pluginval.exe" -File | Select-Object -First 1
+          if (-not $pvExe) { throw "pluginval.exe not found in archive" }
+
+          & $pvExe.FullName --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$env:MVS_WIN_VST3"
+          if ($LASTEXITCODE -ne 0) { throw "pluginval strictness 5 failed for VST3 (exit $LASTEXITCODE)" }
+
+      - name: Stage files and sign EXE + VST3 (Authenticode)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageStandalone = Join-Path (Get-Location) "stage/windows/standalone"
+          $stageVst3 = Join-Path (Get-Location) "stage/windows/vst3"
+          $stageLic = Join-Path (Get-Location) "stage/windows/Licences"
+          New-Item -ItemType Directory -Force $stageStandalone, $stageVst3, $stageLic, "package" | Out-Null
+
+          Copy-Item -LiteralPath "LICENSE" -Destination (Join-Path $stageLic "LICENSE.txt") -Force
+          Copy-Item -LiteralPath "THIRD_PARTY_NOTICES.md" -Destination (Join-Path $stageLic "THIRD_PARTY_NOTICES.md") -Force
+
+          Copy-Item -LiteralPath $env:MVS_WIN_EXE -Destination (Join-Path $stageStandalone "Mr. Vocal Studio.exe") -Force
+          Copy-Item -Recurse -Force $stageLic (Join-Path $stageStandalone "Licences")
+
+          $stagedVst3Bundle = Join-Path $stageVst3 "Mr. Vocal Studio.vst3"
+          Copy-Item -Recurse -Force $env:MVS_WIN_VST3 $stagedVst3Bundle
+          $vst3LicDest = Join-Path $stagedVst3Bundle "Contents\Resources\Licences"
+          New-Item -ItemType Directory -Force $vst3LicDest | Out-Null
+          Copy-Item -Recurse -Force "$stageLic\*" $vst3LicDest
+
+          $hasCert = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
+          $hasPass = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)
+          if (-not ($hasCert -and $hasPass)) {
+            Write-Host "::warning::UNSIGNED_QA Windows build: WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD secrets are not configured."
+            Add-Content $env:GITHUB_ENV "MVS_WIN_SIGNED=false"
+            exit 0
+          }
+
+          $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+          if (-not $signtool) {
+            $kits = @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object { $v = $null; if ([version]::TryParse($_.Directory.Parent.Name, [ref]$v)) { $v } else { [version]'0.0.0.0' } } -Descending)
+            if ($kits.Count -gt 0) { $signtool = $kits[0].FullName }
+          }
+          if (-not $signtool) { throw "signtool.exe not found" }
+
+          $pfxPath = Join-Path $env:RUNNER_TEMP "mvs-codesign-$([guid]::NewGuid().ToString('N')).pfx"
+          $pfxBytes = $null
+          try {
+            $pfxBytes = [Convert]::FromBase64String(($env:WINDOWS_CERT_PFX_BASE64 -replace '\s', ''))
+            [System.IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
+            [Array]::Clear($pfxBytes, 0, $pfxBytes.Length)
+            $pfxBytes = $null
+
+            $targets = @(
+              (Join-Path $stageStandalone "Mr. Vocal Studio.exe"),
+              (Join-Path $stagedVst3Bundle "Contents\x86_64-win\Mr. Vocal Studio.vst3")
+            )
+            foreach ($target in $targets) {
+              if (-not (Test-Path -LiteralPath $target)) { throw "Sign target missing: $target" }
+              $signed = $false
+              for ($attempt = 1; $attempt -le 3; $attempt++) {
+                & $signtool sign /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /d "Mr. Vocal Studio" $target
+                if ($LASTEXITCODE -eq 0) { $signed = $true; break }
+                if ($attempt -lt 3) { Start-Sleep -Seconds 5 }
+              }
+              if (-not $signed) { throw "signtool sign failed for $target" }
+              & $signtool verify /pa /v $target
+              if ($LASTEXITCODE -ne 0) { throw "signtool verify failed for $target" }
+            }
+            Add-Content $env:GITHUB_ENV "MVS_WIN_SIGNED=true"
+          } finally {
+            if ($null -ne $pfxBytes) { [Array]::Clear($pfxBytes, 0, $pfxBytes.Length) }
+            if (Test-Path -LiteralPath $pfxPath) {
+              Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Build and sign Inno Setup installer
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+
+          $baseName = if ($env:MVS_WIN_SIGNED -eq 'true') {
+            "MrVocalStudio-Desktop-$env:MVS_VERSION-Windows-x64-Setup"
+          } else {
+            "MrVocalStudio-Desktop-$env:MVS_VERSION-Windows-x64-Setup-UNSIGNED_QA"
+          }
+
+          & $iscc `
+            "/DAppVersion=$env:MVS_VERSION" `
+            "/DBuildNumber=$env:MVS_BUILD_NUMBER" `
+            "/DBuildId=$env:MVS_BUILD_ID" `
+            "/DStandaloneSourceDir=$((Resolve-Path 'stage/windows/standalone').Path)" `
+            "/DVst3SourceDir=$((Resolve-Path 'stage/windows/vst3/Mr. Vocal Studio.vst3').Path)" `
+            "/DLicencesDir=$((Resolve-Path 'stage/windows/Licences').Path)" `
+            "/DOutputDir=$((Resolve-Path 'package').Path)" `
+            "/DOutputBaseFilename=$baseName" `
+            packaging/vocal-studio/windows/MrVocalStudio.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed (exit $LASTEXITCODE)" }
+
+          $installerPath = Join-Path (Resolve-Path 'package').Path "$baseName.exe"
+          if (-not (Test-Path -LiteralPath $installerPath)) { throw "Installer not created: $installerPath" }
+          Add-Content $env:GITHUB_ENV "MVS_WIN_INSTALLER=$installerPath"
+
+          if ($env:MVS_WIN_SIGNED -eq 'true') {
+            $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+            if (-not $signtool) {
+              $kits = @(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                Sort-Object { $v = $null; if ([version]::TryParse($_.Directory.Parent.Name, [ref]$v)) { $v } else { [version]'0.0.0.0' } } -Descending)
+              if ($kits.Count -gt 0) { $signtool = $kits[0].FullName }
+            }
+            $pfxPath = Join-Path $env:RUNNER_TEMP "mvs-setup-sign-$([guid]::NewGuid().ToString('N')).pfx"
+            try {
+              $pfxBytes = [Convert]::FromBase64String(($env:WINDOWS_CERT_PFX_BASE64 -replace '\s', ''))
+              [System.IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
+              [Array]::Clear($pfxBytes, 0, $pfxBytes.Length)
+              $signed = $false
+              for ($attempt = 1; $attempt -le 3; $attempt++) {
+                & $signtool sign /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /d "Mr. Vocal Studio Setup" $installerPath
+                if ($LASTEXITCODE -eq 0) { $signed = $true; break }
+                if ($attempt -lt 3) { Start-Sleep -Seconds 5 }
+              }
+              if (-not $signed) { throw "signtool sign failed for installer" }
+              & $signtool verify /pa /v $installerPath
+              if ($LASTEXITCODE -ne 0) { throw "signtool verify failed for installer" }
+            } finally {
+              if (Test-Path -LiteralPath $pfxPath) { Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue }
+            }
+          }
+
+      - name: Test all 3 Windows component install/uninstall combinations
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = $env:MVS_WIN_INSTALLER
+          $appDir = "$env:ProgramFiles\Danyel OZ\Mr. Vocal Studio"
+          $appExe = "$appDir\Mr. Vocal Studio.exe"
+          $appLic = "$appDir\Licences\LICENSE.txt"
+          $vst3Dir = "$env:CommonProgramFiles\VST3\Mr. Vocal Studio.vst3"
+          $vst3Bin = "$vst3Dir\Contents\x86_64-win\Mr. Vocal Studio.vst3"
+          $vst3Lic = "$vst3Dir\Contents\Resources\Licences\LICENSE.txt"
+          $userDataDir = "$env:APPDATA\Danyel OZ\Mr. Vocal Studio"
+          $sentinel = "$userDataDir\ci-user-data-sentinel.txt"
+
+          New-Item -ItemType Directory -Force $userDataDir | Out-Null
+          Set-Content -Path $sentinel -Value "preserve-me"
+
+          $combos = @(
+            @{ Name = 'standalone'; WantApp = $true;  WantVst3 = $false },
+            @{ Name = 'vst3';       WantApp = $false; WantVst3 = $true  },
+            @{ Name = 'standalone,vst3'; WantApp = $true; WantVst3 = $true }
+          )
+
+          try {
+            foreach ($combo in $combos) {
+              Write-Host "=== Testing Windows installer /COMPONENTS=$($combo.Name) ==="
+              $proc = Start-Process -Wait -PassThru -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/COMPONENTS=$($combo.Name)"
+              if ($proc.ExitCode -ne 0) { throw "Install failed for $($combo.Name) with exit $($proc.ExitCode)" }
+
+              $hasApp = Test-Path -LiteralPath $appExe
+              $hasVst3 = Test-Path -LiteralPath $vst3Bin
+              if ($hasApp -ne $combo.WantApp) { throw "Component $($combo.Name): expected standalone=$($combo.WantApp), got $hasApp" }
+              if ($hasVst3 -ne $combo.WantVst3) { throw "Component $($combo.Name): expected vst3=$($combo.WantVst3), got $hasVst3" }
+
+              if ($combo.WantApp) {
+                if (-not (Test-Path -LiteralPath $appLic)) { throw "Missing standalone LICENSE.txt" }
+                & $appExe --version
+                if ($LASTEXITCODE -ne 0) { throw "Installed standalone --version failed (exit $LASTEXITCODE)" }
+              }
+              if ($combo.WantVst3) {
+                if (-not (Test-Path -LiteralPath $vst3Lic)) { throw "Missing VST3 LICENSE.txt" }
+              }
+
+              $unins = Join-Path $appDir "unins000.exe"
+              if (-not (Test-Path -LiteralPath $unins)) { throw "Uninstaller missing at $unins" }
+              $uproc = Start-Process -Wait -PassThru -FilePath $unins -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+              if ($uproc.ExitCode -ne 0) { throw "Uninstall failed for $($combo.Name) with exit $($uproc.ExitCode)" }
+              Start-Sleep -Seconds 3
+
+              if (Test-Path -LiteralPath $appExe) { throw "Uninstall left $appExe behind" }
+              if (Test-Path -LiteralPath $vst3Bin) { throw "Uninstall left $vst3Bin behind" }
+              if (-not (Test-Path -LiteralPath $sentinel)) { throw "Uninstall removed user data sentinel at $sentinel!" }
+            }
+          } finally {
+            Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Generate component manifest and SHA-256 checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = $env:MVS_WIN_INSTALLER
+          $installerName = [System.IO.Path]::GetFileName($installer)
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLower()
+          Set-Content -NoNewline -Path "$installer.sha256" -Value "$hash  $installerName`n"
+
+          node tools/packaging/generate_mvs_manifest.mjs `
+            --output "package/mvs-manifest-windows-x64.json" `
+            --version "$env:MVS_VERSION" `
+            --build-number "$env:MVS_BUILD_NUMBER" `
+            --commit "$env:MVS_BUILD_ID" `
+            --platform windows `
+            --arch x64 `
+            --signed "$env:MVS_WIN_SIGNED" `
+            --artifact "$installer" `
+            --component "standalone|Mr. Vocal Studio Standalone App|%ProgramFiles%\Danyel OZ\Mr. Vocal Studio|stage/windows/standalone" `
+            --component "vst3|Mr. Vocal Studio VST3 Plug-in (64-bit)|%CommonProgramFiles%\VST3\Mr. Vocal Studio.vst3|stage/windows/vst3/Mr. Vocal Studio.vst3"
+          if ($LASTEXITCODE -ne 0) { throw "Manifest generation failed" }
+
+      - name: Upload Windows artefacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: MrVocalStudio-Desktop-Windows-x64
+          path: package/
+          retention-days: 14
+
+  macos:
+    name: macOS Universal 2 (Standalone + VST3 + AU)
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install macOS dependencies
+        run: brew install ninja ccache
+
+      - name: Cache compiled objects
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.ccache
+          key: mvs-ccache-macos-universal2-${{ github.sha }}
+          restore-keys: mvs-ccache-macos-universal2-
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/_deps/*-src
+          key: mvs-deps-macos-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure (Universal 2, minos 11.0)
+        run: |
+          set -euo pipefail
+          export CCACHE_DIR="$HOME/.ccache"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
+          ccache --max-size=2G
+          ccache --zero-stats
+          head_sha="${{ github.event.pull_request.head.sha || github.sha }}"
+          version="$(sed -nE 's/^set\(MVS_DESKTOP_VERSION "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' CMakeLists.txt | head -n 1)"
+          [[ -n "$version" ]] || version="1.0.0"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DMS_BUILD_DAW=OFF \
+            -DMS_BUILD_VOCAL_STUDIO_DESKTOP=ON \
+            -DMS_BUILD_TESTS=ON \
+            -DMS_LTO=OFF \
+            -DMS_BUILD_ID="${head_sha:0:7}" \
+            -DMS_BUILD_NUMBER="${GITHUB_RUN_NUMBER}" \
+            -DMS_BUILD_ATTEMPT="${GITHUB_RUN_ATTEMPT}" \
+            -DMS_BUILD_KIND="CI"
+          echo "MVS_VERSION=$version" >> "$GITHUB_ENV"
+          echo "MVS_BUILD_ID=${head_sha:0:7}" >> "$GITHUB_ENV"
+          echo "MVS_BUILD_NUMBER=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Run mvs_desktop_tests
+        run: ctest --test-dir build --build-config Release -R mvs_desktop_tests --output-on-failure
+
+      - name: Locate bundles, verify Universal 2 + minos 11.0, and run self-test
+        run: |
+          set -euo pipefail
+          app="$(find build/src/vocal-studio -maxdepth 6 -type d -name 'Mr. Vocal Studio.app' | head -n 1)"
+          vst3="$(find build/src/vocal-studio -maxdepth 6 -type d -name 'Mr. Vocal Studio.vst3' | head -n 1)"
+          au="$(find build/src/vocal-studio -maxdepth 6 -type d -name 'Mr. Vocal Studio.component' | head -n 1)"
+
+          [[ -d "$app" ]] || { echo "Missing Mr. Vocal Studio.app"; exit 1; }
+          [[ -d "$vst3" ]] || { echo "Missing Mr. Vocal Studio.vst3"; exit 1; }
+          [[ -d "$au" ]] || { echo "Missing Mr. Vocal Studio.component"; exit 1; }
+
+          echo "MVS_MAC_APP=$app" >> "$GITHUB_ENV"
+          echo "MVS_MAC_VST3=$vst3" >> "$GITHUB_ENV"
+          echo "MVS_MAC_AU=$au" >> "$GITHUB_ENV"
+
+          for bundle in "$app" "$vst3" "$au"; do
+            exec_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")"
+            bin="$bundle/Contents/MacOS/$exec_name"
+            lipo_out="$(lipo -info "$bin")"
+            echo "$bundle: $lipo_out"
+            grep -q 'arm64' <<<"$lipo_out"
+            grep -q 'x86_64' <<<"$lipo_out"
+            minos_count=0
+            while IFS= read -r m; do
+              [[ -z "$m" ]] && continue
+              minos_count=$((minos_count + 1))
+              test "$m" = "11.0" || { echo "$bundle minos is $m, expected 11.0"; exit 1; }
+            done < <(vtool -show-build "$bin" | awk '/minos/ {print $2}')
+            test "$minos_count" -ge 2 || { echo "$bundle expected 2 minos slices, got $minos_count"; exit 1; }
+          done
+
+          "$app/Contents/MacOS/Mr. Vocal Studio" --version
+          "$app/Contents/MacOS/Mr. Vocal Studio" --self-test
+
+      - name: Validate AU with auval (aumf Mvst Dnoz)
+        run: |
+          set -euo pipefail
+          au_stage="$HOME/Library/Audio/Plug-Ins/Components/Mr. Vocal Studio.component"
+          cleanup_au() {
+            rm -rf "$au_stage" || true
+          }
+          trap cleanup_au EXIT
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          rm -rf "$au_stage"
+          ditto "$MVS_MAC_AU" "$au_stage"
+          codesign --force --deep --sign - "$au_stage"
+          killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+          sleep 1
+          auval -v aumf Mvst Dnoz
+
+      - name: Validate VST3 and AU with Tracktion pluginval (strictness 5)
+        run: |
+          set -euo pipefail
+          pv_zip="$RUNNER_TEMP/pluginval_macOS.zip"
+          pv_dir="$RUNNER_TEMP/pluginval"
+          curl -fsSL -o "$pv_zip" "https://github.com/Tracktion/pluginval/releases/download/v${PLUGINVAL_VERSION}/pluginval_macOS.zip"
+          mkdir -p "$pv_dir"
+          unzip -q -o "$pv_zip" -d "$pv_dir"
+          pv_bin="$pv_dir/pluginval.app/Contents/MacOS/pluginval"
+          chmod +x "$pv_bin"
+          "$pv_bin" --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$MVS_MAC_VST3"
+          "$pv_bin" --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$MVS_MAC_AU"
+
+      - name: Build Universal 2 selectable PKG (secret-gated signing + notarization)
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_INSTALLER_CERT_P12_BASE64: ${{ secrets.APPLE_INSTALLER_CERT_P12_BASE64 }}
+          APPLE_INSTALLER_CERT_PASSWORD: ${{ secrets.APPLE_INSTALLER_CERT_PASSWORD }}
+          APPLE_INSTALLER_IDENTITY: ${{ secrets.APPLE_INSTALLER_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          signing_tmp=""
+          keychain_path=""
+          existing_keychains=()
+          cleanup_signing() {
+            if [[ -n "$keychain_path" ]]; then
+              security delete-keychain "$keychain_path" >/dev/null 2>&1 || true
+            fi
+            if [[ ${#existing_keychains[@]} -gt 0 ]]; then
+              security list-keychains -d user -s "${existing_keychains[@]}" >/dev/null 2>&1 || true
+            fi
+            if [[ -n "$signing_tmp" && -d "$signing_tmp" ]]; then
+              rm -rf "$signing_tmp" || true
+            fi
+          }
+          trap cleanup_signing EXIT
+
+          signed_flag="false"
+          if [[ -n "${APPLE_CERT_P12_BASE64:-}" && -n "${APPLE_CERT_PASSWORD:-}" && -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            signing_tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/mvs-mac-sign.XXXXXX")"
+            keychain_path="$signing_tmp/signing.keychain-db"
+            keychain_pass="$(openssl rand -base64 32)"
+            while IFS= read -r kc; do
+              kc="${kc#\"}"
+              kc="${kc%\"}"
+              [[ -n "$kc" ]] && existing_keychains+=("$kc")
+            done < <(security list-keychains -d user | sed 's/^[[:space:]]*//')
+
+            security create-keychain -p "$keychain_pass" "$keychain_path"
+            security set-keychain-settings -lut 21600 "$keychain_path"
+            security unlock-keychain -p "$keychain_pass" "$keychain_path"
+            security list-keychains -d user -s "$keychain_path" "${existing_keychains[@]}"
+
+            printf '%s' "$APPLE_CERT_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$signing_tmp/app.p12"
+            security import "$signing_tmp/app.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+            rm -f "$signing_tmp/app.p12"
+
+            if [[ -n "${APPLE_INSTALLER_CERT_P12_BASE64:-}" && -n "${APPLE_INSTALLER_CERT_PASSWORD:-}" ]]; then
+              printf '%s' "$APPLE_INSTALLER_CERT_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$signing_tmp/installer.p12"
+              security import "$signing_tmp/installer.p12" -P "$APPLE_INSTALLER_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+              rm -f "$signing_tmp/installer.p12"
+            fi
+
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain_path"
+            export APPLE_KEYCHAIN_PATH="$keychain_path"
+            if [[ -n "${APPLE_INSTALLER_IDENTITY:-}" ]]; then
+              signed_flag="true"
+            fi
+          else
+            echo "::warning::UNSIGNED_QA macOS build: Apple Developer ID signing secrets are not configured."
+          fi
+
+          bash packaging/vocal-studio/macos/build_pkg.sh \
+            --app "$MVS_MAC_APP" \
+            --vst3 "$MVS_MAC_VST3" \
+            --au "$MVS_MAC_AU" \
+            --version "$MVS_VERSION" \
+            --output-dir package
+
+          pkg_path="$(find package -maxdepth 1 -name 'MrVocalStudio-Desktop-*.pkg' | head -n 1)"
+          [[ -f "$pkg_path" ]] || { echo "Built PKG not found in package/"; exit 1; }
+          echo "MVS_MAC_PKG=$pkg_path" >> "$GITHUB_ENV"
+          echo "MVS_MAC_SIGNED=$signed_flag" >> "$GITHUB_ENV"
+
+      - name: Test all 7 macOS component install combinations and uninstall.sh
+        run: |
+          set -euo pipefail
+          user_data_dir="$HOME/Library/Application Support/Danyel OZ/Mr. Vocal Studio"
+          sentinel="$user_data_dir/ci-user-data-sentinel.txt"
+          mkdir -p "$user_data_dir"
+          printf 'preserve-me\n' > "$sentinel"
+
+          cleanup_sentinel() {
+            rm -f "$sentinel" || true
+          }
+          trap cleanup_sentinel EXIT
+
+          # All 7 non-empty combinations of (app, vst3, au)
+          combos=(
+            "1 0 0"
+            "0 1 0"
+            "0 0 1"
+            "1 1 0"
+            "1 0 1"
+            "0 1 1"
+            "1 1 1"
+          )
+
+          for combo in "${combos[@]}"; do
+            read -r want_app want_vst3 want_au <<<"$combo"
+            echo "=== Testing macOS PKG choice combination: app=$want_app vst3=$want_vst3 au=$want_au ==="
+
+            choice_xml="$RUNNER_TEMP/choices_${want_app}_${want_vst3}_${want_au}.plist"
+            cat > "$choice_xml" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <array>
+            <dict>
+              <key>choiceIdentifier</key><string>choice_app</string>
+              <key>choiceAttribute</key><string>selected</string>
+              <key>attributeSetting</key><integer>${want_app}</integer>
+            </dict>
+            <dict>
+              <key>choiceIdentifier</key><string>choice_vst3</string>
+              <key>choiceAttribute</key><string>selected</string>
+              <key>attributeSetting</key><integer>${want_vst3}</integer>
+            </dict>
+            <dict>
+              <key>choiceIdentifier</key><string>choice_au</string>
+              <key>choiceAttribute</key><string>selected</string>
+              <key>attributeSetting</key><integer>${want_au}</integer>
+            </dict>
+          </array>
+          </plist>
+          EOF
+
+            sudo installer -pkg "$MVS_MAC_PKG" -target / -applyChoiceChangesXML "$choice_xml"
+
+            check_bundle() {
+              local want="$1"
+              local path="$2"
+              local receipt="$3"
+              if [[ "$want" == "1" ]]; then
+                test -d "$path" || { echo "Expected bundle missing: $path"; exit 1; }
+                test -s "$path/Contents/Resources/Licences/LICENSE.txt" || { echo "Missing LICENSE.txt in $path"; exit 1; }
+                pkgutil --pkg-info "$receipt" >/dev/null || { echo "Missing receipt: $receipt"; exit 1; }
+              else
+                test ! -e "$path" || { echo "Unexpected bundle installed: $path"; exit 1; }
+                if pkgutil --pkg-info "$receipt" >/dev/null 2>&1; then
+                  echo "Unexpected receipt installed: $receipt"
+                  exit 1
+                fi
+              fi
+            }
+
+            check_bundle "$want_app" "/Applications/Mr. Vocal Studio.app" "com.danyeloz.mrvocalstudio.pkg.app"
+            check_bundle "$want_vst3" "/Library/Audio/Plug-Ins/VST3/Mr. Vocal Studio.vst3" "com.danyeloz.mrvocalstudio.pkg.vst3"
+            check_bundle "$want_au" "/Library/Audio/Plug-Ins/Components/Mr. Vocal Studio.component" "com.danyeloz.mrvocalstudio.pkg.au"
+
+            if [[ "$want_app" == "1" ]]; then
+              "/Applications/Mr. Vocal Studio.app/Contents/MacOS/Mr. Vocal Studio" --version
+            fi
+
+            sudo bash packaging/vocal-studio/macos/uninstall.sh --yes
+            test ! -e "/Applications/Mr. Vocal Studio.app"
+            test ! -e "/Library/Audio/Plug-Ins/VST3/Mr. Vocal Studio.vst3"
+            test ! -e "/Library/Audio/Plug-Ins/Components/Mr. Vocal Studio.component"
+            test -f "$sentinel" || { echo "uninstall.sh removed user data sentinel!"; exit 1; }
+          done
+
+      - name: Generate component manifest
+        run: |
+          set -euo pipefail
+          # Stage licences into temporary copies for manifest hashing
+          manifest_stage="$RUNNER_TEMP/mvs-manifest-stage"
+          rm -rf "$manifest_stage"
+          mkdir -p "$manifest_stage"
+          ditto "$MVS_MAC_APP" "$manifest_stage/Mr. Vocal Studio.app"
+          ditto "$MVS_MAC_VST3" "$manifest_stage/Mr. Vocal Studio.vst3"
+          ditto "$MVS_MAC_AU" "$manifest_stage/Mr. Vocal Studio.component"
+          for b in "Mr. Vocal Studio.app" "Mr. Vocal Studio.vst3" "Mr. Vocal Studio.component"; do
+            mkdir -p "$manifest_stage/$b/Contents/Resources/Licences"
+            cp -f LICENSE "$manifest_stage/$b/Contents/Resources/Licences/LICENSE.txt"
+            cp -f THIRD_PARTY_NOTICES.md "$manifest_stage/$b/Contents/Resources/Licences/THIRD_PARTY_NOTICES.md"
+          done
+
+          node tools/packaging/generate_mvs_manifest.mjs \
+            --output "package/mvs-manifest-macos-universal2.json" \
+            --version "$MVS_VERSION" \
+            --build-number "$MVS_BUILD_NUMBER" \
+            --commit "$MVS_BUILD_ID" \
+            --platform macos \
+            --arch universal2 \
+            --signed "$MVS_MAC_SIGNED" \
+            --artifact "$MVS_MAC_PKG" \
+            --component "app|Mr. Vocal Studio Standalone App|/Applications/Mr. Vocal Studio.app|$manifest_stage/Mr. Vocal Studio.app" \
+            --component "vst3|Mr. Vocal Studio VST3 Plug-in|/Library/Audio/Plug-Ins/VST3/Mr. Vocal Studio.vst3|$manifest_stage/Mr. Vocal Studio.vst3" \
+            --component "au|Mr. Vocal Studio Audio Unit (AU) Plug-in|/Library/Audio/Plug-Ins/Components/Mr. Vocal Studio.component|$manifest_stage/Mr. Vocal Studio.component"
+
+      - name: Upload macOS artefacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: MrVocalStudio-Desktop-macOS-Universal2
+          path: package/
+          retention-days: 14

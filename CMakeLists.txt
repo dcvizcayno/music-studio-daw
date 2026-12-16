@@ -20,21 +20,32 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(MS_BUILD_TESTS "Build unit and engine tests" ON)
+option(MS_BUILD_DAW "Build Mr Music Studio DAW and its engine/app targets" ON)
+option(MS_BUILD_VOCAL_STUDIO_DESKTOP "Build Mr. Vocal Studio Desktop Edition (Standalone + VST3/AU)" ON)
+set(MVS_DESKTOP_VERSION "1.0.0" CACHE STRING "Mr. Vocal Studio Desktop Edition semantic version")
 
 include(cmake/Warnings.cmake)
 include(cmake/Dependencies.cmake)
-include(cmake/JuceShared.cmake)
-include(cmake/Sounds.cmake)
 
 add_subdirectory(src/core)
 add_subdirectory(src/model)
 add_subdirectory(src/dsp)
-add_subdirectory(src/engine-api)
-add_subdirectory(src/engine-juce)
-add_subdirectory(src/assistant)
 
-# The app folder also defines ms_songfile, which the tests use.
-add_subdirectory(src/app)
+if(MS_BUILD_DAW)
+    include(cmake/JuceShared.cmake)
+    include(cmake/Sounds.cmake)
+
+    add_subdirectory(src/engine-api)
+    add_subdirectory(src/engine-juce)
+    add_subdirectory(src/assistant)
+
+    # The app folder also defines ms_songfile, which the tests use.
+    add_subdirectory(src/app)
+endif()
+
+if(MS_BUILD_VOCAL_STUDIO_DESKTOP)
+    add_subdirectory(src/vocal-studio)
+endif()
 
 if(MS_BUILD_TESTS)
     enable_testing()

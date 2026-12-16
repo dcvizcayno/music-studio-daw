@@ -54,6 +54,7 @@ add_executable(ms_model_tests
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_model_tests)
 
+if(MS_BUILD_DAW)
 add_executable(ms_songfile_tests
     app/ProjectFileTests.cpp
     app/SessionRecoveryTests.cpp
@@ -113,6 +114,7 @@ add_executable(ms_assistant_tests
     assistant/LocalModelTests.cpp)
 target_link_libraries(ms_assistant_tests PRIVATE ms_assistant Catch2::Catch2WithMain)
 catch_discover_tests(ms_assistant_tests)
+endif()
 
 add_executable(ms_dsp_tests
     dsp/ChannelStripTests.cpp
@@ -168,6 +170,7 @@ add_executable(ms_dsp_tests
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 catch_discover_tests(ms_dsp_tests)
 
+if(MS_BUILD_DAW)
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
 add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp)
 target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools ms_songfile ms_audioedit Catch2::Catch2WithMain)
@@ -221,3 +224,43 @@ if(MS_GM_SOUNDFONT)
     target_compile_definitions(ms_qa_tests PRIVATE MS_TEST_SOUNDFONT="${MS_GM_SOUNDFONT}")
 endif()
 catch_discover_tests(ms_qa_tests)
+endif()
+
+if(MS_BUILD_VOCAL_STUDIO_DESKTOP)
+    set(_mvs_dir "${PROJECT_SOURCE_DIR}/src/vocal-studio")
+    add_executable(mvs_desktop_tests
+        vocal-studio/MvsDesktopTests.cpp
+        "${_mvs_dir}/editor/MvsTheme.cpp"
+        "${_mvs_dir}/editor/MvsEditorComponent.cpp"
+        "${_mvs_dir}/plugin/MvsPluginProcessor.cpp"
+        "${_mvs_dir}/plugin/MvsPluginEditor.cpp"
+        "${_mvs_dir}/standalone/MvsStandaloneEngine.cpp")
+    target_include_directories(mvs_desktop_tests PRIVATE
+        "${_mvs_dir}/core"
+        "${_mvs_dir}/editor"
+        "${_mvs_dir}/plugin"
+        "${_mvs_dir}/standalone")
+    target_compile_definitions(mvs_desktop_tests PRIVATE
+        JUCE_STANDALONE_APPLICATION=0
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_ASIO=0
+        MVS_MANIFEST_PATH="${PROJECT_SOURCE_DIR}/resources/manifests/mr_vocal_studio_desktop_manifest.json")
+    target_link_libraries(mvs_desktop_tests PRIVATE
+        mvs_core
+        mvs_resources
+        ms_dsp
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_audio_devices
+        juce::juce_audio_formats
+        juce::juce_audio_basics
+        juce::juce_gui_extra
+        juce::juce_gui_basics
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+        Catch2::Catch2WithMain)
+    catch_discover_tests(mvs_desktop_tests)
+endif()
