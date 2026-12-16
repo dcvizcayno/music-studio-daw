@@ -1846,7 +1846,7 @@ namespace ms::app
             g.setFont (font (type::caption));
             const juce::String pInfo = snap.lastPublishError.isNotEmpty()
                 ? snap.lastPublishError
-                : (snap.publishEnabled ? ("Publishing gen " + juce::String (snap.lastPublishedGeneration) + " to " + snap.publishFolder.getFullPathName())
+                : (snap.publishEnabled ? ("Publishing gen " + juce::String (static_cast<juce::int64> (snap.lastPublishedGeneration)) + " to " + snap.publishFolder.getFullPathName())
                                        : "Off by default. Excludes previews, drafts, paths and credentials.");
             g.drawText (pInfo, pt, juce::Justification::centredLeft, true);
         }

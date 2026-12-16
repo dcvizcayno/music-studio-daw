@@ -138,10 +138,18 @@ namespace ms::app
         if (target.isSymbolicLink())
             return false;
         std::error_code ec;
+       #if JUCE_WINDOWS
         const auto canonRoot = std::filesystem::weakly_canonical (std::filesystem::path (managedDir.getFullPathName().toWideCharPointer()), ec);
+       #else
+        const auto canonRoot = std::filesystem::weakly_canonical (std::filesystem::path (managedDir.getFullPathName().toRawUTF8()), ec);
+       #endif
         if (ec)
             return false;
+       #if JUCE_WINDOWS
         const auto canonTarget = std::filesystem::weakly_canonical (std::filesystem::path (target.getFullPathName().toWideCharPointer()), ec);
+       #else
+        const auto canonTarget = std::filesystem::weakly_canonical (std::filesystem::path (target.getFullPathName().toRawUTF8()), ec);
+       #endif
         if (ec)
             return false;
         auto rootIt = canonRoot.begin();
@@ -202,7 +210,7 @@ namespace ms::app
             for (const auto& v : *sup)
                 if (v.isString())
                     index.suppressedExternalHashes.insert (v.toString().toStdString());
-        index.publishGeneration = static_cast<std::int64_t> (obj->getProperty ("publishGeneration"));
+        index.publishGeneration = static_cast<std::int64_t> (static_cast<juce::int64> (obj->getProperty ("publishGeneration")));
     }
 
     bool ThemeManager::saveIndex() const
@@ -233,7 +241,7 @@ namespace ms::app
             sup.add (juce::String::fromUTF8 (h.c_str()));
         root->setProperty ("suppressedExternalHashes", sup);
 
-        root->setProperty ("publishGeneration", index.publishGeneration);
+        root->setProperty ("publishGeneration", static_cast<juce::int64> (index.publishGeneration));
 
         const auto json = juce::JSON::toString (juce::var (root.release()), false).toStdString();
         juce::String err;
@@ -1126,7 +1134,7 @@ namespace ms::app
         const auto restoredId = lastTrashedId;
         state.canUndoTrash = false;
         state.lastTrashedName.clear();
-        lastTrashedFile = {};
+        lastTrashedFile = juce::File();
         lastTrashedId.clear();
 
         scanUserDirectory (false);
@@ -1580,7 +1588,7 @@ namespace ms::app
 
     void ThemeManager::stopPublishing()
     {
-        (void) setPublishConfig (false, {});
+        (void) setPublishConfig (false, juce::File());
     }
 
     ThemeManager::OperationResult ThemeManager::publishConfirmedLookNow()
@@ -1644,7 +1652,7 @@ namespace ms::app
 
         res.ok = true;
         res.id = snap.theme.id;
-        res.message = "Published confirmed Look (generation " + juce::String (nextGen) + ").";
+        res.message = "Published confirmed Look (generation " + juce::String (static_cast<juce::int64> (nextGen)) + ").";
         return res;
     }
 }

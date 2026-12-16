@@ -121,7 +121,7 @@ namespace ms::app
 
         /** Constructs a ThemeManager backed by `rootDir` (defaults to `<SettingsDir>/Themes`)
             and optional `settings` (`app.settings`). Injectable rootDir supports isolated tests. */
-        explicit ThemeManager (juce::File rootDir = {}, juce::PropertiesFile* settings = nullptr);
+        explicit ThemeManager (juce::File rootDir = juce::File(), juce::PropertiesFile* settings = nullptr);
         ~ThemeManager() override;
 
         static ThemeManager* globalInstance() noexcept;
