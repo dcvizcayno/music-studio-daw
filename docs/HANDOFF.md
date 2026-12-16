@@ -645,6 +645,17 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `tests/dsp/MrOssTests.cpp` - 9 Catch2 DSP & concurrency test cases (`[dsp][oss][mrOss]`, `[threads]`).
 - **MODIFIED:** `src/dsp/include/ms/dsp/Effects.h` (`EffectType::mrOss`, `allEffectTypes` 40 -> 41), `src/dsp/src/Effects.cpp` (`mrOss` + `mr_oss` / `native:mr_oss` aliases, `supportsSidechain=true`), `src/dsp/src/BuiltInPresets.cpp` (21 clean-room factory presets), `src/dsp/CMakeLists.txt`, `src/app/SetupSettings.h` (`mrOssDefaultScale`), `src/app/views/EffectEditor.cpp` (`hasReduction` + `MrOssView` dispatch), `src/app/CMakeLists.txt`, `resources/chains/signal_chains.json` (optional `bypassed: true` `mrOss` hooks on `leadVocal` and `bass`), `tests/CMakeLists.txt`, `tests/dsp/MrComperoTests.cpp` (`allEffectTypes.size() == 41`), `tests/dsp/FactoryPresetBanksTests.cpp` (`41` effects, `570` shared / `593` total presets + `[oss]` bank suite), `tests/app/SignalChainFileTests.cpp` (`[chains][oss]`), `tests/app/ProjectFileTests.cpp` (`[songfile][oss]` `.mssong` round-trip, alias loading, malformed/out-of-range clamping, and JSON preset parity), `tests/engine/ProjectPlayerTests.cpp` (`[player][oss]` EXT-SC ducking + disconnected 0 dB GR safety, dynamic 0 <-> 16 smp PDC, host automation, and click-free `POWER` bypass), `docs/DECISIONS.md` (`ADR-0188`), `docs/HANDOFF.md`, `README.md`.
 
+### 4.52 Built-In Insert - Mr Britie (`ADR-0189`, `feat/native-mr-britie`)
+
+- **ADDED:**
+  - `src/dsp/include/ms/dsp/MrBritie.h`, `src/dsp/src/MrBritie.cpp` - Preamp, Channel and Dynamics strip with 34 permanent parameters, `0 dBr = -18 dBFS` calibration, `Auto1`/`Auto2` recovery, constant 48-sample latency, EXT sidechain with internal fallback, lock-free `readTelemetry` and `clearOverload`.
+  - `src/app/views/MrBritieView.h`, `src/app/views/MrBritieView.cpp` - Token-only scalable editor (`940x440` base, `50%..200%`, compact tabbed layout below `75%`), preset header, SC picker, Size menu, Help dialog.
+  - `resources/guides/mr-britie.json` - 10-step Help guide.
+  - `tests/dsp/MrBritieTests.cpp` - DSP tests (`[britie]`).
+- **MODIFIED:** `Effects.h/.cpp` (`allEffectTypes` 41 -> 42, aliases `mr_britie` and `native:mr_britie`), `BuiltInPresets.cpp` (41 presets), `ProjectFile.cpp` (`SC-02` guard), `EffectPresets.cpp` (`SC-07` guards), `EffectEditor.cpp`, `SetupSettings.h`, CMake files.
+- **TESTS:** `FactoryPresetBanksTests` (42 effects, 611 shared, 634 total, dedicated `[britie]` bank test), `MrComperoTests` and `MrOssTests` (42), `ProjectFileTests` `[songfile][britie]`, `EffectPresetsTests` `[presets][britie]`, `GuideLibraryTests` `[guides][britie]`, `ProjectPlayerTests` `[player][britie]` (EXT ducking, silent key, disconnected fallback, constant 48-sample PDC, block-size parity).
+- **AUDITION NOTE:** The 41 presets were checked with measurements only (stem GR target, loudness match within 1 LU, peaks below 0 dBFS): 40 measured-pass, 1 measured-partial (`mrBritieD07`, synthetic percussion delta -2.10 LU). No human listening happened, so every row stays `Ear review: PENDING`. Ledger: `runs/r-20261216-1100-mr-britie/exec/audition-ledger.md`.
+- **NEXT:** Ear review of the 41 presets, then archive `runs/` before commit (`SC-10`).
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

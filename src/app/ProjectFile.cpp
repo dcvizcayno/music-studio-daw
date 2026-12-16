@@ -175,6 +175,31 @@ namespace ms::app
 
         float finite (double v, double fallback) { return static_cast<float> (std::isfinite (v) ? v : fallback); }
 
+        /** SC-02: effect parameter maps read from a song are untrusted. At most 224 numeric keys are kept, and a value
+            must be finite with |d| <= 1e30 (so the float cast can never overflow to Inf). Anything else is dropped and
+            the effect falls back to its default for that key. */
+        template <typename ParamMap>
+        void loadEffectParams (const var& paramsVar, ParamMap& out)
+        {
+            constexpr int maxEffectParamKeys = 224;
+            constexpr double maxEffectParamMagnitude = 1.0e30;
+            auto* params = paramsVar.getDynamicObject();
+            if (params == nullptr)
+                return;
+            int seen = 0;
+            for (const auto& prop : params->getProperties())
+            {
+                if (++seen > maxEffectParamKeys)
+                    break;
+                if (! (prop.value.isDouble() || prop.value.isInt() || prop.value.isInt64()))
+                    continue;
+                const auto d = static_cast<double> (prop.value);
+                if (! std::isfinite (d) || std::abs (d) > maxEffectParamMagnitude)
+                    continue;
+                out[prop.name.toString().toStdString()] = static_cast<float> (d);
+            }
+        }
+
         /** The reverse of channelToVar(). Effect ids are left for the caller to give. */
         model::MixerChannel channelFromVar (const var& v, bool routing)
         {
@@ -250,10 +275,7 @@ namespace ms::app
                     e.irPathA = str (ev["irPathA"]);
                     e.irPathB = str (ev["irPathB"]);
                     e.sidechain = routing ? static_cast<int> (num (ev["sidechain"], -1.0)) : -1;
-                    if (auto* params = ev["params"].getDynamicObject())
-                        for (const auto& prop : params->getProperties())
-                            if (prop.value.isDouble() || prop.value.isInt() || prop.value.isInt64())
-                                e.params[prop.name.toString().toStdString()] = static_cast<float> (static_cast<double> (prop.value));
+                    loadEffectParams (ev["params"], e.params);
                     // Safety (ADR-0141): Mr Denoise noise-only audition and live learn capture always reset OFF on session reopen.
                     if (e.type == "mrDenoise")
                     {
@@ -1523,10 +1545,7 @@ namespace ms::app
                             }
                             e.irPathA = str (ev["irPathA"]);
                             e.irPathB = str (ev["irPathB"]);
-                            if (auto* params = ev["params"].getDynamicObject())
-                                for (const auto& prop : params->getProperties())
-                                    if (prop.value.isDouble() || prop.value.isInt() || prop.value.isInt64())
-                                        e.params[prop.name.toString().toStdString()] = static_cast<float> (static_cast<double> (prop.value));
+                            loadEffectParams (ev["params"], e.params);
                             c.effects.push_back (std::move (e));
                         }
                         if (cv.hasProperty ("fxTailSeconds"))

@@ -3,6 +3,22 @@
 #include <algorithm>
 #include <cmath>
 
+namespace
+{
+    /** SC-07: a user preset file is untrusted input; anything above 1 MB is ignored. */
+    constexpr juce::int64 maxPresetFileBytes = 1024 * 1024;
+
+    bool isReservedDeviceName (const juce::String& stem)
+    {
+        const auto s = stem.trim().toUpperCase();
+        if (s == "CON" || s == "PRN" || s == "AUX" || s == "NUL" || s == "CLOCK$")
+            return true;
+        if ((s.startsWith ("COM") || s.startsWith ("LPT")) && s.length() == 4)
+            return s[3] >= '1' && s[3] <= '9';
+        return false;
+    }
+}
+
 namespace ms::app::effectPresets
 {
     juce::File folderFor (const juce::File& libraryFolder, dsp::EffectType type)
@@ -61,6 +77,8 @@ namespace ms::app::effectPresets
     std::optional<UserPreset> fromJson (const juce::String& text)
     {
         juce::var root;
+        if (text.getNumBytesAsUTF8() > static_cast<size_t> (maxPresetFileBytes))
+            return std::nullopt;
         if (juce::JSON::parse (text, root).failed() || ! root.isObject() || root["format"].toString() != "mseffect")
             return std::nullopt;
         const auto type = dsp::effectTypeFromString (root["effect"].toString().toStdString());
@@ -76,9 +94,13 @@ namespace ms::app::effectPresets
             for (const auto& spec : dsp::paramSpecs (p.type))
                 if (params->hasProperty (spec.id))
                 {
-                    const auto v = static_cast<float> (static_cast<double> (params->getProperty (spec.id)));
-                    if (std::isfinite (v))
-                        p.params[spec.id] = std::clamp (v, spec.min, spec.max);
+                    const auto raw = params->getProperty (spec.id);
+                    if (! (raw.isDouble() || raw.isInt() || raw.isInt64()))
+                        continue;
+                    const auto d = static_cast<double> (raw);
+                    if (! std::isfinite (d) || std::abs (d) > 1.0e30)
+                        continue;
+                    p.params[spec.id] = std::clamp (static_cast<float> (d), spec.min, spec.max);
                 }
         return p;
     }
@@ -87,7 +109,8 @@ namespace ms::app::effectPresets
     {
         std::vector<UserPreset> out;
         for (const auto& f : folder.findChildFiles (juce::File::findFiles, false, juce::String ("*") + extension))
-            if (auto p = fromJson (f.loadFileAsString()))
+            if (f.getSize() <= maxPresetFileBytes)
+              if (auto p = fromJson (f.loadFileAsString()))
             {
                 p->file = f;
                 out.push_back (std::move (*p));
@@ -116,7 +139,15 @@ namespace ms::app::effectPresets
 
     juce::File fileFor (const juce::File& folder, const juce::String& name)
     {
-        return folder.getChildFile (juce::File::createLegalFileName (name.trim()) + extension);
+        // SC-07: only a plain file name is allowed; dot-only names, device names and anything that would leave the
+        // folder yield an empty File, which save() refuses.
+        auto stem = juce::File::createLegalFileName (name.trim()).trim();
+        while (stem.endsWithChar ('.') || stem.endsWithChar (' '))
+            stem = stem.dropLastCharacters (1);
+        if (stem.isEmpty() || stem.containsOnly (".") || stem.containsAnyOf ("/\\:") || isReservedDeviceName (stem.upToFirstOccurrenceOf (".", false, false)))
+            return {};
+        const auto file = folder.getChildFile (stem + extension);
+        return file.isAChildOf (folder) ? file : juce::File();
     }
 
     juce::Result save (const juce::File& folder, const UserPreset& p)
@@ -126,7 +157,14 @@ namespace ms::app::effectPresets
         if (! folder.createDirectory())
             return juce::Result::fail ("Cannot make the folder " + folder.getFullPathName());
         const auto file = fileFor (folder, p.name);
-        if (! file.replaceWithText (toJson (p)))
+        if (file == juce::File())
+            return juce::Result::fail ("That name cannot be used as a file name");
+        const auto text = toJson (p);
+        if (text.getNumBytesAsUTF8() > static_cast<size_t> (maxPresetFileBytes))
+            return juce::Result::fail ("The preset is too large");
+        // Atomic: write beside the target, then swap, so a failed save never truncates an existing preset.
+        juce::TemporaryFile temp (file);
+        if (! temp.getFile().replaceWithText (text) || ! temp.overwriteTargetFileWithTemporary())
             return juce::Result::fail ("Cannot write " + file.getFullPathName());
         return juce::Result::ok();
     }

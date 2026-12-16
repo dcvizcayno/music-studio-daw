@@ -3,6 +3,7 @@
 #include <ms/dsp/MrAmp.h>
 #include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/MrCompero.h>
+#include <ms/dsp/MrBritie.h>
 #include <ms/dsp/MrOss.h>
 #include <ms/dsp/MrDenoise.h>
 #include <ms/dsp/MrDoubler.h>
@@ -1275,6 +1276,7 @@ namespace ms::dsp
             case EffectType::mrVocalRider: return "mrVocalRider";
             case EffectType::mrSpectralDelay: return "mrSpectralDelay";
             case EffectType::mrGranular: return "mrGranular";
+            case EffectType::mrBritie:   return "mrBritie";
         }
         return "eq";
     }
@@ -1324,6 +1326,7 @@ namespace ms::dsp
             case EffectType::mrVocalRider: return "Mr Vocal Rider";
             case EffectType::mrSpectralDelay: return "Mr Spectral Delay";
             case EffectType::mrGranular: return "Mr Granular";
+            case EffectType::mrBritie:   return "Mr Britie";
         }
         return "Mr EQ";
     }
@@ -1373,6 +1376,7 @@ namespace ms::dsp
             case EffectType::mrVocalRider: return "Offline phrase-aware vocal gain rider and zero-latency real-time sidechain rider with pause hold, breath guard and automation commit.";
             case EffectType::mrSpectralDelay: return "Zero-latency 3-region multiband spectral delay with independent Low, Mid and High delay times (ms or tempo sync), bounded feedback, region gain, smooth glide and tail policy.";
             case EffectType::mrGranular: return "Bounded-memory live granular texture cloud with Capture Hold, persisted held buffer, deterministic random seed, pitch, grain size, density, position and stereo spread.";
+            case EffectType::mrBritie:   return "Classic British channel strip and dynamics: switchable front-end preamp and filters, 3-band console EQ, stereo-linked compressor and limiter with 3-band sidechain EQ, external key, parallel mix and per-stage 4x oversampling.";
         }
         return "";
     }
@@ -1386,13 +1390,15 @@ namespace ms::dsp
             return EffectType::mrCompero;
         if (s == "mr_oss" || s == "native:mr_oss")
             return EffectType::mrOss;
+        if (s == "mr_britie" || s == "native:mr_britie")
+            return EffectType::mrBritie;
         return std::nullopt;
     }
 
     bool supportsSidechain (EffectType t) noexcept
     {
         return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler
-            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrOss || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay;
+            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrOss || t == EffectType::mrBritie || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay;
     }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
@@ -1440,6 +1446,7 @@ namespace ms::dsp
             case EffectType::mrVocalRider: return vocalRider::specs();
             case EffectType::mrSpectralDelay: return spectralDelay::specs();
             case EffectType::mrGranular: return granular::specs();
+            case EffectType::mrBritie:   return mrBritie::specs();
         }
         return eqSpecs;
     }
@@ -1465,7 +1472,10 @@ namespace ms::dsp
         const auto count = choiceCount (spec);
         if (count == 0)
             return {};
-        auto wanted = std::clamp (static_cast<int> (std::lround (index)), 0, count - 1);
+        const float safeIndex = std::isfinite (index)
+            ? std::clamp (index, 0.0f, static_cast<float> (count - 1))
+            : 0.0f;
+        auto wanted = std::clamp (static_cast<int> (std::lround (safeIndex)), 0, count - 1);
         std::string_view all (spec.choices);
         while (wanted-- > 0)
             all.remove_prefix (all.find ('|') + 1);
@@ -1538,6 +1548,7 @@ namespace ms::dsp
             case EffectType::mrVocalRider: return vocalRider::create();
             case EffectType::mrSpectralDelay: return spectralDelay::create();
             case EffectType::mrGranular: return granular::create();
+            case EffectType::mrBritie:   return mrBritie::create();
         }
         return nullptr;
     }

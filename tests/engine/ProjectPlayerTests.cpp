@@ -3,6 +3,7 @@
 #include <ms/dsp/MrDiodeCrush.h>
 #include <ms/dsp/MrCompero.h>
 #include <ms/dsp/MrOss.h>
+#include <ms/dsp/MrBritie.h>
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
@@ -3485,6 +3486,226 @@ TEST_CASE ("Mr OSS engine integration: EXT-SC ducking + disconnected 0 dB GR saf
         CHECK (jumpPwrOff  < 0.02f);
         CHECK (jumpPwrOn   < 0.02f);
         CHECK (jumpHostByp < 0.02f);
+    }
+
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Mr Britie engine integration: EXT-SC ducking, silent key, disconnected fallback, constant 48-sample PDC, RT vs block-size parity", "[player][britie]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("ms-britie-engine-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+
+    auto writeSineWav = [&folder] (const juce::String& name, double seconds, float freqHz, float amp, double startActiveSec = 0.0, double endActiveSec = -1.0)
+    {
+        const auto file = folder.getChildFile (name);
+        const int frames = static_cast<int> (seconds * sr);
+        const int s0 = static_cast<int> (startActiveSec * sr);
+        const int s1 = endActiveSec < 0.0 ? frames : std::min (frames, static_cast<int> (endActiveSec * sr));
+        juce::AudioBuffer<float> buf (2, frames);
+        buf.clear();
+        for (int i = s0; i < s1; ++i)
+        {
+            const float s = amp * std::sin (2.0f * juce::MathConstants<float>::pi * freqHz * static_cast<float> (i) / static_cast<float> (sr));
+            buf.setSample (0, i, s);
+            buf.setSample (1, i, s);
+        }
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat fmt;
+        auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+        return file.getFullPathName().toStdString();
+    };
+
+    auto rmsRange = [] (const std::vector<float>& v, size_t from, size_t to) -> float
+    {
+        const size_t a = std::min (from, v.size());
+        const size_t b = std::min (to, v.size());
+        if (b <= a)
+            return 0.0f;
+        double sum = 0.0;
+        for (size_t i = a; i < b; ++i)
+            sum += static_cast<double> (v[i]) * static_cast<double> (v[i]);
+        return static_cast<float> (std::sqrt (sum / static_cast<double> (b - a)));
+    };
+
+    const auto toneWav     = writeSineWav ("tone_440.wav", 3.0, 440.0f, 0.12f);
+    const auto hotToneWav  = writeSineWav ("hot_440.wav", 3.0, 440.0f, 0.65f);
+    const auto keyBurstWav = writeSineWav ("key_burst.wav", 3.0, 120.0f, 0.85f, 0.35, 0.90);
+
+    // Compressor-only strip with a sidechain key: Dynamics IN, compressor at -20 dBr, 6:1, limiter left at +15 dBr.
+    auto makeBritie = [] (model::Project& song, model::Id& fxId, bool ext, int sidechain)
+    {
+        fxId = song.addEffect (1, "mrBritie");
+        REQUIRE (fxId != model::invalidId);
+        auto& fx = *song.findEffect (fxId);
+        fx.params["dyn_in"]        = 1.0f;
+        fx.params["comp_thresh"]   = 15.0f;   // -20 dBr
+        fx.params["comp_ratio"]    = 4.0f;    // 6:1
+        fx.params["comp_recovery"] = 0.0f;
+        fx.params["dyn_mix"]       = 1.0f;
+        fx.params["dyn_gain"]      = 0.0f;
+        fx.params["dyn_ext"]       = ext ? 1.0f : 0.0f;
+        fx.sidechain = sidechain;
+    };
+
+    auto threeChannelSong = [] ()
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (3);
+        for (auto& ch : song.mixer)
+            ch.volume = 1.0f;
+        return song;
+    };
+
+    SECTION ("EXT-SC ducks the program under a routed key that is itself muted; disconnected EXT falls back to the internal detector")
+    {
+        auto song = threeChannelSong();
+        song.mixer[2].muted = true;   // silent external key source
+        const auto tTarget = song.addTrack ("Bass", model::TrackKind::audio);
+        const auto tKey    = song.addTrack ("KickKey", model::TrackKind::audio);
+        song.findTrack (tTarget)->mixerChannel = 1;
+        song.findTrack (tKey)->mixerChannel = 2;
+        song.addAudioClip (tTarget, toneWav, 0.0, 6.0);
+        song.addAudioClip (tKey, keyBurstWav, 0.0, 6.0);
+        model::Id fxId = model::invalidId;
+        makeBritie (song, fxId, true, 2);
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+        const auto r = render (player, static_cast<int> (1.1 * sr / block));
+        REQUIRE (r.finite());
+        const float rmsBefore = rmsRange (r.left, static_cast<size_t> (0.10 * sr), static_cast<size_t> (0.30 * sr));
+        const float rmsDuring = rmsRange (r.left, static_cast<size_t> (0.45 * sr), static_cast<size_t> (0.85 * sr));
+        INFO ("Mr Britie EXT-SC rmsBefore=" << rmsBefore << ", rmsDuring=" << rmsDuring);
+        CHECK (rmsBefore > 0.05f);
+        CHECK (rmsDuring < rmsBefore * 0.7f);
+
+        const auto* running = player.builtInEffect (fxId);
+        REQUIRE (running != nullptr);
+        const auto telExt = dsp::mrBritie::readTelemetry (*running);
+        CHECK (telExt.extRequested);
+        CHECK (telExt.extConnected);
+
+        // Disconnect the key while EXT stays requested: the compressor falls back to its internal detector.
+        song.findEffect (fxId)->sidechain = -1;
+        song.tracks[0].clips.clear();
+        song.addAudioClip (tTarget, hotToneWav, 0.0, 6.0);
+        player.setProject (song);
+        player.setPlayheadBeat (0.0);
+        const auto rDisc = render (player, static_cast<int> (0.5 * sr / block));
+        REQUIRE (rDisc.finite());
+        const auto telDisc = dsp::mrBritie::readTelemetry (*running);
+        CHECK (telDisc.extRequested);
+        CHECK_FALSE (telDisc.extConnected);
+        CHECK (telDisc.compGrDb < -3.0f);   // the hot program now drives its own compressor
+    }
+
+    SECTION ("A hot routed key with no program stays exactly silent")
+    {
+        auto song = threeChannelSong();
+        song.mixer[2].muted = true;
+        const auto tKey = song.addTrack ("KickKey", model::TrackKind::audio);
+        song.findTrack (tKey)->mixerChannel = 2;
+        song.addAudioClip (tKey, keyBurstWav, 0.0, 6.0);
+        model::Id fxId = model::invalidId;
+        makeBritie (song, fxId, true, 2);
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+        const auto r = render (player, static_cast<int> (1.0 * sr / block));
+        REQUIRE (r.finite());
+        CHECK (r.peak() < 1.0e-6f);   // below -120 dBFS: the key never leaks into the output
+    }
+
+    SECTION ("Latency is a constant 48 samples for all 8 oversampling combinations and never changes with automation")
+    {
+        for (int mask = 0; mask < 8; ++mask)
+        {
+            INFO ("OS mask " << mask);
+            auto song = threeChannelSong();
+            model::Id fxId = model::invalidId;
+            makeBritie (song, fxId, false, -1);
+            auto& fx = *song.findEffect (fxId);
+            fx.params["pre_os"] = (mask & 1) != 0 ? 1.0f : 0.0f;
+            fx.params["ch_os"]  = (mask & 2) != 0 ? 1.0f : 0.0f;
+            fx.params["dyn_os"] = (mask & 4) != 0 ? 1.0f : 0.0f;
+            engine::ProjectPlayer player;
+            player.prepare (sr, block);
+            player.setProject (song);
+            CHECK (player.channelLatencySamples (1) == dsp::mrBritie::kLatencySamples);
+            CHECK (player.channelLatencySamples (1) == 48);
+            CHECK (player.outputLatencySamples() == 48);
+        }
+
+        auto song = threeChannelSong();
+        model::Id fxId = model::invalidId;
+        makeBritie (song, fxId, false, -1);
+        const auto laneId = song.addAutomationLane (model::AutomationTarget::effectParam, 1, fxId, "dyn_os");
+        REQUIRE (laneId != model::invalidId);
+        auto* lane = song.findLane (laneId);
+        lane->setPoint ({ 0.0, 0.0f });
+        lane->setPoint ({ 0.5, 1.0f });
+        lane->setPoint ({ 1.5, 0.0f });
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        CHECK (player.outputLatencySamples() == 48);
+        CHECK_FALSE (player.latencyChanged());
+        player.setPlayheadBeat (0.6);
+        player.play();
+        (void) render (player, 4);
+        CHECK_FALSE (player.latencyChanged());
+        CHECK (player.outputLatencySamples() == 48);
+        player.setPlayheadBeat (1.6);
+        (void) render (player, 4);
+        CHECK_FALSE (player.latencyChanged());
+        CHECK (player.outputLatencySamples() == 48);
+    }
+
+    SECTION ("Real-time block size and large-block (offline-style) rendering agree below -90 dBFS")
+    {
+        auto song = threeChannelSong();
+        const auto t = song.addTrack ("Tone", model::TrackKind::audio);
+        song.findTrack (t)->mixerChannel = 1;
+        song.addAudioClip (t, hotToneWav, 0.0, 6.0);
+        model::Id fxId = model::invalidId;
+        makeBritie (song, fxId, false, -1);
+        auto& fx = *song.findEffect (fxId);
+        fx.params["ch_in"]  = 1.0f;
+        fx.params["ch_gain"] = 6.0f;
+        fx.params["dyn_os"] = 1.0f;
+
+        const int totalSamples = 16384;
+        auto renderWith = [&] (int blockLen)
+        {
+            engine::ProjectPlayer player;
+            player.prepare (sr, 512);
+            player.setProject (song);
+            player.play();
+            return render (player, totalSamples / blockLen, blockLen);
+        };
+        const auto rt  = renderWith (64);
+        const auto off = renderWith (512);
+        REQUIRE (rt.finite());
+        REQUIRE (off.finite());
+        REQUIRE (rt.left.size() == off.left.size());
+        float worst = 0.0f;
+        for (size_t i = 0; i < rt.left.size(); ++i)
+            worst = std::max (worst, std::fabs (rt.left[i] - off.left[i]));
+        INFO ("Mr Britie RT vs offline worst difference " << worst);
+        CHECK (off.peak() > 0.05f);
+        CHECK (worst < 3.1622777e-5f);   // -90 dBFS
     }
 
     folder.deleteRecursively();

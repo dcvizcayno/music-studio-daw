@@ -1,0 +1,81 @@
+{
+  "id": "mr-britie",
+  "title": "Mr Britie: classic British compressor",
+  "summary": "A three-stage strip in signal order: Preamp, then Channel, then Dynamics. Walkthroughs for the first vocal, a filters-only preamp, a kick-triggered bass, a parallel room sound, and answers to the common questions.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "signal-flow",
+      "title": "Signal flow and what each switch does",
+      "body": "Audio runs left to right: Preamp, Channel, Dynamics. In Dynamics the order is Compressor, then Limiter, then MIX, then the final GAIN. The header path pill switches between DIRECT (the Preamp is skipped) and VIA PREAMP (the Preamp runs first). Inside the Preamp, AMP IN adds gain and colour, FILTERS IN adds the HPF and LPF, and PHASE and OUTPUT stay active whenever the path is VIA PREAMP, even with AMP and FILTERS both off. Channel IN and Dynamics IN each skip their whole stage when set to BYP. The header Bypass button is the host bypass for the whole insert and never changes your sound settings.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Tip: dimmed controls are skipped by the current switches. Hover one to see why."
+    },
+    {
+      "id": "bypass-table",
+      "title": "Bypass truth table",
+      "body": "Direct: Preamp skipped. Via + AMP on + FILTERS on: amp, filters, phase and OUTPUT all run. Via + AMP off + FILTERS on: filters, phase and OUTPUT run, amp gain does not. Via + AMP off + FILTERS off: only phase and OUTPUT run. Channel BYP: channel amp, HPF, EQ and TRIM are skipped. Dynamics BYP: compressor, limiter, MIX and final GAIN are skipped. Global Bypass: the input passes through at unity and every stage is skipped. Your settings are kept in every case, so you can switch back and forth to compare.",
+      "showMe": "",
+      "check": "manual"
+    },
+    {
+      "id": "calibration",
+      "title": "Calibration, Auto1 and Auto2",
+      "body": "Threshold knobs are labelled in dBr, where 0 dBr equals -18 dBFS. The limiter runs from +15 to +4 dBr (-3 to -14 dBFS peak) and the compressor from +10 to -20 dBr (-8 to -38 dBFS peak); turning clockwise always means more limiting or compression. Hover a threshold to read its dBFS value. Recovery has fixed times plus Auto1 and Auto2: both are program dependent, releasing quickly after short peaks and slowly after sustained reduction, and Auto2 is the slower, smoother of the two.",
+      "showMe": "",
+      "check": "manual"
+    },
+    {
+      "id": "latency",
+      "title": "Latency and the three oversampling switches",
+      "body": "Mr Britie always adds the same 48 samples of latency, whatever you switch, so nothing shifts when you bypass a stage or change oversampling; the host compensates for it. Preamp, Channel and Dynamics each have their own OS switch: green 1x NORMAL is the light setting and red 4x OS gives smoother colour and detection at a higher CPU cost. Use 4x on the stages where you hear roughness and leave the others at 1x.",
+      "showMe": "",
+      "check": "manual"
+    },
+    {
+      "id": "first-vocal",
+      "title": "Walkthrough: your first lead vocal",
+      "body": "Insert Mr Britie on the vocal channel and open the preset browser from the header. Load Lead - Close Verse, then play the loudest verse line. Turn the orange compressor THRESH until the COMPRESSOR needle moves about 2 to 3 dB on the louder words. Switch the header Bypass button on and off while you listen and use the final GAIN until both sound equally loud, so you judge the sound and not the volume. Listen to the breaths between phrases: if they come up too much, lower the RECOVERY speed or raise the threshold a little.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Compare at matched level: louder almost always sounds better."
+    },
+    {
+      "id": "filters-only",
+      "title": "Walkthrough: use it as a filters-only preamp",
+      "body": "Set the header path pill to VIA PREAMP. In the Preamp, switch AMP IN off and FILTERS IN on, then set the HPF to 70 Hz to remove rumble. Set Channel IN and Dynamics IN to BYP so only the Preamp is working. Use OUTPUT to match the level against Bypass. The Preamp OUTPUT and PHASE keep working with AMP off, so you can also flip polarity on a second microphone this way.",
+      "showMe": "mixer",
+      "check": "manual"
+    },
+    {
+      "id": "kick-bass",
+      "title": "Walkthrough: kick-triggered bass",
+      "body": "Insert Mr Britie on the bass channel and pick the kick channel in the header SC selector. Switch EXT on in Dynamics and play both: confirm the bass ducks on each kick by watching the COMPRESSOR needle, and raise the compressor THRESH or ratio for more movement. Only the compressor listens to the kick; the limiter always senses the bass itself. If the key source is disconnected or removed, the view shows EXT unavailable - Internal and the compressor falls back to the bass itself until a valid channel is chosen again. A channel that would create a feedback loop is greyed out in the selector.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "SC LOW, SC MID and SC HIGH shape only what the detector hears, not the sound you hear."
+    },
+    {
+      "id": "parallel-room",
+      "title": "Walkthrough: parallel room sound",
+      "body": "Put Mr Britie on a room or drum-bus channel and load Room - Parallel Crush. Lower MIX until the heavy compressed sound blends in under the untouched signal. MIX preserves the transients because the dry path keeps its original attacks while the compressed path adds weight and sustain, and the two are time aligned. The dry blend and the final GAIN come after the limiter, so check the OVER badge if you push both.",
+      "showMe": "mixer",
+      "check": "manual"
+    },
+    {
+      "id": "troubleshoot-clip",
+      "title": "Troubleshooting: why can my output still clip?",
+      "body": "The limiter is a musical peak controller, not a true-peak ceiling. The dry blend from MIX and the final GAIN both sit after the limiter, so they can push the output above the limiter threshold. If the OVER badge lights, lower the final GAIN or raise the limiter threshold. Click the badge to clear it. For a hard ceiling, add a true-peak limiter later in the chain.",
+      "showMe": "",
+      "check": "manual"
+    },
+    {
+      "id": "troubleshoot-size",
+      "title": "Troubleshooting: how do I save my preferred size?",
+      "body": "Open the Size menu in the header and choose Save as Default to use the current size for new Mr Britie windows. Double-click the corner handle at the bottom right to return the current window to 100%, and choose Reset Default to 100% in the Size menu to forget the saved default. Below 75% the view switches to tabs for Preamp, Channel and Dynamics with a scrolling area, so every control stays readable.",
+      "showMe": "",
+      "check": "manual"
+    }
+  ]
+}

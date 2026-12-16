@@ -45,6 +45,7 @@
 #include "views/EffectPicker.h"
 #include "views/FrequencyView.h"
 #include "views/MrAutoPitchView.h"
+#include "views/MrBritieView.h"
 #include "views/MrGranularView.h"
 #include "views/MrSpectralDelayView.h"
 #include "views/MrVocalRiderView.h"
@@ -2748,6 +2749,74 @@ namespace ms::app
                     removeChildComponent (&editor);
                     break;
                 }
+
+        // Mr Britie (ADR-0189): the real editor view as a child so the capture includes it. Looks at
+        // 100%, the 75% full rack, the compact tabs at 55%, a Via/AMP-off/4x/EXT state, the bypassed
+        // state and the Help page.
+        {
+            auto& song = studio.project();
+            const auto savedEffects = song.mixer[1].effects;
+            const auto britieId = song.addEffect (1, "mrBritie");
+            auto setBritie = [&] (const char* id, float v)
+            {
+                if (auto* fx = studio.project().findEffect (britieId))
+                    fx->params[id] = v;
+            };
+            auto shootBritie = [&] (const juce::String& name, float scale, int tab)
+            {
+                MrBritieView view (studio, britieId);
+                view.setSize (juce::roundToInt (static_cast<float> (MrBritieView::baseWidth) * scale),
+                              juce::roundToInt (static_cast<float> (MrBritieView::baseHeight) * scale));
+                view.selectTab (tab);
+                addAndMakeVisible (view);
+                view.setTopLeftPosition (24, 24);
+                view.toFront (false);
+                shoot (name);
+                removeChildComponent (&view);
+            };
+
+            const auto lookBeforeBritie = currentLook().id;
+            setBritie ("ch_in", 1.0f);
+            setBritie ("dyn_in", 1.0f);
+            for (const char* lookId : { "studio-night", "paper-atelier", "gallery", "afterglow", "high-contrast" })
+            {
+                setLook (lookId, false);
+                shootBritie (juce::String ("mr-britie-100-") + lookId, 1.0f, 0);
+            }
+            for (const char* lookId : { "studio-night", "paper-atelier" })
+            {
+                setLook (lookId, false);
+                shootBritie (juce::String ("mr-britie-75-") + lookId, 0.75f, 0);
+                const char* tabNames[3] = { "preamp", "channel", "dynamics" };
+                for (int tab = 0; tab < 3; ++tab)
+                    shootBritie (juce::String ("mr-britie-compact-") + tabNames[tab] + "-" + lookId, 0.55f, tab);
+            }
+
+            setLook ("studio-night", false);
+            setBritie ("via_preamp", 1.0f);
+            setBritie ("pre_amp_in", 0.0f);
+            setBritie ("pre_filters_in", 1.0f);
+            setBritie ("pre_os", 1.0f);
+            setBritie ("ch_os", 1.0f);
+            setBritie ("dyn_os", 1.0f);
+            setBritie ("dyn_ext", 1.0f);
+            shootBritie ("mr-britie-states-studio-night", 1.0f, 0);
+            if (auto* fx = studio.project().findEffect (britieId))
+                fx->bypassed = true;
+            shootBritie ("mr-britie-bypassed-studio-night", 1.0f, 0);
+
+            if (auto help = MrBritieView::createHelpContent (720, 640))
+            {
+                addAndMakeVisible (*help);
+                help->setTopLeftPosition (24, 24);
+                shoot ("mr-britie-help-studio-night");
+                removeChildComponent (help.get());
+            }
+
+            setLook (lookBeforeBritie, false);
+            song.mixer[1].effects = savedEffects;
+            studio.changed();
+        }
 
         // The co-producer: first its empty state, then a scripted demo. The edits in the demo
         // are real tool calls on the song; the reply text is illustrative, not live model output.

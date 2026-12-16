@@ -122,3 +122,37 @@ TEST_CASE ("An edited Studio Synth sound survives a save; an unedited one stays 
     REQUIRE (app::projectFromJson (broken, loaded).ok());
     CHECK (loaded.findInstrument (edited.id)->synth->cutoff == 20000.0f);
 }
+
+TEST_CASE ("The Mr Britie guide parses cleanly with all ten walkthrough steps", "[guides][britie]")
+{
+    const auto* g = app::guides::find ("mr-britie");
+    REQUIRE (g != nullptr);
+    CHECK (g->id == "mr-britie");
+    CHECK_FALSE (g->title.empty());
+    CHECK_FALSE (g->summary.empty());
+    REQUIRE (g->steps.size() == 10);
+    std::set<std::string> stepIds;
+    for (const auto& s : g->steps)
+    {
+        INFO (s.id);
+        CHECK_FALSE (s.id.empty());
+        CHECK (stepIds.insert (s.id).second);
+        CHECK_FALSE (s.title.empty());
+        CHECK_FALSE (s.body.empty());
+        CHECK (model::guides::isKnownCheck (s.check));
+        CHECK (app::guides::isKnownView (s.showMe));
+        for (const auto& a : s.actions)
+            CHECK (app::guides::isKnownAction (a.id));
+        // Guide text stays plain ASCII (no pasted glyphs) and within a readable length.
+        const auto plainAscii = [] (const std::string& text)
+        {
+            for (const unsigned char c : text)
+                if (c >= 0x7F || (c < 0x20 && c != '\n'))
+                    return false;
+            return true;
+        };
+        CHECK (plainAscii (s.title));
+        CHECK (plainAscii (s.body));
+        CHECK (s.body.size() < 2000);
+    }
+}

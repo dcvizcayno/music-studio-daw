@@ -115,6 +115,7 @@ Widgets live in src/app/ui/Widgets.h and are reused, never re-drawn per view.
 - **Dock tabs:** below a 1360 px dock the 12 tabs show icons only, with the label first in each tooltip, so the views' own header controls always have room.
 - **Co-producer panel:** chat bubbles use `accentSoft`; changes use `success`; problems use `warning` and `danger`.
 
+- **Mr Britie editor (ADR-0189):** A scalable effect window (`940 x 440` at `100%`, aspect-locked `50%..200%`, corner handle, double-click resets to `100%`; below `75%` a compact header plus `Preamp` / `Channel` / `Dynamics` section tabs in a scrollable viewport). Token-only: every fill, line and ink is a `ui::colour::*`, `ui::size::*` or `ui::font*()` value, with zero hex literals, so it follows all 10 looks. Signal-order columns (Preamp, Channel, Dynamics widest) sit on `raised` cards. Functional colour: gain dials `record`, output and HPF dials `band3`, limiter row `text`, compressor row `warning`, the `1x` oversampling pill `success` and the `4x` pill `danger` (each with text, never colour alone), the latched `OVER` badge `danger` with `ui::textOnColour()`, and the `DIRECT` / `VIA PREAMP` path pill `accent` with `onAccent`. Twin `WET GR` needle meters use `meterTrack`, `meterLow`, `warning` and `meterHigh`. Hit targets are `>= 24 px` for buttons and `>= 36 px` for dials, with `2 px` `accent` focus rings and full keyboard control.
 ## 7. Rules for contributors (and agents)
 
 - Add or change a colour only through tokens, in every look at once, then run the contrast check.
