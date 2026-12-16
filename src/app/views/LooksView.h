@@ -38,7 +38,7 @@ namespace ms::app
             the colours field does not parse. */
         [[nodiscard]] juce::String draftCodes() const;
 
-        static constexpr int width = 1000, height = 640;
+        static constexpr int width = 1000, height = 700;
 
     private:
         void updateDraft();
@@ -51,7 +51,7 @@ namespace ms::app
         std::optional<model::palette::Result> draft;
         juce::Rectangle<int> cardsArea, makeArea, previewArea, iconsArea;
 
-        static constexpr int columns = 6, cardHeight = 92, iconColumns = 24, iconSize = 34;
+        static constexpr int columns = 5, rows = 3, cardHeight = 76, iconColumns = 24, iconSize = 34;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LooksView)
     };

@@ -5,6 +5,7 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/MrDiodeCrush.h>
 #include <ms/dsp/MrFabPi.h>
+#include <ms/dsp/MrVocalStudio.h>
 #include <ms/model/History.h>
 #include <ms/model/Harmony.h>
 #include <ms/model/Lyrics.h>
@@ -3509,6 +3510,205 @@ TEST_CASE ("Mr Soother saves and reloads globals, bands, state and window scale,
                 }
                 else
                     CHECK (resolved[pi] == Approx (spec.defaultValue));   // not named: the default
+            }
+            for (const auto& named : cp.params)
+                CHECK (jparams->hasProperty (named.first.c_str()));
+        }
+    }
+}
+
+TEST_CASE ("Mr Vocal Studio saves and reloads 30 outer params, ASCII rack state, 111 presets, 10-slot limit and JSON parity", "[songfile][vocalstudio]")
+{
+    CHECK (dsp::effectTypeFromString ("mrVocalStudio") == dsp::EffectType::mrVocalStudio);
+    CHECK (dsp::effectTypeFromString ("mr_vocal_studio") == dsp::EffectType::mrVocalStudio);
+    CHECK (dsp::effectTypeFromString ("native:mr_vocal_studio") == dsp::EffectType::mrVocalStudio);
+    CHECK (std::string (dsp::toString (dsp::EffectType::mrVocalStudio)) == "mrVocalStudio");
+    CHECK (std::string (dsp::displayName (dsp::EffectType::mrVocalStudio)) == "Mr. Vocal Studio");
+    CHECK (dsp::supportsSidechain (dsp::EffectType::mrVocalStudio));
+
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrVocalStudio);
+    REQUIRE (specs.size() == 30);
+
+    const auto plainAscii = [] (const std::string& text)
+    {
+        for (const unsigned char c : text)
+            if (c < 0x20 || c > 0x7E)
+                return false;
+        return true;
+    };
+
+    SECTION ("9 occupied mixer slots + 1 mrVocalStudio insert fills MixerChannel::maxEffects == 10 cleanly and rejects 11th")
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (3);
+        REQUIRE (model::MixerChannel::maxEffects == 10);
+
+        for (int i = 0; i < 9; ++i)
+            REQUIRE (song.addEffect (1, "eq") != model::invalidId);
+        REQUIRE (song.mixer[1].effects.size() == 9);
+
+        const auto vsId = song.addEffect (1, "mrVocalStudio");
+        REQUIRE (vsId != model::invalidId);
+        REQUIRE (song.mixer[1].effects.size() == 10);
+        CHECK (song.mixer[1].effects.back().type == "mrVocalStudio");
+
+        // 11th insert must be rejected without mutating existing 10 slots
+        CHECK (song.addEffect (1, "limiter") == model::invalidId);
+        REQUIRE (song.mixer[1].effects.size() == 10);
+
+        // Save and reload preserves all 10 inserts
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (app::projectToJson (song), loaded).ok());
+        REQUIRE (loaded.mixer[1].effects.size() == 10);
+        CHECK (loaded.mixer[1].effects.back().type == "mrVocalStudio");
+    }
+
+    SECTION ("outer params, printable-ASCII rack state, bypass and windowScale round-trip")
+    {
+        auto original = model::Project::createDemo();
+        const auto id = original.addEffect (1, "mrVocalStudio");
+        REQUIRE (id != model::invalidId);
+        auto& fx = *original.findEffect (id);
+        fx.params["inputTrimDb"] = 2.5f;
+        fx.params["outputTrimDb"] = -1.5f;
+        fx.params["ceilingEnabled"] = 1.0f;
+        fx.params["ceilingDb"] = -1.2f;
+        fx.params["macroWarmth"] = 45.0f;
+        fx.params["macroSpace"] = 30.0f;
+        fx.params["macroMix"] = 85.0f;
+        fx.bypassed = true;
+        fx.windowScale = 1.5f;
+
+        auto live = dsp::createEffect (dsp::EffectType::mrVocalStudio);
+        REQUIRE (live != nullptr);
+        const auto st = dsp::mrVocalStudio::readRackState (*live);
+        REQUIRE_FALSE (st.children.empty());
+        REQUIRE (dsp::mrVocalStudio::setChildBypass (*live, st.children[0].childId, false));
+        fx.pluginState = live->saveState();
+        REQUIRE_FALSE (fx.pluginState.empty());
+        CHECK (plainAscii (fx.pluginState.str()));
+        CHECK (fx.pluginState.str().size() <= static_cast<size_t> (dsp::mrVocalStudio::maxStateBytes));
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+        REQUIRE (loaded.mixer.size() > 1);
+        REQUIRE_FALSE (loaded.mixer[1].effects.empty());
+        const auto& back = loaded.mixer[1].effects.back();
+        CHECK (back.type == "mrVocalStudio");
+        CHECK (back.bypassed);
+        CHECK (back.windowScale == Approx (1.5f));
+        CHECK (back.pluginState.str() == fx.pluginState.str());
+        CHECK (back.params.at ("inputTrimDb") == Approx (2.5f));
+        CHECK (back.params.at ("macroWarmth") == Approx (45.0f));
+        CHECK (back.params.at ("macroMix") == Approx (85.0f));
+
+        auto restored = dsp::createEffect (dsp::EffectType::mrVocalStudio);
+        restored->loadState (back.pluginState.str());
+        CHECK (restored->saveState() == fx.pluginState.str());
+    }
+
+    SECTION ("all 111 factory presets survive save and reload unchanged with printable-ASCII state")
+    {
+        const auto& bank = dsp::builtInPresets (dsp::EffectType::mrVocalStudio);
+        REQUIRE (bank.size() == 111);
+
+        model::Project original;
+        original.bpm = 120.0;
+        original.mixer.resize (22); // 111 presets across channels 1..20 (<= 6 per channel)
+        size_t placed = 0;
+        for (const auto& preset : bank)
+        {
+            const int ch = 1 + static_cast<int> (placed++ / 6);
+            const auto id = original.addEffect (ch, "mrVocalStudio");
+            REQUIRE (id != model::invalidId);
+            const auto values = dsp::valuesFor (dsp::EffectType::mrVocalStudio, preset);
+            for (size_t i = 0; i < specs.size(); ++i)
+                original.findEffect (id)->params[specs[i].id] = values[i];
+            auto live = dsp::createEffect (dsp::EffectType::mrVocalStudio);
+            const auto state = live->saveState();
+            REQUIRE (plainAscii (state));
+            REQUIRE (state.size() <= static_cast<size_t> (dsp::mrVocalStudio::maxStateBytes));
+            original.findEffect (id)->pluginState = state;
+        }
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+        for (size_t k = 0; k < bank.size(); ++k)
+        {
+            INFO (bank[k].id);
+            const auto values = dsp::valuesFor (dsp::EffectType::mrVocalStudio, bank[k]);
+            const auto& got = loaded.mixer[1 + k / 6].effects[k % 6];
+            CHECK (got.type == "mrVocalStudio");
+            CHECK (plainAscii (got.pluginState.str()));
+            for (size_t i = 0; i < specs.size(); ++i)
+            {
+                const auto it = got.params.find (specs[i].id);
+                const float saved = it != got.params.end() ? it->second : specs[i].defaultValue;
+                CHECK (saved == Approx (values[i]).margin (1.0e-5f));
+            }
+        }
+    }
+
+    SECTION ("resources/presets/mr_vocal_studio_presets.json has exact 111-for-111 parity with BuiltInPresets")
+    {
+        const auto jsonFile = juce::File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory()
+                                  .getChildFile ("resources").getChildFile ("presets").getChildFile ("mr_vocal_studio_presets.json");
+        REQUIRE (jsonFile.existsAsFile());
+
+        juce::var parsed;
+        const auto parseResult = juce::JSON::parse (jsonFile.loadFileAsString(), parsed);
+        INFO (parseResult.getErrorMessage().toStdString());
+        REQUIRE (parseResult.wasOk());
+        CHECK (parsed["format"].toString() == "mr-music-studio-factory-presets");
+        CHECK (static_cast<int> (parsed["version"]) == 1);
+        CHECK (parsed["effect"].toString() == "mrVocalStudio");
+        CHECK (parsed["pluginId"].toString() == "native:mr_vocal_studio");
+        CHECK (parsed["displayName"].toString() == "Mr. Vocal Studio");
+        CHECK (static_cast<bool> (parsed["readOnly"]) == true);
+
+        const auto* arr = parsed["presets"].getArray();
+        REQUIRE (arr != nullptr);
+        const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrVocalStudio);
+        REQUIRE (codeBank.size() == 111);
+        REQUIRE (arr->size() == 111);
+
+        std::set<std::string> seen;
+        for (size_t i = 0; i < codeBank.size(); ++i)
+        {
+            const auto& jp = (*arr)[static_cast<int> (i)];
+            const auto& cp = codeBank[i];
+            INFO ("Preset index " << i << ": " << cp.id);
+            CHECK (jp["id"].toString().toStdString() == cp.id);
+            CHECK (jp["name"].toString().toStdString() == cp.name);
+            CHECK (jp["group"].toString().toStdString() == cp.group);
+            CHECK (jp["description"].toString().toStdString() == cp.description);
+            CHECK (seen.insert (cp.id).second);
+            CHECK (plainAscii (cp.id));
+            CHECK (plainAscii (cp.name));
+            CHECK (plainAscii (cp.group));
+            CHECK (plainAscii (cp.description));
+            CHECK (static_cast<bool> (jp["readOnly"]) == true);
+
+            const auto* jparams = jp["params"].getDynamicObject();
+            REQUIRE (jparams != nullptr);
+            CHECK (jparams->getProperties().size() == static_cast<int> (cp.params.size()));
+            const auto resolved = dsp::valuesFor (dsp::EffectType::mrVocalStudio, cp);
+            REQUIRE (resolved.size() == specs.size());
+            for (size_t pi = 0; pi < specs.size(); ++pi)
+            {
+                const auto& spec = specs[pi];
+                if (jparams->hasProperty (spec.id))
+                {
+                    const float jv = static_cast<float> (static_cast<double> (jparams->getProperty (spec.id)));
+                    CHECK (jv >= spec.min);
+                    CHECK (jv <= spec.max);
+                    CHECK (jv == Approx (resolved[pi]).margin (1.0e-5f));
+                }
+                else
+                {
+                    CHECK (resolved[pi] == Approx (spec.defaultValue));
+                }
             }
             for (const auto& named : cp.params)
                 CHECK (jparams->hasProperty (named.first.c_str()));

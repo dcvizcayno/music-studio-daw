@@ -61,7 +61,7 @@ namespace ms::app
     VocalHarmonyView::VocalHarmonyView (Studio& s, model::Id cId) : studio (s), clipId (cId)
     {
         config.followSongKey = true;
-        config.voices = model::vocalHarmony::defaultVoices();
+        config.voices = model::vocalHarmony::defaultEightVoices();
 
         followKeyBtn.setClickingTogglesState (false);
         followKeyBtn.setToggleState (true, juce::dontSendNotification);
@@ -106,11 +106,23 @@ namespace ms::app
             r.muteBtn.setTooltip ("Independently mute this harmony voice on generated tracks.");
             r.muteBtn.onClick = [this, i]
             {
-                config.voices[static_cast<size_t> (i)].muted = ! config.voices[static_cast<size_t> (i)].muted;
+                const bool next = ! config.voices[static_cast<size_t> (i)].isMuted();
+                config.voices[static_cast<size_t> (i)].muted = next;
+                config.voices[static_cast<size_t> (i)].mute = next;
                 syncRowsFromConfig();
                 rebuildPlan();
             };
             addAndMakeVisible (r.muteBtn);
+
+            r.soloBtn.setClickingTogglesState (false);
+            r.soloBtn.setTooltip ("Solo this harmony voice on generated tracks.");
+            r.soloBtn.onClick = [this, i]
+            {
+                config.voices[static_cast<size_t> (i)].solo = ! config.voices[static_cast<size_t> (i)].solo;
+                syncRowsFromConfig();
+                rebuildPlan();
+            };
+            addAndMakeVisible (r.soloBtn);
 
             r.modeBox.addItem ("Chord", 1);
             r.modeBox.addItem ("Scale", 2);
@@ -204,7 +216,8 @@ namespace ms::app
             const auto& v = config.voices[static_cast<size_t> (i)];
             auto& r = rows[static_cast<size_t> (i)];
             r.enableBtn.setToggleState (v.enabled, juce::dontSendNotification);
-            r.muteBtn.setToggleState (v.muted, juce::dontSendNotification);
+            r.muteBtn.setToggleState (v.isMuted(), juce::dontSendNotification);
+            r.soloBtn.setToggleState (v.solo, juce::dontSendNotification);
             r.modeBox.setSelectedId (v.mode == model::vocalHarmony::Mode::scaleFollow ? 2 : 1, juce::dontSendNotification);
             r.intervalBox.setSelectedId (std::clamp (10 + v.step, 8, 12), juce::dontSendNotification);
             r.octaveBox.setSelectedId (std::clamp (2 + v.octaveOffset, 1, 3), juce::dontSendNotification);
@@ -380,33 +393,35 @@ namespace ms::app
         area.removeFromTop (24);
         area.removeFromTop (6);
 
-        previewArea = area.removeFromTop (240).toFloat();
-        area.removeFromTop (12);
+        previewArea = area.removeFromTop (210).toFloat();
+        area.removeFromTop (10);
 
-        // 4 Voice rows
-        const int rowH = 34;
+        // 8 Voice rows
+        const int rowH = 30;
         for (int i = 0; i < model::vocalHarmony::maxVoices; ++i)
         {
-            auto rArea = area.removeFromTop (rowH).reduced (0, 3);
+            auto rArea = area.removeFromTop (rowH).reduced (0, 2);
             auto& r = rows[static_cast<size_t> (i)];
-            r.enableBtn.setBounds (rArea.removeFromLeft (46));
+            r.enableBtn.setBounds (rArea.removeFromLeft (42));
+            rArea.removeFromLeft (4);
+            r.muteBtn.setBounds (rArea.removeFromLeft (28));
+            rArea.removeFromLeft (4);
+            r.soloBtn.setBounds (rArea.removeFromLeft (28));
             rArea.removeFromLeft (6);
-            r.muteBtn.setBounds (rArea.removeFromLeft (32));
-            rArea.removeFromLeft (8);
-            r.modeBox.setBounds (rArea.removeFromLeft (88));
-            rArea.removeFromLeft (6);
-            r.intervalBox.setBounds (rArea.removeFromLeft (142));
-            rArea.removeFromLeft (6);
-            r.octaveBox.setBounds (rArea.removeFromLeft (84));
-            rArea.removeFromLeft (6);
-            r.gainBox.setBounds (rArea.removeFromLeft (86));
-            rArea.removeFromLeft (6);
-            r.panBox.setBounds (rArea.removeFromLeft (86));
-            rArea.removeFromLeft (6);
-            r.formantBox.setBounds (rArea.removeFromLeft (104));
-            rArea.removeFromLeft (6);
-            r.timingBox.setBounds (rArea.removeFromLeft (78));
-            area.removeFromTop (4);
+            r.modeBox.setBounds (rArea.removeFromLeft (82));
+            rArea.removeFromLeft (5);
+            r.intervalBox.setBounds (rArea.removeFromLeft (136));
+            rArea.removeFromLeft (5);
+            r.octaveBox.setBounds (rArea.removeFromLeft (78));
+            rArea.removeFromLeft (5);
+            r.gainBox.setBounds (rArea.removeFromLeft (80));
+            rArea.removeFromLeft (5);
+            r.panBox.setBounds (rArea.removeFromLeft (80));
+            rArea.removeFromLeft (5);
+            r.formantBox.setBounds (rArea.removeFromLeft (98));
+            rArea.removeFromLeft (5);
+            r.timingBox.setBounds (rArea.removeFromLeft (74));
+            area.removeFromTop (3);
         }
     }
 
@@ -516,16 +531,20 @@ namespace ms::app
             g.fillRoundedRectangle (x0, y - 4.0f, x1 - x0, 8.0f, 3.0f);
         }
 
-        // Draw 1..4 Harmony Voices in distinct band colors
+        // Draw 1..8 Harmony Voices in distinct band colors
         const juce::Colour voiceCols[model::vocalHarmony::maxVoices] {
-            colour::band2, colour::band4, colour::band5, colour::band6
+            colour::band1, colour::band2, colour::band3, colour::band4,
+            colour::band5, colour::band6, colour::band7, colour::accent
         };
+        const bool anySolo = std::any_of (plan.voices.begin(), plan.voices.end(),
+                                          [] (const auto& vp) { return vp.spec.enabled && vp.spec.solo; });
         for (size_t v = 0; v < plan.voices.size(); ++v)
         {
             const auto& vp = plan.voices[v];
             if (! vp.spec.enabled)
                 continue;
-            const auto col = voiceCols[v % 4].withAlpha (vp.spec.muted ? 0.28f : 0.90f);
+            const bool effMuted = vp.spec.isMuted() || (anySolo && ! vp.spec.solo);
+            const auto col = voiceCols[v % model::vocalHarmony::maxVoices].withAlpha (effMuted ? 0.28f : 0.90f);
             g.setColour (col);
             for (const auto& hn : vp.notes)
             {

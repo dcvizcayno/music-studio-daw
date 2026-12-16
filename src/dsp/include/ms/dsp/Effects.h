@@ -12,13 +12,13 @@ namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
     enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq,
-                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMuComp, mrDiodeCrush, mrCompero, mrOss, mrMultiComp, mrDoubler, mrAutoPitch, mrDenoise, mrFlanger, mrTremolo, mrAmp, mrToneShaper, mrPoorManTec, mrSolidEq, mrTape, mrVocalRider, mrSpectralDelay, mrGranular, mrBritie, mrMachinist, mrBoss, mrFabPi, mrSoother };
+                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMuComp, mrDiodeCrush, mrCompero, mrOss, mrMultiComp, mrDoubler, mrAutoPitch, mrDenoise, mrFlanger, mrTremolo, mrAmp, mrToneShaper, mrPoorManTec, mrSolidEq, mrTape, mrVocalRider, mrSpectralDelay, mrGranular, mrBritie, mrMachinist, mrBoss, mrFabPi, mrSoother, mrVocalStudio };
 
-    inline constexpr std::array<EffectType, 46> allEffectTypes {
+    inline constexpr std::array<EffectType, 47> allEffectTypes {
         EffectType::eq, EffectType::studioEq, EffectType::mrFabPi, EffectType::mrToneEq, EffectType::mrToneShaper, EffectType::mrPoorManTec, EffectType::mrSolidEq, EffectType::filter, EffectType::compressor, EffectType::fetCompressor,
         EffectType::optoLeveler, EffectType::mrGlue, EffectType::mrMuComp, EffectType::mrDiodeCrush, EffectType::mrCompero, EffectType::mrOss, EffectType::mrBritie, EffectType::mrMultiComp, EffectType::mrVocalRider, EffectType::gate, EffectType::limiter,
         EffectType::deEsser, EffectType::mrSoother, EffectType::transientShaper, EffectType::softClipper, EffectType::spaceReverb, EffectType::echoDelay, EffectType::reverb, EffectType::delay, EffectType::mrSpectralDelay, EffectType::mrGranular, EffectType::chorus, EffectType::mrDoubler, EffectType::mrFlanger, EffectType::mrTremolo, EffectType::phaser, EffectType::saturator, EffectType::mrTape, EffectType::mrMachinist, EffectType::mrBoss, EffectType::mrAmp,
-        EffectType::pitchShift, EffectType::mrAutoPitch, EffectType::mrDenoise, EffectType::mrTuner, EffectType::mrUtility };
+        EffectType::pitchShift, EffectType::mrAutoPitch, EffectType::mrVocalStudio, EffectType::mrDenoise, EffectType::mrTuner, EffectType::mrUtility };
 
     [[nodiscard]] const char* toString (EffectType) noexcept;            ///< stable id, e.g. "compressor"
     [[nodiscard]] const char* displayName (EffectType) noexcept;         ///< UI name, e.g. "Compressor"

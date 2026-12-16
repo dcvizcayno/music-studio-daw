@@ -27,10 +27,10 @@ namespace ms::app
                                    private Studio::Listener
     {
     public:
-        static constexpr int defaultWidth  = 940;
-        static constexpr int defaultHeight = 590;
-        static constexpr int minWidth      = 760;
-        static constexpr int minHeight     = 480;
+        static constexpr int defaultWidth  = 960;
+        static constexpr int defaultHeight = 660;
+        static constexpr int minWidth      = 780;
+        static constexpr int minHeight     = 540;
 
         VocalHarmonyView (Studio& studio, model::Id clipId);
         ~VocalHarmonyView() override;
@@ -49,6 +49,7 @@ namespace ms::app
         {
             ui::PillToggle enableBtn { "V1", ui::colour::accent };
             ui::PillToggle muteBtn   { "M",  ui::colour::warning };
+            ui::PillToggle soloBtn   { "S",  ui::colour::solo };
             juce::ComboBox modeBox;
             juce::ComboBox intervalBox;
             juce::ComboBox octaveBox;

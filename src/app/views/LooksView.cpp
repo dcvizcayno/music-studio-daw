@@ -133,7 +133,7 @@ namespace ms::app
     {
         auto r = getLocalBounds().reduced (space::lg);
         r.removeFromTop (24 + space::sm);
-        cardsArea = r.removeFromTop (cardHeight * 2 + space::sm);
+        cardsArea = r.removeFromTop (cardHeight * rows + space::sm * (rows - 1));
         r.removeFromTop (space::lg);
         makeArea = r.removeFromTop (150);
         {
@@ -231,7 +231,7 @@ namespace ms::app
         };
         sectionTitle (heading, "Looks", "Click one to use it. Every look passes the WCAG 2.2 AA contrast checks.");
 
-        for (size_t i = 0; i < looks().size() && i < static_cast<size_t> (columns * 2); ++i)
+        for (size_t i = 0; i < looks().size() && i < static_cast<size_t> (columns * rows); ++i)
             paintCard (g, looks()[i], cardArea (i));
 
         // Make your own
@@ -349,7 +349,7 @@ namespace ms::app
 
     void LooksView::mouseDown (const juce::MouseEvent& e)
     {
-        for (size_t i = 0; i < looks().size() && i < static_cast<size_t> (columns * 2); ++i)
+        for (size_t i = 0; i < looks().size() && i < static_cast<size_t> (columns * rows); ++i)
             if (cardArea (i).contains (e.getPosition()))
             {
                 if (onUseLook)
@@ -362,7 +362,7 @@ namespace ms::app
     void LooksView::mouseMove (const juce::MouseEvent& e)
     {
         juce::String tip;
-        for (size_t i = 0; i < looks().size() && i < static_cast<size_t> (columns * 2); ++i)
+        for (size_t i = 0; i < looks().size() && i < static_cast<size_t> (columns * rows); ++i)
             if (cardArea (i).contains (e.getPosition()))
                 tip = looks()[i].name + ": " + looks()[i].mood;
         const auto all = model::icons::all();

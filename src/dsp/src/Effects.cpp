@@ -8,6 +8,7 @@
 #include <ms/dsp/MrBoss.h>
 #include <ms/dsp/MrFabPi.h>
 #include <ms/dsp/MrSoother.h>
+#include <ms/dsp/MrVocalStudio.h>
 #include <ms/dsp/MrOss.h>
 #include <ms/dsp/MrDenoise.h>
 #include <ms/dsp/MrDoubler.h>
@@ -1285,6 +1286,7 @@ namespace ms::dsp
             case EffectType::mrBoss:      return "mrBoss";
             case EffectType::mrFabPi:     return "mrFabPi";
             case EffectType::mrSoother:   return "mrSoother";
+            case EffectType::mrVocalStudio: return "mrVocalStudio";
         }
         return "eq";
     }
@@ -1339,6 +1341,7 @@ namespace ms::dsp
             case EffectType::mrBoss:      return "Mr Boss";
             case EffectType::mrFabPi:     return "Mr. Fab-pi";
             case EffectType::mrSoother:   return "Mr. Soother";
+            case EffectType::mrVocalStudio: return "Mr. Vocal Studio";
         }
         return "Mr EQ";
     }
@@ -1393,6 +1396,7 @@ namespace ms::dsp
             case EffectType::mrBoss:      return "Mid-frequency targeted saturator and harmonic sweetener with 6 tonal voicings";
             case EffectType::mrFabPi:     return "24-band mastering and mixing equalizer with dynamic EQ, spectral dynamics, linear phase, and analyzer";
             case EffectType::mrSoother:   return "Adaptive resonance control: finds ringing and harsh frequencies and cuts them only while they stick out. Eight sensitivity bands, Soft and Hard behaviour, M/S, external key, Delta and zero-latency tracking.";
+            case EffectType::mrVocalStudio: return "All-in-one modular vocal rack with 16 reorderable stages, resonance control, dual macro banks, low-latency tracking, local analysis, reference match and phrase moments.";
         }
         return "";
     }
@@ -1416,13 +1420,15 @@ namespace ms::dsp
             return EffectType::mrFabPi;
         if (s == "mrSoother" || s == "mr_soother" || s == "native:mr_soother")
             return EffectType::mrSoother;
+        if (s == "mrVocalStudio" || s == "mr_vocal_studio" || s == "native:mr_vocal_studio")
+            return EffectType::mrVocalStudio;
         return std::nullopt;
     }
 
     bool supportsSidechain (EffectType t) noexcept
     {
         return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler
-            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrOss || t == EffectType::mrBritie || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay || t == EffectType::mrFabPi || t == EffectType::mrSoother;
+            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrOss || t == EffectType::mrBritie || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay || t == EffectType::mrFabPi || t == EffectType::mrSoother || t == EffectType::mrVocalStudio;
     }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
@@ -1475,6 +1481,7 @@ namespace ms::dsp
             case EffectType::mrBoss:      return mrBoss::specs();
             case EffectType::mrFabPi:     return mrFabPi::specs();
             case EffectType::mrSoother:   return mrSoother::specs();
+            case EffectType::mrVocalStudio: return mrVocalStudio::specs();
         }
         return eqSpecs;
     }
@@ -1581,6 +1588,7 @@ namespace ms::dsp
             case EffectType::mrBoss:      return mrBoss::create();
             case EffectType::mrFabPi:     return mrFabPi::create();
             case EffectType::mrSoother:   return mrSoother::create();
+            case EffectType::mrVocalStudio: return mrVocalStudio::create();
         }
         return nullptr;
     }
