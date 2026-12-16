@@ -681,6 +681,22 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 - **PENDING:** Ear review.
 - **NEXT:** Ear review of the 45 presets, then archive `runs/` before commit (`SC-10`).
 
+### 4.55 Built-In Insert - Mr Boss (`ADR-0191`, `feat/native-mr-boss-saturator`)
+
+- **ADDED:**
+  - `src/dsp/include/ms/dsp/MrBoss.h`, `src/dsp/src/MrBoss.cpp` - Mid-frequency saturator with 6 parameters (`type` 6 voicings `EDGY` / `CRUNCHY` / `BREAKY` / `SILKY` / `BASSY` / `DUSTY`, `drive`, `mix`, `out_db`, `oversample_4x`, `active`), phase-aligned parallel `mix`, `16` samples of reported latency at `4x` and `0` at `1x`, click-free `10 ms` true bypass, `supportsSidechain() == false`, group `Color`.
+  - `src/app/views/MrBossView.h`, `src/app/views/MrBossView.cpp` - Token-only Mock-up 1 v2 Studio Standard editor (`960x508` base, `50%..200%` handle, double-click `100%`, `Set Current Size as Default` / `Reset Default Size` via `mrBossDefaultScale`, `A` / `B` / `A->B` compare, six footer `TYPE` pills, `All controls` modal rack).
+  - `resources/presets/mr_boss_presets.json` - `18` factory presets (Vocals 6, Drums 4, Bass 2, Guitars 3, Keys 2, Default 1).
+  - `resources/guides/mr-boss.json` - 7-step Help guide (voicings, lead vocal, drums and bass, oversampling and parallel mix, compare and bypass, resizing tip, presets and chains).
+  - `tests/dsp/MrBossTests.cpp` - DSP tests (`[boss]`).
+- **MODIFIED:** `Effects.h/.cpp` (`allEffectTypes` 43 -> 44, aliases `mr_boss` and `native:mr_boss`), `BuiltInPresets.cpp` (18 presets), `resources/chains/signal_chains.json` (two optional bypassed Mr Boss slots: one drums chain with the `D01` preset and one vocal chain with the `V01` preset), `EffectEditor.cpp`, `SetupSettings.h`, CMake files, `docs/DECISIONS.md` (`ADR-0191`), `docs/DESIGN.md`, `README.md`.
+- **UNCHANGED ON PURPOSE:** Every other effect (ids, parameters, presets, DSP), so legacy songs load and render exactly as before.
+- **TESTS (full Release `ctest`: `1076` tests, `0` failed, `6` skipped for missing encoder/video tools; `26` new Mr Boss cases):** `tests/dsp/MrBossTests.cpp` (`[dsp][mrBoss][boss]`, `22` cases, `47,053` assertions, plus hidden `[.perf][boss-perf]` and `[.diag][boss-diag]`), `FactoryPresetBanksTests` (`[factoryBanks][boss]`, `44` effects, `674` shared, `697` total), `ProjectFileTests` (`[songfile][boss]`, including 18-for-18 parity of `mr_boss_presets.json` with the built-in bank), `GuideLibraryTests` (`[guides][boss]`, `9` guides, `7` steps), `ProjectPlayerTests` (`[player][boss]`), `SignalChainFileTests` (`[chains][boss]`), and the effect counts in `MrComperoTests`, `MrOssTests`, `MrBritieTests` and `MrMachinistTests` move to `44`.
+- **PERFORMANCE (48 kHz, one core):** `4x` oversampling about `4.2%` for one instance and `57.7%` for 16 (`3.6%` each); `1x` about `1.15%` for one and `15.5%` for 16 (`0.97%` each).
+- **AUDITION NOTE:** The 18 presets are level-matched against bypass by measurement only. No human listening has happened, so every preset stays `Ear review: PENDING`. Preset and control reference: `runs/r-20261216-1615-mr-boss/mr-boss-preset-notes.md` (outside git).
+- **PENDING:** Ear review.
+- **NEXT:** Ear review of the 18 presets, then archive `runs/` before commit (`SC-10`).
+
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

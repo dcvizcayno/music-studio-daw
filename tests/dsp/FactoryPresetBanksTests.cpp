@@ -312,8 +312,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 43);
-    REQUIRE (effectsWithPresets == 43);
+    REQUIRE (allEffectTypes.size() == 44);
+    REQUIRE (effectsWithPresets == 44);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -322,10 +322,10 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 43/43 built-in effects covered: 656 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie + 45 Mr Machinist) + 23 Studio EQ = 679 total.
-    REQUIRE (sharedTotal == 656);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 679);
-    REQUIRE (allGlobalIds.size() == 679);
+    // 44/44 built-in effects covered: 674 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie + 45 Mr Machinist + 18 Mr Boss) + 23 Studio EQ = 697 total.
+    REQUIRE (sharedTotal == 674);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 697);
+    REQUIRE (allGlobalIds.size() == 697);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -655,4 +655,80 @@ TEST_CASE ("Mr OSS factory preset bank (21 presets) meets all invariants, ASCII 
     CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "sc_mid_gain_db"))] == Approx (-6.0f));
     CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "interstage"))] == Approx (1.0f));
     CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "oversample_4x"))] == Approx (1.0f));
+}
+
+TEST_CASE ("Mr Boss factory preset bank (18 presets) meets all invariants, group breakdown, recall and DSP equivalence", "[dsp][presets][factoryBanks][boss]")
+{
+    static const std::vector<BankExpectation> bossBank {
+        { EffectType::mrBoss, 18,
+          { { "Default", 1 }, { "Vocals", 6 }, { "Drums", 4 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } } },
+    };
+    verifyBanks (bossBank);
+    verifyRecallAndDspEquivalence (bossBank);
+
+    const auto& bank = builtInPresets (EffectType::mrBoss);
+    REQUIRE (bank.size() == 18);
+    CHECK (bank.front().id == "mrBossInitDefault");
+
+    // Exact group order in the picker: 1 / 6 / 4 / 2 / 3 / 2.
+    const std::vector<std::pair<std::string, size_t>> expectedOrder {
+        { "Default", 1 }, { "Vocals", 6 }, { "Drums", 4 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } };
+    std::vector<std::pair<std::string, size_t>> seenOrder;
+    for (const auto& p : bank)
+    {
+        if (seenOrder.empty() || seenOrder.back().first != p.group)
+            seenOrder.emplace_back (p.group, 0);
+        ++seenOrder.back().second;
+    }
+    CHECK (seenOrder == expectedOrder);
+
+    const auto specs = paramSpecs (EffectType::mrBoss);
+    REQUIRE (specs.size() == 6);
+    std::set<std::string> ids, names;
+    std::set<std::vector<float>> vectors;
+    for (const auto& p : bank)
+    {
+        INFO ("Mr Boss preset: " << p.id << " (" << p.name << ")");
+        REQUIRE (ids.insert (p.id).second);
+        REQUIRE (names.insert (p.name).second);
+        REQUIRE (p.id.rfind ("mrBoss", 0) == 0);
+        for (const char* text : { p.name.c_str(), p.description.c_str(), p.group.c_str() })
+            for (const char* c = text; *c != '\0'; ++c)
+                REQUIRE ((static_cast<unsigned char> (*c) >= 0x20 && static_cast<unsigned char> (*c) <= 0x7E));
+        REQUIRE (p.params.size() == 6);
+        for (const auto& [pid, value] : p.params)
+        {
+            const int idx = paramIndex (EffectType::mrBoss, pid);
+            REQUIRE (idx >= 0);
+            REQUIRE (std::isfinite (value));
+            REQUIRE (value >= specs[static_cast<size_t> (idx)].min);
+            REQUIRE (value <= specs[static_cast<size_t> (idx)].max);
+        }
+        const auto vals = valuesFor (EffectType::mrBoss, p);
+        REQUIRE (vectors.insert (vals).second);
+        CHECK (vals[0] == std::round (vals[0]));   // TYPE is a whole voicing index
+        CHECK (vals[5] == 1.0f);                   // every preset is Active
+    }
+    CHECK (vectors.size() == 18);
+
+    // Init - Default equals the effect's own defaults: SILKY, 30 % DRIVE, 100 % MIX, 0 dB OUT, 4x On, Active.
+    EffectType foundType = EffectType::eq;
+    const auto* init = findBuiltInPreset ("mrBossInitDefault", &foundType);
+    REQUIRE (init != nullptr);
+    CHECK (foundType == EffectType::mrBoss);
+    const auto iv = valuesFor (EffectType::mrBoss, *init);
+    REQUIRE (iv.size() == specs.size());
+    for (size_t i = 0; i < specs.size(); ++i)
+        CHECK (iv[i] == Approx (specs[i].defaultValue));
+
+    // Spot check: the lead vocal and drum bus rows use the voicings their names promise.
+    const auto* vox = findBuiltInPreset ("mrBossV01LeadVocalSilkyPresence", &foundType);
+    REQUIRE (vox != nullptr);
+    CHECK (valuesFor (EffectType::mrBoss, *vox)[0] == 3.0f);
+    const auto* drums = findBuiltInPreset ("mrBossD01DrumBusCrunchyGlue", &foundType);
+    REQUIRE (drums != nullptr);
+    CHECK (valuesFor (EffectType::mrBoss, *drums)[0] == 1.0f);
+    const auto* kick = findBuiltInPreset ("mrBossD02KickBassyMidWeight", &foundType);
+    REQUIRE (kick != nullptr);
+    CHECK (valuesFor (EffectType::mrBoss, *kick)[0] == 4.0f);
 }

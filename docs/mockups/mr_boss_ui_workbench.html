@@ -1,0 +1,1215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mr Boss — Mr Music Studio v2 UI Workbench</title>
+<style>
+  /* ==========================================================================
+     Mr Music Studio v2 — Outer Preview Workspace Chrome
+     ========================================================================== */
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: #141719;
+    color: #e9eeef;
+    font: 14px/1.45 "Inter", "Segoe UI", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #33383b;
+    padding: 15px 3.4vw;
+    background: #191d20;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .brand, .row, nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    font-size: 17px;
+    letter-spacing: -0.55px;
+    font-weight: 700;
+  }
+
+  .brand span {
+    font-weight: 400;
+    font-size: 13px;
+    letter-spacing: 0;
+    margin-left: 10px;
+    padding-left: 16px;
+    border-left: 1px solid #455057;
+    color: #b8c3c8;
+  }
+
+  button, select, input[type="text"] {
+    color: #e7eaee;
+    background: #23282c;
+    border: 1px solid #3e464b;
+    font: 500 13px/1.3 "Inter", "Segoe UI", Arial, sans-serif;
+    padding: 8px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+
+  button:hover, select:hover {
+    background: #343c40;
+  }
+
+  button[aria-pressed="true"] {
+    background: #dae4e4;
+    color: #182225;
+    border-color: #dae4e4;
+    font-weight: 700;
+  }
+
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 2px solid #93ddce;
+    outline-offset: 3px;
+  }
+
+  label {
+    font-size: 13px;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    color: #d0d6d8;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  input[type="checkbox"] {
+    accent-color: #5fe3c0;
+    cursor: pointer;
+  }
+
+  main {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 22px 24px 36px;
+  }
+
+  .tools {
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .swatch {
+    height: 15px;
+    width: 15px;
+    border-radius: 50%;
+    display: inline-block;
+    box-shadow: 0 0 0 1px #ffffff33 inset;
+  }
+
+  /* Stage Container */
+  .stage {
+    position: relative;
+    margin: 14px auto 18px;
+    width: 100%;
+    background: #1d2225;
+    border: 1px solid #333a3f;
+    border-radius: 18px;
+    padding: 28px 24px;
+    overflow: auto;
+    display: flex;
+    justify-content: center;
+  }
+
+  .mount-wrap {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+  }
+
+  .mount {
+    width: 960px;
+    max-width: 100%;
+    box-shadow: 0 18px 34px -12px #050608cc;
+    border-radius: 19px;
+    position: relative;
+  }
+
+  .mount svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  /* Interactive SVG hit targets */
+  .mount [data-act] {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .mount [role="slider"] {
+    cursor: ns-resize;
+    touch-action: none;
+  }
+
+  .mount [data-act]:focus {
+    outline: 0;
+  }
+
+  .mount [data-act]:focus-visible > rect:first-child,
+  .mount [data-act]:hover > rect:first-child {
+    stroke: var(--focus);
+    stroke-width: 2.5px;
+  }
+
+  .mount text {
+    pointer-events: none;
+  }
+
+  /* Bottom-Right Corner Resize Handle (50% - 200%) */
+  .resize-handle {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 28px;
+    height: 28px;
+    cursor: nwse-resize;
+    touch-action: none;
+    z-index: 5;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 5px;
+    border-bottom-right-radius: 18px;
+  }
+
+  .resize-handle svg {
+    width: 14px;
+    height: 14px;
+    opacity: 0.72;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+
+  .resize-handle:hover svg {
+    opacity: 1;
+  }
+
+  /* Info & Footer */
+  section {
+    display: flex;
+    align-items: start;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+
+  h1 {
+    font: 600 22px/1.2 "Inter", "Segoe UI", Arial, sans-serif;
+    letter-spacing: -0.5px;
+    margin: 0 0 6px;
+  }
+
+  p {
+    max-width: 700px;
+    margin: 0;
+    color: #b8c3c8;
+  }
+
+  footer {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 20px;
+    padding-top: 14px;
+    border-top: 1px solid #3f4a4c;
+    color: #b8c3c8;
+    font-size: 13px;
+  }
+
+  #feedback {
+    font-weight: 600;
+    color: #dae4e4;
+  }
+
+  aside {
+    font-size: 13px;
+    line-height: 1.65;
+    color: #9eb0b5;
+    margin-top: 10px;
+  }
+
+  /* Native Modal Dialogs (Presets & All Controls Rack) */
+  dialog {
+    background: #1c2124;
+    color: #eef4f4;
+    border: 1px solid #566064;
+    padding: 20px;
+    border-radius: 18px;
+    width: min(470px, 92vw);
+    max-height: 80vh;
+    overflow: auto;
+    box-shadow: 0 16px 50px #0008;
+  }
+
+  dialog::backdrop {
+    background: #0b151888;
+  }
+
+  dialog h2 {
+    font-size: 18px;
+    margin: 0;
+  }
+
+  dialog .row {
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  dialog button.item {
+    display: block;
+    text-align: left;
+    margin: 4px 0;
+    width: 100%;
+  }
+
+  .line {
+    display: grid;
+    grid-template-columns: 1.25fr 1.65fr 1fr;
+    gap: 14px;
+    padding: 11px 2px;
+    align-items: center;
+    border-top: 1px solid #394349;
+    font-weight: 500;
+  }
+
+  .line output {
+    text-align: right;
+    font-family: Consolas, monospace;
+    color: #dae4e4;
+  }
+
+  .line input, .line select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* Compare All 3 View */
+  .compare-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 22px;
+    margin-top: 18px;
+  }
+
+  .compare-card {
+    background: #191d20;
+    border: 1px solid #333a3f;
+    border-radius: 14px;
+    padding: 16px;
+    transition: border-color 0.15s ease;
+  }
+
+  .compare-card:hover {
+    border-color: #6b7b82;
+  }
+
+  .compare-card .cap {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+
+  .compare-card .cap b {
+    font-size: 16px;
+    color: #edf2f3;
+  }
+
+  .compare-card .cap span {
+    font-size: 12px;
+    color: #a9b8bd;
+  }
+
+  .compare-card svg {
+    width: 100%;
+    height: auto;
+    border-radius: 12px;
+    cursor: pointer;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  /* Non-blocking Toast Notification */
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    background: #23282c;
+    border: 1px solid #566064;
+    color: #eef4f4;
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: 0 10px 28px #0008;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    pointer-events: none;
+    z-index: 20;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @media (max-width: 780px) {
+    main { padding: 16px 12px 28px; }
+    .stage { padding: 14px 10px; }
+    .brand span { border-left: none; padding-left: 0; margin-left: 0; width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ========================================================================
+     Top Workspace Header
+     ======================================================================== -->
+<header>
+  <div class="brand">
+    <svg width="29" height="29" aria-hidden="true" viewBox="0 0 30 30">
+      <rect width="30" height="30" rx="8" fill="#354345"/>
+      <path stroke="#e4eded" stroke-linecap="round" stroke-width="2.2" d="M7 13v4m4-8v12m4-16v20m4-14v8m4-6v4"/>
+    </svg>
+    Mr Music Studio
+    <span>Mr Boss · Mid-Frequency Saturator &amp; Sweetener · v2 UI Workbench</span>
+  </div>
+  <div class="row">
+    <span id="swatch" class="swatch" aria-hidden="true"></span>
+    <select id="look" aria-label="DAW Look"></select>
+    <button id="saveDefaultSize" type="button">Set Current Size as Default</button>
+  </div>
+</header>
+
+<!-- ========================================================================
+     Main Workbench Area
+     ======================================================================== -->
+<main>
+  <div class="row tools">
+    <nav aria-label="UI Mock-up concepts">
+      <button id="m0" type="button" aria-pressed="true">Mock-up 1 · Studio Standard</button>
+      <button id="m1" type="button" aria-pressed="false">Mock-up 2 · Hero Drive</button>
+      <button id="m2" type="button" aria-pressed="false">Mock-up 3 · Tone Matrix</button>
+      <button id="mAll" type="button" aria-pressed="false">Compare All 3</button>
+    </nav>
+    <div class="row">
+      <label><input type="checkbox" id="reduced"> Reduce motion</label>
+      <button id="togglePlay" type="button">Ⅱ Pause</button>
+      <select id="zoom" aria-label="GUI Scale (50% to 200%)">
+        <option value="0">Fit</option>
+        <option value="50">50%</option>
+        <option value="75">75%</option>
+        <option value="100" selected>100%</option>
+        <option value="125">125%</option>
+        <option value="150">150%</option>
+        <option value="200">200%</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Single Interactive Editor View -->
+  <div id="desk">
+    <div class="stage">
+      <div class="mount-wrap">
+        <div id="mount" class="mount"></div>
+        <div id="resizeHandle" class="resize-handle" title="Drag to resize (50%–200%) · Double-click to reset to 100%" aria-label="Resize plugin window">
+          <svg viewBox="0 0 14 14">
+            <path d="M3 13L13 3M7 13L13 7M11 13L13 11" stroke="#b8c3c8" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <section>
+      <div>
+        <h1 id="heading">Mock-up 1 · Studio Standard</h1>
+        <p id="hint"></p>
+      </div>
+      <div class="row">
+        <span id="scaleBadge" style="font-family:Consolas,monospace;color:#b8c3c8">Scale: 100%</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- Side-by-Side / Stacked Comparison View -->
+  <div id="compareGrid" class="compare-grid" hidden></div>
+
+  <footer>
+    <div>Mr Music Studio v2 Design Framework · 14 DAW Themes · 18 Factory Presets · Clean-Room Native UI</div>
+    <div id="feedback" aria-live="polite">Ready</div>
+  </footer>
+  <aside>
+    Drag any dial vertically (or use Arrow keys) · Hold <b>Shift</b> for fine adjustment · Double-click a dial (or press <b>Enter</b>) to reset · Drag the bottom-right corner handle (50%–200%) or double-click it to reset to 100% · Click the preset bar to browse all 18 presets · <b>A</b> and <b>B</b> hold independent settings.
+  </aside>
+</main>
+
+<!-- Preset Browser Modal -->
+<dialog id="presetDialog">
+  <div class="row">
+    <h2>Mr Boss Factory Presets (18)</h2>
+    <button type="button" onclick="this.closest('dialog').close()">Close</button>
+  </div>
+  <div id="presetList"></div>
+</dialog>
+
+<!-- All Controls Modal Rack -->
+<dialog id="rackDialog">
+  <div class="row">
+    <h2>Mr Boss · All Controls (6)</h2>
+    <button type="button" onclick="this.closest('dialog').close()">Close</button>
+  </div>
+  <div id="rackControls"></div>
+</dialog>
+
+<!-- Toast Notification -->
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ==========================================================================
+  // 1. Exact 14 Mr Music Studio v2 Themes
+  // ==========================================================================
+  const themes = [
+    { title: "Studio Night",  id: "studio-night",  base: "#12151a", panel: "#181c22", raised: "#20252d", line: "#2d333d", ring: "#3b4350", txt: "#e8eaf0", sub: "#a0a8b6", a: "#8b7cff", ink: "#0c0e12", dial: "#29303a", edge: "#313946", shade: "#0c0e12", plot: "#0c0e12" },
+    { title: "Paper Atelier", id: "paper-atelier", base: "#f8f5ef", panel: "#fffdf9", raised: "#ede7dc", line: "#d6cebf", ring: "#bfb5a3", txt: "#1e1a15", sub: "#5e554a", a: "#c4471f", ink: "#ffffff", dial: "#e5ded1", edge: "#dbd3c4", shade: "#f1ece3", plot: "#f1ece3" },
+    { title: "Moss & Signal", id: "moss-signal",   base: "#0f1c15", panel: "#14241b", raised: "#1b2e23", line: "#26392e", ring: "#34503f", txt: "#e9f2ea", sub: "#a3b8a8", a: "#c5f03a", ink: "#0b1510", dial: "#22392b", edge: "#2a4535", shade: "#0b1510", plot: "#0b1510" },
+    { title: "Gallery",       id: "gallery",       base: "#ffffff", panel: "#ffffff", raised: "#f0f0ed", line: "#d9d9d4", ring: "#bdbdb7", txt: "#111111", sub: "#55554f", a: "#2b59ff", ink: "#ffffff", dial: "#e7e7e3", edge: "#dcdcd7", shade: "#f3f3f1", plot: "#f3f3f1" },
+    { title: "Afterglow",     id: "afterglow",     base: "#0a1020", panel: "#0f182c", raised: "#14203a", line: "#22324f", ring: "#2f4468", txt: "#ecf3ff", sub: "#a9b8d4", a: "#3ee0ff", ink: "#041018", dial: "#1b2a4a", edge: "#22345a", shade: "#060a14", plot: "#060a14" },
+    { title: "Dusk Rose",     id: "dusk-rose",     base: "#1e1622", panel: "#261e2a", raised: "#2e2631", line: "#39323d", ring: "#4b454e", txt: "#f3e9f0", sub: "#a89fa8", a: "#ff8fb1", ink: "#000000", dial: "#38313b", edge: "#433c46", shade: "#16101a", plot: "#16101a" },
+    { title: "Sea Glass",     id: "sea-glass",     base: "#11201f", panel: "#192827", raised: "#22302f", line: "#2e3b3a", ring: "#414d4c", txt: "#e4f2ef", sub: "#9aa9a6", a: "#5fe3c0", ink: "#000000", dial: "#2d3a39", edge: "#384544", shade: "#0b1517", plot: "#0b1517" },
+    { title: "Ember",         id: "ember",         base: "#1d1410", panel: "#251c18", raised: "#2d2421", line: "#38302d", ring: "#4a4340", txt: "#f6ebe2", sub: "#aaa099", a: "#ff9a4d", ink: "#000000", dial: "#382f2c", edge: "#423a37", shade: "#140d0a", plot: "#140d0a" },
+    { title: "Linen",         id: "linen",         base: "#fbf9f4", panel: "#fdfdfb", raised: "#eeede8", line: "#dad9d4", ring: "#bfbdb9", txt: "#1b1d1a", sub: "#696a66", a: "#2f6f4f", ink: "#ffffff", dial: "#e4e4df", edge: "#dbdad5", shade: "#f4f1ea", plot: "#f4f1ea" },
+    { title: "High Contrast", id: "high-contrast", base: "#0a0a0a", panel: "#131313", raised: "#1b1b1b", line: "#555555", ring: "#8a8a8a", txt: "#ffffff", sub: "#d6d6d6", a: "#ffd400", ink: "#000000", dial: "#2a2a2a", edge: "#383838", shade: "#000000", plot: "#000000" },
+    { title: "Porcelain",     id: "porcelain",     base: "#f6f5ef", panel: "#fffef9", raised: "#efeee8", line: "#d6d8d2", ring: "#bbc5c2", txt: "#17292c", sub: "#49595d", a: "#086e68", ink: "#ffffff", dial: "#f6f7f3", edge: "#ffffff", shade: "#d3d9d4", plot: "#eff3ed" }
+  ];
+
+  // Low-glare Soft variants (12 - 14)
+  const softOverrides = {
+    1: { base: "#C9BDA9", panel: "#DBCFBD", raised: "#E5D9C7", plot: "#D2C5B0", line: "#B6A993", ring: "#94846E", edge: "#C7B69C", dial: "#E0D4C0", shade: "#BCAE99", sub: "#493E30" },
+    3: { base: "#B2C0CE", panel: "#CBD5DE", raised: "#D6E0E7", plot: "#BECBD7", line: "#A3B2C0", ring: "#7E8F9D", edge: "#A6B6C7", dial: "#D2DCE6", shade: "#A8B6C4", sub: "#344455" },
+    8: { base: "#B8C3B4", panel: "#D0D8C9", raised: "#DCE3D4", plot: "#C2CFBE", line: "#A6B59F", ring: "#83947F", edge: "#ADBEA6", dial: "#D9E2D1", shade: "#AFBEAA", sub: "#384A3F" }
+  };
+  for (const [idx, title] of [[1, "Paper Atelier Soft"], [3, "Gallery Soft"], [8, "Linen Soft"]]) {
+    themes.push({ ...themes[idx], ...softOverrides[idx], id: themes[idx].id + "-soft", title });
+  }
+
+  // ==========================================================================
+  // 2. Saturation Types, Parameters & 18 Factory Presets
+  // ==========================================================================
+  const TYPES = [
+    { name: "EDGY",    tag: "Upper-Mid Bite · Bright Presence",       midF: 0.66, low: -0.25, mid: 0.85, high:  0.55, asym: 0.35 },
+    { name: "CRUNCHY", tag: "Punchy Mid Grit · Tight Lows",           midF: 0.56, low: -0.10, mid: 0.95, high:  0.10, asym: 0.55 },
+    { name: "BREAKY",  tag: "Dynamic Breakup · Harmonic Push",        midF: 0.50, low:  0.15, mid: 0.80, high: -0.10, asym: 0.70 },
+    { name: "SILKY",   tag: "Smooth Mid Polish · Airy Top",           midF: 0.60, low:  0.00, mid: 0.55, high:  0.75, asym: 0.15 },
+    { name: "BASSY",   tag: "Warm Low-Mid Weight · Sub Density",      midF: 0.36, low:  0.85, mid: 0.60, high: -0.20, asym: 0.25 },
+    { name: "DUSTY",   tag: "Vintage Lo-Fi Mid Focus · Soft Roll-Off", midF: 0.44, low: -0.35, mid: 0.75, high: -0.75, asym: 0.45 }
+  ];
+
+  // [Label, Min, Max, UnitOrLabels]
+  const PARAMS = [
+    ["Type",  0,   5,   TYPES.map(t => t.name)],
+    ["Drive", 0,   100, "%"],
+    ["Mix",   0,   100, "%"],
+    ["Out",  -15,  15,  "dB"],
+    ["4× OS", 0,   1,   ["Off", "On"]],
+    ["I/O",   0,   1,   ["Bypass", "Active"]]
+  ];
+
+  // 18 Built-in Factory Presets: [Name, [Type, Drive, Mix, Out, 4xOS, IO]]
+  const PRESETS = [
+    ["V01 Lead Vocal · Silky Presence",    [3, 38, 65, -0.5, 1, 1]],
+    ["V02 Lead Vocal · Edgy Rock Cut",     [0, 52, 55, -1.0, 1, 1]],
+    ["V03 Backing Vocal · Dusty Tuck",     [5, 45, 75, -1.0, 1, 1]],
+    ["V04 Vocal Harmony · Warm Silky",     [3, 30, 60,  0.0, 1, 1]],
+    ["V05 Vocal Double · Tight Breaky",    [2, 42, 48, -0.5, 1, 1]],
+    ["V06 Choir · Airy Sweetener",         [3, 24, 50,  0.0, 1, 1]],
+    ["D01 Drum Bus · Crunchy Glue",        [1, 44, 42, -1.0, 1, 1]],
+    ["D02 Kick · Bassy Mid Weight",        [4, 56, 55, -1.5, 1, 1]],
+    ["D03 Snare · Edgy Crack",             [0, 62, 60, -1.5, 1, 1]],
+    ["D04 Room Mics · Dusty Smash",        [5, 76, 80, -2.5, 1, 1]],
+    ["B01 Bass Guitar · Bassy Growl",      [4, 58, 70, -1.5, 1, 1]],
+    ["B02 Bass DI · Crunchy Translation",  [1, 64, 55, -2.0, 1, 1]],
+    ["G01 Acoustic Guitar · Silky Pick",   [3, 28, 45,  0.0, 1, 1]],
+    ["G02 Electric Guitar · Breaky Push",  [2, 68, 82, -2.0, 1, 1]],
+    ["G03 Electric Lead · Edgy Solo",      [0, 54, 72, -1.0, 1, 1]],
+    ["K01 Piano · Silky Hammer Sheen",     [3, 22, 40,  0.0, 1, 1]],
+    ["K02 Rhodes / Synth · Dusty Vintage", [5, 50, 65, -1.0, 1, 1]],
+    ["Init · Default",                     [3, 30, 100, 0.0, 1, 1]]
+  ];
+
+  const MOCKUPS = [
+    {
+      name: "Mock-up 1 · Studio Standard",
+      sub: "Dual Mid-Response Curve + Harmonic Transfer Scope",
+      desc: "Matches Mr Music Studio v2 Color & Tone siblings: 960×508 vector chassis, split live mid-frequency shaping curve + saturation transfer scope, 4 balanced 272° vector dials below (including bipolar Out ±15 dB), and quick Type selector pills in the footer."
+    },
+    {
+      name: "Mock-up 2 · Hero Drive",
+      sub: "Classic Spatial Proportions Translated into v2 Tokens",
+      desc: "Translates the iconic spatial hierarchy (Type left, large Hero Drive dial r=54 with 21 radial perimeter ticks center, Mix right) cleanly into Mr Music Studio v2 tokens, with a compact live mid-response plot and bipolar Out Trim dial below."
+    },
+    {
+      name: "Mock-up 3 · Tone Matrix",
+      sub: "2×3 Direct-Access Type Pads + Full-Width Mid-Response Plot",
+      desc: "Replaces the rotary Type selector with instant one-click tactile 2×3 Type matrix pads alongside a wide live mid-shaping plot, leaving Drive, Mix, and Out spacious and touch-friendly below."
+    }
+  ];
+
+  // ==========================================================================
+  // 3. Application State & Helpers
+  // ==========================================================================
+  let savedScale = 100;
+  try {
+    const raw = localStorage.getItem('mrBossDefaultScale');
+    if (raw !== null) savedScale = Number(raw) || 100;
+  } catch (_) {}
+
+  const state = {
+    ab: 0,
+    bank: [
+      { values: [...PRESETS[0][1]], preset: 0, changed: false },
+      { values: [...PRESETS[PRESETS.length - 1][1]], preset: PRESETS.length - 1, changed: false }
+    ],
+    mockup: 0,
+    compare: false,
+    theme: 6, // Sea Glass default
+    scale: savedScale,
+    playing: true,
+    time: 1.2
+  };
+
+  const $ = id => document.getElementById(id);
+  const cur = () => state.bank[state.ab];
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  const rad = Math.PI / 180;
+  const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+  // Relative luminance for automatic WCAG contrast fallback
+  const lum = hex => hex.slice(1).match(/../g)
+    .map(pair => parseInt(pair, 16) / 255)
+    .map(c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))
+    .reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
+
+  const contrastRatio = (hex1, hex2) => {
+    const l1 = lum(hex1) + 0.05;
+    const l2 = lum(hex2) + 0.05;
+    return Math.max(l1 / l2, l2 / l1);
+  };
+
+  function fmt(p, v) {
+    if (Array.isArray(p[3])) return p[3][Math.round(v)] || String(v);
+    if (p[3] === 'dB') return (v > 0 ? '+' : '') + v.toFixed(1).replace('-', '−') + ' dB';
+    return Math.round(v) + (p[3] || '');
+  }
+
+  function norm(p, v) {
+    return (v - p[1]) / (p[2] - p[1]);
+  }
+
+  function fromNorm(p, x) {
+    x = clamp(x);
+    const v = p[1] + x * (p[2] - p[1]);
+    if (Array.isArray(p[3])) return Math.round(v);
+    if (p[3] === 'dB') return clamp(Math.round(v * 10) / 10, p[1], p[2]);
+    return clamp(Math.round(v), p[1], p[2]);
+  }
+
+  function point(x, y, r, deg) {
+    return [+(x + r * Math.sin(deg * rad)).toFixed(2), +(y - r * Math.cos(deg * rad)).toFixed(2)];
+  }
+
+  function arc(x, y, r, a, b) {
+    const p1 = point(x, y, r, a);
+    const p2 = point(x, y, r, b);
+    return `M${p1[0]} ${p1[1]} A${r} ${r} 0 ${b - a > 180 ? 1 : 0} 1 ${p2[0]} ${p2[1]}`;
+  }
+
+  // ==========================================================================
+  // 4. Vector SVG Renderer (Exact 960x508 v2 Chassis)
+  // ==========================================================================
+  function renderSVG(mockupIdx, themeIdx, uid = 'boss') {
+    const c = themes[themeIdx];
+    const s = cur();
+    const v = s.values;
+    const on = !!v[5];
+    const hi = on ? c.a : c.sub;
+    const light = lum(c.base) > 0.3;
+    // WCAG 4.5:1 fallback for numeric readouts & accent text on light/low-contrast themes
+    const acText = (light || contrastRatio(c.a, c.raised) < 4.5) ? c.txt : hi;
+    const H = 508;
+    const id = x => uid + x;
+    const url = x => `url(#${id(x)})`;
+    const tp = TYPES[Math.round(v[0])];
+    const driveN = v[1] / 100;
+    const mixN = v[2] / 100;
+    const t = (on && state.playing && !$('reduced').checked) ? state.time : 0.8;
+
+    let out = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 ${H}" width="960" height="${H}" style="font-family:Inter,'Segoe UI',Arial,sans-serif;user-select:none;display:block;max-width:100%;height:auto" aria-label="Mr Boss interface">`;
+    const put = x => { out += x; };
+    const rect = (x, y, w, h, fill, r = 0, stroke = 'none', more = '') =>
+      `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}" ${more}/>`;
+    const line = (x, y, X, Y, col, w = 1, more = '') =>
+      `<path d="M${x} ${y}L${X} ${Y}" fill="none" stroke="${col}" stroke-width="${w}" ${more}/>`;
+    const circ = (x, y, r, col, stroke = 'none', w = 1) =>
+      `<circle cx="${x}" cy="${y}" r="${r}" fill="${col}" stroke="${stroke}" stroke-width="${w}"/>`;
+    const path = (d, col, w = 1, more = '') =>
+      `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" ${more}/>`;
+    const txt = (x, y, str, size = 14, col = c.txt, anchor = 'middle', weight = 500, space = 0, mono = false) => {
+      const safeCol = (col === hi && (light || contrastRatio(c.a, c.raised) < 4.5)) ? c.txt : col;
+      return `<text x="${x}" y="${y}" fill="${safeCol}" font-size="${size}" font-weight="${weight}" text-anchor="${anchor}" letter-spacing="${space}" ${mono ? 'font-family="Consolas, monospace"' : ''}>${esc(str)}</text>`;
+    };
+    const el = (act, label, body, extra = '') =>
+      `<g data-act="${act}" role="button" tabindex="0" aria-label="${esc(label)}" ${extra}>${body}</g>`;
+    const btn = (x, y, w, h, label, act, active = false, solid = false) => {
+      const col = active ? (solid ? c.ink : acText) : c.txt;
+      return el(act, label,
+        rect(x, y, w, h, active && solid ? hi : c.raised, 7, active ? hi : c.line) +
+        txt(x + w / 2, y + h / 2 + 5, label, 13, col, 'middle', 600),
+        `aria-pressed="${!!active}"`
+      );
+    };
+    const ring = (p, r, from, to, col, w) => path(arc(p[0], p[1], r, from, to), col, w);
+
+    function dial(i, x, y, r = 32, customLabel = null) {
+      const p = PARAMS[i];
+      const f = norm(p, v[i]);
+      const a = -136 + 272 * f;
+      const bipolar = p[1] < 0 && p[2] > 0;
+      const zero = bipolar ? norm(p, 0) * 272 - 136 : -136;
+      const label = customLabel || p[0];
+
+      let g = rect(x - r - 18, y - r - 32, r * 2 + 36, r * 2 + 72, 'transparent', 12)
+            + txt(x, y - r - (r > 42 ? 28 : 18), label, r > 42 ? 16 : 15, c.txt, 'middle', 600)
+            + ring([x, y], r + 5, -136, 136, c.ring, 4);
+
+      if (Math.abs(a - zero) > 0.01) {
+        g += ring([x, y], r + 5, Math.min(a, zero), Math.max(a, zero), hi, 4);
+      }
+
+      // 21 radial perimeter ticks for Hero Drive dial
+      if (r > 42) {
+        for (let j = 0; j <= 20; j++) {
+          const ang = j * 13.6 - 136;
+          const p1 = point(x, y, r + 12, ang);
+          const p2 = point(x, y, r + (j % 5 === 0 ? 19 : 15), ang);
+          g += line(p1[0], p1[1], p2[0], p2[1], j % 5 === 0 ? c.sub : c.ring, 1.3);
+        }
+      }
+
+      // 6 stepped detent dots for Type dial
+      if (i === 0) {
+        for (let j = 0; j < 6; j++) {
+          const ang = -136 + 272 * (j / 5);
+          const pt = point(x, y, r + 13, ang);
+          const isSel = j === Math.round(v[0]);
+          g += circ(pt[0], pt[1], isSel ? 3.2 : 1.8, isSel ? hi : c.sub);
+        }
+      }
+
+      const ptr1 = point(x, y, r * 0.42, a);
+      const ptr2 = point(x, y, r - 8, a);
+      g += circ(x, y + 2, r - 2, c.shade)
+         + circ(x, y, r - 3, url('rim'), c.edge, 1)
+         + circ(x, y, r - 7, url('knob'), c.line)
+         + line(ptr1[0], ptr1[1], ptr2[0], ptr2[1], c.txt, r > 42 ? 3.4 : 3, 'stroke-linecap="round"')
+         + txt(x, y + r + (r > 42 ? 30 : 25), fmt(p, v[i]), r > 42 ? 18 : 15, hi, 'middle', 600, 0, true);
+
+      put(`<g tabindex="0" data-act="dial${i}" role="slider" aria-label="${esc(label)}" aria-valuenow="${v[i]}" aria-valuemin="${p[1]}" aria-valuemax="${p[2]}" aria-valuetext="${esc(fmt(p, v[i]))}">${g}</g>`);
+    }
+
+    function curveFn(x1, x2, fn, col = hi, w = 2.5, steps = 110) {
+      let d = '';
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        d += (i ? 'L' : 'M') + (x1 + u * (x2 - x1)).toFixed(1) + ' ' + fn(u).toFixed(1);
+      }
+      put(path(d, col, w));
+    }
+
+    function midCurvePlot(x, y, w, h) {
+      put(rect(x, y, w, h, c.plot, 9, c.line));
+      const gx1 = x + 22, gx2 = x + w - 22, gy1 = y + 34, gy2 = y + h - 26;
+      const gh = gy2 - gy1, midY = gy1 + gh * 0.54;
+
+      for (let i = 0; i <= 6; i++) put(line(gx1 + i * (gx2 - gx1) / 6, gy1, gx1 + i * (gx2 - gx1) / 6, gy2, c.line, 1));
+      for (let i = 0; i <= 4; i++) put(line(gx1, gy1 + i * gh / 4, gx2, gy1 + i * gh / 4, c.line, 1));
+      put(line(gx1, midY, gx2, midY, c.ring, 1.1, 'stroke-dasharray="4 4"'));
+
+      // Highlighted mid target band
+      const bx = gx1 + (gx2 - gx1) * tp.midF;
+      put(rect(bx - (gx2 - gx1) * 0.16, gy1 + 2, (gx2 - gx1) * 0.32, gh - 4, hi, 4, 'none', `opacity="${(0.05 + driveN * 0.11).toFixed(2)}"`));
+
+      // Subtle animated spectral bars
+      const bars = 42;
+      for (let b = 0; b < bars; b++) {
+        const u = b / (bars - 1);
+        const barH = clamp(10 + 24 * Math.exp(-Math.pow((u - tp.midF) * 4.5, 2)) * (0.4 + driveN) + 7 * Math.sin(b * 1.7 + t * 2.4) + 9 * Math.sin(u * 3.14), 4, gh - 12);
+        put(rect(gx1 + u * (gx2 - gx1 - 4), gy2 - barH, 4, barH, c.ring, 1, 'none', 'opacity="0.32"'));
+      }
+
+      // Live morphing EQ / sweetener contour
+      const scale = (0.28 + 0.72 * driveN) * mixN * (on ? 1 : 0);
+      const resp = u => {
+        const low = tp.low * 24 * Math.pow(1 - u, 3.2);
+        const mid = tp.mid * 34 * Math.exp(-Math.pow((u - tp.midF) / 0.19, 2));
+        const high = tp.high * 26 * Math.pow(u, 3.0);
+        return clamp(midY - (low + mid + high) * scale, gy1 + 6, gy2 - 6);
+      };
+      curveFn(gx1, gx2, resp, hi, 2.8);
+      put(circ(bx, resp(tp.midF), 5, c.plot, hi, 2.3));
+
+      put(txt(gx1, y + 21, 'MID-TARGETED RESPONSE', 12, c.sub, 'start', 700, 0.8));
+      put(txt(gx2, y + 21, `${tp.name} · ${tp.tag}`, 12, acText, 'end', 600));
+      ['20', '120', '500', '1.5k', '5k', '20k'].forEach((lbl, i) =>
+        put(txt(gx1 + i * (gx2 - gx1) / 5, y + h - 9, lbl, 11, c.sub, 'middle', 500, 0, true))
+      );
+    }
+
+    function transferPlot(x, y, w, h) {
+      put(rect(x, y, w, h, c.plot, 9, c.line));
+      const tx1 = x + 20, tx2 = x + Math.min(182, w * 0.44), ty1 = y + 36, ty2 = y + h - 22;
+
+      for (let i = 0; i <= 4; i++) {
+        put(line(tx1 + i * (tx2 - tx1) / 4, ty1, tx1 + i * (tx2 - tx1) / 4, ty2, c.line));
+        put(line(tx1, ty1 + i * (ty2 - ty1) / 4, tx2, ty1 + i * (ty2 - ty1) / 4, c.line));
+      }
+      put(line(tx1, ty2, tx2, ty1, c.ring, 1.2, 'stroke-dasharray="3 3"'));
+
+      const kDrive = 1 + driveN * 4.2 * (on ? 1 : 0);
+      curveFn(tx1, tx2, u => {
+        const sIn = (u - 0.5) * 2;
+        const sat = Math.tanh((sIn + tp.asym * 0.25 * sIn * sIn) * kDrive) / Math.tanh(kDrive);
+        const yOut = sIn * (1 - mixN) + sat * mixN;
+        return (ty1 + ty2) / 2 - yOut * ((ty2 - ty1) / 2 - 6);
+      }, hi, 2.6, 80);
+
+      // Input vs. Saturated waveform
+      const wx1 = tx2 + 22, wx2 = x + w - 20, wyMid = (ty1 + ty2) / 2, amp = (ty2 - ty1) * 0.40;
+      put(line(wx1, wyMid, wx2, wyMid, c.line));
+      curveFn(wx1, wx2, u => wyMid - amp * 0.88 * Math.sin(u * 18 + t * 2.5), c.ring, 1.4, 90);
+      curveFn(wx1, wx2, u => {
+        const sIn = Math.sin(u * 18 + t * 2.5);
+        const sat = Math.tanh((sIn + tp.asym * 0.22 * sIn * sIn) * kDrive) / Math.tanh(Math.max(1, kDrive));
+        const outW = on ? (sIn * (1 - mixN) + sat * mixN) : sIn;
+        return wyMid - amp * 0.85 * outW;
+      }, hi, 2.4, 90);
+
+      put(txt(tx1, y + 22, 'TRANSFER', 12, c.sub, 'start', 700, 0.8));
+      put(txt(wx1, y + 22, 'HARMONICS', 12, c.sub, 'start', 700, 0.8));
+      put(txt(wx2, y + 22, on ? `${Math.round(v[1])}% DRIVE` : 'BYPASSED', 12, acText, 'end', 600, 0, true));
+    }
+
+    // Gradients
+    put(`<defs>
+      <linearGradient id="${id('rim')}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${c.edge}"/><stop offset="1" stop-color="${c.shade}"/></linearGradient>
+      <linearGradient id="${id('knob')}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${c.dial}"/><stop offset="1" stop-color="${c.raised}"/></linearGradient>
+    </defs>`);
+
+    // Exact 960x508 Chassis & Inner Panels
+    put(rect(1, 1, 958, H - 2, c.base, 19, c.line));
+    put(rect(12, 79, 936, 222, c.panel, 12));
+    put(rect(12, 311, 936, 132, c.panel, 12));
+
+    // Unified Header Bar (y=0..78)
+    [9, 20, 31, 15, 7].forEach((h, i) => put(line(28 + i * 5, 40 - h / 2, 28 + i * 5, 40 + h / 2, hi, 3.1, 'stroke-linecap="round"')));
+    put(txt(65, 37, 'Mr Boss', 22, c.txt, 'start', 700, -0.65));
+    put(txt(65, 57, 'Mid-Frequency Saturator & Sweetener', 13, c.sub, 'start', 500));
+
+    put(el('prev', 'Previous preset', rect(267, 20, 34, 40, c.raised, 7, c.line) + path('M287 34l-6 6 6 6', c.txt, 1.8)));
+    put(el('presets', 'Choose preset', rect(305, 20, 315, 40, c.raised, 7, c.line) + txt(318, 45, PRESETS[s.preset][0] + (s.changed ? ' *' : ''), 14, c.txt, 'start', 550) + path('M596 38l5 5 5-5', c.sub, 1.5)));
+    put(el('next', 'Next preset', rect(624, 20, 34, 40, c.raised, 7, c.line) + path('M638 34l6 6-6 6', c.txt, 1.8)));
+
+    put(btn(684, 23, 38, 34, 'A', 'a', state.ab === 0));
+    put(btn(725, 23, 38, 34, 'B', 'b', state.ab === 1));
+    put(btn(767, 23, 54, 34, state.ab ? 'B→A' : 'A→B', 'copy', false));
+    put(el('power', on ? 'Bypass' : 'Activate',
+      rect(838, 20, 99, 40, on ? c.a : c.raised, 8, on ? 'none' : c.ring) +
+      path('M858 34a8 8 0 1 0 10 0 M863 30v10', on ? c.ink : c.txt, 2) +
+      txt(901, 45, on ? 'Active' : 'Bypass', 14, on ? c.ink : c.txt, 'middle', 700),
+      `aria-pressed="${on}"`
+    ));
+
+    // Mock-up Specific Layout Bodies
+    if (mockupIdx === 0) {
+      // Mock-up 1: Studio Standard
+      midCurvePlot(28, 94, 518, 192);
+      transferPlot(560, 94, 372, 192);
+      [0, 1, 2, 3].forEach((pi, idx) => dial(pi, 12 + 936 * (idx + 0.5) / 4, 376, 32));
+      for (let i = 1; i < 4; i++) put(line(12 + i * 234, 336, 12 + i * 234, 418, c.line));
+      TYPES.forEach((tObj, ti) => put(btn(24 + ti * 84, 460, 78, 34, tObj.name, 'type' + ti, Math.round(v[0]) === ti, true)));
+      put(btn(542, 460, 82, 34, v[4] ? '4× OS' : '1× OS', 'os', !!v[4], false));
+      put(btn(632, 460, 134, 34, 'All controls · 6', 'controls', false));
+      put(txt(932, 482, 'Color · Native', 14, c.sub, 'end', 500));
+    } else if (mockupIdx === 1) {
+      // Mock-up 2: Hero Drive Centerpiece
+      dial(0, 175, 190, 42, 'Type');
+      dial(1, 480, 188, 54, 'Drive');
+      dial(2, 785, 190, 42, 'Mix');
+      put(line(316, 114, 316, 268, c.line));
+      put(line(644, 114, 644, 268, c.line));
+      midCurvePlot(28, 322, 650, 110);
+      dial(3, 810, 376, 30, 'Out Trim');
+      put(btn(24, 460, 138, 34, 'All controls · 6', 'controls', false));
+      put(btn(170, 460, 88, 34, v[4] ? '4× OS' : '1× OS', 'os', !!v[4], false));
+      put(txt(278, 482, `${tp.name}  ·  ${tp.tag}`, 13, c.sub, 'start', 500));
+      put(txt(932, 482, 'Color · Hero Layout', 14, c.sub, 'end', 500));
+    } else {
+      // Mock-up 3: Tone Matrix Sweetener
+      put(rect(28, 94, 320, 192, c.plot, 9, c.line));
+      put(txt(46, 118, 'SATURATION TYPE', 12, c.sub, 'start', 700, 0.8));
+      put(txt(330, 118, '6 MODES', 12, acText, 'end', 600, 0, true));
+      TYPES.forEach((tObj, ti) => {
+        const col = ti % 2, row = Math.floor(ti / 2);
+        put(btn(42 + col * 148, 132 + row * 48, 138, 40, tObj.name, 'type' + ti, Math.round(v[0]) === ti, true));
+      });
+      midCurvePlot(364, 94, 568, 192);
+      dial(1, 180, 376, 34, 'Drive');
+      dial(2, 480, 376, 34, 'Mix');
+      dial(3, 780, 376, 34, 'Out');
+      put(line(326, 334, 326, 420, c.line));
+      put(line(634, 334, 634, 420, c.line));
+      put(btn(24, 460, 138, 34, 'All controls · 6', 'controls', false));
+      put(btn(170, 460, 88, 34, v[4] ? '4× OS' : '1× OS', 'os', !!v[4], false));
+      put(txt(278, 482, 'Mid-Targeted Saturator · Zero-Click Switch', 13, c.sub, 'start', 500));
+      put(txt(932, 482, 'Color · Matrix Layout', 14, c.sub, 'end', 500));
+    }
+
+    return out + '</svg>';
+  }
+
+  // ==========================================================================
+  // 5. UI Updates, Dialogs & Interactions
+  // ==========================================================================
+  function showToast(text) {
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(showToast._tm);
+    showToast._tm = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  function applyScale(pct) {
+    state.scale = pct === 0 ? 0 : clamp(Math.round(pct), 50, 200);
+    const m = $('mount');
+    if (state.scale === 0) {
+      m.style.width = '100%';
+      m.style.maxWidth = '960px';
+      $('scaleBadge').textContent = 'Scale: Fit';
+    } else {
+      m.style.maxWidth = 'none';
+      m.style.width = (9.6 * state.scale) + 'px';
+      $('scaleBadge').textContent = `Scale: ${state.scale}%`;
+    }
+    const z = $('zoom');
+    if ([...z.options].some(o => Number(o.value) === state.scale)) {
+      z.value = String(state.scale);
+    }
+  }
+
+  function render(focusAct = null) {
+    const c = themes[state.theme];
+    $('swatch').style.background = c.a;
+    $('look').value = state.theme;
+    ['m0', 'm1', 'm2', 'mAll'].forEach((id, i) =>
+      $(id).setAttribute('aria-pressed', state.compare ? i === 3 : i === state.mockup)
+    );
+    $('desk').hidden = state.compare;
+    $('compareGrid').hidden = !state.compare;
+
+    if (state.compare) {
+      $('compareGrid').innerHTML = MOCKUPS.map((m, idx) => `
+        <div class="compare-card" data-pick-mockup="${idx}">
+          <div class="cap"><b>${m.name}</b><span>${m.sub} · Click to open in interactive editor</span></div>
+          ${renderSVG(idx, state.theme, 'cmp' + idx + '_').replaceAll('tabindex="0"', 'tabindex="-1"')}
+        </div>
+      `).join('');
+      return;
+    }
+
+    $('mount').innerHTML = renderSVG(state.mockup, state.theme, 'main_');
+    $('mount').style.setProperty('--focus', c.a);
+    $('heading').textContent = `${MOCKUPS[state.mockup].name} — ${MOCKUPS[state.mockup].sub}`;
+    $('hint').textContent = MOCKUPS[state.mockup].desc;
+    if (focusAct) $('mount').querySelector(`[data-act="${focusAct}"]`)?.focus({ preventScroll: true });
+  }
+
+  function setParam(i, val, focus = false) {
+    const s = cur(), p = PARAMS[i];
+    s.values[i] = clamp(val, p[1], p[2]);
+    s.changed = true;
+    render(focus ? 'dial' + i : null);
+    $('feedback').textContent = `${p[0]} · ${fmt(p, s.values[i])}`;
+  }
+
+  function loadPreset(idx) {
+    const s = cur();
+    s.preset = (idx + PRESETS.length) % PRESETS.length;
+    s.values = [...PRESETS[s.preset][1]];
+    s.changed = false;
+    render();
+    $('feedback').textContent = `Preset · ${PRESETS[s.preset][0]}`;
+  }
+
+  function handleAction(a, focus = false) {
+    const s = cur(), v = s.values;
+    if (a === 'prev') return loadPreset(s.preset - 1);
+    if (a === 'next') return loadPreset(s.preset + 1);
+    if (a === 'presets') {
+      $('presetList').innerHTML = PRESETS.map(([name], idx) =>
+        `<button type="button" class="item" data-preset="${idx}" aria-pressed="${idx === s.preset}">${idx === s.preset ? '✓ ' : ''}${esc(name)}</button>`
+      ).join('');
+      $('presetDialog').showModal();
+      return;
+    }
+    if (a === 'a' || a === 'b') {
+      state.ab = a === 'b' ? 1 : 0;
+      render(focus ? a : null);
+      $('feedback').textContent = `Bank ${a.toUpperCase()}`;
+      return;
+    }
+    if (a === 'copy') {
+      state.bank[1 - state.ab] = { ...s, values: [...v] };
+      const label = state.ab ? 'Copied B → A' : 'Copied A → B';
+      $('feedback').textContent = label;
+      showToast(label);
+      return;
+    }
+    if (a === 'power') {
+      v[5] = 1 - v[5];
+      render(focus ? a : null);
+      $('feedback').textContent = v[5] ? 'Mr Boss Active' : 'Mr Boss Bypassed';
+      return;
+    }
+    if (a === 'os') {
+      v[4] = 1 - v[4];
+      s.changed = true;
+      render(focus ? a : null);
+      const label = v[4] ? '4× Oversampling Enabled' : '1× Oversampling';
+      $('feedback').textContent = label;
+      showToast(label);
+      return;
+    }
+    if (a.startsWith('type')) {
+      setParam(0, Number(a.slice(4)), false);
+      return;
+    }
+    if (a === 'controls') {
+      const box = $('rackControls');
+      box.innerHTML = '';
+      PARAMS.forEach((p, idx) => {
+        const lab = document.createElement('label');
+        lab.className = 'line';
+        lab.innerHTML = `<span>${esc(p[0])}</span>`;
+        const isList = Array.isArray(p[3]);
+        const inp = document.createElement(isList ? 'select' : 'input');
+        const outEl = document.createElement('output');
+        if (isList) {
+          inp.innerHTML = p[3].map((t, k) => `<option value="${k}">${esc(t)}</option>`).join('');
+          inp.value = Math.round(v[idx]);
+        } else {
+          inp.type = 'range';
+          inp.min = 0;
+          inp.max = 1000;
+          inp.value = Math.round(norm(p, v[idx]) * 1000);
+        }
+        outEl.textContent = fmt(p, v[idx]);
+        inp.oninput = () => {
+          const nv = isList ? +inp.value : fromNorm(p, +inp.value / 1000);
+          outEl.textContent = fmt(p, nv);
+          setParam(idx, nv, false);
+        };
+        lab.append(inp, outEl);
+        box.appendChild(lab);
+      });
+      $('rackDialog').showModal();
+    }
+  }
+
+  // ==========================================================================
+  // 6. Event Wiring
+  // ==========================================================================
+  $('look').innerHTML = themes.map((t, i) => `<option value="${i}">${esc(t.title)}</option>`).join('');
+  $('look').onchange = e => {
+    state.theme = +e.target.value;
+    render();
+    $('feedback').textContent = `Theme · ${themes[state.theme].title}`;
+  };
+
+  ['m0', 'm1', 'm2'].forEach((id, i) => {
+    $(id).onclick = () => { state.compare = false; state.mockup = i; render(); };
+  });
+  $('mAll').onclick = () => { state.compare = true; render(); };
+
+  $('compareGrid').onclick = e => {
+    const card = e.target.closest('[data-pick-mockup]');
+    if (!card) return;
+    state.mockup = +card.dataset.pickMockup;
+    state.compare = false;
+    render();
+  };
+
+  $('presetList').onclick = e => {
+    const b = e.target.closest('[data-preset]');
+    if (!b) return;
+    $('presetDialog').close();
+    loadPreset(+b.dataset.preset);
+  };
+
+  $('zoom').onchange = e => applyScale(+e.target.value);
+  $('togglePlay').onclick = () => {
+    state.playing = !state.playing;
+    $('togglePlay').textContent = state.playing ? 'Ⅱ Pause' : '▷ Play';
+  };
+
+  $('reduced').checked = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  $('reduced').onchange = () => render();
+
+  $('saveDefaultSize').onclick = () => {
+    const toSave = state.scale === 0 ? 100 : state.scale;
+    try { localStorage.setItem('mrBossDefaultScale', String(toSave)); } catch (_) {}
+    showToast(`Saved ${toSave}% as default new-instance size`);
+  };
+
+  // Pointer & Keyboard Dial Controls
+  let drag = null;
+  const actOf = e => e.target.closest('[data-act]')?.dataset.act;
+
+  $('mount').addEventListener('click', e => {
+    const a = actOf(e);
+    if (a && !a.startsWith('dial')) handleAction(a, e.detail === 0);
+  });
+
+  $('mount').addEventListener('dblclick', e => {
+    const a = actOf(e);
+    if (a && a.startsWith('dial')) {
+      const i = +a.slice(4);
+      setParam(i, PRESETS[PRESETS.length - 1][1][i], true);
+      showToast(`Reset ${PARAMS[i][0]} to default`);
+    }
+  });
+
+  $('mount').addEventListener('pointerdown', e => {
+    const a = actOf(e);
+    if (!a || !a.startsWith('dial') || e.button !== 0) return;
+    const i = +a.slice(4);
+    drag = { i, y: e.clientY, amount: norm(PARAMS[i], cur().values[i]), id: e.pointerId };
+    $('mount').setPointerCapture(e.pointerId);
+  });
+
+  $('mount').addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.amount = clamp(drag.amount + (drag.y - e.clientY) / (e.shiftKey ? 1200 : 155));
+    drag.y = e.clientY;
+    const nv = fromNorm(PARAMS[drag.i], drag.amount);
+    if (nv !== cur().values[drag.i]) setParam(drag.i, nv, false);
+  });
+
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev =>
+    $('mount').addEventListener(ev, () => { drag = null; })
+  );
+
+  $('mount').addEventListener('keydown', e => {
+    const a = actOf(e);
+    if (!a) return;
+    if (!a.startsWith('dial')) {
+      if (['Enter', ' '].includes(e.key)) {
+        e.preventDefault();
+        handleAction(a, true);
+      }
+      return;
+    }
+    const i = +a.slice(4), p = PARAMS[i], val = cur().values[i];
+    if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      setParam(i, p[e.key === 'Home' ? 1 : 2], true);
+      return;
+    }
+    if (e.key === 'Enter') {
+      setParam(i, PRESETS[PRESETS.length - 1][1][i], true);
+      return;
+    }
+    if (!e.key.startsWith('Arrow')) return;
+    e.preventDefault();
+    const dir = ['ArrowUp', 'ArrowRight'].includes(e.key) ? 1 : -1;
+    const step = Array.isArray(p[3]) ? 1 : (p[3] === 'dB' ? (e.shiftKey ? 0.1 : 0.5) : (e.shiftKey ? 1 : 5));
+    setParam(i, +(val + dir * step).toFixed(2), true);
+  });
+
+  // Bottom-Right Corner Resize Handle (50% - 200%, double-click resets to 100%)
+  let rDrag = null;
+  $('resizeHandle').addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const curW = $('mount').getBoundingClientRect().width;
+    rDrag = { x: e.clientX, startPct: Math.round(curW / 9.6), id: e.pointerId };
+    $('resizeHandle').setPointerCapture(e.pointerId);
+  });
+
+  $('resizeHandle').addEventListener('pointermove', e => {
+    if (!rDrag || e.pointerId !== rDrag.id) return;
+    const pct = clamp(rDrag.startPct + Math.round((e.clientX - rDrag.x) / 9.6), 50, 200);
+    applyScale(pct);
+  });
+
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev =>
+    $('resizeHandle').addEventListener(ev, () => { rDrag = null; })
+  );
+
+  $('resizeHandle').addEventListener('dblclick', () => {
+    applyScale(100);
+    showToast('Reset GUI scale to 100%');
+  });
+
+  // Gentle animation loop (pauses on hover, drag, focus, dialogs, or reduce-motion)
+  let lastFrame = 0;
+  function loop(now) {
+    if (
+      now - lastFrame > 110 &&
+      !state.compare &&
+      state.playing &&
+      !$('reduced').checked &&
+      !drag &&
+      !rDrag &&
+      !document.querySelector('dialog[open]') &&
+      !$('mount').matches(':hover') &&
+      !$('mount').contains(document.activeElement)
+    ) {
+      lastFrame = now;
+      state.time += 0.14;
+      if (cur().values[5]) render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  applyScale(state.scale);
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
