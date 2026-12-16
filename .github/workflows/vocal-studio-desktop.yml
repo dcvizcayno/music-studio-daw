@@ -144,7 +144,7 @@ jobs:
           $pvExe = Get-ChildItem -Path $pvDir -Recurse -Filter "pluginval.exe" -File | Select-Object -First 1
           if (-not $pvExe) { throw "pluginval.exe not found in archive" }
 
-          $pPv = Start-Process -FilePath $pvExe.FullName -ArgumentList "--strictness-level", "5", "--validate-in-process", "--timeout-ms", "120000", "--validate", $env:MVS_WIN_VST3 -Wait -PassThru -NoNewWindow
+          $pPv = Start-Process -FilePath $pvExe.FullName -ArgumentList "--strictness-level", "5", "--validate-in-process", "--timeout-ms", "120000", "--validate", "`"$env:MVS_WIN_VST3`"" -Wait -PassThru -NoNewWindow
           if ($pPv.ExitCode -ne 0) { throw "pluginval strictness 5 failed for VST3 (exit $($pPv.ExitCode))" }
 
       - name: Stage files and sign EXE + VST3 (Authenticode)

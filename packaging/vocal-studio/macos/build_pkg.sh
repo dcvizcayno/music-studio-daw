@@ -186,19 +186,23 @@ sign_bundle_inside_out() {
   )
 
   if [[ "$IS_SIGNED_CODE" == "1" ]]; then
-    for nested in "${nested_items[@]}"; do
-      codesign --force --options runtime --timestamp \
-        "${KEYCHAIN_ARGS[@]}" \
-        --sign "$APPLE_SIGNING_IDENTITY" "$nested"
-    done
+    if [[ ${#nested_items[@]} -gt 0 ]]; then
+      for nested in "${nested_items[@]}"; do
+        codesign --force --options runtime --timestamp \
+          ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} \
+          --sign "$APPLE_SIGNING_IDENTITY" "$nested"
+      done
+    fi
     codesign --force --options runtime --timestamp \
       --entitlements "$entitlements" \
-      "${KEYCHAIN_ARGS[@]}" \
+      ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} \
       --sign "$APPLE_SIGNING_IDENTITY" "$bundle"
   else
-    for nested in "${nested_items[@]}"; do
-      codesign --force --sign - "$nested"
-    done
+    if [[ ${#nested_items[@]} -gt 0 ]]; then
+      for nested in "${nested_items[@]}"; do
+        codesign --force --sign - "$nested"
+      done
+    fi
     codesign --force --sign - "$bundle"
   fi
 
@@ -257,7 +261,7 @@ if [[ "$IS_SIGNED_CODE" == "1" && -n "${APPLE_INSTALLER_IDENTITY:-}" ]]; then
   FINAL_PKG="$OUTPUT_DIR/MrVocalStudio-Desktop-${VERSION}-macOS-Universal2.pkg"
   say "Signing distribution PKG with Developer ID Installer identity."
   productsign \
-    "${KEYCHAIN_ARGS[@]}" \
+    ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} \
     --sign "$APPLE_INSTALLER_IDENTITY" \
     "$UNSIGNED_PKG" \
     "$FINAL_PKG"
