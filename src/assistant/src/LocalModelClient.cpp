@@ -836,8 +836,10 @@ namespace ms::assistant
         if (headerValue (settings.apiKey).isNotEmpty())
             headers << "\r\nAuthorization: Bearer " << headerValue (settings.apiKey);
 
-        juce::WebInputStream stream (juce::URL (settings.chatUrl()).withPOSTData (body), true);
-        stream.withExtraHeaders (headers).withConnectionTimeout (settings.timeoutMs > 0 ? settings.timeoutMs : requestTimeoutMs);
+        juce::WebInputStream stream (juce::URL (settings.chatUrl()).withPOSTData (body), false);
+        stream.withCustomRequestCommand ("POST")
+              .withExtraHeaders (headers)
+              .withConnectionTimeout (settings.timeoutMs > 0 ? settings.timeoutMs : requestTimeoutMs);
 
         ModelResponse result;
         bool reached = false;   // the server answered 200
