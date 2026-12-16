@@ -613,3 +613,295 @@ TEST_CASE ("TM-14: current-look.json snapshot envelope codec and privacy hygiene
     CHECK_FALSE (rBadContrast.ok());
     CHECK_FALSE (rBadContrast.contrast.passes());
 }
+
+TEST_CASE ("TM-04 Legacy 390: All 10 original built-in Looks (390 exact tokens), Afterglow glow restoration, and zero factory overwrites",
+           "[themeCodec][tm04][legacy390]")
+{
+    struct LegacyLookSpec
+    {
+        const char* id;
+        const char* name;
+        const char* mood;
+        bool dark;
+        bool editorialHeadings;
+        bool expectedGlow;
+        double radius;
+        double radiusSmall;
+        std::array<const char*, kTokenCount> fileHex;
+    };
+
+    // Exact 10 original built-in Looks x 39 canonical tokens = 390 colour tokens
+    // in canonicalTokenNames() order (file hex RGBA for accentSoft, RGB for all other 38 tokens).
+    static const std::array<LegacyLookSpec, 10> kOriginalLooks { {
+        {
+            "studio-night", "Studio Night", "Layered graphite, one violet signal",
+            true, false, false, 6.0, 4.0,
+            { {
+                "#0C0E12", "#12151A", "#181C22", "#20252D", "#29303A", "#313946",
+                "#232830", "#2D333D", "#3B4350",
+                "#E8EAF0", "#A0A8B6", "#667080",
+                "#8B7CFF", "#8B7CFF33", "#0C0E12", "#B7ADFF", "#FF4D5E",
+                "#3DDC97", "#F5B440", "#FF5A5F", "#F5B440", "#4FC3F7",
+                "#2B313B", "#1D2128", "#161A20", "#0D1014", "#171B22",
+                "#3DDC97", "#E4D54A", "#FF5A5F", "#0A0C0F",
+                "#101216",
+                "#7D6BFF", "#A98BFF", "#4F9DFF", "#36CBE6", "#4FD9A0", "#F2C14E", "#FF8A9E"
+            } }
+        },
+        {
+            "paper-atelier", "Paper Atelier", "Warm paper, ink and a single ember",
+            false, true, false, 10.0, 6.0,
+            { {
+                "#F1ECE3", "#F8F5EF", "#FFFDF9", "#EDE7DC", "#E5DED1", "#DBD3C4",
+                "#E3DCCF", "#D6CEBF", "#BFB5A3",
+                "#1E1A15", "#5E554A", "#766C5C",
+                "#C4471F", "#C4471F29", "#FFFFFF", "#C4471F", "#D62F3C",
+                "#2E9E6A", "#B7790B", "#CF3434", "#B7790B", "#2D7FB0",
+                "#D4CBBB", "#E4DDD0", "#ECE6DB", "#E8E1D5", "#F6F2EB",
+                "#2E9E6A", "#D3A92A", "#D23C3C", "#E2DACC",
+                "#101216",
+                "#5A49D6", "#8565D6", "#2F6FD0", "#13889E", "#1F8A5F", "#A8720C", "#C2405A"
+            } }
+        },
+        {
+            "moss-signal", "Moss & Signal", "Deep moss with a lime signal",
+            true, true, false, 10.0, 6.0,
+            { {
+                "#0B1510", "#0F1C15", "#14241B", "#1B2E23", "#22392B", "#2A4535",
+                "#1C2D23", "#26392E", "#34503F",
+                "#E9F2EA", "#A3B8A8", "#7B9483",
+                "#C5F03A", "#C5F03A2E", "#0B1510", "#D8F77A", "#FF5D5D",
+                "#5FE39A", "#F2C14E", "#FF6464", "#F2C14E", "#6FD3FF",
+                "#22362A", "#172820", "#12211A", "#0A140F", "#132219",
+                "#5FE39A", "#E4D54A", "#FF6464", "#07100B",
+                "#101216",
+                "#7D6BFF", "#A98BFF", "#4F9DFF", "#36CBE6", "#4FD9A0", "#F2C14E", "#FF8A9E"
+            } }
+        },
+        {
+            "gallery", "Gallery", "White walls, black type, one cobalt accent",
+            false, true, false, 12.0, 8.0,
+            { {
+                "#F3F3F1", "#FFFFFF", "#FFFFFF", "#F0F0ED", "#E7E7E3", "#DCDCD7",
+                "#E6E6E2", "#D9D9D4", "#BDBDB7",
+                "#111111", "#55554F", "#6E6E68",
+                "#2B59FF", "#2B59FF26", "#FFFFFF", "#2B59FF", "#E5383B",
+                "#1F9D61", "#B5780A", "#D93636", "#B5780A", "#1E78C8",
+                "#D9D9D4", "#E9E9E5", "#F1F1EE", "#ECECE8", "#FAFAF8",
+                "#1F9D61", "#D3A92A", "#D93636", "#E4E4E0",
+                "#101216",
+                "#5A49D6", "#8565D6", "#2F6FD0", "#13889E", "#1F8A5F", "#A8720C", "#C2405A"
+            } }
+        },
+        {
+            "afterglow", "Afterglow", "Deep ink, soft glowing outlines, one cyan signal",
+            true, false, true, 12.0, 8.0,
+            { {
+                "#060A14", "#0A1020", "#0F182C", "#14203A", "#1B2A4A", "#22345A",
+                "#16223A", "#22324F", "#2F4468",
+                "#ECF3FF", "#A9B8D4", "#6F81A3",
+                "#3EE0FF", "#3EE0FF2E", "#041018", "#8BEDFF", "#FF5470",
+                "#4FE0A2", "#FFD166", "#FF6F86", "#FFD166", "#A98BFF",
+                "#1A2844", "#111B30", "#0D1526", "#070C18", "#0F182C",
+                "#4FE0A2", "#FFD166", "#FF6F86", "#040811",
+                "#101216",
+                "#7D6BFF", "#A98BFF", "#4F9DFF", "#36CBE6", "#4FD9A0", "#F2C14E", "#FF8A9E"
+            } }
+        },
+        {
+            "dusk-rose", "Dusk Rose", "Plum dusk with a rose signal",
+            true, false, false, 8.0, 5.0,
+            { {
+                "#16101A", "#1E1622", "#261E2A", "#2E2631", "#38313B", "#433C46",
+                "#2E2631", "#39323D", "#4B454E",
+                "#F3E9F0", "#A89FA8", "#7E757F",
+                "#FF8FB1", "#FF8FB133", "#000000", "#FFB1C8", "#FF4D5E",
+                "#3DDC97", "#F5B440", "#FF5A5F", "#F5B440", "#4FC3F7",
+                "#352D38", "#29222D", "#241C28", "#130E16", "#261E2A",
+                "#3DDC97", "#E4D54A", "#FF5A5F", "#0F0B12",
+                "#101216",
+                "#7D6BFF", "#A98BFF", "#4F9DFF", "#36CBE6", "#4FD9A0", "#F2C14E", "#FF8A9E"
+            } }
+        },
+        {
+            "sea-glass", "Sea Glass", "Deep teal water, one sea-glass green",
+            true, false, false, 8.0, 5.0,
+            { {
+                "#0B1517", "#11201F", "#192827", "#22302F", "#2D3A39", "#384544",
+                "#22302F", "#2E3B3A", "#414D4C",
+                "#E4F2EF", "#9AA9A6", "#707E7D",
+                "#5FE3C0", "#5FE3C033", "#000000", "#8FEBD3", "#FF4D5E",
+                "#3DDC97", "#F5B440", "#FF5A5F", "#F5B440", "#4FC3F7",
+                "#293635", "#1D2B2A", "#172625", "#091214", "#192827",
+                "#3DDC97", "#E4D54A", "#FF5A5F", "#080F10",
+                "#101216",
+                "#7D6BFF", "#A98BFF", "#4F9DFF", "#36CBE6", "#4FD9A0", "#F2C14E", "#FF8A9E"
+            } }
+        },
+        {
+            "ember", "Ember", "Charcoal and a warm ember orange",
+            true, false, false, 8.0, 5.0,
+            { {
+                "#140D0A", "#1D1410", "#251C18", "#2D2421", "#382F2C", "#423A37",
+                "#2D2421", "#38302D", "#4A4340",
+                "#F6EBE2", "#AAA099", "#7F756E",
+                "#FF9A4D", "#FF9A4D33", "#000000", "#FFB882", "#FF4D5E",
+                "#3DDC97", "#F5B440", "#FF5A5F", "#F5B440", "#4FC3F7",
+                "#342C28", "#28201C", "#231A16", "#110B09", "#251C18",
+                "#3DDC97", "#E4D54A", "#FF5A5F", "#0E0907",
+                "#101216",
+                "#7D6BFF", "#A98BFF", "#4F9DFF", "#36CBE6", "#4FD9A0", "#F2C14E", "#FF8A9E"
+            } }
+        },
+        {
+            "linen", "Linen", "Natural linen with a forest green signal",
+            false, false, false, 8.0, 5.0,
+            { {
+                "#F4F1EA", "#FBF9F4", "#FDFDFB", "#EEEDE8", "#E4E4DF", "#DBDAD5",
+                "#E7E5E0", "#DAD9D4", "#BFBDB9",
+                "#1B1D1A", "#696A66", "#8F8F8B",
+                "#2F6F4F", "#2F6F4F29", "#FFFFFF", "#2F6F4F", "#D62F3C",
+                "#2E9E6A", "#B7790B", "#CF3434", "#B7790B", "#2D7FB0",
+                "#D8D6D2", "#E9E8E3", "#F2F0EB", "#EEEDE8", "#FDFBF8",
+                "#2E9E6A", "#D3A92A", "#D23C3C", "#E2E0DC",
+                "#101216",
+                "#5A49D6", "#8565D6", "#2F6FD0", "#13889E", "#1F8A5F", "#A8720C", "#C2405A"
+            } }
+        },
+        {
+            "high-contrast", "High Contrast", "Black, white and one yellow signal",
+            true, false, false, 8.0, 5.0,
+            { {
+                "#000000", "#0A0A0A", "#131313", "#1B1B1B", "#2A2A2A", "#383838",
+                "#3A3A3A", "#555555", "#8A8A8A",
+                "#FFFFFF", "#D6D6D6", "#A8A8A8",
+                "#FFD400", "#FFD40033", "#000000", "#FFE14D", "#FF4D5E",
+                "#3DDC97", "#F5B440", "#FF5A5F", "#F5B440", "#4FC3F7",
+                "#3A3A3A", "#262626", "#181818", "#000000", "#131313",
+                "#3DDC97", "#E4D54A", "#FF5A5F", "#000000",
+                "#101216",
+                "#7D6BFF", "#A98BFF", "#4F9DFF", "#36CBE6", "#4FD9A0", "#F2C14E", "#FF8A9E"
+            } }
+        }
+    } };
+
+    const auto& tokenNames = canonicalTokenNames();
+
+    // Build registered factory ThemeDocuments + legacy JSON payload (deliberately omitting "glow").
+    std::vector<ThemeDocument> factories;
+    factories.reserve (kOriginalLooks.size());
+
+    std::ostringstream json;
+    json << "{\"format\":\"Mr Music Studio built-in Looks reference\","
+         << "\"sourceUrl\":\"https://example.invalid/ignored\","
+         << "\"looks\":[";
+
+    for (std::size_t i = 0; i < kOriginalLooks.size(); ++i)
+    {
+        const auto& spec = kOriginalLooks[i];
+        ThemeDocument fdoc;
+        fdoc.id = spec.id;
+        fdoc.name = spec.name;
+        fdoc.description = spec.mood;
+        fdoc.dark = spec.dark;
+        fdoc.editorialHeadings = spec.editorialHeadings;
+        fdoc.glow = spec.expectedGlow;
+        fdoc.radius = spec.radius;
+        fdoc.radiusSmall = spec.radiusSmall;
+
+        if (i > 0)
+            json << ",";
+        json << "{\"id\":\"" << spec.id << "\","
+             << "\"name\":\"" << spec.name << "\","
+             << "\"mood\":\"" << spec.mood << "\","
+             << "\"dark\":" << (spec.dark ? "true" : "false") << ","
+             << "\"editorialHeadings\":" << (spec.editorialHeadings ? "true" : "false") << ","
+             << "\"radius\":" << static_cast<int> (spec.radius) << ","
+             << "\"radiusSmall\":" << static_cast<int> (spec.radiusSmall) << ","
+             << "\"makeYourOwn\":\"" << spec.fileHex[0] << " " << spec.fileHex[12] << "\","
+             << "\"colours\":{";
+
+        for (std::size_t t = 0; t < kTokenCount; ++t)
+        {
+            const bool allowAlpha = (std::string_view (tokenNames[t]) == "accentSoft");
+            const auto parsedHex = parseFileHex (spec.fileHex[t], allowAlpha);
+            REQUIRE (parsedHex.has_value());
+            fdoc.colours[tokenNames[t]] = *parsedHex;
+
+            if (t > 0)
+                json << ",";
+            json << "\"" << tokenNames[t] << "\":\"" << spec.fileHex[t] << "\"";
+        }
+        json << "}}";
+        factories.push_back (std::move (fdoc));
+    }
+    json << "]}";
+
+    const std::string legacyPayload = json.str();
+
+    // 1. Parse against registered factories: exact 390-token parity, glow restoration, zero overwrites
+    const auto res = parseLegacyReferenceJson (legacyPayload, factories, "Mr-Music-Studio-Built-In-Looks.json");
+    REQUIRE (res.ok());
+    REQUIRE (res.errors.empty());
+    REQUIRE (res.entries.size() == 10u);
+
+    std::size_t totalTokensVerified = 0;
+    for (std::size_t i = 0; i < kOriginalLooks.size(); ++i)
+    {
+        const auto& spec = kOriginalLooks[i];
+        const auto& entry = res.entries[i];
+        INFO ("Legacy look: " << spec.id);
+
+        CHECK (entry.originalId == spec.id);
+        CHECK (isReservedFactoryId (entry.originalId));
+        CHECK (entry.matchedFactoryId == true);
+        CHECK (entry.identicalToFactory == true);
+        CHECK (entry.theme.name == spec.name);
+        CHECK (entry.theme.description == spec.mood);
+        CHECK (entry.theme.dark == spec.dark);
+        CHECK (entry.theme.editorialHeadings == spec.editorialHeadings);
+        CHECK (entry.theme.glow == spec.expectedGlow);
+        CHECK (entry.glowRestored == spec.expectedGlow);
+        CHECK_THAT (entry.theme.radius, Catch::Matchers::WithinAbs (spec.radius, 1e-9));
+        CHECK_THAT (entry.theme.radiusSmall, Catch::Matchers::WithinAbs (spec.radiusSmall, 1e-9));
+        CHECK (entry.contrast.passes());
+        REQUIRE (entry.theme.colours.size() == kTokenCount);
+
+        for (std::size_t t = 0; t < kTokenCount; ++t)
+        {
+            const char* tok = tokenNames[t];
+            const bool isSoft = (std::string_view (tok) == "accentSoft");
+            const auto expectedArgb = parseFileHex (spec.fileHex[t], isSoft);
+            REQUIRE (expectedArgb.has_value());
+            const auto actualArgb = entry.theme.colours.at (tok);
+            CHECK (actualArgb == *expectedArgb);
+            CHECK (formatFileHex (actualArgb, isSoft) == std::string (spec.fileHex[t]));
+            ++totalTokensVerified;
+        }
+
+        // Portable export/round-trip must use a fresh user.<uuid> ID (never overwrite reserved factory ID)
+        ThemeDocument portableCopy = entry.theme;
+        portableCopy.id = deterministicFactoryCopyId (spec.id);
+        CHECK (isUserThemeId (portableCopy.id));
+        CHECK_FALSE (isReservedFactoryId (portableCopy.id));
+        const auto serialized = serializeThemeJson (portableCopy);
+        const auto reparsed = parseThemeJson (serialized, std::string (spec.id) + ".mrtheme.json");
+        REQUIRE (reparsed.okWithContrast());
+        REQUIRE (reparsed.theme.has_value());
+        CHECK (canonicalContentEqual (portableCopy, *reparsed.theme));
+        CHECK (serializeThemeJson (*reparsed.theme) == serialized);
+    }
+    CHECK (totalTokensVerified == 390u);
+
+    // 2. Even with empty factory catalog, reserved factory IDs are still flagged and afterglow glow is restored
+    const auto resNoFactories = parseLegacyReferenceJson (legacyPayload, {}, "Mr-Music-Studio-Built-In-Looks.json");
+    REQUIRE (resNoFactories.ok());
+    REQUIRE (resNoFactories.entries.size() == 10u);
+    for (std::size_t i = 0; i < kOriginalLooks.size(); ++i)
+    {
+        CHECK (resNoFactories.entries[i].matchedFactoryId == true);
+        CHECK (resNoFactories.entries[i].identicalToFactory == false);
+        CHECK (resNoFactories.entries[i].theme.glow == kOriginalLooks[i].expectedGlow);
+        CHECK (resNoFactories.entries[i].glowRestored == kOriginalLooks[i].expectedGlow);
+    }
+}

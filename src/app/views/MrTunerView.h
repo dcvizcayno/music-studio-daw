@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrTuner.h>
 #include <ms/dsp/PitchDetector.h>
@@ -12,13 +13,7 @@
 
 namespace ms::app
 {
-    /** Custom scalable native editor for A1 · Mr Tuner (ADR-0135).
-        Matches the approved 480x236 logical front-panel design across all docs/DESIGN.md looks:
-          - Prominent center note + octave, live frequency (Hz), signed cents (+/-50 ct)
-          - Center-zero cents meter with +/-2 ct in-tune target zone & non-color direction cues
-          - Confidence bar and automatic stale-note clearing on silence / stopped audio
-          - Local A4 reference pitch (430.0-450.0 Hz, default 440.0 Hz) + click-free Mute toggle
-          - Single host bypass pill, Presets button, and 50%-200% aspect-locked corner resize handle. */
+    /** Custom scalable native editor for A1 - Mr Tuner (ADR-0135, v5 PluginChrome). */
     class MrTunerView final : public juce::Component,
                               private Studio::Listener,
                               private juce::Timer
@@ -27,13 +22,13 @@ namespace ms::app
         MrTunerView (Studio&, model::Id effectId);
         ~MrTunerView() override;
 
-        static constexpr int baseWidth = 480;
-        static constexpr int baseHeight = 236;
-        static constexpr float minScale = 0.5f;
-        static constexpr float maxScale = 2.0f;
-        static constexpr float defaultScale = 1.0f;
+        static constexpr int baseWidth = PluginChrome::standardWidth;
+        static constexpr int baseHeight = PluginChrome::standardHeight;
+        static constexpr float minScale = PluginChrome::minScale;
+        static constexpr float maxScale = PluginChrome::maxScale;
+        static constexpr float defaultScale = PluginChrome::defaultScale;
 
-        [[nodiscard]] static float clampScale (float s) noexcept { return juce::jlimit (minScale, maxScale, std::isfinite (s) ? s : defaultScale); }
+        [[nodiscard]] static float clampScale (float s) noexcept { return PluginChrome::clampScale (s); }
         [[nodiscard]] static float loadDefaultScale();
         static void saveDefaultScale (float scale);
         static void resetDefaultScale();
@@ -53,15 +48,12 @@ namespace ms::app
         void mouseDown (const juce::MouseEvent&) override;
 
     private:
-        struct ResizeHandle;
-
         void projectChanged() override;
         void timerCallback() override;
         void refresh();
         [[nodiscard]] model::Effect* effect();
         [[nodiscard]] int channel() const;
         void edit (const std::function<void (model::Effect&)>&, bool checkpoint);
-        void showScaleMenu (juce::Point<int> screenPoint);
 
         Studio& studio;
         model::Id effectId;
@@ -76,16 +68,12 @@ namespace ms::app
         float refHz = 440.0f;
         bool muted = false;
         bool bypassed = false;
-        bool draggingScale = false;
-        float liveDragScale = 1.0f;
 
-        ui::PillToggle powerButton { "ACTIVE", ui::colour::success };
-        juce::TextButton presetsButton { "Presets" };
+        std::unique_ptr<PluginChrome> chrome;
         ui::DragNumber refNumber { 430.0, 450.0, 0.1, 1 };
         juce::TextButton refDownButton { "-" };
         juce::TextButton refUpButton { "+" };
         ui::PillToggle muteButton { "MUTE", ui::colour::danger };
-        std::unique_ptr<ResizeHandle> resizeHandle;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrTunerView)
     };

@@ -1,5 +1,4 @@
 #include "MrMultiCompView.h"
-#include "EffectPresetView.h"
 
 #include "../SetupSettings.h"
 
@@ -12,10 +11,13 @@ namespace ms::app
 
     namespace
     {
+        constexpr int legacyBodyW = 680;
+        constexpr int legacyTotalH = 312;
+        constexpr int legacyHeaderH = 32;
         constexpr float minPlotHz = 20.0f;
         constexpr float maxPlotHz = 20000.0f;
         constexpr float barBaseX = 20.0f;
-        constexpr float barBaseW = 640.0f;
+        constexpr float barBaseW = 460.0f;
 
         juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
         {
@@ -73,78 +75,6 @@ namespace ms::app
     }
 
     // -----------------------------------------------------------------------------------------
-    struct MrMultiCompView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrMultiCompView& o) : owner (o)
-        {
-            setTooltip ("Drag to resize (50% - 200%). Double-click resets to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim.withAlpha (0.65f));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-            owner.repaint();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrMultiCompView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrMultiCompView::baseHeight);
-            const float next = MrMultiCompView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-            owner.repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            dragging = false;
-            owner.draggingScale = false;
-            owner.repaint();
-        }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (MrMultiCompView::defaultScale);
-        }
-
-        MrMultiCompView& owner;
-        bool hovering = false;
-        bool dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
-
-    // -----------------------------------------------------------------------------------------
     float MrMultiCompView::loadDefaultScale()
     {
         juce::PropertiesFile props (setup::appSettingsOptions());
@@ -171,15 +101,6 @@ namespace ms::app
     {
         setOpaque (true);
         setWantsKeyboardFocus (true);
-
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Toggle Mr MultiComp active or bypassed");
-        powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
-
-        presetsButton.setTooltip ("Browse Mr MultiComp presets or save your own");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
 
         outNumber.setCaption ("OUT");
         outNumber.setSuffix (" dB");
@@ -236,8 +157,11 @@ namespace ms::app
             wireToggle (*w.on,    m.on);
         }
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrMultiComp, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->onSaveDefaultScale = [] (float next) { MrMultiCompView::saveDefaultScale (next); };
+        chrome->onResetDefaultScale = [] { MrMultiCompView::resetDefaultScale(); };
+        chrome->attachToHost();
 
         studio.addListener (this);
         refresh();
@@ -323,8 +247,8 @@ namespace ms::app
         };
 
         bypassed = e->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         xoverLowHz  = std::clamp (readParam ("xoverLow",  120.0f),  40.0f,  1000.0f);
         xoverHighHz = std::clamp (readParam ("xoverHigh", 2500.0f), 800.0f, 12000.0f);
@@ -371,6 +295,8 @@ namespace ms::app
 
     void MrMultiCompView::timerCallback()
     {
+        if (chrome != nullptr)
+            chrome->syncAutomatedValues();
         bool dirty = false;
         if (const auto* fx = studio.player().builtInEffect (effectId))
         {
@@ -411,9 +337,13 @@ namespace ms::app
 
     int MrMultiCompView::hitTestXover (juce::Point<int> p) const noexcept
     {
-        const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth()) - static_cast<float> (baseWidth) * s) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
+        const float cs = currentScale();
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
         const float yTop = oy + 42.0f * s;
         const float yBot = oy + 86.0f * s;
         if (static_cast<float> (p.y) < yTop || static_cast<float> (p.y) > yBot)
@@ -440,7 +370,8 @@ namespace ms::app
     {
         if (e.mods.isPopupMenu())
         {
-            showScaleMenu (e.getScreenPosition());
+            if (chrome != nullptr)
+                chrome->showZoomMenu (e.getScreenPosition());
             return;
         }
         dragXover = hitTestXover (e.getPosition());
@@ -456,9 +387,11 @@ namespace ms::app
     {
         if (dragXover < 0)
             return;
-        const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth()) - static_cast<float> (baseWidth) * s) * 0.5f;
-        const float hz = barXToFreq (static_cast<float> (e.x), ox, s);
+        const float cs = currentScale();
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float hz = barXToFreq (static_cast<float> (e.x), bf.ox, bf.scale);
         if (dragXover == 0)
         {
             const float clamped = std::clamp (hz, 40.0f, std::min (1000.0f, xoverHighHz / 1.5f));
@@ -490,69 +423,26 @@ namespace ms::app
             edit ([] (model::Effect& fx) { fx.params["xoverHigh"] = 2500.0f; }, true);
     }
 
-    void MrMultiCompView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int id = juce::roundToInt (pct * 100.0f);
-            menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
-        }
-        menu.addSeparator();
-        menu.addItem (1001, "Set current size as default for Mr MultiComp");
-        menu.addItem (1002, "Reset Mr MultiComp default size (100%)");
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }),
-                            [safe = juce::Component::SafePointer<MrMultiCompView> (this)] (int result)
-                            {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1001)
-                                    MrMultiCompView::saveDefaultScale (safe->currentScale());
-                                else if (result == 1002)
-                                {
-                                    MrMultiCompView::resetDefaultScale();
-                                    if (safe->onScaleRequested)
-                                        safe->onScaleRequested (MrMultiCompView::defaultScale);
-                                }
-                                else if (result >= 50 && result <= 200 && safe->onScaleRequested)
-                                    safe->onScaleRequested (static_cast<float> (result) / 100.0f);
-                            });
-    }
-
     void MrMultiCompView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->paint (g, getLocalBounds(), cs, true);
 
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
         const float dimAlpha = bypassed ? 0.45f : 1.0f;
 
-        // Top header bar
-        g.setColour (colour::raised);
-        g.fillRect (scaledRectF (ox, oy, s, 0.0f, 0.0f, static_cast<float> (baseWidth), 32.0f));
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (juce::roundToInt (oy + 32.0f * s), ox, ox + drawW);
+        // Interactive Crossover Bar + Right Output/Mix Card
+        auto barOuter = scaledRectF (ox, oy, s, 14.0f, 42.0f, 472.0f, 44.0f);
+        PluginChrome::paintDeckCard (g, barOuter, cs);
 
-        g.setColour (colour::text);
-        g.setFont (font (std::max (8.0f, 13.0f * s), Weight::semibold));
-        g.drawFittedText ("Mr MultiComp", scaledRect (ox, oy, s, 14.0f, 6.0f, 108.0f, 20.0f), juce::Justification::centredLeft, 1, 0.75f);
-
-        g.setColour (colour::textFaint);
-        g.setFont (font (std::max (7.0f, 10.0f * s)));
-        g.drawFittedText ("3-Band LR4 Multiband Compressor",
-                          scaledRect (ox, oy, s, 122.0f, 7.0f, 210.0f, 18.0f), juce::Justification::centredLeft, 1, 0.7f);
-
-        // Interactive Crossover Bar
-        auto barOuter = scaledRectF (ox, oy, s, 14.0f, 42.0f, 652.0f, 44.0f);
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (barOuter, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (barOuter, size::radius * s, 1.0f);
+        auto masterCard = scaledRectF (ox, oy, s, 494.0f, 42.0f, 172.0f, 44.0f);
+        PluginChrome::paintDeckCard (g, masterCard, cs);
 
         const float xLeft  = ox + barBaseX * s;
         const float xRight = ox + (barBaseX + barBaseW) * s;
@@ -590,10 +480,7 @@ namespace ms::app
             const float bandAlpha = bypassed ? 0.45f : (w.on->getToggleState() ? 1.0f : 0.55f);
 
             auto card = scaledRectF (ox, oy, s, bx, 96.0f, 212.0f, 202.0f);
-            g.setColour (colour::raised);
-            g.fillRoundedRectangle (card, size::radius * s);
-            g.setColour (colour::hairline);
-            g.drawRoundedRectangle (card, size::radius * s, 1.0f);
+            PluginChrome::paintDeckCard (g, card, cs);
 
             g.setColour (col.withAlpha (bypassed ? 0.35f : 0.90f));
             g.fillRoundedRectangle (scaledRectF (ox, oy, s, bx, 96.0f, 212.0f, 4.0f), 2.0f * s);
@@ -629,13 +516,11 @@ namespace ms::app
                 g.setFont (font (std::max (6.0f, 8.8f * s), Weight::semibold));
                 g.drawFittedText (lbl, scaledRect (ox, oy, s, cx - wSpan * 0.5f, topY, wSpan, 13.0f), juce::Justification::centred, 1, 0.7f);
 
-                g.setColour (colour::text.withMultipliedAlpha (bandAlpha));
-                g.setFont (monoFont (std::max (6.5f, 9.2f * s)));
-                g.drawFittedText (val, scaledRect (ox, oy, s, cx - wSpan * 0.5f, botY, wSpan, 14.0f), juce::Justification::centred, 1, 0.7f);
+                PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, cx - wSpan * 0.5f, botY, wSpan, 16.0f), val, cs * 0.85f);
             };
 
-            drawK (bx + 48.0f,  132.0f, 184.0f, 70.0f, "THRESH", juce::String (w.thresh->getValue(), 1) + " dB");
-            drawK (bx + 126.0f, 132.0f, 184.0f, 70.0f, "RATIO",  juce::String (w.ratio->getValue(), 1) + ":1");
+            drawK (bx + 48.0f,  132.0f, 184.0f, 68.0f, "THRESH", juce::String (w.thresh->getValue(), 1) + " dB");
+            drawK (bx + 126.0f, 132.0f, 184.0f, 68.0f, "RATIO",  juce::String (w.ratio->getValue(), 1) + ":1");
 
             const double atk = w.attack->getValue();
             const double rel = w.release->getValue();
@@ -644,31 +529,23 @@ namespace ms::app
             drawK (bx + 92.0f,  212.0f, 260.0f, 52.0f, "REL",  juce::String (juce::roundToInt (rel)) + " ms");
             drawK (bx + 148.0f, 212.0f, 260.0f, 52.0f, "GAIN", (mk > 0.05 ? "+" : "") + juce::String (mk, 1));
         }
-
-        if (draggingScale)
-        {
-            auto badge = scaledRectF (ox, oy, s, 308.0f, 7.0f, 64.0f, 18.0f);
-            g.setColour (colour::accent);
-            g.fillRoundedRectangle (badge, size::radiusSmall * s);
-            g.setColour (colour::onAccent);
-            g.setFont (monoFont (std::max (7.5f, 10.5f * s)));
-            g.drawFittedText (juce::String (juce::roundToInt (liveDragScale * 100.0f)) + "%",
-                              badge.toNearestInt(), juce::Justification::centred, 1);
-        }
     }
 
     void MrMultiCompView::resized()
     {
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->layout (getLocalBounds(), cs);
 
-        outNumber.setBounds (scaledRect (ox, oy, s, 354.0f, 6.0f, 80.0f, 20.0f));
-        mixNumber.setBounds (scaledRect (ox, oy, s, 440.0f, 6.0f, 76.0f, 20.0f));
-        presetsButton.setBounds (scaledRect (ox, oy, s, 524.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds (scaledRect (ox, oy, s, 594.0f, 6.0f, 74.0f, 20.0f));
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
+
+        outNumber.setBounds (scaledRect (ox, oy, s, 502.0f, 52.0f, 76.0f, 24.0f));
+        mixNumber.setBounds (scaledRect (ox, oy, s, 584.0f, 52.0f, 74.0f, 24.0f));
 
         constexpr std::array<float, 3> stripX { 14.0f, 234.0f, 454.0f };
         for (int b = 0; b < dsp::mrMultiComp::numBands; ++b)
@@ -684,8 +561,5 @@ namespace ms::app
             w.release->setBounds (scaledRect (ox, oy, s, bx + 75.0f,  225.0f, 34.0f, 34.0f));
             w.makeup->setBounds  (scaledRect (ox, oy, s, bx + 131.0f, 225.0f, 34.0f, 34.0f));
         }
-
-        const int grip = std::max (14, juce::roundToInt (18.0f * s));
-        resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
     }
 }

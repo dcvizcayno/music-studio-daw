@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrMultiComp.h>
 
@@ -10,13 +11,7 @@
 
 namespace ms::app
 {
-    /** Custom scalable native editor for A3 Mr MultiComp (ADR-0138).
-        Matches the approved 680x312 logical front-panel design across all docs/DESIGN.md looks:
-          - Interactive top LR4 crossover bar with draggable Low/Mid and Mid/High frequency dividers
-          - Three color-coded band strips (LOW / MID / HIGH) each with Solo (S), On (ON), live
-            vertical GR meter + dB readout, and 5 rotary controls (Thresh, Ratio, Atk, Rel, Gain)
-          - Header Output/Mix controls, Presets button, single host ACTIVE/BYPASSED pill, and
-            50%-200% aspect-locked corner resize handle. */
+    /** Custom scalable native editor for A3 Mr MultiComp (ADR-0138, v5 PluginChrome). */
     class MrMultiCompView final : public juce::Component,
                                   private Studio::Listener,
                                   private juce::Timer
@@ -25,13 +20,13 @@ namespace ms::app
         MrMultiCompView (Studio&, model::Id effectId);
         ~MrMultiCompView() override;
 
-        static constexpr int baseWidth = 680;
-        static constexpr int baseHeight = 312;
-        static constexpr float minScale = 0.5f;
-        static constexpr float maxScale = 2.0f;
-        static constexpr float defaultScale = 1.0f;
+        static constexpr int baseWidth = PluginChrome::standardWidth;
+        static constexpr int baseHeight = PluginChrome::standardHeight;
+        static constexpr float minScale = PluginChrome::minScale;
+        static constexpr float maxScale = PluginChrome::maxScale;
+        static constexpr float defaultScale = PluginChrome::defaultScale;
 
-        [[nodiscard]] static float clampScale (float s) noexcept { return juce::jlimit (minScale, maxScale, std::isfinite (s) ? s : defaultScale); }
+        [[nodiscard]] static float clampScale (float s) noexcept { return PluginChrome::clampScale (s); }
         [[nodiscard]] static float loadDefaultScale();
         static void saveDefaultScale (float scale);
         static void resetDefaultScale();
@@ -54,7 +49,6 @@ namespace ms::app
         void mouseDoubleClick (const juce::MouseEvent&) override;
 
     private:
-        struct ResizeHandle;
         struct BandWidgets
         {
             std::unique_ptr<ui::Knob> thresh;
@@ -74,7 +68,6 @@ namespace ms::app
         void edit (const std::function<void (model::Effect&)>&, bool checkpoint);
         void wireKnob (ui::Knob&, const char* paramId);
         void wireToggle (ui::PillToggle&, const char* paramId);
-        void showScaleMenu (juce::Point<int> screenPoint);
 
         [[nodiscard]] float freqToBarX (float hz, float ox, float s) const noexcept;
         [[nodiscard]] float barXToFreq (float px, float ox, float s) const noexcept;
@@ -88,16 +81,12 @@ namespace ms::app
         float xoverHighHz = 2500.0f;
         int dragXover = -1;
         std::array<float, dsp::mrMultiComp::numBands> bandGr { 0.0f, 0.0f, 0.0f };
-        bool draggingScale = false;
-        float liveDragScale = 1.0f;
 
-        ui::PillToggle powerButton { "ACTIVE", ui::colour::success };
-        juce::TextButton presetsButton { "Presets" };
+        std::unique_ptr<PluginChrome> chrome;
         ui::DragNumber outNumber { -12.0, 12.0, 0.1, 1 };
         ui::DragNumber mixNumber { 0.0, 100.0, 1.0, 0 };
 
         std::array<BandWidgets, dsp::mrMultiComp::numBands> bands;
-        std::unique_ptr<ResizeHandle> resizeHandle;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrMultiCompView)
     };

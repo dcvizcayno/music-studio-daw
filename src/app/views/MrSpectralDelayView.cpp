@@ -1,5 +1,4 @@
 #include "MrSpectralDelayView.h"
-#include "EffectPresetView.h"
 
 #include <algorithm>
 #include <cmath>
@@ -45,25 +44,6 @@ namespace ms::app
     {
         setOpaque (true);
         setSize (defaultWidth, defaultHeight);
-
-        bypassBtn.setClickingTogglesState (false);
-        bypassBtn.onClick = [this]
-        {
-            if (auto* fx = effect())
-            {
-                studio.checkpoint();
-                if (auto* cur = effect())
-                    cur->bypassed = ! cur->bypassed;
-                studio.changed();
-            }
-        };
-        addAndMakeVisible (bypassBtn);
-
-        presetsBtn.onClick = [this]
-        {
-            EffectPresetView::open (studio, effectId, presetsBtn);
-        };
-        addAndMakeVisible (presetsBtn);
 
         syncBtn.setClickingTogglesState (true);
         syncBtn.setTooltip ("Switch all 3 frequency regions between free milliseconds and song-tempo beat divisions");
@@ -171,6 +151,10 @@ namespace ms::app
             addAndMakeVisible (r.gainSlider);
         }
 
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrSpectralDelay, defaultWidth, defaultHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->attachToHost();
+
         studio.addListener (this);
         refresh();
     }
@@ -247,10 +231,8 @@ namespace ms::app
     void MrSpectralDelayView::refresh()
     {
         refreshing = true;
-        const auto* fx = effect();
-        const bool byp = fx != nullptr && fx->bypassed;
-        bypassBtn.setButtonText (byp ? "Bypassed" : "Active");
-        bypassBtn.setToggleState (! byp, juce::dontSendNotification);
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         const bool syncOn = paramVal ("sync") >= 0.5f;
         syncBtn.setToggleState (syncOn, juce::dontSendNotification);
@@ -282,28 +264,32 @@ namespace ms::app
 
     void MrSpectralDelayView::resized()
     {
-        auto b = getLocalBounds();
-        auto hdr = b.removeFromTop (42).reduced (12, 8);
-        bypassBtn.setBounds (hdr.removeFromRight (76));
-        hdr.removeFromRight (6);
-        presetsBtn.setBounds (hdr.removeFromRight (74));
-        hdr.removeFromRight (8);
-        tailBox.setBounds (hdr.removeFromRight (144));
-        hdr.removeFromRight (8);
-        syncBtn.setBounds (hdr.removeFromRight (92));
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->layout (getLocalBounds(), cs);
 
-        auto body = b.reduced (12, 10);
-        canvasRect = body.removeFromTop (158).toFloat();
-        body.removeFromTop (10);
+        auto body = (chrome != nullptr ? chrome->contentArea (getLocalBounds(), cs) : getLocalBounds()).reduced (12, 6);
+
+        // Top mode row (Tempo Sync + Tail Policy)
+        auto modeRow = body.removeFromTop (24);
+        tailBox.setBounds (modeRow.removeFromRight (160));
+        modeRow.removeFromRight (8);
+        syncBtn.setBounds (modeRow.removeFromRight (100));
+        body.removeFromTop (6);
+
+        const int canvasH = std::max (110, juce::roundToInt (static_cast<float> (body.getHeight()) * 0.44f));
+        canvasRect = body.removeFromTop (canvasH).toFloat();
+        body.removeFromTop (8);
 
         // Global strip: Low/Mid Hz | Mid/High Hz | Glide | Mix
-        auto globalRow = body.removeFromTop (24);
+        globalRowRect = body.removeFromTop (24);
+        auto globalRow = globalRowRect;
         const int gw = (globalRow.getWidth() - 24) / 4;
         auto placeGlobal = [&] (juce::Slider& sl, bool last = false)
         {
             auto cell = last ? globalRow : globalRow.removeFromLeft (gw);
             if (! last) globalRow.removeFromLeft (8);
-            cell.removeFromLeft (54);
+            cell.removeFromLeft (56);
             sl.setBounds (cell);
         };
         placeGlobal (lowMidSlider);
@@ -311,7 +297,7 @@ namespace ms::app
         placeGlobal (glideSlider);
         placeGlobal (mixSlider, true);
 
-        body.removeFromTop (12);
+        body.removeFromTop (10);
 
         // Three region columns: LOW | MID | HIGH
         const int colW = (body.getWidth() - 16) / 3;
@@ -319,20 +305,21 @@ namespace ms::app
         {
             auto col = (i == 2) ? body : body.removeFromLeft (colW);
             if (i < 2) body.removeFromLeft (8);
+            regionCardRects[static_cast<size_t> (i)] = col;
             auto inner = col.reduced (10, 8);
-            inner.removeFromTop (22);   // column title
+            inner.removeFromTop (20);   // column title
 
             auto r1 = inner.removeFromTop (24);
             r1.removeFromLeft (46);
             regionUi[static_cast<size_t> (i)].msSlider.setBounds (r1);
             regionUi[static_cast<size_t> (i)].syncBox.setBounds (r1);
 
-            inner.removeFromTop (10);
+            inner.removeFromTop (8);
             auto r2 = inner.removeFromTop (24);
             r2.removeFromLeft (46);
             regionUi[static_cast<size_t> (i)].fbSlider.setBounds (r2);
 
-            inner.removeFromTop (10);
+            inner.removeFromTop (8);
             auto r3 = inner.removeFromTop (24);
             r3.removeFromLeft (46);
             regionUi[static_cast<size_t> (i)].gainSlider.setBounds (r3);
@@ -341,6 +328,12 @@ namespace ms::app
 
     void MrSpectralDelayView::mouseDown (const juce::MouseEvent& e)
     {
+        if (e.mods.isPopupMenu())
+        {
+            if (chrome != nullptr)
+                chrome->showZoomMenu (e.getScreenPosition());
+            return;
+        }
         const auto pt = e.position;
         if (! canvasRect.contains (pt))
             return;
@@ -379,24 +372,12 @@ namespace ms::app
 
     void MrSpectralDelayView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
-
-        // Header bar
-        auto header = getLocalBounds().removeFromTop (42);
-        g.setColour (colour::raised);
-        g.fillRect (header);
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (header.getBottom() - 1, 0.0f, static_cast<float> (getWidth()));
-
-        g.setColour (colour::text);
-        g.setFont (font (14.0f, Weight::semibold));
-        g.drawText ("Mr Spectral Delay", header.reduced (14, 0).withTrimmedRight (420), juce::Justification::centredLeft, true);
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->paint (g, getLocalBounds(), cs, true);
 
         // Spectral 3-region delay canvas
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (canvasRect, 5.0f);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (canvasRect, 5.0f, 1.0f);
+        PluginChrome::paintDeckCard (g, canvasRect, cs);
 
         const double lowMid = paramVal ("lowMidHz");
         const double midHigh = paramVal ("midHighHz");
@@ -476,9 +457,7 @@ namespace ms::app
         drawSplit (xSplit2, midHigh);
 
         // Global control labels
-        auto body = getLocalBounds().withTrimmedTop (42).reduced (12, 10);
-        body.removeFromTop (168);
-        auto globalRow = body.removeFromTop (24);
+        auto globalRow = globalRowRect;
         const int gw = (globalRow.getWidth() - 24) / 4;
         g.setFont (font (10.5f, Weight::medium));
         g.setColour (colour::textDim);
@@ -487,37 +466,30 @@ namespace ms::app
         {
             auto cell = (i == 3) ? globalRow : globalRow.removeFromLeft (gw);
             if (i < 3) globalRow.removeFromLeft (8);
-            g.drawText (gLabels[static_cast<size_t> (i)], cell.removeFromLeft (52), juce::Justification::centredLeft, false);
+            g.drawText (gLabels[static_cast<size_t> (i)], cell.removeFromLeft (54), juce::Justification::centredLeft, false);
         }
 
-        body.removeFromTop (12);
-
         // Three region cards
-        const int colW = (body.getWidth() - 16) / 3;
         static constexpr std::array<const char*, 3> colTitles { "LOW BAND", "MID BAND", "HIGH BAND" };
         for (int i = 0; i < 3; ++i)
         {
-            auto col = (i == 2) ? body : body.removeFromLeft (colW);
-            if (i < 2) body.removeFromLeft (8);
-            g.setColour (colour::raised);
-            g.fillRoundedRectangle (col.toFloat(), 5.0f);
-            g.setColour (colour::hairline);
-            g.drawRoundedRectangle (col.toFloat(), 5.0f, 1.0f);
+            auto col = regionCardRects[static_cast<size_t> (i)];
+            PluginChrome::paintDeckCard (g, col.toFloat(), cs);
             g.setColour (regCols[static_cast<size_t> (i)]);
             g.fillRoundedRectangle (col.toFloat().removeFromTop (3.0f), 2.0f);
 
             auto inner = col.reduced (10, 8);
             g.setFont (font (10.5f, Weight::semibold));
-            g.drawText (colTitles[static_cast<size_t> (i)], inner.removeFromTop (22), juce::Justification::centredLeft, false);
+            g.drawText (colTitles[static_cast<size_t> (i)], inner.removeFromTop (20), juce::Justification::centredLeft, false);
 
             g.setColour (colour::textDim);
             g.setFont (font (10.0f));
             auto r1 = inner.removeFromTop (24);
             g.drawText (syncOn ? "Sync" : "Time", r1.removeFromLeft (44), juce::Justification::centredLeft, false);
-            inner.removeFromTop (10);
+            inner.removeFromTop (8);
             auto r2 = inner.removeFromTop (24);
             g.drawText ("Fdbk", r2.removeFromLeft (44), juce::Justification::centredLeft, false);
-            inner.removeFromTop (10);
+            inner.removeFromTop (8);
             auto r3 = inner.removeFromTop (24);
             g.drawText ("Gain", r3.removeFromLeft (44), juce::Justification::centredLeft, false);
         }

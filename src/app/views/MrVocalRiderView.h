@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/PluginChrome.h"
 #include "../VocalRiderOffline.h"
 
 #include <ms/dsp/VocalRider.h>
@@ -14,16 +15,7 @@
 
 namespace ms::app
 {
-    /** Custom scalable native editor for F01 · Mr Vocal Rider (ADR-0152).
-        Provides:
-          - Offline region & phrase analysis against Auto Instrumental (excl. lead), a lead-free
-            backing bus, or Solo Voice (cancellable background worker, stale-revision safe)
-          - Interactive curve & phrase-acceptance canvas (click any phrase to Accept/Skip)
-          - Reversible transient Preview (exact match to committed rideGain curve, cleared on close/cancel)
-          - Non-destructive Apply into Rider Gain or Channel Volume automation lane (prompts on overlap,
-            one-step Undo, automatically switches to Written Curve mode to prevent double application)
-          - Zero-latency Real-Time sidechain riding mode with bipolar ride meter, pause hold & breath guard
-          - Presets browser, single host ACTIVE/BYPASSED pill, and 50%-200% aspect-locked resize handle. */
+    /** Custom scalable native editor for F01 - Mr Vocal Rider (ADR-0152, v5 PluginChrome). */
     class MrVocalRiderView final : public juce::Component,
                                    private Studio::Listener,
                                    private juce::Timer
@@ -32,13 +24,13 @@ namespace ms::app
         MrVocalRiderView (Studio&, model::Id effectId);
         ~MrVocalRiderView() override;
 
-        static constexpr int baseWidth    = 720;
-        static constexpr int baseHeight   = 448;
-        static constexpr float minScale   = 0.5f;
-        static constexpr float maxScale   = 2.0f;
-        static constexpr float defaultScale = 1.0f;
+        static constexpr int baseWidth    = PluginChrome::standardWidth;
+        static constexpr int baseHeight   = PluginChrome::standardHeight;
+        static constexpr float minScale   = PluginChrome::minScale;
+        static constexpr float maxScale   = PluginChrome::maxScale;
+        static constexpr float defaultScale = PluginChrome::defaultScale;
 
-        [[nodiscard]] static float clampScale (float s) noexcept { return juce::jlimit (minScale, maxScale, std::isfinite (s) ? s : defaultScale); }
+        [[nodiscard]] static float clampScale (float s) noexcept { return PluginChrome::clampScale (s); }
         [[nodiscard]] static float loadDefaultScale();
         static void saveDefaultScale (float scale);
         static void resetDefaultScale();
@@ -60,7 +52,6 @@ namespace ms::app
         void mouseDown (const juce::MouseEvent&) override;
 
     private:
-        struct ResizeHandle;
         struct PhraseHit { int index = 0; juce::Rectangle<float> bounds; };
 
         void projectChanged() override;
@@ -80,7 +71,6 @@ namespace ms::app
         [[nodiscard]] dsp::vocalRider::Settings currentSettings() const;
         void edit (const std::function<void (model::Effect&)>&, bool checkpoint);
         void wireKnob (ui::Knob&, const char* paramId);
-        void showScaleMenu (juce::Point<int> screenPoint);
 
         Studio& studio;
         model::Id effectId;
@@ -89,8 +79,6 @@ namespace ms::app
         bool realTimeMode = false;
         bool previewOn = false;
         bool analyzing = false;
-        bool draggingScale = false;
-        float liveDragScale = 1.0f;
         double regionStartBeat = 0.0;
         double regionEndBeat = 16.0;
         juce::String statusMessage;
@@ -100,17 +88,18 @@ namespace ms::app
         std::vector<dsp::vocalRider::GainPoint> currentCurve;
         std::vector<PhraseHit> phraseHits;
         juce::Rectangle<float> graphArea;
+        juce::Rectangle<float> regionLabelArea;
+        juce::Rectangle<float> bottomDeckArea;
+        juce::Rectangle<float> rightColArea;
 
         std::atomic<bool> cancelFlag { false };
         std::atomic<std::uint64_t> analysisRev { 0 };
         std::thread worker;
 
-        // Header controls
-        ui::PillToggle modeButton    { "WRITTEN CURVE", ui::colour::accent };
-        juce::TextButton presetsButton { "Presets" };
-        ui::PillToggle powerButton   { "ACTIVE", ui::colour::success };
+        std::unique_ptr<PluginChrome> chrome;
 
-        // Offline workflow controls
+        // Mode & offline workflow controls
+        ui::PillToggle modeButton    { "WRITTEN CURVE", ui::colour::accent };
         juce::ComboBox backingBox;
         juce::TextButton analyzeButton { "Analyze" };
         ui::PillToggle previewButton { "Preview", ui::colour::warning };
@@ -120,17 +109,15 @@ namespace ms::app
 
         // Parameter knobs
         ui::Knob targetKnob      { -18.0,  12.0,   0.0, ui::colour::accent };
-        ui::Knob maxUpKnob       {   0.0,  12.0,   3.0, ui::colour::success };
-        ui::Knob maxDownKnob     {   0.0,  12.0,   3.0, ui::colour::warning };
+        ui::Knob maxUpKnob       {   0.0,  12.0,   3.0, ui::colour::accent };
+        ui::Knob maxDownKnob     {   0.0,  12.0,   3.0, ui::colour::accent };
         ui::Knob sensitivityKnob {   0.0, 100.0,  65.0, ui::colour::accent };
-        ui::Knob smoothingKnob   {  20.0, 500.0, 140.0, ui::colour::success };
-        ui::Knob pauseThreshKnob { -60.0, -24.0, -42.0, ui::colour::textDim };
+        ui::Knob smoothingKnob   {  20.0, 500.0, 140.0, ui::colour::accent };
+        ui::Knob pauseThreshKnob { -60.0, -24.0, -42.0, ui::colour::accent };
         ui::Knob rideGainKnob    { -12.0,  12.0,   0.0, ui::colour::accent };
 
-        ui::PillToggle breathButton { "BREATH GUARD", ui::colour::success };
+        ui::PillToggle breathButton { "BREATH GUARD", ui::colour::accent };
         juce::ComboBox sidechainBox;
-
-        std::unique_ptr<ResizeHandle> resizeHandle;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrVocalRiderView)
     };

@@ -1,15 +1,176 @@
 #include "MainComponent.h"
 #include "AppLog.h"
+#include "ThemeManager.h"
 #include "ui/LookAndFeel.h"
 #include "views/ViewUtils.h"
 
 #include <ms/engine/PluginCatalog.h>
 #include <ms/engine/PluginSandbox.h>
+#include <ms/model/ThemeCodec.h>
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace
 {
+    int runThemeManagerCliVerification (const juce::File& rootDir)
+    {
+        namespace th = ms::model::theme;
+        juce::String log;
+        auto emit = [&] (const juce::String& line) { log << line << "\n"; };
+        auto finish = [&] (int code) -> int
+        {
+            std::fputs (log.toRawUTF8(), stdout);
+            std::fflush (stdout);
+            if (rootDir.isDirectory())
+                (void) rootDir.getChildFile ("verify-theme-manager-report.txt").replaceWithText (log);
+            return code;
+        };
+
+        if (rootDir == juce::File() || (! rootDir.isDirectory() && ! rootDir.createDirectory()))
+        {
+            emit ("TM-11 VERIFY: FAIL (could not create temp root directory)");
+            return 2;
+        }
+
+        const auto profileA = rootDir.getChildFile ("profile-a");
+        const auto profileB = rootDir.getChildFile ("profile-b");
+        const auto exchange = rootDir.getChildFile ("exchange");
+        (void) profileA.deleteRecursively();
+        (void) profileB.deleteRecursively();
+        (void) exchange.deleteRecursively();
+        if (! profileA.createDirectory() || ! profileB.createDirectory() || ! exchange.createDirectory())
+        {
+            emit ("TM-11 VERIFY: FAIL (could not initialize clean profile directories)");
+            return 3;
+        }
+
+        auto openSettings = [] (const juce::File& profileDir)
+        {
+            juce::PropertiesFile::Options opts;
+            opts.applicationName = "app";
+            opts.filenameSuffix = ".settings";
+            return std::make_unique<juce::PropertiesFile> (profileDir.getChildFile ("app.settings"), opts);
+        };
+
+        // Step 1: Profile A clean init
+        std::string droppedId;
+        const auto portableFile = exchange.getChildFile ("midnight-mint-live.mrtheme.json");
+        {
+            auto settingsA = openSettings (profileA);
+            ms::app::ThemeManager mgrA (profileA.getChildFile ("Themes"), settingsA.get());
+            mgrA.initialize();
+            const auto snapA0 = mgrA.snapshot();
+            if (snapA0.entries.size() != 14u || snapA0.activeId != "studio-night")
+            {
+                emit ("TM-11 VERIFY: FAIL (Profile A clean init did not load 14 factory Looks + studio-night)");
+                return 4;
+            }
+            emit ("[PASS] Profile A clean init: 14 factory Looks, active=studio-night");
+
+            // Step 2: Externally drop a valid .mrtheme.json into Profile A Themes/User/ and live reload without restart
+            th::ThemeDocument doc;
+            for (const auto& f : ms::ui::factoryThemeDocuments())
+                if (f.id == "high-contrast") { doc = f; break; }
+            doc.id = th::generateUserThemeId();
+            doc.revision = 1;
+            doc.name = "Midnight Mint Live";
+            doc.description = "Live clean-profile verification look";
+            doc.creator = "TM-11 Verifier";
+            doc.tags = { "dark", "mint", "tm11" };
+            doc.colours["accent"] = 0xFF62E2C3u;
+            doc.colours["accentSoft"] = 0x3362E2C3u;
+            doc.colours["onAccent"] = ms::model::palette::textOn (0xFF62E2C3u);
+            droppedId = doc.id;
+
+            const auto droppedFile = mgrA.userThemesDir().getChildFile (juce::String::fromUTF8 (doc.id.c_str()) + ".mrtheme.json");
+            if (! droppedFile.replaceWithText (juce::String::fromUTF8 (th::serializeThemeJson (doc).c_str())))
+            {
+                emit ("TM-11 VERIFY: FAIL (could not write external .mrtheme.json to Profile A)");
+                return 5;
+            }
+
+            mgrA.pollWatchedDirectory (true);
+            const auto foundA = mgrA.findEntry (droppedId);
+            if (! foundA.has_value() || foundA->status != ms::app::ThemeManager::EntryStatus::ok)
+            {
+                emit ("TM-11 VERIFY: FAIL (Profile A live pollWatchedDirectory did not reload dropped theme)");
+                return 6;
+            }
+            const auto applyA = mgrA.applyConfirmedLook (droppedId, true);
+            if (! applyA.ok || mgrA.snapshot().activeId != droppedId || ms::ui::colour::accent != juce::Colour (0xFF62E2C3u))
+            {
+                emit ("TM-11 VERIFY: FAIL (Profile A applyConfirmedLook failed on live-reloaded theme)");
+                return 6;
+            }
+            emit ("[PASS] Profile A live external drop + pollWatchedDirectory(true) + apply without restart: id=" + juce::String (droppedId));
+
+            // Step 3: Export portable copy from Profile A
+            const auto expRes = mgrA.exportSingleTheme (droppedId, portableFile);
+            if (! expRes.ok || ! portableFile.existsAsFile())
+            {
+                emit ("TM-11 VERIFY: FAIL (Profile A portable export failed)");
+                return 7;
+            }
+            emit ("[PASS] Profile A exported portable copy: " + portableFile.getFileName());
+        }
+
+        // Step 4: Profile B clean init -> analyze & import portable copy -> apply
+        {
+            auto settingsB = openSettings (profileB);
+            ms::app::ThemeManager mgrB (profileB.getChildFile ("Themes"), settingsB.get());
+            mgrB.initialize();
+            if (mgrB.snapshot().entries.size() != 14u)
+            {
+                emit ("TM-11 VERIFY: FAIL (Profile B clean init expected 14 factory Looks)");
+                return 8;
+            }
+            const auto planB = mgrB.analyzeImportFile (portableFile);
+            if (! planB.hasAnyValid() || planB.items.size() != 1u
+                || planB.items[0].action != ms::app::ThemeManager::ImportPlanItem::Action::importNew)
+            {
+                emit ("TM-11 VERIFY: FAIL (Profile B analyzeImportFile did not plan importNew)");
+                return 8;
+            }
+            const auto commitB = mgrB.commitImportPlan (planB);
+            if (! commitB.ok)
+            {
+                emit ("TM-11 VERIFY: FAIL (Profile B commitImportPlan failed)");
+                return 8;
+            }
+            const auto applyB = mgrB.applyConfirmedLook (droppedId, true);
+            if (! applyB.ok || mgrB.snapshot().activeId != droppedId)
+            {
+                emit ("TM-11 VERIFY: FAIL (Profile B applyConfirmedLook failed)");
+                return 8;
+            }
+            emit ("[PASS] Profile B clean init + portable import + apply: id=" + juce::String (droppedId));
+        }
+
+        // Step 5: Simulate app upgrade re-init on BOTH Profile A and Profile B
+        {
+            auto settingsA2 = openSettings (profileA);
+            ms::app::ThemeManager mgrA2 (profileA.getChildFile ("Themes"), settingsA2.get());
+            mgrA2.initialize();
+            const auto snapA2 = mgrA2.snapshot();
+
+            auto settingsB2 = openSettings (profileB);
+            ms::app::ThemeManager mgrB2 (profileB.getChildFile ("Themes"), settingsB2.get());
+            mgrB2.initialize();
+            const auto snapB2 = mgrB2.snapshot();
+
+            if (snapA2.activeId != droppedId || snapA2.fallbackActive || snapA2.entries.size() != 15u
+                || snapB2.activeId != droppedId || snapB2.fallbackActive || snapB2.entries.size() != 15u)
+            {
+                emit ("TM-11 VERIFY: FAIL (upgrade re-init did not preserve both profiles and 14+1 Looks)");
+                return 9;
+            }
+            emit ("[PASS] Upgrade re-init verified on Profile A (15 Looks) and Profile B (15 Looks): activeId preserved, fallbackActive=false");
+        }
+
+        emit ("TM-11 VERIFY: PASS (clean-profile live reload, portable exchange, and upgrade survival verified)");
+        return finish (0);
+    }
+
     class MainWindow final : public juce::DocumentWindow
     {
     public:
@@ -65,6 +226,17 @@ namespace
                     quit();
                     return;
                 }
+                // --verify-theme-manager <temp_root_dir>: live clean-profile TM-11 verification
+                // (Profile A clean init -> external drop -> live poll reload -> portable export ->
+                // Profile B import -> upgrade re-init on both profiles; zero %APPDATA% writes).
+                if (const auto vt = args.indexOf ("--verify-theme-manager"); vt >= 0 && vt + 1 < args.size())
+                {
+                    const juce::File targetDir (juce::File::getCurrentWorkingDirectory().getChildFile (args[vt + 1].unquoted()));
+                    const int rc = runThemeManagerCliVerification (targetDir);
+                    setApplicationReturnValue (rc);
+                    quit();
+                    return;
+                }
             }
 
             // --plugin-host-worker <pipe> --plugin-file <path> [--role effect|instrument]:
@@ -87,6 +259,17 @@ namespace
                     quit();
                     return;
                 }
+                // --verify-theme-manager <temp_root_dir>: live clean-profile TM-11 verification
+                // (Profile A clean init -> external drop -> live poll reload -> portable export ->
+                // Profile B import -> upgrade re-init on both profiles; zero %APPDATA% writes).
+                if (const auto vt = args.indexOf ("--verify-theme-manager"); vt >= 0 && vt + 1 < args.size())
+                {
+                    const juce::File targetDir (juce::File::getCurrentWorkingDirectory().getChildFile (args[vt + 1].unquoted()));
+                    const int rc = runThemeManagerCliVerification (targetDir);
+                    setApplicationReturnValue (rc);
+                    quit();
+                    return;
+                }
             }
 
             {
@@ -100,6 +283,17 @@ namespace
                         juce::File::getCurrentWorkingDirectory().getChildFile (args[v + 1].unquoted()).replaceWithText (text);
                     else
                         std::fputs (text.toRawUTF8(), stdout);
+                    quit();
+                    return;
+                }
+                // --verify-theme-manager <temp_root_dir>: live clean-profile TM-11 verification
+                // (Profile A clean init -> external drop -> live poll reload -> portable export ->
+                // Profile B import -> upgrade re-init on both profiles; zero %APPDATA% writes).
+                if (const auto vt = args.indexOf ("--verify-theme-manager"); vt >= 0 && vt + 1 < args.size())
+                {
+                    const juce::File targetDir (juce::File::getCurrentWorkingDirectory().getChildFile (args[vt + 1].unquoted()));
+                    const int rc = runThemeManagerCliVerification (targetDir);
+                    setApplicationReturnValue (rc);
                     quit();
                     return;
                 }

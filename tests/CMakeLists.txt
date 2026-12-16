@@ -215,9 +215,9 @@ add_executable(ms_ai_connections_tests app/AiConnectionsTests.cpp)
 target_link_libraries(ms_ai_connections_tests PRIVATE ms_ai_connections_ui ms_assistant_store ms_assistant ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_ai_connections_tests)
 
-# External JSON Theme Manager service: migration, scale, lifecycle, recovery, live preview, publish, UI-06 (ADR-0195).
+# External JSON Theme Manager service + LooksView/ImportReviewDialog UI (ADR-0195, ADR-0196).
 add_executable(ms_theme_manager_tests app/ThemeManagerTests.cpp)
-target_link_libraries(ms_theme_manager_tests PRIVATE ms_theme_manager ms_setup ms_model Catch2::Catch2WithMain)
+target_link_libraries(ms_theme_manager_tests PRIVATE ms_looks_ui ms_theme_manager ms_setup ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_theme_manager_tests)
 
 # UI Framework v5: Tabler icons, PillSwitch/Segmented/Knob, preset/A-B isolation, Mr Tape reels, UI-04/TM-10 audio renders (ADR-0195).

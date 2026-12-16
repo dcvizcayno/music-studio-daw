@@ -1,5 +1,4 @@
 #include "MrUtilityView.h"
-#include "EffectPresetView.h"
 
 #include "../SetupSettings.h"
 
@@ -12,6 +11,10 @@ namespace ms::app
 
     namespace
     {
+        constexpr int legacyBodyW = 500;
+        constexpr int legacyTotalH = 204;
+        constexpr int legacyHeaderH = 32;
+
         juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
         {
             return { juce::roundToInt (ox + x * s), juce::roundToInt (oy + y * s),
@@ -21,11 +24,6 @@ namespace ms::app
         juce::Rectangle<float> scaledRectF (float ox, float oy, float s, float x, float y, float w, float h)
         {
             return { ox + x * s, oy + y * s, w * s, h * s };
-        }
-
-        juce::String middot()
-        {
-            return juce::String (" ") + juce::String::charToString (0x00b7) + " ";
         }
 
         juce::String formatTrim (double db)
@@ -46,78 +44,6 @@ namespace ms::app
             return pct < 0 ? ("L" + juce::String (-pct)) : ("R" + juce::String (pct));
         }
     }
-
-    // -----------------------------------------------------------------------------------------
-    struct MrUtilityView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrUtilityView& o) : owner (o)
-        {
-            setTooltip ("Drag to resize (50% - 200%). Double-click resets to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim.withAlpha (0.65f));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-            owner.repaint();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrUtilityView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrUtilityView::baseHeight);
-            const float next = MrUtilityView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-            owner.repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            dragging = false;
-            owner.draggingScale = false;
-            owner.repaint();
-        }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (MrUtilityView::defaultScale);
-        }
-
-        MrUtilityView& owner;
-        bool hovering = false;
-        bool dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
 
     // -----------------------------------------------------------------------------------------
     float MrUtilityView::loadDefaultScale()
@@ -147,15 +73,6 @@ namespace ms::app
         setOpaque (true);
         setWantsKeyboardFocus (true);
 
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Toggle Mr Utility active or bypassed");
-        powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
-
-        presetsButton.setTooltip ("Browse Mr Utility presets or save your own");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
-
         trimKnob.setTooltip ("Calibrated output trim (-36.0 to +36.0 dB; double-click resets to 0.0 dB)");
         widthKnob.setTooltip ("Mid/Side stereo width (0% mono, 100% unity, 200% wide; double-click resets to 100%)");
         balanceKnob.setTooltip ("Stereo balance (L100 to R100; double-click resets to Center)");
@@ -172,8 +89,11 @@ namespace ms::app
         wireToggle (monoButton, "mono");
         wireToggle (swapButton, "swapLR");
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrUtility, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->onSaveDefaultScale = [] (float next) { MrUtilityView::saveDefaultScale (next); };
+        chrome->onResetDefaultScale = [] { MrUtilityView::resetDefaultScale(); };
+        chrome->attachToHost();
 
         studio.addListener (this);
         refresh();
@@ -259,8 +179,8 @@ namespace ms::app
         };
 
         bypassed = e->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         if (! trimKnob.isMouseButtonDown())
             trimKnob.setValue (readParam ("gainDb", 0.0f), juce::dontSendNotification);
@@ -287,6 +207,8 @@ namespace ms::app
 
     void MrUtilityView::timerCallback()
     {
+        if (chrome != nullptr)
+            chrome->syncAutomatedValues();
         if (const int ch = channel(); ch >= 0)
         {
             auto follow = [this, ch] (ui::Knob& k, const char* id)
@@ -319,85 +241,37 @@ namespace ms::app
         }
     }
 
-    void MrUtilityView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int id = juce::roundToInt (pct * 100.0f);
-            menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
-        }
-        menu.addSeparator();
-        menu.addItem (1001, "Set current size as default for Mr Utility");
-        menu.addItem (1002, "Reset Mr Utility default size (100%)");
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }),
-                            [safe = juce::Component::SafePointer<MrUtilityView> (this)] (int result)
-                            {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1001)
-                                    MrUtilityView::saveDefaultScale (safe->currentScale());
-                                else if (result == 1002)
-                                {
-                                    MrUtilityView::resetDefaultScale();
-                                    if (safe->onScaleRequested)
-                                        safe->onScaleRequested (MrUtilityView::defaultScale);
-                                }
-                                else if (result >= 50 && result <= 200 && safe->onScaleRequested)
-                                    safe->onScaleRequested (static_cast<float> (result) / 100.0f);
-                            });
-    }
-
     void MrUtilityView::mouseDown (const juce::MouseEvent& e)
     {
-        if (e.mods.isPopupMenu())
-            showScaleMenu (e.getScreenPosition());
+        if (e.mods.isPopupMenu() && chrome != nullptr)
+            chrome->showZoomMenu (e.getScreenPosition());
     }
 
     void MrUtilityView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->paint (g, getLocalBounds(), cs, true);
 
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
         const float dimAlpha = bypassed ? 0.45f : 1.0f;
-
-        // Top header bar
-        g.setColour (colour::raised);
-        g.fillRect (scaledRectF (ox, oy, s, 0.0f, 0.0f, static_cast<float> (baseWidth), 32.0f));
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (juce::roundToInt (oy + 32.0f * s), ox, ox + drawW);
-
-        g.setColour (colour::text);
-        g.setFont (font (std::max (8.0f, 13.0f * s), Weight::semibold));
-        g.drawFittedText ("Mr Utility", scaledRect (ox, oy, s, 14.0f, 6.0f, 92.0f, 20.0f), juce::Justification::centredLeft, 1, 0.75f);
-
-        g.setColour (colour::textFaint);
-        g.setFont (font (std::max (7.0f, 10.5f * s)));
-        g.drawFittedText ("Gain" + middot() + "Stereo Width" + middot() + "Phase",
-                          scaledRect (ox, oy, s, 104.0f, 7.0f, 210.0f, 18.0f), juce::Justification::centredLeft, 1, 0.7f);
 
         // Left knob section card
         auto leftCard = scaledRectF (ox, oy, s, 14.0f, 44.0f, 286.0f, 144.0f);
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (leftCard, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (leftCard, size::radius * s, 1.0f);
+        PluginChrome::paintDeckCard (g, leftCard, cs);
 
         auto drawKnobLabels = [&] (float cx, const juce::String& label, const juce::String& value, float alpha)
         {
             g.setColour (colour::textDim.withMultipliedAlpha (alpha));
             g.setFont (font (std::max (7.0f, 10.0f * s), Weight::semibold));
-            g.drawFittedText (label, scaledRect (ox, oy, s, cx - 42.0f, 62.0f, 84.0f, 16.0f), juce::Justification::centred, 1, 0.75f);
+            g.drawFittedText (label, scaledRect (ox, oy, s, cx - 42.0f, 60.0f, 84.0f, 16.0f), juce::Justification::centred, 1, 0.75f);
 
-            g.setColour (colour::text.withMultipliedAlpha (alpha));
-            g.setFont (monoFont (std::max (7.5f, 10.5f * s)));
-            g.drawFittedText (value, scaledRect (ox, oy, s, cx - 42.0f, 148.0f, 84.0f, 18.0f), juce::Justification::centred, 1, 0.75f);
+            PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, cx - 36.0f, 148.0f, 72.0f, 20.0f), value, cs);
         };
 
         drawKnobLabels (66.0f, "TRIM", formatTrim (trimKnob.getValue()), dimAlpha);
@@ -407,10 +281,7 @@ namespace ms::app
 
         // Right Phase & Channel + Correlation card
         auto rightCard = scaledRectF (ox, oy, s, 310.0f, 44.0f, 176.0f, 144.0f);
-        g.setColour (colour::raised);
-        g.fillRoundedRectangle (rightCard, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (rightCard, size::radius * s, 1.0f);
+        PluginChrome::paintDeckCard (g, rightCard, cs);
 
         g.setColour (colour::textFaint.withMultipliedAlpha (dimAlpha));
         g.setFont (font (std::max (6.5f, 9.5f * s), Weight::semibold));
@@ -457,29 +328,20 @@ namespace ms::app
             g.drawFittedText ("0",  scaledRect (ox, oy, s, 386.0f, 162.0f, 24.0f, 13.0f), juce::Justification::centred, 1);
             g.drawFittedText ("+1", scaledRect (ox, oy, s, 452.0f, 162.0f, 24.0f, 13.0f), juce::Justification::centredRight, 1);
         }
-
-        if (draggingScale)
-        {
-            auto badge = scaledRectF (ox, oy, s, 218.0f, 7.0f, 64.0f, 18.0f);
-            g.setColour (colour::accent);
-            g.fillRoundedRectangle (badge, size::radiusSmall * s);
-            g.setColour (colour::onAccent);
-            g.setFont (monoFont (std::max (7.5f, 10.5f * s)));
-            g.drawFittedText (juce::String (juce::roundToInt (liveDragScale * 100.0f)) + "%",
-                              badge.toNearestInt(), juce::Justification::centred, 1);
-        }
     }
 
     void MrUtilityView::resized()
     {
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->layout (getLocalBounds(), cs);
 
-        presetsButton.setBounds (scaledRect (ox, oy, s, 344.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds (scaledRect (ox, oy, s, 414.0f, 6.0f, 74.0f, 20.0f));
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
 
         trimKnob.setBounds (scaledRect (ox, oy, s, 38.0f, 84.0f, 56.0f, 56.0f));
         widthKnob.setBounds (scaledRect (ox, oy, s, 128.0f, 84.0f, 56.0f, 56.0f));
@@ -489,8 +351,5 @@ namespace ms::app
         invRButton.setBounds (scaledRect (ox, oy, s, 402.0f, 69.0f, 72.0f, 24.0f));
         monoButton.setBounds (scaledRect (ox, oy, s, 322.0f, 100.0f, 72.0f, 24.0f));
         swapButton.setBounds (scaledRect (ox, oy, s, 402.0f, 100.0f, 72.0f, 24.0f));
-
-        const int grip = std::max (14, juce::roundToInt (18.0f * s));
-        resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
     }
 }

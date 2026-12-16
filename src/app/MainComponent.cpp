@@ -61,6 +61,7 @@
 #include "views/MrMuCompView.h"
 #include "views/MrOssView.h"
 #include "views/MrTapeView.h"
+#include "views/MrTremoloView.h"
 #include "views/PlayableInstrumentView.h"
 #include "views/PluckedStringEditor.h"
 #include "views/StudioEqView.h"
@@ -573,7 +574,7 @@ namespace ms::app
         addCmd ("cmd:chordLane", "Views", "Toggle Chord Lane", cmdChordLane, "arrangement harmony");
         addCmd ("cmd:lyricsLane", "Views", "Toggle Lyrics Lane", cmdLyricsLane, "arrangement vocals");
         addCmd ("cmd:bigDock", "Views", "Toggle Larger Dock", cmdBigDock, "layout resize");
-        addCmd ("cmd:looksWindow", "Setup", "Setup: Appearance — Theme Manager, Looks & Icons...", cmdLooksWindow,
+        addCmd ("cmd:looksWindow", "Setup", "Setup: Appearance - Theme Manager, Looks & Icons...", cmdLooksWindow,
                 "settings setup appearance looks theme theme manager icons dark light");
         addCmd ("cmd:videoLane", "Views", "Toggle Video Lane", cmdVideoLane, "film sync");
         addCmd ("cmd:videoPlayer", "Views", "Toggle Video Player Window", cmdVideoPlayer, "film sync");
@@ -6443,6 +6444,177 @@ namespace ms::app
             }
             { SynthEditor v (studio, synthId); capturePlugin ("139-v5-instrument-synth", v, 860, 520, false); }
             { PluckedStringEditor v (studio, pluckedId); capturePlugin ("140-v5-instrument-plucked", v, PluckedStringEditor::defaultWidth, PluckedStringEditor::defaultHeight, false); }
+
+            // 4. ADR-0196 Theme Manager Gap Closure & Full v5 Plugin Compliance Proof (141..151)
+            {
+                setLook ("high-contrast", false);
+                const auto tempGapRoot = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                             .getChildFile ("ms-shot-tm-gaps-" + juce::String (juce::Random::getSystemRandom().nextInt (999999)));
+                tempGapRoot.createDirectory();
+                ThemeManager gapMgr (tempGapRoot, nullptr);
+                gapMgr.initialize (false);
+
+                auto findFactoryDoc = [] (const std::string& fid)
+                {
+                    for (const auto& f : factoryThemeDocuments())
+                        if (f.id == fid)
+                            return f;
+                    return factoryThemeDocuments().front();
+                };
+
+                // Seed one existing user Look so the pack triggers a real Conflict row alongside New + Invalid
+                auto conflictDoc = findFactoryDoc ("high-contrast");
+                conflictDoc.id = model::theme::generateUserThemeId();
+                conflictDoc.name = "Mint Conflict";
+                conflictDoc.creator = "Studio User";
+                conflictDoc.colours["accent"] = midnightMint.colours["accent"];
+                conflictDoc.colours["accentSoft"] = midnightMint.colours["accentSoft"];
+                (void) gapMgr.saveUserTheme (conflictDoc, {}, false, ThemeManager::Origin::user);
+
+                auto newDoc = findFactoryDoc ("afterglow");
+                newDoc.id = model::theme::generateUserThemeId();
+                newDoc.name = "Amber Slate";
+                newDoc.creator = "Theme Author";
+
+                auto conflictUpdated = conflictDoc;
+                const auto studioDoc = findFactoryDoc ("studio-dark");
+                conflictUpdated.colours["accent"] = studioDoc.colours.at ("accent");
+                conflictUpdated.colours["accentSoft"] = studioDoc.colours.at ("accentSoft");
+
+                auto brokenDoc = findFactoryDoc ("high-contrast");
+                brokenDoc.id = "bad id!";
+                brokenDoc.name = "Broken Entry";
+                brokenDoc.colours.erase ("canvas");
+
+                model::theme::ThemePackDocument pack;
+                pack.name = "Community Pack Sample";
+                pack.creator = "QA Pack";
+                pack.themes = { newDoc, conflictUpdated, brokenDoc };
+                const auto packFile = tempGapRoot.getChildFile ("community-sample.mrthemes.json");
+                packFile.replaceWithText (juce::String::fromUTF8 (model::theme::serializeThemePackJson (pack).c_str()));
+
+                // 141: Interactive Import Review Dialog (failed-pack safeguard active + New + Conflict + Invalid)
+                {
+                    auto plan = gapMgr.analyzeImportFile (packFile);
+                    ImportReviewDialog dlg (std::move (plan));
+                    dlg.setSize (ImportReviewDialog::defaultWidth, ImportReviewDialog::defaultHeight);
+                    addAndMakeVisible (dlg);
+                    dlg.setCentrePosition (getLocalBounds().getCentre());
+                    dlg.sendLookAndFeelChange();
+                    saveImage ("141-v5-import-review-dialog", dlg.createComponentSnapshot (dlg.getLocalBounds()));
+                    removeChildComponent (&dlg);
+                }
+
+                // 142: Inline Dirty-Draft External-Edit Conflict Bar (Compare / Reload / Save Local As New / Keep Local)
+                {
+                    auto activeDoc = findFactoryDoc ("high-contrast");
+                    activeDoc.id = model::theme::generateUserThemeId();
+                    activeDoc.name = "Studio Dawn";
+                    activeDoc.creator = "Studio User";
+                    (void) gapMgr.saveUserTheme (activeDoc, {}, true, ThemeManager::Origin::user);
+                    const auto savedEntry = gapMgr.findEntry (activeDoc.id);
+
+                    LooksView lv (&gapMgr, nullptr);
+                    lv.beginEditingLook (activeDoc.id);
+                    lv.setDraft ("Studio Dawn (Unsaved Local)", "#12151C #1B202A #272E3C #EDF1F7 #FF6B2C");
+
+                    // Externally modify the active Look on disk while draft is dirty
+                    if (savedEntry.has_value() && savedEntry->file.existsAsFile())
+                    {
+                        auto diskDoc = activeDoc;
+                        diskDoc.name = "Studio Dawn (External Disk)";
+                        diskDoc.colours["accent"] = midnightMint.colours["accent"];
+                        diskDoc.colours["accentSoft"] = midnightMint.colours["accentSoft"];
+                        savedEntry->file.replaceWithText (juce::String::fromUTF8 (model::theme::serializeThemeJson (diskDoc).c_str()));
+                        gapMgr.pollWatchedDirectory (true);
+                    }
+
+                    const int totalH = lv.layout (1040);
+                    lv.setSize (1040, std::max (720, totalH));
+                    addAndMakeVisible (lv);
+                    lv.sendLookAndFeelChange();
+                    saveImage ("142-v5-external-conflict-bar", lv.createComponentSnapshot ({ 0, 0, 1040, 720 }));
+                    removeChildComponent (&lv);
+                }
+
+                tempGapRoot.deleteRecursively();
+
+                // 143..151: Full All Plugins UI Framework v5 visual proof (EffectEditor, MrAmp, MrTremolo, MrTape)
+                studio.project() = model::Project();
+                model::MixerChannel v5Ch;
+                v5Ch.name = "Guitar Bus";
+                studio.project().mixer.push_back (v5Ch);
+
+                const auto eqFxId = studio.project().addEffect (1, "eq");
+                if (auto* fx = studio.project().findEffect (eqFxId))
+                {
+                    fx->params["lowCut"] = 75.0f;
+                    fx->params["lowGain"] = 3.5f;
+                    fx->params["midFreq"] = 1250.0f;
+                    fx->params["midGain"] = 4.2f;
+                    fx->params["midQ"] = 1.6f;
+                    fx->params["highGain"] = -1.8f;
+                    fx->params["highCut"] = 14500.0f;
+                }
+                const auto compFxId = studio.project().addEffect (1, "compressor");
+                if (auto* fx = studio.project().findEffect (compFxId))
+                {
+                    fx->params["threshold"] = -18.0f;
+                    fx->params["ratio"] = 4.0f;
+                    fx->params["makeup"] = 3.0f;
+                }
+                const auto fetFxId = studio.project().addEffect (1, "fetCompressor");
+                if (auto* fx = studio.project().findEffect (fetFxId))
+                {
+                    fx->params["input"] = 26.0f;
+                    fx->params["output"] = 18.0f;
+                    fx->params["ratio"] = 2.0f;
+                }
+                const auto ampFxId = studio.project().addEffect (1, "mrAmp");
+                const auto tremFxId = studio.project().addEffect (1, "mrTremolo");
+                const auto tapeV5Id = studio.project().addEffect (1, "mrTape");
+                studio.changed();
+
+                auto snapSingle = [&] (const juce::String& name, const char* lookId, juce::Component& view, int w, int h)
+                {
+                    setLook (lookId, false);
+                    view.setSize (w, h);
+                    addAndMakeVisible (view);
+                    view.setCentrePosition (getLocalBounds().getCentre());
+                    view.sendLookAndFeelChange();
+                    saveImage (name, view.createComponentSnapshot (view.getLocalBounds()));
+                    removeChildComponent (&view);
+                };
+
+                {
+                    EffectEditor v (studio, eqFxId);
+                    snapSingle ("143-v5-mr-eq-high-contrast", "high-contrast", v, PluginChrome::standardWidth, PluginChrome::standardHeight);
+                    snapSingle ("144-v5-mr-eq-porcelain", "porcelain", v, PluginChrome::standardWidth, PluginChrome::standardHeight);
+                    v.setControlsDrawerOpen (true);
+                    snapSingle ("145-v5-mr-eq-controls-drawer", "high-contrast", v, PluginChrome::standardWidth, PluginChrome::standardHeight);
+                }
+                {
+                    EffectEditor v (studio, compFxId);
+                    snapSingle ("146-v5-mr-compressor-high-contrast", "high-contrast", v, PluginChrome::standardWidth, PluginChrome::standardHeight);
+                }
+                {
+                    EffectEditor v (studio, fetFxId);
+                    snapSingle ("147-v5-mr-fet-high-contrast", "high-contrast", v, PluginChrome::standardWidth, PluginChrome::standardHeight);
+                }
+                {
+                    MrAmpView v (studio, ampFxId);
+                    snapSingle ("148-v5-mr-amp-high-contrast", "high-contrast", v, MrAmpView::baseWidth, MrAmpView::baseHeight);
+                    snapSingle ("149-v5-mr-amp-porcelain", "porcelain", v, MrAmpView::baseWidth, MrAmpView::baseHeight);
+                }
+                {
+                    MrTremoloView v (studio, tremFxId);
+                    snapSingle ("150-v5-mr-tremolo-high-contrast", "high-contrast", v, MrTremoloView::baseWidth, MrTremoloView::baseHeight);
+                }
+                {
+                    MrTapeView v (studio, tapeV5Id);
+                    snapSingle ("151-v5-mr-tape-high-contrast-v5", "high-contrast", v, MrTapeView::baseWidth, MrTapeView::baseHeight);
+                }
+            }
 
             studio.project() = songBefore;
             studio.changed();

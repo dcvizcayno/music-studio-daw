@@ -150,6 +150,12 @@ target_include_directories(ms_theme_manager PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_theme_manager PUBLIC ms_effect_picker ms_setup ms_model ms_juce)
 ms_enable_warnings(ms_theme_manager)
 
+# Theme Manager UI (LooksView + ImportReviewDialog, ADR-0196), linked by MusicStudio and headless tests.
+add_library(ms_looks_ui STATIC views/LooksView.cpp ui/Widgets.cpp ui/InstrumentIcons.cpp)
+target_include_directories(ms_looks_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_looks_ui PUBLIC ms_theme_manager ms_setup ms_model ms_juce PRIVATE ms_icon_data)
+ms_enable_warnings(ms_looks_ui)
+
 # Shared Co-Producer AI Connections editor (ADR-0168), linked by MusicStudio and headless UI tests.
 add_library(ms_ai_connections_ui STATIC views/AiConnectionsDialog.cpp)
 target_include_directories(ms_ai_connections_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -175,8 +181,7 @@ target_sources(MusicStudio PRIVATE
     StudioProject.cpp
     StudioChains.cpp
     ui/LookAndFeel.cpp
-    ui/Widgets.cpp
-    ui/InstrumentIcons.cpp
+    ui/PluginChrome.cpp
     views/ViewUtils.cpp
     views/FloatingStrip.cpp
     views/ThirdPartyPluginsPage.cpp
@@ -250,7 +255,6 @@ target_sources(MusicStudio PRIVATE
     views/ChainsView.cpp
     views/GrooveView.cpp
     views/EffectPresetView.cpp
-    views/LooksView.cpp
     views/SynthEditor.cpp
     views/ChordsView.cpp
     views/RoutingView.cpp
@@ -265,7 +269,7 @@ target_sources(MusicStudio PRIVATE
     views/PluckedStringEditor.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_build_info ms_theme_manager ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
+target_link_libraries(MusicStudio PRIVATE ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
 
 # Linux: carry the C++ runtime inside the binary, so the AppImage runs on distributions

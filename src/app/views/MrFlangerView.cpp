@@ -1,5 +1,4 @@
 #include "MrFlangerView.h"
-#include "EffectPresetView.h"
 
 #include "../SetupSettings.h"
 
@@ -12,6 +11,10 @@ namespace ms::app
 
     namespace
     {
+        constexpr int legacyBodyW = 540;
+        constexpr int legacyTotalH = 218;
+        constexpr int legacyHeaderH = 32;
+
         juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
         {
             return { juce::roundToInt (ox + x * s), juce::roundToInt (oy + y * s),
@@ -21,11 +24,6 @@ namespace ms::app
         juce::Rectangle<float> scaledRectF (float ox, float oy, float s, float x, float y, float w, float h)
         {
             return { ox + x * s, oy + y * s, w * s, h * s };
-        }
-
-        juce::String middot()
-        {
-            return juce::String (" ") + juce::String::charToString (0x00b7) + " ";
         }
 
         juce::String degreeSymbol()
@@ -39,78 +37,6 @@ namespace ms::app
             return (pct > 0 ? "+" : "") + juce::String (pct) + "%";
         }
     }
-
-    // -----------------------------------------------------------------------------------------
-    struct MrFlangerView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrFlangerView& o) : owner (o)
-        {
-            setTooltip ("Drag to resize (50% - 200%). Double-click resets to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim.withAlpha (0.65f));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-            owner.repaint();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrFlangerView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrFlangerView::baseHeight);
-            const float next = MrFlangerView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-            owner.repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            dragging = false;
-            owner.draggingScale = false;
-            owner.repaint();
-        }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (MrFlangerView::defaultScale);
-        }
-
-        MrFlangerView& owner;
-        bool hovering = false;
-        bool dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
 
     // -----------------------------------------------------------------------------------------
     float MrFlangerView::loadDefaultScale()
@@ -139,15 +65,6 @@ namespace ms::app
     {
         setOpaque (true);
         setWantsKeyboardFocus (true);
-
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Toggle Mr Flanger active or bypassed");
-        powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
-
-        presetsButton.setTooltip ("Browse Mr Flanger presets or save your own");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
 
         syncButton.setClickingTogglesState (false);
         syncButton.setTooltip ("Sync LFO sweep period to the song tempo");
@@ -178,8 +95,11 @@ namespace ms::app
         wireKnob (phaseKnob,    "phaseDeg");
         wireKnob (mixKnob,      "mix");
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrFlanger, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->onSaveDefaultScale = [] (float next) { MrFlangerView::saveDefaultScale (next); };
+        chrome->onResetDefaultScale = [] { MrFlangerView::resetDefaultScale(); };
+        chrome->attachToHost();
 
         studio.addListener (this);
         refresh();
@@ -251,8 +171,8 @@ namespace ms::app
         };
 
         bypassed = e->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         syncOn = readParam ("sync", 0.0f) >= 0.5f;
         syncButton.setToggleState (syncOn, juce::dontSendNotification);
@@ -283,6 +203,8 @@ namespace ms::app
 
     void MrFlangerView::timerCallback()
     {
+        if (chrome != nullptr)
+            chrome->syncAutomatedValues();
         if (const auto* fx = studio.player().builtInEffect (effectId))
         {
             tel = dsp::mrFlanger::readTelemetry (*fx);
@@ -290,52 +212,26 @@ namespace ms::app
         }
     }
 
-    void MrFlangerView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int id = juce::roundToInt (pct * 100.0f);
-            menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
-        }
-        menu.addSeparator();
-        menu.addItem (1001, "Set current size as default for Mr Flanger");
-        menu.addItem (1002, "Reset Mr Flanger default size (100%)");
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }),
-                            [safe = juce::Component::SafePointer<MrFlangerView> (this)] (int result)
-                            {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1001)
-                                    MrFlangerView::saveDefaultScale (safe->currentScale());
-                                else if (result == 1002)
-                                {
-                                    MrFlangerView::resetDefaultScale();
-                                    if (safe->onScaleRequested)
-                                        safe->onScaleRequested (MrFlangerView::defaultScale);
-                                }
-                                else if (result >= 50 && result <= 200 && safe->onScaleRequested)
-                                    safe->onScaleRequested (static_cast<float> (result) / 100.0f);
-                            });
-    }
-
     void MrFlangerView::mouseDown (const juce::MouseEvent& e)
     {
-        if (e.mods.isPopupMenu())
-            showScaleMenu (e.getScreenPosition());
+        if (e.mods.isPopupMenu() && chrome != nullptr)
+            chrome->showZoomMenu (e.getScreenPosition());
     }
 
     void MrFlangerView::resized()
     {
-        const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth())  - static_cast<float> (baseWidth)  * s) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->layout (getLocalBounds(), cs);
 
-        presetsButton.setBounds (scaledRect (ox, oy, s, 384.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds   (scaledRect (ox, oy, s, 454.0f, 6.0f, 74.0f, 20.0f));
-        syncButton.setBounds    (scaledRect (ox, oy, s, 444.0f, 54.0f, 72.0f, 24.0f));
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
+
+        syncButton.setBounds (scaledRect (ox, oy, s, 444.0f, 54.0f, 72.0f, 24.0f));
 
         const float knobD = 42.0f;
         const float cy = 154.0f;
@@ -348,46 +244,26 @@ namespace ms::app
         feedbackKnob.setBounds (scaledRect (ox, oy, s, xs[3] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
         phaseKnob.setBounds    (scaledRect (ox, oy, s, xs[4] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
         mixKnob.setBounds      (scaledRect (ox, oy, s, xs[5] - knobD * 0.5f, cy - knobD * 0.5f, knobD, knobD));
-
-        if (resizeHandle != nullptr)
-        {
-            const int grip = std::max (14, juce::roundToInt (18.0f * s));
-            resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
-        }
     }
 
     void MrFlangerView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->paint (g, getLocalBounds(), cs, true);
 
-        const float s = currentScale();
-        const float ox = (static_cast<float> (getWidth())  - static_cast<float> (baseWidth)  * s) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - static_cast<float> (baseHeight) * s) * 0.5f;
-
-        // Header bar
-        const auto header = scaledRectF (ox, oy, s, 0.0f, 0.0f, static_cast<float> (baseWidth), 32.0f);
-        g.setColour (colour::raised);
-        g.fillRect (header);
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (juce::roundToInt (header.getBottom()), header.getX(), header.getRight());
-
-        g.setColour (colour::text);
-        g.setFont (font (13.0f * s, Weight::semibold));
-        g.drawText ("Mr Flanger", scaledRect (ox, oy, s, 14.0f, 4.0f, 92.0f, 24.0f), juce::Justification::centredLeft, false);
-
-        g.setColour (colour::textFaint);
-        g.setFont (font (10.5f * s, Weight::regular));
-        g.drawText ("Modulated Comb Flanger" + middot() + "Bipolar Feedback",
-                    scaledRect (ox, oy, s, 102.0f, 4.0f, 272.0f, 24.0f), juce::Justification::centredLeft, true);
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
 
         const float bodyAlpha = bypassed ? 0.45f : 1.0f;
 
         // Top L/R LFO Sweep Visualizer card
         const auto vizCard = scaledRectF (ox, oy, s, 14.0f, 42.0f, 512.0f, 50.0f);
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (vizCard, 6.0f * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (vizCard, 6.0f * s, 1.0f);
+        PluginChrome::paintDeckCard (g, vizCard, cs);
 
         const auto plot = scaledRectF (ox, oy, s, 26.0f, 48.0f, 404.0f, 38.0f);
         const float midY = plot.getCentreY();
@@ -441,10 +317,7 @@ namespace ms::app
 
         // Bottom control deck
         const auto deck = scaledRectF (ox, oy, s, 14.0f, 102.0f, 512.0f, 102.0f);
-        g.setColour (colour::raised);
-        g.fillRoundedRectangle (deck, 6.0f * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (deck, 6.0f * s, 1.0f);
+        PluginChrome::paintDeckCard (g, deck, cs);
 
         const auto rateText = syncOn
             ? juce::String (dsp::choiceName (dsp::mrFlanger::specs()[dsp::mrFlanger::syncRateIndex],
@@ -468,21 +341,7 @@ namespace ms::app
             g.setFont (font (9.5f * s, Weight::semibold));
             g.drawText (labels[i], scaledRect (ox, oy, s, xs[i] - 38.0f, 114.0f, 76.0f, 15.0f), juce::Justification::centred, false);
 
-            g.setColour (colour::text.withAlpha (bodyAlpha));
-            g.setFont (monoFont (10.0f * s));
-            g.drawText (values[i], scaledRect (ox, oy, s, xs[i] - 38.0f, 179.0f, 76.0f, 16.0f), juce::Justification::centred, false);
-        }
-
-        if (draggingScale)
-        {
-            const auto badge = scaledRectF (ox, oy, s, baseWidth - 78.0f, baseHeight - 26.0f, 54.0f, 18.0f);
-            g.setColour (colour::control);
-            g.fillRoundedRectangle (badge, 4.0f * s);
-            g.setColour (colour::accent);
-            g.drawRoundedRectangle (badge, 4.0f * s, 1.0f);
-            g.setColour (colour::text);
-            g.setFont (monoFont (9.5f * s));
-            g.drawText (juce::String (juce::roundToInt (liveDragScale * 100.0f)) + "%", badge.toNearestInt(), juce::Justification::centred, false);
+            PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, xs[i] - 34.0f, 178.0f, 68.0f, 19.0f), values[i], cs);
         }
     }
 }

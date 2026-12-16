@@ -335,11 +335,13 @@ namespace ms::app
         return std::nullopt;
     }
 
-    // ---------------------------------------------------------------------- init & migration
+        // ---------------------------------------------------------------------- init & migration
     void ThemeManager::initialize (bool startWithFactoryLook)
     {
         ensureDirectories();
         loadIndex();
+        const bool recoveredJournal = recoverInterruptedImportJournal();
+        const juce::String recoveryNote = recoveredJournal ? state.lastError : juce::String();
 
         if (appSettings != nullptr)
         {
@@ -367,6 +369,8 @@ namespace ms::app
         {
             state.fallbackActive = false;
             (void) applyConfirmedLook ("studio-night", false);
+            if (recoveryNote.isNotEmpty() && state.lastError.isEmpty())
+                state.lastError = recoveryNote;
             return;
         }
 
@@ -374,6 +378,8 @@ namespace ms::app
         {
             state.fallbackActive = false;
             (void) applyConfirmedLook (entry->id, false);
+            if (recoveryNote.isNotEmpty() && state.lastError.isEmpty())
+                state.lastError = recoveryNote;
             return;
         }
 
@@ -394,12 +400,12 @@ namespace ms::app
         const auto fallbackMsg = isFallback
             ? ("Theme '" + juce::String::fromUTF8 (preferred.c_str())
                + "' could not be loaded. Temporarily using Studio Night while keeping your preference.")
-            : juce::String();
+            : recoveryNote;
         (void) applyConfirmedLook ("studio-night", false);
         state.preferredActiveId = preferred;
         state.fallbackActive = isFallback;
         state.lastError = fallbackMsg;
-        if (isFallback)
+        if (isFallback || recoveryNote.isNotEmpty())
             listeners.call ([this] (Listener& l) { l.themeChanged (state); });
     }
 
@@ -882,7 +888,7 @@ namespace ms::app
         state.previewActive = true;
         state.previewTheme = candidate;
         state.previewSecondsRemaining = std::clamp (durationSeconds, 1, 120);
-        // Apply live to UI ONLY — NEVER persist to app.settings and NEVER publish current-look.json!
+        // Apply live to UI ONLY -- NEVER persist to app.settings and NEVER publish current-look.json!
         ui::applyThemeDocument (candidate);
         startTimer (250);
         syncUiAndBroadcast();
@@ -916,6 +922,55 @@ namespace ms::app
         if (! watching)
             stopTimer();
         syncUiAndBroadcast();
+    }
+
+    void ThemeManager::suppressExternalHash (const std::string& fileHash)
+    {
+        if (fileHash.empty())
+            return;
+        index.suppressedExternalHashes.insert (fileHash);
+        (void) saveIndex();
+    }
+
+    std::vector<std::string> ThemeManager::describeDocumentDiff (const th::ThemeDocument& base,
+                                                                 const th::ThemeDocument& updated)
+    {
+        std::vector<std::string> out;
+        if (base.name != updated.name)
+            out.push_back ("name: '" + base.name + "' -> '" + updated.name + "'");
+        if (base.description != updated.description)
+            out.push_back ("description changed");
+        if (base.creator != updated.creator)
+            out.push_back ("creator: '" + base.creator + "' -> '" + updated.creator + "'");
+        if (base.tags != updated.tags)
+            out.push_back ("tags changed");
+        if (base.dark != updated.dark)
+            out.push_back (std::string ("dark: ") + (base.dark ? "true" : "false") + " -> " + (updated.dark ? "true" : "false"));
+        if (base.editorialHeadings != updated.editorialHeadings)
+            out.push_back (std::string ("editorialHeadings: ") + (base.editorialHeadings ? "true" : "false")
+                           + " -> " + (updated.editorialHeadings ? "true" : "false"));
+        if (base.glow != updated.glow)
+            out.push_back (std::string ("glow: ") + (base.glow ? "true" : "false") + " -> " + (updated.glow ? "true" : "false"));
+        if (std::abs (base.radius - updated.radius) > 1e-6)
+            out.push_back ("radius: " + std::to_string (static_cast<int> (std::round (base.radius)))
+                           + " -> " + std::to_string (static_cast<int> (std::round (updated.radius))));
+        if (std::abs (base.radiusSmall - updated.radiusSmall) > 1e-6)
+            out.push_back ("radiusSmall: " + std::to_string (static_cast<int> (std::round (base.radiusSmall)))
+                           + " -> " + std::to_string (static_cast<int> (std::round (updated.radiusSmall))));
+        for (const char* tok : th::canonicalTokenNames())
+        {
+            const auto ia = base.colours.find (tok);
+            const auto ib = updated.colours.find (tok);
+            if (ia != base.colours.end() && ib != updated.colours.end() && ia->second != ib->second)
+            {
+                const bool alpha = (std::string_view (tok) == "accentSoft");
+                out.push_back (std::string (tok) + ": "
+                               + th::formatFileHex (ia->second, alpha)
+                               + " -> "
+                               + th::formatFileHex (ib->second, alpha));
+            }
+        }
+        return out;
     }
 
     // ---------------------------------------------------------------------- CRUD & lifecycle
@@ -1229,7 +1284,7 @@ namespace ms::app
                 if (const auto fac = findEntry (doc.id))
                     item.diffSummary = summarizeTokenDiff (fac->theme, doc) + " (imports as editable user copy)";
                 else
-                    item.diffSummary = "Factory ID — imports as editable user copy";
+                    item.diffSummary = "Factory ID -- imports as editable user copy";
                 return;
             }
             // Check existing user entry by stable ID first, then canonical content fingerprint
@@ -1296,6 +1351,12 @@ namespace ms::app
                 }
                 plan.items.push_back (std::move (item));
             }
+            if (plan.items.size() > 1u && plan.hasAnyErrors())
+            {
+                plan.failedPackDefaultSkipped = true;
+                for (auto& item : plan.items)
+                    item.action = ImportPlanItem::Action::skip;
+            }
             return plan;
         }
 
@@ -1327,6 +1388,14 @@ namespace ms::app
                 }
                 plan.items.push_back (std::move (item));
             }
+            // Section 5 #4 failed-pack safeguard: if ANY entry in a pack is invalid,
+            // default ALL entries to Skip (zero writes) until the user explicitly opts into the valid subset.
+            if (plan.items.size() > 1u && plan.hasAnyErrors())
+            {
+                plan.failedPackDefaultSkipped = true;
+                for (auto& item : plan.items)
+                    item.action = ImportPlanItem::Action::skip;
+            }
             return plan;
         }
 
@@ -1353,6 +1422,121 @@ namespace ms::app
         }
         plan.items.push_back (std::move (item));
         return plan;
+    }
+
+    int ThemeManager::prepareFailedPackSubset (ImportPlan& plan)
+    {
+        int selected = 0;
+        for (auto& item : plan.items)
+        {
+            const bool valid = item.theme.has_value()
+                               && item.errors.empty()
+                               && item.contrast.passes()
+                               && item.conflict != ImportPlanItem::ConflictKind::invalid;
+            if (! valid)
+            {
+                item.action = ImportPlanItem::Action::skip;
+                item.replaceConfirmed = false;
+                continue;
+            }
+            switch (item.conflict)
+            {
+                case ImportPlanItem::ConflictKind::none:
+                    item.action = ImportPlanItem::Action::importNew;
+                    ++selected;
+                    break;
+                case ImportPlanItem::ConflictKind::sameIdChangedContent:
+                    item.action = ImportPlanItem::Action::keepBothNewId;
+                    item.replaceConfirmed = false;
+                    ++selected;
+                    break;
+                case ImportPlanItem::ConflictKind::identicalToExisting:
+                case ImportPlanItem::ConflictKind::identicalToFactory:
+                case ImportPlanItem::ConflictKind::invalid:
+                    item.action = ImportPlanItem::Action::skip;
+                    item.replaceConfirmed = false;
+                    break;
+            }
+        }
+        plan.failedPackDefaultSkipped = false;
+        return selected;
+    }
+
+    bool ThemeManager::recoverInterruptedImportJournal()
+    {
+        const auto journal = importJournalFile();
+        if (! journal.existsAsFile())
+            return false;
+
+        bool tooLarge = false;
+        const auto utf8 = readFileUtf8 (journal, th::kMaxPackBytes, tooLarge);
+        const auto parsed = tooLarge ? juce::var() : juce::JSON::parse (juce::String::fromUTF8 (utf8.c_str()));
+
+        auto resolveInDir = [] (const juce::String& pathStr, const juce::File& dir) -> juce::File
+        {
+            if (pathStr.isEmpty())
+                return {};
+            return juce::File::isAbsolutePath (pathStr) ? juce::File (pathStr) : dir.getChildFile (pathStr);
+        };
+
+        if (auto* rootObj = parsed.getDynamicObject())
+        {
+            if (const auto* entries = rootObj->getProperty ("entries").getArray())
+            {
+                for (const auto& entryVar : *entries)
+                {
+                    auto* eObj = entryVar.getDynamicObject();
+                    if (eObj == nullptr)
+                        continue;
+
+                    const bool hadExisting = static_cast<bool> (eObj->getProperty ("hadExisting"));
+                    const auto target = resolveInDir (eObj->getProperty ("targetPath").toString(), userThemesDir());
+                    const auto backup = resolveInDir (eObj->getProperty ("backupPath").toString(), backupsDir());
+                    const auto staged = resolveInDir (eObj->getProperty ("stagedPath").toString(), stagingDir());
+
+                    if (hadExisting)
+                    {
+                        if (target != juce::File() && backup != juce::File()
+                            && isContainedInManagedDir (target, userThemesDir())
+                            && isContainedInManagedDir (backup, backupsDir())
+                            && backup.existsAsFile())
+                        {
+                            if (target.existsAsFile())
+                                (void) target.deleteFile();
+                            (void) backup.moveFileTo (target);
+                        }
+                    }
+                    else
+                    {
+                        if (target != juce::File()
+                            && isContainedInManagedDir (target, userThemesDir())
+                            && target.existsAsFile())
+                        {
+                            (void) target.deleteFile();
+                        }
+                    }
+
+                    if (staged != juce::File()
+                        && isContainedInManagedDir (staged, stagingDir())
+                        && staged.existsAsFile())
+                    {
+                        (void) staged.deleteFile();
+                    }
+                }
+            }
+        }
+
+        (void) journal.deleteFile();
+        if (stagingDir().isDirectory())
+        {
+            for (const auto& stray : stagingDir().findChildFiles (juce::File::findFiles, false, "*.staged.mrtheme.json"))
+                if (isContainedInManagedDir (stray, stagingDir()))
+                    (void) stray.deleteFile();
+        }
+
+        state.lastError = "Recovered from an interrupted theme import and restored previous Looks cleanly.";
+        scanUserDirectory (false);
+        return true;
     }
 
     ThemeManager::OperationResult ThemeManager::commitImportPlan (const ImportPlan& plan)
@@ -1421,9 +1605,64 @@ namespace ms::app
 
         if (staged.empty())
         {
-            res.ok = true;
-            res.message = "No new Looks selected for import.";
+            res.ok = ! plan.failedPackDefaultSkipped;
+            res.message = plan.failedPackDefaultSkipped
+                ? "Pack contains invalid Looks; zero Looks imported until you explicitly select the valid subset."
+                : "No new Looks selected for import.";
             return res;
+        }
+
+        // Phase 1.5: back up all existing targets and write on-disk recovery journal BEFORE moving into User/
+        auto cleanupStagingAndBackups = [&] ()
+        {
+            for (const auto& s : staged)
+            {
+                if (s.stagedFile.existsAsFile())
+                    (void) s.stagedFile.deleteFile();
+                if (s.backupFile.existsAsFile())
+                    (void) s.backupFile.deleteFile();
+            }
+        };
+
+        for (const auto& sw : staged)
+        {
+            if (sw.hadExisting)
+            {
+                if (! sw.targetFile.copyFileTo (sw.backupFile))
+                {
+                    cleanupStagingAndBackups();
+                    res.message = "Import aborted because an existing Look could not be backed up before replacing.";
+                    return res;
+                }
+            }
+        }
+
+        {
+            auto rootObj = std::make_unique<juce::DynamicObject>();
+            rootObj->setProperty ("format", "mr-music-studio.import-journal");
+            rootObj->setProperty ("schemaVersion", 1);
+            juce::Array<juce::var> jEntries;
+            for (const auto& sw : staged)
+            {
+                auto eObj = std::make_unique<juce::DynamicObject>();
+                eObj->setProperty ("id", juce::String::fromUTF8 (sw.doc.id.c_str()));
+                eObj->setProperty ("stagedPath", sw.stagedFile.getFullPathName());
+                eObj->setProperty ("targetPath", sw.targetFile.getFullPathName());
+                eObj->setProperty ("backupPath", sw.hadExisting ? sw.backupFile.getFullPathName() : juce::String());
+                eObj->setProperty ("hadExisting", sw.hadExisting);
+                jEntries.add (juce::var (eObj.release()));
+            }
+            rootObj->setProperty ("entries", jEntries);
+            const auto journalJson = juce::JSON::toString (juce::var (rootObj.release()), false).toStdString();
+            juce::String jErr;
+            if (! atomicWriteVerified (importJournalFile(), journalJson, [] (const std::string& content) {
+                    return juce::JSON::parse (juce::String::fromUTF8 (content.c_str())).isObject();
+                }, jErr))
+            {
+                cleanupStagingAndBackups();
+                res.message = "Import aborted because recovery journal could not be written: " + jErr;
+                return res;
+            }
         }
 
         // Phase 2: commit with backup rollback if any move fails
@@ -1431,8 +1670,6 @@ namespace ms::app
         for (std::size_t i = 0; i < staged.size(); ++i)
         {
             auto& sw = staged[i];
-            if (sw.hadExisting)
-                (void) sw.targetFile.copyFileTo (sw.backupFile);
             if (! sw.stagedFile.moveFileTo (sw.targetFile))
             {
                 // Rollback committed files
@@ -1440,12 +1677,18 @@ namespace ms::app
                 {
                     auto& prev = staged[idx];
                     if (prev.hadExisting && prev.backupFile.existsAsFile())
+                    {
+                        if (prev.targetFile.existsAsFile())
+                            (void) prev.targetFile.deleteFile();
                         (void) prev.backupFile.moveFileTo (prev.targetFile);
+                    }
                     else
-                        prev.targetFile.deleteFile();
+                    {
+                        (void) prev.targetFile.deleteFile();
+                    }
                 }
-                for (const auto& rem : staged)
-                    rem.stagedFile.deleteFile();
+                cleanupStagingAndBackups();
+                (void) importJournalFile().deleteFile();
                 res.message = "Import interrupted while committing files; rolled back all changes.";
                 return res;
             }
@@ -1455,13 +1698,14 @@ namespace ms::app
         for (const auto& sw : staged)
         {
             if (sw.backupFile.existsAsFile())
-                sw.backupFile.deleteFile();
+                (void) sw.backupFile.deleteFile();
             const auto json = th::serializeThemeJson (sw.doc);
             selfWrittenHashes[sw.doc.id] = th::hashBytesHex (json);
             index.origins[sw.doc.id] = Origin::imported;
             writeLastKnownGood (sw.doc);
         }
         (void) saveIndex();
+        (void) importJournalFile().deleteFile();
 
         // Import does NOT apply a theme unless the user separately chooses to apply it.
         scanUserDirectory (false);

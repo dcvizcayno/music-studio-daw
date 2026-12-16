@@ -1,5 +1,4 @@
 #include "MrDenoiseView.h"
-#include "EffectPresetView.h"
 
 #include "../SetupSettings.h"
 
@@ -12,6 +11,10 @@ namespace ms::app
 
     namespace
     {
+        constexpr int legacyBodyW = 580;
+        constexpr int legacyTotalH = 248;
+        constexpr int legacyHeaderH = 32;
+
         juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
         {
             return { juce::roundToInt (ox + x * s), juce::roundToInt (oy + y * s),
@@ -34,78 +37,6 @@ namespace ms::app
             return botY - norm * (botY - topY);
         }
     }
-
-    // -----------------------------------------------------------------------------------------
-    struct MrDenoiseView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrDenoiseView& o) : owner (o)
-        {
-            setTooltip ("Drag to resize (50% - 200%). Double-click resets to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim.withAlpha (0.65f));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-            owner.repaint();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrDenoiseView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrDenoiseView::baseHeight);
-            const float next = MrDenoiseView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-            owner.repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            dragging = false;
-            owner.draggingScale = false;
-            owner.repaint();
-        }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (MrDenoiseView::defaultScale);
-        }
-
-        MrDenoiseView& owner;
-        bool hovering = false;
-        bool dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
 
     // -----------------------------------------------------------------------------------------
     float MrDenoiseView::loadDefaultScale()
@@ -134,15 +65,6 @@ namespace ms::app
     {
         setOpaque (true);
         setWantsKeyboardFocus (true);
-
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Toggle Mr Denoise active or bypassed");
-        powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
-
-        presetsButton.setTooltip ("Browse Mr Denoise presets or save your own");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
 
         learnButton.setClickingTogglesState (false);
         learnButton.setTooltip ("Click during a noise-only gap to capture the stationary noise profile; click again to lock and save it");
@@ -192,8 +114,11 @@ namespace ms::app
         wireKnob (smoothingKnob,   "smoothing");
         wireKnob (outputKnob,      "outputDb");
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrDenoise, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->onSaveDefaultScale = [] (float next) { MrDenoiseView::saveDefaultScale (next); };
+        chrome->onResetDefaultScale = [] { MrDenoiseView::resetDefaultScale(); };
+        chrome->attachToHost();
 
         studio.addListener (this);
         refresh();
@@ -268,8 +193,8 @@ namespace ms::app
         };
 
         bypassed = e->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         const bool isLearning = readParam ("learn", 0.0f) >= 0.5f;
         learnButton.setToggleState (isLearning, juce::dontSendNotification);
@@ -297,6 +222,8 @@ namespace ms::app
 
     void MrDenoiseView::timerCallback()
     {
+        if (chrome != nullptr)
+            chrome->syncAutomatedValues();
         if (const auto* fx = studio.player().builtInEffect (effectId))
         {
             tel = dsp::mrDenoise::readTelemetry (*fx);
@@ -304,75 +231,29 @@ namespace ms::app
         }
     }
 
-    void MrDenoiseView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int id = juce::roundToInt (pct * 100.0f);
-            menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
-        }
-        menu.addSeparator();
-        menu.addItem (1001, "Set current size as default for Mr Denoise");
-        menu.addItem (1002, "Reset Mr Denoise default size (100%)");
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }),
-                            [safe = juce::Component::SafePointer<MrDenoiseView> (this)] (int result)
-                            {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1001)
-                                    MrDenoiseView::saveDefaultScale (safe->currentScale());
-                                else if (result == 1002)
-                                {
-                                    MrDenoiseView::resetDefaultScale();
-                                    if (safe->onScaleRequested)
-                                        safe->onScaleRequested (MrDenoiseView::defaultScale);
-                                }
-                                else if (result >= 50 && result <= 200 && safe->onScaleRequested)
-                                    safe->onScaleRequested (static_cast<float> (result) / 100.0f);
-                            });
-    }
-
     void MrDenoiseView::mouseDown (const juce::MouseEvent& e)
     {
-        if (e.mods.isPopupMenu())
-            showScaleMenu (e.getScreenPosition());
+        if (e.mods.isPopupMenu() && chrome != nullptr)
+            chrome->showZoomMenu (e.getScreenPosition());
     }
 
     void MrDenoiseView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->paint (g, getLocalBounds(), cs, true);
 
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
         const float dimAlpha = bypassed ? 0.45f : 1.0f;
-
-        // Top header bar
-        g.setColour (colour::raised);
-        g.fillRect (scaledRectF (ox, oy, s, 0.0f, 0.0f, static_cast<float> (baseWidth), 32.0f));
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (juce::roundToInt (oy + 32.0f * s), ox, ox + drawW);
-
-        g.setColour (colour::text);
-        g.setFont (font (std::max (8.0f, 13.0f * s), Weight::semibold));
-        g.drawFittedText ("Mr Denoise", scaledRect (ox, oy, s, 14.0f, 6.0f, 94.0f, 20.0f), juce::Justification::centredLeft, 1, 0.75f);
-
-        g.setColour (colour::textFaint);
-        g.setFont (font (std::max (7.0f, 10.0f * s)));
-        g.drawFittedText ("Stationary Spectral Denoiser" + middot() + "STFT 1024 smp",
-                          scaledRect (ox, oy, s, 108.0f, 7.0f, 300.0f, 18.0f), juce::Justification::centredLeft, 1, 0.7f);
 
         // Top Spectral Visualizer Card
         auto specCard = scaledRectF (ox, oy, s, 14.0f, 42.0f, 552.0f, 86.0f);
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (specCard, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (specCard, size::radius * s, 1.0f);
+        PluginChrome::paintDeckCard (g, specCard, cs);
 
         juce::String profStatus;
         if (tel.learning)
@@ -448,10 +329,7 @@ namespace ms::app
 
         // Bottom Left: Noise Profile Capture Card
         auto capCard = scaledRectF (ox, oy, s, 14.0f, 138.0f, 212.0f, 96.0f);
-        g.setColour (colour::raised);
-        g.fillRoundedRectangle (capCard, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (capCard, size::radius * s, 1.0f);
+        PluginChrome::paintDeckCard (g, capCard, cs);
 
         g.setColour (colour::textFaint.withMultipliedAlpha (dimAlpha));
         g.setFont (font (std::max (6.5f, 9.2f * s), Weight::semibold));
@@ -459,10 +337,7 @@ namespace ms::app
 
         // Bottom Right: 4 Spectral Suppression Knobs Card
         auto ctrlCard = scaledRectF (ox, oy, s, 236.0f, 138.0f, 330.0f, 96.0f);
-        g.setColour (colour::raised);
-        g.fillRoundedRectangle (ctrlCard, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (ctrlCard, size::radius * s, 1.0f);
+        PluginChrome::paintDeckCard (g, ctrlCard, cs);
 
         auto drawK = [&] (float cx, const juce::String& lbl, const juce::String& val)
         {
@@ -470,9 +345,7 @@ namespace ms::app
             g.setFont (font (std::max (6.5f, 9.2f * s), Weight::semibold));
             g.drawFittedText (lbl, scaledRect (ox, oy, s, cx - 38.0f, 145.0f, 76.0f, 14.0f), juce::Justification::centred, 1, 0.7f);
 
-            g.setColour (colour::text.withMultipliedAlpha (dimAlpha));
-            g.setFont (monoFont (std::max (7.0f, 9.8f * s)));
-            g.drawFittedText (val, scaledRect (ox, oy, s, cx - 38.0f, 212.0f, 76.0f, 16.0f), juce::Justification::centred, 1, 0.7f);
+            PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, cx - 34.0f, 210.0f, 68.0f, 18.0f), val, cs);
         };
 
         const double sens = sensitivityKnob.getValue();
@@ -481,29 +354,20 @@ namespace ms::app
         drawK (362.0f, "SENSITIVITY", (sens > 0.05 ? "+" : "") + juce::String (sens, 1) + " dB");
         drawK (444.0f, "SMOOTHING",   juce::String (juce::roundToInt (smoothingKnob.getValue() * 100.0)) + "%");
         drawK (526.0f, "OUTPUT",      (outV > 0.05 ? "+" : "") + juce::String (outV, 1) + " dB");
-
-        if (draggingScale)
-        {
-            auto badge = scaledRectF (ox, oy, s, 258.0f, 7.0f, 64.0f, 18.0f);
-            g.setColour (colour::accent);
-            g.fillRoundedRectangle (badge, size::radiusSmall * s);
-            g.setColour (colour::onAccent);
-            g.setFont (monoFont (std::max (7.5f, 10.5f * s)));
-            g.drawFittedText (juce::String (juce::roundToInt (liveDragScale * 100.0f)) + "%",
-                              badge.toNearestInt(), juce::Justification::centred, 1);
-        }
     }
 
     void MrDenoiseView::resized()
     {
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->layout (getLocalBounds(), cs);
 
-        presetsButton.setBounds (scaledRect (ox, oy, s, 424.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds (scaledRect (ox, oy, s, 494.0f, 6.0f, 74.0f, 20.0f));
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
 
         learnButton.setBounds (scaledRect (ox, oy, s, 26.0f, 162.0f, 118.0f, 28.0f));
         resetButton.setBounds (scaledRect (ox, oy, s, 150.0f, 162.0f, 64.0f, 28.0f));
@@ -517,8 +381,5 @@ namespace ms::app
         place (sensitivityKnob, 362.0f);
         place (smoothingKnob,   444.0f);
         place (outputKnob,      526.0f);
-
-        const int grip = std::max (14, juce::roundToInt (18.0f * s));
-        resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
     }
 }

@@ -1,5 +1,4 @@
 #include "MrGlueView.h"
-#include "EffectPresetView.h"
 
 #include "../SetupSettings.h"
 
@@ -12,6 +11,10 @@ namespace ms::app
 
     namespace
     {
+        constexpr int legacyBodyW = 580;
+        constexpr int legacyTotalH = 244;
+        constexpr int legacyHeaderH = 32;
+
         juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
         {
             return { juce::roundToInt (ox + x * s), juce::roundToInt (oy + y * s),
@@ -23,11 +26,6 @@ namespace ms::app
             return { ox + x * s, oy + y * s, w * s, h * s };
         }
 
-        juce::String middot()
-        {
-            return juce::String (" ") + juce::String::charToString (0x00b7) + " ";
-        }
-
         juce::String formatChoice (int paramIdx, double v)
         {
             const auto& specs = dsp::mrGlue::specs();
@@ -36,78 +34,6 @@ namespace ms::app
             return juce::String::fromUTF8 (dsp::choiceName (specs[static_cast<size_t> (paramIdx)], static_cast<float> (v)).c_str());
         }
     }
-
-    // -----------------------------------------------------------------------------------------
-    struct MrGlueView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrGlueView& o) : owner (o)
-        {
-            setTooltip ("Drag to resize (50% - 200%). Double-click resets to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim.withAlpha (0.65f));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-            owner.repaint();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrGlueView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrGlueView::baseHeight);
-            const float next = MrGlueView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-            owner.repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            dragging = false;
-            owner.draggingScale = false;
-            owner.repaint();
-        }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (MrGlueView::defaultScale);
-        }
-
-        MrGlueView& owner;
-        bool hovering = false;
-        bool dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
 
     // -----------------------------------------------------------------------------------------
     float MrGlueView::loadDefaultScale()
@@ -137,23 +63,6 @@ namespace ms::app
         setOpaque (true);
         setWantsKeyboardFocus (true);
 
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Toggle Mr Glue active or bypassed");
-        powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
-
-        presetsButton.setTooltip ("Browse Mr Glue presets or save your own");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
-
-        keyBox.setTooltip ("Sidechain key: the mixer channel whose level drives compression");
-        keyBox.onChange = [this]
-        {
-            const int key = keyBox.getSelectedId() - 1;
-            edit ([key] (model::Effect& e) { e.sidechain = key > 0 ? key : -1; }, true);
-        };
-        addAndMakeVisible (keyBox);
-
         ratioKnob.setRange (0.0, 2.0, 1.0);
         attackKnob.setRange (0.0, 5.0, 1.0);
         releaseKnob.setRange (0.0, 4.0, 1.0);
@@ -175,8 +84,11 @@ namespace ms::app
         wireKnob (makeupKnob,  "makeup");
         wireKnob (mixKnob,     "mix");
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrGlue, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->onSaveDefaultScale = [] (float next) { MrGlueView::saveDefaultScale (next); };
+        chrome->onResetDefaultScale = [] { MrGlueView::resetDefaultScale(); };
+        chrome->attachToHost();
 
         studio.addListener (this);
         refresh();
@@ -251,8 +163,8 @@ namespace ms::app
         };
 
         bypassed = e->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         auto setIfIdle = [&] (ui::Knob& k, const char* id, float def)
         {
@@ -267,30 +179,16 @@ namespace ms::app
         setIfIdle (makeupKnob,  "makeup",    0.0f);
         setIfIdle (mixKnob,     "mix",       1.0f);
 
-        // Populate sidechain key dropdown
-        const int selfCh = channel();
-        keyBox.clear (juce::dontSendNotification);
-        keyBox.addItem ("Key: Int", 1);
-        const auto& mixer = studio.project().mixer;
-        for (size_t i = 1; i < mixer.size(); ++i)
-        {
-            if (static_cast<int> (i) == selfCh)
-                continue;
-            const auto name = juce::String::fromUTF8 (mixer[i].name.c_str());
-            keyBox.addItem ("Ch " + juce::String (static_cast<int> (i)) + (name.isNotEmpty() ? (" " + name) : juce::String()),
-                            static_cast<int> (i) + 1);
-        }
-        keyBox.setSelectedId (e->sidechain > 0 ? (e->sidechain + 1) : 1, juce::dontSendNotification);
-
         const float alpha = bypassed ? 0.45f : 1.0f;
         for (auto* k : { &threshKnob, &ratioKnob, &attackKnob, &releaseKnob, &scHpfKnob, &makeupKnob, &mixKnob })
             k->setAlpha (alpha);
-        keyBox.setAlpha (alpha);
         repaint();
     }
 
     void MrGlueView::timerCallback()
     {
+        if (chrome != nullptr)
+            chrome->syncAutomatedValues();
         if (const int ch = channel(); ch >= 0)
         {
             auto follow = [this, ch] (ui::Knob& k, const char* id)
@@ -326,75 +224,29 @@ namespace ms::app
         }
     }
 
-    void MrGlueView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int id = juce::roundToInt (pct * 100.0f);
-            menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
-        }
-        menu.addSeparator();
-        menu.addItem (1001, "Set current size as default for Mr Glue");
-        menu.addItem (1002, "Reset Mr Glue default size (100%)");
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }),
-                            [safe = juce::Component::SafePointer<MrGlueView> (this)] (int result)
-                            {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1001)
-                                    MrGlueView::saveDefaultScale (safe->currentScale());
-                                else if (result == 1002)
-                                {
-                                    MrGlueView::resetDefaultScale();
-                                    if (safe->onScaleRequested)
-                                        safe->onScaleRequested (MrGlueView::defaultScale);
-                                }
-                                else if (result >= 50 && result <= 200 && safe->onScaleRequested)
-                                    safe->onScaleRequested (static_cast<float> (result) / 100.0f);
-                            });
-    }
-
     void MrGlueView::mouseDown (const juce::MouseEvent& e)
     {
-        if (e.mods.isPopupMenu())
-            showScaleMenu (e.getScreenPosition());
+        if (e.mods.isPopupMenu() && chrome != nullptr)
+            chrome->showZoomMenu (e.getScreenPosition());
     }
 
     void MrGlueView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->paint (g, getLocalBounds(), cs, true);
 
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
         const float dimAlpha = bypassed ? 0.45f : 1.0f;
-
-        // Top header bar
-        g.setColour (colour::raised);
-        g.fillRect (scaledRectF (ox, oy, s, 0.0f, 0.0f, static_cast<float> (baseWidth), 32.0f));
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (juce::roundToInt (oy + 32.0f * s), ox, ox + drawW);
-
-        g.setColour (colour::text);
-        g.setFont (font (std::max (8.0f, 13.0f * s), Weight::semibold));
-        g.drawFittedText ("Mr Glue", scaledRect (ox, oy, s, 14.0f, 6.0f, 74.0f, 20.0f), juce::Justification::centredLeft, 1, 0.75f);
-
-        g.setColour (colour::textFaint);
-        g.setFont (font (std::max (7.0f, 10.0f * s)));
-        g.drawFittedText ("Stereo Bus Compressor" + middot() + "Sidechain",
-                          scaledRect (ox, oy, s, 86.0f, 7.0f, 224.0f, 18.0f), juce::Justification::centredLeft, 1, 0.7f);
 
         // Top VU Gain Reduction Meter Card
         auto meterCard = scaledRectF (ox, oy, s, 14.0f, 42.0f, 552.0f, 72.0f);
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (meterCard, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (meterCard, size::radius * s, 1.0f);
+        PluginChrome::paintDeckCard (g, meterCard, cs);
 
         g.setColour (colour::textDim.withMultipliedAlpha (dimAlpha));
         g.setFont (font (std::max (7.0f, 10.0f * s), Weight::semibold));
@@ -438,10 +290,7 @@ namespace ms::app
 
         // Bottom 7-knob control card
         auto ctrlCard = scaledRectF (ox, oy, s, 14.0f, 124.0f, 552.0f, 106.0f);
-        g.setColour (colour::raised);
-        g.fillRoundedRectangle (ctrlCard, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (ctrlCard, size::radius * s, 1.0f);
+        PluginChrome::paintDeckCard (g, ctrlCard, cs);
 
         auto drawKnobCell = [&] (float cx, const juce::String& label, const juce::String& value)
         {
@@ -449,9 +298,7 @@ namespace ms::app
             g.setFont (font (std::max (6.5f, 9.5f * s), Weight::semibold));
             g.drawFittedText (label, scaledRect (ox, oy, s, cx - 36.0f, 132.0f, 72.0f, 14.0f), juce::Justification::centred, 1, 0.7f);
 
-            g.setColour (colour::text.withMultipliedAlpha (dimAlpha));
-            g.setFont (monoFont (std::max (7.0f, 10.0f * s)));
-            g.drawFittedText (value, scaledRect (ox, oy, s, cx - 36.0f, 206.0f, 72.0f, 16.0f), juce::Justification::centred, 1, 0.7f);
+            PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, cx - 35.0f, 204.0f, 70.0f, 19.0f), value, cs);
         };
 
         const double hpf = scHpfKnob.getValue();
@@ -462,34 +309,24 @@ namespace ms::app
         drawKnobCell (380.0f, "SC HPF",    hpf <= 20.5 ? "Off" : (juce::String (juce::roundToInt (hpf)) + " Hz"));
         drawKnobCell (460.0f, "MAKEUP",    (makeupKnob.getValue() > 0.05 ? "+" : "") + juce::String (makeupKnob.getValue(), 1) + " dB");
         drawKnobCell (530.0f, "MIX",       juce::String (juce::roundToInt (mixKnob.getValue() * 100.0)) + "%");
-
-        if (draggingScale)
-        {
-            auto badge = scaledRectF (ox, oy, s, 258.0f, 7.0f, 64.0f, 18.0f);
-            g.setColour (colour::accent);
-            g.fillRoundedRectangle (badge, size::radiusSmall * s);
-            g.setColour (colour::onAccent);
-            g.setFont (monoFont (std::max (7.5f, 10.5f * s)));
-            g.drawFittedText (juce::String (juce::roundToInt (liveDragScale * 100.0f)) + "%",
-                              badge.toNearestInt(), juce::Justification::centred, 1);
-        }
     }
 
     void MrGlueView::resized()
     {
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->layout (getLocalBounds(), cs);
 
-        keyBox.setBounds (scaledRect (ox, oy, s, 326.0f, 6.0f, 92.0f, 20.0f));
-        presetsButton.setBounds (scaledRect (ox, oy, s, 424.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds (scaledRect (ox, oy, s, 494.0f, 6.0f, 74.0f, 20.0f));
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
 
         auto placeKnob = [&] (ui::Knob& k, float cx, float sz)
         {
-            k.setBounds (scaledRect (ox, oy, s, cx - sz * 0.5f, 176.0f - sz * 0.5f, sz, sz));
+            k.setBounds (scaledRect (ox, oy, s, cx - sz * 0.5f, 175.0f - sz * 0.5f, sz, sz));
         };
         placeKnob (threshKnob,  60.0f,  48.0f);
         placeKnob (ratioKnob,   140.0f, 48.0f);
@@ -498,8 +335,5 @@ namespace ms::app
         placeKnob (scHpfKnob,   380.0f, 48.0f);
         placeKnob (makeupKnob,  460.0f, 44.0f);
         placeKnob (mixKnob,     530.0f, 44.0f);
-
-        const int grip = std::max (14, juce::roundToInt (18.0f * s));
-        resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
     }
 }

@@ -1,6 +1,6 @@
 # Mr Music Studio Theme Format & Theme Manager Reference
 
-This specification is the user and developer reference for the external JSON Theme Manager (`Setup -> Appearance -> Theme Manager`, `ADR-0195`). It covers the portable `.mrtheme.json` and `.mrthemes.json` contracts, the legacy reference adapter, the optional `current-look.json` exchange snapshot, storage and upgrade rules, validation and repair, offline sharing, live reload, and recovery.
+This specification is the user and developer reference for the external JSON Theme Manager (`Setup -> Appearance -> Theme Manager`, `ADR-0195`, gap closure `ADR-0196`). It covers the portable `.mrtheme.json` and `.mrthemes.json` contracts, the interactive Import Review workflow, the legacy 10-Look / 390-colour reference adapter, the optional `current-look.json` exchange snapshot, storage and upgrade rules, multi-file crash-recovery journaling, inline dirty-draft external-edit conflict resolution, validation and repair, offline sharing, live reload, recovery, and clean-profile `TM-11` verification.
 
 ---
 
@@ -175,7 +175,7 @@ This user theme example (derived from High Contrast) is checked in at `resources
 
 ---
 
-## 4. Theme Pack Format (`.mrthemes.json`) & Import Review
+## 4. Theme Pack Format (`.mrthemes.json`) & Interactive Import Review
 
 To export or share multiple Looks together, use a `.mrthemes.json` pack:
 
@@ -192,23 +192,44 @@ To export or share multiple Looks together, use a `.mrthemes.json` pack:
 - Up to `100` complete single-look objects, total file size `<= 8 MiB`.
 - Duplicate `id` values within the same pack are rejected.
 - A pack never contains ZIP archives, embedded binaries, or external file paths.
-- **Import review & conflict rules:**
-  - Every entry is shown with name, creator, preview swatch, ID, differences, validation status, and chosen action before any write.
-  - Matching uses immutable `id` and canonical content (independent of whitespace or JSON key order). Identical entries are skipped automatically.
-  - If an incoming `user.` ID matches an existing user theme with different content, the default action is **Keep Both** (allocating a fresh `user.` UUID). **Skip** or **Replace** require reviewing the diff and confirming explicitly. A higher `revision` or matching display name never authorizes silent replacement.
-  - Failed packs perform **zero writes** by default; if some entries are valid, the user may explicitly confirm importing only the valid subset as a separate staged transaction.
-  - Importing never activates a theme until the user explicitly clicks **Apply**.
+
+### 4.1 Interactive Import Review Dialog
+
+Importing a single `.mrtheme.json`, a `.mrthemes.json` pack, or a legacy reference JSON opens the interactive, token-styled **Import Review** modal dialog (with a scrollable viewport for packs up to `100` entries) before any write touches `Themes/User/`:
+
+- **Source header:** Displays the source filename and detected input format (**Single Look**, **Theme Pack**, or **Legacy Reference**).
+- **Per-entry review rows:** Every entry displays:
+  1. **4-colour preview swatch:** Live thumbnail of `canvas`, `panel`, `accent`, and `text`.
+  2. **Identity & metadata:** Display name, creator (plain text, shown as supplied without implying verification), and stable `id`.
+  3. **Status badge:** One of `New`, `Identical`, `Conflict`, `Factory Match`, or `Invalid`.
+  4. **Diff / validation details:** Exact diff summary against the existing local Look (changed tokens, style flags, radii, and metadata) or field-level validation / contrast error list.
+  5. **Per-entry action selector:**
+     - **New valid entry (`New`):** Defaults to `Import`; user may switch to `Skip`.
+     - **Existing user ID with changed content (`Conflict`):** Defaults to `Keep Both (new ID)` (allocating a fresh `user.<uuid>`). Users may choose `Skip` or `Replace (overwrite)`. Choosing `Replace (overwrite)` requires ticking an explicit overwrite confirmation checkbox after inspecting the diff. A higher `revision` or matching display name never authorizes silent replacement.
+     - **Identical entry (`Identical` / `Factory Match`):** Matching uses immutable `id` and canonical content (independent of whitespace or JSON key order). Identical entries default to `Skip`. For factory matches (such as legacy reference entries), users may explicitly select `Import as Copy` (allocating a fresh `user.<uuid>`).
+     - **Invalid entry (`Invalid`):** Locked to `Skip` with its exact failing field paths and reasons displayed.
+- **Confirming commit:** The primary action button (`Import N Look(s)`) commits only the user-approved actions through the staged recovery-journal transaction (Section 7.4). Importing never activates a theme until the user explicitly clicks **Apply**.
+
+### 4.2 Failed-Pack Safe-by-Default & Valid-Subset Opt-In
+
+When a `.mrthemes.json` pack contains **any** invalid entry (schema error, malformed colour, or contrast failure):
+
+1. **Safe by default (zero writes):** Every entry in the pack -- including valid entries -- defaults to `Skip`, and the confirm button starts disabled so a partially broken pack performs **zero writes** unless the user explicitly intervenes.
+2. **Explicit valid-subset opt-in:** The dialog displays an explicit failure banner naming the invalid entry count alongside a **Select Valid Subset** button.
+3. **Separate confirmed transaction:** Clicking **Select Valid Subset** (or manually selecting individual valid entries) opts in to importing only the valid entries as an explicit staged transaction while leaving every invalid entry locked on `Skip`.
 
 ---
 
-## 5. Legacy Built-In Reference Adapter
+## 5. Legacy Built-In Reference Adapter (10 Looks / 390 Colours)
 
-Earlier design exports used root format `"Mr Music Studio built-in Looks reference"` with a `looks` array (10 palettes, 390 colours, omitting `glow`).
+Earlier design exports used root format `"Mr Music Studio built-in Looks reference"` with a `looks` array covering the **10 original built-in Looks** (`studio-night`, `paper-atelier`, `moss-signal`, `gallery`, `afterglow`, `dusk-rose`, `sea-glass`, `ember`, `linen`, `high-contrast` -- `10 x 39 = 390` exact colour tokens, omitting `glow`).
 
-- The importer recognizes that exact root shape and reads its complete `colours`, `name`, `description`, and style fields directly. It never regenerates colours from `makeYourOwn` and never follows external URLs.
+- The importer recognizes that exact root shape and reads every Look's complete 39-token `colours`, `name`, `description` / `mood`, `dark`, `editorialHeadings`, `radius`, and `radiusSmall` fields directly. It never regenerates colours from `makeYourOwn` and never follows external URLs.
 - Because the legacy export omits `glow`, the adapter restores `glow` from the matching registered factory Look (`glow: true` for `afterglow`, `false` for the other nine).
-- Each entry is compared against the registered factory Looks. Identical built-ins are skipped by default; users can choose **Import as Copy** to create an editable user Look with a fresh `user.` UUID.
-- Built-ins are never overwritten. Unrecognized JSON shapes are rejected with actionable guidance.
+- All 10 entries are presented inside the interactive **Import Review** dialog and compared against the registered factory Looks:
+  - Unmodified entries matching a compiled factory Look show `Factory Match` and default to `Skip`.
+  - Users can explicitly switch any entry to **Import as Copy** (`keepBothNewId`) to create an editable user Look with a fresh `user.<uuid>` ID.
+- Built-in factory Looks are never overwritten. Unrecognized JSON shapes are rejected with field-level actionable guidance.
 
 ---
 
@@ -262,6 +283,7 @@ Themes/
   Backups/                 Unscanned last-known-good snapshots for Restore Previous Version
   Trash/                   Unscanned soft-deleted user themes for Undo Remove
   Staging/                 Unscanned temporary staging files for atomic writes & pack commits
+    import-journal.json    Transient multi-file import crash-recovery journal (removed on clean commit)
 ```
 
 - User edits are **never** written into the application bundle or install directory.
@@ -290,6 +312,20 @@ Upgrading from an older build preserves every factory Look selection (`look`) an
 5. The legacy `customLook` key is kept in `app.settings` for safe rollback, and migration is marked complete so repeated launches never duplicate the theme and never resurrect it if the user later deletes it.
 6. If `customLook` is corrupt or unparseable, it is left untouched and flagged with a **Repair** action; factory Looks remain fully usable.
 7. Uninstall and reinstall preserve the user's `Themes/` folder and backups. On downgrade, newer unsupported `schemaVersion` files are left untouched on disk and flagged safely while a valid factory Look runs.
+
+### 7.4 Multi-File Import Crash-Recovery Journal (`Themes/Staging/import-journal.json`)
+
+Multi-file pack and batch imports use an on-disk crash-recovery journal so an unexpected crash, power loss, or forced termination mid-commit can never leave `Themes/User/` in a half-imported or corrupted state:
+
+1. **Stage & verify:** Every approved entry is validated, serialized, written to a staged temporary file inside `Themes/Staging/`, and reread-verified before any file in `Themes/User/` is touched.
+2. **Backup replaced targets:** For any entry explicitly confirmed as `Replace`, the existing file in `Themes/User/` is copied to a backup path inside `Themes/Backups/` prior to commit.
+3. **Write `Themes/Staging/import-journal.json`:** Before moving staged files into `Themes/User/`, Theme Manager atomically writes `Themes/Staging/import-journal.json` recording every planned operation (target path in `Themes/User/`, staged source path, backup path if replacing an existing Look, and whether the target is newly created).
+4. **Commit & remove journal:** Staged files are moved into `Themes/User/`, `Themes/index.json` is updated, and `Themes/Staging/import-journal.json` (plus staged temporary files) is deleted once all entries succeed.
+5. **Automatic startup replay (`recoverInterruptedImportJournal`):** On startup (`ThemeManager::initialize()`), if `Themes/Staging/import-journal.json` is still present from an interrupted import:
+   - Every replaced user Look is restored verbatim from its recorded backup file.
+   - Any partially committed new file created during the interrupted batch is removed from `Themes/User/`.
+   - Staged temporary files and `import-journal.json` are removed cleanly.
+   - A safe, non-destructive recovery notice is surfaced in diagnostics while `Themes/User/` is rescanned cleanly with zero corrupt entries.
 
 ---
 
@@ -341,14 +377,44 @@ When validation fails:
 - **Share** opens an export preview showing the exact sanitized JSON leaving the machine, followed by **Save As** and **Reveal File** (and OS share sheet only on explicit user action where supported).
 - Exported files contain zero local paths, credentials, machine IDs, project names, or settings. Another musician can import them completely offline via file picker, drag-and-drop, or a USB drive -- no cloud account or network connection is ever required.
 
-### 8.5 External Edits, Live Reload & Restoring After Bad Edits
+### 8.5 External Edits, Dirty-Draft Conflict Resolution, Live Reload & Recovery
 
-- **Live reload:** Theme Manager watches `Themes/User/` off the audio thread (with polling fallback and manual **Rescan**), debouncing bursts (~350 ms), retrying incomplete writes, and ignoring temporary files and self-writes.
-  - Editing an inactive file updates its card.
-  - A valid external edit to the active file triggers a reversible preview (or offers **Compare / Reload / Save As** if you have unsaved local edits). Rejecting it keeps the confirmed snapshot and suppresses repeated prompts for that file hash.
+- **Live reload:** Theme Manager watches `Themes/User/` off the audio thread (with content-aware file stamps combining mtime, size, and FNV-1a hash, polling fallback, and manual **Rescan**), debouncing bursts (~350 ms), retrying incomplete writes, and ignoring temporary files and self-writes.
+  - Editing an inactive file refreshes its card in the catalog without disrupting the active Look.
+  - A valid external edit to the active file (when no unsaved local draft is open for that Look) triggers a reversible preview. Rejecting the preview keeps the confirmed snapshot and suppresses repeated prompts for that exact file hash.
+- **Inline Dirty-Draft External-Edit Conflict Bar:** If an external editor modifies the active user Look on disk while you have unsaved local edits open for that same Look ID in **Setup -> Appearance -> Theme Manager**, Theme Manager preserves both versions (never silently overwriting either) and displays an accessible inline conflict bar with four explicit actions:
+  - **Compare:** Opens a structured diff summary listing every changed colour token, style flag (`dark`, `editorialHeadings`, `glow`), corner radius (`radius`, `radiusSmall`), and metadata field (`name`, `description`, `creator`, `tags`) between your unsaved local draft and the external disk version.
+  - **Reload External:** Loads the external disk version into the draft editor (recording a local draft undo entry first so your prior unsaved edits can still be recovered via draft Undo) and clears the conflict bar.
+  - **Save Local As New:** Saves your unsaved local draft as a separate user theme under a fresh `user.<uuid>` ID, keeping both the external disk file and your local edits intact.
+  - **Keep Local:** Dismisses the conflict bar, retains your unsaved local edits in the editor, and suppresses repeat prompts for that exact external file hash (a later external edit with a different hash will notify again).
 - **Restoring after a bad edit or corrupt file:**
   1. Every save writes a same-directory temp file, rereads and validates it, saves a backup copy in `Themes/Backups/`, and replaces atomically.
   2. Use **Restore Previous Version** on any user theme to roll back to its last-known-good backup.
-  3. If an active theme file is broken or deleted outside the app, startup loads its last confirmed valid snapshot (or falls back temporarily to `studio-night` while preserving your preferred `look` ID) and offers **Repair**, **Locate**, or **Reset Appearance** (**Start with Factory Look**).
-  4. Removing a theme asks for confirmation by name, persists a safe replacement Look first if the deleted theme was active (cancelling deletion if replacement persistence fails), and moves the file to `Themes/Trash/` with **Undo Remove**.
-  5. Read-only folders or disk-full errors report clearly what remained temporary, keep factory Looks and existing valid settings intact, and never touch songs, automation, plug-in state, or audio settings.
+  3. Interrupted multi-file imports roll back automatically on the next startup via `Themes/Staging/import-journal.json` (Section 7.4).
+  4. If an active theme file is broken or deleted outside the app, startup loads its last confirmed valid snapshot (or falls back temporarily to `studio-night` while preserving your preferred `look` ID) and offers **Repair**, **Locate**, or **Reset Appearance** (**Start with Factory Look**).
+  5. Removing a theme asks for confirmation by name, persists a safe replacement Look first if the deleted theme was active (cancelling deletion if replacement persistence fails), and moves the file to `Themes/Trash/` with **Undo Remove**.
+  6. Read-only folders or disk-full errors report clearly what remained temporary, keep factory Looks and existing valid settings intact, and never touch songs, automation, plug-in state, or audio settings.
+
+---
+
+## 9. Clean-Profile Verification Workflow (`TM-11`)
+
+To verify end-to-end runtime theming on a clean profile without touching your personal settings, source repository, or compiler, run the built application binary with the non-intrusive `--verify-theme-manager` CLI hook:
+
+```powershell
+# Windows example (uses an isolated temporary directory; zero %APPDATA% writes)
+"Music Studio.exe" --verify-theme-manager "<temp_root_dir>"
+```
+
+```bash
+# macOS / Linux example
+"./Music Studio" --verify-theme-manager "<temp_root_dir>"
+```
+
+The command executes strictly inside `<temp_root_dir>` and verifies the complete `TM-11` external-reload, cross-profile exchange, and upgrade-survival lifecycle:
+
+1. **Profile A clean start:** Initializes an isolated Profile A with all 14 read-only built-in factory Looks and `studio-night` active (zero pre-existing `app.settings` or user themes).
+2. **External file drop & live reload without restart:** Drops a valid `.mrtheme.json` file externally into Profile A's `Themes/User/` directory and triggers live directory reload without restarting or rebuilding the application, confirming immediate catalog discovery and activation.
+3. **Offline portable export:** Exports a sanitized portable `.mrtheme.json` copy from Profile A (verifying zero local file paths or private metadata).
+4. **Profile B clean start & import:** Initializes an isolated Profile B, runs import review + staged commit on the portable `.mrtheme.json`, and confirms Profile B discovers and activates the imported Look cleanly.
+5. **Simulated upgrade survival:** Re-initializes fresh `ThemeManager` instances over both Profile A and Profile B directories (simulating an app upgrade or relaunch), confirming both profiles preserve their user Looks, active selections, and all 14 factory Looks verbatim, and exits with code `0`.

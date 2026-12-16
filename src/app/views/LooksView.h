@@ -15,7 +15,62 @@
 
 namespace ms::app
 {
-    /** Theme Manager embedded inside Setup -> Appearance (ADR-0097, ADR-0195).
+    /** Interactive, accessible Import Review dialog for single `.mrtheme.json`, `.mrthemes.json`
+        packs, and legacy reference files (ADR-0196). Uses 100% `ms::ui::colour::*` tokens and a
+        scrollable `juce::Viewport` for large packs. Enforces the failed-pack safe-by-default rule
+        (all entries default to Skip until the user explicitly selects the valid subset) and requires
+        an explicit confirmation checkbox whenever `Replace (overwrite)` is chosen. */
+    class ImportReviewDialog final : public juce::Component
+    {
+    public:
+        explicit ImportReviewDialog (ThemeManager::ImportPlan plan);
+        ~ImportReviewDialog() override;
+
+        std::function<void (ThemeManager::ImportPlan)> onConfirm;
+        std::function<void()> onCancel;
+
+        [[nodiscard]] const ThemeManager::ImportPlan& currentPlan() const noexcept { return plan; }
+        [[nodiscard]] bool isFailedPackSafeguardActive() const noexcept { return plan.failedPackDefaultSkipped; }
+        [[nodiscard]] int selectedImportCount() const noexcept;
+        [[nodiscard]] bool hasUnconfirmedReplace() const noexcept;
+        [[nodiscard]] bool canConfirmImport() const noexcept;
+
+        /** Explicitly opts into the valid subset of a failed pack (zero invalid entries imported). */
+        int selectValidSubset();
+        /** Resets all entries to Skip. */
+        void skipAll();
+        /** Updates one row's decision safely (validates legal actions for that row's conflict kind). */
+        bool setItemAction (size_t index, ThemeManager::ImportPlanItem::Action action, bool confirmReplace = false);
+        /** Invokes `onConfirm` with the edited plan when `canConfirmImport()` is true. */
+        void confirmImport();
+
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        bool keyPressed (const juce::KeyPress&) override;
+        void lookAndFeelChanged() override;
+
+        static constexpr int defaultWidth = 760, defaultHeight = 560;
+
+    private:
+        struct Row;
+        struct RowList;
+
+        void rebuildRows();
+        void syncFooterState();
+
+        ThemeManager::ImportPlan plan;
+        juce::Viewport viewport;
+        std::unique_ptr<RowList> rowList;
+        juce::TextButton selectValidSubsetBtn { "Select Valid Subset" };
+        juce::TextButton skipAllBtn { "Skip All" };
+        juce::TextButton cancelBtn { "Cancel" };
+        juce::TextButton confirmBtn { "Import 0 Look(s)" };
+        juce::Rectangle<int> headerRect, failedPackBannerRect, footerRect;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ImportReviewDialog)
+    };
+
+    /** Theme Manager embedded inside Setup -> Appearance (ADR-0097, ADR-0195, ADR-0196).
         Supports 14 factory Looks + 250+ external JSON Looks with responsive wrapping,
         filters, search, Make Your Own (2/5-code), Advanced 39-token + style editor
         (local undo/redo, per-field reset, original-vs-edited diff, explicit repair preview),
@@ -56,6 +111,25 @@ namespace ms::app
         void beginEditingLook (const std::string& id);
         /** The five codes the draft works out to, canvas, panel, control, text, signal; empty when invalid. */
         [[nodiscard]] juce::String draftCodes() const;
+
+        /** Programmatic helper for tests & ImportReviewDialog: applies a per-entry review decision safely. */
+        static bool applyImportReviewDecision (ThemeManager::ImportPlan& plan,
+                                               size_t itemIndex,
+                                               ThemeManager::ImportPlanItem::Action action,
+                                               bool confirmReplace = false);
+
+        /** Inline Dirty-Draft External-Edit Conflict Bar inspection & actions (ADR-0196). */
+        [[nodiscard]] bool hasExternalConflict() const noexcept { return externalConflictActive; }
+        [[nodiscard]] const model::theme::ThemeDocument& currentDraft() const noexcept { return draftDoc; }
+        [[nodiscard]] std::optional<model::theme::ThemeDocument> pendingExternalTheme() const { return pendingExternalDoc; }
+        [[nodiscard]] std::vector<std::string> compareExternalConflictDiff() const;
+        void showExternalConflictCompareDialog();
+        /** Loads the external disk version into the draft (clears conflict bar, preserves undo stack). */
+        bool resolveExternalConflictReload();
+        /** Saves the local unsaved draft under a fresh `user.<uuid>` ID (preserves external file & local edits). */
+        ThemeManager::OperationResult resolveExternalConflictSaveLocalAsNew();
+        /** Dismisses the conflict bar and suppresses repeat prompts for that exact external file hash. */
+        bool resolveExternalConflictKeepLocal();
 
         void paint (juce::Graphics&) override;
         void resized() override;
@@ -140,6 +214,12 @@ namespace ms::app
         // Legacy repair banner button
         juce::TextButton repairLegacyButton { "Repair Legacy Look" };
 
+        // Inline dirty-draft external-edit conflict bar controls (ADR-0196)
+        juce::TextButton conflictCompareBtn { "Compare" };
+        juce::TextButton conflictReloadBtn { "Reload External" };
+        juce::TextButton conflictSaveAsNewBtn { "Save Local As New" };
+        juce::TextButton conflictKeepLocalBtn { "Keep Local" };
+
         // Filter & search bar
         ui::Segmented filterBar { {
             { "All", {}, "All available Looks" },
@@ -211,8 +291,13 @@ namespace ms::app
         std::vector<model::theme::ThemeDocument> undoStack, redoStack;
         juce::String statusBanner;
 
+        // Pending external-edit conflict state (when active theme changes on disk while draft is dirty)
+        bool externalConflictActive = false;
+        std::optional<model::theme::ThemeDocument> pendingExternalDoc;
+        std::string pendingExternalHash;
+
         // Cached layout rects
-        juce::Rectangle<int> headerRect, previewBarRect, legacyBannerRect, filterRect, cardsArea, actionBarRect;
+        juce::Rectangle<int> headerRect, previewBarRect, conflictBarRect, legacyBannerRect, filterRect, cardsArea, actionBarRect;
         juce::Rectangle<int> editorCardRect, sampleStripRect, tokenEditorRect, publishCardRect, iconsArea;
         std::unique_ptr<juce::FileChooser> fileChooser;
 

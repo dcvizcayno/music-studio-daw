@@ -1,5 +1,4 @@
 #include "MrVocalRiderView.h"
-#include "EffectPresetView.h"
 #include "../SetupSettings.h"
 
 #include <algorithm>
@@ -25,70 +24,6 @@ namespace ms::app
             return (showPlus && db > 0.0f ? "+" : "") + juce::String (db, 1) + " dB";
         }
     }
-
-    // ---------------------------------------------------------------------------------
-    struct MrVocalRiderView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrVocalRiderView& o) : owner (o)
-        {
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-            setTooltip ("Drag to resize Mr Vocal Rider (50%-200%). Right-click for scale presets.");
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (3.0f);
-            g.setColour (hover ? colour::accent : colour::textFaint);
-            for (int k = 0; k < 3; ++k)
-            {
-                const float off = 3.0f + static_cast<float> (k) * 4.0f;
-                g.drawLine (r.getRight() - off, r.getBottom(), r.getRight(), r.getBottom() - off, 1.4f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
-        void mouseExit  (const juce::MouseEvent&) override { hover = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! owner.draggingScale)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrVocalRiderView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrVocalRiderView::baseHeight);
-            const float next = MrVocalRiderView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            if (! owner.draggingScale)
-                return;
-            owner.draggingScale = false;
-            const float s = owner.liveDragScale;
-            owner.edit ([s] (model::Effect& fx) { fx.windowScale = s; }, false);
-        }
-
-        MrVocalRiderView& owner;
-        bool hover = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
 
     // ---------------------------------------------------------------------------------
     float MrVocalRiderView::loadDefaultScale()
@@ -134,15 +69,6 @@ namespace ms::app
             }, true);
         };
         addAndMakeVisible (modeButton);
-
-        presetsButton.setTooltip ("Browse Mr Vocal Rider presets and save your own.");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
-
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Bypass or activate Mr Vocal Rider.");
-        powerButton.onClick = [this] { edit ([] (model::Effect& fx) { fx.bypassed = ! fx.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
 
         backingBox.setTooltip ("Instrumental reference bus for offline analysis (lead vocal is always excluded).");
         addAndMakeVisible (backingBox);
@@ -215,8 +141,16 @@ namespace ms::app
         };
         addAndMakeVisible (sidechainBox);
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrVocalRider, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next)
+        {
+            if (onScaleRequested)
+                onScaleRequested (next);
+            edit ([next] (model::Effect& fx) { fx.windowScale = next; }, false);
+        };
+        chrome->onSaveDefaultScale = [] (float next) { MrVocalRiderView::saveDefaultScale (next); };
+        chrome->onResetDefaultScale = [] { MrVocalRiderView::resetDefaultScale(); };
+        chrome->attachToHost();
 
         const auto range = model::vocalRider::defaultAnalysisRange (studio.project(), channel());
         regionStartBeat = range.first;
@@ -551,6 +485,8 @@ namespace ms::app
 
     void MrVocalRiderView::timerCallback()
     {
+        if (chrome != nullptr)
+            chrome->syncAutomatedValues();
         if (const auto* fx = studio.player().builtInEffect (effectId))
         {
             tel = dsp::vocalRider::readTelemetry (*fx);
@@ -572,8 +508,8 @@ namespace ms::app
         };
 
         bypassed = fx->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         realTimeMode = readParam ("mode", 0.0f) >= 0.5f;
         modeButton.setToggleState (realTimeMode, juce::dontSendNotification);
@@ -606,37 +542,12 @@ namespace ms::app
         repaint();
     }
 
-    void MrVocalRiderView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (float s : { 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int pct = juce::roundToInt (s * 100.0f);
-            menu.addItem (juce::String (pct) + "%", true, std::abs (cur - s) < 0.03f, [this, s]
-            {
-                if (onScaleRequested)
-                    onScaleRequested (s);
-                edit ([s] (model::Effect& fx) { fx.windowScale = s; }, false);
-            });
-        }
-        menu.addSeparator();
-        menu.addItem ("Save current size as default", [this] { saveDefaultScale (currentScale()); });
-        menu.addItem ("Reset default size (100%)", [this]
-        {
-            resetDefaultScale();
-            if (onScaleRequested)
-                onScaleRequested (defaultScale);
-            edit ([] (model::Effect& fx) { fx.windowScale = defaultScale; }, false);
-        });
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }));
-    }
-
     void MrVocalRiderView::mouseDown (const juce::MouseEvent& e)
     {
         if (e.mods.isPopupMenu())
         {
-            showScaleMenu (e.getScreenPosition());
+            if (chrome != nullptr)
+                chrome->showZoomMenu (e.getScreenPosition());
             return;
         }
         const auto pt = e.position;
@@ -655,64 +566,63 @@ namespace ms::app
     void MrVocalRiderView::resized()
     {
         const float s = currentScale();
+        if (chrome != nullptr)
+            chrome->layout (getLocalBounds(), s);
+
         auto sc = [s] (int v) { return std::max (1, juce::roundToInt (static_cast<float> (v) * s)); };
 
-        auto area = getLocalBounds().reduced (sc (12), sc (10));
+        auto area = (chrome != nullptr ? chrome->contentArea (getLocalBounds(), s) : getLocalBounds())
+                        .reduced (sc (12), sc (6));
 
-        // 1. Header bar
-        auto header = area.removeFromTop (sc (34));
-        powerButton.setBounds (header.removeFromRight (sc (86)).reduced (0, sc (3)));
-        header.removeFromRight (sc (6));
-        presetsButton.setBounds (header.removeFromRight (sc (72)).reduced (0, sc (3)));
-        header.removeFromRight (sc (6));
-        modeButton.setBounds (header.removeFromRight (sc (128)).reduced (0, sc (3)));
-
-        area.removeFromTop (sc (6));
-
-        // 2. Offline workflow bar
-        auto bar = area.removeFromTop (sc (30));
-        backingBox.setBounds (bar.removeFromLeft (sc (220)));
+        // 1. Offline workflow bar (mode + backing + analyze/preview/commit + region info)
+        auto bar = area.removeFromTop (sc (28));
+        modeButton.setBounds (bar.removeFromLeft (sc (124)));
         bar.removeFromLeft (sc (6));
-        analyzeButton.setBounds (bar.removeFromLeft (sc (78)));
+        backingBox.setBounds (bar.removeFromLeft (sc (210)));
         bar.removeFromLeft (sc (6));
-        previewButton.setBounds (bar.removeFromLeft (sc (76)));
+        analyzeButton.setBounds (bar.removeFromLeft (sc (76)));
         bar.removeFromLeft (sc (6));
-        commitTargetBox.setBounds (bar.removeFromLeft (sc (138)));
+        previewButton.setBounds (bar.removeFromLeft (sc (72)));
         bar.removeFromLeft (sc (6));
-        applyButton.setBounds (bar.removeFromLeft (sc (68)));
+        commitTargetBox.setBounds (bar.removeFromLeft (sc (136)));
         bar.removeFromLeft (sc (6));
-        discardButton.setBounds (bar.removeFromLeft (sc (64)));
+        applyButton.setBounds (bar.removeFromLeft (sc (64)));
+        bar.removeFromLeft (sc (6));
+        discardButton.setBounds (bar.removeFromLeft (sc (60)));
+        bar.removeFromLeft (sc (8));
+        regionLabelArea = bar.toFloat();
 
         area.removeFromTop (sc (8));
 
-        // 3. Phrase & Ride Curve canvas
-        graphArea = area.removeFromTop (sc (184)).toFloat();
+        // 2. Phrase & Ride Curve canvas
+        const int graphH = std::max (sc (120), juce::roundToInt (static_cast<float> (area.getHeight()) * 0.56f));
+        graphArea = area.removeFromTop (graphH).toFloat();
 
         area.removeFromTop (sc (8));
 
-        // 4. Bottom control strip (7 knobs + right meter/guard column)
+        // 3. Bottom control strip (7 knobs + right meter/guard column)
         auto bottom = area;
-        auto rightCol = bottom.removeFromRight (sc (176));
+        auto rightCol = bottom.removeFromRight (sc (200));
+        rightColArea = rightCol.toFloat();
         bottom.removeFromRight (sc (10));
+        bottomDeckArea = bottom.toFloat();
 
+        auto knobsInner = bottom.reduced (sc (8), sc (6));
         const int knobCols = 7;
-        const int colW = bottom.getWidth() / knobCols;
+        const int colW = knobsInner.getWidth() / knobCols;
         ui::Knob* knobs[knobCols] = { &targetKnob, &maxUpKnob, &maxDownKnob, &sensitivityKnob, &smoothingKnob, &pauseThreshKnob, &rideGainKnob };
-        const int kSz = sc (50);
+        const int kSz = std::min (sc (54), std::max (sc (34), knobsInner.getHeight() - sc (44)));
         for (int i = 0; i < knobCols; ++i)
         {
-            auto cell = bottom.removeFromLeft (colW);
-            cell.removeFromTop (sc (22));
+            auto cell = knobsInner.removeFromLeft (colW);
+            cell.removeFromTop (sc (18));
             cell.removeFromBottom (sc (22));
             knobs[i]->setBounds (cell.withSizeKeepingCentre (kSz, kSz));
         }
 
-        breathButton.setBounds (rightCol.removeFromTop (sc (26)));
-        rightCol.removeFromTop (sc (6));
-        sidechainBox.setBounds (rightCol.removeFromTop (sc (26)));
-
-        const int rh = sc (16);
-        resizeHandle->setBounds (getWidth() - rh, getHeight() - rh, rh, rh);
+        breathButton.setBounds (rightCol.removeFromTop (sc (24)));
+        rightCol.removeFromTop (sc (5));
+        sidechainBox.setBounds (rightCol.removeFromTop (sc (24)));
     }
 
     void MrVocalRiderView::paint (juce::Graphics& g)
@@ -720,30 +630,23 @@ namespace ms::app
         const float s = currentScale();
         auto scf = [s] (float v) { return v * s; };
 
-        g.fillAll (colour::canvas);
-        g.setColour (colour::panel);
-        g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (scf (4.0f)), scf (8.0f));
-        g.setColour (colour::line);
-        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (scf (4.0f)), scf (8.0f), 1.0f);
+        if (chrome != nullptr)
+            chrome->paint (g, getLocalBounds(), s, true);
 
-        // Header title & region info
-        auto titleBounds = juce::Rectangle<float> (scf (16.0f), scf (10.0f), scf (360.0f), scf (34.0f));
-        g.setColour (colour::text);
-        g.setFont (font (scf (15.0f), Weight::semibold));
-        g.drawText ("MR VOCAL RIDER", titleBounds.removeFromTop (scf (18.0f)).toNearestInt(), juce::Justification::centredLeft, true);
-        g.setColour (colour::textDim);
-        g.setFont (monoFont (scf (10.5f)));
-        const int barStart = 1 + static_cast<int> (std::floor (regionStartBeat / 4.0));
-        const int barEnd = 1 + static_cast<int> (std::ceil (regionEndBeat / 4.0));
-        const auto subText = "Region Bar " + juce::String (barStart) + "-" + juce::String (barEnd)
-                             + "  |  " + (realTimeMode ? "RT Sidechain Active" : "Written Curve (RT Off)");
-        g.drawText (subText, titleBounds.toNearestInt(), juce::Justification::centredLeft, true);
+        // Region status badge at right of workflow bar
+        if (regionLabelArea.getWidth() > scf (40.0f))
+        {
+            g.setColour (colour::textDim);
+            g.setFont (monoFont (scf (10.0f)));
+            const int barStart = 1 + static_cast<int> (std::floor (regionStartBeat / 4.0));
+            const int barEnd = 1 + static_cast<int> (std::ceil (regionEndBeat / 4.0));
+            const auto subText = "Bar " + juce::String (barStart) + "-" + juce::String (barEnd)
+                                 + " | " + (realTimeMode ? "RT" : "Curve");
+            g.drawFittedText (subText, regionLabelArea.toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
+        }
 
         // Graph canvas background
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (graphArea, scf (6.0f));
-        g.setColour (colour::line);
-        g.drawRoundedRectangle (graphArea, scf (6.0f), 1.0f);
+        PluginChrome::paintDeckCard (g, graphArea, s);
 
         phraseHits.clear();
         auto plot = graphArea.reduced (scf (10.0f), scf (8.0f));
@@ -894,11 +797,10 @@ namespace ms::app
             g.drawText (summary, metricsBar.toNearestInt(), juce::Justification::centredLeft, true);
         }
 
-        // Bottom knob labels & live value readouts
-        auto bottom = getLocalBounds().toFloat().reduced (scf (12.0f), scf (10.0f));
-        bottom.removeFromTop (scf (34.0f + 6.0f + 30.0f + 8.0f + 184.0f + 8.0f));
-        auto rightCol = bottom.removeFromRight (scf (176.0f));
-        bottom.removeFromRight (scf (10.0f));
+        // Bottom knob deck card & live value readouts
+        PluginChrome::paintDeckCard (g, bottomDeckArea, s);
+        auto bottom = bottomDeckArea.reduced (scf (8.0f), scf (6.0f));
+        auto rightCol = rightColArea;
 
         constexpr int knobCols = 7;
         const char* labels[knobCols] = { "TARGET", "MAX UP", "MAX DOWN", "SENSITIVITY", "SMOOTHING", "PAUSE HOLD", "RIDE GAIN" };
@@ -910,7 +812,7 @@ namespace ms::app
             auto cell = bottom.removeFromLeft (colW);
             g.setColour (colour::textDim);
             g.setFont (font (scf (10.0f), Weight::medium));
-            g.drawText (labels[i], cell.removeFromTop (scf (18.0f)).toNearestInt(), juce::Justification::centred, true);
+            g.drawText (labels[i], cell.removeFromTop (scf (16.0f)).toNearestInt(), juce::Justification::centred, true);
 
             const float v = static_cast<float> (knobs[i]->getValue());
             juce::String valStr;
@@ -921,14 +823,12 @@ namespace ms::app
             else if (i == 4)           valStr = juce::String (juce::roundToInt (v)) + " ms";
             else                       valStr = juce::String (v, 0) + " dB";
 
-            g.setColour (colour::text);
-            g.setFont (monoFont (scf (10.5f)));
-            g.drawText (valStr, cell.removeFromBottom (scf (18.0f)).toNearestInt(), juce::Justification::centred, true);
+            PluginChrome::paintKnobReadout (g, cell.removeFromBottom (scf (21.0f)).toNearestInt(), valStr, s);
         }
 
         // Right column live bipolar ride meter + state badges
-        rightCol.removeFromTop (scf (26.0f + 6.0f + 26.0f + 8.0f));
-        auto meterCard = rightCol.removeFromTop (scf (56.0f));
+        rightCol.removeFromTop (scf (24.0f + 5.0f + 24.0f + 6.0f));
+        auto meterCard = rightCol.removeFromTop (scf (54.0f));
         g.setColour (colour::canvas);
         g.fillRoundedRectangle (meterCard, scf (5.0f));
         g.setColour (colour::line);

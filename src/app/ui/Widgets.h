@@ -170,6 +170,9 @@ namespace ms::ui
         PillSwitch (const juce::String&, const juce::String&, juce::Colour&&) = delete;
 
         void setLabels (const juce::String& onText, const juce::String& offText);
+        /** When true, renders the v5 framed header switch card (label on left, 35x20 moving-thumb pill on right). */
+        void setFramedRightThumb (bool framed) noexcept { framedRightThumb = framed; repaint(); }
+        [[nodiscard]] bool isFramedRightThumb() const noexcept { return framedRightThumb; }
         void paintButton (juce::Graphics&, bool highlighted, bool down) override;
         bool keyPressed (const juce::KeyPress&) override;
         void focusGained (FocusChangeType) override { repaint(); }
@@ -178,6 +181,7 @@ namespace ms::ui
     private:
         juce::String labelOn, labelOff;
         const juce::Colour* onColour;
+        bool framedRightThumb = false;
     };
 
     /** Stereo peak meter with decay and peak hold. Call setLevels() from a UI timer. */
@@ -260,6 +264,9 @@ namespace ms::ui
         [[nodiscard]] int getSelected() const noexcept { return selected; }
         /** Icons only (each item's label moves into its tooltip); items without an icon keep their label. */
         void setCompact (bool c) { if (compact != c) { compact = c; repaint(); } }
+        /** When true, fills the active segment SOLID with `colour::accent` and bold `colour::onAccent` text (v5 A|B & mode selectors). */
+        void setAccentSelected (bool solidAccent) { if (accentSelected != solidAccent) { accentSelected = solidAccent; repaint(); } }
+        [[nodiscard]] bool isAccentSelected() const noexcept { return accentSelected; }
         std::function<void (int)> onChange;
 
         void paint (juce::Graphics&) override;
@@ -278,6 +285,7 @@ namespace ms::ui
         std::vector<Item> items;
         int selected = 0, hover = -1;
         bool compact = false;
+        bool accentSelected = false;
     };
 
     /** Fills an icon path into a box, keeping proportions. */

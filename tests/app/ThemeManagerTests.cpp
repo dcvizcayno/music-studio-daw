@@ -1,4 +1,5 @@
 #include <ThemeManager.h>
+#include <views/LooksView.h>
 
 #include <ms/model/ThemeCodec.h>
 
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -884,4 +886,511 @@ TEST_CASE ("UI-06: Detached window & third-party host frame safe refresh and saf
     REQUIRE (mgr.applyConfirmedLook ("high-contrast").ok);
     CHECK (frameB->frameRefreshes == 2);
     CHECK (frameB->innerVendorView.forcedPaints == 0);
+}
+
+TEST_CASE ("TM-11: Clean-profile external live reload, cross-profile portable exchange, and upgrade survival without restart",
+           "[themeManager][tm11]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+
+    // Profile A & Profile B are strictly isolated temp roots (zero %APPDATA% writes).
+    IsolatedEnv profileA;
+    IsolatedEnv profileB;
+    const auto exchangeFile = profileA.root.getChildFile ("cross-profile-midnight-mint.mrtheme.json");
+
+    std::string droppedId;
+    std::string profileBImportedId;
+
+    // 1. Profile A clean start -> externally drop valid .mrtheme.json -> live pollWatchedDirectory(true) without restart
+    {
+        auto settingsA = profileA.openSettings();
+        settingsA->setValue ("userPrefA", "keep-profile-a");
+        settingsA->saveIfNeeded();
+
+        ThemeManager mgrA (profileA.themesDir, settingsA.get());
+        mgrA.initialize();
+        REQUIRE (countEntriesWithOrigin (mgrA.snapshot(), ThemeManager::Origin::builtIn) == 14);
+        REQUIRE (countEntriesWithOrigin (mgrA.snapshot(), ThemeManager::Origin::user) == 0);
+
+        auto droppedDoc = makeValidUserTheme ("Midnight Mint Live Drop", 0xFF62E2C3u, "Clean Profile Tester", { "dark", "mint", "tm11" });
+        droppedDoc.colours["playhead"] = 0xFFB7F6E6u;
+        droppedId = droppedDoc.id;
+
+        // Externally drop the JSON file into Profile A's managed User/ directory while mgrA is running
+        const auto dropFile = mgrA.userThemesDir().getChildFile (juce::String (droppedId) + ".mrtheme.json");
+        REQUIRE (dropFile.replaceWithText (juce::String::fromUTF8 (serializeThemeJson (droppedDoc).c_str())));
+
+        // Live reload WITHOUT restarting ThemeManager
+        mgrA.pollWatchedDirectory (true);
+        const auto liveEntry = mgrA.findEntry (droppedId);
+        REQUIRE (liveEntry.has_value());
+        CHECK (liveEntry->status == ThemeManager::EntryStatus::ok);
+        CHECK (liveEntry->theme.name == "Midnight Mint Live Drop");
+        CHECK (liveEntry->theme.colours.at ("accent") == 0xFF62E2C3u);
+        CHECK (liveEntry->theme.colours.at ("accentSoft") == 0x3362E2C3u);
+
+        // Apply live-dropped Look in Profile A and export a portable copy
+        REQUIRE (mgrA.applyConfirmedLook (droppedId).ok);
+        CHECK (mgrA.snapshot().activeId == droppedId);
+        CHECK (ui::colour::accent == juce::Colour (0xFF62E2C3u));
+
+        const auto expRes = mgrA.exportSingleTheme (droppedId, exchangeFile);
+        REQUIRE (expRes.ok);
+        REQUIRE (exchangeFile.existsAsFile());
+        const auto exportedText = exchangeFile.loadFileAsString().toStdString();
+        CHECK (exportedText.find ("\"accentSoft\": \"#62E2C333\"") != std::string::npos);
+        CHECK (exportedText.find ("app.settings") == std::string::npos);
+    }
+
+    // 2. Profile B clean start -> import portable copy from Profile A -> apply
+    {
+        auto settingsB = profileB.openSettings();
+        settingsB->setValue ("userPrefB", "keep-profile-b");
+        settingsB->saveIfNeeded();
+
+        ThemeManager mgrB (profileB.themesDir, settingsB.get());
+        mgrB.initialize();
+        REQUIRE (countEntriesWithOrigin (mgrB.snapshot(), ThemeManager::Origin::builtIn) == 14);
+        REQUIRE (countEntriesWithOrigin (mgrB.snapshot(), ThemeManager::Origin::imported) == 0);
+
+        auto plan = mgrB.analyzeImportFile (exchangeFile);
+        REQUIRE (plan.hasAnyValid());
+        REQUIRE_FALSE (plan.hasAnyErrors());
+        REQUIRE (plan.items.size() == 1u);
+        CHECK (plan.items[0].action == ThemeManager::ImportPlanItem::Action::importNew);
+
+        const auto commitRes = mgrB.commitImportPlan (plan);
+        REQUIRE (commitRes.ok);
+        REQUIRE (countEntriesWithOrigin (mgrB.snapshot(), ThemeManager::Origin::imported) == 1);
+
+        // Resolve imported Look by stable ID and apply in Profile B
+        for (const auto& e : mgrB.snapshot().entries)
+            if (e.origin == ThemeManager::Origin::imported)
+                profileBImportedId = e.id;
+        REQUIRE_FALSE (profileBImportedId.empty());
+        CHECK (isUserThemeId (profileBImportedId));
+
+        REQUIRE (mgrB.applyConfirmedLook (profileBImportedId).ok);
+        CHECK (mgrB.snapshot().activeId == profileBImportedId);
+        CHECK (ui::colour::accent == juce::Colour (0xFF62E2C3u));
+        CHECK (ui::colour::accentSoft == juce::Colour (0x3362E2C3u));
+    }
+
+    // 3. Simulate upgrade: fresh ThemeManager re-init over existing Profile A & Profile B dirs
+    {
+        auto settingsA2 = profileA.openSettings();
+        ThemeManager upgradedA (profileA.themesDir, settingsA2.get());
+        upgradedA.initialize();
+        const auto snapA = upgradedA.snapshot();
+        CHECK (countEntriesWithOrigin (snapA, ThemeManager::Origin::builtIn) == 14);
+        CHECK (countEntriesWithOrigin (snapA, ThemeManager::Origin::user) == 1);
+        CHECK (snapA.activeId == droppedId);
+        CHECK_FALSE (snapA.fallbackActive);
+        CHECK (settingsA2->getValue ("userPrefA") == "keep-profile-a");
+        const auto entryA = upgradedA.findEntry (droppedId);
+        REQUIRE (entryA.has_value());
+        CHECK (entryA->theme.name == "Midnight Mint Live Drop");
+        CHECK (entryA->theme.colours.at ("accentSoft") == 0x3362E2C3u);
+    }
+
+    {
+        auto settingsB2 = profileB.openSettings();
+        ThemeManager upgradedB (profileB.themesDir, settingsB2.get());
+        upgradedB.initialize();
+        const auto snapB = upgradedB.snapshot();
+        CHECK (countEntriesWithOrigin (snapB, ThemeManager::Origin::builtIn) == 14);
+        CHECK (countEntriesWithOrigin (snapB, ThemeManager::Origin::imported) == 1);
+        CHECK (snapB.activeId == profileBImportedId);
+        CHECK_FALSE (snapB.fallbackActive);
+        CHECK (settingsB2->getValue ("userPrefB") == "keep-profile-b");
+        const auto entryB = upgradedB.findEntry (profileBImportedId);
+        REQUIRE (entryB.has_value());
+        CHECK (entryB->theme.name == "Midnight Mint Live Drop");
+        CHECK (entryB->theme.colours.at ("accent") == 0xFF62E2C3u);
+    }
+
+    ui::applyLook ("studio-night");
+}
+
+TEST_CASE ("ADR-0196 Section 5 #4: Failed-pack default-skip, explicit valid-subset transaction, Replace confirmation, and legacy zero-overwrite",
+           "[themeManager][importReview][adr0196]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    IsolatedEnv env;
+    auto settings = env.openSettings();
+    ThemeManager mgr (env.themesDir, settings.get());
+    mgr.initialize();
+
+    // Build a 3-entry pack: 2 valid user themes + 1 invalid entry (fails mandatory contrast)
+    auto valid1 = makeValidUserTheme ("Valid Pack Look One", 0xFF62E2C3u, "Pack Author", { "pack", "one" });
+    auto valid2 = makeValidUserTheme ("Valid Pack Look Two", 0xFFFF9A4Du, "Pack Author", { "pack", "two" });
+    auto invalid3 = makeValidUserTheme ("Broken Contrast Look", 0xFF000000u, "Pack Author", { "broken" });
+    invalid3.colours["text"] = 0xFF000000u;   // black on black -> fails WCAG contrast
+
+    ThemePackDocument mixedPack;
+    mixedPack.name = "Mixed Pack";
+    mixedPack.description = "Two valid looks and one broken look";
+    mixedPack.creator = "Pack Author";
+    mixedPack.themes = { valid1, valid2, invalid3 };
+
+    const auto packFile = env.root.getChildFile ("mixed-failed-pack.mrthemes.json");
+    REQUIRE (packFile.replaceWithText (juce::String::fromUTF8 (serializeThemePackJson (mixedPack).c_str())));
+
+    // 1. Analyze failed pack: ALL entries MUST default to Skip (zero writes!)
+    auto rawPlan = mgr.analyzeImportFile (packFile);
+    CHECK (rawPlan.isPack == true);
+    CHECK (rawPlan.failedPackDefaultSkipped == true);
+    CHECK (rawPlan.hasAnyValid());
+    CHECK (rawPlan.hasAnyErrors());
+    REQUIRE (rawPlan.items.size() == 3u);
+    CHECK (rawPlan.items[0].conflict == ThemeManager::ImportPlanItem::ConflictKind::none);
+    CHECK (rawPlan.items[0].action == ThemeManager::ImportPlanItem::Action::skip);
+    CHECK (rawPlan.items[1].conflict == ThemeManager::ImportPlanItem::ConflictKind::none);
+    CHECK (rawPlan.items[1].action == ThemeManager::ImportPlanItem::Action::skip);
+    CHECK (rawPlan.items[2].conflict == ThemeManager::ImportPlanItem::ConflictKind::invalid);
+    CHECK (rawPlan.items[2].action == ThemeManager::ImportPlanItem::Action::skip);
+
+    // Committing default failed-pack plan writes ZERO files
+    const auto noopRes = mgr.commitImportPlan (rawPlan);
+    CHECK_FALSE (noopRes.ok);
+    CHECK (countEntriesWithOrigin (mgr.snapshot(), ThemeManager::Origin::imported) == 0);
+    CHECK_FALSE (mgr.findEntry (valid1.id).has_value());
+    CHECK_FALSE (mgr.findEntry (valid2.id).has_value());
+
+    // 2. Interactive ImportReviewDialog enforces safeguard until user explicitly clicks Select Valid Subset
+    ImportReviewDialog dlg (rawPlan);
+    dlg.setSize (ImportReviewDialog::defaultWidth, ImportReviewDialog::defaultHeight);
+    CHECK (dlg.isFailedPackSafeguardActive());
+    CHECK (dlg.selectedImportCount() == 0);
+    CHECK_FALSE (dlg.canConfirmImport());
+
+    // Invalid entry cannot be opted into importing
+    CHECK_FALSE (dlg.setItemAction (2, ThemeManager::ImportPlanItem::Action::importNew, false));
+    CHECK (dlg.currentPlan().items[2].action == ThemeManager::ImportPlanItem::Action::skip);
+
+    // Explicit valid-subset selection activates ONLY the 2 valid entries
+    const int selectedCount = dlg.selectValidSubset();
+    CHECK (selectedCount == 2);
+    CHECK (dlg.selectedImportCount() == 2);
+    CHECK (dlg.canConfirmImport());
+    CHECK (dlg.currentPlan().items[0].action == ThemeManager::ImportPlanItem::Action::importNew);
+    CHECK (dlg.currentPlan().items[1].action == ThemeManager::ImportPlanItem::Action::importNew);
+    CHECK (dlg.currentPlan().items[2].action == ThemeManager::ImportPlanItem::Action::skip);
+
+    // Confirm callback delivers edited plan and commits ONLY the 2 valid entries cleanly
+    ThemeManager::ImportPlan confirmedPlan;
+    bool confirmed = false;
+    dlg.onConfirm = [&] (ThemeManager::ImportPlan p) { confirmed = true; confirmedPlan = std::move (p); };
+    dlg.confirmImport();
+    REQUIRE (confirmed);
+
+    const auto commitRes = mgr.commitImportPlan (confirmedPlan);
+    REQUIRE (commitRes.ok);
+    CHECK (countEntriesWithOrigin (mgr.snapshot(), ThemeManager::Origin::imported) == 2);
+    CHECK (mgr.findEntry (valid1.id).has_value());
+    CHECK (mgr.findEntry (valid2.id).has_value());
+    CHECK_FALSE (mgr.findEntry (invalid3.id).has_value());
+
+    // 3. Static prepareFailedPackSubset helper also preserves invalid skip and selects valid subset
+    auto planHelper = rawPlan;
+    CHECK (ThemeManager::prepareFailedPackSubset (planHelper) == 2);
+    CHECK (planHelper.items[2].action == ThemeManager::ImportPlanItem::Action::skip);
+
+    // 4. Existing user ID with changed content defaults to keepBothNewId; Replace requires explicit confirmation
+    auto updatedValid1 = valid1;
+    updatedValid1.name = "Valid Pack Look One (Edited)";
+    updatedValid1.colours["accent"] = 0xFF3EE0FFu;
+    updatedValid1.colours["accentSoft"] = 0x333EE0FFu;
+    const auto conflictFile = env.root.getChildFile ("conflict-valid1.mrtheme.json");
+    REQUIRE (conflictFile.replaceWithText (juce::String::fromUTF8 (serializeThemeJson (updatedValid1).c_str())));
+
+    auto conflictPlan = mgr.analyzeImportFile (conflictFile);
+    REQUIRE (conflictPlan.items.size() == 1u);
+    CHECK (conflictPlan.items[0].conflict == ThemeManager::ImportPlanItem::ConflictKind::sameIdChangedContent);
+    CHECK (conflictPlan.items[0].action == ThemeManager::ImportPlanItem::Action::keepBothNewId);
+
+    ImportReviewDialog conflictDlg (conflictPlan);
+    CHECK (conflictDlg.canConfirmImport());
+    // Selecting replaceExisting WITHOUT confirmReplace blocks confirmation!
+    REQUIRE (conflictDlg.setItemAction (0, ThemeManager::ImportPlanItem::Action::replaceExisting, false));
+    CHECK (conflictDlg.hasUnconfirmedReplace());
+    CHECK_FALSE (conflictDlg.canConfirmImport());
+    // With explicit confirmReplace=true, Replace is allowed and commits cleanly
+    REQUIRE (conflictDlg.setItemAction (0, ThemeManager::ImportPlanItem::Action::replaceExisting, true));
+    CHECK_FALSE (conflictDlg.hasUnconfirmedReplace());
+    CHECK (conflictDlg.canConfirmImport());
+    REQUIRE (mgr.commitImportPlan (conflictDlg.currentPlan()).ok);
+    REQUIRE (mgr.findEntry (valid1.id).has_value());
+    CHECK (mgr.findEntry (valid1.id)->theme.name == "Valid Pack Look One (Edited)");
+
+    // 5. LooksView::applyImportReviewDecision rejects invalid actions on invalid rows & confirms replace flag
+    auto helperPlan = conflictPlan;
+    CHECK (LooksView::applyImportReviewDecision (helperPlan, 0, ThemeManager::ImportPlanItem::Action::replaceExisting, true));
+    CHECK (helperPlan.items[0].replaceConfirmed == true);
+    CHECK_FALSE (LooksView::applyImportReviewDecision (rawPlan, 2, ThemeManager::ImportPlanItem::Action::importNew, false));
+
+    // 6. Legacy reference file matching built-in factory Looks defaults to identicalToFactory + Skip (zero factory overwrites)
+    const auto factories = ui::factoryThemeDocuments();
+    std::ostringstream legacyJson;
+    legacyJson << "{\"format\":\"Mr Music Studio built-in Looks reference\",\"looks\":[";
+    for (size_t i = 0; i < 10u; ++i)
+    {
+        const auto& f = factories[i];
+        if (i > 0) legacyJson << ",";
+        legacyJson << "{\"id\":\"" << f.id << "\",\"name\":\"" << f.name
+                   << "\",\"mood\":\"" << f.description
+                   << "\",\"dark\":" << (f.dark ? "true" : "false")
+                   << ",\"editorialHeadings\":" << (f.editorialHeadings ? "true" : "false")
+                   << ",\"radius\":" << static_cast<int> (f.radius)
+                   << ",\"radiusSmall\":" << static_cast<int> (f.radiusSmall)
+                   << ",\"colours\":{";
+        const auto& toks = canonicalTokenNames();
+        for (size_t t = 0; t < toks.size(); ++t)
+        {
+            if (t > 0) legacyJson << ",";
+            const bool alpha = (std::string_view (toks[t]) == "accentSoft");
+            legacyJson << "\"" << toks[t] << "\":\"" << formatFileHex (f.colours.at (toks[t]), alpha) << "\"";
+        }
+        legacyJson << "}}";
+    }
+    legacyJson << "]}";
+
+    const auto legacyFile = env.root.getChildFile ("legacy-10-looks.json");
+    REQUIRE (legacyFile.replaceWithText (juce::String::fromUTF8 (legacyJson.str().c_str())));
+    const auto legacyPlan = mgr.analyzeImportFile (legacyFile);
+    CHECK (legacyPlan.isLegacyReference == true);
+    REQUIRE (legacyPlan.items.size() == 10u);
+    for (size_t i = 0; i < 10u; ++i)
+    {
+        CHECK (legacyPlan.items[i].conflict == ThemeManager::ImportPlanItem::ConflictKind::identicalToFactory);
+        CHECK (legacyPlan.items[i].action == ThemeManager::ImportPlanItem::Action::skip);
+        if (factories[i].id == "afterglow")
+        {
+            CHECK (legacyPlan.items[i].glowRestored == true);
+            CHECK (legacyPlan.items[i].theme->glow == true);
+        }
+    }
+    CHECK (countEntriesWithOrigin (mgr.snapshot(), ThemeManager::Origin::builtIn) == 14);
+}
+
+TEST_CASE ("ADR-0196 Section 6 Live Updates: Dirty-draft external-edit conflict bar (Compare, Reload, Save Local As New, Keep Local)",
+           "[themeManager][looksView][conflict][adr0196]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    IsolatedEnv env;
+    auto settings = env.openSettings();
+    ThemeManager mgr (env.themesDir, settings.get());
+    mgr.initialize();
+
+    auto activeDoc = makeValidUserTheme ("Studio Live Edit", 0xFF62E2C3u, "Original Author", { "live" });
+    REQUIRE (mgr.saveUserTheme (activeDoc, {}, true).ok);
+    const std::string activeId = activeDoc.id;
+
+    LooksView view (&mgr, settings.get());
+    view.setSize (LooksView::width, LooksView::height);
+    view.refresh();
+
+    // Open active Look in draft editor and dirty it locally
+    view.beginEditingLook (activeId);
+    CHECK_FALSE (view.hasUnsavedDraft());
+    CHECK_FALSE (view.hasExternalConflict());
+
+    view.setDraft ("Local Unsaved Mint", "#0B1517 #FF8FB1");
+    REQUIRE (view.hasUnsavedDraft());
+    REQUIRE (view.currentDraft().id == activeId);
+    const auto localDraftName = view.currentDraft().name;
+    const auto localDraftAccent = view.currentDraft().colours.at ("accent");
+
+    // 1. External edit on disk while draft is dirty -> triggers conflict bar without overwriting EITHER version
+    const auto activeFile = mgr.findEntry (activeId)->file;
+    auto extV1 = mgr.findEntry (activeId)->theme;
+    extV1.name = "External Disk V1";
+    extV1.colours["accent"] = 0xFFFF9A4Du;
+    extV1.colours["accentSoft"] = 0x33FF9A4Du;
+    REQUIRE (activeFile.replaceWithText (juce::String::fromUTF8 (serializeThemeJson (extV1).c_str())));
+
+    mgr.pollWatchedDirectory (true);
+    REQUIRE (view.hasExternalConflict());
+    REQUIRE (view.pendingExternalTheme().has_value());
+    // Neither local draft nor external file was overwritten!
+    CHECK (view.currentDraft().name == localDraftName);
+    CHECK (view.currentDraft().colours.at ("accent") == localDraftAccent);
+    CHECK (view.pendingExternalTheme()->name == "External Disk V1");
+    CHECK (view.pendingExternalTheme()->colours.at ("accent") == 0xFFFF9A4Du);
+
+    // Action A: Compare -> returns explicit field diffs without mutating draft or disk
+    const auto diffs = view.compareExternalConflictDiff();
+    CHECK_FALSE (diffs.empty());
+    bool mentionsNameOrAccent = false;
+    for (const auto& d : diffs)
+        if (d.find ("name") != std::string::npos || d.find ("accent") != std::string::npos)
+            mentionsNameOrAccent = true;
+    CHECK (mentionsNameOrAccent);
+    CHECK (view.hasExternalConflict());
+    CHECK (view.currentDraft().name == localDraftName);
+
+    // Action B: Reload External -> loads disk version into draft and clears conflict bar
+    REQUIRE (view.resolveExternalConflictReload());
+    CHECK_FALSE (view.hasExternalConflict());
+    CHECK (view.currentDraft().name == "External Disk V1");
+    CHECK (view.currentDraft().colours.at ("accent") == 0xFFFF9A4Du);
+
+    // 2. Dirty draft again, trigger External Disk V2 -> test Action C: Save Local As New
+    view.setDraft ("Local Fork Draft", "#16101A #FF8FB1");
+    REQUIRE (view.hasUnsavedDraft());
+
+    auto extV2 = extV1;
+    extV2.name = "External Disk V2";
+    extV2.colours["accent"] = 0xFF3EE0FFu;
+    extV2.colours["accentSoft"] = 0x333EE0FFu;
+    REQUIRE (activeFile.replaceWithText (juce::String::fromUTF8 (serializeThemeJson (extV2).c_str())));
+
+    mgr.pollWatchedDirectory (true);
+    REQUIRE (view.hasExternalConflict());
+
+    const auto saveAsRes = view.resolveExternalConflictSaveLocalAsNew();
+    REQUIRE (saveAsRes.ok);
+    CHECK (isUserThemeId (saveAsRes.id));
+    CHECK (saveAsRes.id != activeId);
+    CHECK_FALSE (view.hasExternalConflict());
+
+    // Both the external disk file (activeId) AND the newly saved local copy (saveAsRes.id) exist intact!
+    const auto savedFork = mgr.findEntry (saveAsRes.id);
+    REQUIRE (savedFork.has_value());
+    CHECK (savedFork->theme.name == "Local Fork Draft");
+    const auto diskParsed = parseThemeJson (activeFile.loadFileAsString().toStdString(), "disk.mrtheme.json");
+    REQUIRE (diskParsed.okWithContrast());
+    CHECK (diskParsed.theme->name == "External Disk V2");
+
+    // 3. Re-edit activeId, dirty it, trigger External Disk V3 -> test Action D: Keep Local + hash suppression
+    view.beginEditingLook (activeId);
+    view.setDraft ("Local Kept Draft", "#0B1517 #5FE3C0");
+    REQUIRE (view.hasUnsavedDraft());
+
+    auto extV3 = extV2;
+    extV3.name = "External Disk V3";
+    extV3.colours["accent"] = 0xFFFFD400u;
+    extV3.colours["accentSoft"] = 0x33FFD400u;
+    REQUIRE (activeFile.replaceWithText (juce::String::fromUTF8 (serializeThemeJson (extV3).c_str())));
+
+    mgr.pollWatchedDirectory (true);
+    REQUIRE (view.hasExternalConflict());
+    REQUIRE (view.resolveExternalConflictKeepLocal());
+    CHECK_FALSE (view.hasExternalConflict());
+    CHECK (view.hasUnsavedDraft());
+    CHECK (view.currentDraft().name == "Local Kept Draft");
+
+    // Polling again with the SAME external file hash MUST NOT re-trigger the conflict bar
+    mgr.pollWatchedDirectory (true);
+    CHECK_FALSE (view.hasExternalConflict());
+
+    ui::applyLook ("studio-night");
+}
+
+TEST_CASE ("TM-06 / ADR-0196 Section 5 #4: On-disk multi-file import recovery journal crash replay on initialize()",
+           "[themeManager][tm06][journal][adr0196]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    IsolatedEnv env;
+
+    std::string existingId;
+    std::string existingOriginalJson;
+    std::string partialNewId;
+
+    // 1. Create a valid existing user Look, then simulate a mid-batch crash during multi-file import commit
+    {
+        auto settings = env.openSettings();
+        ThemeManager mgr (env.themesDir, settings.get());
+        mgr.initialize();
+
+        auto existingDoc = makeValidUserTheme ("Original User Look", 0xFF62E2C3u, "Original Owner", { "orig" });
+        REQUIRE (mgr.saveUserTheme (existingDoc, {}, true).ok);
+        existingId = existingDoc.id;
+
+        const auto existingFile = mgr.findEntry (existingId)->file;
+        REQUIRE (existingFile.existsAsFile());
+        existingOriginalJson = existingFile.loadFileAsString().toStdString();
+
+        // Back up original file into Themes/Backups/<id>.import-bak.mrtheme.json (as commitImportPlan does)
+        const auto backupFile = mgr.backupsDir().getChildFile (juce::String::fromUTF8 (existingId.c_str()) + ".import-bak.mrtheme.json");
+        REQUIRE (existingFile.copyFileTo (backupFile));
+
+        // Simulate partially overwritten existing file on disk
+        auto halfReplaced = existingDoc;
+        halfReplaced.name = "Corrupted Partial Overwrite";
+        halfReplaced.colours["accent"] = 0xFFFF5A5Fu;
+        halfReplaced.colours["accentSoft"] = 0x33FF5A5Fu;
+        REQUIRE (existingFile.replaceWithText (juce::String::fromUTF8 (serializeThemeJson (halfReplaced).c_str())));
+
+        // Simulate a partially committed new file + stray staged file left behind by a crash
+        auto partialNewDoc = makeValidUserTheme ("Partial Uncommitted Look", 0xFFFF9A4Du, "Crash Batch", { "partial" });
+        partialNewId = partialNewDoc.id;
+        const auto partialTarget = mgr.userThemesDir().getChildFile (juce::String::fromUTF8 (partialNewId.c_str()) + ".mrtheme.json");
+        const auto strayStaged = mgr.stagingDir().getChildFile (juce::String::fromUTF8 (partialNewId.c_str()) + ".staged.mrtheme.json");
+        const auto partialJson = serializeThemeJson (partialNewDoc);
+        REQUIRE (partialTarget.replaceWithText (juce::String::fromUTF8 (partialJson.c_str())));
+        REQUIRE (strayStaged.replaceWithText (juce::String::fromUTF8 (partialJson.c_str())));
+
+        // Plant realistic Themes/Staging/import-journal.json matching commitImportPlan() format
+        auto rootObj = std::make_unique<juce::DynamicObject>();
+        rootObj->setProperty ("format", "mr-music-studio.import-journal");
+        rootObj->setProperty ("schemaVersion", 1);
+        juce::Array<juce::var> jEntries;
+        {
+            auto e1 = std::make_unique<juce::DynamicObject>();
+            e1->setProperty ("id", juce::String::fromUTF8 (existingId.c_str()));
+            e1->setProperty ("stagedPath", mgr.stagingDir().getChildFile (juce::String::fromUTF8 (existingId.c_str()) + ".staged.mrtheme.json").getFullPathName());
+            e1->setProperty ("targetPath", existingFile.getFullPathName());
+            e1->setProperty ("backupPath", backupFile.getFullPathName());
+            e1->setProperty ("hadExisting", true);
+            jEntries.add (juce::var (e1.release()));
+        }
+        {
+            auto e2 = std::make_unique<juce::DynamicObject>();
+            e2->setProperty ("id", juce::String::fromUTF8 (partialNewId.c_str()));
+            e2->setProperty ("stagedPath", strayStaged.getFullPathName());
+            e2->setProperty ("targetPath", partialTarget.getFullPathName());
+            e2->setProperty ("backupPath", juce::String());
+            e2->setProperty ("hadExisting", false);
+            jEntries.add (juce::var (e2.release()));
+        }
+        rootObj->setProperty ("entries", jEntries);
+        const auto journalJson = juce::JSON::toString (juce::var (rootObj.release()), false);
+        REQUIRE (mgr.importJournalFile().replaceWithText (journalJson));
+        REQUIRE (mgr.importJournalFile().existsAsFile());
+    }
+
+    // 2. Restart ThemeManager::initialize() -> automatically replays recoverInterruptedImportJournal()
+    {
+        auto settings = env.openSettings();
+        ThemeManager recovered (env.themesDir, settings.get());
+        recovered.initialize();
+
+        // Journal cleared, stray staged file deleted, partially committed new file removed!
+        CHECK_FALSE (recovered.importJournalFile().existsAsFile());
+        CHECK_FALSE (recovered.userThemesDir().getChildFile (juce::String::fromUTF8 (partialNewId.c_str()) + ".mrtheme.json").existsAsFile());
+        CHECK_FALSE (recovered.stagingDir().getChildFile (juce::String::fromUTF8 (partialNewId.c_str()) + ".staged.mrtheme.json").existsAsFile());
+        CHECK_FALSE (recovered.findEntry (partialNewId).has_value());
+
+        // Original user Look is restored verbatim on disk and in the catalog!
+        const auto restoredEntry = recovered.findEntry (existingId);
+        REQUIRE (restoredEntry.has_value());
+        CHECK (restoredEntry->status == ThemeManager::EntryStatus::ok);
+        CHECK (restoredEntry->theme.name == "Original User Look");
+        CHECK (restoredEntry->theme.colours.at ("accent") == 0xFF62E2C3u);
+        CHECK (restoredEntry->file.loadFileAsString().toStdString() == existingOriginalJson);
+
+        // Active selection preserved cleanly with recovery note recorded and zero corrupt entries
+        const auto snap = recovered.snapshot();
+        CHECK (snap.activeId == existingId);
+        CHECK_FALSE (snap.fallbackActive);
+        CHECK (snap.lastError.containsIgnoreCase ("Recovered"));
+        CHECK (countEntriesWithOrigin (snap, ThemeManager::Origin::builtIn) == 14);
+        CHECK (countEntriesWithOrigin (snap, ThemeManager::Origin::user) == 1);
+
+        // Idempotent: calling recoverInterruptedImportJournal() again returns false
+        CHECK_FALSE (recovered.recoverInterruptedImportJournal());
+    }
+
+    ui::applyLook ("studio-night");
 }

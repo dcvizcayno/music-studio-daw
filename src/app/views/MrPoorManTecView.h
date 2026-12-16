@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrPoorManTec.h>
 
@@ -22,13 +23,13 @@ namespace ms::app
         MrPoorManTecView (Studio&, model::Id effectId);
         ~MrPoorManTecView() override;
 
-        static constexpr int baseWidth = 640;
-        static constexpr int baseHeight = 310;
+        static constexpr int baseWidth = PluginChrome::standardWidth;
+        static constexpr int baseHeight = PluginChrome::standardHeight;
         static constexpr float minScale = 0.5f;
         static constexpr float maxScale = 2.0f;
         static constexpr float defaultScale = 1.0f;
 
-        [[nodiscard]] static float clampScale (float s) noexcept { return juce::jlimit (minScale, maxScale, std::isfinite (s) ? s : defaultScale); }
+        [[nodiscard]] static float clampScale (float s) noexcept { return PluginChrome::clampScale (s); }
         [[nodiscard]] static float loadDefaultScale();
         static void saveDefaultScale (float scale);
         static void resetDefaultScale();
@@ -47,7 +48,6 @@ namespace ms::app
         void mouseDown (const juce::MouseEvent&) override;
 
     private:
-        struct ResizeHandle;
         struct RedBypassButton;
 
         void projectChanged() override;
@@ -56,31 +56,25 @@ namespace ms::app
         [[nodiscard]] int channel() const;
         void edit (const std::function<void (model::Effect&)>&, bool checkpoint);
         void wireKnob (ui::Knob&, const char* paramId);
-        void showScaleMenu (juce::Point<int> screenPoint);
 
         Studio& studio;
         model::Id effectId;
+        std::unique_ptr<PluginChrome> chrome;
 
         bool bypassed = false;
-        bool draggingScale = false;
-        float liveDragScale = 1.0f;
-
-        ui::PillToggle powerButton { "ACTIVE", ui::colour::success };
-        juce::TextButton presetsButton { "Presets" };
 
         ui::Knob lfBoostKnob { 0.0, 10.0, 0.0, ui::colour::accent };
-        ui::Knob lfAttenKnob { 0.0, 10.0, 0.0, ui::colour::warning };
-        ui::Knob lfFreqKnob  { 0.0, 5.0,  3.0, ui::colour::textDim };
+        ui::Knob lfAttenKnob { 0.0, 10.0, 0.0, ui::colour::accent };
+        ui::Knob lfFreqKnob  { 0.0, 5.0,  3.0, ui::colour::accent };
 
-        ui::Knob tpDriveKnob { 0.0, 12.0, 0.0, ui::colour::warning };
-        ui::Knob outputKnob  { -24.0, 12.0, 0.0, ui::colour::success };
+        ui::Knob tpDriveKnob { 0.0, 12.0, 0.0, ui::colour::accent };
+        ui::Knob outputKnob  { -24.0, 12.0, 0.0, ui::colour::accent };
 
         ui::Knob hfBoostKnob { 0.0, 10.0, 0.0, ui::colour::accent };
-        ui::Knob hfAttenKnob { 0.0, 10.0, 0.0, ui::colour::warning };
-        ui::Knob hfFreqKnob  { 0.0, 6.0,  4.0, ui::colour::textDim };
+        ui::Knob hfAttenKnob { 0.0, 10.0, 0.0, ui::colour::accent };
+        ui::Knob hfFreqKnob  { 0.0, 6.0,  4.0, ui::colour::accent };
 
         std::unique_ptr<RedBypassButton> redBypassButton;
-        std::unique_ptr<ResizeHandle> resizeHandle;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrPoorManTecView)
     };

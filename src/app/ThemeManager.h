@@ -84,6 +84,7 @@ namespace ms::app
             std::string existingId;
             std::string diffSummary;
             bool glowRestored = false;
+            bool replaceConfirmed = false;
         };
 
         struct ImportPlan
@@ -91,6 +92,7 @@ namespace ms::app
             juce::File sourceFile;
             bool isPack = false;
             bool isLegacyReference = false;
+            bool failedPackDefaultSkipped = false;
             std::vector<ImportPlanItem> items;
             std::vector<model::theme::FieldError> topLevelErrors;
 
@@ -147,6 +149,7 @@ namespace ms::app
         [[nodiscard]] juce::File backupsDir() const { return rootDir.getChildFile ("Backups"); }
         [[nodiscard]] juce::File trashDir() const { return rootDir.getChildFile ("Trash"); }
         [[nodiscard]] juce::File stagingDir() const { return rootDir.getChildFile ("Staging"); }
+        [[nodiscard]] juce::File importJournalFile() const { return stagingDir().getChildFile ("import-journal.json"); }
         [[nodiscard]] juce::File indexFile() const { return rootDir.getChildFile ("index.json"); }
 
         /** Verifies that `target` resolves canonically inside `managedDir` without symlink escape. */
@@ -193,10 +196,24 @@ namespace ms::app
         /** Repairs an invalid legacy `customLook` string into a valid user Look file. */
         OperationResult repairLegacyCustomLook (const juce::String& name, const juce::String& codes, bool applyNow = false);
 
-        /** Analyzes a single `.mrtheme.json`, pack `.mrthemes.json`, or legacy reference file for review. */
+        /** Analyzes a single `.mrtheme.json`, pack `.mrthemes.json`, or legacy reference file for review.
+            When a multi-entry pack contains any invalid entry, defaults all entries to `skip` and sets
+            `failedPackDefaultSkipped = true` until the user explicitly selects the valid subset. */
         [[nodiscard]] ImportPlan analyzeImportFile (const juce::File& file) const;
-        /** Commits user-approved import items using Staging + verification + rollback journal. */
+        /** Explicitly opts into importing the valid subset of a failed pack as a separate confirmed
+            transaction. Keeps invalid entries locked to `skip` and returns the count selected to import. */
+        static int prepareFailedPackSubset (ImportPlan& plan);
+        /** Commits user-approved import items using Staging + verification + on-disk rollback journal. */
         OperationResult commitImportPlan (const ImportPlan& plan);
+        /** Replays and cleans up any interrupted `Themes/Staging/import-journal.json` on startup or tests:
+            restores backed-up existing files, removes partially committed new files, deletes the journal,
+            records a recovery note in `state.lastError`, and rescans cleanly. Returns true if recovered. */
+        bool recoverInterruptedImportJournal();
+        /** Suppresses repeat external-edit prompts for one exact file hash (persisted in `index.json`). */
+        void suppressExternalHash (const std::string& fileHash);
+        /** Returns human-readable field/style/token differences between two ThemeDocuments. */
+        [[nodiscard]] static std::vector<std::string> describeDocumentDiff (const model::theme::ThemeDocument& base,
+                                                                            const model::theme::ThemeDocument& updated);
 
         /** Exports one Look (factory Looks get a fresh `user.<uuid>` portable copy ID). */
         OperationResult exportSingleTheme (const std::string& id, const juce::File& destFile) const;

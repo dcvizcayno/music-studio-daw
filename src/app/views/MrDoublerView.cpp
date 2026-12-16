@@ -1,5 +1,4 @@
 #include "MrDoublerView.h"
-#include "EffectPresetView.h"
 
 #include "../SetupSettings.h"
 
@@ -12,6 +11,10 @@ namespace ms::app
 
     namespace
     {
+        constexpr int legacyBodyW = 560;
+        constexpr int legacyTotalH = 240;
+        constexpr int legacyHeaderH = 32;
+
         juce::Rectangle<int> scaledRect (float ox, float oy, float s, float x, float y, float w, float h)
         {
             return { juce::roundToInt (ox + x * s), juce::roundToInt (oy + y * s),
@@ -34,78 +37,6 @@ namespace ms::app
             return (v > 0 ? "+" : "") + juce::String (v) + " ct";
         }
     }
-
-    // -----------------------------------------------------------------------------------------
-    struct MrDoublerView::ResizeHandle final : public juce::Component, public juce::SettableTooltipClient
-    {
-        explicit ResizeHandle (MrDoublerView& o) : owner (o)
-        {
-            setTooltip ("Drag to resize (50% - 200%). Double-click resets to 100%. Right-click for zoom menu.");
-            setMouseCursor (juce::MouseCursor::BottomRightCornerResizeCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            const auto r = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim.withAlpha (0.65f));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
-        void mouseExit (const juce::MouseEvent&) override { hovering = false; repaint(); }
-
-        void mouseDown (const juce::MouseEvent& e) override
-        {
-            if (e.mods.isPopupMenu())
-            {
-                owner.showScaleMenu (e.getScreenPosition());
-                return;
-            }
-            dragging = true;
-            startScale = owner.currentScale();
-            startScreen = e.getScreenPosition();
-            owner.draggingScale = true;
-            owner.liveDragScale = startScale;
-            owner.repaint();
-        }
-
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            if (! dragging)
-                return;
-            const auto delta = e.getScreenPosition() - startScreen;
-            const float dx = static_cast<float> (delta.x) / static_cast<float> (MrDoublerView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrDoublerView::baseHeight);
-            const float next = MrDoublerView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
-            owner.liveDragScale = next;
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (next);
-            owner.repaint();
-        }
-
-        void mouseUp (const juce::MouseEvent&) override
-        {
-            dragging = false;
-            owner.draggingScale = false;
-            owner.repaint();
-        }
-
-        void mouseDoubleClick (const juce::MouseEvent&) override
-        {
-            if (owner.onScaleRequested)
-                owner.onScaleRequested (MrDoublerView::defaultScale);
-        }
-
-        MrDoublerView& owner;
-        bool hovering = false;
-        bool dragging = false;
-        float startScale = 1.0f;
-        juce::Point<int> startScreen;
-    };
 
     // -----------------------------------------------------------------------------------------
     float MrDoublerView::loadDefaultScale()
@@ -134,15 +65,6 @@ namespace ms::app
     {
         setOpaque (true);
         setWantsKeyboardFocus (true);
-
-        powerButton.setClickingTogglesState (false);
-        powerButton.setTooltip ("Toggle Mr Doubler active or bypassed");
-        powerButton.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
-        addAndMakeVisible (powerButton);
-
-        presetsButton.setTooltip ("Browse Mr Doubler presets or save your own");
-        presetsButton.onClick = [this] { EffectPresetView::open (studio, effectId, presetsButton); };
-        addAndMakeVisible (presetsButton);
 
         monoCheckButton.setClickingTogglesState (false);
         monoCheckButton.setTooltip ("Fold output to mono to audition phase compatibility");
@@ -173,8 +95,11 @@ namespace ms::app
         wireKnob (widthKnob,  "width");
         wireKnob (blendKnob,  "blend");
 
-        resizeHandle = std::make_unique<ResizeHandle> (*this);
-        addAndMakeVisible (*resizeHandle);
+        chrome = std::make_unique<PluginChrome> (*this, studio, effectId, dsp::EffectType::mrDoubler, baseWidth, baseHeight);
+        chrome->onScaleRequested = [this] (float next) { if (onScaleRequested) onScaleRequested (next); };
+        chrome->onSaveDefaultScale = [] (float next) { MrDoublerView::saveDefaultScale (next); };
+        chrome->onResetDefaultScale = [] { MrDoublerView::resetDefaultScale(); };
+        chrome->attachToHost();
 
         studio.addListener (this);
         refresh();
@@ -249,8 +174,8 @@ namespace ms::app
         };
 
         bypassed = e->bypassed;
-        powerButton.setToggleState (! bypassed, juce::dontSendNotification);
-        powerButton.setButtonText (bypassed ? "BYPASSED" : "ACTIVE");
+        if (chrome != nullptr)
+            chrome->refreshFromModel();
 
         auto setIdle = [&] (ui::Knob& k, const char* id, float def)
         {
@@ -276,6 +201,8 @@ namespace ms::app
 
     void MrDoublerView::timerCallback()
     {
+        if (chrome != nullptr)
+            chrome->syncAutomatedValues();
         if (const int ch = channel(); ch >= 0)
         {
             bool changed = false;
@@ -302,75 +229,29 @@ namespace ms::app
         }
     }
 
-    void MrDoublerView::showScaleMenu (juce::Point<int> screenPoint)
-    {
-        juce::PopupMenu menu;
-        const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
-        {
-            const int id = juce::roundToInt (pct * 100.0f);
-            menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
-        }
-        menu.addSeparator();
-        menu.addItem (1001, "Set current size as default for Mr Doubler");
-        menu.addItem (1002, "Reset Mr Doubler default size (100%)");
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPoint.x, screenPoint.y, 1, 1 }),
-                            [safe = juce::Component::SafePointer<MrDoublerView> (this)] (int result)
-                            {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1001)
-                                    MrDoublerView::saveDefaultScale (safe->currentScale());
-                                else if (result == 1002)
-                                {
-                                    MrDoublerView::resetDefaultScale();
-                                    if (safe->onScaleRequested)
-                                        safe->onScaleRequested (MrDoublerView::defaultScale);
-                                }
-                                else if (result >= 50 && result <= 200 && safe->onScaleRequested)
-                                    safe->onScaleRequested (static_cast<float> (result) / 100.0f);
-                            });
-    }
-
     void MrDoublerView::mouseDown (const juce::MouseEvent& e)
     {
-        if (e.mods.isPopupMenu())
-            showScaleMenu (e.getScreenPosition());
+        if (e.mods.isPopupMenu() && chrome != nullptr)
+            chrome->showZoomMenu (e.getScreenPosition());
     }
 
     void MrDoublerView::paint (juce::Graphics& g)
     {
-        g.fillAll (colour::panel);
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->paint (g, getLocalBounds(), cs, true);
 
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
         const float dimAlpha = bypassed ? 0.45f : 1.0f;
-
-        // Top header bar
-        g.setColour (colour::raised);
-        g.fillRect (scaledRectF (ox, oy, s, 0.0f, 0.0f, static_cast<float> (baseWidth), 32.0f));
-        g.setColour (colour::hairline);
-        g.drawHorizontalLine (juce::roundToInt (oy + 32.0f * s), ox, ox + drawW);
-
-        g.setColour (colour::text);
-        g.setFont (font (std::max (8.0f, 13.0f * s), Weight::semibold));
-        g.drawFittedText ("Mr Doubler", scaledRect (ox, oy, s, 14.0f, 6.0f, 92.0f, 20.0f), juce::Justification::centredLeft, 1, 0.75f);
-
-        g.setColour (colour::textFaint);
-        g.setFont (font (std::max (7.0f, 10.0f * s)));
-        g.drawFittedText ("Dual-Voice Vocal Doubler" + middot() + "Stable Center",
-                          scaledRect (ox, oy, s, 106.0f, 7.0f, 278.0f, 18.0f), juce::Justification::centredLeft, 1, 0.7f);
 
         // Stereo Field Visualizer Card
         auto stageCard = scaledRectF (ox, oy, s, 14.0f, 42.0f, 532.0f, 62.0f);
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (stageCard, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (stageCard, size::radius * s, 1.0f);
+        PluginChrome::paintDeckCard (g, stageCard, cs);
 
         const float centerX = ox + 280.0f * s;
         const float centerY = oy + 73.0f * s;
@@ -417,10 +298,7 @@ namespace ms::app
 
         // Bottom 8-Knob Card
         auto ctrlCard = scaledRectF (ox, oy, s, 14.0f, 114.0f, 532.0f, 112.0f);
-        g.setColour (colour::raised);
-        g.fillRoundedRectangle (ctrlCard, size::radius * s);
-        g.setColour (colour::hairline);
-        g.drawRoundedRectangle (ctrlCard, size::radius * s, 1.0f);
+        PluginChrome::paintDeckCard (g, ctrlCard, cs);
 
         auto drawK = [&] (float cx, const juce::String& lbl, const juce::String& val)
         {
@@ -428,9 +306,7 @@ namespace ms::app
             g.setFont (font (std::max (6.0f, 9.0f * s), Weight::semibold));
             g.drawFittedText (lbl, scaledRect (ox, oy, s, cx - 32.0f, 123.0f, 64.0f, 14.0f), juce::Justification::centred, 1, 0.7f);
 
-            g.setColour (colour::text.withMultipliedAlpha (dimAlpha));
-            g.setFont (monoFont (std::max (6.5f, 9.5f * s)));
-            g.drawFittedText (val, scaledRect (ox, oy, s, cx - 32.0f, 198.0f, 64.0f, 16.0f), juce::Justification::centred, 1, 0.7f);
+            PluginChrome::paintKnobReadout (g, scaledRect (ox, oy, s, cx - 31.0f, 197.0f, 62.0f, 19.0f), val, cs * 0.92f);
         };
 
         const double hpf = wetHpfKnob.getValue();
@@ -442,29 +318,21 @@ namespace ms::app
         drawK (382.0f, "WET HPF", hpf <= 20.5 ? "Off" : (juce::String (juce::roundToInt (hpf)) + " Hz"));
         drawK (444.0f, "WIDTH",   juce::String (juce::roundToInt (widthKnob.getValue() * 100.0)) + "%");
         drawK (506.0f, "BLEND",   juce::String (juce::roundToInt (blendKnob.getValue() * 100.0)) + "%");
-
-        if (draggingScale)
-        {
-            auto badge = scaledRectF (ox, oy, s, 248.0f, 7.0f, 64.0f, 18.0f);
-            g.setColour (colour::accent);
-            g.fillRoundedRectangle (badge, size::radiusSmall * s);
-            g.setColour (colour::onAccent);
-            g.setFont (monoFont (std::max (7.5f, 10.5f * s)));
-            g.drawFittedText (juce::String (juce::roundToInt (liveDragScale * 100.0f)) + "%",
-                              badge.toNearestInt(), juce::Justification::centred, 1);
-        }
     }
 
     void MrDoublerView::resized()
     {
-        const float s = currentScale();
-        const float drawW = static_cast<float> (baseWidth) * s;
-        const float drawH = static_cast<float> (baseHeight) * s;
-        const float ox = (static_cast<float> (getWidth()) - drawW) * 0.5f;
-        const float oy = (static_cast<float> (getHeight()) - drawH) * 0.5f;
+        const float cs = currentScale();
+        if (chrome != nullptr)
+            chrome->layout (getLocalBounds(), cs);
 
-        presetsButton.setBounds (scaledRect (ox, oy, s, 404.0f, 6.0f, 62.0f, 20.0f));
-        powerButton.setBounds (scaledRect (ox, oy, s, 474.0f, 6.0f, 74.0f, 20.0f));
+        const auto bf = chrome != nullptr
+            ? chrome->computeBodyFrame (getLocalBounds(), cs, legacyBodyW, legacyTotalH, legacyHeaderH)
+            : PluginChrome::BodyFrame { cs, 0.0f, 0.0f, getLocalBounds() };
+        const float s = bf.scale;
+        const float ox = bf.ox;
+        const float oy = bf.oy;
+
         monoCheckButton.setBounds (scaledRect (ox, oy, s, 454.0f, 47.0f, 84.0f, 20.0f));
 
         auto place = [&] (ui::Knob& k, float cx, float sz)
@@ -479,8 +347,5 @@ namespace ms::app
         place (wetHpfKnob, 382.0f, 42.0f);
         place (widthKnob,  444.0f, 42.0f);
         place (blendKnob,  506.0f, 44.0f);
-
-        const int grip = std::max (14, juce::roundToInt (18.0f * s));
-        resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
     }
 }
