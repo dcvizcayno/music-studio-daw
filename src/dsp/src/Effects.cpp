@@ -4,6 +4,7 @@
 #include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/MrCompero.h>
 #include <ms/dsp/MrBritie.h>
+#include <ms/dsp/MrMachinist.h>
 #include <ms/dsp/MrOss.h>
 #include <ms/dsp/MrDenoise.h>
 #include <ms/dsp/MrDoubler.h>
@@ -1277,6 +1278,7 @@ namespace ms::dsp
             case EffectType::mrSpectralDelay: return "mrSpectralDelay";
             case EffectType::mrGranular: return "mrGranular";
             case EffectType::mrBritie:   return "mrBritie";
+            case EffectType::mrMachinist: return "mrMachinist";
         }
         return "eq";
     }
@@ -1327,6 +1329,7 @@ namespace ms::dsp
             case EffectType::mrSpectralDelay: return "Mr Spectral Delay";
             case EffectType::mrGranular: return "Mr Granular";
             case EffectType::mrBritie:   return "Mr Britie";
+            case EffectType::mrMachinist: return "Mr Machinist";
         }
         return "Mr EQ";
     }
@@ -1377,6 +1380,7 @@ namespace ms::dsp
             case EffectType::mrSpectralDelay: return "Zero-latency 3-region multiband spectral delay with independent Low, Mid and High delay times (ms or tempo sync), bounded feedback, region gain, smooth glide and tail policy.";
             case EffectType::mrGranular: return "Bounded-memory live granular texture cloud with Capture Hold, persisted held buffer, deterministic random seed, pitch, grain size, density, position and stereo spread.";
             case EffectType::mrBritie:   return "Classic British channel strip and dynamics: switchable front-end preamp and filters, 3-band console EQ, stereo-linked compressor and limiter with 3-band sidechain EQ, external key, parallel mix and per-stage 4x oversampling.";
+            case EffectType::mrMachinist: return "Vintage tube-driven tape machine with level-matched input, 7.5/15 IPS, linked wow/flutter, calibrated hiss, and bias";
         }
         return "";
     }
@@ -1392,6 +1396,8 @@ namespace ms::dsp
             return EffectType::mrOss;
         if (s == "mr_britie" || s == "native:mr_britie")
             return EffectType::mrBritie;
+        if (s == "mr_machinist" || s == "native:mr_machinist")
+            return EffectType::mrMachinist;
         return std::nullopt;
     }
 
@@ -1447,6 +1453,7 @@ namespace ms::dsp
             case EffectType::mrSpectralDelay: return spectralDelay::specs();
             case EffectType::mrGranular: return granular::specs();
             case EffectType::mrBritie:   return mrBritie::specs();
+            case EffectType::mrMachinist: return mrMachinist::specs();
         }
         return eqSpecs;
     }
@@ -1549,6 +1556,7 @@ namespace ms::dsp
             case EffectType::mrSpectralDelay: return spectralDelay::create();
             case EffectType::mrGranular: return granular::create();
             case EffectType::mrBritie:   return mrBritie::create();
+            case EffectType::mrMachinist: return mrMachinist::create();
         }
         return nullptr;
     }

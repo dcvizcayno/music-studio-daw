@@ -1,0 +1,69 @@
+{
+  "id": "mr-machinist",
+  "title": "Mr Machinist: vintage tube-driven tape machine",
+  "summary": "A tube stage feeding a tape machine in one insert. Walkthroughs for keeping a lead intimate, giving a kick weight, keeping a piano in tune, removing hiss from a stem, and how it differs from Mr Tape.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "controls",
+      "title": "The seven controls and the I/O switch",
+      "body": "Audio passes through a tube stage and then a tape machine. INPUT (-24 to +24 dB) sets how hard the signal hits the machine, and it is compensated before the hiss is added, so INPUT mostly changes colour rather than the output level. DRIVE (0 to 10) sets the tube operating point and the tape saturation; 0 is the cleanest setting. OUTPUT (-24 to +24 dB) is a clean digital trim after everything else. IPS chooses the tape speed, 7.5 or 15 (default 15). W/F sets wow and flutter from 0% to 100%. NOISE sets the hiss floor from Off to -40 dBFS in 82 steps. BIAS runs from -100% to +100%. The I/O switch is the host bypass: I means Active and O means Bypassed, and your settings are kept either way.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Everything starts neutral: DRIVE 0, W/F 0%, NOISE Off, BIAS 0%, INPUT and OUTPUT at 0 dB."
+    },
+    {
+      "id": "vs-mr-tape",
+      "title": "How Mr Machinist differs from Mr Tape",
+      "body": "Mr Machinist is a separate effect with its own sound, controls and presets. Mr Tape is unchanged, so every song that already uses it loads and sounds exactly as before. Reach for Mr Machinist when you want a tube stage in front of the tape, the 7.5 and 15 IPS pair, a hiss floor you can switch fully off, and level-matching with INPUT and OUTPUT. Keep Mr Tape for older songs, for 30 IPS, and for parallel mix workflows built around it. You can put both in a chain and compare them at matched level.",
+      "showMe": "",
+      "check": "manual"
+    },
+    {
+      "id": "intimate-lead",
+      "title": "Walkthrough: keep a lead intimate",
+      "body": "Insert Mr Machinist on the lead vocal and leave IPS at 15. Raise DRIVE gently, to about 2 or 3, so the tube and tape add a little closeness and smoothness without an obvious effect. Raise INPUT by a few dB to lean into the machine; because INPUT is compensated, the level should stay close. Keep NOISE on Off so the quiet moments stay clean. Flip the I/O switch to O and back while you listen, and use OUTPUT until both states are equally loud, so you judge the sound and not the volume. If the vocal starts to sound dull or crunchy, lower DRIVE first.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Compare at matched level: louder almost always sounds better."
+    },
+    {
+      "id": "kick-weight",
+      "title": "Walkthrough: give a kick weight",
+      "body": "Insert Mr Machinist on the kick and set IPS to 7.5. The slower speed adds a low-frequency bump around 55 Hz, which gives the kick more body. Use a moderate INPUT, around +3 to +6 dB, and a moderate DRIVE, around 3 to 5, so the weight comes with a little tube and tape compression on the hit. Match levels with OUTPUT while switching I/O between I and O, so the extra weight is not just extra volume. If the low end turns boomy against the bass, lower DRIVE or switch back to 15 IPS.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Check the kick together with the bass, not on its own."
+    },
+    {
+      "id": "piano-in-tune",
+      "title": "Walkthrough: keep a piano in tune",
+      "body": "Wow and flutter are small pitch and speed wobbles, like a real tape transport. Set W/F to 0% and the machine has no pitch movement at all, so a sustained piano chord keeps its exact pitch from the first note to the last tail. That is the setting to use for pianos, organs, pads and anything else that must stay precisely in tune. Raise W/F slowly when you want a sound that drifts and sways, such as an old record or a lo-fi loop, and switch it back to 0% for anything that must stay steady. You can still use DRIVE, IPS and BIAS for colour while W/F stays at 0%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "To hear the difference, hold one long chord and toggle W/F between 0% and a high value."
+    },
+    {
+      "id": "remove-hiss",
+      "title": "Walkthrough: remove hiss from a stem",
+      "body": "The NOISE control adds a tape hiss floor. To remove it from a stem, turn NOISE all the way down until it reads Off. That is the distinct lowest position: no hiss is added at all. The next step up is -120 dBFS, and that is not off. It is a hiss floor that is switched on at a very low level, so use Off whenever you want none. Turn NOISE up from Off only when you want the hiss as part of the sound. Mr Machinist adds hiss; it does not remove hiss that is already recorded in your audio.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Off is the very first position, below -120 dBFS."
+    },
+    {
+      "id": "level-matching",
+      "title": "Level matching, latency and bypass",
+      "body": "OUTPUT is a clean linear trim after the machine, with no added colour, so it is the right control for matching the loudness of Active and Bypassed. Mr Machinist reports its latency to the host, which compensates for it, so tracks stay aligned and bypassing does not shift timing. The I/O switch is the standard host bypass for the whole insert and never changes your sound settings. BIAS is a fine tone and saturation adjustment from -100% to +100%; start at 0% and touch it only after DRIVE and IPS are set.",
+      "showMe": "",
+      "check": "manual"
+    },
+    {
+      "id": "troubleshoot-size",
+      "title": "Troubleshooting: sizing the window and saving a default",
+      "body": "Mr Machinist opens as a wide, shallow rack. Drag the handle at the bottom right to resize between 50% and 200%. Double-click that handle to return only the current window to 100%; this does not change your saved default. To make the current size the starting size for future windows, open the Size menu and choose Save as Default. To forget the saved size, choose Reset Default Size in the same menu. Below 75% the layout switches to a compact arrangement so every control stays readable.",
+      "showMe": "",
+      "check": "manual"
+    }
+  ]
+}

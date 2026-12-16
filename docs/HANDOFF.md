@@ -666,6 +666,21 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
   - `AiConnections.cpp` (`JuceHttpTransport::send`): switched `juce::WebInputStream (u, req.method.equalsIgnoreCase ("POST"))` -> `juce::WebInputStream (u, false)` + `stream.withCustomRequestCommand (req.method)`.
   - `LocalModelClient.cpp`: switched `juce::WebInputStream (url.withPOSTData (body), true)` -> `juce::WebInputStream (..., false)` + `stream.withCustomRequestCommand ("POST")`.
 - **REGRESSION TESTS (`tests/app/AiConnectionsTests.cpp`):** Strengthened `CP-01` to assert `?alt=sse` in the path and valid JSON parsing (`REQUIRE (juce::JSON::parse(...).wasOk())`, closing the void-`var` blind spot) and added `[connections][gemini][http][regression]` testing both `GeminiClient::complete` and `JuceHttpTransport::send` against a strict JSON-validating loopback mock server.
+
+### 4.54 Built-In Insert - Mr Machinist (`ADR-0190`, `feat/native-mr-machinist`)
+
+- **ADDED:**
+  - `src/dsp/include/ms/dsp/MrMachinist.h`, `src/dsp/src/MrMachinist.cpp` - Tube stage plus tape machine with 7 sound parameters (`inputDb`, `drive`, `outputDb`, `ips` 7.5/15, `wowFlutter`, 82-step `noise` with `0 = Off`, `bias`), host-bypass `I/O`, reported latency that depends only on the sample rate (`64` samples at `44.1 kHz`, `68` at `48 kHz`, `108` at `88.2 kHz`, `116` at `96 kHz`), `supportsSidechain() == false`, lock-free `readTelemetry` / `clearOverload`.
+  - `src/app/views/MrMachinistView.h`, `src/app/views/MrMachinistView.cpp` - Token-only wide rack editor (`900x390` base, `50%..200%` handle, double-click `100%`, Size menu `Save as Default` / `Reset Default Size` via `mrMachinistDefaultScale`, compact below `75%`).
+  - `resources/guides/mr-machinist.json` - 8-step Help guide (4 exercises: keep a lead intimate, give a kick weight, keep piano in tune, remove hiss from a stem).
+  - `tests/dsp/MrMachinistTests.cpp` - DSP tests (`[machinist]`).
+- **MODIFIED:** `Effects.h/.cpp` (`allEffectTypes` 42 -> 43, aliases `mr_machinist` and `native:mr_machinist`), `BuiltInPresets.cpp` (45 presets), `EffectEditor.cpp`, `SetupSettings.h`, CMake files, `docs/DECISIONS.md` (`ADR-0190`), `docs/DESIGN.md`, `README.md`.
+- **UNCHANGED ON PURPOSE:** `mrTape` (ids, parameters, presets, DSP). Legacy songs, 30 IPS and parallel-mix workflows keep using Mr Tape.
+- **TESTS (full Release `ctest`: `1050` tests, `0` failed, `6` skipped for missing encoder/video tools; `24` Mr Machinist cases):** `MrMachinistTests` (`[machinist]`, `21` DSP cases `T01..T10` plus a hidden `[.perf]` benchmark, about `3.15%` of one core per instance at 48 kHz), `FactoryPresetBanksTests` (43 effects, 656 shared, 679 total, dedicated Machinist bank test), `MrComperoTests`, `MrOssTests` and `MrBritieTests` effect counts (43), `ProjectFileTests` `[songfile][machinist]`, `GuideLibraryTests` `[guides][machinist]` (8 guides), `ProjectPlayerTests` `[player][machinist]` (constant PDC, host bypass sync). The `describe()` text avoids the substring `comp` so the effect-picker search `Vintage Comp` still returns only the two compressors.
+- **AUDITION NOTE:** The 45 presets were checked with a real-DSP harness (read-only stems plus synthetic fixtures, 48 kHz): `45/45` numeric pass, worst loud-excerpt loudness delta `0.66 LU`, worst soft `0.96 LU` (`mrMachinistD02`), `0` clipped samples, hiss rows equal their `NOISE` target plus the preset `OUTPUT` trim to within `0.1 dB`, and `outputDb` values tuned by `-1.1..+1.3 dB` against the first draft. No human listening happened, so every row stays `Ear review: PENDING`. Ledger: `runs/r-20261216-1415-mr-machinist/listening-ledger.md` (outside git). Public research note, which is the only place third-party names appear: `runs/r-20261216-1415-mr-machinist/research-and-presets.md`.
+- **PENDING:** Ear review.
+- **NEXT:** Ear review of the 45 presets, then archive `runs/` before commit (`SC-10`).
+
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

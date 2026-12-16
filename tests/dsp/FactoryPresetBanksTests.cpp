@@ -312,8 +312,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 42);
-    REQUIRE (effectsWithPresets == 42);
+    REQUIRE (allEffectTypes.size() == 43);
+    REQUIRE (effectsWithPresets == 43);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -322,10 +322,10 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 42/42 built-in effects covered: 611 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie) + 23 Studio EQ = 634 total.
-    REQUIRE (sharedTotal == 611);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 634);
-    REQUIRE (allGlobalIds.size() == 634);
+    // 43/43 built-in effects covered: 656 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie + 45 Mr Machinist) + 23 Studio EQ = 679 total.
+    REQUIRE (sharedTotal == 656);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 679);
+    REQUIRE (allGlobalIds.size() == 679);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -414,6 +414,134 @@ TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASC
     for (size_t i = 0; i < specs.size(); ++i)
         CHECK (iv[i] == Approx (specs[i].defaultValue));
 }
+
+TEST_CASE ("Mr Machinist factory preset bank (45 presets) meets all invariants, group breakdown and DSP equivalence", "[dsp][presets][factoryBanks][machinist]")
+{
+    static const std::vector<BankExpectation> machinistBank {
+        { EffectType::mrMachinist, 45,
+          { { "Default", 1 }, { "Vocals", 12 }, { "Drums", 8 }, { "Guitars", 6 }, { "Bass", 4 }, { "Keys", 6 }, { "Bus", 4 }, { "Texture", 4 } } },
+    };
+    verifyBanks (machinistBank);
+
+    // Recall and DSP equivalence for every preset. Each instance owns its own hiss seed (decorrelated by design),
+    // so Texture presets are compared on ONE instance after reset(); every musical preset is compared across two.
+    {
+        const auto& bankRows = builtInPresets (EffectType::mrMachinist);
+        const auto& sp = paramSpecs (EffectType::mrMachinist);
+        const double sr = 48000.0;
+        auto makeInput = [&]
+        {
+            const int total = 4096;
+            std::vector<float> l (static_cast<size_t> (total)), r (static_cast<size_t> (total));
+            for (int i = 0; i < total; ++i)
+            {
+                const double t = static_cast<double> (i) / sr;
+                const float env = i < 2048 ? 0.35f : 0.0f;
+                l[static_cast<size_t> (i)] = env * static_cast<float> (std::sin (2.0 * std::numbers::pi * 220.0 * t) + 0.3 * std::sin (2.0 * std::numbers::pi * 1320.0 * t));
+                r[static_cast<size_t> (i)] = env * static_cast<float> (std::cos (2.0 * std::numbers::pi * 330.0 * t) + 0.25 * std::sin (2.0 * std::numbers::pi * 2400.0 * t));
+            }
+            return std::make_pair (l, r);
+        };
+        auto renderWith = [&] (Effect& fx)
+        {
+            auto [l, r] = makeInput();
+            for (int pos = 0; pos < 4096; pos += 256)
+                fx.process (l.data() + pos, r.data() + pos, 256, nullptr, nullptr, 120.0);
+            return std::make_pair (l, r);
+        };
+        for (const auto& p : bankRows)
+        {
+            INFO ("Mr Machinist recall: " << p.id);
+            const auto vals = valuesFor (EffectType::mrMachinist, p);
+            auto viaValues = createEffect (EffectType::mrMachinist);
+            auto viaKeys = createEffect (EffectType::mrMachinist);
+            viaValues->prepare (sr, 256);
+            viaKeys->prepare (sr, 256);
+            // Recall from a deliberately altered state.
+            for (size_t i = 0; i < sp.size(); ++i)
+                viaValues->setParam (static_cast<int> (i), sp[i].max);
+            for (size_t i = 0; i < sp.size(); ++i)
+                viaValues->setParam (static_cast<int> (i), vals[i]);
+            for (const auto& [key, rawVal] : p.params)
+                viaKeys->setParam (paramIndex (EffectType::mrMachinist, key), rawVal);
+            for (size_t i = 0; i < sp.size(); ++i)
+                REQUIRE (viaValues->param (static_cast<int> (i)) == Approx (vals[i]).margin (1.0e-6f));
+            REQUIRE (viaValues->latencySamples() == viaKeys->latencySamples());
+            viaValues->reset();
+            viaKeys->reset();
+
+            if (vals[5] == 0.0f)
+            {
+                const auto a = renderWith (*viaValues);
+                const auto b = renderWith (*viaKeys);
+                REQUIRE (a == b);
+                for (const float x : a.first)
+                    REQUIRE (std::isfinite (x));
+            }
+            else
+            {
+                const auto a = renderWith (*viaValues);
+                viaValues->reset();
+                for (const auto& [key, rawVal] : p.params)
+                    viaValues->setParam (paramIndex (EffectType::mrMachinist, key), rawVal);
+                const auto b = renderWith (*viaValues);
+                REQUIRE (a == b);
+                for (const float x : a.first)
+                    REQUIRE (std::isfinite (x));
+                (void) renderWith (*viaKeys);   // a second instance renders too, with its own hiss
+            }
+        }
+    }
+
+    const auto& bank = builtInPresets (EffectType::mrMachinist);
+    REQUIRE (bank.size() == 45);
+    CHECK (bank.front().id == "mrMachinistInitClean");
+
+    // Exact group order in the picker: 1 / 12 / 8 / 6 / 4 / 6 / 4 / 4.
+    const std::vector<std::pair<std::string, size_t>> expectedOrder {
+        { "Default", 1 }, { "Vocals", 12 }, { "Drums", 8 }, { "Guitars", 6 }, { "Bass", 4 }, { "Keys", 6 }, { "Bus", 4 }, { "Texture", 4 } };
+    std::vector<std::pair<std::string, size_t>> seenOrder;
+    for (const auto& p : bank)
+    {
+        if (seenOrder.empty() || seenOrder.back().first != p.group)
+            seenOrder.emplace_back (p.group, 0);
+        ++seenOrder.back().second;
+    }
+    CHECK (seenOrder == expectedOrder);
+
+    const auto specs = paramSpecs (EffectType::mrMachinist);
+    REQUIRE (specs.size() == 7);
+    std::set<std::string> ids, names;
+    std::set<std::vector<float>> vectors;
+    for (const auto& p : bank)
+    {
+        INFO ("Mr Machinist preset: " << p.id << " (" << p.name << ")");
+        REQUIRE (ids.insert (p.id).second);
+        REQUIRE (names.insert (p.name).second);
+        REQUIRE (p.id.rfind ("mrMachinist", 0) == 0);
+        REQUIRE (p.params.size() == 7);
+        for (const auto& [pid, value] : p.params)
+        {
+            const int idx = paramIndex (EffectType::mrMachinist, pid);
+            REQUIRE (idx >= 0);
+            REQUIRE (std::isfinite (value));
+            REQUIRE (value >= specs[static_cast<size_t> (idx)].min);
+            REQUIRE (value <= specs[static_cast<size_t> (idx)].max);
+        }
+        REQUIRE (vectors.insert (valuesFor (EffectType::mrMachinist, p)).second);
+    }
+    CHECK (vectors.size() == 45);
+
+    EffectType foundType = EffectType::eq;
+    const auto* init = findBuiltInPreset ("mrMachinistInitClean", &foundType);
+    REQUIRE (init != nullptr);
+    CHECK (foundType == EffectType::mrMachinist);
+    const auto iv = valuesFor (EffectType::mrMachinist, *init);
+    REQUIRE (iv.size() == specs.size());
+    for (size_t i = 0; i < specs.size(); ++i)
+        CHECK (iv[i] == Approx (specs[i].defaultValue));
+}
+
 TEST_CASE ("Mr Compero factory preset bank (12 presets) meets all invariants and DSP equivalence", "[dsp][presets][factoryBanks][compero]")
 {
     static const std::vector<BankExpectation> comperoBank {
