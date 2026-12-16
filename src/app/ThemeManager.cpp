@@ -93,6 +93,15 @@ namespace ms::app
         {
             return th::deterministicFactoryCopyId ("legacy-custom-" + fingerprint);
         }
+
+        std::string makeFileStamp (const juce::File& file, bool tooLarge, const std::string& contentHash)
+        {
+            const auto mtime = file.getLastModificationTime().toMilliseconds();
+            const auto size = file.getSize();
+            return std::to_string (static_cast<long long> (mtime)) + ":"
+                 + std::to_string (static_cast<long long> (size)) + ":"
+                 + (tooLarge ? std::string ("oversize") : contentHash);
+        }
     }
 
     // ---------------------------------------------------------------------- ImportPlan helpers
@@ -561,7 +570,7 @@ namespace ms::app
 
         // 2. Scan ONLY `Themes/User/*.mrtheme.json` (never Backups/Trash/Staging/exchange)
         const auto udir = userThemesDir();
-        std::map<std::string, juce::int64> mtimes;
+        std::map<std::string, std::string> fileStamps;
         std::set<std::string> seenIds;
         for (const auto& f : factoryDocs)
             seenIds.insert (f.id);
@@ -578,7 +587,6 @@ namespace ms::app
                 if (! isContainedInManagedDir (file, udir))
                     continue;
 
-                mtimes[fileName] = file.getLastModificationTime().toMilliseconds();
                 CatalogEntry e;
                 e.file = file;
                 e.readOnly = false;
@@ -588,6 +596,7 @@ namespace ms::app
                 const auto utf8 = readFileUtf8 (file, th::kMaxLookBytes, tooLarge);
                 if (tooLarge)
                 {
+                    fileStamps[fileName] = makeFileStamp (file, true, {});
                     e.id = file.getFileNameWithoutExtension().toStdString();
                     e.origin = Origin::user;
                     e.status = EntryStatus::invalidFile;
@@ -599,6 +608,7 @@ namespace ms::app
                 }
 
                 e.fileHash = th::hashBytesHex (utf8);
+                fileStamps[fileName] = makeFileStamp (file, false, e.fileHash);
                 auto parsed = th::parseThemeJson (utf8, fileName);
 
                 if (! parsed.ok())
@@ -650,7 +660,7 @@ namespace ms::app
                               });
         }
 
-        lastKnownMtimes = std::move (mtimes);
+        lastKnownFileStamps = std::move (fileStamps);
         state.entries = std::move (nextEntries);
         ++state.generation;
 
@@ -714,18 +724,22 @@ namespace ms::app
         if (! udir.isDirectory())
             return;
 
-        std::map<std::string, juce::int64> current;
+        std::map<std::string, std::string> current;
         auto files = udir.findChildFiles (juce::File::findFiles, false, "*.mrtheme.json");
         for (const auto& f : files)
         {
             const auto name = f.getFileName().toStdString();
             if (name.find (".tmp.") != std::string::npos)
                 continue;
-            current[name] = f.getLastModificationTime().toMilliseconds();
+            if (! isContainedInManagedDir (f, udir))
+                continue;
+            bool tooLarge = false;
+            const auto utf8 = readFileUtf8 (f, th::kMaxLookBytes, tooLarge);
+            current[name] = makeFileStamp (f, tooLarge, tooLarge ? std::string() : th::hashBytesHex (utf8));
         }
 
         const auto now = juce::Time::currentTimeMillis();
-        if (current != lastKnownMtimes)
+        if (current != lastKnownFileStamps)
         {
             if (! pendingRescan)
             {

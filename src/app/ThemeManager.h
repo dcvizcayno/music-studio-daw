@@ -253,7 +253,7 @@ namespace ms::app
         // Watcher / debounce state (managed User/ dir only)
         bool watching = false;
         int tickCounter = 0;
-        std::map<std::string, juce::int64> lastKnownMtimes;
+        std::map<std::string, std::string> lastKnownFileStamps;
         std::map<std::string, std::string> selfWrittenHashes;
         bool pendingRescan = false;
         juce::int64 pendingRescanSinceMs = 0;
