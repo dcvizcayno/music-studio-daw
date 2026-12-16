@@ -1,5 +1,6 @@
 #include "SetupSettings.h"
 
+#include <atomic>
 #include <cstdlib>
 
 namespace ms::app::setup
@@ -17,6 +18,30 @@ namespace ms::app::setup
     juce::File shortcutsOverridesFile()
     {
         return appSettingsOptions().getDefaultFile().getSiblingFile ("shortcuts.json");
+    }
+
+    juce::File themesRootFolder()
+    {
+        return appSettingsOptions().getDefaultFile().getSiblingFile ("Themes");
+    }
+
+    namespace
+    {
+        std::atomic<bool>& reducedMotionFlag() noexcept
+        {
+            static std::atomic<bool> flag { false };
+            return flag;
+        }
+    }
+
+    bool reducedMotionEnabled() noexcept
+    {
+        return reducedMotionFlag().load (std::memory_order_relaxed);
+    }
+
+    void setReducedMotionEnabled (bool enabled) noexcept
+    {
+        reducedMotionFlag().store (enabled, std::memory_order_relaxed);
     }
 
     juce::File defaultSongsFolder (const juce::File& documents, const juce::File& earlierSongs)

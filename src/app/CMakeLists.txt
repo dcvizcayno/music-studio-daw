@@ -144,6 +144,12 @@ target_include_directories(ms_effect_picker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_effect_picker PUBLIC ms_dsp ms_engine_juce ms_model ms_juce PRIVATE ms_app_fonts)
 ms_enable_warnings(ms_effect_picker)
 
+# Central External JSON Theme Manager service (ADR-0195), separate so tests can link it directly.
+add_library(ms_theme_manager STATIC ThemeManager.cpp ui/TablerIcons.cpp)
+target_include_directories(ms_theme_manager PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ms_theme_manager PUBLIC ms_effect_picker ms_setup ms_model ms_juce)
+ms_enable_warnings(ms_theme_manager)
+
 # Shared Co-Producer AI Connections editor (ADR-0168), linked by MusicStudio and headless UI tests.
 add_library(ms_ai_connections_ui STATIC views/AiConnectionsDialog.cpp)
 target_include_directories(ms_ai_connections_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -259,7 +265,7 @@ target_sources(MusicStudio PRIVATE
     views/PluckedStringEditor.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(MusicStudio PRIVATE ms_build_info ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
+target_link_libraries(MusicStudio PRIVATE ms_build_info ms_theme_manager ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
 target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERSION}")
 
 # Linux: carry the C++ runtime inside the binary, so the AppImage runs on distributions

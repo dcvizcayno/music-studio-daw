@@ -110,6 +110,18 @@ namespace ms::ui
             return it == tokens.end() ? nullptr : it->second;
         }
 
+        Look& activeLookStorage()
+        {
+            static Look active;
+            return active;
+        }
+
+        bool& activeLookCustom()
+        {
+            static bool flag = false;
+            return flag;
+        }
+
         size_t& currentIndex()
         {
             static size_t index = 0;
@@ -119,9 +131,9 @@ namespace ms::ui
 
     namespace
     {
-        std::vector<Look>& lookList()
+        const std::vector<Look>& builtInLooksImmutable()
         {
-            static std::vector<Look> list {
+            static const std::vector<Look> list {
                 // The original dark studio look: layered graphite with a violet accent.
                 makeLook ("studio-night", "Studio Night", "Layered graphite, one violet signal", true, false, 6.0f, 4.0f, {
                     { "canvas", juce::Colour (0xff0c0e12) }, { "panel", juce::Colour (0xff12151a) }, { "raised", juce::Colour (0xff181c22) },
@@ -344,14 +356,97 @@ namespace ms::ui
             };
             return list;
         }
+
+        std::vector<Look>& lookList()
+        {
+            static std::vector<Look> list = builtInLooksImmutable();
+            return list;
+        }
     }
 
     const std::vector<Look>& looks() { return lookList(); }
+    const std::vector<Look>& factoryLooks() { return builtInLooksImmutable(); }
 
     size_t builtInLookCount()
     {
-        const auto& list = lookList();
-        return list.empty() || list.back().id != customLookId ? list.size() : list.size() - 1;
+        return builtInLooksImmutable().size();
+    }
+
+    model::theme::ThemeDocument lookToThemeDocument (const Look& look)
+    {
+        model::theme::ThemeDocument doc;
+        doc.format = model::theme::kThemeFormat;
+        doc.schemaVersion = model::theme::kSchemaVersion;
+        doc.id = look.id.toStdString();
+        doc.revision = 1;
+        doc.name = look.name.toStdString();
+        doc.description = look.mood.toStdString();
+        doc.dark = look.dark;
+        doc.editorialHeadings = look.editorialHeadings;
+        doc.glow = look.glow;
+        doc.radius = static_cast<double> (look.radius);
+        doc.radiusSmall = static_cast<double> (look.radiusSmall);
+        const auto& base = builtInLooksImmutable().front();
+        for (const char* token : model::theme::canonicalTokenNames())
+        {
+            const juce::String key (token);
+            const auto it = look.colours.find (key);
+            const auto col = it != look.colours.end() ? it->second : base.colours.at (key);
+            doc.colours[token] = col.getARGB();
+        }
+        return doc;
+    }
+
+    Look themeDocumentToLook (const model::theme::ThemeDocument& doc)
+    {
+        Look l;
+        l.id = juce::String::fromUTF8 (doc.id.c_str());
+        l.name = juce::String::fromUTF8 (doc.name.c_str());
+        l.mood = juce::String::fromUTF8 (doc.description.c_str());
+        l.dark = doc.dark;
+        l.editorialHeadings = doc.editorialHeadings;
+        l.glow = doc.glow;
+        l.radius = static_cast<float> (doc.radius);
+        l.radiusSmall = static_cast<float> (doc.radiusSmall);
+        const auto& base = builtInLooksImmutable().front();
+        for (const char* token : model::theme::canonicalTokenNames())
+        {
+            const auto it = doc.colours.find (token);
+            l.colours[juce::String (token)] = it != doc.colours.end() ? juce::Colour (it->second)
+                                                                      : base.colours.at (juce::String (token));
+        }
+        return l;
+    }
+
+    std::vector<model::theme::ThemeDocument> factoryThemeDocuments()
+    {
+        std::vector<model::theme::ThemeDocument> out;
+        const auto& src = builtInLooksImmutable();
+        out.reserve (src.size());
+        for (const auto& l : src)
+            out.push_back (lookToThemeDocument (l));
+        return out;
+    }
+
+    void syncCatalogLooks (const std::vector<Look>& userAndImportedLooks)
+    {
+        const auto prevId = currentLook().id;
+        auto& list = lookList();
+        list = builtInLooksImmutable();
+        for (const auto& l : userAndImportedLooks)
+        {
+            if (model::theme::isReservedFactoryId (l.id.toStdString()))
+                continue;
+            list.push_back (l);
+        }
+        if (! activeLookCustom())
+        {
+            size_t nextIndex = 0;
+            for (size_t i = 0; i < list.size(); ++i)
+                if (list[i].id == prevId)
+                    nextIndex = i;
+            currentIndex() = nextIndex;
+        }
     }
 
     void setCustomLook (const juce::String& name, bool dark, const std::map<juce::String, juce::Colour>& colours)
@@ -359,9 +454,17 @@ namespace ms::ui
         auto look = makeLook (customLookId, name.trim().isEmpty() ? juce::String ("My look") : name.trim(), "Your own colours, contrast-checked",
                               dark, false, 8.0f, 5.0f, colours);
         auto& list = lookList();
-        if (! list.empty() && list.back().id == customLookId)
-            list.back() = std::move (look);
-        else
+        bool replaced = false;
+        for (auto& existing : list)
+        {
+            if (existing.id == customLookId)
+            {
+                existing = look;
+                replaced = true;
+                break;
+            }
+        }
+        if (! replaced)
             list.push_back (std::move (look));
         if (currentLook().id == customLookId)
             applyLook (customLookId);
@@ -370,25 +473,48 @@ namespace ms::ui
     void clearCustomLook()
     {
         auto& list = lookList();
-        if (list.empty() || list.back().id != customLookId)
-            return;
         const bool wasCurrent = currentLook().id == customLookId;
-        list.pop_back();
+        list.erase (std::remove_if (list.begin(), list.end(),
+                                    [] (const Look& l) { return l.id == customLookId; }),
+                    list.end());
         if (wasCurrent || currentIndex() >= list.size())
             applyLook (list.front().id);
     }
 
-    const Look& currentLook() { return looks()[currentIndex()]; }
+    const Look& currentLook()
+    {
+        if (activeLookCustom())
+            return activeLookStorage();
+        const auto& list = looks();
+        return list[std::min (currentIndex(), list.size() - 1)];
+    }
+
+    void applyThemeDocument (const model::theme::ThemeDocument& doc)
+    {
+        auto l = themeDocumentToLook (doc);
+        const auto& base = builtInLooksImmutable().front();
+        for (const auto& [name, value] : base.colours)
+            if (auto* token = tokenFor (name))
+                *token = l.colours.count (name) > 0 ? l.colours.at (name) : value;
+        size::radius = l.radius;
+        size::radiusSmall = l.radiusSmall;
+        activeLookStorage() = std::move (l);
+        activeLookCustom() = true;
+        for (size_t i = 0; i < looks().size(); ++i)
+            if (looks()[i].id == activeLookStorage().id)
+                currentIndex() = i;
+    }
 
     void applyLook (const juce::String& id)
     {
+        activeLookCustom() = false;
         size_t index = 0;
         for (size_t i = 0; i < looks().size(); ++i)
             if (looks()[i].id == id)
                 index = i;
         currentIndex() = index;
 
-        const auto& base = looks().front();
+        const auto& base = builtInLooksImmutable().front();
         const auto& look = looks()[index];
         for (const auto& [name, value] : base.colours)
             if (auto* token = tokenFor (name))

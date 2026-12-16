@@ -837,6 +837,80 @@ namespace ms::ui
     }
 
     // ---------------------------------------------------------------------------------
+    PillSwitch::PillSwitch (const juce::String& onLabel, const juce::String& offLabel, const juce::Colour& onColourToken)
+        : juce::Button (onLabel),
+          labelOn (onLabel),
+          labelOff (offLabel.isNotEmpty() ? offLabel : onLabel),
+          onColour (&onColourToken)
+    {
+        setClickingTogglesState (true);
+        setWantsKeyboardFocus (true);
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setTitle (onLabel);
+    }
+
+    void PillSwitch::setLabels (const juce::String& onText, const juce::String& offText)
+    {
+        labelOn = onText;
+        labelOff = offText.isNotEmpty() ? offText : onText;
+        repaint();
+    }
+
+    bool PillSwitch::keyPressed (const juce::KeyPress& k)
+    {
+        if (k == juce::KeyPress::spaceKey || k == juce::KeyPress::returnKey)
+        {
+            triggerClick();
+            return true;
+        }
+        return juce::Button::keyPressed (k);
+    }
+
+    void PillSwitch::paintButton (juce::Graphics& g, bool highlighted, bool down)
+    {
+        const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+        const bool on = getToggleState();
+        const float trackH = std::min (bounds.getHeight() - 4.0f, 18.0f);
+        const float trackW = trackH * 1.85f;
+        const auto track = juce::Rectangle<float> (bounds.getX() + 4.0f, bounds.getCentreY() - trackH * 0.5f, trackW, trackH);
+        const float trackR = trackH * 0.5f;
+
+        // Track fill: distinct active fill + visible outline so state is legible even in monochrome
+        auto trackFill = on ? *onColour : (down ? colour::controlDown : highlighted ? colour::controlHover : colour::canvas);
+        if (! isEnabled())
+            trackFill = trackFill.withMultipliedAlpha (0.45f);
+        g.setColour (trackFill);
+        g.fillRoundedRectangle (track, trackR);
+        g.setColour (on ? onColour->brighter (0.18f) : colour::lineStrong);
+        g.drawRoundedRectangle (track.reduced (0.5f), trackR, 1.2f);
+
+        // Moving thumb: left = off, right = on
+        const float thumbD = trackH - 4.0f;
+        const float thumbX = on ? (track.getRight() - thumbD - 2.0f) : (track.getX() + 2.0f);
+        const auto thumb = juce::Rectangle<float> (thumbX, track.getY() + 2.0f, thumbD, thumbD);
+        g.setColour (on ? colour::onAccent : colour::text);
+        g.fillEllipse (thumb);
+        g.setColour (on ? colour::canvas.withAlpha (0.25f) : colour::hairline);
+        g.drawEllipse (thumb, 1.0f);
+
+        // Label to the right of the pill track
+        const auto labelArea = bounds.withTrimmedLeft (trackW + 10.0f);
+        if (labelArea.getWidth() > 8.0f)
+        {
+            g.setColour (isEnabled() ? (on ? colour::text : colour::textDim) : colour::textFaint);
+            g.setFont (font (type::caption, on ? Weight::semibold : Weight::medium));
+            g.drawText (on ? labelOn : labelOff, labelArea, juce::Justification::centredLeft, true);
+        }
+
+        // Visible keyboard focus ring
+        if (hasKeyboardFocus (false))
+        {
+            g.setColour (colour::accent);
+            g.drawRoundedRectangle (bounds, size::radiusSmall, 1.8f);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
     float LevelMeter::toPosition (float gain) noexcept
     {
         // -60 dB .. +6 dB mapped with a gentle curve so the top 20 dB get most of the height.
@@ -924,8 +998,42 @@ namespace ms::ui
         setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
         setMouseDragSensitivity (160);
         setVelocityBasedMode (false);
+        setWantsKeyboardFocus (true);
         setColour (juce::Slider::rotarySliderFillColourId, *fill);
         setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    }
+
+    bool Knob::keyPressed (const juce::KeyPress& k)
+    {
+        const double stepFrac = k.getModifiers().isShiftDown() ? 0.005 : 0.025;
+        const double curProp = valueToProportionOfLength (getValue());
+        const int code = k.getKeyCode();
+        if (code == juce::KeyPress::upKey || code == juce::KeyPress::rightKey)
+        {
+            setValue (proportionOfLengthToValue (juce::jlimit (0.0, 1.0, curProp + stepFrac)), juce::sendNotificationSync);
+            return true;
+        }
+        if (code == juce::KeyPress::downKey || code == juce::KeyPress::leftKey)
+        {
+            setValue (proportionOfLengthToValue (juce::jlimit (0.0, 1.0, curProp - stepFrac)), juce::sendNotificationSync);
+            return true;
+        }
+        if (code == juce::KeyPress::homeKey)
+        {
+            setValue (getMinimum(), juce::sendNotificationSync);
+            return true;
+        }
+        if (code == juce::KeyPress::endKey)
+        {
+            setValue (getMaximum(), juce::sendNotificationSync);
+            return true;
+        }
+        if (code == juce::KeyPress::returnKey && isDoubleClickReturnEnabled())
+        {
+            setValue (getDoubleClickReturnValue(), juce::sendNotificationSync);
+            return true;
+        }
+        return juce::Slider::keyPressed (k);
     }
 
     // ---------------------------------------------------------------------------------
@@ -1069,7 +1177,36 @@ namespace ms::ui
     // ---------------------------------------------------------------------------------
     Segmented::Segmented (std::vector<Item> i) : items (std::move (i))
     {
+        setWantsKeyboardFocus (true);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    bool Segmented::keyPressed (const juce::KeyPress& k)
+    {
+        if (items.empty())
+            return false;
+        const int n = static_cast<int> (items.size());
+        if (k == juce::KeyPress::rightKey || k == juce::KeyPress::downKey)
+        {
+            setSelected ((selected + 1) % n, true);
+            return true;
+        }
+        if (k == juce::KeyPress::leftKey || k == juce::KeyPress::upKey)
+        {
+            setSelected ((selected + n - 1) % n, true);
+            return true;
+        }
+        if (k == juce::KeyPress::homeKey)
+        {
+            setSelected (0, true);
+            return true;
+        }
+        if (k == juce::KeyPress::endKey)
+        {
+            setSelected (n - 1, true);
+            return true;
+        }
+        return false;
     }
 
     void Segmented::setSelected (int index, bool notify)
@@ -1188,6 +1325,11 @@ namespace ms::ui
                 g.setFont (f);
                 g.drawText (label, row, juce::Justification::centredLeft, false);
             }
+        }
+        if (hasKeyboardFocus (false))
+        {
+            g.setColour (colour::accent);
+            g.drawRoundedRectangle (r.reduced (0.5f), size::radius, 1.5f);
         }
     }
 

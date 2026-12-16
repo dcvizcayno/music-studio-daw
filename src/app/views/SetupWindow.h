@@ -22,7 +22,7 @@ namespace ms::app
     class SetupWindow final : public juce::DocumentWindow
     {
     public:
-        enum class Page { audio, midi, files, thirdPartyPlugins, localAi, shortcuts };
+        enum class Page { audio, midi, files, thirdPartyPlugins, localAi, shortcuts, appearance };
 
         struct Hooks
         {
@@ -37,7 +37,11 @@ namespace ms::app
         void showPage (Page);
         /** Opens Setup > Third-party plugins directly on a sub-tab (0 Plugins, 1 Scan, 2 Collections, 3 Quarantine). */
         void showThirdPartyTab (int subTabIndex);
-        void closeButtonPressed() override { setVisible (false); }
+        void closeButtonPressed() override;
+        /** Reverts any active Live Preview and asks Save/Discard/Cancel if Appearance has an unsaved draft. */
+        void requestCloseOrLeave (std::function<void (bool allowed)> then);
+        /** Direct access to the embedded Appearance / Theme Manager view (screenshots & tests). */
+        [[nodiscard]] class LooksView* appearanceView();
 
         /** For screenshots: the window's content at its current size. */
         [[nodiscard]] juce::Component& content();

@@ -25,6 +25,7 @@ to it (inside the app bundle on macOS).
 | JetBrains Mono typeface | 2.304 | The JetBrains Mono Project Authors | SIL Open Font License 1.1 | `JetBrainsMono-OFL.txt` |
 | Instrument Serif typeface | 2022 release | The Instrument Serif Project Authors | SIL Open Font License 1.1 | `InstrumentSerif-OFL.txt` |
 | Bravura music font | upstream master (37b1943) | Steinberg Media Technologies GmbH | SIL Open Font License 1.1 | `Bravura-OFL.txt` |
+| Tabler Icons (outline SVG geometry subset) | 3.29.0 | Paweł Kuna & Tabler contributors (<https://github.com/tabler/tabler-icons>) | MIT | Embedded outline SVG path data in `src/app/ui/TablerIcons.cpp` under the MIT License |
 
 ## Shipped next to the app
 

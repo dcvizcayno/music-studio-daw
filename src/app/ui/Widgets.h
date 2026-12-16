@@ -159,6 +159,27 @@ namespace ms::ui
         const juce::Colour* onColour;
     };
 
+    /** True on/off pill switch with moving thumb (left=off, right=on, UI framework v5 / ADR-0195).
+        Distinct active fill + monochrome-legible thumb position/ring + Space/Enter + visible focus. */
+    class PillSwitch final : public juce::Button
+    {
+    public:
+        PillSwitch (const juce::String& onLabel,
+                    const juce::String& offLabel = {},
+                    const juce::Colour& onColourToken = colour::accent);
+        PillSwitch (const juce::String&, const juce::String&, juce::Colour&&) = delete;
+
+        void setLabels (const juce::String& onText, const juce::String& offText);
+        void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+        bool keyPressed (const juce::KeyPress&) override;
+        void focusGained (FocusChangeType) override { repaint(); }
+        void focusLost (FocusChangeType) override { repaint(); }
+
+    private:
+        juce::String labelOn, labelOff;
+        const juce::Colour* onColour;
+    };
+
     /** Stereo peak meter with decay and peak hold. Call setLevels() from a UI timer. */
     class LevelMeter final : public juce::Component
     {
@@ -177,13 +198,16 @@ namespace ms::ui
         bool scale = false;
     };
 
-    /** Rotary knob with sensible defaults (drag up/down, double-click to reset). */
+    /** Rotary knob with sensible defaults (drag up/down, Shift precision, arrow keys, double-click reset). */
     class Knob final : public juce::Slider
     {
     public:
         Knob (double min, double max, double defaultValue, const juce::Colour& fillToken = colour::accent);
         Knob (double, double, double, juce::Colour&&) = delete;
         void lookAndFeelChanged() override { setColour (juce::Slider::rotarySliderFillColourId, *fill); }
+        bool keyPressed (const juce::KeyPress&) override;
+        void focusGained (FocusChangeType) override { repaint(); }
+        void focusLost (FocusChangeType) override { repaint(); }
     private:
         const juce::Colour* fill;
     };
@@ -242,6 +266,9 @@ namespace ms::ui
         void mouseDown (const juce::MouseEvent&) override;
         void mouseMove (const juce::MouseEvent&) override;
         void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+        bool keyPressed (const juce::KeyPress&) override;
+        void focusGained (FocusChangeType) override { repaint(); }
+        void focusLost (FocusChangeType) override { repaint(); }
         juce::String getTooltip() override;
 
     private:

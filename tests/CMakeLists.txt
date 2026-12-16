@@ -50,8 +50,10 @@ add_executable(ms_model_tests
     model/RhythmEngineTests.cpp
     model/SongStarterTests.cpp
     model/VocalRiderModelTests.cpp
-    model/VocalHarmonyTests.cpp)
+    model/VocalHarmonyTests.cpp
+    model/ThemeCodecTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
+target_compile_definitions(ms_model_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_model_tests)
 
 if(MS_BUILD_DAW)
@@ -215,6 +217,20 @@ catch_discover_tests(ms_effect_picker_tests)
 add_executable(ms_ai_connections_tests app/AiConnectionsTests.cpp)
 target_link_libraries(ms_ai_connections_tests PRIVATE ms_ai_connections_ui ms_assistant_store ms_assistant ms_model Catch2::Catch2WithMain)
 catch_discover_tests(ms_ai_connections_tests)
+
+# External JSON Theme Manager service: migration, scale, lifecycle, recovery, live preview, publish, UI-06 (ADR-0195).
+add_executable(ms_theme_manager_tests app/ThemeManagerTests.cpp)
+target_link_libraries(ms_theme_manager_tests PRIVATE ms_theme_manager ms_setup ms_model Catch2::Catch2WithMain)
+catch_discover_tests(ms_theme_manager_tests)
+
+# UI Framework v5: Tabler icons, PillSwitch/Segmented/Knob, preset/A-B isolation, Mr Tape reels, UI-04/TM-10 audio renders (ADR-0195).
+add_executable(ms_ui_v5_tests
+    app/UiFrameworkV5Tests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/Widgets.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp)
+target_link_libraries(ms_ui_v5_tests PRIVATE ms_theme_manager ms_engine_juce ms_dsp ms_model Catch2::Catch2WithMain)
+target_compile_definitions(ms_ui_v5_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+catch_discover_tests(ms_ui_v5_tests)
 
 # Measured checks for "Test Scripts Music Studio DAW.md", one test per script case (tag [qa]).
 # Video cases read fixtures from $MS_QA_VIDEO and skip without FFmpeg; MS_QA_OUT collects measurements.

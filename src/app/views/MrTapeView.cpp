@@ -292,7 +292,9 @@ namespace ms::app
     {
         if (const auto* fx = studio.player().builtInEffect (effectId))
         {
-            const auto next = dsp::mrTape::readTelemetry (*fx);
+            auto next = dsp::mrTape::readTelemetry (*fx);
+            if (setup::reducedMotionEnabled())
+                next.reelAngle = tel.reelAngle;
             if (std::fabs (next.reelAngle - tel.reelAngle) > 0.01f || std::fabs (next.saturation - tel.saturation) > 0.01f)
             {
                 tel = next;

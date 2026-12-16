@@ -847,7 +847,7 @@ namespace ms::app
                 g.fillRect (juce::Rectangle<float> (p.getX(), p.getY(), xLo - p.getX(), p.getHeight()));
             if (xHi < p.getRight())
                 g.fillRect (juce::Rectangle<float> (xHi, p.getY(), p.getRight() - xHi, p.getHeight()));
-            g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.55f));
+            g.setColour (colour::solo.withAlpha (0.55f));
             g.drawVerticalLine (juce::roundToInt (xLo), p.getY(), p.getBottom());
             g.drawVerticalLine (juce::roundToInt (xHi), p.getY(), p.getBottom());
 
@@ -865,7 +865,7 @@ namespace ms::app
             }
             resFill.lineTo (p.getRight(), yFor (0.0f));
             resFill.closeSubPath();
-            const juce::Colour resCol = settings.resListen ? colour::warning : juce::Colour (0xff38bdf8);
+            const juce::Colour resCol = settings.resListen ? colour::warning : colour::solo;
             g.setColour (resCol.withAlpha (0.24f));
             g.fillPath (resFill);
             g.setColour (resCol.withAlpha (0.95f));
