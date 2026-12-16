@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Mr. Vocal Studio</title>
+  <organization>com.danyeloz.mrvocalstudio</organization>
+  <domains enable_localSystem="true" enable_currentUserHome="false" enable_anywhere="false"/>
+  <options customize="always" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+  <allowed-os-versions>
+    <os-version min="11.0"/>
+  </allowed-os-versions>
+  <welcome file="welcome.html" mime-type="text/html"/>
+  <license file="LICENSE.txt" mime-type="text/plain"/>
+  <conclusion file="conclusion.html" mime-type="text/html"/>
+  <choices-outline>
+    <line choice="choice_app"/>
+    <line choice="choice_vst3"/>
+    <line choice="choice_au"/>
+  </choices-outline>
+  <choice id="choice_app"
+          title="Mr. Vocal Studio Standalone App"
+          description="Installs Mr. Vocal Studio.app into /Applications."
+          start_selected="true"
+          start_enabled="true"
+          start_visible="true">
+    <pkg-ref id="com.danyeloz.mrvocalstudio.pkg.app"/>
+  </choice>
+  <choice id="choice_vst3"
+          title="Mr. Vocal Studio VST3 Plug-in"
+          description="Installs Mr. Vocal Studio.vst3 into /Library/Audio/Plug-Ins/VST3."
+          start_selected="true"
+          start_enabled="true"
+          start_visible="true">
+    <pkg-ref id="com.danyeloz.mrvocalstudio.pkg.vst3"/>
+  </choice>
+  <choice id="choice_au"
+          title="Mr. Vocal Studio Audio Unit (AU) Plug-in"
+          description="Installs Mr. Vocal Studio.component into /Library/Audio/Plug-Ins/Components."
+          start_selected="true"
+          start_enabled="true"
+          start_visible="true">
+    <pkg-ref id="com.danyeloz.mrvocalstudio.pkg.au"/>
+  </choice>
+  <pkg-ref id="com.danyeloz.mrvocalstudio.pkg.app" version="1.0.0" onConclusion="none">MrVocalStudio-App.pkg</pkg-ref>
+  <pkg-ref id="com.danyeloz.mrvocalstudio.pkg.vst3" version="1.0.0" onConclusion="none">MrVocalStudio-VST3.pkg</pkg-ref>
+  <pkg-ref id="com.danyeloz.mrvocalstudio.pkg.au" version="1.0.0" onConclusion="none">MrVocalStudio-AU.pkg</pkg-ref>
+</installer-gui-script>

@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "productName": "Mr. Vocal Studio",
+  "edition": "Desktop Edition",
+  "publisher": "Danyel OZ",
+  "version": "1.0.0",
+  "manufacturerCode": "Dnoz",
+  "pluginCode": "Mvst",
+  "auMainType": "aumf",
+  "auMainTypeName": "kAudioUnitType_MusicEffect",
+  "bundleIds": {
+    "app": "com.danyeloz.mrvocalstudio",
+    "vst3": "com.danyeloz.mrvocalstudio.vst3",
+    "au": "com.danyeloz.mrvocalstudio.au"
+  },
+  "pkgReceipts": {
+    "app": "com.danyeloz.mrvocalstudio.pkg.app",
+    "vst3": "com.danyeloz.mrvocalstudio.pkg.vst3",
+    "au": "com.danyeloz.mrvocalstudio.pkg.au"
+  },
+  "windowsAppId": "{8C4E2A91-5D13-4F7A-B2E0-9A61D3C4E802}",
+  "installPaths": {
+    "windowsStandalone": "C:\\Program Files\\Danyel OZ\\Mr. Vocal Studio\\Mr. Vocal Studio.exe",
+    "windowsVst3": "C:\\Program Files\\Common Files\\VST3\\Mr. Vocal Studio.vst3",
+    "macosStandalone": "/Applications/Mr. Vocal Studio.app",
+    "macosVst3": "/Library/Audio/Plug-Ins/VST3/Mr. Vocal Studio.vst3",
+    "macosAu": "/Library/Audio/Plug-Ins/Components/Mr. Vocal Studio.component"
+  },
+  "installers": [
+    {
+      "platform": "windows",
+      "format": "Inno Setup (.exe)",
+      "outputs": [
+        "windowsStandalone",
+        "windowsVst3"
+      ]
+    },
+    {
+      "platform": "macos",
+      "format": "Universal Component Package (.pkg)",
+      "outputs": [
+        "macosStandalone",
+        "macosVst3",
+        "macosAu"
+      ]
+    }
+  ],
+  "parameterCount": 48,
+  "parameters": [
+    { "index": 0,  "id": "inputTrimDb",        "name": "Input Trim",       "min": -24.0, "max": 24.0,  "default": 0.0,   "unit": "dB", "group": "global" },
+    { "index": 1,  "id": "outputTrimDb",       "name": "Output Trim",      "min": -24.0, "max": 24.0,  "default": 0.0,   "unit": "dB", "group": "global" },
+    { "index": 2,  "id": "ceilingEnabled",     "name": "Ceiling",          "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "global" },
+    { "index": 3,  "id": "ceilingDb",          "name": "Ceiling Level",    "min": -6.0,  "max": 0.0,   "default": -1.0,  "unit": "dB", "group": "global" },
+    { "index": 4,  "id": "trackingMode",       "name": "Mode",             "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "global", "choices": ["Mixing", "Tracking"] },
+    { "index": 5,  "id": "analyzerMix",        "name": "Analyzer Mix",     "min": 0.0,   "max": 100.0, "default": 100.0, "unit": "%",  "group": "global" },
+    { "index": 6,  "id": "matchStrength",      "name": "Match Strength",   "min": 0.0,   "max": 100.0, "default": 100.0, "unit": "%",  "group": "global" },
+    { "index": 7,  "id": "levelMatchAudition", "name": "Level Match",      "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "global" },
+    { "index": 8,  "id": "voiceRegister",      "name": "Register",         "min": 0.0,   "max": 3.0,   "default": 0.0,   "unit": "",   "group": "global", "choices": ["Auto", "Low", "Mid", "High"] },
+    { "index": 9,  "id": "followSongKey",      "name": "Follow Song Key",  "min": 0.0,   "max": 1.0,   "default": 1.0,   "unit": "",   "group": "global" },
+    { "index": 10, "id": "manualKey",          "name": "Key",              "min": 0.0,   "max": 11.0,  "default": 0.0,   "unit": "",   "group": "global", "choices": ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] },
+    { "index": 11, "id": "manualScale",        "name": "Scale",            "min": 0.0,   "max": 10.0,  "default": 1.0,   "unit": "",   "group": "global", "choices": ["Chromatic", "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Harmonic Minor", "Melodic Minor", "Pentatonic Major", "Pentatonic Minor"] },
+    { "index": 12, "id": "stabilizerStrength", "name": "Stabilizer",       "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "global" },
+    { "index": 13, "id": "stabilizerSpeed",    "name": "Stabilizer Speed", "min": 10.0,  "max": 500.0, "default": 120.0, "unit": "ms", "group": "global" },
+    { "index": 14, "id": "breathAttenDb",      "name": "Breath Atten",     "min": 0.0,   "max": 24.0,  "default": 0.0,   "unit": "dB", "group": "global" },
+    { "index": 15, "id": "breathSens",         "name": "Breath Sens",      "min": 0.0,   "max": 100.0, "default": 50.0,  "unit": "%",  "group": "global" },
+    { "index": 16, "id": "swellAmount",        "name": "Swell Amount",     "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "global" },
+    { "index": 17, "id": "stutterRate",        "name": "Stutter Rate",     "min": 0.0,   "max": 3.0,   "default": 2.0,   "unit": "",   "group": "global", "choices": ["1/4", "1/8", "1/16", "1/32"] },
+    { "index": 18, "id": "macroWarmth",        "name": "Warmth",           "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "primaryMacro" },
+    { "index": 19, "id": "macroPresence",      "name": "Presence",         "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "primaryMacro" },
+    { "index": 20, "id": "macroAir",           "name": "Air",              "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "primaryMacro" },
+    { "index": 21, "id": "macroComp",          "name": "Comp",             "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "primaryMacro" },
+    { "index": 22, "id": "macroDeEsser",       "name": "De-Esser",         "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "primaryMacro" },
+    { "index": 23, "id": "macroDrive",         "name": "Drive",            "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "primaryMacro" },
+    { "index": 24, "id": "macroTune",          "name": "Tune",             "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "creativeMacro" },
+    { "index": 25, "id": "macroWidth",         "name": "Width",            "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "creativeMacro" },
+    { "index": 26, "id": "macroSpace",         "name": "Space",            "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "creativeMacro" },
+    { "index": 27, "id": "macroPunch",         "name": "Punch",            "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "creativeMacro" },
+    { "index": 28, "id": "macroMotion",        "name": "Motion",           "min": 0.0,   "max": 100.0, "default": 0.0,   "unit": "%",  "group": "creativeMacro" },
+    { "index": 29, "id": "macroMix",           "name": "Mix",              "min": 0.0,   "max": 100.0, "default": 100.0, "unit": "%",  "group": "creativeMacro" },
+    { "index": 30, "id": "mvs_bypass",         "name": "Bypass",           "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostControl" },
+    { "index": 31, "id": "mvs_moment_trigger", "name": "Moment Trigger",   "min": 0.0,   "max": 12.0,  "default": 0.0,   "unit": "",   "group": "hostControl", "choices": ["Off", "Last Word Echo", "Emotional Bloom", "Whisper Shadow", "Reverse Entrance", "Telephone Word", "Stutter", "Octave Drop", "Octave Lift", "Stereo Throw", "Tape Stop", "Underwater", "Choir Bloom"] },
+    { "index": 32, "id": "mvs_assign_01",      "name": "Host Assign 01",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 33, "id": "mvs_assign_02",      "name": "Host Assign 02",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 34, "id": "mvs_assign_03",      "name": "Host Assign 03",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 35, "id": "mvs_assign_04",      "name": "Host Assign 04",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 36, "id": "mvs_assign_05",      "name": "Host Assign 05",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 37, "id": "mvs_assign_06",      "name": "Host Assign 06",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 38, "id": "mvs_assign_07",      "name": "Host Assign 07",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 39, "id": "mvs_assign_08",      "name": "Host Assign 08",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 40, "id": "mvs_assign_09",      "name": "Host Assign 09",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 41, "id": "mvs_assign_10",      "name": "Host Assign 10",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 42, "id": "mvs_assign_11",      "name": "Host Assign 11",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 43, "id": "mvs_assign_12",      "name": "Host Assign 12",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 44, "id": "mvs_assign_13",      "name": "Host Assign 13",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 45, "id": "mvs_assign_14",      "name": "Host Assign 14",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 46, "id": "mvs_assign_15",      "name": "Host Assign 15",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" },
+    { "index": 47, "id": "mvs_assign_16",      "name": "Host Assign 16",   "min": 0.0,   "max": 1.0,   "default": 0.0,   "unit": "",   "group": "hostAssign" }
+  ],
+  "catalogSummary": {
+    "parentPresets": {
+      "total": 111,
+      "init": 1,
+      "sounds": 110,
+      "vocalSounds": 98,
+      "instrumentSounds": 12,
+      "collections": [
+        "Small Room",
+        "Midnight",
+        "Modern Pop",
+        "Vocal Restoration",
+        "Instrument Studio"
+      ]
+    },
+    "mrSootherChildPresets": 44,
+    "vocalMomentActions": {
+      "count": 12,
+      "actions": [
+        "Last Word Echo",
+        "Emotional Bloom",
+        "Whisper Shadow",
+        "Reverse Entrance",
+        "Telephone Word",
+        "Stutter",
+        "Octave Drop",
+        "Octave Lift",
+        "Stereo Throw",
+        "Tape Stop",
+        "Underwater",
+        "Choir Bloom"
+      ]
+    },
+    "rack": {
+      "maxSlots": 16,
+      "defaultPopulatedSlots": 13,
+      "coreStages": 12,
+      "optionalSootherStage": "03b Mr. Soother",
+      "spareSlots": 3
+    },
+    "looks": 14,
+    "uiZoomRangePercent": [50, 200]
+  }
+}
