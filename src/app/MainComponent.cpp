@@ -47,6 +47,7 @@
 #include "views/MrAutoPitchView.h"
 #include "views/MrBritieView.h"
 #include "views/MrMachinistView.h"
+#include "views/MrBossView.h"
 #include "views/MrGranularView.h"
 #include "views/MrSpectralDelayView.h"
 #include "views/MrVocalRiderView.h"
@@ -2879,6 +2880,75 @@ namespace ms::app
             }
 
             setLook (lookBeforeMachinist, false);
+            song.mixer[1].effects = savedEffects;
+            studio.changed();
+        }
+
+        // Mr Boss (ADR-0191): the real editor view as a child so the capture includes it. Looks at 100%, the
+        // compact header at 75% and 50%, bypassed / 1x OS / voicing states and the Help page.
+        {
+            auto& song = studio.project();
+            const auto savedEffects = song.mixer[1].effects;
+            const auto bossId = song.addEffect (1, "mrBoss");
+            auto setBoss = [&] (const char* id, float v)
+            {
+                if (auto* fx = studio.project().findEffect (bossId))
+                    fx->params[id] = v;
+            };
+            auto shootBoss = [&] (const juce::String& name, float scale)
+            {
+                MrBossView view (studio, bossId);
+                view.setReducedMotion (true);
+                view.setPreviewTelemetry (0.7f, 0.75f, 0.55f);
+                view.setSize (juce::roundToInt (static_cast<float> (MrBossView::baseWidth) * scale),
+                              juce::roundToInt (static_cast<float> (MrBossView::baseHeight) * scale));
+                addAndMakeVisible (view);
+                view.setTopLeftPosition (24, 24);
+                view.toFront (false);
+                shoot (name);
+                removeChildComponent (&view);
+            };
+
+            const auto lookBeforeBoss = currentLook().id;
+            setBoss ("type", 3.0f);
+            setBoss ("drive", 0.52f);
+            setBoss ("mix", 0.75f);
+            setBoss ("out_db", -1.5f);
+            for (const char* lookId : { "studio-night", "paper-atelier", "high-contrast", "sea-glass", "linen" })
+            {
+                setLook (lookId, false);
+                shootBoss (juce::String ("mr-boss-100-") + lookId, 1.0f);
+            }
+            setLook ("studio-night", false);
+            shootBoss ("mr-boss-75-studio-night", 0.75f);
+            for (const char* lookId : { "studio-night", "paper-atelier" })
+            {
+                setLook (lookId, false);
+                shootBoss (juce::String ("mr-boss-50-compact-") + lookId, 0.5f);
+            }
+
+            setLook ("studio-night", false);
+            setBoss ("oversample_4x", 0.0f);
+            shootBoss ("mr-boss-1x-os-studio-night", 1.0f);
+            setBoss ("oversample_4x", 1.0f);
+            const std::pair<const char*, float> voicings[] { { "edgy", 0.0f }, { "bassy", 4.0f }, { "dusty", 5.0f } };
+            for (const auto& [voicingName, voicingIndex] : voicings)
+            {
+                setBoss ("type", voicingIndex);
+                shootBoss (juce::String ("mr-boss-") + voicingName + "-studio-night", 1.0f);
+            }
+            setBoss ("active", 0.0f);
+            shootBoss ("mr-boss-bypassed-studio-night", 1.0f);
+
+            if (auto help = MrBossView::createHelpContent (720, 640))
+            {
+                addAndMakeVisible (*help);
+                help->setTopLeftPosition (24, 24);
+                shoot ("mr-boss-help-studio-night");
+                removeChildComponent (help.get());
+            }
+
+            setLook (lookBeforeBoss, false);
             song.mixer[1].effects = savedEffects;
             studio.changed();
         }

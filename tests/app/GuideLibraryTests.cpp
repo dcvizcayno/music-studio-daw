@@ -160,8 +160,8 @@ TEST_CASE ("The Mr Britie guide parses cleanly with all ten walkthrough steps", 
 
 TEST_CASE ("The Mr Machinist guide parses cleanly with all eight walkthrough steps", "[guides][machinist]")
 {
-    CHECK (app::guides::builtIn().size() == 8);
-    CHECK (app::guides::builtInFiles().size() == 8);
+    CHECK (app::guides::builtIn().size() == 9);
+    CHECK (app::guides::builtInFiles().size() == 9);
     const auto* g = app::guides::find ("mr-machinist");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-machinist");
@@ -192,6 +192,45 @@ TEST_CASE ("The Mr Machinist guide parses cleanly with all eight walkthrough ste
         CHECK (s.body.size() < 700);
     }
     // The older guides are still there.
+    CHECK (app::guides::find ("mr-britie") != nullptr);
+    CHECK (app::guides::find ("mastering") != nullptr);
+}
+
+TEST_CASE ("The Mr Boss guide parses cleanly with all seven walkthrough steps", "[guides][boss]")
+{
+    CHECK (app::guides::builtIn().size() == 9);
+    CHECK (app::guides::builtInFiles().size() == 9);
+    const auto* g = app::guides::find ("mr-boss");
+    REQUIRE (g != nullptr);
+    CHECK (g->id == "mr-boss");
+    CHECK_FALSE (g->title.empty());
+    CHECK_FALSE (g->summary.empty());
+    REQUIRE (g->steps.size() == 7);
+    std::set<std::string> stepIds;
+    const auto plainAscii = [] (const std::string& text)
+    {
+        for (const unsigned char c : text)
+            if (c >= 0x7F || (c < 0x20 && c != '\n'))
+                return false;
+        return true;
+    };
+    for (const auto& s : g->steps)
+    {
+        INFO (s.id);
+        CHECK_FALSE (s.id.empty());
+        CHECK (stepIds.insert (s.id).second);
+        CHECK_FALSE (s.title.empty());
+        CHECK_FALSE (s.body.empty());
+        CHECK (s.check == "manual");
+        CHECK (model::guides::isKnownCheck (s.check));
+        CHECK (app::guides::isKnownView (s.showMe));
+        CHECK (s.actions.empty());
+        CHECK (plainAscii (s.title));
+        CHECK (plainAscii (s.body));
+        CHECK (s.body.size() < 2000);
+    }
+    // The older guides are still there.
+    CHECK (app::guides::find ("mr-machinist") != nullptr);
     CHECK (app::guides::find ("mr-britie") != nullptr);
     CHECK (app::guides::find ("mastering") != nullptr);
 }

@@ -68,7 +68,8 @@ juce_add_binary_data(ms_guide_data
         ${PROJECT_SOURCE_DIR}/resources/guides/synth.json
         ${PROJECT_SOURCE_DIR}/resources/guides/beat.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-britie.json
-        ${PROJECT_SOURCE_DIR}/resources/guides/mr-machinist.json)
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-machinist.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-boss.json)
 add_library(ms_guides STATIC GuideLibrary.cpp)
 target_include_directories(ms_guides PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_guides PUBLIC ms_model ms_juce PRIVATE ms_guide_data)
@@ -193,6 +194,7 @@ target_sources(MusicStudio PRIVATE
     views/MrMuCompView.cpp
     views/MrBritieView.cpp
     views/MrMachinistView.cpp
+    views/MrBossView.cpp
     views/MrMultiCompView.cpp
     views/MrOssView.cpp
     views/MrPoorManTecView.cpp

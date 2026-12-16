@@ -277,10 +277,88 @@ TEST_CASE ("Built-in signal chains expose optional bypassed Mr OSS hooks without
     CHECK (problems.isEmpty());
     const auto* backLead = back.chainFor ("leadVocal");
     REQUIRE (backLead != nullptr);
-    CHECK (backLead->inserts.back().effect == "mrOss");
-    CHECK (backLead->inserts.back().bypassed);
+    const auto backLeadOss = std::find_if (backLead->inserts.begin(), backLead->inserts.end(),
+                                           [] (const auto& s) { return s.effect == "mrOss"; });
+    REQUIRE (backLeadOss != backLead->inserts.end());
+    CHECK (backLeadOss->bypassed);
     const auto* backBass = back.chainFor ("bass");
     REQUIRE (backBass != nullptr);
     CHECK (backBass->inserts.back().effect == "mrOss");
     CHECK (backBass->inserts.back().bypassed);
+}
+
+TEST_CASE ("Built-in signal chains expose optional bypassed Mr Boss hooks that parse cleanly from factory presets", "[chains][boss]")
+{
+    const auto& set = app::signalChains::builtIn();
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrBoss);
+    REQUIRE (specs.size() == 6);
+
+    std::vector<const model::chains::Step*> hooks;
+    for (const auto& bus : set.buses)
+        for (const auto& step : bus.inserts)
+            if (step.effect == "mrBoss")
+                hooks.push_back (&step);
+    for (const auto& chain : set.chains)
+        for (const auto& step : chain.inserts)
+            if (step.effect == "mrBoss")
+                hooks.push_back (&step);
+    REQUIRE (hooks.size() >= 2);
+
+    for (const auto* step : hooks)
+    {
+        INFO (step->label);
+        CHECK (step->bypassed);   // optional: loaded switched off, so a chain sounds exactly as before
+        CHECK_FALSE (step->label.empty());
+        REQUIRE (step->params.size() == specs.size());
+        for (const auto& spec : specs)
+        {
+            REQUIRE (step->params.count (spec.id) == 1);
+            const float v = step->params.at (spec.id);
+            CHECK (std::isfinite (v));
+            CHECK (v >= spec.min);
+            CHECK (v <= spec.max);
+        }
+        CHECK (step->params.at ("active") == 1.0f);
+        CHECK (step->params.at ("oversample_4x") == 1.0f);
+    }
+
+    // The lead vocal chain carries a Silky hook and the drum bus a Crunchy one; every non-Boss insert keeps its own state.
+    const auto* lead = set.chainFor ("leadVocal");
+    REQUIRE (lead != nullptr);
+    const auto voxBoss = std::find_if (lead->inserts.begin(), lead->inserts.end(), [] (const auto& s) { return s.effect == "mrBoss"; });
+    REQUIRE (voxBoss != lead->inserts.end());
+    CHECK (voxBoss->params.at ("type") == 3.0f);
+    CHECK_FALSE (lead->inserts[0].bypassed);   // the first insert (Studio EQ) is still active
+
+    const auto* drums = set.bus ("drums");
+    REQUIRE (drums != nullptr);
+    const auto drumBoss = std::find_if (drums->inserts.begin(), drums->inserts.end(), [] (const auto& s) { return s.effect == "mrBoss"; });
+    REQUIRE (drumBoss != drums->inserts.end());
+    CHECK (drumBoss->params.at ("type") == 1.0f);
+
+    // A JSON round trip reports no problems and keeps the hooks bypassed.
+    model::chains::ChainSet back;
+    const auto problems = app::signalChains::parse (app::signalChains::toJson (set), back);
+    INFO (problems.joinIntoString ("\n"));
+    CHECK (problems.isEmpty());
+    const auto* backLead = back.chainFor ("leadVocal");
+    REQUIRE (backLead != nullptr);
+    const auto backBoss = std::find_if (backLead->inserts.begin(), backLead->inserts.end(), [] (const auto& s) { return s.effect == "mrBoss"; });
+    REQUIRE (backBoss != backLead->inserts.end());
+    CHECK (backBoss->bypassed);
+    CHECK (backBoss->params.size() == 6);
+
+    // Invalid Mr Boss values in a user's chains file are refused with a reason; the rest still loads.
+    model::chains::ChainSet user;
+    const auto userProblems = app::signalChains::parse (R"({
+        "buses": [ { "id": "vocals", "name": "Vox bus" } ],
+        "chains": [ { "role": "leadVocal", "bus": "vocals", "inserts": [
+            { "effect": "mrBoss", "params": { "drive": 0.5, "type": 4 }, "bypassed": true },
+            { "effect": "mrBoss", "params": { "drive": 7.0 } },
+            { "effect": "mrBoss", "preset": "mrBossNoSuchPreset" } ] } ] })", user);
+    CHECK (userProblems.size() == 2);   // out-of-range DRIVE, unknown preset
+    REQUIRE (user.chains.size() == 1);
+    REQUIRE (user.chains[0].inserts.size() == 1);
+    CHECK (user.chains[0].inserts[0].effect == "mrBoss");
+    CHECK (user.chains[0].inserts[0].bypassed);
 }

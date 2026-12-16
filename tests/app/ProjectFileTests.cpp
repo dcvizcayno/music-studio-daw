@@ -16,6 +16,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -2719,5 +2723,221 @@ TEST_CASE ("Mr Machinist settings survive a song save and load; hostile paramete
         CHECK (e.params.at ("noiseOn") == Approx (1.0f));
         CHECK (e.params.at ("mix") == Approx (0.5f));
         CHECK (e.params.at ("outputDb") == Approx (-2.0f));
+    }
+}
+
+
+TEST_CASE ("Mr Boss saves and reloads all 6 parameters, bypass and window scale, bounds hostile values, and matches its JSON preset file", "[songfile][boss]")
+{
+    CHECK (dsp::effectTypeFromString ("mrBoss") == dsp::EffectType::mrBoss);
+    CHECK (dsp::effectTypeFromString ("mr_boss") == dsp::EffectType::mrBoss);
+    CHECK (dsp::effectTypeFromString ("native:mr_boss") == dsp::EffectType::mrBoss);
+    CHECK (std::string (dsp::toString (dsp::EffectType::mrBoss)) == "mrBoss");
+
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrBoss);
+    REQUIRE (specs.size() == 6);
+
+    SECTION ("6 parameters, host bypass and window scale round-trip next to a neighbouring effect")
+    {
+        auto original = model::Project::createDemo();
+        REQUIRE (original.mixer.size() >= 3);
+        const auto tapeId = original.addEffect (1, "mrTape");
+        const auto id = original.addEffect (1, "mrBoss");
+        REQUIRE (tapeId != model::invalidId);
+        REQUIRE (id != model::invalidId);
+
+        auto& fx = *original.findEffect (id);
+        const std::map<std::string, float> values {
+            { "type", 4.0f }, { "drive", 0.625f }, { "mix", 0.375f }, { "out_db", -7.5f }, { "oversample_4x", 0.0f }, { "active", 0.0f } };
+        for (const auto& [key, v] : values)
+            fx.params[key] = v;
+        fx.bypassed = true;       // the host bypass switch is separate from the ACTIVE parameter
+        fx.windowScale = 1.5f;    // the editor's remembered size (guiScale)
+
+        const auto json = app::projectToJson (original);
+        CHECK (json.contains ("\"mrBoss\""));
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer.size() > 1);
+        REQUIRE (loaded.mixer[1].effects.size() >= 2);
+        const auto& lt = loaded.mixer[1].effects[loaded.mixer[1].effects.size() - 2];
+        const auto& lb = loaded.mixer[1].effects.back();
+
+        CHECK (lb.type == "mrBoss");
+        CHECK (lb.bypassed);
+        CHECK (lb.windowScale == Approx (1.5f));
+        REQUIRE (lb.params.size() == 6);
+        for (const auto& [key, v] : values)
+        {
+            INFO (key);
+            REQUIRE (lb.params.count (key) == 1);
+            CHECK (lb.params.at (key) == Approx (v).margin (1.0e-5));
+        }
+        CHECK (lt.type == "mrTape");
+        CHECK_FALSE (lt.bypassed);
+    }
+
+    SECTION ("alias type names deserialize to the same effect")
+    {
+        const juce::String aliasJson = R"({
+            "format": "music-studio-song", "version": 3, "nextId": "100", "bpm": 120.0,
+            "mixer": [
+                { "name": "Master", "volume": 1.0, "pan": 0.0, "effects": [] },
+                { "name": "Vocal", "volume": 0.8, "pan": 0.0, "effects": [
+                    { "type": "mr_boss", "windowScale": 1.25, "params": { "type": 0, "drive": 0.5 } },
+                    { "type": "native:mr_boss", "windowScale": 0.75, "params": { "out_db": -3.0 } } ] } ] })";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (aliasJson, loaded).ok());
+        REQUIRE (loaded.mixer[1].effects.size() == 2);
+        CHECK (dsp::effectTypeFromString (loaded.mixer[1].effects[0].type) == dsp::EffectType::mrBoss);
+        CHECK (dsp::effectTypeFromString (loaded.mixer[1].effects[1].type) == dsp::EffectType::mrBoss);
+        CHECK (loaded.mixer[1].effects[0].windowScale == Approx (1.25f));
+        CHECK (loaded.mixer[1].effects[1].windowScale == Approx (0.75f));
+        CHECK (loaded.mixer[1].effects[0].params.at ("drive") == Approx (0.5f));
+        CHECK (loaded.mixer[1].effects[1].params.at ("out_db") == Approx (-3.0f));
+    }
+
+    SECTION ("every factory preset survives a save and reload unchanged")
+    {
+        const auto& bank = dsp::builtInPresets (dsp::EffectType::mrBoss);
+        REQUIRE (bank.size() == 18);
+        auto original = model::Project::createDemo();
+        size_t placed = 0;
+        for (const auto& preset : bank)
+        {
+            const auto id = original.addEffect (1 + static_cast<int> (placed++ / 6), "mrBoss");
+            REQUIRE (id != model::invalidId);
+            const auto values = dsp::valuesFor (dsp::EffectType::mrBoss, preset);
+            for (size_t i = 0; i < specs.size(); ++i)
+                original.findEffect (id)->params[specs[i].id] = values[i];
+        }
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 4);
+        REQUIRE (loaded.mixer[1].effects.size() >= 6);
+        for (size_t k = 0; k < bank.size(); ++k)
+        {
+            INFO (bank[k].id);
+            const auto values = dsp::valuesFor (dsp::EffectType::mrBoss, bank[k]);
+            const auto& got = loaded.mixer[1 + k / 6].effects[k % 6];
+            CHECK (got.type == "mrBoss");
+            REQUIRE (got.params.size() == 6);
+            for (size_t i = 0; i < specs.size(); ++i)
+                CHECK (got.params.at (specs[i].id) == Approx (values[i]).margin (1.0e-5));
+        }
+    }
+
+    SECTION ("non-finite and huge values are dropped; out-of-range values are clamped when the effect runs")
+    {
+        const juce::String json = "{\"format\":\"music-studio-song\",\"version\":3,\"nextId\":\"10\",\"bpm\":100,"
+            "\"mixer\":[{\"name\":\"Master\"},{\"name\":\"Ch\",\"effects\":[{\"type\":\"mrBoss\",\"windowScale\":42.0,\"params\":{"
+            "\"type\":99,\"drive\":1e308,\"mix\":-7.0,\"out_db\":-500,\"oversample_4x\":\"x\",\"active\":3.0}}]}]}";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 2);
+        REQUIRE (loaded.mixer[1].effects.size() == 1);
+        const auto& e = loaded.mixer[1].effects[0];
+        CHECK (e.windowScale == Approx (2.0f));   // the editor scale is bounded to 50 .. 200 percent
+        CHECK (e.params.count ("drive") == 0);
+        CHECK (e.params.count ("oversample_4x") == 0);
+        for (const auto& [k, v] : e.params)
+            CHECK (std::isfinite (v));
+
+        // Whatever survives the file is bounded by the effect itself, and the effect still renders finite audio.
+        auto fx = dsp::createEffect (dsp::EffectType::mrBoss);
+        REQUIRE (fx != nullptr);
+        fx->prepare (48000.0, 256);
+        for (const auto& [k, v] : e.params)
+        {
+            const int idx = dsp::paramIndex (dsp::EffectType::mrBoss, k);
+            if (idx >= 0)
+                fx->setParam (idx, v);
+        }
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrBoss, "type")) == 5.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrBoss, "mix")) == 0.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrBoss, "out_db")) == -15.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrBoss, "active")) == 1.0f);
+        for (size_t i = 0; i < specs.size(); ++i)
+        {
+            CHECK (fx->param (static_cast<int> (i)) >= specs[i].min);
+            CHECK (fx->param (static_cast<int> (i)) <= specs[i].max);
+        }
+        fx->reset();
+        std::vector<float> l (1024, 0.3f), r (1024, -0.3f);
+        fx->process (l.data(), r.data(), 1024, nullptr, nullptr, 120.0);
+        for (size_t i = 0; i < l.size(); ++i)
+        {
+            CHECK (std::isfinite (l[i]));
+            CHECK (std::isfinite (r[i]));
+        }
+    }
+
+    SECTION ("older songs without Mr Boss load unchanged")
+    {
+        const juce::String legacy = R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":100,
+            "mixer":[{"name":"Master"},{"name":"Ch","effects":[{"type":"mrTape","params":{"speed":2,"driveDb":11.5,"mix":0.5}}]}]})";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (legacy, loaded).ok());
+        REQUIRE (loaded.mixer[1].effects.size() == 1);
+        CHECK (loaded.mixer[1].effects[0].type == "mrTape");
+        CHECK (loaded.mixer[1].effects[0].params.at ("speed") == Approx (2.0f));
+    }
+
+    SECTION ("resources/presets/mr_boss_presets.json has exact 18-for-18 parity with BuiltInPresets")
+    {
+        const auto jsonFile = juce::File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory()
+                                  .getChildFile ("resources").getChildFile ("presets").getChildFile ("mr_boss_presets.json");
+        REQUIRE (jsonFile.existsAsFile());
+
+        juce::var parsed;
+        const auto parseResult = juce::JSON::parse (jsonFile.loadFileAsString(), parsed);
+        INFO (parseResult.getErrorMessage().toStdString());
+        REQUIRE (parseResult.wasOk());
+        CHECK (parsed["format"].toString() == "mr-music-studio-factory-presets");
+        CHECK (static_cast<int> (parsed["version"]) == 1);
+        CHECK (parsed["effect"].toString() == "mrBoss");
+        CHECK (parsed["pluginId"].toString() == "native:mr_boss");
+        CHECK (parsed["displayName"].toString() == "Mr Boss");
+        CHECK (static_cast<bool> (parsed["readOnly"]) == true);
+
+        const auto* arr = parsed["presets"].getArray();
+        REQUIRE (arr != nullptr);
+        const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrBoss);
+        REQUIRE (codeBank.size() == 18);
+        REQUIRE (arr->size() == static_cast<int> (codeBank.size()));
+
+        std::set<std::string> seen;
+        for (size_t i = 0; i < codeBank.size(); ++i)
+        {
+            const auto& jp = (*arr)[static_cast<int> (i)];
+            const auto& cp = codeBank[i];
+            INFO ("Preset index " << i << ": " << cp.id);
+            CHECK (jp["id"].toString().toStdString() == cp.id);
+            CHECK (jp["name"].toString().toStdString() == cp.name);
+            CHECK (jp["group"].toString().toStdString() == cp.group);
+            CHECK (jp["description"].toString().toStdString() == cp.description);
+            CHECK (seen.insert (cp.id).second);
+            CHECK (cp.name.find ("\xe2\x80\x94") == std::string::npos);
+            CHECK (cp.description.find ("\xe2\x80\x94") == std::string::npos);
+            CHECK (cp.description.find ("\xe2\x80\x93") == std::string::npos);
+            CHECK (static_cast<bool> (jp["readOnly"]) == true);
+
+            const auto* jparams = jp["params"].getDynamicObject();
+            REQUIRE (jparams != nullptr);
+            CHECK (jparams->getProperties().size() == static_cast<int> (specs.size()));
+            REQUIRE (cp.params.size() == specs.size());
+            const auto resolved = dsp::valuesFor (dsp::EffectType::mrBoss, cp);
+            REQUIRE (resolved.size() == specs.size());
+            for (size_t pi = 0; pi < specs.size(); ++pi)
+            {
+                const auto& spec = specs[pi];
+                REQUIRE (jparams->hasProperty (spec.id));
+                const float jv = static_cast<float> (static_cast<double> (jparams->getProperty (spec.id)));
+                CHECK (jv >= spec.min);
+                CHECK (jv <= spec.max);
+                CHECK (jv == Approx (resolved[pi]).margin (1.0e-6f));
+            }
+        }
     }
 }

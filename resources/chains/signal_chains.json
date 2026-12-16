@@ -66,6 +66,12 @@
           }
         },
         {
+          "effect": "mrBoss",
+          "preset": "mrBossD01DrumBusCrunchyGlue",
+          "label": "Mid-frequency crunch glue (optional)",
+          "bypassed": true
+        },
+        {
           "effect": "softClipper",
           "label": "Soft clipper (last)",
           "params": {
@@ -163,6 +169,12 @@
           "effect": "mrOss",
           "preset": "mrOssVocalLeadVintageTube",
           "label": "Tube vocal limiting amp (optional)",
+          "bypassed": true
+        },
+        {
+          "effect": "mrBoss",
+          "preset": "mrBossV01LeadVocalSilkyPresence",
+          "label": "Mid-frequency sweetener (optional)",
           "bypassed": true
         }
       ],
