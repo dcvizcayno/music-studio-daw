@@ -2286,3 +2286,234 @@ TEST_CASE ("Mr Compero saves and reloads all 23 parameters, windowScale, sidecha
         }
     }
 }
+
+TEST_CASE ("Mr OSS saves and reloads all 14 parameters, windowScale, sidechain, aliases, malformed JSON safety, and JSON preset parity", "[songfile][oss]")
+{
+    SECTION ("All 14 parameters, windowScale, sidechain, and bypassed round-trip losslessly")
+    {
+        auto original = model::Project::createDemo();
+        const auto fxId = original.addEffect (2, "mrOss");
+        REQUIRE (fxId != model::invalidId);
+        auto* fx = original.findEffect (fxId);
+        REQUIRE (fx != nullptr);
+
+        fx->windowScale = 1.4f;
+        fx->sidechain = 1;
+        fx->bypassed = true;
+
+        const std::map<std::string, float> expectedParams {
+            { "input_db",       34.5f },
+            { "output_db",       2.25f },
+            { "ratio",           2.0f },
+            { "attack_ms",       0.35f },
+            { "release_ms",    125.0f },
+            { "mix_pct",         0.72f },
+            { "sc_hpf_hz",     135.0f },
+            { "sc_mid_freq_hz", 3400.0f },
+            { "sc_mid_gain_db",  3.25f },
+            { "sc_hf_db",       -7.5f },
+            { "ext_sc",          1.0f },
+            { "interstage",      0.0f },
+            { "power",           0.0f },
+            { "oversample_4x",   1.0f }
+        };
+        REQUIRE (expectedParams.size() == dsp::paramSpecs (dsp::EffectType::mrOss).size());
+        fx->params = expectedParams;
+
+        const auto json = app::projectToJson (original);
+        CHECK (json.contains ("\"mrOss\""));
+        CHECK (json.contains ("\"windowScale\""));
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer[2].effects.size() == 1);
+        const auto& got = loaded.mixer[2].effects.front();
+        CHECK (got.type == "mrOss");
+        CHECK (got.windowScale == Catch::Approx (1.4f).margin (1.0e-5f));
+        CHECK (got.sidechain == 1);
+        CHECK (got.bypassed);
+        REQUIRE (got.params.size() == 14);
+        for (const auto& [k, v] : expectedParams)
+        {
+            INFO ("param " << k);
+            REQUIRE (got.params.count (k) == 1);
+            CHECK (got.params.at (k) == Catch::Approx (v).margin (1.0e-5f));
+        }
+    }
+
+    SECTION ("Alias types mr_oss and native:mr_oss deserialize cleanly and resolve to EffectType::mrOss")
+    {
+        const juce::String aliasJson = R"({
+            "format": "music-studio-song",
+            "version": 1,
+            "nextId": "100",
+            "bpm": 120.0,
+            "mixer": [
+                { "name": "Master", "volume": 1.0, "pan": 0.0, "effects": [] },
+                { "name": "Vocal", "volume": 0.8, "pan": 0.0, "effects": [
+                    { "type": "mr_oss", "windowScale": 1.25, "sidechain": 0, "params": { "input_db": 26.0, "ratio": 1.0 } },
+                    { "type": "native:mr_oss", "windowScale": 0.75, "params": { "input_db": 32.0, "sc_hf_db": -6.0 } }
+                ] }
+            ]
+        })";
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (aliasJson, loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 2);
+        REQUIRE (loaded.mixer[1].effects.size() == 2);
+
+        const auto& a0 = loaded.mixer[1].effects[0];
+        const auto& a1 = loaded.mixer[1].effects[1];
+        CHECK (dsp::effectTypeFromString (a0.type) == dsp::EffectType::mrOss);
+        CHECK (dsp::effectTypeFromString (a1.type) == dsp::EffectType::mrOss);
+        CHECK (a0.windowScale == Catch::Approx (1.25f));
+        CHECK (a1.windowScale == Catch::Approx (0.75f));
+        CHECK (a0.params.at ("input_db") == Catch::Approx (26.0f));
+        CHECK (a1.params.at ("sc_hf_db") == Catch::Approx (-6.0f));
+    }
+
+    SECTION ("Malformed and out-of-range JSON values clamp safely without crashes or non-finite audio")
+    {
+        const juce::String crafted = R"({
+            "format": "music-studio-song",
+            "version": 1,
+            "nextId": "100",
+            "bpm": 120.0,
+            "mixer": [
+                { "name": "Master", "volume": 1.0, "pan": 0.0, "effects": [] },
+                { "name": "Vocal", "volume": 0.8, "pan": 0.0, "effects": [
+                    {
+                        "type": "mrOss",
+                        "bypassed": false,
+                        "windowScale": 42.0,
+                        "sidechain": -99,
+                        "params": {
+                            "input_db": 999.0,
+                            "output_db": -999.0,
+                            "ratio": 99.0,
+                            "attack_ms": -10.0,
+                            "release_ms": 99999.0,
+                            "mix_pct": 5.0,
+                            "sc_hpf_hz": -50.0,
+                            "sc_mid_freq_hz": 99999.0,
+                            "sc_mid_gain_db": 100.0,
+                            "sc_hf_db": -500.0,
+                            "ext_sc": "invalid",
+                            "interstage": null,
+                            "power": [1, 2],
+                            "oversample_4x": 99.0
+                        }
+                    },
+                    {
+                        "type": "mrOss",
+                        "windowScale": 0.1,
+                        "params": {}
+                    },
+                    {
+                        "type": "mrOss",
+                        "windowScale": -2.0,
+                        "params": {}
+                    }
+                ] }
+            ]
+        })";
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (crafted, loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 2);
+        REQUIRE (loaded.mixer[1].effects.size() == 3);
+
+        CHECK (loaded.mixer[1].effects[0].windowScale == Catch::Approx (2.0f));
+        CHECK (loaded.mixer[1].effects[1].windowScale == Catch::Approx (0.5f));
+        CHECK (loaded.mixer[1].effects[2].windowScale == Catch::Approx (0.0f));
+
+        const auto& e0 = loaded.mixer[1].effects[0];
+        CHECK (e0.params.count ("ext_sc") == 0);
+        CHECK (e0.params.count ("interstage") == 0);
+        CHECK (e0.params.count ("power") == 0);
+
+        auto fx = dsp::createEffect (dsp::EffectType::mrOss);
+        REQUIRE (fx != nullptr);
+        fx->prepare (48000.0, 256);
+        const auto& specs = dsp::paramSpecs (dsp::EffectType::mrOss);
+        for (const auto& [k, v] : e0.params)
+        {
+            const int idx = dsp::paramIndex (dsp::EffectType::mrOss, k);
+            if (idx >= 0)
+                fx->setParam (idx, v);
+        }
+        for (size_t i = 0; i < specs.size(); ++i)
+        {
+            const float clamped = fx->param (static_cast<int> (i));
+            INFO ("clamped param " << specs[i].id << " = " << clamped);
+            CHECK (std::isfinite (clamped));
+            CHECK (clamped >= specs[i].min);
+            CHECK (clamped <= specs[i].max);
+        }
+
+        std::vector<float> l (256, 0.25f), r (256, -0.25f);
+        fx->process (l.data(), r.data(), 256, nullptr, nullptr, 120.0);
+        for (size_t i = 0; i < l.size(); ++i)
+        {
+            CHECK (std::isfinite (l[i]));
+            CHECK (std::isfinite (r[i]));
+        }
+    }
+
+    SECTION ("resources/presets/mr_oss_presets.json has exact 1:1 parity with BuiltInPresets")
+    {
+        const auto jsonFile = juce::File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory()
+                                  .getChildFile ("resources").getChildFile ("presets").getChildFile ("mr_oss_presets.json");
+        REQUIRE (jsonFile.existsAsFile());
+
+        juce::var parsed;
+        const auto parseResult = juce::JSON::parse (jsonFile.loadFileAsString(), parsed);
+        INFO (parseResult.getErrorMessage().toStdString());
+        REQUIRE (parseResult.wasOk());
+        CHECK (parsed["format"].toString() == "mr-music-studio-factory-presets");
+        CHECK (static_cast<int> (parsed["version"]) == 1);
+        CHECK (parsed["effect"].toString() == "mrOss");
+        CHECK (parsed["pluginId"].toString() == "native:mr_oss");
+        CHECK (parsed["displayName"].toString() == "Mr OSS");
+        CHECK (static_cast<bool> (parsed["readOnly"]) == true);
+
+        const auto* arr = parsed["presets"].getArray();
+        REQUIRE (arr != nullptr);
+        const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrOss);
+        const auto& specs = dsp::paramSpecs (dsp::EffectType::mrOss);
+        REQUIRE (codeBank.size() == 21);
+        REQUIRE (arr->size() == static_cast<int> (codeBank.size()));
+
+        for (size_t i = 0; i < codeBank.size(); ++i)
+        {
+            const auto& jp = (*arr)[static_cast<int> (i)];
+            const auto& cp = codeBank[i];
+            INFO ("Preset index " << i << ": " << cp.id);
+            CHECK (jp["id"].toString().toStdString() == cp.id);
+            CHECK (jp["name"].toString().toStdString() == cp.name);
+            CHECK (jp["group"].toString().toStdString() == cp.group);
+            CHECK (jp["description"].toString().toStdString() == cp.description);
+            CHECK (cp.name.find ("\xe2\x80\x94") == std::string::npos);
+            CHECK (cp.description.find ("\xe2\x80\x94") == std::string::npos);
+            CHECK (cp.description.find ("\xe2\x80\x93") == std::string::npos);
+            CHECK (static_cast<bool> (jp["readOnly"]) == true);
+
+            const auto* jparams = jp["params"].getDynamicObject();
+            REQUIRE (jparams != nullptr);
+            CHECK (jparams->getProperties().size() == static_cast<int> (specs.size()));
+            REQUIRE (cp.params.size() == specs.size());
+            const auto resolved = dsp::valuesFor (dsp::EffectType::mrOss, cp);
+            REQUIRE (resolved.size() == specs.size());
+            for (size_t pi = 0; pi < specs.size(); ++pi)
+            {
+                const auto& spec = specs[pi];
+                REQUIRE (jparams->hasProperty (spec.id));
+                const float jv = static_cast<float> (static_cast<double> (jparams->getProperty (spec.id)));
+                const float cv = resolved[pi];
+                CHECK (jv >= spec.min);
+                CHECK (jv <= spec.max);
+                CHECK (jv == Catch::Approx (cv).margin (1.0e-6f));
+            }
+        }
+    }
+}

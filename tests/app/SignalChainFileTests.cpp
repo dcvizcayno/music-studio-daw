@@ -221,3 +221,66 @@ TEST_CASE ("Built-in signal chains expose optional bypassed Mr Compero hooks wit
     CHECK (backVocals->inserts.back().effect == "mrCompero");
     CHECK (backVocals->inserts.back().bypassed);
 }
+
+TEST_CASE ("Built-in signal chains expose optional bypassed Mr OSS hooks without altering active defaults", "[chains][oss]")
+{
+    const auto& set = app::signalChains::builtIn();
+    const auto expectedParamCount = dsp::paramSpecs (dsp::EffectType::mrOss).size();
+    REQUIRE (expectedParamCount == 14);
+
+    // Lead vocal chain: all existing inserts stay active; Mr OSS vocal limiting amp hook is optional and bypassed.
+    const auto* leadVocal = set.chainFor ("leadVocal");
+    REQUIRE (leadVocal != nullptr);
+    REQUIRE (leadVocal->inserts.size() >= 8);
+    CHECK (leadVocal->inserts[0].effect == "studioEq");
+    CHECK_FALSE (leadVocal->inserts[0].bypassed);
+    CHECK (leadVocal->inserts[2].effect == "fetCompressor");
+    CHECK_FALSE (leadVocal->inserts[2].bypassed);
+    const auto voxOss = std::find_if (leadVocal->inserts.begin(), leadVocal->inserts.end(),
+                                      [] (const auto& s) { return s.effect == "mrOss"; });
+    REQUIRE (voxOss != leadVocal->inserts.end());
+    CHECK (voxOss->bypassed);
+    CHECK (voxOss->label == "Tube vocal limiting amp (optional)");
+    CHECK (voxOss->params.size() == expectedParamCount);
+    CHECK (voxOss->params.at ("input_db") == 26.0f);
+    CHECK (voxOss->params.at ("ratio") == 1.0f);
+    CHECK (voxOss->params.at ("sc_hf_db") == -3.0f);
+    CHECK (voxOss->params.at ("interstage") == 1.0f);
+    CHECK (voxOss->params.at ("oversample_4x") == 1.0f);
+    CHECK (voxOss->params.at ("power") == 1.0f);
+
+    // Bass chain: existing inserts stay active; Mr OSS bass hook is optional and bypassed.
+    const auto* bass = set.chainFor ("bass");
+    REQUIRE (bass != nullptr);
+    REQUIRE (bass->inserts.size() >= 5);
+    CHECK (bass->inserts[0].effect == "studioEq");
+    CHECK_FALSE (bass->inserts[0].bypassed);
+    const auto bassOss = std::find_if (bass->inserts.begin(), bass->inserts.end(),
+                                       [] (const auto& s) { return s.effect == "mrOss"; });
+    REQUIRE (bassOss != bass->inserts.end());
+    CHECK (bassOss->bypassed);
+    CHECK (bassOss->label == "Tube bass limiting amp (optional)");
+    CHECK (bassOss->params.size() == expectedParamCount);
+    CHECK (bassOss->params.at ("input_db") == 32.0f);
+    CHECK (bassOss->params.at ("interstage") == 1.0f);
+    CHECK (bassOss->params.at ("power") == 1.0f);
+
+    // Vocals bus last insert remains mrCompero (untouched).
+    const auto* vocalsBus = set.bus ("vocals");
+    REQUIRE (vocalsBus != nullptr);
+    CHECK (vocalsBus->inserts.back().effect == "mrCompero");
+
+    // Round-trip through JSON produces zero problems and retains bypassed Mr OSS hooks.
+    model::chains::ChainSet back;
+    const auto problems = app::signalChains::parse (app::signalChains::toJson (set), back);
+    INFO (problems.joinIntoString ("\n"));
+    CHECK (problems.isEmpty());
+    const auto* backLead = back.chainFor ("leadVocal");
+    REQUIRE (backLead != nullptr);
+    CHECK (backLead->inserts.back().effect == "mrOss");
+    CHECK (backLead->inserts.back().bypassed);
+    const auto* backBass = back.chainFor ("bass");
+    REQUIRE (backBass != nullptr);
+    CHECK (backBass->inserts.back().effect == "mrOss");
+    CHECK (backBass->inserts.back().bypassed);
+}

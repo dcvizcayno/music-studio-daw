@@ -158,6 +158,12 @@
             "range": -2,
             "wide": 0
           }
+        },
+        {
+          "effect": "mrOss",
+          "preset": "mrOssVocalLeadVintageTube",
+          "label": "Tube vocal limiting amp (optional)",
+          "bypassed": true
         }
       ],
       "sends": [
@@ -756,6 +762,12 @@
           "effect": "optoLeveler",
           "preset": "bassSmoothLevel",
           "label": "Leveller"
+        },
+        {
+          "effect": "mrOss",
+          "preset": "mrOssBassVintageTubeLock",
+          "label": "Tube bass limiting amp (optional)",
+          "bypassed": true
         }
       ],
       "trimTargetDb": -18.0

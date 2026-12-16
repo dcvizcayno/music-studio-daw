@@ -11,6 +11,7 @@
 #include "MrGranularView.h"
 #include "MrMuCompView.h"
 #include "MrMultiCompView.h"
+#include "MrOssView.h"
 #include "MrPoorManTecView.h"
 #include "MrSolidEqView.h"
 #include "MrSpectralDelayView.h"
@@ -153,6 +154,7 @@ namespace ms::app
                     || fxType == dsp::EffectType::mrMuComp
                     || fxType == dsp::EffectType::mrDiodeCrush
                     || fxType == dsp::EffectType::mrCompero
+                    || fxType == dsp::EffectType::mrOss
                     || fxType == dsp::EffectType::spaceReverb || fxType == dsp::EffectType::echoDelay;   // duck depth
         if (dsp::supportsSidechain (fxType))
         {
@@ -389,6 +391,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrDiodeCrushView> (studio, effectId));
         else if (*type == dsp::EffectType::mrCompero)
             makeScalable (std::make_unique<MrComperoView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrOss)
+            makeScalable (std::make_unique<MrOssView> (studio, effectId));
         else if (*type == dsp::EffectType::mrMultiComp)
             makeScalable (std::make_unique<MrMultiCompView> (studio, effectId));
         else if (*type == dsp::EffectType::mrDoubler)
