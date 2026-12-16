@@ -135,11 +135,11 @@ if [[ -n "$TARGET_ROOT" ]]; then
 fi
 
 for receipt in "${RECEIPTS[@]}"; do
-  if pkgutil "${VOLUME_ARG[@]}" --pkg-info "$receipt" >/dev/null 2>&1; then
+  if pkgutil ${VOLUME_ARG[@]+"${VOLUME_ARG[@]}"} --pkg-info "$receipt" >/dev/null 2>&1; then
     if [[ "$DRY_RUN" == "1" ]]; then
       say "[dry-run] Would forget receipt: $receipt"
     else
-      pkgutil "${VOLUME_ARG[@]}" --forget "$receipt" >/dev/null
+      pkgutil ${VOLUME_ARG[@]+"${VOLUME_ARG[@]}"} --forget "$receipt" >/dev/null
       say "Forgot receipt: $receipt"
     fi
   fi

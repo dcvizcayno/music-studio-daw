@@ -314,8 +314,11 @@ jobs:
 
               if ($combo.WantApp) {
                 if (-not (Test-Path -LiteralPath $appLic)) { throw "Missing standalone LICENSE.txt" }
-                & $appExe --version
-                if ($LASTEXITCODE -ne 0) { throw "Installed standalone --version failed (exit $LASTEXITCODE)" }
+                $instVer = "$env:RUNNER_TEMP\mvs-installed-version-$($combo.Name -replace ',','-').txt"
+                $pInst = Start-Process -FilePath $appExe -ArgumentList "--version", "`"$instVer`"" -Wait -PassThru
+                if ($pInst.ExitCode -ne 0) { throw "Installed standalone --version failed (exit $($pInst.ExitCode))" }
+                if (-not (Test-Path -LiteralPath $instVer)) { throw "Installed standalone --version did not write $instVer" }
+                Get-Content -LiteralPath $instVer
               }
               if ($combo.WantVst3) {
                 if (-not (Test-Path -LiteralPath $vst3Lic)) { throw "Missing VST3 LICENSE.txt" }
