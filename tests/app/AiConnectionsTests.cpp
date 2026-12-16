@@ -435,9 +435,104 @@ TEST_CASE ("CP-01: Manual Claude and Gemini IDs survive restart and omit Provide
                        [] (const Activity&) {}, cancel);
     const auto gReqs = geminiServer.requests();
     REQUIRE (! gReqs.empty());
-    CHECK (gReqs.back().path.contains ("/v1beta/models/gemini-future-ultra-001:streamGenerateContent"));
-    const auto gJson = juce::JSON::parse (gReqs.back().body);
+    CHECK (gReqs.back().method == "POST");
+    CHECK (gReqs.back().path == "/v1beta/models/gemini-future-ultra-001:streamGenerateContent?alt=sse");
+    CHECK (gReqs.back().body.trimStart().startsWithChar ('{'));
+    juce::var gJson;
+    REQUIRE (juce::JSON::parse (gReqs.back().body, gJson).wasOk());
+    REQUIRE (gJson.isObject());
+    CHECK (gJson["contents"].isArray());
     CHECK (gJson["generationConfig"]["thinkingConfig"].isVoid());
+}
+
+TEST_CASE ("Co-Producer HTTP POST preserves URL query parameters (alt=sse, api-version) without corrupting JSON body",
+           "[connections][gemini][http][regression]")
+{
+    std::atomic<bool> cancel { false };
+
+    SECTION ("GeminiClient::complete sends ?alt=sse in query string and pure JSON in POST body")
+    {
+        LoopbackMockServer geminiServer ([] (const LoopbackMockServer::Request& r)
+        {
+            juce::var parsed;
+            if (juce::JSON::parse (r.body, parsed).failed() || ! parsed.isObject())
+                return LoopbackMockServer::httpResponse (
+                    400, "Bad Request", "application/json",
+                    "{\"error\":{\"code\":400,\"message\":\"Invalid JSON payload received. Unexpected token.\\n"
+                    + r.body.substring (0, 24).replace ("\"", "\\\"") + "\"}}");
+            if (! r.path.contains ("?alt=sse"))
+                return LoopbackMockServer::httpResponse (
+                    400, "Bad Request", "application/json",
+                    R"({"error":{"code":400,"message":"Missing alt=sse query parameter"}})");
+
+            const juce::String sse =
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Master loudness check ready.\"}]},\"finishReason\":\"STOP\"}]}\n\n";
+            return LoopbackMockServer::httpResponse (200, "OK", "text/event-stream", sse);
+        });
+
+        GeminiSettings s;
+        s.baseUrl = geminiServer.rootUrl() + "/v1beta/models";
+        s.model = "gemini-4-carbon";
+        s.apiKey = "AIzaTestKey123";
+        s.allowLoopbackHttpForTests = true;
+        s.timeoutMs = 5000;
+
+        GeminiClient client (s);
+        ModelRequest req;
+        req.system = "You are a co-producer.";
+        req.messages = { { Message::Role::user, { Block::makeText ("test") } } };
+
+        const auto resp = client.complete (req, cancel);
+        INFO ("GeminiClient error: " << resp.error.toStdString());
+        REQUIRE (resp.error.isEmpty());
+        REQUIRE (resp.content.size() == 1);
+        CHECK (resp.content[0].text == "Master loudness check ready.");
+
+        const auto reqs = geminiServer.requests();
+        REQUIRE (reqs.size() == 1);
+        CHECK (reqs[0].method == "POST");
+        CHECK (reqs[0].path == "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse");
+        CHECK_FALSE (reqs[0].body.startsWith ("alt=sse"));
+        juce::var parsed;
+        REQUIRE (juce::JSON::parse (reqs[0].body, parsed).wasOk());
+        REQUIRE (parsed.isObject());
+        CHECK (parsed["systemInstruction"]["parts"][0]["text"].toString() == "You are a co-producer.");
+    }
+
+    SECTION ("JuceHttpTransport and LocalModelClient preserve query strings on JSON POST requests")
+    {
+        LoopbackMockServer server ([] (const LoopbackMockServer::Request& r)
+        {
+            juce::var parsed;
+            if (juce::JSON::parse (r.body, parsed).failed() || ! parsed.isObject())
+                return LoopbackMockServer::httpResponse (
+                    400, "Bad Request", "application/json",
+                    "{\"error\":\"Invalid JSON body: " + r.body.substring (0, 24).replace ("\"", "\\\"") + "\"}");
+            const juce::String reply = R"({"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]})";
+            return LoopbackMockServer::httpResponse (200, "OK", "application/json", reply);
+        });
+
+        // 1. Direct JuceHttpTransport POST to a URL carrying ?alt=sse&api-version=2024-06-01
+        HttpRequest hreq;
+        hreq.method = "POST";
+        hreq.url = server.rootUrl() + "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse&api-version=2024-06-01";
+        hreq.extraHeaders = "Content-Type: application/json";
+        hreq.body = R"({"systemInstruction":{"parts":[{"text":"hi"}]}})";
+        hreq.timeoutMs = 5000;
+        const auto transport = ConnectionService::makeDefaultTransport();
+        REQUIRE (transport != nullptr);
+        const auto hres = transport->send (hreq, cancel);
+        INFO ("JuceHttpTransport status=" << hres.status << " body=" << hres.body.toStdString());
+        REQUIRE (hres.status == 200);
+
+        const auto reqs = server.requests();
+        REQUIRE (reqs.size() == 1);
+        CHECK (reqs[0].method == "POST");
+        CHECK (reqs[0].path == "/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse&api-version=2024-06-01");
+        CHECK_FALSE (reqs[0].body.startsWith ("alt=sse"));
+        juce::var parsed;
+        REQUIRE (juce::JSON::parse (reqs[0].body, parsed).wasOk());
+    }
 }
 
 // =============================================================================

@@ -526,7 +526,8 @@ namespace ms::assistant
             int status = 0;
             auto stream = juce::URL (endpoint)
                               .withPOSTData (body)
-                              .createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inPostData)
+                              .createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                      .withHttpRequestCmd ("POST")
                                                       .withExtraHeaders (headers)
                                                       .withConnectionTimeoutMs (timeout)
                                                       .withStatusCode (&status)

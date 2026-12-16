@@ -656,6 +656,16 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 - **TESTS:** `FactoryPresetBanksTests` (42 effects, 611 shared, 634 total, dedicated `[britie]` bank test), `MrComperoTests` and `MrOssTests` (42), `ProjectFileTests` `[songfile][britie]`, `EffectPresetsTests` `[presets][britie]`, `GuideLibraryTests` `[guides][britie]`, `ProjectPlayerTests` `[player][britie]` (EXT ducking, silent key, disconnected fallback, constant 48-sample PDC, block-size parity).
 - **AUDITION NOTE:** The 41 presets were checked with measurements only (stem GR target, loudness match within 1 LU, peaks below 0 dBFS): 40 measured-pass, 1 measured-partial (`mrBritieD07`, synthetic percussion delta -2.10 LU). No human listening happened, so every row stays `Ear review: PENDING`. Ledger: `runs/r-20261216-1100-mr-britie/exec/audition-ledger.md`.
 - **NEXT:** Ear review of the 41 presets, then archive `runs/` before commit (`SC-10`).
+
+### 4.53 Co-Producer Gemini SSE & Query-Parameter JSON POST Fix (`fix/coproducer-http-query-post`)
+
+- **ROOT CAUSE:** In JUCE 8 (`juce::URL::createHeadersAndPostData`), passing `URL::ParameterHandling::inPostData` (or `juce::WebInputStream (url, true)`) on a URL carrying query parameters (such as Gemini's `:streamGenerateContent?alt=sse` or custom endpoints with `?api-version=...`) strips the query string from the request path and prepends it directly onto the JSON POST body (`alt=sse{"systemInstruction":...}`), causing Google Gemini to reject every live Co-Producer message with HTTP 400 (`Invalid JSON payload received. Unexpected token. alt=sse{"systemInstr`).
+- **FIX (`src/assistant/src/`):**
+  - `GeminiClient.cpp`: switched `ParameterHandling::inPostData` -> `ParameterHandling::inAddress` with `.withHttpRequestCmd ("POST")` so `?alt=sse` stays in the URL query string and the POST body is pure JSON.
+  - `AnthropicClient.cpp`: switched `ParameterHandling::inPostData` -> `ParameterHandling::inAddress` with `.withHttpRequestCmd ("POST")` for query-parameterized custom/proxy endpoints.
+  - `AiConnections.cpp` (`JuceHttpTransport::send`): switched `juce::WebInputStream (u, req.method.equalsIgnoreCase ("POST"))` -> `juce::WebInputStream (u, false)` + `stream.withCustomRequestCommand (req.method)`.
+  - `LocalModelClient.cpp`: switched `juce::WebInputStream (url.withPOSTData (body), true)` -> `juce::WebInputStream (..., false)` + `stream.withCustomRequestCommand ("POST")`.
+- **REGRESSION TESTS (`tests/app/AiConnectionsTests.cpp`):** Strengthened `CP-01` to assert `?alt=sse` in the path and valid JSON parsing (`REQUIRE (juce::JSON::parse(...).wasOk())`, closing the void-`var` blind spot) and added `[connections][gemini][http][regression]` testing both `GeminiClient::complete` and `JuceHttpTransport::send` against a strict JSON-validating loopback mock server.
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

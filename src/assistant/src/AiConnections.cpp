@@ -112,7 +112,11 @@ namespace ms::assistant
                 if (req.method.equalsIgnoreCase ("POST") && req.body.isNotEmpty())
                     u = u.withPOSTData (req.body);
 
-                juce::WebInputStream stream (u, req.method.equalsIgnoreCase ("POST"));
+                // Keep URL query parameters (such as ?alt=sse or ?api-version=...) in the request address
+                // rather than letting JUCE prepend them onto the raw JSON POST body.
+                juce::WebInputStream stream (u, false);
+                if (req.method.isNotEmpty())
+                    stream.withCustomRequestCommand (req.method);
                 if (req.extraHeaders.isNotEmpty())
                     stream.withExtraHeaders (req.extraHeaders);
                 stream.withConnectionTimeout (std::max (1000, req.timeoutMs));
