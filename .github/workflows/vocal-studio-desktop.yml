@@ -124,11 +124,14 @@ jobs:
           Add-Content $env:GITHUB_ENV "MVS_WIN_EXE=$($exe.FullName)"
           Add-Content $env:GITHUB_ENV "MVS_WIN_VST3=$($vst3.FullName)"
 
-          & $exe.FullName --version
-          if ($LASTEXITCODE -ne 0) { throw "Standalone --version exited with $LASTEXITCODE" }
+          $verFile = "$env:RUNNER_TEMP\mvs-version.txt"
+          $pVer = Start-Process -FilePath $exe.FullName -ArgumentList "--version", $verFile -Wait -PassThru
+          if ($pVer.ExitCode -ne 0) { throw "Standalone --version exited with $($pVer.ExitCode)" }
+          if (-not (Test-Path -LiteralPath $verFile)) { throw "Standalone --version did not write $verFile" }
+          Get-Content -LiteralPath $verFile
 
-          & $exe.FullName --self-test
-          if ($LASTEXITCODE -ne 0) { throw "Standalone --self-test exited with $LASTEXITCODE" }
+          $pSelf = Start-Process -FilePath $exe.FullName -ArgumentList "--self-test" -Wait -PassThru
+          if ($pSelf.ExitCode -ne 0) { throw "Standalone --self-test exited with $($pSelf.ExitCode)" }
 
       - name: Validate VST3 with Tracktion pluginval (strictness 5)
         shell: pwsh
@@ -141,8 +144,8 @@ jobs:
           $pvExe = Get-ChildItem -Path $pvDir -Recurse -Filter "pluginval.exe" -File | Select-Object -First 1
           if (-not $pvExe) { throw "pluginval.exe not found in archive" }
 
-          & $pvExe.FullName --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$env:MVS_WIN_VST3"
-          if ($LASTEXITCODE -ne 0) { throw "pluginval strictness 5 failed for VST3 (exit $LASTEXITCODE)" }
+          $pPv = Start-Process -FilePath $pvExe.FullName -ArgumentList "--strictness-level", "5", "--validate-in-process", "--timeout-ms", "120000", "--validate", $env:MVS_WIN_VST3 -Wait -PassThru -NoNewWindow
+          if ($pPv.ExitCode -ne 0) { throw "pluginval strictness 5 failed for VST3 (exit $($pPv.ExitCode))" }
 
       - name: Stage files and sign EXE + VST3 (Authenticode)
         shell: pwsh
@@ -477,7 +480,19 @@ jobs:
           pv_bin="$pv_dir/pluginval.app/Contents/MacOS/pluginval"
           chmod +x "$pv_bin"
           "$pv_bin" --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$MVS_MAC_VST3"
-          "$pv_bin" --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$MVS_MAC_AU"
+
+          au_stage="$HOME/Library/Audio/Plug-Ins/Components/Mr. Vocal Studio.component"
+          cleanup_au_pv() {
+            rm -rf "$au_stage" || true
+          }
+          trap cleanup_au_pv EXIT
+          mkdir -p "$HOME/Library/Audio/Plug-Ins/Components"
+          rm -rf "$au_stage"
+          ditto "$MVS_MAC_AU" "$au_stage"
+          codesign --force --deep --sign - "$au_stage"
+          killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+          sleep 1
+          "$pv_bin" --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$au_stage"
 
       - name: Build Universal 2 selectable PKG (secret-gated signing + notarization)
         env:
