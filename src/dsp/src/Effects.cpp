@@ -6,6 +6,7 @@
 #include <ms/dsp/MrBritie.h>
 #include <ms/dsp/MrMachinist.h>
 #include <ms/dsp/MrBoss.h>
+#include <ms/dsp/MrFabPi.h>
 #include <ms/dsp/MrOss.h>
 #include <ms/dsp/MrDenoise.h>
 #include <ms/dsp/MrDoubler.h>
@@ -1281,6 +1282,7 @@ namespace ms::dsp
             case EffectType::mrBritie:   return "mrBritie";
             case EffectType::mrMachinist: return "mrMachinist";
             case EffectType::mrBoss:      return "mrBoss";
+            case EffectType::mrFabPi:     return "mrFabPi";
         }
         return "eq";
     }
@@ -1333,6 +1335,7 @@ namespace ms::dsp
             case EffectType::mrBritie:   return "Mr Britie";
             case EffectType::mrMachinist: return "Mr Machinist";
             case EffectType::mrBoss:      return "Mr Boss";
+            case EffectType::mrFabPi:     return "Mr. Fab-pi";
         }
         return "Mr EQ";
     }
@@ -1385,6 +1388,7 @@ namespace ms::dsp
             case EffectType::mrBritie:   return "Classic British channel strip and dynamics: switchable front-end preamp and filters, 3-band console EQ, stereo-linked compressor and limiter with 3-band sidechain EQ, external key, parallel mix and per-stage 4x oversampling.";
             case EffectType::mrMachinist: return "Vintage tube-driven tape machine with level-matched input, 7.5/15 IPS, linked wow/flutter, calibrated hiss, and bias";
             case EffectType::mrBoss:      return "Mid-frequency targeted saturator and harmonic sweetener with 6 tonal voicings";
+            case EffectType::mrFabPi:     return "24-band mastering and mixing equalizer with dynamic EQ, spectral dynamics, linear phase, and analyzer";
         }
         return "";
     }
@@ -1404,13 +1408,15 @@ namespace ms::dsp
             return EffectType::mrMachinist;
         if (s == "mr_boss" || s == "native:mr_boss")
             return EffectType::mrBoss;
+        if (s == "mrFabPi" || s == "mr_fab_pi" || s == "native:mr_fab_pi")
+            return EffectType::mrFabPi;
         return std::nullopt;
     }
 
     bool supportsSidechain (EffectType t) noexcept
     {
         return t == EffectType::compressor || t == EffectType::gate || t == EffectType::fetCompressor || t == EffectType::optoLeveler
-            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrOss || t == EffectType::mrBritie || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay;
+            || t == EffectType::mrGlue || t == EffectType::mrMuComp || t == EffectType::mrCompero || t == EffectType::mrOss || t == EffectType::mrBritie || t == EffectType::mrVocalRider || t == EffectType::spaceReverb || t == EffectType::echoDelay || t == EffectType::mrFabPi;
     }
 
     const std::vector<ParamSpec>& paramSpecs (EffectType t)
@@ -1461,6 +1467,7 @@ namespace ms::dsp
             case EffectType::mrBritie:   return mrBritie::specs();
             case EffectType::mrMachinist: return mrMachinist::specs();
             case EffectType::mrBoss:      return mrBoss::specs();
+            case EffectType::mrFabPi:     return mrFabPi::specs();
         }
         return eqSpecs;
     }
@@ -1565,6 +1572,7 @@ namespace ms::dsp
             case EffectType::mrBritie:   return mrBritie::create();
             case EffectType::mrMachinist: return mrMachinist::create();
             case EffectType::mrBoss:      return mrBoss::create();
+            case EffectType::mrFabPi:     return mrFabPi::create();
         }
         return nullptr;
     }

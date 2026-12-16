@@ -4,6 +4,7 @@
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/MrDiodeCrush.h>
+#include <ms/dsp/MrFabPi.h>
 #include <ms/model/History.h>
 #include <ms/model/Harmony.h>
 #include <ms/model/Lyrics.h>
@@ -14,7 +15,9 @@
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Launch.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -2572,7 +2575,7 @@ TEST_CASE ("Mr Britie settings survive a song save and load; hostile effect para
     SECTION ("SC-02: non-finite, huge and surplus parameters are dropped or capped")
     {
         juce::String keys;
-        for (int i = 0; i < 1000; ++i)
+        for (int i = 0; i < 1200; ++i)
             keys += "\"bogus" + juce::String (i) + "\":" + juce::String (i) + ",";
         const juce::String json = "{\"format\":\"music-studio-song\",\"version\":3,\"nextId\":\"10\",\"bpm\":100,"
             "\"mixer\":[{\"name\":\"Master\"},{\"name\":\"Ch\",\"effects\":[{\"type\":\"mrBritie\",\"params\":{"
@@ -2587,13 +2590,13 @@ TEST_CASE ("Mr Britie settings survive a song save and load; hostile effect para
         CHECK (p.count ("ch_gain") == 0);
         CHECK (p.count ("dyn_mix") == 0);
         CHECK (p.at ("dyn_gain") == Approx (3.5f));
-        CHECK (p.size() <= 224);
+        CHECK (p.size() <= 1024);
         for (const auto& [k, v] : p)
         {
             CHECK (std::isfinite (v));
             CHECK (std::fabs (v) <= 1.0e30f);
         }
-        // The 224-key cap keeps the first keys in file order, so the late known key is dropped.
+        // The 1024-key cap (twice dsp::maxParams) keeps the first keys in file order, so the late known key is dropped.
         CHECK (p.count ("ch_low_gain") == 0);
     }
 
@@ -2938,6 +2941,292 @@ TEST_CASE ("Mr Boss saves and reloads all 6 parameters, bypass and window scale,
                 CHECK (jv <= spec.max);
                 CHECK (jv == Approx (resolved[pi]).margin (1.0e-6f));
             }
+        }
+    }
+}
+
+
+TEST_CASE ("Mr Fab-pi saves and reloads globals, bands, state and window scale, bounds hostile values, and matches its JSON preset file", "[songfile][fabpi]")
+{
+    CHECK (dsp::effectTypeFromString ("mrFabPi") == dsp::EffectType::mrFabPi);
+    CHECK (dsp::effectTypeFromString ("mr_fab_pi") == dsp::EffectType::mrFabPi);
+    CHECK (dsp::effectTypeFromString ("native:mr_fab_pi") == dsp::EffectType::mrFabPi);
+    CHECK (std::string (dsp::toString (dsp::EffectType::mrFabPi)) == "mrFabPi");
+
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrFabPi);
+    REQUIRE (specs.size() == 454);
+    auto bandId = [] (int band, const char* suffix)
+    {
+        char buf[32];
+        std::snprintf (buf, sizeof buf, "b%02d_%s", band + 1, suffix);
+        return std::string (buf);
+    };
+
+    SECTION ("globals, three bands, state, host bypass and window scale round-trip next to a neighbouring effect")
+    {
+        auto original = model::Project::createDemo();
+        REQUIRE (original.mixer.size() >= 3);
+        const auto tapeId = original.addEffect (1, "mrTape");
+        const auto id = original.addEffect (1, "mrFabPi");
+        REQUIRE (tapeId != model::invalidId);
+        REQUIRE (id != model::invalidId);
+
+        std::map<std::string, float> values {
+            { "processingMode", 2.0f }, { "linearResolution", 3.0f }, { "characterMode", 2.0f }, { "outputGainDb", -2.5f },
+            { "outputPan", 0.25f }, { "outputPanMode", 1.0f }, { "gainScale", 0.75f }, { "autoGain", 1.0f }, { "phaseInvert", 1.0f },
+            { "active", 0.0f }, { "displayRange", 3.0f }, { "gainQInteraction", 1.0f }, { "soloBand", 5.0f }, { "soloLevelDb", -3.0f },
+            { "analyzerRes", 3.0f }, { "analyzerTilt", 6.0f }, { "pianoVisible", 1.0f }, { "channelLayout", 4.0f } };
+        // Band 1: dynamic bell on the Mid; band 6: spectral shelf with an external key; band 24: brickwall low cut.
+        values[bandId (0, "enabled")] = 1.0f;   values[bandId (0, "shape")] = 0.0f;   values[bandId (0, "freq")] = 2750.5f;
+        values[bandId (0, "gain")] = -4.25f;    values[bandId (0, "q")] = 3.5f;       values[bandId (0, "slope")] = 18.5f;
+        values[bandId (0, "place")] = 3.0f;     values[bandId (0, "dynRange")] = -9.0f; values[bandId (0, "dynThresh")] = -33.0f;
+        values[bandId (0, "dynAttack")] = 0.25f; values[bandId (0, "dynRelease")] = 0.75f; values[bandId (0, "dynTrigger")] = 1.0f;
+        values[bandId (0, "dynScLow")] = 120.0f; values[bandId (0, "dynScHigh")] = 4500.0f;
+        values[bandId (5, "enabled")] = 1.0f;   values[bandId (5, "shape")] = 3.0f;   values[bandId (5, "freq")] = 8000.0f;
+        values[bandId (5, "gain")] = 2.5f;      values[bandId (5, "dynExtSc")] = 1.0f; values[bandId (5, "spectral")] = 1.0f;
+        values[bandId (5, "specDensity")] = 0.8f; values[bandId (5, "specTilt")] = 0.0f; values[bandId (5, "dynRange")] = -6.0f;
+        values[bandId (23, "enabled")] = 2.0f;  values[bandId (23, "shape")] = 2.0f;  values[bandId (23, "freq")] = 30.0f;
+        values[bandId (23, "slope")] = 97.0f;   values[bandId (23, "place")] = 11.0f;
+
+        auto& fx = *original.findEffect (id);
+        for (const auto& [key, v] : values)
+            fx.params[key] = v;
+        fx.bypassed = true;       // the host bypass switch is separate from the Active parameter
+        fx.windowScale = 1.5f;    // the editor's remembered size
+
+        // The non-parameter state (EQ Match reference and MIDI Learn mappings) travels in pluginState.
+        auto live = dsp::createEffect (dsp::EffectType::mrFabPi);
+        std::array<float, dsp::mrFabPi::spectrumPoints> ref {};
+        for (int i = 0; i < dsp::mrFabPi::spectrumPoints; ++i)
+            ref[static_cast<size_t> (i)] = -70.0f + 25.0f * std::sin (0.05f * static_cast<float> (i));
+        dsp::mrFabPi::setReferenceSpectrum (*live, ref.data(), dsp::mrFabPi::spectrumPoints);
+        dsp::mrFabPi::setMidiLearnState (*live, "cc74=b01_freq;cc75=b01_gain");
+        fx.pluginState = live->saveState();
+        REQUIRE_FALSE (fx.pluginState.empty());
+
+        const auto json = app::projectToJson (original);
+        CHECK (json.contains ("\"mrFabPi\""));
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer.size() > 1);
+        REQUIRE (loaded.mixer[1].effects.size() >= 2);
+        const auto& lt = loaded.mixer[1].effects[loaded.mixer[1].effects.size() - 2];
+        const auto& lb = loaded.mixer[1].effects.back();
+
+        CHECK (lb.type == "mrFabPi");
+        CHECK (lb.bypassed);
+        CHECK (lb.windowScale == Approx (1.5f));
+        REQUIRE (lb.params.size() == values.size());
+        for (const auto& [key, v] : values)
+        {
+            INFO (key);
+            REQUIRE (lb.params.count (key) == 1);
+            CHECK (lb.params.at (key) == Approx (v).margin (1.0e-5));
+        }
+        CHECK (lt.type == "mrTape");
+        CHECK_FALSE (lt.bypassed);
+        CHECK (lb.pluginState.str() == fx.pluginState.str());
+
+        // The state loads back into a fresh effect.
+        auto restored = dsp::createEffect (dsp::EffectType::mrFabPi);
+        restored->loadState (lb.pluginState.str());
+        std::array<float, dsp::mrFabPi::spectrumPoints> got {};
+        REQUIRE (dsp::mrFabPi::getReferenceSpectrum (*restored, got.data(), dsp::mrFabPi::spectrumPoints));
+        for (size_t i = 0; i < got.size(); ++i)
+            CHECK (got[i] == Approx (ref[i]).margin (0.1));
+        CHECK (dsp::mrFabPi::midiLearnState (*restored) == "cc74=b01_freq;cc75=b01_gain");
+
+        // Applying the loaded values to a live effect gives the same band curve as applying the originals.
+        auto a = dsp::createEffect (dsp::EffectType::mrFabPi);
+        auto b = dsp::createEffect (dsp::EffectType::mrFabPi);
+        for (const auto& [key, v] : values)
+            a->setParam (dsp::paramIndex (dsp::EffectType::mrFabPi, key), v);
+        for (const auto& [key, v] : lb.params)
+            b->setParam (dsp::paramIndex (dsp::EffectType::mrFabPi, key), v);
+        for (const double f : { 50.0, 500.0, 2750.0, 9000.0 })
+            CHECK (dsp::mrFabPi::evaluateMagnitudeDb (*a, f, 48000.0) == Approx (dsp::mrFabPi::evaluateMagnitudeDb (*b, f, 48000.0)).margin (1.0e-9));
+    }
+
+    SECTION ("alias type names deserialize to the same effect")
+    {
+        const juce::String aliasJson = R"({
+            "format": "music-studio-song", "version": 3, "nextId": "100", "bpm": 120.0,
+            "mixer": [
+                { "name": "Master", "volume": 1.0, "pan": 0.0, "effects": [] },
+                { "name": "Bus", "volume": 0.8, "pan": 0.0, "effects": [
+                    { "type": "mr_fab_pi", "windowScale": 1.25, "params": { "processingMode": 0, "b01_enabled": 1, "b01_gain": 3.5 } },
+                    { "type": "native:mr_fab_pi", "windowScale": 0.75, "params": { "outputGainDb": -3.0 } } ] } ] })";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (aliasJson, loaded).ok());
+        REQUIRE (loaded.mixer[1].effects.size() == 2);
+        CHECK (dsp::effectTypeFromString (loaded.mixer[1].effects[0].type) == dsp::EffectType::mrFabPi);
+        CHECK (dsp::effectTypeFromString (loaded.mixer[1].effects[1].type) == dsp::EffectType::mrFabPi);
+        CHECK (loaded.mixer[1].effects[0].windowScale == Approx (1.25f));
+        CHECK (loaded.mixer[1].effects[1].windowScale == Approx (0.75f));
+        CHECK (loaded.mixer[1].effects[0].params.at ("b01_gain") == Approx (3.5f));
+        CHECK (loaded.mixer[1].effects[1].params.at ("outputGainDb") == Approx (-3.0f));
+    }
+
+    SECTION ("every factory preset survives a save and reload unchanged")
+    {
+        const auto& bank = dsp::builtInPresets (dsp::EffectType::mrFabPi);
+        REQUIRE (bank.size() == 24);
+        auto original = model::Project::createDemo();
+        if (original.mixer.size() < 6)
+            original.mixer.resize (6);
+        size_t placed = 0;
+        for (const auto& preset : bank)
+        {
+            const auto id = original.addEffect (1 + static_cast<int> (placed++ / 6), "mrFabPi");
+            REQUIRE (id != model::invalidId);
+            const auto values = dsp::valuesFor (dsp::EffectType::mrFabPi, preset);
+            for (size_t i = 0; i < specs.size(); ++i)
+                original.findEffect (id)->params[specs[i].id] = values[i];
+        }
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 5);
+        for (size_t k = 0; k < bank.size(); ++k)
+        {
+            INFO (bank[k].id);
+            const auto values = dsp::valuesFor (dsp::EffectType::mrFabPi, bank[k]);
+            REQUIRE (loaded.mixer[1 + k / 6].effects.size() >= k % 6 + 1);
+            const auto& got = loaded.mixer[1 + k / 6].effects[k % 6];
+            CHECK (got.type == "mrFabPi");
+            // The song file keeps what differs from the default; anything it leaves out is the default.
+            REQUIRE (got.params.size() <= specs.size());
+            for (size_t i = 0; i < specs.size(); ++i)
+            {
+                const auto it = got.params.find (specs[i].id);
+                const float saved = it != got.params.end() ? it->second : specs[i].defaultValue;
+                CHECK (saved == Approx (values[i]).margin (1.0e-5));
+            }
+        }
+    }
+
+    SECTION ("non-finite and huge values are dropped; out-of-range values are clamped when the effect runs; bad state is dropped")
+    {
+        const juce::String json = "{\"format\":\"music-studio-song\",\"version\":3,\"nextId\":\"10\",\"bpm\":100,"
+            "\"mixer\":[{\"name\":\"Master\"},{\"name\":\"Ch\",\"effects\":["
+            "{\"type\":\"mrFabPi\",\"windowScale\":42.0,\"pluginState\":\"caf\\u00e9 reference\",\"params\":{"
+            "\"processingMode\":99,\"outputGainDb\":-500,\"b01_freq\":1e308,\"b01_gain\":\"x\",\"b02_q\":-7.0,\"b02_slope\":123.0,\"active\":3.0,\"gainScale\":9.0}},"
+            "{\"type\":\"mrFabPi\",\"windowScale\":0.01,\"pluginState\":\"mr-fab-pi plain ASCII state\",\"params\":{}}]}]}";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (json, loaded).ok());
+        REQUIRE (loaded.mixer.size() >= 2);
+        REQUIRE (loaded.mixer[1].effects.size() == 2);
+        const auto& e = loaded.mixer[1].effects[0];
+        CHECK (e.windowScale == Approx (2.0f));   // the editor scale is bounded to 50 .. 200 percent
+        CHECK (loaded.mixer[1].effects[1].windowScale == Approx (0.5f));
+        CHECK (e.params.count ("b01_freq") == 0);
+        CHECK (e.params.count ("b01_gain") == 0);
+        CHECK (e.pluginState.empty());                                   // non-ASCII state is refused
+        CHECK (loaded.mixer[1].effects[1].pluginState == "mr-fab-pi plain ASCII state");
+        for (const auto& [k, v] : e.params)
+            CHECK (std::isfinite (v));
+
+        auto fx = dsp::createEffect (dsp::EffectType::mrFabPi);
+        REQUIRE (fx != nullptr);
+        fx->prepare (48000.0, 256);
+        for (const auto& [k, v] : e.params)
+        {
+            const int idx = dsp::paramIndex (dsp::EffectType::mrFabPi, k);
+            if (idx >= 0)
+                fx->setParam (idx, v);
+        }
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrFabPi, "processingMode")) == 2.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrFabPi, "outputGainDb")) == -96.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrFabPi, "b02_q")) == Approx (0.025f));
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrFabPi, "b02_slope")) == 97.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrFabPi, "active")) == 1.0f);
+        CHECK (fx->param (dsp::paramIndex (dsp::EffectType::mrFabPi, "gainScale")) == 2.0f);
+        for (size_t i = 0; i < specs.size(); ++i)
+        {
+            CHECK (fx->param (static_cast<int> (i)) >= specs[i].min);
+            CHECK (fx->param (static_cast<int> (i)) <= specs[i].max);
+        }
+        fx->loadState (loaded.mixer[1].effects[1].pluginState.str());   // unrecognised state is ignored without harm
+        fx->reset();
+        std::vector<float> l (2048, 0.3f), r (2048, -0.3f);
+        fx->process (l.data(), r.data(), 2048, nullptr, nullptr, 120.0);
+        for (size_t i = 0; i < l.size(); ++i)
+        {
+            CHECK (std::isfinite (l[i]));
+            CHECK (std::isfinite (r[i]));
+        }
+    }
+
+    SECTION ("older songs without Mr Fab-pi load unchanged")
+    {
+        const juce::String legacy = R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":100,
+            "mixer":[{"name":"Master"},{"name":"Ch","effects":[{"type":"mrTape","params":{"speed":2,"driveDb":11.5,"mix":0.5}}]}]})";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (legacy, loaded).ok());
+        REQUIRE (loaded.mixer[1].effects.size() == 1);
+        CHECK (loaded.mixer[1].effects[0].type == "mrTape");
+        CHECK (loaded.mixer[1].effects[0].params.at ("speed") == Approx (2.0f));
+    }
+
+    SECTION ("resources/presets/mr_fab_pi_presets.json has exact 24-for-24 parity with BuiltInPresets")
+    {
+        const auto jsonFile = juce::File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory()
+                                  .getChildFile ("resources").getChildFile ("presets").getChildFile ("mr_fab_pi_presets.json");
+        REQUIRE (jsonFile.existsAsFile());
+
+        juce::var parsed;
+        const auto parseResult = juce::JSON::parse (jsonFile.loadFileAsString(), parsed);
+        INFO (parseResult.getErrorMessage().toStdString());
+        REQUIRE (parseResult.wasOk());
+        CHECK (parsed["format"].toString() == "mr-music-studio-factory-presets");
+        CHECK (static_cast<int> (parsed["version"]) == 1);
+        CHECK (parsed["effect"].toString() == "mrFabPi");
+        CHECK (parsed["pluginId"].toString() == "native:mr_fab_pi");
+        CHECK (parsed["displayName"].toString() == "Mr. Fab-pi");
+        CHECK (static_cast<bool> (parsed["readOnly"]) == true);
+
+        const auto* arr = parsed["presets"].getArray();
+        REQUIRE (arr != nullptr);
+        const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrFabPi);
+        REQUIRE (codeBank.size() == 24);
+        REQUIRE (arr->size() == static_cast<int> (codeBank.size()));
+
+        std::set<std::string> seen;
+        for (size_t i = 0; i < codeBank.size(); ++i)
+        {
+            const auto& jp = (*arr)[static_cast<int> (i)];
+            const auto& cp = codeBank[i];
+            INFO ("Preset index " << i << ": " << cp.id);
+            CHECK (jp["id"].toString().toStdString() == cp.id);
+            CHECK (jp["name"].toString().toStdString() == cp.name);
+            CHECK (jp["group"].toString().toStdString() == cp.group);
+            CHECK (jp["description"].toString().toStdString() == cp.description);
+            CHECK (seen.insert (cp.id).second);
+            CHECK (cp.name.find ("\xe2\x80\x94") == std::string::npos);
+            CHECK (cp.description.find ("\xe2\x80\x94") == std::string::npos);
+            CHECK (cp.description.find ("\xe2\x80\x93") == std::string::npos);
+            CHECK (static_cast<bool> (jp["readOnly"]) == true);
+
+            const auto* jparams = jp["params"].getDynamicObject();
+            REQUIRE (jparams != nullptr);
+            CHECK (jparams->getProperties().size() == static_cast<int> (cp.params.size()));   // the same parameters are named on both sides
+            const auto resolved = dsp::valuesFor (dsp::EffectType::mrFabPi, cp);
+            REQUIRE (resolved.size() == specs.size());
+            for (size_t pi = 0; pi < specs.size(); ++pi)
+            {
+                const auto& spec = specs[pi];
+                if (jparams->hasProperty (spec.id))
+                {
+                    const float jv = static_cast<float> (static_cast<double> (jparams->getProperty (spec.id)));
+                    CHECK (jv >= spec.min);
+                    CHECK (jv <= spec.max);
+                    CHECK (jv == Approx (resolved[pi]).margin (1.0e-6f));
+                }
+                else
+                    CHECK (resolved[pi] == Approx (spec.defaultValue));   // not named: the default
+            }
+            for (const auto& named : cp.params)
+                CHECK (jparams->hasProperty (named.first.c_str()));
         }
     }
 }

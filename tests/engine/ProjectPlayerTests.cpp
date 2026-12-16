@@ -6,6 +6,7 @@
 #include <ms/dsp/MrBritie.h>
 #include <ms/dsp/MrMachinist.h>
 #include <ms/dsp/MrBoss.h>
+#include <ms/dsp/MrFabPi.h>
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
@@ -4276,6 +4277,404 @@ TEST_CASE ("Mr Boss engine integration: 16-sample PDC, live and offline parity, 
         INFO ("late difference " << lateDiff);
         CHECK (lateDiff > 0.01f);
         CHECK (rSweep.peak() < 2.0f);
+    }
+
+    folder.deleteRecursively();
+}
+
+
+TEST_CASE ("Mr Fab-pi engine integration: exact PDC in all modes, live and offline parity, bypass null, external side-chain, automation sweep", "[player][fabpi]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("ms-fabpi-engine-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+
+    auto writeWav = [&folder] (const juce::String& name, const std::vector<float>& samples)
+    {
+        const auto file = folder.getChildFile (name);
+        const int frames = static_cast<int> (samples.size());
+        juce::AudioBuffer<float> buf (2, frames);
+        for (int i = 0; i < frames; ++i)
+        {
+            buf.setSample (0, i, samples[static_cast<size_t> (i)]);
+            buf.setSample (1, i, samples[static_cast<size_t> (i)]);
+        }
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat fmt;
+        auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+        return file.getFullPathName().toStdString();
+    };
+    auto sineVec = [] (double seconds, double freq, float amp, double from = 0.0, double to = -1.0)
+    {
+        std::vector<float> v (static_cast<size_t> (seconds * sr), 0.0f);
+        const size_t a = static_cast<size_t> (from * sr), b = to < 0.0 ? v.size() : std::min (v.size(), static_cast<size_t> (to * sr));
+        for (size_t i = a; i < b; ++i)
+            v[i] = amp * std::sin (2.0f * juce::MathConstants<float>::pi * static_cast<float> (freq) * static_cast<float> (i) / static_cast<float> (sr));
+        return v;
+    };
+
+    const auto toneWav = writeWav ("tone_1k.wav", sineVec (4.0, 1000.0, 0.25f));
+    const auto quietKHzWav = writeWav ("tone_3k_quiet.wav", sineVec (3.0, 3000.0, 0.1f));
+    const auto keyWav = writeWav ("key_3k_burst.wav", sineVec (3.0, 3000.0, 0.8f, 0.35, 0.90));
+    std::vector<float> click (static_cast<size_t> (2.0 * sr), 0.0f);
+    const size_t clickAt = 4800;
+    click[clickAt] = 0.5f;
+    const auto clickWav = writeWav ("click.wav", click);
+
+    auto channelSong = [] ()
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (3);
+        for (auto& ch : song.mixer)
+            ch.volume = 1.0f;
+        return song;
+    };
+    auto addFab = [] (model::Project& song, int channel)
+    {
+        const auto id = song.addEffect (channel, "mrFabPi");
+        REQUIRE (id != model::invalidId);
+        return id;
+    };
+    auto setBell = [] (model::Project& song, model::Id id, float freq, float gain, float q = 1.0f)
+    {
+        auto& fx = *song.findEffect (id);
+        fx.params["b01_enabled"] = 1.0f;
+        fx.params["b01_shape"] = 0.0f;
+        fx.params["b01_freq"] = freq;
+        fx.params["b01_gain"] = gain;
+        fx.params["b01_q"] = q;
+    };
+    auto maxAbsDiff = [] (const Render& a, const Render& b, size_t from = 0, size_t shiftA = 0)
+    {
+        // a is delayed by shiftA samples relative to b.
+        float m = 0.0f;
+        for (size_t i = std::max (from, shiftA); i < std::min (a.left.size(), b.left.size() + shiftA); ++i)
+            m = std::max ({ m, std::fabs (a.left[i] - b.left[i - shiftA]), std::fabs (a.right[i] - b.right[i - shiftA]) });
+        return m;
+    };
+    auto peakIdx = [] (const Render& r)
+    {
+        size_t best = 0;
+        float bestAbs = 0.0f;
+        for (size_t i = 0; i < r.left.size(); ++i)
+            if (std::fabs (r.left[i]) > bestAbs)
+            {
+                bestAbs = std::fabs (r.left[i]);
+                best = i;
+            }
+        return best;
+    };
+    auto rmsRange = [] (const std::vector<float>& v, size_t from, size_t to)
+    {
+        double sum = 0.0;
+        for (size_t i = from; i < std::min (to, v.size()); ++i)
+            sum += static_cast<double> (v[i]) * static_cast<double> (v[i]);
+        return static_cast<float> (std::sqrt (sum / static_cast<double> (std::max<size_t> (1, to - from))));
+    };
+
+    struct ModeCase { const char* name; float mode; int latency; };
+    const ModeCase modes[] {
+        { "Zero Latency", 0.0f, 0 },
+        { "Natural Phase", 1.0f, 16 },
+        { "Linear Phase Medium", 2.0f, dsp::mrFabPi::linearPhaseLatency (1, sr) } };
+
+    SECTION ("live render reports the exact delay of each mode; telemetry is live; host bypass is an exact null against no effect")
+    {
+        [&] ()
+        {
+        auto dry = channelSong();
+        const auto t = dry.addTrack ("Tone", model::TrackKind::audio);
+        dry.findTrack (t)->mixerChannel = 1;
+        dry.addAudioClip (t, toneWav, 0.0, 8.0);
+        engine::ProjectPlayer plain;
+        plain.prepare (sr, block);
+        plain.setProject (dry);
+        CHECK (plain.channelLatencySamples (1) == 0);
+        plain.play();
+        const auto rDry = render (plain, static_cast<int> (1.5 * sr / block));
+        REQUIRE (rDry.finite());
+        CHECK (rDry.peak() > 0.2f);
+
+        for (const auto& m : modes)
+        {
+            INFO (m.name);
+            auto withFx = dry;
+            const auto fxId = addFab (withFx, 1);
+            setBell (withFx, fxId, 1000.0f, 6.0f);
+            withFx.findEffect (fxId)->params["processingMode"] = m.mode;
+
+            engine::ProjectPlayer active;
+            active.prepare (sr, block);
+            active.setProject (withFx);
+            CHECK (active.channelLatencySamples (1) == m.latency);
+            CHECK (active.outputLatencySamples() == m.latency);
+            active.play();
+            const auto rActive = render (active, static_cast<int> (1.5 * sr / block));
+            REQUIRE (rActive.finite());
+            // Really processed: a +6 dB bell at the tone's own frequency roughly doubles the level.
+            const float rmsDry = rmsRange (rDry.left, static_cast<size_t> (0.9 * sr), static_cast<size_t> (1.4 * sr));
+            const float rmsFx = rmsRange (rActive.left, static_cast<size_t> (0.9 * sr), static_cast<size_t> (1.4 * sr));
+            INFO ("dry " << rmsDry << " fx " << rmsFx);
+            CHECK (rmsFx > rmsDry * 1.8f);
+            CHECK (rmsFx < rmsDry * 2.2f);
+
+            const auto* running = active.builtInEffect (fxId);
+            REQUIRE (running != nullptr);
+            const auto tel = dsp::mrFabPi::readTelemetry (*running);
+            CHECK (tel.latencySamples == m.latency);
+            CHECK (tel.peakL > 0.2f);
+            CHECK (tel.rmsL > 0.1f);
+            CHECK (tel.active);
+
+            // Host bypass: no latency, exact dry signal.
+            withFx.findEffect (fxId)->bypassed = true;
+            engine::ProjectPlayer bypassed;
+            bypassed.prepare (sr, block);
+            bypassed.setProject (withFx);
+            CHECK (bypassed.channelLatencySamples (1) == 0);
+            CHECK (bypassed.outputLatencySamples() == 0);
+            bypassed.play();
+            const auto rBypass = render (bypassed, static_cast<int> (1.5 * sr / block));
+            REQUIRE (rBypass.finite());
+            const float nullPeak = maxAbsDiff (rBypass, rDry);
+            INFO ("host bypass null peak " << nullPeak);
+            CHECK (nullPeak < 3.2e-6f);   // below -110 dBFS
+        }
+        } ();
+    }
+
+    SECTION ("ACTIVE off nulls against the PDC-aligned dry below -110 dBFS in every mode")
+    {
+        [&] ()
+        {
+        auto base = channelSong();
+        const auto t = base.addTrack ("Tone", model::TrackKind::audio);
+        base.findTrack (t)->mixerChannel = 1;
+        base.addAudioClip (t, toneWav, 0.0, 8.0);
+        engine::ProjectPlayer plain;
+        plain.prepare (sr, block);
+        plain.setProject (base);
+        plain.play();
+        const auto rDry = render (plain, static_cast<int> (1.0 * sr / block));
+        REQUIRE (rDry.finite());
+
+        for (const auto& m : modes)
+        {
+            INFO (m.name);
+            auto song = base;
+            const auto fxId = addFab (song, 1);
+            setBell (song, fxId, 1000.0f, 12.0f);
+            song.findEffect (fxId)->params["processingMode"] = m.mode;
+            song.findEffect (fxId)->params["outputGainDb"] = 12.0f;
+            song.findEffect (fxId)->params["active"] = 0.0f;
+            engine::ProjectPlayer player;
+            player.prepare (sr, block);
+            player.setProject (song);
+            CHECK (player.channelLatencySamples (1) == m.latency);   // the delay does not change with the switch
+            CHECK (player.outputLatencySamples() == m.latency);
+            player.play();
+            const auto r = render (player, static_cast<int> (1.0 * sr / block));
+            REQUIRE (r.finite());
+            const float nullPeak = maxAbsDiff (r, rDry, 4096, static_cast<size_t> (m.latency));
+            INFO ("null peak " << nullPeak);
+            CHECK (nullPeak < 3.2e-6f);
+        }
+        } ();
+    }
+
+    SECTION ("other channels are delayed by the Fab-pi latency so a click stays aligned in every mode")
+    {
+        [&] ()
+        {
+        for (const auto& m : modes)
+        {
+            INFO (m.name);
+            auto song = channelSong();
+            const auto t1 = song.addTrack ("Through", model::TrackKind::audio);
+            const auto t2 = song.addTrack ("Parallel", model::TrackKind::audio);
+            song.findTrack (t1)->mixerChannel = 1;
+            song.findTrack (t2)->mixerChannel = 2;
+            song.addAudioClip (t1, clickWav, 0.0, 4.0);
+            song.addAudioClip (t2, clickWav, 0.0, 4.0);
+            const auto fxId = addFab (song, 1);
+            song.findEffect (fxId)->params["processingMode"] = m.mode;   // no band active: the path is the delayed dry signal
+
+            auto peakFor = [&] (bool muteThrough)
+            {
+                auto s = song;
+                s.mixer[1].muted = muteThrough;
+                s.mixer[2].muted = ! muteThrough;
+                engine::ProjectPlayer player;
+                player.prepare (sr, block);
+                player.setProject (s);
+                CHECK (player.channelLatencySamples (1) == m.latency);
+                CHECK (player.outputLatencySamples() == m.latency);
+                player.play();
+                const auto r = render (player, static_cast<int> (0.5 * sr / block));
+                REQUIRE (r.finite());
+                REQUIRE (r.peak() > 0.05f);
+                return peakIdx (r);
+            };
+            const auto through = peakFor (false);
+            const auto parallel = peakFor (true);
+            INFO ("through " << through << " parallel " << parallel);
+            CHECK (through == parallel);
+            CHECK (through == clickAt + static_cast<size_t> (m.latency));
+        }
+        } ();
+    }
+
+    SECTION ("small and large block sizes render the same audio")
+    {
+        [&] ()
+        {
+        for (const auto& m : { modes[0], modes[1] })
+        {
+            INFO (m.name);
+            auto song = channelSong();
+            const auto t = song.addTrack ("Tone", model::TrackKind::audio);
+            song.findTrack (t)->mixerChannel = 1;
+            song.addAudioClip (t, toneWav, 0.0, 8.0);
+            const auto fxId = addFab (song, 1);
+            setBell (song, fxId, 800.0f, 5.0f, 1.2f);
+            song.findEffect (fxId)->params["processingMode"] = m.mode;
+            song.findEffect (fxId)->params["characterMode"] = 1.0f;
+
+            const int totalSamples = 32768;
+            auto renderWith = [&] (int blockLen)
+            {
+                engine::ProjectPlayer player;
+                player.prepare (sr, 512);
+                player.setProject (song);
+                player.play();
+                return render (player, totalSamples / blockLen, blockLen);
+            };
+            const auto rt = renderWith (64);
+            const auto off = renderWith (512);
+            REQUIRE (rt.finite());
+            REQUIRE (off.finite());
+            CHECK (rt.peak() > 0.1f);
+            CHECK (maxAbsDiff (rt, off) < 3.2e-5f);   // below -90 dBFS
+        }
+        } ();
+    }
+
+    SECTION ("external side-chain key ducks a dynamic band; an unconnected key leaves it alone")
+    {
+        [&] ()
+        {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (3);
+        for (auto& ch : song.mixer)
+            ch.volume = 1.0f;
+        song.mixer[2].muted = true;   // silent on the master, still feeds the key tap
+
+        const auto tTarget = song.addTrack ("Pad", model::TrackKind::audio);
+        const auto tKey = song.addTrack ("Key", model::TrackKind::audio);
+        song.findTrack (tTarget)->mixerChannel = 1;
+        song.findTrack (tKey)->mixerChannel = 2;
+        song.addAudioClip (tTarget, quietKHzWav, 0.0, 6.0);
+        song.addAudioClip (tKey, keyWav, 0.0, 6.0);
+
+        const auto fxId = addFab (song, 1);
+        setBell (song, fxId, 3000.0f, 0.0f, 2.0f);
+        auto& fx = *song.findEffect (fxId);
+        fx.params["processingMode"] = 1.0f;
+        fx.params["b01_dynRange"] = -18.0f;
+        fx.params["b01_dynThresh"] = -12.0f;    // the 3 kHz pad (-20 dBFS) is below it, the key (-2 dBFS) above
+        fx.params["b01_dynExtSc"] = 1.0f;
+        fx.sidechain = 2;
+
+        engine::ProjectPlayer player;
+        player.prepare (sr, block);
+        player.setProject (song);
+        player.play();
+        const auto r = render (player, static_cast<int> (0.7 * sr / block));
+        REQUIRE (r.finite());
+        const auto* running = player.builtInEffect (fxId);
+        REQUIRE (running != nullptr);
+        const auto telDuring = dsp::mrFabPi::readTelemetry (*running);   // the key is still playing here
+        CHECK (telDuring.bandDynGainDb[0] < -3.0f);
+        const auto r2 = render (player, static_cast<int> (0.5 * sr / block));
+        REQUIRE (r2.finite());
+
+        const float rmsBefore = rmsRange (r.left, static_cast<size_t> (0.10 * sr), static_cast<size_t> (0.30 * sr));
+        const float rmsDuring = rmsRange (r.left, static_cast<size_t> (0.55 * sr), static_cast<size_t> (0.69 * sr));
+        INFO ("EXT SC rmsBefore=" << rmsBefore << ", rmsDuring=" << rmsDuring);
+        CHECK (rmsBefore > 0.05f);
+        CHECK (rmsDuring < rmsBefore * 0.6f);   // more than 4 dB of ducking from the external key
+
+        // Disconnected: the band keys itself, and the quiet pad is under its threshold.
+        song.findEffect (fxId)->sidechain = -1;
+        engine::ProjectPlayer alone;
+        alone.prepare (sr, block);
+        alone.setProject (song);
+        alone.play();
+        const auto rAlone = render (alone, static_cast<int> (0.9 * sr / block));
+        REQUIRE (rAlone.finite());
+        const float aloneBefore = rmsRange (rAlone.left, static_cast<size_t> (0.10 * sr), static_cast<size_t> (0.30 * sr));
+        const float aloneDuring = rmsRange (rAlone.left, static_cast<size_t> (0.55 * sr), static_cast<size_t> (0.85 * sr));
+        INFO ("disconnected before=" << aloneBefore << ", during=" << aloneDuring);
+        CHECK (aloneDuring > aloneBefore * 0.85f);
+        CHECK (aloneDuring < aloneBefore * 1.15f);
+        } ();
+    }
+
+    SECTION ("an automation sweep of a band's gain keeps latency constant and changes only the sound")
+    {
+        [&] ()
+        {
+        auto swept = channelSong();
+        const auto t = swept.addTrack ("Tone", model::TrackKind::audio);
+        swept.findTrack (t)->mixerChannel = 1;
+        swept.addAudioClip (t, toneWav, 0.0, 8.0);
+        const auto fxId = addFab (swept, 1);
+        setBell (swept, fxId, 1000.0f, 0.0f);
+        auto still = swept;   // the same song with the gain fixed at 0 dB
+        const auto laneId = swept.addAutomationLane (model::AutomationTarget::effectParam, 1, fxId, "b01_gain");
+        REQUIRE (laneId != model::invalidId);
+        auto* lane = swept.findLane (laneId);
+        lane->setPoint ({ 0.0, 0.0f });   // lane values are the parameter's own units: 0 dB, then up to +12 dB
+        lane->setPoint ({ 1.0, 0.0f });
+        lane->setPoint ({ 3.0, 12.0f });
+
+        auto renderSong = [&] (const model::Project& s, int blockLen, int* latency = nullptr)
+        {
+            engine::ProjectPlayer player;
+            player.prepare (sr, 512);
+            player.setProject (s);
+            if (latency != nullptr)
+                *latency = player.outputLatencySamples();
+            player.play();
+            const auto r = render (player, static_cast<int> (2.0 * sr / blockLen), blockLen);
+            CHECK_FALSE (player.latencyChanged());
+            CHECK (player.outputLatencySamples() == 16);
+            return r;
+        };
+        int latency = 0;
+        const auto rSweep = renderSong (swept, 128, &latency);
+        const auto rStill = renderSong (still, 128);
+        CHECK (latency == 16);
+        REQUIRE (rSweep.finite());
+        REQUIRE (rStill.finite());
+        float earlyDiff = 0.0f;
+        for (size_t i = 0; i < static_cast<size_t> (0.45 * sr); ++i)
+            earlyDiff = std::max (earlyDiff, std::fabs (rSweep.left[i] - rStill.left[i]));
+        CHECK (earlyDiff < 1.0e-4f);
+        float lateDiff = 0.0f;
+        for (size_t i = static_cast<size_t> (1.6 * sr); i < rSweep.left.size(); ++i)
+            lateDiff = std::max (lateDiff, std::fabs (rSweep.left[i] - rStill.left[i]));
+        INFO ("late difference " << lateDiff);
+        CHECK (lateDiff > 0.05f);
+        CHECK (rSweep.peak() < 4.0f);
+        } ();
     }
 
     folder.deleteRecursively();

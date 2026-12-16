@@ -1,5 +1,6 @@
 #include "SignalChainFile.h"
 
+#include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
 #include <ms/model/Roles.h>
 
@@ -218,8 +219,10 @@ TEST_CASE ("Built-in signal chains expose optional bypassed Mr Compero hooks wit
     CHECK (problems.isEmpty());
     const auto* backVocals = back.bus ("vocals");
     REQUIRE (backVocals != nullptr);
-    CHECK (backVocals->inserts.back().effect == "mrCompero");
-    CHECK (backVocals->inserts.back().bypassed);
+    const auto backVocalsCompero = std::find_if (backVocals->inserts.begin(), backVocals->inserts.end(),
+                                                 [] (const auto& s) { return s.effect == "mrCompero"; });
+    REQUIRE (backVocalsCompero != backVocals->inserts.end());
+    CHECK (backVocalsCompero->bypassed);
 }
 
 TEST_CASE ("Built-in signal chains expose optional bypassed Mr OSS hooks without altering active defaults", "[chains][oss]")
@@ -265,10 +268,10 @@ TEST_CASE ("Built-in signal chains expose optional bypassed Mr OSS hooks without
     CHECK (bassOss->params.at ("interstage") == 1.0f);
     CHECK (bassOss->params.at ("power") == 1.0f);
 
-    // Vocals bus last insert remains mrCompero (untouched).
+    // Vocals bus keeps its Mr Compero insert (untouched; the optional Mr Fab-pi hook now sits after it).
     const auto* vocalsBus = set.bus ("vocals");
     REQUIRE (vocalsBus != nullptr);
-    CHECK (vocalsBus->inserts.back().effect == "mrCompero");
+    CHECK (std::any_of (vocalsBus->inserts.begin(), vocalsBus->inserts.end(), [] (const auto& s) { return s.effect == "mrCompero"; }));
 
     // Round-trip through JSON produces zero problems and retains bypassed Mr OSS hooks.
     model::chains::ChainSet back;
@@ -361,4 +364,101 @@ TEST_CASE ("Built-in signal chains expose optional bypassed Mr Boss hooks that p
     REQUIRE (user.chains[0].inserts.size() == 1);
     CHECK (user.chains[0].inserts[0].effect == "mrBoss");
     CHECK (user.chains[0].inserts[0].bypassed);
+}
+
+
+TEST_CASE ("Built-in signal chains expose optional bypassed Mr Fab-pi hooks that parse cleanly from factory presets", "[chains][fabpi]")
+{
+    const auto& set = app::signalChains::builtIn();
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrFabPi);
+    REQUIRE (specs.size() == 454);
+    const auto& bank = dsp::builtInPresets (dsp::EffectType::mrFabPi);
+    REQUIRE (bank.size() == 24);
+
+    std::vector<const model::chains::Step*> hooks;
+    for (const auto& bus : set.buses)
+        for (const auto& step : bus.inserts)
+            if (step.effect == "mrFabPi")
+                hooks.push_back (&step);
+    for (const auto& chain : set.chains)
+        for (const auto& step : chain.inserts)
+            if (step.effect == "mrFabPi")
+                hooks.push_back (&step);
+    REQUIRE (hooks.size() >= 1);
+
+    for (const auto* step : hooks)
+    {
+        INFO (step->label);
+        CHECK (step->bypassed);   // optional: loaded switched off, so a chain sounds exactly as before
+        CHECK_FALSE (step->label.empty());
+        REQUIRE (step->params.size() == specs.size());   // a preset fills every setting
+        for (const auto& spec : specs)
+        {
+            REQUIRE (step->params.count (spec.id) == 1);
+            const float v = step->params.at (spec.id);
+            CHECK (std::isfinite (v));
+            CHECK (v >= spec.min);
+            CHECK (v <= spec.max);
+        }
+        CHECK (step->params.at ("active") == 1.0f);
+        // The values are exactly one of the 24 factory presets.
+        bool matched = false;
+        for (const auto& preset : bank)
+        {
+            const auto values = dsp::valuesFor (dsp::EffectType::mrFabPi, preset);
+            bool same = true;
+            for (size_t i = 0; i < specs.size() && same; ++i)
+                same = std::abs (step->params.at (specs[i].id) - values[i]) < 1.0e-5f;
+            matched = matched || same;
+        }
+        CHECK (matched);
+    }
+
+    // Every existing insert keeps its own state: the hooks never switch anything else off.
+    const auto* vocals = set.bus ("vocals");
+    REQUIRE (vocals != nullptr);
+    CHECK (std::any_of (vocals->inserts.begin(), vocals->inserts.end(), [] (const auto& s) { return s.effect == "mrFabPi"; }));
+    CHECK_FALSE (vocals->inserts[0].bypassed);
+    const auto* drums = set.bus ("drums");
+    REQUIRE (drums != nullptr);
+    CHECK (std::any_of (drums->inserts.begin(), drums->inserts.end(), [] (const auto& s) { return s.effect == "mrFabPi"; }));
+
+    // A JSON round trip reports no problems and keeps the hooks bypassed.
+    model::chains::ChainSet back;
+    const auto problems = app::signalChains::parse (app::signalChains::toJson (set), back);
+    INFO (problems.joinIntoString ("\n"));
+    CHECK (problems.isEmpty());
+    size_t backHooks = 0;
+    for (const auto& bus : back.buses)
+        for (const auto& step : bus.inserts)
+            if (step.effect == "mrFabPi")
+            {
+                ++backHooks;
+                CHECK (step.bypassed);
+                CHECK (step.params.size() == specs.size());
+            }
+    for (const auto& chain : back.chains)
+        for (const auto& step : chain.inserts)
+            if (step.effect == "mrFabPi")
+            {
+                ++backHooks;
+                CHECK (step.bypassed);
+                CHECK (step.params.size() == specs.size());
+            }
+    CHECK (backHooks == hooks.size());
+
+    // Invalid Mr Fab-pi values in a user's chains file are refused with a reason; the rest still loads.
+    model::chains::ChainSet user;
+    const auto userProblems = app::signalChains::parse (R"({
+        "buses": [ { "id": "vocals", "name": "Vox bus" } ],
+        "chains": [ { "role": "leadVocal", "bus": "vocals", "inserts": [
+            { "effect": "mrFabPi", "params": { "b01_enabled": 1, "b01_gain": 3.0, "processingMode": 0 }, "bypassed": true },
+            { "effect": "mrFabPi", "params": { "b01_gain": 99.0 } },
+            { "effect": "mrFabPi", "preset": "mrFabPiNoSuchPreset" } ] } ] })", user);
+    CHECK (userProblems.size() == 2);   // out-of-range gain, unknown preset
+    REQUIRE (user.chains.size() == 1);
+    REQUIRE (user.chains[0].inserts.size() == 1);
+    CHECK (user.chains[0].inserts[0].effect == "mrFabPi");
+    CHECK (user.chains[0].inserts[0].bypassed);
+    CHECK (user.chains[0].inserts[0].params.at ("b01_gain") == 3.0f);
 }

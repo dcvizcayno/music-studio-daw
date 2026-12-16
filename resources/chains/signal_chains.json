@@ -24,6 +24,12 @@
           "preset": "mrComperoVocalRadioChain",
           "label": "Dual-stage vocal chain (optional)",
           "bypassed": true
+        },
+        {
+          "effect": "mrFabPi",
+          "preset": "mrFabPiV01CleanPopPresence",
+          "label": "Mastering-grade vocal EQ (optional)",
+          "bypassed": true
         }
       ]
     },
@@ -69,6 +75,12 @@
           "effect": "mrBoss",
           "preset": "mrBossD01DrumBusCrunchyGlue",
           "label": "Mid-frequency crunch glue (optional)",
+          "bypassed": true
+        },
+        {
+          "effect": "mrFabPi",
+          "preset": "mrFabPiD01DrumBusPunchOpenTop",
+          "label": "Dynamic and spectral drum bus EQ (optional)",
           "bypassed": true
         },
         {

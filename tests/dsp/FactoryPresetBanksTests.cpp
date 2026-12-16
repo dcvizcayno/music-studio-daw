@@ -3,6 +3,7 @@
 
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
+#include <ms/dsp/MrFabPi.h>
 #include <ms/dsp/StudioEq.h>
 #include <ms/dsp/StudioEqPresets.h>
 
@@ -23,6 +24,7 @@ namespace
         EffectType type;
         size_t count;
         std::map<std::string, size_t> groups;
+        bool sparse = false;   // presets name only the settings they change (large banks such as Mr Fab-pi)
     };
 
     const std::vector<BankExpectation>& batch1Banks()
@@ -111,7 +113,10 @@ namespace
                 REQUIRE (foundType == bank.type);
 
                 // Raw parameter validation BEFORE valuesFor clamping
-                REQUIRE (p.params.size() == specs.size());
+                if (bank.sparse)
+                    REQUIRE ((! p.params.empty() && p.params.size() <= specs.size()));
+                else
+                    REQUIRE (p.params.size() == specs.size());
                 std::set<std::string> seenKeys;
                 for (const auto& [key, rawVal] : p.params)
                 {
@@ -312,8 +317,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 44);
-    REQUIRE (effectsWithPresets == 44);
+    REQUIRE (allEffectTypes.size() == 45);
+    REQUIRE (effectsWithPresets == 45);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -322,10 +327,10 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 44/44 built-in effects covered: 674 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie + 45 Mr Machinist + 18 Mr Boss) + 23 Studio EQ = 697 total.
-    REQUIRE (sharedTotal == 674);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 697);
-    REQUIRE (allGlobalIds.size() == 697);
+    // 45/45 built-in effects covered: 698 shared (521 + 8 Mr MUComp + 8 Mr Di-ODECrush + 12 Mr Compero + 21 Mr OSS + 41 Mr Britie + 45 Mr Machinist + 18 Mr Boss + 24 Mr Fab-pi) + 23 Studio EQ = 721 total.
+    REQUIRE (sharedTotal == 698);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 721);
+    REQUIRE (allGlobalIds.size() == 721);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -731,4 +736,68 @@ TEST_CASE ("Mr Boss factory preset bank (18 presets) meets all invariants, group
     const auto* kick = findBuiltInPreset ("mrBossD02KickBassyMidWeight", &foundType);
     REQUIRE (kick != nullptr);
     CHECK (valuesFor (EffectType::mrBoss, *kick)[0] == 4.0f);
+}
+
+TEST_CASE ("Mr Fab-pi factory preset bank (24 presets) meets all invariants, group breakdown, recall and DSP equivalence", "[dsp][presets][factoryBanks][fabpi]")
+{
+    static const std::vector<BankExpectation> fabPiBank {
+        { EffectType::mrFabPi, 24,
+          { { "Default", 1 }, { "Mastering", 6 }, { "Vocals", 6 }, { "Drums", 4 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } }, true },
+    };
+    verifyBanks (fabPiBank);
+    verifyRecallAndDspEquivalence (fabPiBank);
+
+    const auto& bank = builtInPresets (EffectType::mrFabPi);
+    REQUIRE (bank.size() == 24);
+    CHECK (bank.front().id == "mrFabPiInitDefault");
+
+    // Exact group order in the picker: 1 / 6 / 6 / 4 / 2 / 3 / 2.
+    const std::vector<std::pair<std::string, size_t>> expectedOrder {
+        { "Default", 1 }, { "Mastering", 6 }, { "Vocals", 6 }, { "Drums", 4 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } };
+    std::vector<std::pair<std::string, size_t>> seenOrder;
+    for (const auto& p : bank)
+    {
+        if (seenOrder.empty() || seenOrder.back().first != p.group)
+            seenOrder.emplace_back (p.group, 0);
+        ++seenOrder.back().second;
+    }
+    CHECK (seenOrder == expectedOrder);
+
+    const auto& specs = paramSpecs (EffectType::mrFabPi);
+    REQUIRE (specs.size() == 454);
+    std::set<std::string> ids, names;
+    std::set<std::vector<float>> vectors;
+    for (const auto& p : bank)
+    {
+        INFO ("Mr Fab-pi preset: " << p.id << " (" << p.name << ")");
+        REQUIRE (ids.insert (p.id).second);
+        REQUIRE (names.insert (p.name).second);
+        REQUIRE (p.id.rfind ("mrFabPi", 0) == 0);
+        for (const char* text : { p.name.c_str(), p.description.c_str(), p.group.c_str() })
+            for (const char* c = text; *c != '\0'; ++c)
+                REQUIRE ((static_cast<unsigned char> (*c) >= 0x20 && static_cast<unsigned char> (*c) <= 0x7E));
+        for (const auto& [pid, value] : p.params)
+        {
+            const int idx = paramIndex (EffectType::mrFabPi, pid);
+            REQUIRE (idx >= 0);
+            REQUIRE (std::isfinite (value));
+            REQUIRE (value >= specs[static_cast<size_t> (idx)].min);
+            REQUIRE (value <= specs[static_cast<size_t> (idx)].max);
+        }
+        const auto vals = valuesFor (EffectType::mrFabPi, p);
+        REQUIRE (vals.size() == specs.size());
+        REQUIRE (vectors.insert (vals).second);
+        CHECK (vals[static_cast<size_t> (mrFabPi::activeIndex)] == 1.0f);   // every preset is Active
+    }
+    CHECK (vectors.size() == 24);
+
+    // Init - Default equals the effect's own defaults.
+    EffectType foundType = EffectType::eq;
+    const auto* init = findBuiltInPreset ("mrFabPiInitDefault", &foundType);
+    REQUIRE (init != nullptr);
+    CHECK (foundType == EffectType::mrFabPi);
+    const auto iv = valuesFor (EffectType::mrFabPi, *init);
+    REQUIRE (iv.size() == specs.size());
+    for (size_t i = 0; i < specs.size(); ++i)
+        CHECK (iv[i] == Approx (specs[i].defaultValue));
 }

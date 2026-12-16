@@ -282,7 +282,7 @@ namespace
 // =================================================================================================
 TEST_CASE ("Mr Boss T01 registry, 6-param contract, defaults and aliases", "[dsp][mrBoss][boss]")
 {
-    CHECK (allEffectTypes.size() == 44);
+    CHECK (allEffectTypes.size() == 45);
     CHECK (std::string (toString (EffectType::mrBoss)) == "mrBoss");
     CHECK (std::string (displayName (EffectType::mrBoss)) == "Mr Boss");
     CHECK_FALSE (std::string (describe (EffectType::mrBoss)).empty());

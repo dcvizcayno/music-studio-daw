@@ -48,6 +48,7 @@
 #include "views/MrBritieView.h"
 #include "views/MrMachinistView.h"
 #include "views/MrBossView.h"
+#include "views/MrFabPiView.h"
 #include "views/MrGranularView.h"
 #include "views/MrSpectralDelayView.h"
 #include "views/MrVocalRiderView.h"
@@ -2952,7 +2953,90 @@ namespace ms::app
             song.mixer[1].effects = savedEffects;
             studio.changed();
         }
-        // The co-producer: first its empty state, then a scripted demo. The edits in the demo
+
+        // Mr. Fab-pi (ADR-0192): the Mastering Canvas editor as a child so the capture includes it. Looks at 100%, 75%,
+        // the compact header at 50%, the piano strip, spectral dynamics, bypassed, the Instance List and the Help page.
+        {
+            auto& song = studio.project();
+            const auto savedEffects = song.mixer[1].effects;
+            const auto fabId = song.addEffect (1, "mrFabPi");
+            auto setFab = [&] (const juce::String& id, float v)
+            {
+                if (auto* fx = studio.project().findEffect (fabId))
+                    fx->params[id.toStdString()] = v;
+            };
+            auto setFabBand = [&] (int band, int shape, float freq, float gain, float q, float slope, int place, float dynRange, bool spectral)
+            {
+                const juce::String pre = "b" + juce::String (band).paddedLeft ('0', 2) + "_";
+                setFab (pre + "enabled", 1.0f);
+                setFab (pre + "shape", static_cast<float> (shape));
+                setFab (pre + "freq", freq);
+                setFab (pre + "gain", gain);
+                setFab (pre + "q", q);
+                setFab (pre + "slope", slope);
+                setFab (pre + "place", static_cast<float> (place));
+                setFab (pre + "dynRange", dynRange);
+                setFab (pre + "spectral", spectral ? 1.0f : 0.0f);
+            };
+            auto shootFab = [&] (const juce::String& name, float scale, int selected, bool instanceList)
+            {
+                MrFabPiView view (studio, fabId);
+                view.setReducedMotion (true);
+                view.setPreviewTelemetry (true);
+                view.setSize (juce::roundToInt (static_cast<float> (MrFabPiView::baseWidth) * scale),
+                              juce::roundToInt (static_cast<float> (MrFabPiView::baseHeight) * scale));
+                view.selectBand (selected);
+                view.setInstanceListVisible (instanceList);
+                addAndMakeVisible (view);
+                view.setTopLeftPosition (24, 24);
+                view.toFront (false);
+                shoot (name);
+                removeChildComponent (&view);
+            };
+
+            const auto lookBeforeFab = currentLook().id;
+            setFabBand (1, 2, 28.0f, 0.0f, 1.0f, 24.0f, 0, 0.0f, false);
+            setFabBand (2, 0, 110.0f, 1.5f, 1.0f, 12.0f, 0, 0.0f, false);
+            setFabBand (3, 0, 320.0f, -2.0f, 1.4f, 12.0f, 0, -3.0f, false);
+            setFabBand (4, 0, 2800.0f, 2.4f, 1.2f, 12.0f, 0, 0.0f, false);
+            setFabBand (5, 3, 11000.0f, 1.6f, 1.0f, 12.0f, 4, 0.0f, false);
+            setFabBand (6, 0, 6800.0f, 0.0f, 2.5f, 12.0f, 0, -4.0f, true);
+            for (const char* lookId : { "studio-night", "paper-atelier", "high-contrast", "linen", "sea-glass" })
+            {
+                setLook (lookId, false);
+                shootFab (juce::String ("mr-fab-pi-100-") + lookId, 1.0f, 3, false);
+            }
+            setLook ("studio-night", false);
+            shootFab ("mr-fab-pi-75-studio-night", 0.75f, 3, false);
+            for (const char* lookId : { "studio-night", "paper-atelier" })
+            {
+                setLook (lookId, false);
+                shootFab (juce::String ("mr-fab-pi-50-compact-") + lookId, 0.5f, 3, false);
+            }
+            setLook ("studio-night", false);
+            setFab ("pianoVisible", 1.0f);
+            shootFab ("mr-fab-pi-piano-studio-night", 1.0f, 1, false);
+            setFab ("pianoVisible", 0.0f);
+            setFab ("processingMode", 2.0f);
+            setFab ("linearResolution", 2.0f);
+            shootFab ("mr-fab-pi-spectral-studio-night", 1.0f, 5, false);
+            shootFab ("mr-fab-pi-instance-list-studio-night", 1.0f, 3, true);
+            setFab ("processingMode", 1.0f);
+            setFab ("active", 0.0f);
+            shootFab ("mr-fab-pi-bypassed-studio-night", 1.0f, 3, false);
+
+            if (auto help = MrFabPiView::createHelpContent (720, 640))
+            {
+                addAndMakeVisible (*help);
+                help->setTopLeftPosition (24, 24);
+                shoot ("mr-fab-pi-help-studio-night");
+                removeChildComponent (help.get());
+            }
+
+            setLook (lookBeforeFab, false);
+            song.mixer[1].effects = savedEffects;
+            studio.changed();
+        }        // The co-producer: first its empty state, then a scripted demo. The edits in the demo
         // are real tool calls on the song; the reply text is illustrative, not live model output.
         showDock (Dock::rack);
         assistantVisible = false;
