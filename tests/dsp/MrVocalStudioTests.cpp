@@ -246,7 +246,7 @@ namespace
 TEST_CASE ("Mr. Vocal Studio registration, 30 outer params, aliases and clean-room description",
            "[dsp][mrVocalStudio][vocalstudio]")
 {
-    CHECK (allEffectTypes.size() == 47);
+    CHECK (allEffectTypes.size() == 48);
     CHECK (std::string (toString (EffectType::mrVocalStudio)) == "mrVocalStudio");
     CHECK (std::string (displayName (EffectType::mrVocalStudio)) == "Mr. Vocal Studio");
     CHECK (supportsSidechain (EffectType::mrVocalStudio));

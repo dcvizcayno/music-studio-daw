@@ -137,6 +137,7 @@ add_executable(ms_dsp_tests
     dsp/MrSootherTests.cpp
     dsp/MrVocalStudioTests.cpp
     dsp/MrMachinistTests.cpp
+    dsp/MrLovendorTests.cpp
     dsp/MrOssTests.cpp
     dsp/MrMultiCompTests.cpp
     dsp/MrPoorManTecTests.cpp
@@ -228,6 +229,28 @@ add_executable(ms_ui_v5_tests
 target_link_libraries(ms_ui_v5_tests PRIVATE ms_theme_manager ms_engine_juce ms_dsp ms_model Catch2::Catch2WithMain)
 target_compile_definitions(ms_ui_v5_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_ui_v5_tests)
+
+# Mr Lovendor native editor UI & accessibility regression suite (ADR-0197, Gate A08).
+add_executable(ms_mr_lovendor_view_tests
+    app/MrLovendorViewTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioProject.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioChains.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/AppLog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/PluginChrome.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/EffectPresetView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrLovendorView.cpp)
+target_link_libraries(ms_mr_lovendor_view_tests PRIVATE
+    ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
+    ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
+    ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
+target_compile_definitions(ms_mr_lovendor_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+catch_discover_tests(ms_mr_lovendor_view_tests)
 
 # Measured checks for "Test Scripts Music Studio DAW.md", one test per script case (tag [qa]).
 # Video cases read fixtures from $MS_QA_VIDEO and skip without FFmpeg; MS_QA_OUT collects measurements.

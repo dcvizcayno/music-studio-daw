@@ -5475,3 +5475,142 @@ TEST_CASE ("Mr Vocal Studio integrates with ProjectPlayer: PDC alignment, Tracki
 
     folder.deleteRecursively();
 }
+
+TEST_CASE ("Mr Lovendor integrates with ProjectPlayer: 0-sample latency, host bypass ignores Master, automation and offline export parity",
+           "[player][lovendor]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                            .getChildFile ("ms-lovendor-player-" + juce::Uuid().toString());
+    REQUIRE (folder.createDirectory());
+
+    auto writeStereoWav = [&] (const char* name, double seconds)
+    {
+        const auto file = folder.getChildFile (name);
+        const int frames = static_cast<int> (seconds * sr);
+        juce::AudioBuffer<float> buf (2, frames);
+        for (int i = 0; i < frames; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            const float l = 0.25f * static_cast<float> (std::sin (2.0 * juce::MathConstants<double>::pi * 90.0 * t)
+                                                        + 0.4 * std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * t));
+            const float r = 0.25f * static_cast<float> (std::sin (2.0 * juce::MathConstants<double>::pi * 90.0 * t)
+                                                        + 0.4 * std::cos (2.0 * juce::MathConstants<double>::pi * 330.0 * t));
+            buf.setSample (0, i, l);
+            buf.setSample (1, i, r);
+        }
+        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        juce::WavAudioFormat fmt;
+        auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriterOptions{}
+                                                       .withSampleRate (sr)
+                                                       .withNumChannels (2)
+                                                       .withBitsPerSample (32)
+                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
+        return file.getFullPathName().toStdString();
+    };
+
+    const auto wav = writeStereoWav ("lovendor_bass.wav", 2.0);
+
+    auto makeSong = [&] ()
+    {
+        model::Project song;
+        song.bpm = 120.0;
+        song.mixer.resize (2);
+        song.mixer[0].volume = 1.0f;
+        song.mixer[1].volume = 1.0f;
+        const auto t = song.addTrack ("Bass", model::TrackKind::audio);
+        song.findTrack (t)->mixerChannel = 1;
+        song.addAudioClip (t, wav, 0.0, 4.0);
+        return song;
+    };
+
+    SECTION ("Global host bypass produces exact dry output and ignores Master Volume")
+    {
+        auto drySong = makeSong();
+        engine::ProjectPlayer pDry;
+        pDry.prepare (sr, block);
+        pDry.setProject (drySong);
+        pDry.play();
+        const auto rDry = render (pDry, static_cast<int> (1.0 * sr / block));
+
+        auto bypSong = makeSong();
+        const auto fxId = bypSong.addEffect (1, "mrLovendor");
+        REQUIRE (fxId != model::invalidId);
+        auto& fx = *bypSong.findEffect (fxId);
+        fx.params["diPower"] = 1.0f;
+        fx.params["diLevel"] = 85.0f;
+        fx.params["diMix"] = 100.0f;
+        fx.params["ndPower"] = 1.0f;
+        fx.params["ndBoost"] = 10.0f;
+        fx.params["ndOutput"] = 8.0f;
+        fx.params["masterVolume"] = 12.0f;
+        fx.bypassed = true;
+
+        engine::ProjectPlayer pByp;
+        pByp.prepare (sr, block);
+        pByp.setProject (bypSong);
+        CHECK (pByp.channelLatencySamples (1) == 0);
+        CHECK (pByp.outputLatencySamples() == 0);
+        pByp.play();
+        const auto rByp = render (pByp, static_cast<int> (1.0 * sr / block));
+
+        float worst = 0.0f;
+        for (size_t i = 0; i < rDry.left.size(); ++i)
+        {
+            worst = std::max (worst, std::fabs (rByp.left[i] - rDry.left[i]));
+            worst = std::max (worst, std::fabs (rByp.right[i] - rDry.right[i]));
+        }
+        CHECK (worst < 1.0e-6f);
+    }
+
+    SECTION ("Realtime (256-sample) vs offline (4096-sample) export parity with automation")
+    {
+        auto song = makeSong();
+        const auto fxId = song.addEffect (1, "mrLovendor");
+        REQUIRE (fxId != model::invalidId);
+        auto& fx = *song.findEffect (fxId);
+        fx.params["diPower"] = 1.0f;
+        fx.params["diLevel"] = 45.0f;
+        fx.params["diMix"] = 50.0f;
+        fx.params["ndPower"] = 1.0f;
+        fx.params["ndFrequency"] = 90.0f;
+        fx.params["ndBoost"] = 3.0f;
+        fx.params["ndOutput"] = -0.5f;
+        fx.params["masterVolume"] = -0.5f;
+
+        const auto laneId = song.addAutomationLane (model::AutomationTarget::effectParam, 1, fxId, "ndBoost");
+        REQUIRE (laneId != model::invalidId);
+        song.findLane (laneId)->setPoint ({ 0.0, 0.0f });
+        song.findLane (laneId)->setPoint ({ 2.0, 8.0f });
+
+        engine::ProjectPlayer live;
+        live.prepare (sr, 256);
+        live.setProject (song);
+        CHECK (live.channelLatencySamples (1) == 0);
+        live.play();
+        const auto rLive = render (live, static_cast<int> (1.0 * sr / 256), 256);
+        REQUIRE (rLive.finite());
+
+        engine::ProjectPlayer offline;
+        offline.prepare (sr, 4096);
+        offline.setProject (song);
+        CHECK (offline.channelLatencySamples (1) == 0);
+        offline.play();
+        const auto rOff = render (offline, static_cast<int> (1.0 * sr / 4096) + 1, 4096);
+        REQUIRE (rOff.finite());
+
+        float worst = 0.0f;
+        for (size_t i = 0; i < rLive.left.size(); ++i)
+        {
+            worst = std::max (worst, std::fabs (rOff.left[i] - rLive.left[i]));
+            worst = std::max (worst, std::fabs (rOff.right[i] - rLive.right[i]));
+        }
+        INFO ("Mr Lovendor realtime vs offline export max diff=" << worst);
+        CHECK (worst < 5.0e-3f);
+    }
+
+    folder.deleteRecursively();
+}

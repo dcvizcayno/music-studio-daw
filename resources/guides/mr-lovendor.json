@@ -1,0 +1,72 @@
+{
+  "id": "mr-lovendor",
+  "title": "Mr Lovendor: parallel DI color and harmonic bass enhancer",
+  "summary": "Parallel DI color and native-rate low-end harmonic enhancement sharing one dry reference before Master Volume. Covers bypass scopes, compensated Level, built-in ND lift, trims, Output VU vs peak metering, presets, resizing, and three mixing workflows.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "parallel-and-bypass",
+      "title": "Parallel topology and the three bypass scopes",
+      "body": "DI and ND receive the same unmodified input in parallel and share one dry reference before Master Volume, so there is no cascade and soloing a branch never causes a 6 dB jump. DI Mix only blends DI and leaves ND untouched even at 0%. Three switches have distinct scopes: DI Power bypasses only DI while remembering Level and Mix; the clickable ND label toggles only ND (red when active, white when bypassed); the host Active/Bypass switch bypasses the entire insert including Master Volume while keeping all settings.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Bypassing both DI Power and ND leaves unity dry before Master Volume; host Bypass skips Master too."
+    },
+    {
+      "id": "di-color-and-level",
+      "title": "DI color, Level loudness compensation and Mix",
+      "body": "Switch DI Power on to add transformer-style DI body, mid presence and gentle upper sheen. Level (0 to 100%) controls color intensity with calibrated loudness compensation, so raising Level changes tone and density rather than volume; 0% is clean unity. Mix (0 to 100%) blends the dry input and compensated DI signal linearly without affecting ND. Start around 20% to 45% Level and blend Mix in context before touching Master Volume.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "At 0% Mix, DI adds nothing even if DI Power is On and Level is raised; ND remains audible."
+    },
+    {
+      "id": "nd-lift-and-frequency",
+      "title": "ND built-in bass bump, Frequency and Boost",
+      "body": "ND adds low-end weight and restrained second and third harmonics at the native session sample rate with zero latency. On first load (Init / First Lift), ND is active with a gentle built-in +1.0 dB low-end bump even when Boost is at 0 dB. Frequency sweeps smoothly from 60 to 180 Hz in log steps with no stepped bands, and the built-in bump follows it. Boost (0 to 10 dB) adds up to +10 dB over that bump, reaching +11 dB total at center. Bypass ND or load Clean / Reference to compare against true unity.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Zero Boost still keeps the built-in +1.0 dB lift; click ND (white) or load I01 for true clean unity."
+    },
+    {
+      "id": "trims-headroom-metering",
+      "title": "ND Output vs Master Volume, headroom and Output VU",
+      "body": "ND Output (-10 to +10 dB) trims only the ND branch before recombination; deep negative trims also pull down ND's dry share, letting DI color stand out more. Use Master Volume (-24 to +12 dB, double-click for 0 dB) to trim the whole insert cleanly. Internal headroom stays floating-point, while the post-master Output VU (-18 dBFS equals 0 VU on the louder channel, never gain reduction) and stereo L/R sample peaks show true output level. Lower Master Volume and click CLIP to clear an overload latch.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Watch the stereo peak readouts alongside the Output VU needle when pushing Boost on sub-heavy material."
+    },
+    {
+      "id": "workflow-thin-vocal",
+      "title": "Workflow: a thin vocal (V01 to V02)",
+      "body": "Workflow: a thin vocal. Start at V01 (Lead / Close Verse) for clean DI presence without low-end boost. Switch to V02 (Lead / Thin Take) if the voice needs extra chest body. Compare both states at the same loudness using Master Volume and the host bypass switch so louder does not fool your ear. Listen closely on a low vowel and a strong consonant; if P or B sounds jump forward or thump, click the ND label to bypass ND and retain the DI color alone.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Compare V01 and V02 at matched loudness; bypass ND if plosives jump forward."
+    },
+    {
+      "id": "workflow-kick-and-bass",
+      "title": "Workflow: kick and bass competing (D02 and B03)",
+      "body": "Workflow: kick and bass competing. Start at D02 (Kick / Deep Pulse) on the kick and B03 (Bass DI / Forward) on the bass so the kick owns the low lift while the bass cuts through the midrange with DI color. Hear both tracks together before enabling more enhancement on either track. If the low end crowds, move the stronger ND boost to whichever instrument needs the space, pull back the other, and verify the downbeat in mono.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Always audition kick and bass together and check the downbeat in mono."
+    },
+    {
+      "id": "workflow-guitar-under-piano",
+      "title": "Workflow: acoustic guitar under piano (G02 and K02)",
+      "body": "Workflow: acoustic guitar under piano. Start at G02 (Acoustic / Live Strum) on the guitar and K02 (Piano / Under Vocal) on the piano. Both begin with DI active and ND bypassed so the low end stays clear. Bring up DI Mix on either part for definition before enabling ND. Check the piano left hand under a full guitar strum so chords do not blur together, then trim the combined level smoothly with Master Volume.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Bring up DI Mix before turning ND on, and trim the summed balance with Master Volume."
+    },
+    {
+      "id": "presets-ab-automation-size",
+      "title": "Presets, A/B compare, automation, reset and resizing",
+      "body": "Mr Lovendor includes 42 protected factory presets (I00 Init / First Lift, I01 Clean / Reference, plus 40 musical rows); save your own tweaks as user presets. Use A/B and directional copy to compare ideas, Restore to revert the active bank, and host automation on all eight controls. Drag the bottom-right grip from 50% to 200% and double-click it to return the current window to 100%, or use the Zoom menu to save or reset a default size. Duplicates keep the current size, and factory presets never reset window size.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use the Controls drawer in the footer for keyboard access to all eight parameters at any zoom scale."
+    }
+  ]
+}

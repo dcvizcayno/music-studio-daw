@@ -1,7 +1,7 @@
 # Mr Music Studio Plug-In UI Coverage Ledger (UI Framework v5)
 
-**Baseline commit:** `main @ bde7152` (`ADR-0195` PR `#190`; original v5 reconciliation baseline `main @ 1ecc4e3`)
-**Architecture records:** `ADR-0195`, `ADR-0196` (`docs/DECISIONS.md`)
+**Baseline commit:** `main @ d1afd38` (`ADR-0196` PR `#192`; updated for `ADR-0197` Mr Lovendor; original v5 reconciliation baseline `main @ 1ecc4e3`)
+**Architecture records:** `ADR-0195`, `ADR-0196`, `ADR-0197` (`docs/DECISIONS.md`)
 **Theme format reference:** `docs/THEME_FORMAT.md`
 
 ---
@@ -12,16 +12,16 @@ The historical v5 design study (`07489e4`) inventoried **41 registered effects**
 
 Between `07489e4` and `main @ 1ecc4e3`, six native built-in effects landed on `main` (`ADR-0189` through `ADR-0194`):
 
-- **Registered on `main @ 1ecc4e3` (47 built-in effects total):** All **41** snapshot effects **plus 6 newer native effects**:
+- **Registered on `feat/mr-lovendor` (48 built-in effects total, 918 factory presets):** All **41** snapshot effects **plus 7 newer native effects** (all **4** historical preview cards have now graduated):
   1. `mrBritie` (**Mr Britie**, `ADR-0189`, 34 params) -- graduated from study preview
   2. `mrMachinist` (**Mr Machinist**, `ADR-0190`, 7 params) -- graduated from study preview
   3. `mrBoss` (**Mr Boss**, `ADR-0191`, 6 params) -- added after study snapshot
   4. `mrFabPi` (**Mr. Fab-pi**, `ADR-0192`, 454 params) -- added after study snapshot
   5. `mrSoother` (**Mr. Soother**, `ADR-0193`, 80 params) -- graduated from study preview
   6. `mrVocalStudio` (**Mr. Vocal Studio**, `ADR-0194`, 30 outer params) -- added after study snapshot
+  7. `mrLovendor` (**Mr Lovendor**, `ADR-0197`, 8 params, 42 factory presets) -- graduated from study preview (parallel DI color + native-rate harmonic bass enhancer, built on shared `ms::app::PluginChrome` v5 chassis with documented red/white ND label functional exception on a dark tokenized backing)
 - **Registered instrument families (5):** `Studio Synth`, `Plucked Strings`, `Drum voices`, `General MIDI`, `Sampler` (plus the 48 built-in stroke-only instrument icons across 9 family colours).
-- **NOT registered on `main @ 1ecc4e3` (1 historical study card):**
-  - **Mr Lovendor:** Does **not** exist in `ms::dsp::EffectType` / `allEffectTypes` on `main @ 1ecc4e3`. Per the v5 preservation contract, **no duplicate processor or placeholder effect was created**. Registration, DSP routing (independent DI + ND branches sharing one dry reference plus Master), and sound design remain strictly with the feature owner. When Mr Lovendor lands, it will bind directly to the shared v5 `ThemeManager`, `TablerIcons`, `PillSwitch`, `Segmented`, `Knob`, and `EffectEditor` infrastructure already in place (preserving the red/white functional ND label exception).
+- **Remaining unregistered historical study cards:** **0** (all 4 study previews -- `Mr Britie`, `Mr Machinist`, `Mr. Soother`, and `Mr Lovendor` -- are now registered native inserts).
 
 ---
 
@@ -40,9 +40,9 @@ Before modifying any shared UI code, the baseline at `1ecc4e3` was audited. Only
 
 ---
 
-## 3. Complete 47-Effect Coverage Ledger (`ms::dsp::allEffectTypes`)
+## 3. Complete 48-Effect Coverage Ledger (`ms::dsp::allEffectTypes`)
 
-Every registered built-in effect on `main @ 1ecc4e3` is listed below in canonical `allEffectTypes` order.
+Every registered built-in effect (47 from `main @ d1afd38` plus `#48 mrLovendor` in `ADR-0197`) is listed below in canonical `allEffectTypes` order.
 
 | # | Registry ID | Display Name | Params | Sidechain | Native Editor Class | Study Ref | Baseline (`1ecc4e3`) | v5 Changes & Verification |
 | --- | --- | --- | ---: | :---: | --- | --- | --- | --- |
@@ -93,8 +93,9 @@ Every registered built-in effect on `main @ 1ecc4e3` is listed below in canonica
 | 45 | `mrDenoise` | Mr Denoise | 6 | No | `MrDenoiseView` | #39 | Token-only (`0` hardcoded); legacy header/readouts | Adopted `PluginChrome` unified v5 header/footer (`Controls` drawer, Zoom, resize grip) + compact accent inset readouts + live refresh; preserved 32-band spectrum, learned noise floor & `LISTEN: NOISE ONLY` |
 | 46 | `mrTuner` | Mr Tuner | 2 | No | `MrTunerView` | #40 | Token-only (`0` hardcoded); legacy header/readouts | Adopted `PluginChrome` unified v5 header/footer (`Controls` drawer, Zoom, resize grip) + compact accent inset readouts + live refresh; preserved center note, signed cents, A4 ref & `MUTE` |
 | 47 | `mrUtility` | Mr Utility | 7 | No | `MrUtilityView` | #41 | Token-only (`0` hardcoded); legacy header/readouts | Adopted `PluginChrome` unified v5 header/footer (`Controls` drawer, Zoom, resize grip) + compact accent inset readouts + live refresh; preserved phase correlation bar & polarity switches |
+| 48 | `mrLovendor` | Mr Lovendor | 8 | No | `MrLovendorView` | Preview -> `ADR-0197` | Graduated from study preview (`ADR-0197`) | Native `960x508` `PluginChrome` v5 chassis (`Controls (8)` drawer, Zoom, `50%..200%` resize grip + `mrLovendorDefaultScale` + duplicate inheritance), DI/ND/Master decks, documented red/white clickable `ND` label functional exception on dark tokenized backing, post-master Output VU (`-18 dBFS = 0 VU`) + L/R peaks + resettable `CLIP`, reduced motion, live Look refresh across `14` + custom Looks, `42` factory presets |
 
-**Totals reconciled:** `47` registered built-in effects (`18` `EffectEditor` + `17` pre-P2 custom `Mr*View`s unified on shared `ms::app::PluginChrome` v5 chrome + `12` flagship/vintage custom views), `876` factory presets (`853` shared + `23` Studio EQ), `0` hardcoded colour literals across all effect views.
+**Totals reconciled:** `48` registered built-in effects (`18` `EffectEditor` + `18` `PluginChrome`-unified custom `Mr*View`s incl. `MrLovendorView` + `12` flagship/vintage custom views), `918` factory presets (`895` shared + `23` Studio EQ), `13` Help guides, `0` unauthorized hardcoded colour literals across all effect views (only the documented functional red/white `ND` label on dark tokenized backing in `MrLovendorView`).
 
 ---
 
@@ -112,10 +113,9 @@ All **5 built-in instrument families** and the **48 stroke-only instrument icons
 
 ---
 
-## 5. Third-Party Plug-In Host Frame (`UI-06`) & Historical Unregistered Card
+## 5. Third-Party Plug-In Host Frame (`UI-06`) & Graduated Study Card (`Mr Lovendor`)
 
 - **Third-party inserts (`VST3` / `AU` / `CLAP` / `LV2`):** When the active Look changes, only the Mr Music Studio host window chrome (`PluginWindow` titlebar, background, and 40 px preset bar) refreshes. Vendor editor components and artwork are never repainted or overridden by the host, and closing a third-party editor mid-refresh tears down subscriptions safely with zero dangling callbacks (`UI-06`).
-- **Mr Lovendor (NOT registered on `main @ 1ecc4e3`):**
-  - Present in the historical v5 HTML gallery study directly after Mr Machinist, proposing one processor with independent DI and ND branches sharing one dry reference plus Master, a functional red/white ND label exception, post-master VU + L/R peak/clip readout, and 42 candidate presets.
-  - Confirmed absent from `ms::dsp::EffectType` and `allEffectTypes` on `main @ 1ecc4e3`.
-  - **Action taken:** Intentionally **not** registered or stubbed in this UI framework phase so feature ownership, DSP routing, and preset sound design stay cleanly with the Mr Lovendor feature owner. No duplicate processor exists.
+- **Mr Lovendor (REGISTERED & SHIPPED in `ADR-0197`):**
+  - Graduated from the historical v5 study preview into `EffectType::mrLovendor` (`#48` in `allEffectTypes`, `8` parameters, `42` factory presets, `0`-sample native-rate delta-ADAA latency, `8`-step native Help guide `resources/guides/mr-lovendor.json`).
+  - Built directly on shared `ms::app::PluginChrome` v5 infrastructure (`960x508` chassis, `ThemeManager`, `TablerIcons`, `PillSwitch`, `Segmented`, `Knob`, `Controls (8)` drawer, `50%..200%` resize grip + `mrLovendorDefaultScale`), preserving the documented red-active / white-bypassed clickable `ND` label functional exception on a dark tokenized backing across all light and dark Looks alongside explicit text/icon/accessible state cues.

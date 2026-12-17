@@ -769,13 +769,15 @@ TEST_CASE ("ADR-0196 v5 PluginChrome, EffectEditor, and MrAmpView: 960x508 chass
 
     // 3. Static clean-room & v5 chrome source invariants (0 hardcoded colours, 0 juce::Colours::, 0 non-ASCII)
     const std::filesystem::path srcRoot (MS_SOURCE_DIR);
-    const std::array<const char*, 6> strictZeroHardcodedFiles { {
+    const std::array<const char*, 8> strictZeroHardcodedFiles { {
         "src/app/ui/PluginChrome.h",
         "src/app/ui/PluginChrome.cpp",
         "src/app/views/EffectEditor.h",
         "src/app/views/EffectEditor.cpp",
         "src/app/views/MrAmpView.h",
-        "src/app/views/MrAmpView.cpp"
+        "src/app/views/MrAmpView.cpp",
+        "src/app/views/MrLovendorView.h",
+        "src/app/views/MrLovendorView.cpp"
     } };
     for (const char* rel : strictZeroHardcodedFiles)
     {

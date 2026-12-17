@@ -63,6 +63,7 @@ namespace ms::app::setup
         inline constexpr const char* mrFabPiDefaultScale = "mrFabPiDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr. Fab-pi instances (ADR-0192)
     inline constexpr const char* mrBossDefaultScale = "mrBossDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr Boss instances (ADR-0191)
     inline constexpr const char* mrBritieDefaultScale = "mrBritieDefaultScale";         ///< default GUI scale 0.5..2.0 for new Mr Britie instances (ADR-0189)
+        inline constexpr const char* mrLovendorDefaultScale = "mrLovendorDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Lovendor instances (ADR-0197)
         inline constexpr const char* reducedMotion = "reducedMotion";                   ///< reduce decorative/reel/needle motion (ADR-0195)
         inline constexpr const char* publishLookEnabled = "publishLookEnabled";         ///< opt-in current-look.json publishing (off by default)
         inline constexpr const char* publishLookFolder = "publishLookFolder";           ///< user-approved exchange folder for current-look.json
