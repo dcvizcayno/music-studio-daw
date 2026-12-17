@@ -6,6 +6,7 @@
 
 #include <ms/dsp/Effects.h>
 
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -114,10 +115,103 @@ namespace ms::app
         [[nodiscard]] static juce::String formatFilterGainDb (double db);
         [[nodiscard]] static juce::String formatFilterParamValue (int paramIndex, double value);
 
+        // Mr FET v5.1 helpers (active only when fxType == dsp::EffectType::fetCompressor; no-op for other effects)
+        void setFetViewMode (int modeIndex);
+        [[nodiscard]] int fetViewMode() const noexcept;
+        [[nodiscard]] bool commitFetValueText (int paramIndex, const juce::String& text);
+        void setFetToggleParam (int paramIndex, bool on);
+        void pushFetHistorySample (std::optional<float> rawGrDb, std::optional<double> timestampSec = std::nullopt);
+        void clearFetHistory();
+        [[nodiscard]] int fetHistoryValidCount() const noexcept;
+        [[nodiscard]] int fetHistoryCapacity() const noexcept;
+        [[nodiscard]] float fetHistorySpanDb() const noexcept;
+        void setFetPreviewState (std::optional<float> needleDb,
+                                 const std::vector<std::pair<float, float>>& rawAndNeedleTrace,
+                                 bool hasTelemetry = true);
+        void clearFetPreviewState();
+        [[nodiscard]] float fetCurrentNeedleDb() const noexcept;
+        [[nodiscard]] bool fetHasTelemetry() const noexcept;
+        [[nodiscard]] static float fetNeedleAngleRadians (float grDb) noexcept;
+        [[nodiscard]] static float fetDetectorLawDb (float keyDb, float ratio, bool all, bool compress, bool bypassed) noexcept;
+        [[nodiscard]] static juce::String formatFetGainReduction (float grDb, bool bypassed, bool compress, bool hasTelemetry);
+        [[nodiscard]] static juce::String formatFetParamValue (int paramIndex, double value);
+        [[nodiscard]] static juce::String formatFetTimingCaption (int paramIndex, float dialValue);
+
+
+        // Mr Opto v5.1 helpers (active only when fxType == dsp::EffectType::optoLeveler; no-op for other effects)
+        void setOptoViewMode (int modeIndex);
+        [[nodiscard]] int optoViewMode() const noexcept;
+        void setOptoLimitMode (bool limitOn);
+        [[nodiscard]] bool commitOptoValueText (int paramIndex, const juce::String& text);
+        void pushOptoHistorySample (std::optional<float> rawGrDb, std::optional<float> needleGrDb);
+        void clearOptoHistory();
+        [[nodiscard]] int optoHistoryValidCount() const noexcept;
+        [[nodiscard]] int optoHistoryCapacity() const noexcept;
+        void setOptoPreviewMeter (std::optional<float> rawGrDb, std::optional<float> needleGrDb = std::nullopt);
+        void setOptoPreviewHistory (const std::vector<std::optional<float>>& rawSamples,
+                                    const std::vector<std::optional<float>>& needleSamples);
+        void clearOptoPreview();
+        [[nodiscard]] float optoDisplayedGrDb() const noexcept;
+        [[nodiscard]] static float optoNeedleAngleDeg (float grDb) noexcept;
+        [[nodiscard]] static juce::Point<float> optoMeterArcPoint (float angleDeg, float radiusScale = 1.0f) noexcept;
+        [[nodiscard]] static float optoStaticReductionDb (float detectorDb, float peakReduction, bool limitMode) noexcept;
+        [[nodiscard]] static juce::String optoFormatGrDb (float grDb);
+        [[nodiscard]] static juce::String optoFormatParamValue (int paramIndex, double value);
+        [[nodiscard]] static std::optional<float> optoParseParamText (int paramIndex, const juce::String& text);
+
+
+
+        // Mr Transient Shaper v5.1 helpers (active only when fxType == dsp::EffectType::transientShaper; no-op for other effects)
+        enum class TransientDisplaySource
+        {
+            modelDrumLoop = 0,
+            modelSnareHit = 1,
+            modelSilence = 2,
+            measured = 3,
+            unavailable = 4
+        };
+        struct TransientBin
+        {
+            float low = 0.0f;
+            float high = 0.0f;
+            float envIn = 0.0f;
+            float envOut = 0.0f;
+            float wetGainDb = 0.0f;
+        };
+        struct TransientModelResult
+        {
+            std::vector<TransientBin> bins;
+            float peakLinear = 0.0f;
+            float peakDb = -std::numeric_limits<float>::infinity();
+            bool valid = true;
+        };
+        void setTransientViewMode (int modeIndex);
+        [[nodiscard]] int transientViewMode() const noexcept;
+        [[nodiscard]] bool transientIsModelMode() const noexcept;
+        [[nodiscard]] bool commitTransientValueText (const char* paramId, const juce::String& text);
+        void setTransientHoverBin (std::optional<int> binIndex);
+        [[nodiscard]] std::optional<int> transientHoverBin() const noexcept;
+        void setTransientPreviewSource (TransientDisplaySource src);
+        [[nodiscard]] TransientDisplaySource transientDisplaySource() const noexcept;
+        void setTransientMeasuredBins (const std::vector<TransientBin>& bins, float peakLinear, bool valid);
+        void clearTransientMeasuredBins();
+        [[nodiscard]] static TransientModelResult computeTransientModel (float attack,
+                                                                         float sustain,
+                                                                         float outputDb,
+                                                                         float mix,
+                                                                         bool active,
+                                                                         TransientDisplaySource source = TransientDisplaySource::modelDrumLoop);
+        [[nodiscard]] static juce::String formatTransientParamValue (const char* paramId, double value);
+        [[nodiscard]] static juce::String formatTransientPeakDb (float peakLinear, bool valid);
+
+
     private:
         struct Cell;
         struct GatePresenter;
         struct FilterPresenter;
+        struct FetPresenter;
+        struct OptoPresenter;
+        struct TransientShaperPresenter;
 
         void projectChanged() override;
         void timerCallback() override;
@@ -145,6 +239,9 @@ namespace ms::app
         juce::OwnedArray<Cell> cells;
         std::unique_ptr<GatePresenter> gatePresenter;
         std::unique_ptr<FilterPresenter> filterPresenter;
+        std::unique_ptr<FetPresenter> fetPresenter;
+        std::unique_ptr<OptoPresenter> optoPresenter;
+        std::unique_ptr<TransientShaperPresenter> transientPresenter;
 
         float reductionDb = 0.0f;
         bool hasReduction = false;
