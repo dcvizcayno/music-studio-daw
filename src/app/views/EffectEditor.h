@@ -7,6 +7,7 @@
 #include <ms/dsp/Effects.h>
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,8 +64,28 @@ namespace ms::app
         [[nodiscard]] int visiblePrimaryControlCount() const noexcept { return cells.size(); }
         [[nodiscard]] juce::String currentPresetLabel() const;
 
+        // Mr Gate v5.1 helpers (active only when fxType == dsp::EffectType::gate; no-op for other effects)
+        void setGateViewMode (int modeIndex);
+        [[nodiscard]] int gateViewMode() const noexcept;
+        [[nodiscard]] bool commitGateValueText (int paramIndex, const juce::String& text);
+        void beginGateGraphDrag();
+        void updateGateGraphDrag (float normX, float normY);
+        void endGateGraphDrag (bool cancel);
+        [[nodiscard]] bool isGateGraphDragging() const noexcept;
+        void pushGateHistorySample (std::optional<float> grDb);
+        void clearGateHistory();
+        [[nodiscard]] int gateHistoryValidCount() const noexcept;
+        [[nodiscard]] int gateHistoryCapacity() const noexcept;
+        void setGatePreviewMeterDb (std::optional<float> grDb);
+        void setGatePreviewHistory (const std::vector<std::optional<float>>& samples);
+        [[nodiscard]] static float gateMeterFillFraction (float reductionDb) noexcept;
+        [[nodiscard]] static float gateTransferOutputDb (float inputDb, float thresholdDb, float rangeDb) noexcept;
+        [[nodiscard]] static juce::String formatGateGainReduction (float reductionDb, bool bypassed, bool hasTelemetry);
+        [[nodiscard]] static juce::String formatGateParamValue (int paramIndex, double value);
+
     private:
         struct Cell;
+        struct GatePresenter;
 
         void projectChanged() override;
         void timerCallback() override;
@@ -90,9 +111,11 @@ namespace ms::app
         dsp::EffectType fxType;
         std::unique_ptr<PluginChrome> chrome;
         juce::OwnedArray<Cell> cells;
+        std::unique_ptr<GatePresenter> gatePresenter;
 
         float reductionDb = 0.0f;
         bool hasReduction = false;
+        bool hasValidReduction = false;
         float uiScale = 1.0f;
         int baseWidth = standardWidth, baseHeight = standardHeight;
 

@@ -252,6 +252,65 @@ target_link_libraries(ms_mr_lovendor_view_tests PRIVATE
 target_compile_definitions(ms_mr_lovendor_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_mr_lovendor_view_tests)
 
+# Native v5.1 plugin editor UI, isolation & audio parity regression suite (Mr Glue, Mr Gate, Mr PoorMan Tec, Mr Granular, Mr Limiter, Mr Echo Delay).
+add_executable(ms_v51_plugins_ui_tests
+    app/MrGlueViewTests.cpp
+    app/MrGateViewTests.cpp
+    app/MrPoorManTecViewTests.cpp
+    app/MrGranularViewTests.cpp
+    app/MrLimiterViewTests.cpp
+    app/MrEchoDelayViewTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioProject.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioChains.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/AppLog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/PluginChrome.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/EffectPresetView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/EffectEditor.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrAmpView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrAutoPitchView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrBossView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrBritieView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrComperoView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrDenoiseView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrDiodeCrushView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrDoublerView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrEchoDelayView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrFabPiView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrFlangerView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrGlueView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrGranularView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrLimiterView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrLovendorView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrMachinistView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrMuCompView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrMultiCompView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrOssView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrPoorManTecView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrSolidEqView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrSootherView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrSpectralDelayView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrTapeView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrToneEqView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrToneShaperView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrTremoloView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrTunerView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrUtilityView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrVocalRiderView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrVocalStudioView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/StudioEqView.cpp)
+target_link_libraries(ms_v51_plugins_ui_tests PRIVATE
+    ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
+    ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
+    ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
+target_compile_definitions(ms_v51_plugins_ui_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+catch_discover_tests(ms_v51_plugins_ui_tests)
+
 # Measured checks for "Test Scripts Music Studio DAW.md", one test per script case (tag [qa]).
 # Video cases read fixtures from $MS_QA_VIDEO and skip without FFmpeg; MS_QA_OUT collects measurements.
 add_executable(ms_qa_tests qa/QaScriptTests.cpp)

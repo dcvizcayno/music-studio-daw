@@ -14,6 +14,12 @@ and docs/DECISIONS.md for every architectural decision.
 - Build: `cmake --preset` or `cmake -S . -B build -G Ninja`, then `cmake --build build`; test with
   `ctest --test-dir build`.
 
+## UI Design Framework
+
+All UI design, implementation, redesign and testing must follow the Mr Music Studio UI Design Framework located in `assets/Mr-Music-UI-v5.1/`. Read `README.md` and `AI-Handoff.md` before starting any UI-related task.
+
+Preserve existing functionality, DSP behavior, parameter IDs, automation, routing, presets and backward compatibility. Reuse shared components, registered theme tokens and approved icon assets. Every UI change requires documented functional parity and applicable QA checks.
+
 # Agent team
 
 This repository carries an eight-role agent team (Supervisor, Researcher, Planner, Executor, QA, Design

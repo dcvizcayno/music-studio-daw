@@ -1382,7 +1382,7 @@ namespace ms::app
             case dsp::EffectType::spaceReverb:
                 return pickIds ({ "algorithm", "decay", "predelay", "damping", "lowCut", "mix" });
             case dsp::EffectType::echoDelay:
-                return pickIds ({ "character", "time", "feedback", "tone", "duckDepth", "mix" });
+                return pickIds ({ "character", "mode", "beatsLeft", "beatsRight", "feedback", "mix" });
             default:
                 return { 0, 1, 2, 3, 4, 5 };
         }

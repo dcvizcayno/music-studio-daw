@@ -17,9 +17,11 @@
 #include "MrDenoiseView.h"
 #include "MrDiodeCrushView.h"
 #include "MrDoublerView.h"
+#include "MrEchoDelayView.h"
 #include "MrFlangerView.h"
 #include "MrGlueView.h"
 #include "MrGranularView.h"
+#include "MrLimiterView.h"
 #include "MrMuCompView.h"
 #include "MrMultiCompView.h"
 #include "MrOssView.h"
@@ -35,7 +37,12 @@
 #include "MrVocalRiderView.h"
 #include "StudioEqView.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
 #include <map>
+#include <optional>
 
 namespace ms::app
 {
@@ -111,6 +118,8 @@ namespace ms::app
 
         void paint (juce::Graphics& g) override
         {
+            if (gateHostMode)
+                return;
             const float s = owner.currentScale();
             auto r = getLocalBounds();
             const int labelH = std::max (14, juce::roundToInt (20.0f * s));
@@ -127,6 +136,11 @@ namespace ms::app
 
         void resized() override
         {
+            if (gateHostMode)
+            {
+                knob.setBounds (getLocalBounds());
+                return;
+            }
             const float s = owner.currentScale();
             auto r = getLocalBounds();
             r.removeFromTop (std::max (14, juce::roundToInt (20.0f * s)));
@@ -150,6 +164,1637 @@ namespace ms::app
         Knob knob;
         PillSwitch toggle;
         juce::ComboBox choice;
+        bool gateHostMode = false;
+    };
+
+    // =========================================================================
+    // Isolated Mr Gate v5.1 Presenter (instantiated ONLY for EffectType::gate)
+    // =========================================================================
+    namespace
+    {
+        constexpr int kGateThresholdIdx = 0;
+        constexpr int kGateAttackIdx    = 1;
+        constexpr int kGateHoldIdx      = 2;
+        constexpr int kGateReleaseIdx   = 3;
+        constexpr int kGateRangeIdx     = 4;
+        constexpr int kGateHistoryCap   = 120;
+
+        [[nodiscard]] juce::String gateUtf8Minus()
+        {
+            return juce::String::fromUTF8 ("\xE2\x88\x92");
+        }
+
+        [[nodiscard]] juce::Colour gateFieldSurface() noexcept
+        {
+            return colour::canvas.interpolatedWith (colour::meterTrack, 0.42f);
+        }
+
+        [[nodiscard]] juce::Colour gateSectionHairline() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.17f);
+        }
+
+        [[nodiscard]] juce::Colour gateStrokeLine() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.26f);
+        }
+
+        [[nodiscard]] bool parseGateNumeric (const juce::String& raw, int paramIdx, double& outVal)
+        {
+            auto s = raw.trim().toLowerCase();
+            s = s.replace (gateUtf8Minus(), "-");
+            const bool isSeconds = (paramIdx == kGateAttackIdx || paramIdx == kGateHoldIdx || paramIdx == kGateReleaseIdx)
+                                && s.endsWith ("s") && ! s.endsWith ("ms");
+            s = s.replace ("db", "").replace ("ms", "").replace ("s", "").replace ("+", "").trim();
+            if (s.isEmpty())
+                return false;
+            char* endPtr = nullptr;
+            const std::string utf = s.toStdString();
+            const double val = std::strtod (utf.c_str(), &endPtr);
+            if (endPtr == utf.c_str() || ! std::isfinite (val))
+                return false;
+            while (*endPtr == ' ' || *endPtr == '\t')
+                ++endPtr;
+            if (*endPtr != '\0')
+                return false;
+            outVal = isSeconds ? (val * 1000.0) : val;
+            return true;
+        }
+    }
+
+    struct EffectEditor::GatePresenter final
+    {
+        struct KnobLnf final : public juce::LookAndFeel_V4
+        {
+            explicit KnobLnf (GatePresenter& p) : presenter (p) {}
+
+            void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                                   float startAngle, float endAngle, juce::Slider& s) override
+            {
+                const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat();
+                const float side = std::min (bounds.getWidth(), bounds.getHeight());
+                const float arcRatio = static_cast<float> (s.getProperties().getWithDefault ("gateArcRatio", 0.387));
+                const float arcR = side * arcRatio;
+                const float scale = arcR / 40.0f; // normalize geometry relative to r=40
+                const auto centre = bounds.getCentre();
+                const float angle = startAngle + pos * (endAngle - startAngle);
+                const int paramIdx = static_cast<int> (s.getProperties().getWithDefault ("gateParamIndex", 0));
+                const auto activeCol = presenter.semanticColourForParam (paramIdx);
+
+                const auto& lk = currentLook();
+                const juce::Colour dialBase = colour::control.interpolatedWith (colour::text, lk.dark ? 0.035f : -0.02f);
+                const juce::Colour shade = colour::canvas.darker (lk.dark ? 0.65f : 0.22f);
+                const juce::Colour ringBg = colour::panel.interpolatedWith (colour::text, 0.24f);
+                const juce::Colour minorTickCol = gateStrokeLine();
+                const juce::Colour majorTickCol = colour::textDim;
+
+                // 1. Perimeter radial ticks (32 intervals at full size; reduced density at compact sizes)
+                const int totalTicks = side < 62.0f ? 8 : 32;
+                const int majorStride = side < 62.0f ? 2 : 4;
+                for (int k = 0; k <= totalTicks; ++k)
+                {
+                    const bool major = (k % majorStride == 0);
+                    const float frac = static_cast<float> (k) / static_cast<float> (totalTicks);
+                    const float ta = startAngle + frac * (endAngle - startAngle);
+                    const float rIn  = arcR + 4.8f * scale;
+                    const float rOut = arcR + (major ? 9.2f : 6.8f) * scale;
+                    g.setColour (major ? majorTickCol : minorTickCol);
+                    g.drawLine ({ centre.getPointOnCircumference (rIn, ta),
+                                  centre.getPointOnCircumference (rOut, ta) },
+                                std::max (0.7f, (major ? 1.45f : 0.95f) * scale));
+                }
+
+                // 2. 278-degree track arc and active value arc
+                const float arcStroke = std::max (1.9f, 4.0f * scale);
+                {
+                    juce::Path track;
+                    track.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+                    g.setColour (ringBg);
+                    g.strokePath (track, juce::PathStrokeType (arcStroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+                if (std::abs (angle - startAngle) > 0.01f)
+                {
+                    juce::Path valArc;
+                    valArc.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, angle, true);
+                    g.setColour (activeCol);
+                    g.strokePath (valArc, juce::PathStrokeType (arcStroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+
+                // 3. Cast shadow, metallic bevel, and radial dome
+                {
+                    const float shR = arcR * 0.93f;
+                    const auto shC = centre.translated (0.0f, 2.8f * scale);
+                    juce::ColourGradient shGrad (shade.withAlpha (lk.dark ? 0.80f : 0.26f), shC.x, shC.y,
+                                                 shade.withAlpha (0.0f), shC.x + shR, shC.y, true);
+                    g.setGradientFill (shGrad);
+                    g.fillEllipse (juce::Rectangle<float> (shR * 2.0f, shR * 2.0f).withCentre (shC));
+                }
+                {
+                    const float outerR = arcR * 0.89f;
+                    g.setColour (shade);
+                    g.fillEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre));
+
+                    const float alloyR = arcR * 0.865f;
+                    juce::ColourGradient alloyGrad (dialBase.interpolatedWith (colour::text, 0.36f), centre.x, centre.y - alloyR,
+                                                    dialBase.interpolatedWith (colour::text, 0.22f), centre.x, centre.y + alloyR, false);
+                    alloyGrad.addColour (0.35, dialBase.interpolatedWith (colour::text, 0.08f));
+                    alloyGrad.addColour (0.68, dialBase.interpolatedWith (shade, 0.50f));
+                    g.setGradientFill (alloyGrad);
+                    g.fillEllipse (juce::Rectangle<float> (alloyR * 2.0f, alloyR * 2.0f).withCentre (centre));
+
+                    const float midR = arcR * 0.82f;
+                    g.setColour (dialBase);
+                    g.fillEllipse (juce::Rectangle<float> (midR * 2.0f, midR * 2.0f).withCentre (centre));
+
+                    const float faceR = arcR * 0.77f;
+                    juce::ColourGradient faceGrad (dialBase.brighter (lk.dark ? 0.14f : 0.35f),
+                                                   centre.x - faceR * 0.12f, centre.y - faceR * 0.44f,
+                                                   dialBase.interpolatedWith (shade, lk.dark ? 0.45f : 0.18f),
+                                                   centre.x + faceR * 0.65f, centre.y + faceR * 0.72f, true);
+                    faceGrad.addColour (0.50, dialBase);
+                    g.setGradientFill (faceGrad);
+                    g.fillEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre));
+                    g.setColour (shade.withAlpha (0.85f));
+                    g.drawEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre), std::max (0.6f, 0.8f * scale));
+
+                    const float rimR = arcR * 0.73f;
+                    g.setColour (dialBase.interpolatedWith (colour::text, 0.12f));
+                    g.drawEllipse (juce::Rectangle<float> (rimR * 2.0f, rimR * 2.0f).withCentre (centre), std::max (0.5f, 0.8f * scale));
+
+                    if (side >= 66.0f)
+                    {
+                        g.setColour (dialBase.interpolatedWith (colour::text, 0.13f).withAlpha (0.32f));
+                        for (int j = 0; j < 6; ++j)
+                        {
+                            const float rr = arcR * (0.28f + static_cast<float> (j) * 0.065f);
+                            g.drawEllipse (juce::Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (centre), 0.35f * scale);
+                        }
+                    }
+                }
+
+                // 4. High-contrast pointer line + value-arc endpoint dot
+                {
+                    const auto p0 = centre.getPointOnCircumference (arcR * 0.25f, angle);
+                    const auto p1 = centre.getPointOnCircumference (arcR * 0.67f, angle);
+                    g.setColour (shade.withAlpha (0.9f));
+                    g.drawLine ({ p0, p1 }, std::max (1.9f, 3.8f * scale));
+                    g.setColour (colour::text);
+                    g.drawLine ({ p0, p1 }, std::max (1.3f, 2.5f * scale));
+
+                    const auto dotPt = centre.getPointOnCircumference (arcR, angle);
+                    const float dotR = std::max (1.9f, 3.1f * scale);
+                    g.setColour (activeCol);
+                    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt));
+                    g.setColour (gateFieldSurface());
+                    g.drawEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt), std::max (0.65f, 0.95f * scale));
+                }
+
+                // 5. Keyboard focus ring
+                if (s.hasKeyboardFocus (false))
+                {
+                    const float focusR = arcR + 10.5f * scale;
+                    g.setColour (colour::accent);
+                    g.drawEllipse (juce::Rectangle<float> (focusR * 2.0f, focusR * 2.0f).withCentre (centre), std::max (1.4f, 1.8f * scale));
+                }
+            }
+
+            GatePresenter& presenter;
+        };
+
+        struct ViewTabButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ViewTabButton (GatePresenter& p, int idx, juce::String lbl, juce::String tip)
+                : presenter (p), modeIndex (idx), label (std::move (lbl))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle (label + " view");
+                setTooltip (tip);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getHeight() / 30.0f, r.getWidth() / 85.0f);
+                const float rad = std::clamp (7.0f * s, 3.5f, 11.0f);
+                const bool active = (presenter.viewMode == modeIndex);
+
+                g.setColour (active ? colour::accent : (hovered ? colour::controlHover : colour::control));
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : (active ? colour::accent : colour::line));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                const juce::Colour ink = active ? colour::onAccent : colour::textDim;
+                const float iconSz = std::clamp (13.0f * s, 8.0f, 18.0f);
+                const float padL = std::max (5.0f, 9.0f * s);
+                const auto iconBox = juce::Rectangle<float> (r.getX() + padL, r.getCentreY() - iconSz * 0.5f, iconSz, iconSz);
+
+                // Lightweight vector glyph per view matching the v5.1 SVG tabs
+                g.setColour (ink);
+                juce::Path glyph;
+                const float ix = iconBox.getX(), iy = iconBox.getY(), iw = iconBox.getWidth(), ih = iconBox.getHeight();
+                if (modeIndex == 0)
+                {
+                    // Envelope waveform glyph
+                    glyph.startNewSubPath (ix + iw * 0.08f, iy + ih * 0.72f);
+                    glyph.lineTo (ix + iw * 0.28f, iy + ih * 0.24f);
+                    glyph.lineTo (ix + iw * 0.50f, iy + ih * 0.60f);
+                    glyph.lineTo (ix + iw * 0.70f, iy + ih * 0.34f);
+                    glyph.lineTo (ix + iw * 0.92f, iy + ih * 0.72f);
+                }
+                else if (modeIndex == 1)
+                {
+                    // Transfer step curve glyph
+                    glyph.startNewSubPath (ix + iw * 0.12f, iy + ih * 0.84f);
+                    glyph.lineTo (ix + iw * 0.44f, iy + ih * 0.84f);
+                    glyph.lineTo (ix + iw * 0.54f, iy + ih * 0.46f);
+                    glyph.lineTo (ix + iw * 0.88f, iy + ih * 0.16f);
+                }
+                else
+                {
+                    // History clock/trace glyph
+                    glyph.addEllipse (ix + iw * 0.12f, iy + ih * 0.12f, iw * 0.76f, ih * 0.76f);
+                    glyph.startNewSubPath (ix + iw * 0.50f, iy + ih * 0.30f);
+                    glyph.lineTo (ix + iw * 0.50f, iy + ih * 0.52f);
+                    glyph.lineTo (ix + iw * 0.68f, iy + ih * 0.62f);
+                }
+                g.strokePath (glyph, juce::PathStrokeType (std::max (1.1f, 1.5f * s),
+                                                           juce::PathStrokeType::curved,
+                                                           juce::PathStrokeType::rounded));
+
+                g.setFont (font (std::clamp (12.2f * s, 8.0f, 18.0f), Weight::semibold));
+                const auto textBox = juce::Rectangle<float> (iconBox.getRight() + std::max (3.0f, 5.0f * s), r.getY(),
+                                                             std::max (10.0f, r.getRight() - iconBox.getRight() - padL), r.getHeight());
+                g.drawFittedText (label, textBox.toNearestInt(), juce::Justification::centredLeft, 1, 0.72f);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent&) override
+            {
+                grabKeyboardFocus();
+                presenter.setViewMode (modeIndex);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setViewMode (modeIndex);
+                    return true;
+                }
+                if (k == juce::KeyPress::leftKey)
+                {
+                    presenter.setViewMode ((modeIndex + 2) % 3);
+                    return true;
+                }
+                if (k == juce::KeyPress::rightKey)
+                {
+                    presenter.setViewMode ((modeIndex + 1) % 3);
+                    return true;
+                }
+                return false;
+            }
+
+            GatePresenter& presenter;
+            int modeIndex = 0;
+            juce::String label;
+            bool hovered = false;
+        };
+
+        struct ValueReadout final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ValueReadout (GatePresenter& p, int idx) : presenter (p), paramIndex (idx)
+            {
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::gate)[static_cast<size_t> (idx)];
+                setWantsKeyboardFocus (true);
+                setTitle (juce::String (sp.name) + " value");
+                setTooltip (juce::String (sp.name) + " - click or press Enter to type a value (Escape cancels)");
+                setMouseCursor (juce::MouseCursor::IBeamCursor);
+            }
+
+            void setText (const juce::String& t)
+            {
+                if (text != t)
+                {
+                    text = t;
+                    repaint();
+                }
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getWidth() / 96.0f, r.getHeight() / 26.0f);
+                const float rad = std::clamp (7.0f * s, 3.5f, 11.0f);
+
+                g.setColour (gateFieldSurface());
+                g.fillRoundedRectangle (r, rad);
+                const bool focused = hasKeyboardFocus (true) || (inlineEditor != nullptr && inlineEditor->isVisible());
+                g.setColour (focused ? colour::accent : (hovered ? gateStrokeLine() : colour::line));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, focused ? 1.5f : 1.0f);
+
+                if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    return;
+
+                const auto& lk = currentLook();
+                const auto baseCol = presenter.semanticColourForParam (paramIndex);
+                const auto ink = presenter.bypassed
+                    ? colour::textDim
+                    : baseCol.interpolatedWith (colour::text, lk.dark ? 0.30f : 0.14f);
+
+                g.setColour (ink);
+                g.setFont (monoFont (std::clamp (13.6f * s, 8.5f, 21.0f)));
+                g.drawFittedText (text, getLocalBounds().reduced (std::max (2, juce::roundToInt (4.0f * s)), 0),
+                                  juce::Justification::centred, 1, 0.72f);
+            }
+
+            void resized() override
+            {
+                if (inlineEditor != nullptr)
+                    inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent&) override
+            {
+                grabKeyboardFocus();
+                activateEditor();
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    activateEditor();
+                    return true;
+                }
+                if (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey)
+                {
+                    presenter.stepParamByKey (paramIndex, +1, k.getModifiers().isShiftDown());
+                    return true;
+                }
+                if (k == juce::KeyPress::downKey || k == juce::KeyPress::leftKey)
+                {
+                    presenter.stepParamByKey (paramIndex, -1, k.getModifiers().isShiftDown());
+                    return true;
+                }
+                return false;
+            }
+
+            void activateEditor()
+            {
+                if (inlineEditor == nullptr)
+                {
+                    inlineEditor = std::make_unique<juce::TextEditor>();
+                    inlineEditor->setMultiLine (false);
+                    inlineEditor->setReturnKeyStartsNewLine (false);
+                    inlineEditor->setJustification (juce::Justification::centred);
+                    inlineEditor->setBorder (juce::BorderSize<int> (0));
+                    inlineEditor->onReturnKey = [this]
+                    {
+                        const auto entered = inlineEditor->getText();
+                        dismissEditor();
+                        (void) presenter.commitValueText (paramIndex, entered);
+                    };
+                    inlineEditor->onEscapeKey = [this] { dismissEditor(); };
+                    inlineEditor->onFocusLost = [this]
+                    {
+                        if (inlineEditor != nullptr && inlineEditor->isVisible())
+                        {
+                            const auto entered = inlineEditor->getText();
+                            dismissEditor();
+                            (void) presenter.commitValueText (paramIndex, entered);
+                        }
+                    };
+                    addChildComponent (*inlineEditor);
+                }
+
+                const float s = std::min (static_cast<float> (getWidth()) / 96.0f, static_cast<float> (getHeight()) / 26.0f);
+                inlineEditor->setFont (monoFont (std::clamp (13.0f * s, 8.5f, 20.0f)));
+                inlineEditor->setColour (juce::TextEditor::backgroundColourId, gateFieldSurface());
+                inlineEditor->setColour (juce::TextEditor::textColourId, colour::text);
+                inlineEditor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::highlightColourId, colour::accentSoft);
+                inlineEditor->setColour (juce::TextEditor::highlightedTextColourId, colour::text);
+                inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+
+                const double curVal = presenter.paramValue (paramIndex);
+                const bool oneDec = (paramIndex == kGateThresholdIdx || paramIndex == kGateRangeIdx || curVal < 10.0);
+                inlineEditor->setText (juce::String (curVal, oneDec ? 1 : 0), false);
+                inlineEditor->setVisible (true);
+                inlineEditor->grabKeyboardFocus();
+                inlineEditor->selectAll();
+                repaint();
+            }
+
+            void dismissEditor()
+            {
+                if (inlineEditor != nullptr)
+                    inlineEditor->setVisible (false);
+                repaint();
+            }
+
+            GatePresenter& presenter;
+            int paramIndex = 0;
+            bool hovered = false;
+            juce::String text;
+            std::unique_ptr<juce::TextEditor> inlineEditor;
+        };
+
+        struct GateGraph final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit GateGraph (GatePresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                updateAccessibility();
+            }
+
+            void updateAccessibility()
+            {
+                if (presenter.viewMode == 0)
+                {
+                    setTitle ("Envelope example graph");
+                    setDescription ("Illustrative gate response example. Drag vertically to adjust Threshold; Escape cancels.");
+                    setTooltip ("Example gate response - drag vertically to adjust Threshold (Escape cancels)");
+                    setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+                }
+                else if (presenter.viewMode == 1)
+                {
+                    setTitle ("Transfer curve graph");
+                    setDescription ("Steady-state self-keyed transfer response. Drag horizontally to adjust Threshold; Escape cancels.");
+                    setTooltip ("Steady-state transfer curve - drag horizontally to adjust Threshold (Escape cancels)");
+                    setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+                }
+                else
+                {
+                    setTitle ("Gain reduction history graph");
+                    setDescription ("Recent measured gain reduction history. Drag vertically to adjust Range; Escape cancels.");
+                    setTooltip ("Gain reduction history - drag vertically to adjust Range (Escape cancels)");
+                    setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+                }
+            }
+
+            [[nodiscard]] juce::Rectangle<float> chartBounds() const noexcept
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 436.0f;
+                const float sy = r.getHeight() / 275.0f;
+                return { 37.0f * sx, 18.0f * sy, std::max (20.0f, 384.0f * sx), std::max (20.0f, 228.0f * sy) };
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 436.0f;
+                const float sy = r.getHeight() / 275.0f;
+                const float s = std::min (sx, sy);
+                const float rad = std::clamp (10.0f * s, 5.0f, 16.0f);
+
+                const auto field = gateFieldSurface();
+                const auto gridCol = field.interpolatedWith (colour::text, 0.11f);
+                const auto zeroCol = field.interpolatedWith (colour::text, 0.24f);
+                const auto accentCol = presenter.bypassed ? colour::textDim : colour::accent;
+                const auto gainCol = presenter.bypassed ? colour::textDim : colour::band4;
+                const auto keyCol = presenter.bypassed ? colour::textDim : colour::band3;
+
+                g.setColour (field);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : colour::line);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                const auto chart = chartBounds();
+                const float X = chart.getX(), Y = chart.getY(), W = chart.getWidth(), H = chart.getHeight();
+                const float bot = chart.getBottom();
+                const float tickFontSz = std::clamp (10.5f * s, 7.0f, 15.0f);
+
+                if (presenter.viewMode == 0)
+                {
+                    // ---------------- VIEW 0: ENVELOPE (Illustrative Example) ----------------
+                    g.setFont (monoFont (tickFontSz));
+                    for (int db = 0; db >= -80; db -= 20)
+                    {
+                        if (s < 0.65f && (db == -20 || db == -60))
+                            continue;
+                        const float y = Y + (static_cast<float> (-db) / 80.0f) * H;
+                        g.setColour (db == 0 ? zeroCol : gridCol);
+                        g.drawLine (X, y, X + W, y, 1.0f);
+                        g.setColour (colour::textFaint);
+                        const juce::String lbl = db == 0 ? "0" : (gateUtf8Minus() + juce::String (-db));
+                        g.drawText (lbl, juce::Rectangle<float> (2.0f * sx, y - 7.0f * sy, X - 7.0f * sx, 14.0f * sy),
+                                    juce::Justification::centredRight, false);
+                    }
+                    for (int sec = 0; sec <= 4; ++sec)
+                    {
+                        const float x = X + (static_cast<float> (sec) / 4.0f) * W;
+                        g.setColour (gridCol);
+                        g.drawLine (x, Y, x, bot, 1.0f);
+                        g.setColour (colour::textFaint);
+                        const auto just = sec == 0 ? juce::Justification::centredLeft
+                                        : sec == 4 ? juce::Justification::centredRight
+                                                   : juce::Justification::centred;
+                        g.drawText (juce::String (sec) + "s",
+                                    juce::Rectangle<float> (x - (sec == 0 ? 0.0f : sec == 4 ? 26.0f * sx : 14.0f * sx),
+                                                            bot + 4.0f * sy, 28.0f * sx, 15.0f * sy),
+                                    just, false);
+                    }
+
+                    presenter.ensureExampleCache();
+                    const auto& keyPts = presenter.exampleKeyDb;
+                    const auto& gainPts = presenter.exampleGainDb;
+                    const int n = static_cast<int> (keyPts.size());
+                    if (n >= 2)
+                    {
+                        auto yDb = [&] (float db) -> float
+                        {
+                            return Y + (std::clamp (-db, 0.0f, 80.0f) / 80.0f) * H;
+                        };
+                        juce::Path keyLine, keyFill, gainLine, gainFill;
+                        keyFill.startNewSubPath (X, bot);
+                        gainFill.startNewSubPath (X, bot);
+                        for (int i = 0; i < n; ++i)
+                        {
+                            const float x = X + (static_cast<float> (i) / static_cast<float> (n - 1)) * W;
+                            const float ky = yDb (keyPts[static_cast<size_t> (i)]);
+                            const float gy = yDb (gainPts[static_cast<size_t> (i)]);
+                            if (i == 0)
+                            {
+                                keyLine.startNewSubPath (x, ky);
+                                gainLine.startNewSubPath (x, gy);
+                            }
+                            else
+                            {
+                                keyLine.lineTo (x, ky);
+                                gainLine.lineTo (x, gy);
+                            }
+                            keyFill.lineTo (x, ky);
+                            gainFill.lineTo (x, gy);
+                        }
+                        keyFill.lineTo (X + W, bot);
+                        keyFill.closeSubPath();
+                        gainFill.lineTo (X + W, bot);
+                        gainFill.closeSubPath();
+
+                        {
+                            juce::Graphics::ScopedSaveState clipState (g);
+                            g.reduceClipRegion (chart.toNearestInt());
+                            g.setColour (keyCol.withAlpha (presenter.bypassed ? 0.08f : 0.17f));
+                            g.fillPath (keyFill);
+                            g.setColour (keyCol.withAlpha (presenter.bypassed ? 0.30f : 0.62f));
+                            g.strokePath (keyLine, juce::PathStrokeType (std::max (1.0f, 1.3f * s)));
+
+                            g.setColour (gainCol.withAlpha (presenter.bypassed ? 0.07f : 0.14f));
+                            g.fillPath (gainFill);
+                            g.setColour (gainCol);
+                            g.strokePath (gainLine, juce::PathStrokeType (std::max (1.4f, 2.2f * s),
+                                                                          juce::PathStrokeType::curved,
+                                                                          juce::PathStrokeType::rounded));
+                        }
+                    }
+
+                    // Dashed horizontal Threshold line + endpoint handles
+                    const float thr = presenter.paramValue (kGateThresholdIdx);
+                    const float thrY = Y + (std::clamp (-thr, 0.0f, 80.0f) / 80.0f) * H;
+                    const float dash[2] { std::max (3.0f, 5.0f * s), std::max (2.5f, 4.0f * s) };
+                    juce::Path dashed;
+                    dashed.startNewSubPath (X, thrY);
+                    dashed.lineTo (X + W, thrY);
+                    juce::Path stroked;
+                    juce::PathStrokeType (std::max (1.3f, 1.8f * s)).createDashedStroke (stroked, dashed, dash, 2);
+                    g.setColour (accentCol);
+                    g.fillPath (stroked);
+
+                    const float dotR = std::max (2.6f, 4.1f * s);
+                    for (float dx : { X, X + W })
+                    {
+                        g.setColour (accentCol);
+                        g.fillEllipse (dx - dotR, thrY - dotR, dotR * 2.0f, dotR * 2.0f);
+                        g.setColour (field);
+                        g.drawEllipse (dx - dotR, thrY - dotR, dotR * 2.0f, dotR * 2.0f, std::max (0.9f, 1.4f * s));
+                    }
+                }
+                else if (presenter.viewMode == 1)
+                {
+                    // ---------------- VIEW 1: TRANSFER (Steady-State Self-Keyed) ----------------
+                    g.setFont (monoFont (tickFontSz));
+                    for (int db = 0; db >= -160; db -= 40)
+                    {
+                        if (s < 0.65f && (db == -40 || db == -120))
+                            continue;
+                        const float y = Y + (static_cast<float> (-db) / 160.0f) * H;
+                        g.setColour (db == 0 ? zeroCol : gridCol);
+                        g.drawLine (X, y, X + W, y, 1.0f);
+                        g.setColour (colour::textFaint);
+                        const juce::String lbl = db == 0 ? "0" : (gateUtf8Minus() + juce::String (-db));
+                        g.drawText (lbl, juce::Rectangle<float> (1.0f * sx, y - 7.0f * sy, X - 6.0f * sx, 14.0f * sy),
+                                    juce::Justification::centredRight, false);
+                    }
+                    for (int db = -80; db <= 0; db += 20)
+                    {
+                        if (s < 0.65f && (db == -60 || db == -20))
+                            continue;
+                        const float x = X + (static_cast<float> (db + 80) / 80.0f) * W;
+                        g.setColour (db == 0 ? zeroCol : gridCol);
+                        g.drawLine (x, Y, x, bot, 1.0f);
+                        g.setColour (colour::textFaint);
+                        const juce::String lbl = db == 0 ? "0" : (gateUtf8Minus() + juce::String (-db));
+                        const auto just = db == -80 ? juce::Justification::centredLeft
+                                        : db == 0   ? juce::Justification::centredRight
+                                                    : juce::Justification::centred;
+                        g.drawText (lbl, juce::Rectangle<float> (x - (db == -80 ? 0.0f : db == 0 ? 24.0f * sx : 16.0f * sx),
+                                                                 bot + 4.0f * sy, 32.0f * sx, 15.0f * sy),
+                                    just, false);
+                    }
+
+                    auto xIn  = [&] (float db) -> float { return X + (std::clamp (db + 80.0f, 0.0f, 80.0f) / 80.0f) * W; };
+                    auto yOut = [&] (float db) -> float { return Y + (std::clamp (-db, 0.0f, 160.0f) / 160.0f) * H; };
+
+                    const float thr = presenter.paramValue (kGateThresholdIdx);
+                    const float rng = presenter.paramValue (kGateRangeIdx);
+                    const float tx = xIn (thr);
+
+                    // 1:1 unity reference (dashed)
+                    {
+                        const float dash[2] { std::max (2.5f, 4.0f * s), std::max (2.5f, 4.0f * s) };
+                        juce::Path unity;
+                        unity.startNewSubPath (xIn (-80.0f), yOut (-80.0f));
+                        unity.lineTo (xIn (0.0f), yOut (0.0f));
+                        juce::Path stroked;
+                        juce::PathStrokeType (std::max (0.9f, 1.2f * s)).createDashedStroke (stroked, unity, dash, 2);
+                        g.setColour (gateStrokeLine());
+                        g.fillPath (stroked);
+                    }
+
+                    // Shaded attenuation region + closed branch below Threshold
+                    if (thr > -79.95f)
+                    {
+                        const float closedStartY = yOut (EffectEditor::gateTransferOutputDb (-80.0f, thr, rng));
+                        const float closedEndY   = yOut (thr + rng);
+                        if (rng < -0.05f)
+                        {
+                            juce::Path shadePoly;
+                            shadePoly.startNewSubPath (xIn (-80.0f), yOut (-80.0f));
+                            shadePoly.lineTo (tx, yOut (thr));
+                            shadePoly.lineTo (tx, closedEndY);
+                            shadePoly.lineTo (xIn (-80.0f), closedStartY);
+                            shadePoly.closeSubPath();
+                            g.setColour (gainCol.withAlpha (presenter.bypassed ? 0.07f : 0.14f));
+                            g.fillPath (shadePoly);
+                        }
+                        g.setColour (gainCol);
+                        g.drawLine (xIn (-80.0f), closedStartY, tx, closedEndY, std::max (1.6f, 2.5f * s));
+                    }
+
+                    // Open branch at/above Threshold (output = input)
+                    g.setColour (presenter.bypassed ? colour::textDim : colour::text);
+                    g.drawLine (tx, yOut (thr), xIn (0.0f), yOut (0.0f), std::max (1.6f, 2.5f * s));
+
+                    // Dashed vertical Threshold line
+                    {
+                        const float dash[2] { std::max (3.0f, 5.0f * s), std::max (2.5f, 4.0f * s) };
+                        juce::Path vline;
+                        vline.startNewSubPath (tx, Y);
+                        vline.lineTo (tx, bot);
+                        juce::Path stroked;
+                        juce::PathStrokeType (std::max (1.2f, 1.7f * s)).createDashedStroke (stroked, vline, dash, 2);
+                        g.setColour (accentCol);
+                        g.fillPath (stroked);
+                    }
+
+                    // Discontinuity endpoints: hollow circle on closed side, filled circle on open side
+                    const float dotR = std::max (2.8f, 4.4f * s);
+                    if (rng < -0.05f)
+                    {
+                        const float cy = yOut (thr + rng);
+                        g.setColour (field);
+                        g.fillEllipse (tx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
+                        g.setColour (gainCol);
+                        g.drawEllipse (tx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f, std::max (1.3f, 2.0f * s));
+                    }
+                    {
+                        const float oy = yOut (thr);
+                        g.setColour (accentCol);
+                        g.fillEllipse (tx - dotR, oy - dotR, dotR * 2.0f, dotR * 2.0f);
+                        g.setColour (field);
+                        g.drawEllipse (tx - dotR, oy - dotR, dotR * 2.0f, dotR * 2.0f, std::max (1.0f, 1.5f * s));
+                    }
+
+                    // Subtle self-keyed note when external sidechain Key is routed
+                    if (presenter.hasExternalKey() && s >= 0.65f)
+                    {
+                        g.setColour (colour::textFaint);
+                        g.setFont (font (std::clamp (10.0f * s, 7.5f, 13.0f), Weight::medium));
+                        g.drawText ("Self-keyed guide",
+                                    juce::Rectangle<float> (X + W - 116.0f * sx, Y + 4.0f * sy, 112.0f * sx, 14.0f * sy),
+                                    juce::Justification::centredRight, true);
+                    }
+                }
+                else
+                {
+                    // ---------------- VIEW 2: HISTORY (120-sample measured GR ring) ----------------
+                    g.setFont (monoFont (tickFontSz));
+                    for (int db = 0; db >= -80; db -= 20)
+                    {
+                        if (s < 0.65f && (db == -20 || db == -60))
+                            continue;
+                        const float y = Y + (static_cast<float> (-db) / 80.0f) * H;
+                        g.setColour (db == 0 ? zeroCol : gridCol);
+                        g.drawLine (X, y, X + W, y, 1.0f);
+                        g.setColour (colour::textFaint);
+                        const juce::String lbl = db == 0 ? "0" : (gateUtf8Minus() + juce::String (-db));
+                        g.drawText (lbl, juce::Rectangle<float> (2.0f * sx, y - 7.0f * sy, X - 7.0f * sx, 14.0f * sy),
+                                    juce::Justification::centredRight, false);
+                    }
+                    const bool reduced = setup::reducedMotionEnabled();
+                    const juce::String xLabels[5] {
+                        gateUtf8Minus() + "4s", gateUtf8Minus() + "3s", gateUtf8Minus() + "2s",
+                        gateUtf8Minus() + "1s", reduced ? "Paused" : "Now"
+                    };
+                    for (int i = 0; i < 5; ++i)
+                    {
+                        const float x = X + (static_cast<float> (i) / 4.0f) * W;
+                        g.setColour (gridCol);
+                        g.drawLine (x, Y, x, bot, 1.0f);
+                        g.setColour (colour::textFaint);
+                        const auto just = i == 0 ? juce::Justification::centredLeft
+                                        : i == 4 ? juce::Justification::centredRight
+                                                 : juce::Justification::centred;
+                        g.drawText (xLabels[i],
+                                    juce::Rectangle<float> (x - (i == 0 ? 0.0f : i == 4 ? 38.0f * sx : 18.0f * sx),
+                                                            bot + 4.0f * sy, 40.0f * sx, 15.0f * sy),
+                                    just, false);
+                    }
+
+                    auto yDb = [&] (float db) -> float
+                    {
+                        return Y + (std::clamp (-db, 0.0f, 80.0f) / 80.0f) * H;
+                    };
+
+                    // Plot valid measured history spans; leave missing samples strictly blank
+                    const auto& ring = presenter.historyRing;
+                    bool anyValid = false;
+                    {
+                        juce::Graphics::ScopedSaveState clipState (g);
+                        g.reduceClipRegion (chart.toNearestInt());
+
+                        if (reduced)
+                        {
+                            // Calm static summary under Reduced Motion: show latest valid sample as a flat bar
+                            std::optional<float> latest;
+                            for (int i = kGateHistoryCap - 1; i >= 0; --i)
+                            {
+                                if (ring[static_cast<size_t> (i)].has_value())
+                                {
+                                    latest = ring[static_cast<size_t> (i)];
+                                    break;
+                                }
+                            }
+                            if (latest.has_value())
+                            {
+                                anyValid = true;
+                                const float ly = yDb (*latest);
+                                g.setColour (gainCol.withAlpha (0.16f));
+                                g.fillRect (juce::Rectangle<float> (X, Y, W, std::max (0.0f, ly - Y)));
+                                g.setColour (gainCol);
+                                g.drawLine (X, ly, X + W, ly, std::max (1.4f, 2.1f * s));
+                            }
+                        }
+                        else
+                        {
+                            int segStart = -1;
+                            auto flushSegment = [&] (int startIdx, int endIdx)
+                            {
+                                if (startIdx < 0 || endIdx < startIdx)
+                                    return;
+                                anyValid = true;
+                                juce::Path line, fill;
+                                const float x0 = X + (static_cast<float> (startIdx) / static_cast<float> (kGateHistoryCap - 1)) * W;
+                                fill.startNewSubPath (x0, Y);
+                                for (int k = startIdx; k <= endIdx; ++k)
+                                {
+                                    const float x = X + (static_cast<float> (k) / static_cast<float> (kGateHistoryCap - 1)) * W;
+                                    const float y = yDb (*ring[static_cast<size_t> (k)]);
+                                    if (k == startIdx)
+                                        line.startNewSubPath (x, y);
+                                    else
+                                        line.lineTo (x, y);
+                                    fill.lineTo (x, y);
+                                }
+                                const float xEnd = X + (static_cast<float> (endIdx) / static_cast<float> (kGateHistoryCap - 1)) * W;
+                                fill.lineTo (xEnd, Y);
+                                fill.closeSubPath();
+
+                                if (endIdx > startIdx)
+                                {
+                                    g.setColour (gainCol.withAlpha (presenter.bypassed ? 0.08f : 0.22f));
+                                    g.fillPath (fill);
+                                    g.setColour (gainCol);
+                                    g.strokePath (line, juce::PathStrokeType (std::max (1.4f, 2.2f * s),
+                                                                              juce::PathStrokeType::curved,
+                                                                              juce::PathStrokeType::rounded));
+                                }
+                                else
+                                {
+                                    const float y0 = yDb (*ring[static_cast<size_t> (startIdx)]);
+                                    g.setColour (gainCol);
+                                    g.fillEllipse (x0 - 2.0f * s, y0 - 2.0f * s, 4.0f * s, 4.0f * s);
+                                }
+                            };
+
+                            for (int i = 0; i < kGateHistoryCap; ++i)
+                            {
+                                if (ring[static_cast<size_t> (i)].has_value())
+                                {
+                                    if (segStart < 0)
+                                        segStart = i;
+                                }
+                                else if (segStart >= 0)
+                                {
+                                    flushSegment (segStart, i - 1);
+                                    segStart = -1;
+                                }
+                            }
+                            if (segStart >= 0)
+                                flushSegment (segStart, kGateHistoryCap - 1);
+                        }
+                    }
+
+                    // Dashed horizontal Range line + left endpoint circle
+                    const float rng = presenter.paramValue (kGateRangeIdx);
+                    const float rngY = yDb (rng);
+                    {
+                        const float dash[2] { std::max (3.0f, 5.0f * s), std::max (2.5f, 4.0f * s) };
+                        juce::Path dashed;
+                        dashed.startNewSubPath (X, rngY);
+                        dashed.lineTo (X + W, rngY);
+                        juce::Path stroked;
+                        juce::PathStrokeType (std::max (1.2f, 1.7f * s)).createDashedStroke (stroked, dashed, dash, 2);
+                        g.setColour (accentCol);
+                        g.fillPath (stroked);
+
+                        const float dotR = std::max (2.6f, 4.1f * s);
+                        g.setColour (accentCol);
+                        g.fillEllipse (X - dotR, rngY - dotR, dotR * 2.0f, dotR * 2.0f);
+                        g.setColour (field);
+                        g.drawEllipse (X - dotR, rngY - dotR, dotR * 2.0f, dotR * 2.0f, std::max (0.9f, 1.4f * s));
+                    }
+
+                    if (! anyValid && s >= 0.65f)
+                    {
+                        g.setColour (colour::textFaint);
+                        g.setFont (font (std::clamp (11.5f * s, 8.5f, 14.0f), Weight::medium));
+                        g.drawText (presenter.bypassed ? "Bypassed" : "Waiting for audio telemetry",
+                                    chart, juce::Justification::centred, true);
+                    }
+                }
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                grabKeyboardFocus();
+                presenter.beginGraphDrag();
+                applyPointer (ev.position);
+            }
+
+            void mouseDrag (const juce::MouseEvent& ev) override
+            {
+                if (presenter.graphDragging)
+                    applyPointer (ev.position);
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (presenter.graphDragging)
+                    presenter.endGraphDrag (false);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey && presenter.graphDragging)
+                {
+                    presenter.endGraphDrag (true);
+                    return true;
+                }
+                const bool fine = k.getModifiers().isShiftDown();
+                if (presenter.viewMode == 0)
+                {
+                    if (k == juce::KeyPress::upKey)   { presenter.stepParamByKey (kGateThresholdIdx, +1, fine); return true; }
+                    if (k == juce::KeyPress::downKey) { presenter.stepParamByKey (kGateThresholdIdx, -1, fine); return true; }
+                }
+                else if (presenter.viewMode == 1)
+                {
+                    if (k == juce::KeyPress::rightKey || k == juce::KeyPress::upKey)   { presenter.stepParamByKey (kGateThresholdIdx, +1, fine); return true; }
+                    if (k == juce::KeyPress::leftKey  || k == juce::KeyPress::downKey) { presenter.stepParamByKey (kGateThresholdIdx, -1, fine); return true; }
+                }
+                else
+                {
+                    if (k == juce::KeyPress::upKey)   { presenter.stepParamByKey (kGateRangeIdx, +1, fine); return true; }
+                    if (k == juce::KeyPress::downKey) { presenter.stepParamByKey (kGateRangeIdx, -1, fine); return true; }
+                }
+                return false;
+            }
+
+            void applyPointer (juce::Point<float> pt)
+            {
+                const auto c = chartBounds();
+                const float nx = std::clamp ((pt.x - c.getX()) / std::max (1.0f, c.getWidth()), 0.0f, 1.0f);
+                const float ny = std::clamp ((pt.y - c.getY()) / std::max (1.0f, c.getHeight()), 0.0f, 1.0f);
+                presenter.updateGraphDrag (nx, ny);
+            }
+
+            GatePresenter& presenter;
+        };
+
+        explicit GatePresenter (EffectEditor& o) : owner (o), knobLnf (*this)
+        {
+            const std::array<double, 5> arcRatios {
+                48.0 / 124.0, // Threshold: r=48 in 124x124
+                31.0 /  84.0, // Attack:    r=31 in 84x84
+                31.0 /  84.0, // Hold:      r=31 in 84x84
+                31.0 /  84.0, // Release:   r=31 in 84x84
+                35.0 /  92.0  // Range:     r=35 in 92x92
+            };
+            const float startRad = juce::degreesToRadians (221.0f);
+            const float endRad   = juce::degreesToRadians (499.0f);
+
+            for (int i = 0; i < 5 && i < owner.cells.size(); ++i)
+            {
+                auto* c = owner.cells[i];
+                c->gateHostMode = true;
+                c->knob.setRotaryParameters (startRad, endRad, true);
+                c->knob.getProperties().set ("gateParamIndex", i);
+                c->knob.getProperties().set ("gateArcRatio", arcRatios[static_cast<size_t> (i)]);
+                c->knob.setLookAndFeel (&knobLnf);
+                c->knob.setWantsKeyboardFocus (true);
+            }
+
+            viewTabs[0] = std::make_unique<ViewTabButton> (*this, 0, "Envelope", "Illustrative envelope response (Example) - drag Threshold vertically");
+            viewTabs[1] = std::make_unique<ViewTabButton> (*this, 1, "Transfer", "Steady-state self-keyed transfer curve - drag Threshold horizontally");
+            viewTabs[2] = std::make_unique<ViewTabButton> (*this, 2, "History",  "Recent measured gain reduction history - drag Range vertically");
+            for (auto& tab : viewTabs)
+                owner.addAndMakeVisible (*tab);
+
+            graph = std::make_unique<GateGraph> (*this);
+            owner.addAndMakeVisible (*graph);
+
+            for (int i = 0; i < 5; ++i)
+            {
+                readouts[static_cast<size_t> (i)] = std::make_unique<ValueReadout> (*this, i);
+                owner.addAndMakeVisible (*readouts[static_cast<size_t> (i)]);
+            }
+
+            // Explicit logical keyboard focus order: Left (Threshold, Range) -> Center (Tabs, Graph) -> Right (Attack, Hold, Release)
+            if (owner.cells.size() >= 5)
+            {
+                owner.cells[kGateThresholdIdx]->knob.setExplicitFocusOrder (10);
+                readouts[kGateThresholdIdx]->setExplicitFocusOrder (11);
+                owner.cells[kGateRangeIdx]->knob.setExplicitFocusOrder (12);
+                readouts[kGateRangeIdx]->setExplicitFocusOrder (13);
+                viewTabs[0]->setExplicitFocusOrder (14);
+                viewTabs[1]->setExplicitFocusOrder (15);
+                viewTabs[2]->setExplicitFocusOrder (16);
+                graph->setExplicitFocusOrder (17);
+                owner.cells[kGateAttackIdx]->knob.setExplicitFocusOrder (18);
+                readouts[kGateAttackIdx]->setExplicitFocusOrder (19);
+                owner.cells[kGateHoldIdx]->knob.setExplicitFocusOrder (20);
+                readouts[kGateHoldIdx]->setExplicitFocusOrder (21);
+                owner.cells[kGateReleaseIdx]->knob.setExplicitFocusOrder (22);
+                readouts[kGateReleaseIdx]->setExplicitFocusOrder (23);
+            }
+        }
+
+        ~GatePresenter()
+        {
+            for (auto* c : owner.cells)
+                c->knob.setLookAndFeel (nullptr);
+        }
+
+        [[nodiscard]] juce::Colour semanticColourForParam (int paramIdx) const noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            if (paramIdx == kGateThresholdIdx)
+                return colour::accent;
+            if (paramIdx == kGateRangeIdx)
+                return colour::band4;
+            return colour::band2; // Attack, Hold, Release
+        }
+
+        [[nodiscard]] float paramValue (int paramIdx) const noexcept
+        {
+            if (paramIdx >= 0 && paramIdx < owner.cells.size())
+                return static_cast<float> (owner.cells[paramIdx]->knob.getValue());
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::gate);
+            if (paramIdx >= 0 && paramIdx < static_cast<int> (specs.size()))
+                return owner.readParam (specs[static_cast<size_t> (paramIdx)].id, specs[static_cast<size_t> (paramIdx)].defaultValue);
+            return 0.0f;
+        }
+
+        [[nodiscard]] bool hasExternalKey() const noexcept
+        {
+            if (const auto* e = owner.studio.project().findEffect (owner.effectId))
+                return e->sidechain > 0;
+            return false;
+        }
+
+        void setViewMode (int next)
+        {
+            const int clamped = std::clamp (next, 0, 2);
+            if (viewMode == clamped)
+                return;
+            if (graphDragging)
+                endGraphDrag (false);
+            viewMode = clamped;
+            if (graph != nullptr)
+            {
+                graph->updateAccessibility();
+                graph->repaint();
+            }
+            for (auto& tab : viewTabs)
+                if (tab != nullptr)
+                    tab->repaint();
+            owner.repaint (visualBounds());
+        }
+
+        void refreshFromModel()
+        {
+            const auto* e = owner.studio.project().findEffect (owner.effectId);
+            bypassed = (e != nullptr && e->bypassed);
+            for (int i = 0; i < 5; ++i)
+                if (readouts[static_cast<size_t> (i)] != nullptr)
+                    readouts[static_cast<size_t> (i)]->setText (EffectEditor::formatGateParamValue (i, paramValue (i)));
+            if (graph != nullptr)
+                graph->repaint();
+        }
+
+        void lookAndFeelChanged()
+        {
+            for (auto* c : owner.cells)
+                c->knob.setLookAndFeel (&knobLnf);
+            for (auto& tab : viewTabs)
+                if (tab != nullptr) tab->repaint();
+            for (auto& ro : readouts)
+                if (ro != nullptr) ro->repaint();
+            if (graph != nullptr)
+                graph->repaint();
+        }
+
+        void syncReadoutForParam (int idx)
+        {
+            if (idx >= 0 && idx < 5 && readouts[static_cast<size_t> (idx)] != nullptr)
+                readouts[static_cast<size_t> (idx)]->setText (EffectEditor::formatGateParamValue (idx, paramValue (idx)));
+            if (graph != nullptr)
+                graph->repaint();
+        }
+
+        bool commitValueText (int paramIdx, const juce::String& rawText)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::gate);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return false;
+            double parsed = 0.0;
+            if (! parseGateNumeric (rawText, paramIdx, parsed))
+                return false;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float clamped = std::clamp (static_cast<float> (parsed), sp.min, sp.max);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = clamped;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+            return true;
+        }
+
+        void stepParamByKey (int paramIdx, int dir, bool fine)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::gate);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            float delta = 1.0f;
+            if (paramIdx == kGateThresholdIdx || paramIdx == kGateRangeIdx)
+                delta = fine ? 0.1f : 1.0f;
+            else if (paramIdx == kGateAttackIdx)
+                delta = fine ? 0.1f : 0.5f;
+            else if (paramIdx == kGateHoldIdx)
+                delta = fine ? 1.0f : 5.0f;
+            else
+                delta = fine ? 1.0f : 10.0f;
+
+            const float next = std::clamp (paramValue (paramIdx) + static_cast<float> (dir) * delta, sp.min, sp.max);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = next;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void beginGraphDrag()
+        {
+            if (graphDragging)
+                return;
+            graphDragParamIdx = (viewMode == 2) ? kGateRangeIdx : kGateThresholdIdx;
+            graphDragStartVal = paramValue (graphDragParamIdx);
+            graphDragging = true;
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::gate)[static_cast<size_t> (graphDragParamIdx)];
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+        }
+
+        void updateGraphDrag (float normX, float normY)
+        {
+            if (! graphDragging)
+                return;
+            const float cx = std::clamp (normX, 0.0f, 1.0f);
+            const float cy = std::clamp (normY, 0.0f, 1.0f);
+            float rawVal = 0.0f;
+            if (viewMode == 1)
+                rawVal = -80.0f + 80.0f * cx; // Transfer: horizontal Threshold (-80..0 dB)
+            else
+                rawVal = -80.0f * cy;         // Envelope (Threshold) / History (Range): vertical (0..-80 dB)
+            const float snapped = std::round (rawVal * 10.0f) * 0.1f;
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::gate)[static_cast<size_t> (graphDragParamIdx)];
+            const float clamped = std::clamp (snapped, sp.min, sp.max);
+            owner.edit ([id = sp.id, clamped] (model::Effect& e) { e.params[id] = clamped; }, false);
+        }
+
+        void endGraphDrag (bool cancel)
+        {
+            if (! graphDragging)
+                return;
+            const int pIdx = graphDragParamIdx;
+            const float restoreVal = graphDragStartVal;
+            graphDragging = false;
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::gate)[static_cast<size_t> (pIdx)];
+            if (cancel)
+                owner.edit ([id = sp.id, restoreVal] (model::Effect& e) { e.params[id] = restoreVal; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+        }
+
+        void pushHistorySample (std::optional<float> sampleDb)
+        {
+            if (sampleDb.has_value() && ! std::isfinite (*sampleDb))
+                sampleDb = std::nullopt;
+            for (int i = 0; i < kGateHistoryCap - 1; ++i)
+                historyRing[static_cast<size_t> (i)] = historyRing[static_cast<size_t> (i + 1)];
+            historyRing[kGateHistoryCap - 1] = sampleDb;
+            if (viewMode == 2 && graph != nullptr)
+                graph->repaint();
+        }
+
+        void clearHistory()
+        {
+            historyRing.fill (std::nullopt);
+            if (viewMode == 2 && graph != nullptr)
+                graph->repaint();
+        }
+
+        [[nodiscard]] int historyValidCount() const noexcept
+        {
+            int count = 0;
+            for (const auto& v : historyRing)
+                if (v.has_value())
+                    ++count;
+            return count;
+        }
+
+        void onTimerTick (float grDb, bool hasLive, bool isBypassed)
+        {
+            bypassed = isBypassed;
+            if (! previewHistoryOverride)
+            {
+                if (! setup::reducedMotionEnabled())
+                    pushHistorySample ((! isBypassed && hasLive) ? std::optional<float> (grDb) : std::nullopt);
+                else if (! isBypassed && hasLive)
+                    historyRing[kGateHistoryCap - 1] = grDb;
+            }
+        }
+
+        // Deterministic off-audio-thread 4-second drum fixture matching Mr-Gate-v5.1.html example()
+        void ensureExampleCache() const
+        {
+            const std::array<float, 5> cur {
+                paramValue (kGateThresholdIdx),
+                paramValue (kGateAttackIdx),
+                paramValue (kGateHoldIdx),
+                paramValue (kGateReleaseIdx),
+                paramValue (kGateRangeIdx)
+            };
+            if (exampleCacheValid && cur == cachedExampleParams)
+                return;
+            cachedExampleParams = cur;
+            exampleCacheValid = true;
+
+            const float thrLin = std::pow (10.0f, cur[0] / 20.0f);
+            const float rngLin = std::pow (10.0f, cur[4] / 20.0f);
+            constexpr float dt = 0.5f; // ms
+            constexpr int N = 8000;    // 4000 ms
+            constexpr int bins = 800;  // 10 steps per bin -> 5 ms per point
+            const float envC = 1.0f - std::exp (-dt / 5.0f);
+            const float atkC = 1.0f - std::exp (-dt / std::max (0.1f, cur[1]));
+            const float relC = 1.0f - std::exp (-dt / std::max (5.0f, cur[3]));
+            const int holdSteps = juce::roundToInt (cur[2] / dt);
+
+            struct Hit { float tMs, peakDb, decayMs; };
+            constexpr Hit hits[5] {
+                {  110.0f,  -8.0f, 260.0f },
+                {  980.0f, -17.0f, 205.0f },
+                { 1570.0f, -39.0f, 140.0f },
+                { 1990.0f,  -6.0f, 300.0f },
+                { 2590.0f, -13.0f, 170.0f }
+            };
+
+            exampleKeyDb.assign (bins, -80.0f);
+            exampleGainDb.assign (bins, cur[4]);
+
+            float env = 0.0f;
+            float gain = rngLin;
+            int holdLeft = 0;
+
+            for (int i = 0; i < N; ++i)
+            {
+                const float t = static_cast<float> (i) * dt;
+                float peak = std::pow (10.0f, -55.0f / 20.0f) * (0.85f + 0.15f * std::sin (t * 0.017f));
+                for (const auto& h : hits)
+                {
+                    const float d = t - h.tMs;
+                    if (d >= 0.0f && d < h.decayMs * 6.0f)
+                        peak = std::max (peak, std::pow (10.0f, h.peakDb / 20.0f) * std::exp (-d / h.decayMs));
+                }
+                env = peak > env ? peak : (env + (peak - env) * envC);
+                if (env >= thrLin)
+                    holdLeft = holdSteps;
+                else if (holdLeft > 0)
+                    --holdLeft;
+                const bool open = (env >= thrLin) || (holdLeft > 0);
+                const float target = open ? 1.0f : rngLin;
+                gain += (target - gain) * (target > gain ? atkC : relC);
+
+                if (i % 10 == 0)
+                {
+                    const size_t b = static_cast<size_t> (i / 10);
+                    exampleKeyDb[b]  = std::max (-80.0f, 20.0f * std::log10 (std::max (1.0e-5f, env)));
+                    exampleGainDb[b] = std::max (-80.0f, 20.0f * std::log10 (std::max (1.0e-5f, gain)));
+                }
+            }
+        }
+
+        [[nodiscard]] juce::Rectangle<int> visualBounds() const noexcept
+        {
+            const auto b = owner.getLocalBounds();
+            const float sx = static_cast<float> (b.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (b.getHeight()) / 508.0f;
+            return { b.getX() + juce::roundToInt (206.0f * sx),
+                     b.getY() + juce::roundToInt (79.0f * sy),
+                     std::max (40, juce::roundToInt (540.0f * sx)),
+                     std::max (40, juce::roundToInt (377.0f * sy)) };
+        }
+
+        void layout (juce::Rectangle<int> bounds, float /*scale*/)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * sx),
+                         bounds.getY() + juce::roundToInt (y * sy),
+                         std::max (14, juce::roundToInt (w * sx)),
+                         std::max (14, juce::roundToInt (h * sy)) };
+            };
+            auto sqCentered = [&] (float cx, float cy, float size) -> juce::Rectangle<int>
+            {
+                const int d = std::max (28, juce::roundToInt (size * std::min (sx, sy)));
+                return juce::Rectangle<int> (d, d).withCentre ({ bounds.getX() + juce::roundToInt (cx * sx),
+                                                                 bounds.getY() + juce::roundToInt (cy * sy) });
+            };
+
+            // Left column (GATE): Threshold (large r=48) & Range (secondary r=35)
+            if (owner.cells.size() >= 5)
+            {
+                owner.cells[kGateThresholdIdx]->setBounds (sqCentered (106.0f, 199.0f, 124.0f));
+                owner.cells[kGateRangeIdx]->setBounds     (sqCentered (106.0f, 365.0f,  92.0f));
+                owner.cells[kGateAttackIdx]->setBounds    (sqCentered (804.0f, 174.0f,  84.0f));
+                owner.cells[kGateHoldIdx]->setBounds      (sqCentered (804.0f, 284.0f,  84.0f));
+                owner.cells[kGateReleaseIdx]->setBounds   (sqCentered (804.0f, 394.0f,  84.0f));
+            }
+
+            readouts[kGateThresholdIdx]->setBounds (rx ( 51.0f, 262.0f, 110.0f, 26.0f));
+            readouts[kGateRangeIdx]->setBounds     (rx ( 51.0f, 415.0f, 110.0f, 26.0f));
+            readouts[kGateAttackIdx]->setBounds    (rx (845.0f, 176.0f,  86.0f, 26.0f));
+            readouts[kGateHoldIdx]->setBounds      (rx (845.0f, 286.0f,  86.0f, 26.0f));
+            readouts[kGateReleaseIdx]->setBounds   (rx (845.0f, 396.0f,  86.0f, 26.0f));
+
+            // Center column: View switcher tabs + Interactive Graph
+            viewTabs[0]->setBounds (rx (218.0f, 90.0f, 99.0f, 30.0f));
+            viewTabs[1]->setBounds (rx (323.0f, 90.0f, 90.0f, 30.0f));
+            viewTabs[2]->setBounds (rx (419.0f, 90.0f, 85.0f, 30.0f));
+            graph->setBounds       (rx (218.0f, 131.0f, 436.0f, 275.0f));
+        }
+
+        void paint (juce::Graphics& g, juce::Rectangle<int> bounds, float /*scale*/) const
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            const float s = std::min (sx, sy);
+            auto rf = [&] (float x, float y, float w, float h) -> juce::Rectangle<float>
+            {
+                return { bounds.getX() + x * sx, bounds.getY() + y * sy, w * sx, h * sy };
+            };
+
+            const float cardRad = std::clamp (14.0f * s, 6.0f, 20.0f);
+            auto drawCard = [&] (juce::Rectangle<float> r)
+            {
+                g.setColour (colour::raised);
+                g.fillRoundedRectangle (r, cardRad);
+                g.setColour (colour::hairline);
+                g.drawRoundedRectangle (r.reduced (0.5f), cardRad, 1.0f);
+            };
+
+            const auto leftCard   = rf ( 16.0f, 79.0f, 180.0f, 377.0f);
+            const auto centerCard = rf (206.0f, 79.0f, 540.0f, 377.0f);
+            const auto rightCard  = rf (756.0f, 79.0f, 188.0f, 377.0f);
+            drawCard (leftCard);
+            drawCard (centerCard);
+            drawCard (rightCard);
+
+            const auto accentCol = bypassed ? colour::textDim : colour::accent;
+            const auto timingCol = bypassed ? colour::textDim : colour::band2;
+            const auto gainCol   = bypassed ? colour::textDim : colour::band4;
+            const auto keyCol    = bypassed ? colour::textDim : colour::band3;
+
+            // ---------------- LEFT CARD: GATE ----------------
+            g.setColour (accentCol);
+            g.fillRoundedRectangle (rf (32.0f, 97.0f, 20.0f, 3.0f), 1.5f * s);
+            tabler::draw (g, tabler::Icon::gauge, rf (60.0f, 91.0f, 14.0f, 14.0f), accentCol, 1.7f);
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (11.5f * s, 8.0f, 16.0f), Weight::semibold));
+            g.drawText ("GATE", rf (81.0f, 89.0f, 90.0f, 18.0f), juce::Justification::centredLeft, true);
+
+            g.setColour (colour::text);
+            g.setFont (font (std::clamp (13.5f * s, 9.0f, 20.0f), Weight::semibold));
+            g.drawText ("Threshold", rf (24.0f, 122.0f, 164.0f, 22.0f), juce::Justification::centred, true);
+
+            g.setColour (gateSectionHairline());
+            g.drawLine (bounds.getX() + 32.0f * sx, bounds.getY() + 298.0f * sy,
+                        bounds.getX() + 180.0f * sx, bounds.getY() + 298.0f * sy, 1.0f);
+
+            g.setColour (colour::text);
+            g.drawText ("Range", rf (24.0f, 304.0f, 164.0f, 22.0f), juce::Justification::centred, true);
+
+            // ---------------- RIGHT CARD: TIMING ----------------
+            g.setColour (timingCol);
+            g.fillRoundedRectangle (rf (772.0f, 97.0f, 20.0f, 3.0f), 1.5f * s);
+            tabler::draw (g, tabler::Icon::waveform, rf (800.0f, 91.0f, 14.0f, 14.0f), timingCol, 1.7f);
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (11.5f * s, 8.0f, 16.0f), Weight::semibold));
+            g.drawText ("TIMING", rf (821.0f, 89.0f, 96.0f, 18.0f), juce::Justification::centredLeft, true);
+
+            g.setColour (gateSectionHairline());
+            for (float divY : { 230.0f, 340.0f })
+                g.drawLine (bounds.getX() + 772.0f * sx, bounds.getY() + divY * sy,
+                            bounds.getX() + 928.0f * sx, bounds.getY() + divY * sy, 1.0f);
+
+            g.setColour (colour::text);
+            g.setFont (font (std::clamp (13.5f * s, 9.0f, 20.0f), Weight::semibold));
+            g.drawText ("Attack",  rf (845.0f, 152.0f, 86.0f, 20.0f), juce::Justification::centred, true);
+            g.drawText ("Hold",    rf (845.0f, 262.0f, 86.0f, 20.0f), juce::Justification::centred, true);
+            g.drawText ("Release", rf (845.0f, 372.0f, 86.0f, 20.0f), juce::Justification::centred, true);
+
+            // ---------------- CENTER CARD: STATUS, LEGEND & VERTICAL GR METER ----------------
+            const bool hasTelemetry = previewMeterOverride.has_value() || owner.hasValidReduction;
+            const float activeDb = previewMeterOverride.has_value() ? *previewMeterOverride : owner.reductionDb;
+
+            // Status dot + label (explicitly "Example" in Envelope, "Static" in Transfer, "Live"/"Reduced"/"Waiting" in History)
+            juce::String statusLabel;
+            juce::Colour statusDot = colour::textDim;
+            if (bypassed)
+            {
+                statusLabel = "Bypassed";
+                statusDot = colour::textDim;
+            }
+            else if (viewMode == 0)
+            {
+                statusLabel = "Example";
+                statusDot = gainCol;
+            }
+            else if (viewMode == 1)
+            {
+                statusLabel = "Static";
+                statusDot = colour::textDim;
+            }
+            else
+            {
+                if (setup::reducedMotionEnabled())
+                {
+                    statusLabel = "Reduced";
+                    statusDot = colour::textDim;
+                }
+                else if (hasTelemetry || historyValidCount() > 0)
+                {
+                    statusLabel = "Live";
+                    statusDot = gainCol;
+                }
+                else
+                {
+                    statusLabel = "Waiting";
+                    statusDot = colour::textDim;
+                }
+            }
+            {
+                const auto f = font (std::clamp (11.5f * s, 8.0f, 16.0f), Weight::semibold);
+                const float tw = juce::GlyphArrangement::getStringWidth (f, statusLabel);
+                const float rightEdge = bounds.getX() + 650.0f * sx;
+                const float cy = bounds.getY() + 105.0f * sy;
+                const float dotR = std::max (2.4f, 3.6f * s);
+                const float textX = rightEdge - tw;
+                const float dotX = textX - std::max (6.0f, 9.0f * s);
+                g.setColour (statusDot);
+                g.fillEllipse (dotX - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
+                g.setColour (colour::textDim);
+                g.setFont (f);
+                g.drawText (statusLabel, juce::Rectangle<float> (textX - 2.0f, cy - 10.0f * sy, tw + 6.0f, 20.0f * sy),
+                            juce::Justification::centredLeft, false);
+            }
+
+            // Meter header "GR / dB"
+            g.setColour (colour::textDim);
+            g.setFont (monoFont (std::clamp (11.0f * s, 7.5f, 15.0f)));
+            g.drawText ("GR / dB", rf (656.0f, 93.0f, 84.0f, 24.0f), juce::Justification::centred, true);
+
+            // Legend row below plot (y = 416..444)
+            {
+                const float ly = bounds.getY() + 430.0f * sy;
+                float lx = bounds.getX() + 220.0f * sx;
+                const auto legFont = font (std::clamp (11.5f * s, 7.5f, 15.5f), Weight::medium);
+                g.setFont (legFont);
+                auto drawSwatch = [&] (const juce::String& name, juce::Colour col, bool dashed)
+                {
+                    const float swW = std::max (10.0f, 14.0f * sx);
+                    if (dashed)
+                    {
+                        const float d[2] { std::max (2.5f, 3.5f * s), std::max (2.0f, 2.5f * s) };
+                        juce::Path p;
+                        p.startNewSubPath (lx, ly);
+                        p.lineTo (lx + swW, ly);
+                        juce::Path sp;
+                        juce::PathStrokeType (std::max (1.4f, 2.0f * s)).createDashedStroke (sp, p, d, 2);
+                        g.setColour (col);
+                        g.fillPath (sp);
+                    }
+                    else
+                    {
+                        g.setColour (col);
+                        g.drawLine (lx, ly, lx + swW, ly, std::max (1.6f, 2.4f * s));
+                    }
+                    lx += swW + std::max (4.0f, 6.0f * sx);
+                    const float w = juce::GlyphArrangement::getStringWidth (legFont, name) + 4.0f;
+                    g.setColour (colour::textDim);
+                    g.drawText (name, juce::Rectangle<float> (lx, ly - 9.0f * sy, w, 18.0f * sy),
+                                juce::Justification::centredLeft, false);
+                    lx += w + std::max (8.0f, 12.0f * sx);
+                };
+
+                if (viewMode == 0)
+                {
+                    drawSwatch ("Key level", keyCol, false);
+                    drawSwatch ("Threshold", accentCol, true);
+                    drawSwatch ("Gate gain", gainCol, false);
+                }
+                else if (viewMode == 1)
+                {
+                    drawSwatch ("Closed", gainCol, false);
+                    drawSwatch ("Threshold", accentCol, true);
+                    drawSwatch ("Open", bypassed ? colour::textDim : colour::text, false);
+                }
+                else
+                {
+                    drawSwatch ("Gain reduction", gainCol, false);
+                    drawSwatch ("Range", accentCol, true);
+                }
+
+                // Right-aligned interaction hint (if room permits)
+                const juce::String hint = viewMode == 2 ? "Drag range" : "Drag threshold";
+                const float hintRight = bounds.getX() + 652.0f * sx;
+                if (hintRight - lx > 66.0f * sx)
+                {
+                    g.setColour (colour::textFaint);
+                    g.setFont (font (std::clamp (11.0f * s, 7.5f, 14.5f), Weight::medium));
+                    g.drawText (hint, juce::Rectangle<float> (lx, ly - 9.0f * sy, hintRight - lx, 18.0f * sy),
+                                juce::Justification::centredRight, true);
+                }
+            }
+
+            // Vertical Gain Reduction Meter Well (662, 131, 72 x 275)
+            {
+                const auto well = rf (662.0f, 131.0f, 72.0f, 275.0f);
+                const float wellRad = std::clamp (10.0f * s, 5.0f, 16.0f);
+                g.setColour (gateFieldSurface());
+                g.fillRoundedRectangle (well, wellRad);
+                g.setColour (colour::line);
+                g.drawRoundedRectangle (well.reduced (0.5f), wellRad, 1.0f);
+
+                const auto track = rf (675.0f, 149.0f, 21.0f, 228.0f);
+                const float trackRad = std::clamp (4.0f * s, 2.0f, 7.0f);
+                g.setColour (colour::meterTrack);
+                g.fillRoundedRectangle (track, trackRad);
+
+                const float fillFrac = (! bypassed && hasTelemetry) ? EffectEditor::gateMeterFillFraction (activeDb) : 0.0f;
+                if (fillFrac > 0.0005f)
+                {
+                    juce::Graphics::ScopedSaveState clipState (g);
+                    juce::Path trackClip;
+                    trackClip.addRoundedRectangle (track, trackRad);
+                    g.reduceClipRegion (trackClip);
+
+                    const float fillH = track.getHeight() * fillFrac;
+                    juce::ColourGradient fillGrad (gainCol, track.getCentreX(), track.getY(),
+                                                   accentCol, track.getCentreX(), track.getBottom(), false);
+                    g.setGradientFill (fillGrad);
+                    g.fillRect (juce::Rectangle<float> (track.getX(), track.getY(), track.getWidth(), fillH));
+                }
+
+                // 40 subtle horizontal segment dividers across meter track
+                const int segs = s < 0.7f ? 20 : 40;
+                g.setColour (gateFieldSurface().withAlpha (0.58f));
+                for (int i = 1; i < segs; ++i)
+                {
+                    const float y = track.getY() + (static_cast<float> (i) / static_cast<float> (segs)) * track.getHeight();
+                    g.drawLine (track.getX(), y, track.getRight(), y, std::max (0.6f, 0.9f * s));
+                }
+
+                g.setColour (colour::line);
+                g.drawRoundedRectangle (track.reduced (0.5f), trackRad, 1.0f);
+
+                // Scale ticks 0..-80 dB every 10 dB (20 dB steps at compact scale)
+                g.setFont (monoFont (std::clamp (9.8f * s, 6.8f, 14.0f)));
+                const int stepDb = s < 0.72f ? 20 : 10;
+                for (int db = 0; db <= 80; db += stepDb)
+                {
+                    const float y = track.getY() + (static_cast<float> (db) / 80.0f) * track.getHeight();
+                    g.setColour (db == 0 ? gateStrokeLine() : colour::line);
+                    g.drawLine (bounds.getX() + 699.0f * sx, y, bounds.getX() + 703.0f * sx, y, 1.0f);
+                    g.setColour (colour::textFaint);
+                    g.drawText (juce::String (db),
+                                juce::Rectangle<float> (bounds.getX() + 705.0f * sx, y - 6.0f * sy, 26.0f * sx, 12.0f * sy),
+                                juce::Justification::centredLeft, false);
+                }
+
+                // Numeric GR readout pill (657, 416, 82 x 28)
+                const auto grPill = rf (657.0f, 416.0f, 82.0f, 28.0f);
+                const float pillRad = std::clamp (7.0f * s, 3.5f, 11.0f);
+                g.setColour (gateFieldSurface());
+                g.fillRoundedRectangle (grPill, pillRad);
+                const bool overRange = (! bypassed && hasTelemetry && std::isfinite (activeDb) && activeDb < -80.0f);
+                g.setColour (overRange ? colour::warning : colour::line);
+                g.drawRoundedRectangle (grPill.reduced (0.5f), pillRad, overRange ? 1.3f : 1.0f);
+
+                const auto grText = EffectEditor::formatGateGainReduction (activeDb, bypassed, hasTelemetry);
+                const auto& lk = currentLook();
+                const juce::Colour grInk = (bypassed || ! hasTelemetry)
+                    ? colour::textDim
+                    : overRange ? colour::warning
+                                : gainCol.interpolatedWith (colour::text, lk.dark ? 0.30f : 0.14f);
+                g.setColour (grInk);
+                g.setFont (monoFont (std::clamp (13.0f * s, 8.0f, 19.0f)));
+                g.drawFittedText (grText, grPill.reduced (3.0f * s, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.72f);
+            }
+        }
+
+        EffectEditor& owner;
+        KnobLnf knobLnf;
+        std::array<std::unique_ptr<ViewTabButton>, 3> viewTabs;
+        std::unique_ptr<GateGraph> graph;
+        std::array<std::unique_ptr<ValueReadout>, 5> readouts;
+
+        int viewMode = 0; // 0 = Envelope (Example), 1 = Transfer (Static), 2 = History (Live)
+        bool bypassed = false;
+        bool graphDragging = false;
+        int graphDragParamIdx = kGateThresholdIdx;
+        float graphDragStartVal = -50.0f;
+
+        std::array<std::optional<float>, kGateHistoryCap> historyRing {};
+        std::optional<float> previewMeterOverride;
+        bool previewHistoryOverride = false;
+
+        mutable bool exampleCacheValid = false;
+        mutable std::array<float, 5> cachedExampleParams {};
+        mutable std::vector<float> exampleKeyDb;
+        mutable std::vector<float> exampleGainDb;
     };
 
     // ---------------------------------------------------------------------------------
@@ -173,6 +1818,9 @@ namespace ms::app
             if (idx < specs.size())
                 addAndMakeVisible (cells.add (new Cell (*this, static_cast<int> (idx), specs[idx])));
 
+        if (fxType == dsp::EffectType::gate)
+            gatePresenter = std::make_unique<GatePresenter> (*this);
+
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
                     || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper
                     || fxType == dsp::EffectType::fetCompressor || fxType == dsp::EffectType::optoLeveler
@@ -190,7 +1838,9 @@ namespace ms::app
 
     EffectEditor::~EffectEditor()
     {
+        stopTimer();
         studio.removeListener (this);
+        gatePresenter.reset();
     }
 
     namespace
@@ -396,6 +2046,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrUtilityView> (studio, effectId));
         else if (*type == dsp::EffectType::mrGlue)
             makeScalable (std::make_unique<MrGlueView> (studio, effectId));
+        else if (*type == dsp::EffectType::limiter)
+            makeScalable (std::make_unique<MrLimiterView> (studio, effectId));
         else if (*type == dsp::EffectType::mrMuComp)
             makeScalable (std::make_unique<MrMuCompView> (studio, effectId));
         else if (*type == dsp::EffectType::mrMachinist)
@@ -422,6 +2074,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrMultiCompView> (studio, effectId));
         else if (*type == dsp::EffectType::mrDoubler)
             makeScalable (std::make_unique<MrDoublerView> (studio, effectId));
+        else if (*type == dsp::EffectType::echoDelay)
+            makeScalable (std::make_unique<MrEchoDelayView> (studio, effectId));
         else if (*type == dsp::EffectType::mrAutoPitch)
             makeScalable (std::make_unique<MrAutoPitchView> (studio, effectId));
         else if (*type == dsp::EffectType::mrDenoise)
@@ -550,7 +2204,131 @@ namespace ms::app
 
     void EffectEditor::lookAndFeelChanged()
     {
+        if (gatePresenter != nullptr)
+            gatePresenter->lookAndFeelChanged();
         repaint();
+    }
+
+    // ---------------------------------------------------------------------- Mr Gate v5.1 public helpers
+    void EffectEditor::setGateViewMode (int modeIndex)
+    {
+        if (gatePresenter != nullptr)
+            gatePresenter->setViewMode (modeIndex);
+    }
+
+    int EffectEditor::gateViewMode() const noexcept
+    {
+        return gatePresenter != nullptr ? gatePresenter->viewMode : 0;
+    }
+
+    bool EffectEditor::commitGateValueText (int paramIndex, const juce::String& text)
+    {
+        return gatePresenter != nullptr && gatePresenter->commitValueText (paramIndex, text);
+    }
+
+    void EffectEditor::beginGateGraphDrag()
+    {
+        if (gatePresenter != nullptr)
+            gatePresenter->beginGraphDrag();
+    }
+
+    void EffectEditor::updateGateGraphDrag (float normX, float normY)
+    {
+        if (gatePresenter != nullptr)
+            gatePresenter->updateGraphDrag (normX, normY);
+    }
+
+    void EffectEditor::endGateGraphDrag (bool cancel)
+    {
+        if (gatePresenter != nullptr)
+            gatePresenter->endGraphDrag (cancel);
+    }
+
+    bool EffectEditor::isGateGraphDragging() const noexcept
+    {
+        return gatePresenter != nullptr && gatePresenter->graphDragging;
+    }
+
+    void EffectEditor::pushGateHistorySample (std::optional<float> grDb)
+    {
+        if (gatePresenter != nullptr)
+            gatePresenter->pushHistorySample (grDb);
+    }
+
+    void EffectEditor::clearGateHistory()
+    {
+        if (gatePresenter != nullptr)
+            gatePresenter->clearHistory();
+    }
+
+    int EffectEditor::gateHistoryValidCount() const noexcept
+    {
+        return gatePresenter != nullptr ? gatePresenter->historyValidCount() : 0;
+    }
+
+    int EffectEditor::gateHistoryCapacity() const noexcept
+    {
+        return kGateHistoryCap;
+    }
+
+    void EffectEditor::setGatePreviewMeterDb (std::optional<float> grDb)
+    {
+        if (gatePresenter != nullptr)
+        {
+            gatePresenter->previewMeterOverride = grDb;
+            repaint (gatePresenter->visualBounds());
+        }
+    }
+
+    void EffectEditor::setGatePreviewHistory (const std::vector<std::optional<float>>& samples)
+    {
+        if (gatePresenter == nullptr)
+            return;
+        gatePresenter->previewHistoryOverride = ! samples.empty();
+        gatePresenter->historyRing.fill (std::nullopt);
+        const int n = static_cast<int> (samples.size());
+        const int copyCount = std::min (n, kGateHistoryCap);
+        const int srcStart = n - copyCount;
+        const int dstStart = kGateHistoryCap - copyCount;
+        for (int i = 0; i < copyCount; ++i)
+            gatePresenter->historyRing[static_cast<size_t> (dstStart + i)] = samples[static_cast<size_t> (srcStart + i)];
+        if (gatePresenter->graph != nullptr)
+            gatePresenter->graph->repaint();
+        repaint (gatePresenter->visualBounds());
+    }
+
+    float EffectEditor::gateMeterFillFraction (float grDb) noexcept
+    {
+        if (! std::isfinite (grDb))
+            return 0.0f;
+        return std::clamp (-grDb / 80.0f, 0.0f, 1.0f);
+    }
+
+    float EffectEditor::gateTransferOutputDb (float inputDb, float thresholdDb, float rangeDb) noexcept
+    {
+        return inputDb < thresholdDb ? (inputDb + rangeDb) : inputDb;
+    }
+
+    juce::String EffectEditor::formatGateGainReduction (float grDb, bool bypassed, bool hasTelemetry)
+    {
+        if (bypassed)
+            return "BYPASS";
+        if (! hasTelemetry || ! std::isfinite (grDb))
+            return "--";
+        if (std::abs (grDb) < 0.05f)
+            return "0.0 dB";
+        return (grDb < 0.0f ? gateUtf8Minus() : juce::String()) + juce::String (std::abs (grDb), 1) + " dB";
+    }
+
+    juce::String EffectEditor::formatGateParamValue (int paramIndex, double value)
+    {
+        if (paramIndex == kGateThresholdIdx || paramIndex == kGateRangeIdx)
+        {
+            if (std::abs (value) < 0.05)
+                return "0.0 dB";
+            return (value < 0.0 ? gateUtf8Minus() : juce::String()) + juce::String (std::abs (value), 1) + " dB";
+        }
+        return juce::String (value, value < 10.0 ? 1 : 0) + " ms";
     }
 
     void EffectEditor::edit (const std::function<void (model::Effect&)>& fn, bool checkpoint)
@@ -579,6 +2357,8 @@ namespace ms::app
         }
         if (chrome != nullptr)
             chrome->refreshFromModel();
+        if (gatePresenter != nullptr)
+            gatePresenter->refreshFromModel();
         repaint();
     }
 
@@ -589,10 +2369,50 @@ namespace ms::app
         if (const auto ch = channel(); ch >= 0)
             for (auto* c : cells)
                 if (const auto v = studio.automatedValue (model::AutomationTarget::effectParam, ch, effectId, c->spec.id))
+                {
                     c->setValue (*v);
+                    if (gatePresenter != nullptr)
+                        gatePresenter->syncReadoutForParam (c->index);
+                }
 
         if (chrome != nullptr)
             chrome->syncAutomatedValues();
+
+        if (gatePresenter != nullptr)
+        {
+            const auto* e = effect();
+            const bool isBypassed = (e != nullptr && e->bypassed);
+            if (const auto* fx = studio.player().builtInEffect (effectId))
+            {
+                const float now = fx->gainReductionDb();
+                if (isBypassed)
+                {
+                    reductionDb = 0.0f;
+                    hasValidReduction = true;
+                }
+                else if (std::isfinite (now))
+                {
+                    if (setup::reducedMotionEnabled() || ! hasValidReduction)
+                        reductionDb = now;
+                    else
+                        reductionDb = now < reductionDb ? now : reductionDb + (now - reductionDb) * 0.2f;
+                    hasValidReduction = true;
+                }
+                else
+                {
+                    reductionDb = 0.0f;
+                    hasValidReduction = false;
+                }
+            }
+            else
+            {
+                reductionDb = 0.0f;
+                hasValidReduction = false;
+            }
+            gatePresenter->onTimerTick (reductionDb, hasValidReduction, isBypassed);
+            repaint (gatePresenter->visualBounds());
+            return;
+        }
 
         if (const auto* fx = studio.player().builtInEffect (effectId))
         {
@@ -1300,6 +3120,12 @@ namespace ms::app
             return;
         chrome->paint (g, getLocalBounds(), uiScale, true);
 
+        if (gatePresenter != nullptr)
+        {
+            gatePresenter->paint (g, getLocalBounds(), uiScale);
+            return;
+        }
+
         const auto upper = chrome->upperDeckArea (getLocalBounds(), uiScale).toFloat();
         paintVisualizationDeck (g, upper, uiScale);
 
@@ -1316,6 +3142,12 @@ namespace ms::app
         if (chrome == nullptr)
             return;
         chrome->layout (getLocalBounds(), uiScale);
+
+        if (gatePresenter != nullptr)
+        {
+            gatePresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
 
         // Lower single-row control deck: up to 6 evenly spaced primary controls in ONE horizontal row
         const auto lower = chrome->lowerDeckArea (getLocalBounds(), uiScale).reduced (std::max (8, juce::roundToInt (14.0f * uiScale)),
