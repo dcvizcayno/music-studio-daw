@@ -852,6 +852,14 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 - **EXTERNAL LEDGER:** `runs/r-20261217-1125-mr-lovendor/lovendor-research-and-listening-ledger.md` (strictly outside git; dated public research provenance, factory-preset vs Save Default verification note, and synced 42-preset + 12-contrasting-source listening matrix; Human Ear Review: `PENDING -- automated deterministic corpus verified`).
 - **PENDING:** Wave 3 independent QA review (incl. independent visual inspection of scenes `152..157`), human ear review of the `40` musical presets, and multi-OS PR CI `7/7` green.
 - **NEXT:** Complete independent Wave 3 QA sign-off and ship PR for `ADR-0197`.
+
+### 4.62 Hotfix - Appearance Mixed-Polarity Palette Hang & TokenRow UAF (`fix/appearance-palette-crash`)
+
+- **BASELINE:** `main @ 28cfbb2` (PR `#193` squash-merged, `ADR-0197`, `Build 494`).
+- **ROOT CAUSES FIXED:**
+  1. **Infinite loop / UI freeze on mixed-polarity 5-code Make Your Own palettes (`src/model/src/Palette.cpp`):** Entering e.g. `Gorgeous Coffee` (`#323530 #f7cac9 #edb490 #ebb480 #6e8770`, dark canvas with light panel/control) caused `derive()` to enter an unbounded `while (... && dim != text) dim = mix(dim, text, 0.1);` loop that stalled permanently once integer RGB rounding reached a fixed point `<= 4` steps from `text`. Fixed with a bounded loop + fixed-point break, panel-anchored polarity for explicit 5-code palettes, and surface harmonization (with explicit adjustment notes) so mixed-polarity palettes terminate instantly and pass all WCAG 2.2 AA checks. Also extended `ThemeCodec::buildRepairPreview()` (`src/model/src/ThemeCodec.cpp`) to repair conflicting opposite-polarity surfaces cleanly.
+  2. **Use-After-Free crash in Appearance 39-token editor (`src/app/views/LooksView.cpp`):** `TokenRow::onCommit` / `onReset` invoked `syncTokenRows()`, which called `tokenRows.clear()` and freed the active `TokenRow` while its own `TextEditor`/`TextButton` callback was still executing (followed by `this->repaint()` on freed memory). Fixed by updating existing `TokenRow` widgets in-place whenever the active `TokenGroup` is unchanged, guarding `TokenRow::commitText()` with `juce::Component::SafePointer`, and keeping rows positioned on group switches.
+- **REGRESSION COVERAGE:** Added `Mixed-polarity five-code palettes terminate cleanly and pass WCAG contrast (Gorgeous Coffee regression)` in `tests/model/PaletteTests.cpp` and `Appearance Make Your Own Gorgeous Coffee and TokenRow in-place editing never hang or crash` in `tests/app/ThemeManagerTests.cpp`, verified under Release (`ms_model_tests` `2,528/12`, `ms_theme_manager_tests` `1,358/13`, `ms_ui_v5_tests` `636/6`) and MSVC AddressSanitizer.
 ---
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

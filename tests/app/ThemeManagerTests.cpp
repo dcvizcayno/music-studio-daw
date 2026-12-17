@@ -1394,3 +1394,95 @@ TEST_CASE ("TM-06 / ADR-0196 Section 5 #4: On-disk multi-file import recovery jo
 
     ui::applyLook ("studio-night");
 }
+
+TEST_CASE ("Appearance Make Your Own Gorgeous Coffee and TokenRow in-place editing never hang or crash", "[themeManager][looksView][regression]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+    IsolatedEnv env;
+    auto settings = env.openSettings();
+    ThemeManager mgr (env.themesDir, settings.get());
+    mgr.initialize();
+
+    LooksView view (&mgr, settings.get());
+    view.setSize (1040, 960);
+
+    // 1. Exact user repro: Gorgeous Coffee (#323530 #f7cac9 #edb490 #ebb480 #6e8770)
+    // Must terminate immediately, pass all 24 WCAG checks, and Save & Apply cleanly!
+    view.setDraft ("Gorgeous Coffee", "#323530 #f7cac9 #edb490 #ebb480 #6e8770");
+    CHECK (view.hasUnsavedDraft());
+    REQUIRE (view.saveCurrentDraft (true));
+    CHECK_FALSE (view.hasUnsavedDraft());
+
+    const auto snap = mgr.snapshot();
+    const auto active = mgr.findEntry (snap.activeId);
+    REQUIRE (active.has_value());
+    CHECK (active->theme.name == "Gorgeous Coffee");
+    CHECK (active->status == ThemeManager::EntryStatus::ok);
+    CHECK (active->contrast.passes());
+    CHECK (ui::currentLook().name == "Gorgeous Coffee");
+
+    // 2. Raw mixed-polarity ThemeDocument also repairs cleanly via buildRepairPreview()
+    {
+        auto rawBroken = active->theme;
+        rawBroken.colours["canvas"] = 0xFF323530u;
+        rawBroken.colours["panel"] = 0xFFF7CAC9u;
+        rawBroken.colours["control"] = 0xFFEDB490u;
+        rawBroken.colours["text"] = 0xFFEBB480u;
+        rawBroken.colours["accent"] = 0xFF6E8770u;
+        const auto before = validateContrast (rawBroken.colours);
+        CHECK_FALSE (before.passes());
+
+        const auto repaired = buildRepairPreview (rawBroken);
+        CHECK (repaired.report.passes());
+        CHECK_FALSE (repaired.changes.empty());
+    }
+
+    // 3. TokenRow in-place commit & reset must NEVER destroy the active TokenRow mid-callback (ASan UAF guard)
+    {
+        std::vector<juce::TextEditor*> hexEditors;
+        for (int i = 0; i < view.getNumChildComponents(); ++i)
+        {
+            auto* child = view.getChildComponent (i);
+            for (int j = 0; j < child->getNumChildComponents(); ++j)
+            {
+                if (auto* te = dynamic_cast<juce::TextEditor*> (child->getChildComponent (j)))
+                    hexEditors.push_back (te);
+            }
+        }
+        REQUIRE (! hexEditors.empty());
+        auto* firstRow = hexEditors.front()->getParentComponent();
+        REQUIRE (firstRow != nullptr);
+        CHECK (firstRow->getWidth() > 0);
+
+        // Simulate typing a valid colour and pressing Enter -> triggers onCommit -> syncTokenRows()
+        hexEditors.front()->setText ("#F2E8DF", false);
+        if (hexEditors.front()->onReturnKey)
+            hexEditors.front()->onReturnKey();
+
+        // The same TokenRow instance must still be alive and positioned (updated in-place, not freed!)
+        bool stillPresent = false;
+        for (int i = 0; i < view.getNumChildComponents(); ++i)
+            if (view.getChildComponent (i) == firstRow)
+                stillPresent = true;
+        CHECK (stillPresent);
+        CHECK (firstRow->getWidth() > 0);
+        CHECK (view.hasUnsavedDraft());
+
+        // Trigger the TokenRow's Reset button -> triggers onReset -> syncTokenRows()
+        for (int j = 0; j < firstRow->getNumChildComponents(); ++j)
+        {
+            if (auto* btn = dynamic_cast<juce::TextButton*> (firstRow->getChildComponent (j)))
+            {
+                btn->triggerClick();
+                break;
+            }
+        }
+        stillPresent = false;
+        for (int i = 0; i < view.getNumChildComponents(); ++i)
+            if (view.getChildComponent (i) == firstRow)
+                stillPresent = true;
+        CHECK (stillPresent);
+    }
+
+    ui::applyLook ("studio-night");
+}

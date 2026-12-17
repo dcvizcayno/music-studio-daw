@@ -189,21 +189,57 @@ namespace ms::model::palette
     Result derive (const Input& in)
     {
         Result r;
-        const auto canvas = in.canvas | 0xff000000u;
-        r.dark = luminance (canvas) < 0.18;
+        const auto rawCanvas = in.canvas | 0xff000000u;
+        const auto rawPanel = in.panel ? (*in.panel | 0xff000000u) : std::optional<Argb> {};
+        // When the user supplies an explicit panel (5-code palette), anchor dark/light polarity
+        // to the panel surface so mixed-polarity palettes (e.g. dark canvas + light panel) choose
+        // the readable ink polarity instead of fighting their primary UI surface.
+        r.dark = luminance (rawPanel.value_or (rawCanvas)) < 0.18;
         const Argb white = 0xffffffff, black = 0xff000000;
-        const auto lift = r.dark ? white : black;   // surfaces step toward this
+        const auto lift = r.dark ? white : black;       // ink & highlight direction
+        const auto baseTarget = r.dark ? black : white; // surface grounding direction (opposite ink)
         auto& c = r.colours;
 
-        c["canvas"] = canvas;
+        auto ensureSurfaceSupportsText = [&] (Argb surf, Argb anchor, const char* label) -> Argb {
+            if (contrast (lift, surf) >= 4.5)
+                return surf;
+            const auto before = surf;
+            // First step toward the panel anchor to preserve the palette's hue family, then toward baseTarget.
+            for (int step = 0; step < 40 && contrast (lift, surf) < 4.5; ++step)
+            {
+                const auto next = mix (surf, anchor, 0.10);
+                if (next == surf)
+                    break;
+                surf = next;
+            }
+            for (int step = 0; step < 40 && contrast (lift, surf) < 4.5; ++step)
+            {
+                const auto next = mix (surf, baseTarget, 0.10);
+                if (next == surf)
+                    break;
+                surf = next;
+            }
+            if (contrast (lift, surf) < 4.5)
+                surf = baseTarget;
+            if (surf != before && label != nullptr)
+                r.adjusted.push_back (std::string (label) + " was adjusted to " + toHex (surf) + " so text stays readable.");
+            return surf;
+        };
+
         // Dark looks lift the panel a step above the canvas; light looks make it a brighter sheet.
-        c["panel"] = in.panel.value_or (r.dark ? mix (canvas, white, 0.035) : mix (canvas, white, 0.55));
-        const auto panel = c["panel"];
+        Argb panel = rawPanel.value_or (r.dark ? mix (rawCanvas, white, 0.035) : mix (rawCanvas, white, 0.55));
+        panel = ensureSurfaceSupportsText (panel, baseTarget, rawPanel ? "Panel" : nullptr);
+        Argb canvas = ensureSurfaceSupportsText (rawCanvas, panel, "Canvas");
+
+        c["canvas"] = canvas;
+        c["panel"] = panel;
         c["raised"] = r.dark ? mix (panel, white, 0.035) : mix (panel, white, 0.6);
-        c["control"] = in.control.value_or (mix (panel, lift, r.dark ? 0.07 : 0.05));
-        const auto control = c["control"];
-        c["controlHover"] = mix (control, lift, r.dark ? 0.05 : 0.04);
-        c["controlDown"] = mix (control, lift, r.dark ? 0.1 : 0.08);
+
+        Argb control = in.control ? (*in.control | 0xff000000u) : mix (panel, lift, r.dark ? 0.07 : 0.05);
+        control = ensureSurfaceSupportsText (control, panel, in.control ? "Control" : nullptr);
+        c["control"] = control;
+        c["controlHover"] = ensureSurfaceSupportsText (mix (control, lift, r.dark ? 0.05 : 0.04), panel, nullptr);
+        c["controlDown"] = ensureSurfaceSupportsText (mix (control, lift, r.dark ? 0.1 : 0.08), panel, nullptr);
         c["hairline"] = mix (panel, lift, r.dark ? 0.07 : 0.08);
         c["line"] = mix (panel, lift, r.dark ? 0.12 : 0.13);
         c["lineStrong"] = mix (panel, lift, r.dark ? 0.2 : 0.24);
@@ -216,19 +252,36 @@ namespace ms::model::palette
                 worst = std::min (worst, contrast (fg, c[bg]));
             return worst;
         };
-        auto text = in.text.value_or (mix (lift, canvas, 0.08));
+        auto text = in.text ? (*in.text | 0xff000000u) : mix (lift, canvas, 0.08);
         if (hardest (text) < 4.5)
         {
             const auto before = text;
             for (int i = 0; i < 40 && hardest (text) < 4.5; ++i)
-                text = mix (text, lift, 0.1);
+            {
+                const auto next = mix (text, lift, 0.1);
+                if (next == text)
+                    break;
+                text = next;
+            }
+            if (hardest (text) < 4.5)
+                text = lift;
             if (in.text && text != before)
                 r.adjusted.push_back ("Text was made " + std::string (r.dark ? "lighter" : "darker") + " to stay readable.");
         }
         c["text"] = text;
         auto dim = mix (text, panel, 0.35);
-        while (std::min (contrast (dim, panel), contrast (dim, control)) < 4.5 && dim != text)
-            dim = mix (dim, text, 0.1);
+        for (int step = 0; step < 40 && std::min (contrast (dim, panel), contrast (dim, control)) < 4.5 && dim != text; ++step)
+        {
+            const auto next = mix (dim, text, 0.1);
+            if (next == dim)
+            {
+                dim = text;
+                break;
+            }
+            dim = next;
+        }
+        if (std::min (contrast (dim, panel), contrast (dim, control)) < 4.5)
+            dim = text;
         c["textDim"] = dim;
         c["textFaint"] = pushUntil (mix (text, panel, 0.55), text, panel, 3.0);
 
