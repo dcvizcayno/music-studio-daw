@@ -169,7 +169,9 @@ add_executable(ms_dsp_tests
     dsp/PluckedStringTests.cpp
     dsp/OutputGuardTests.cpp)
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
-catch_discover_tests(ms_dsp_tests)
+# Run wall-clock CPU budget test [a09] serially so parallel ctest workers do not distort its timing on CI runners.
+catch_discover_tests(ms_dsp_tests TEST_SPEC "~[a09]")
+catch_discover_tests(ms_dsp_tests TEST_SPEC "[a09]" PROPERTIES RUN_SERIAL TRUE)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
 add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp)
