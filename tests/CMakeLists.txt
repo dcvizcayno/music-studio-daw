@@ -252,7 +252,7 @@ target_link_libraries(ms_mr_lovendor_view_tests PRIVATE
     ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
     ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
 target_compile_definitions(ms_mr_lovendor_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-catch_discover_tests(ms_mr_lovendor_view_tests)
+catch_discover_tests(ms_mr_lovendor_view_tests PROPERTIES RESOURCE_LOCK app_settings)
 
 # Native v5.1 plugin editor UI, isolation & audio parity regression suite (19 plugins; Mr Lovendor runs in ms_mr_lovendor_view_tests).
 add_executable(ms_v51_plugins_ui_tests
@@ -324,7 +324,7 @@ target_link_libraries(ms_v51_plugins_ui_tests PRIVATE
     ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
     ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
 target_compile_definitions(ms_v51_plugins_ui_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-catch_discover_tests(ms_v51_plugins_ui_tests)
+catch_discover_tests(ms_v51_plugins_ui_tests PROPERTIES RESOURCE_LOCK app_settings)
 
 # Measured checks for "Test Scripts Music Studio DAW.md", one test per script case (tag [qa]).
 # Video cases read fixtures from $MS_QA_VIDEO and skip without FFmpeg; MS_QA_OUT collects measurements.
