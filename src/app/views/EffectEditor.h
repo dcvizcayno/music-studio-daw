@@ -83,9 +83,41 @@ namespace ms::app
         [[nodiscard]] static juce::String formatGateGainReduction (float reductionDb, bool bypassed, bool hasTelemetry);
         [[nodiscard]] static juce::String formatGateParamValue (int paramIndex, double value);
 
+        // Mr Low-pass filter v5.1 helpers (active only when fxType == dsp::EffectType::filter; no-op for other effects)
+        struct FilterResponsePoint
+        {
+            double wetDb = 0.0;
+            double outDb = 0.0;
+            double effectiveCutoffHz = 20000.0;
+        };
+        void setFilterViewMode (int modeIndex);
+        [[nodiscard]] int filterViewMode() const noexcept;
+        void setFilterSlope (bool steep24);
+        [[nodiscard]] bool commitFilterValueText (int paramIndex, const juce::String& text);
+        void setFilterHoverProbeHz (std::optional<double> freqHz);
+        [[nodiscard]] std::optional<double> filterHoverProbeHz() const noexcept;
+        void beginFilterGraphDrag (float normX, float normY, bool fine = false);
+        void updateFilterGraphDrag (float normX, float normY);
+        void endFilterGraphDrag (bool cancel);
+        [[nodiscard]] bool isFilterGraphDragging() const noexcept;
+        void setFilterPreviewSampleRate (std::optional<double> sampleRateHz);
+        [[nodiscard]] double filterEffectiveSampleRate() const noexcept;
+        [[nodiscard]] static FilterResponsePoint computeFilterResponse (double freqHz,
+                                                                        double cutoffHz,
+                                                                        double resonance,
+                                                                        bool steep24,
+                                                                        double mix,
+                                                                        double sampleRate) noexcept;
+        [[nodiscard]] static double filterNormXToHz (double normX) noexcept;
+        [[nodiscard]] static double filterHzToNormX (double hz) noexcept;
+        [[nodiscard]] static juce::String formatFilterFrequency (double hz);
+        [[nodiscard]] static juce::String formatFilterGainDb (double db);
+        [[nodiscard]] static juce::String formatFilterParamValue (int paramIndex, double value);
+
     private:
         struct Cell;
         struct GatePresenter;
+        struct FilterPresenter;
 
         void projectChanged() override;
         void timerCallback() override;
@@ -112,6 +144,7 @@ namespace ms::app
         std::unique_ptr<PluginChrome> chrome;
         juce::OwnedArray<Cell> cells;
         std::unique_ptr<GatePresenter> gatePresenter;
+        std::unique_ptr<FilterPresenter> filterPresenter;
 
         float reductionDb = 0.0f;
         bool hasReduction = false;
