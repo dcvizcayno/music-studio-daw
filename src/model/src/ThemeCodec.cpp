@@ -1182,6 +1182,33 @@ namespace ms::model::theme
         const palette::Argb white = 0xFFFFFFFFu, black = 0xFF000000u;
         const palette::Argb panel = c["panel"];
         const palette::Argb textTarget = palette::contrast (white, panel) >= palette::contrast (black, panel) ? white : black;
+        const palette::Argb surfaceTarget = (textTarget == white) ? black : white;
+
+        // 0. Ensure surfaces behind `text` can actually achieve 4.5:1 against textTarget
+        // (handles mixed-polarity themes where e.g. canvas is dark while panel is light).
+        for (const char* bg : { "panel", "canvas", "control", "controlHover", "controlDown" })
+        {
+            const palette::Argb orig = c[bg];
+            if (palette::contrast (textTarget, orig) + 1e-9 < 4.5)
+            {
+                palette::Argb fixed = orig;
+                for (int step = 0; step <= 50 && palette::contrast (textTarget, fixed) + 1e-9 < 4.5; ++step)
+                {
+                    const auto next = palette::mix (fixed, surfaceTarget, 0.08);
+                    if (next == fixed)
+                        break;
+                    fixed = next;
+                }
+                if (palette::contrast (textTarget, fixed) + 1e-9 < 4.5)
+                    fixed = surfaceTarget;
+                if (fixed != orig)
+                {
+                    c[bg] = fixed;
+                    out.changes.push_back (std::string ("Adjusted ") + bg + " from " + formatFileHex (orig, false) + " to " + formatFileHex (fixed, false) + ".");
+                }
+            }
+        }
+        const palette::Argb repairedPanel = c["panel"];
 
         // 1. text on canvas/panel/control/controlHover/controlDown >= 4.5
         {
@@ -1194,7 +1221,12 @@ namespace ms::model::theme
                 return w;
             };
             for (int step = 0; step <= 50 && worstText (t) + 1e-9 < 4.5; ++step)
-                t = palette::mix (t, textTarget, 0.08);
+            {
+                const auto next = palette::mix (t, textTarget, 0.08);
+                if (next == t)
+                    break;
+                t = next;
+            }
             if (worstText (t) + 1e-9 < 4.5)
                 t = textTarget;
             if (t != orig)
@@ -1209,7 +1241,12 @@ namespace ms::model::theme
             const palette::Argb orig = c["textDim"];
             palette::Argb td = orig;
             for (int step = 0; step <= 50 && std::min (palette::contrast (td, c["panel"]), palette::contrast (td, c["control"])) + 1e-9 < 4.5; ++step)
-                td = palette::mix (td, c["text"], 0.08);
+            {
+                const auto next = palette::mix (td, c["text"], 0.08);
+                if (next == td)
+                    break;
+                td = next;
+            }
             if (std::min (palette::contrast (td, c["panel"]), palette::contrast (td, c["control"])) + 1e-9 < 4.5)
                 td = c["text"];
             if (td != orig)
@@ -1222,7 +1259,7 @@ namespace ms::model::theme
         // 3. textFaint on panel >= 3.0
         {
             const palette::Argb orig = c["textFaint"];
-            const palette::Argb tf = pushColorToward (orig, c["text"], panel, 3.0);
+            const palette::Argb tf = pushColorToward (orig, c["text"], repairedPanel, 3.0);
             if (tf != orig)
             {
                 c["textFaint"] = tf;
@@ -1234,13 +1271,16 @@ namespace ms::model::theme
         {
             const palette::Argb origAcc = c["accent"];
             const palette::Argb origOn = c["onAccent"];
-            palette::Argb acc = pushColorToward (origAcc, textTarget, panel, 3.0);
+            palette::Argb acc = pushColorToward (origAcc, textTarget, repairedPanel, 3.0);
             palette::Argb onAcc = origOn;
             if (palette::contrast (onAcc, acc) + 1e-9 < 4.5)
                 onAcc = palette::textOn (acc, black, white);
             for (int step = 0; step <= 40 && palette::contrast (onAcc, acc) + 1e-9 < 4.5; ++step)
             {
-                acc = palette::mix (acc, onAcc == white ? black : white, 0.06);
+                const auto next = palette::mix (acc, onAcc == white ? black : white, 0.06);
+                if (next == acc)
+                    break;
+                acc = next;
                 onAcc = palette::textOn (acc, black, white);
             }
             if (acc != origAcc)
@@ -1260,7 +1300,7 @@ namespace ms::model::theme
         {
             const std::string key = "band" + std::to_string (b);
             const palette::Argb orig = c[key];
-            const palette::Argb fixed = pushColorToward (orig, textTarget, panel, 3.0);
+            const palette::Argb fixed = pushColorToward (orig, textTarget, repairedPanel, 3.0);
             if (fixed != orig)
             {
                 c[key] = fixed;

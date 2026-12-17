@@ -731,9 +731,11 @@ namespace ms::app
                 return;
             }
             invalid = false;
+            juce::Component::SafePointer<TokenRow> safe (this);
             if (*parsed != current && onCommit)
                 onCommit (name, *parsed);
-            repaint();
+            if (safe != nullptr)
+                safe->repaint();
         }
     };
 
@@ -1592,8 +1594,40 @@ namespace ms::app
 
     void LooksView::syncTokenRows()
     {
-        tokenRows.clear();
         const auto toks = tokensForGroup (currentTokenGroup);
+
+        // Update existing TokenRows in-place whenever the active token group is unchanged.
+        // Clearing tokenRows inside TokenRow::onCommit / onReset would destroy the active
+        // child widget while its own TextEditor/Button callback is still on the stack (UAF),
+        // and clearing inside updateDraftFromMakeYourOwn() would leave rows unpositioned.
+        bool sameGroup = (tokenRows.size() == static_cast<int> (toks.size()));
+        if (sameGroup)
+        {
+            for (size_t i = 0; i < toks.size(); ++i)
+            {
+                if (tokenRows[static_cast<int> (i)]->name != toks[i])
+                {
+                    sameGroup = false;
+                    break;
+                }
+            }
+        }
+
+        if (sameGroup)
+        {
+            for (size_t i = 0; i < toks.size(); ++i)
+            {
+                const char* t = toks[i];
+                const auto curIt = draftDoc.colours.find (t);
+                const auto orgIt = draftOriginal.colours.find (t);
+                tokenRows[static_cast<int> (i)]->setValues (
+                    curIt != draftDoc.colours.end() ? curIt->second : 0xFF000000u,
+                    orgIt != draftOriginal.colours.end() ? orgIt->second : 0xFF000000u);
+            }
+            return;
+        }
+
+        tokenRows.clear();
         for (const char* t : toks)
         {
             const bool allowAlpha = (std::string_view (t) == "accentSoft");
@@ -1623,6 +1657,8 @@ namespace ms::app
             };
             addAndMakeVisible (row);
         }
+        if (getWidth() > 0)
+            (void) layout (getWidth());
     }
 
     void LooksView::updateDraftFromMakeYourOwn()

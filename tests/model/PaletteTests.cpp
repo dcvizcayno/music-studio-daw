@@ -154,3 +154,43 @@ TEST_CASE ("Adaptive clip header ink meets WCAG 4.5:1 across the full track pale
     CHECK (palette::textOn (0xfff5e6a8u) == 0xff000000u);
     CHECK (palette::textOn (0xff1a1d2bu) == 0xffffffffu);
 }
+
+TEST_CASE ("Mixed-polarity five-code palettes terminate cleanly and pass WCAG contrast (Gorgeous Coffee regression)", "[palette]")
+{
+    // Exact user-reported crash repro: dark canvas (#323530) with light panel (#f7cac9)
+    // previously hit an integer-rounding fixed point in an unbounded `while` loop deriving `textDim`.
+    const auto coffee = palette::parsePalette ("#323530 #f7cac9 #edb490 #ebb480 #6e8770");
+    REQUIRE (coffee.has_value());
+    const auto r = palette::derive (*coffee);
+    CHECK (r.colours.size() == 39);
+    CHECK (r.checks.size() == 17);
+    CHECK_FALSE (r.dark); // panel (#f7cac9) is light
+    CHECK (r.colours.at ("panel") == 0xfff7cac9u);
+    CHECK (r.colours.at ("control") == 0xffedb490u);
+    CHECK (r.passes());
+    CHECK_FALSE (r.adjusted.empty());
+    for (const auto& c : r.checks)
+    {
+        INFO ("Gorgeous Coffee: " << c.fg << " on " << c.bg << " = " << c.ratio);
+        CHECK (c.passes());
+    }
+
+    // Stress matrix of extreme mixed-polarity 5-code palettes (dark/light swaps, mid-greys, identical colors)
+    const char* trickyPalettes[] = {
+        "#000000 #ffffff #f0f0f0 #ffffff #888888",
+        "#ffffff #000000 #111111 #000000 #777777",
+        "#323530 #f7cac9 #0a0a0a #f0f0f0 #6e8770",
+        "#f7cac9 #323530 #f5f5f5 #111111 #6e8770",
+        "#808080 #808080 #808080 #808080 #808080",
+        "#222222 #eeeeee #333333 #dddddd #444444"
+    };
+    for (const char* spec : trickyPalettes)
+    {
+        const auto in = palette::parsePalette (spec);
+        REQUIRE (in.has_value());
+        const auto res = palette::derive (*in);
+        INFO ("Palette: " << spec);
+        CHECK (res.colours.size() == 39);
+        CHECK (res.passes());
+    }
+}
