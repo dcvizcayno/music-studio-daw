@@ -204,8 +204,10 @@ target_sources(MusicStudio PRIVATE
     views/MrDenoiseView.cpp
     views/MrDiodeCrushView.cpp
     views/MrDoublerView.cpp
+    views/MrEchoDelayView.cpp
     views/MrFlangerView.cpp
     views/MrGlueView.cpp
+    views/MrLimiterView.cpp
     views/MrMuCompView.cpp
     views/MrBritieView.cpp
     views/MrMachinistView.cpp
