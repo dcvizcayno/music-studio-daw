@@ -169,7 +169,9 @@ add_executable(ms_dsp_tests
     dsp/PluckedStringTests.cpp
     dsp/OutputGuardTests.cpp)
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
-catch_discover_tests(ms_dsp_tests)
+# Run wall-clock CPU budget test [a09] serially so parallel ctest workers do not distort its timing on CI runners.
+catch_discover_tests(ms_dsp_tests TEST_SPEC "~[a09]")
+catch_discover_tests(ms_dsp_tests TEST_SPEC "[a09]" PROPERTIES RUN_SERIAL TRUE)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
 add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp)
@@ -252,7 +254,7 @@ target_link_libraries(ms_mr_lovendor_view_tests PRIVATE
 target_compile_definitions(ms_mr_lovendor_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_mr_lovendor_view_tests)
 
-# Native v5.1 plugin editor UI, isolation & audio parity regression suite (Mr Glue, Mr Gate, Mr PoorMan Tec, Mr Granular, Mr Limiter, Mr Echo Delay).
+# Native v5.1 plugin editor UI, isolation & audio parity regression suite (12 plugins; Mr Lovendor runs in ms_mr_lovendor_view_tests).
 add_executable(ms_v51_plugins_ui_tests
     app/MrGlueViewTests.cpp
     app/MrGateViewTests.cpp
@@ -260,6 +262,12 @@ add_executable(ms_v51_plugins_ui_tests
     app/MrGranularViewTests.cpp
     app/MrLimiterViewTests.cpp
     app/MrEchoDelayViewTests.cpp
+    app/MrOssViewTests.cpp
+    app/MrBritieViewTests.cpp
+    app/MrDiodeCrushViewTests.cpp
+    app/MrLowPassFilterViewTests.cpp
+    app/MrComperoViewTests.cpp
+    app/MrMultiCompViewTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp

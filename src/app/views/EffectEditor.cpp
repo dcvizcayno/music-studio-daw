@@ -40,8 +40,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstdlib>
 #include <map>
+#include <numbers>
 #include <optional>
 
 namespace ms::app
@@ -118,7 +120,7 @@ namespace ms::app
 
         void paint (juce::Graphics& g) override
         {
-            if (gateHostMode)
+            if (gateHostMode || filterHostMode)
                 return;
             const float s = owner.currentScale();
             auto r = getLocalBounds();
@@ -136,7 +138,7 @@ namespace ms::app
 
         void resized() override
         {
-            if (gateHostMode)
+            if (gateHostMode || filterHostMode)
             {
                 knob.setBounds (getLocalBounds());
                 return;
@@ -165,6 +167,7 @@ namespace ms::app
         PillSwitch toggle;
         juce::ComboBox choice;
         bool gateHostMode = false;
+        bool filterHostMode = false;
     };
 
     // =========================================================================
@@ -1797,6 +1800,1800 @@ namespace ms::app
         mutable std::vector<float> exampleGainDb;
     };
 
+    // =========================================================================
+    // Isolated Mr Low-pass filter v5.1 Presenter (ONLY for EffectType::filter)
+    // =========================================================================
+    namespace
+    {
+        constexpr int kFilterCutoffIdx    = 0;
+        constexpr int kFilterResonanceIdx = 1;
+        constexpr int kFilterSteepIdx     = 2;
+        constexpr int kFilterMixIdx       = 3;
+
+        [[nodiscard]] juce::String filterUtf8Minus()
+        {
+            return juce::String::fromUTF8 ("\xE2\x88\x92");
+        }
+
+        [[nodiscard]] juce::Colour filterFieldSurface() noexcept
+        {
+            return colour::canvas.interpolatedWith (colour::meterTrack, 0.42f);
+        }
+
+        [[nodiscard]] juce::Colour filterSectionHairline() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.17f);
+        }
+
+        [[nodiscard]] juce::Colour filterStrokeLine() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.26f);
+        }
+
+        [[nodiscard]] juce::Colour filterSignalColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            return lk.dark ? colour::band6 : colour::band6.interpolatedWith (colour::text, 0.50f);
+        }
+
+        [[nodiscard]] juce::Colour filterCyanColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            return lk.dark ? colour::band4 : colour::band4.interpolatedWith (colour::text, 0.42f);
+        }
+
+        [[nodiscard]] juce::Colour filterMintColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            return lk.dark ? colour::band5 : colour::band5.interpolatedWith (colour::text, 0.32f);
+        }
+
+        [[nodiscard]] bool parseFilterNumeric (const juce::String& raw, int paramIdx, double& outVal)
+        {
+            auto s = raw.trim().toLowerCase();
+            s = s.replace (filterUtf8Minus(), "-");
+            if (s.isEmpty())
+                return false;
+
+            if (paramIdx == kFilterSteepIdx)
+            {
+                if (s == "12" || s.startsWith ("12")) { outVal = 0.0; return true; }
+                if (s == "24" || s.startsWith ("24")) { outVal = 1.0; return true; }
+                return false;
+            }
+
+            bool isKhz = false;
+            if (paramIdx == kFilterCutoffIdx)
+            {
+                if (s.endsWith ("khz"))
+                {
+                    isKhz = true;
+                    s = s.dropLastCharacters (3).trim();
+                }
+                else if (s.endsWith ("hz"))
+                {
+                    s = s.dropLastCharacters (2).trim();
+                }
+                else if (s.endsWith ("k"))
+                {
+                    isKhz = true;
+                    s = s.dropLastCharacters (1).trim();
+                }
+            }
+            else if (paramIdx == kFilterResonanceIdx)
+            {
+                if (s.startsWith ("q"))
+                    s = s.substring (1).trim();
+            }
+            else if (paramIdx == kFilterMixIdx)
+            {
+                if (s.endsWith ("%"))
+                    s = s.dropLastCharacters (1).trim();
+            }
+
+            s = s.replace ("+", "").trim();
+            if (s.isEmpty())
+                return false;
+
+            char* endPtr = nullptr;
+            const std::string utf = s.toStdString();
+            const double val = std::strtod (utf.c_str(), &endPtr);
+            if (endPtr == utf.c_str() || ! std::isfinite (val))
+                return false;
+            while (*endPtr == ' ' || *endPtr == '\t')
+                ++endPtr;
+            if (*endPtr != '\0')
+                return false;
+
+            if (paramIdx == kFilterCutoffIdx)
+                outVal = isKhz ? (val * 1000.0) : val;
+            else if (paramIdx == kFilterMixIdx)
+                outVal = val / 100.0;
+            else
+                outVal = val;
+            return true;
+        }
+
+        [[nodiscard]] juce::String formatFilterEditableValue (int paramIdx, double val)
+        {
+            if (paramIdx == kFilterCutoffIdx)
+            {
+                const double rounded = std::round (val * 100.0) / 100.0;
+                if (std::abs (rounded - std::round (rounded)) < 0.005)
+                    return juce::String (juce::roundToInt (rounded));
+                return juce::String (rounded, 2);
+            }
+            if (paramIdx == kFilterResonanceIdx)
+            {
+                // Preserve full stored precision (e.g. 0.7071) so editing does not quantize Q
+                auto s = juce::String (val, 4);
+                while (s.containsChar ('.') && s.endsWithChar ('0') && s.length() - s.indexOfChar ('.') > 3)
+                    s = s.dropLastCharacters (1);
+                return s;
+            }
+            if (paramIdx == kFilterMixIdx)
+                return juce::String (juce::roundToInt (val * 100.0));
+            return val >= 0.5 ? "24" : "12";
+        }
+    }
+
+    struct EffectEditor::FilterPresenter final
+    {
+        struct KnobLnf final : public juce::LookAndFeel_V4
+        {
+            explicit KnobLnf (FilterPresenter& p) : presenter (p) {}
+
+            void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                                   float startAngle, float endAngle, juce::Slider& s) override
+            {
+                const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat();
+                const float side = std::min (bounds.getWidth(), bounds.getHeight());
+                const float arcRatio = static_cast<float> (s.getProperties().getWithDefault ("filterArcRatio", 37.0 / 98.0));
+                const float arcR = side * arcRatio;
+                const float scale = arcR / 40.0f;
+                const auto centre = bounds.getCentre();
+                const float angle = startAngle + pos * (endAngle - startAngle);
+                const int paramIdx = static_cast<int> (s.getProperties().getWithDefault ("filterParamIndex", 0));
+                const auto activeCol = presenter.semanticColourForParam (paramIdx);
+
+                const auto& lk = currentLook();
+                const juce::Colour dialBase = colour::control.interpolatedWith (colour::text, lk.dark ? 0.035f : -0.02f);
+                const juce::Colour shade = colour::canvas.darker (lk.dark ? 0.65f : 0.22f);
+                const juce::Colour ringBg = colour::panel.interpolatedWith (colour::text, 0.23f);
+                const juce::Colour minorTickCol = filterStrokeLine();
+                const juce::Colour majorTickCol = colour::textDim;
+
+                // 1. Perimeter radial ticks (32 intervals at full size, 8 at compact size)
+                const int totalTicks = side < 60.0f ? 8 : 32;
+                const int majorStride = side < 60.0f ? 2 : 4;
+                for (int k = 0; k <= totalTicks; ++k)
+                {
+                    const bool major = (k % majorStride == 0);
+                    const float frac = static_cast<float> (k) / static_cast<float> (totalTicks);
+                    const float ta = startAngle + frac * (endAngle - startAngle);
+                    const float rIn  = arcR + 4.3f * scale;
+                    const float rOut = arcR + (major ? 9.5f : 6.4f) * scale;
+                    g.setColour (major ? majorTickCol : minorTickCol);
+                    g.drawLine ({ centre.getPointOnCircumference (rIn, ta),
+                                  centre.getPointOnCircumference (rOut, ta) },
+                                std::max (0.7f, (major ? 1.5f : 1.0f) * scale));
+                }
+
+                // 2. 278-degree track arc and active value arc
+                const float arcStroke = std::max (1.9f, 4.0f * scale);
+                {
+                    juce::Path track;
+                    track.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+                    g.setColour (ringBg);
+                    g.strokePath (track, juce::PathStrokeType (arcStroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+                if (std::abs (angle - startAngle) > 0.01f)
+                {
+                    juce::Path valArc;
+                    valArc.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, angle, true);
+                    g.setColour (activeCol);
+                    g.strokePath (valArc, juce::PathStrokeType (arcStroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+
+                // 3. Cast shadow, alloy bevel, radial face dome, subtle concentric grooves
+                {
+                    const float shR = arcR * 0.95f;
+                    const auto shC = centre.translated (0.0f, 3.0f * scale);
+                    juce::ColourGradient shGrad (shade.withAlpha (lk.dark ? 0.85f : 0.25f), shC.x, shC.y,
+                                                 shade.withAlpha (0.0f), shC.x + shR, shC.y, true);
+                    g.setGradientFill (shGrad);
+                    g.fillEllipse (juce::Rectangle<float> (shR * 2.0f, shR * 2.0f).withCentre (shC));
+                }
+                {
+                    const float outerR = arcR * 0.90f;
+                    g.setColour (shade);
+                    g.fillEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre));
+
+                    const float alloyR = arcR * 0.87f;
+                    juce::ColourGradient alloyGrad (dialBase.interpolatedWith (colour::text, 0.39f), centre.x, centre.y - alloyR,
+                                                    dialBase.interpolatedWith (colour::text, 0.24f), centre.x, centre.y + alloyR, false);
+                    alloyGrad.addColour (0.33, dialBase.interpolatedWith (colour::text, 0.08f));
+                    alloyGrad.addColour (0.67, dialBase.interpolatedWith (shade, 0.50f));
+                    g.setGradientFill (alloyGrad);
+                    g.fillEllipse (juce::Rectangle<float> (alloyR * 2.0f, alloyR * 2.0f).withCentre (centre));
+
+                    const float midR = arcR * 0.82f;
+                    g.setColour (dialBase);
+                    g.fillEllipse (juce::Rectangle<float> (midR * 2.0f, midR * 2.0f).withCentre (centre));
+
+                    const float faceR = arcR * 0.77f;
+                    juce::ColourGradient faceGrad (dialBase.brighter (lk.dark ? 0.15f : 0.35f),
+                                                   centre.x - faceR * 0.10f, centre.y - faceR * 0.44f,
+                                                   dialBase.interpolatedWith (shade, lk.dark ? 0.45f : 0.18f),
+                                                   centre.x + faceR * 0.65f, centre.y + faceR * 0.72f, true);
+                    faceGrad.addColour (0.50, dialBase);
+                    g.setGradientFill (faceGrad);
+                    g.fillEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre));
+                    g.setColour (shade.withAlpha (0.85f));
+                    g.drawEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre), std::max (0.6f, 0.8f * scale));
+
+                    const float rimR = arcR * 0.73f;
+                    g.setColour (dialBase.interpolatedWith (colour::text, 0.12f));
+                    g.drawEllipse (juce::Rectangle<float> (rimR * 2.0f, rimR * 2.0f).withCentre (centre), std::max (0.5f, 0.9f * scale));
+
+                    if (side >= 66.0f)
+                    {
+                        g.setColour (dialBase.interpolatedWith (colour::text, 0.13f).withAlpha (0.32f));
+                        for (int j = 0; j < 9; ++j)
+                        {
+                            const float rr = (10.0f + static_cast<float> (j) * 2.0f) * scale;
+                            g.drawEllipse (juce::Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (centre), 0.30f * scale);
+                        }
+                    }
+                }
+
+                // 4. High-contrast pointer line + value-arc endpoint dot
+                {
+                    const auto p0 = centre.getPointOnCircumference (arcR * 0.24f, angle);
+                    const auto p1 = centre.getPointOnCircumference (arcR * 0.68f, angle);
+                    g.setColour (shade.withAlpha (0.92f));
+                    g.drawLine ({ p0, p1 }, std::max (1.9f, 4.0f * scale));
+                    g.setColour (colour::text);
+                    g.drawLine ({ p0, p1 }, std::max (1.3f, 2.8f * scale));
+
+                    const auto dotPt = centre.getPointOnCircumference (arcR, angle);
+                    const float dotR = std::max (1.9f, 3.25f * scale);
+                    g.setColour (activeCol);
+                    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt));
+                    g.setColour (filterFieldSurface());
+                    g.drawEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt), std::max (0.65f, 1.1f * scale));
+                }
+
+                // 5. Keyboard focus ring
+                if (s.hasKeyboardFocus (false))
+                {
+                    const float focusR = arcR + 10.5f * scale;
+                    g.setColour (colour::accent);
+                    g.drawEllipse (juce::Rectangle<float> (focusR * 2.0f, focusR * 2.0f).withCentre (centre), std::max (1.4f, 1.8f * scale));
+                }
+            }
+
+            FilterPresenter& presenter;
+        };
+
+        struct ViewTabButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ViewTabButton (FilterPresenter& p, int idx, juce::String lbl, juce::String tip)
+                : presenter (p), modeIndex (idx), label (std::move (lbl))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Display " + label);
+                setTooltip (tip);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getHeight() / 28.0f, r.getWidth() / 56.0f);
+                const float rad = std::clamp (6.0f * s, 3.0f, 10.0f);
+                const bool active = (presenter.viewMode == modeIndex);
+
+                const auto activeFill = colour::panel.interpolatedWith (colour::accent, 0.145f);
+                g.setColour (active ? activeFill : (hovered ? colour::controlHover : colour::raised));
+                g.fillRoundedRectangle (r, rad);
+                const bool focused = hasKeyboardFocus (false);
+                g.setColour (focused ? colour::accent : (active ? colour::accent : filterSectionHairline()));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, (focused || active) ? 1.35f : 1.0f);
+
+                g.setColour (active ? colour::accent : colour::text);
+                g.setFont (font (std::clamp (12.5f * s, 8.0f, 18.0f), Weight::semibold));
+                g.drawFittedText (label, getLocalBounds().reduced (std::max (2, juce::roundToInt (4.0f * s)), 0),
+                                  juce::Justification::centred, 1, 0.72f);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent&) override
+            {
+                grabKeyboardFocus();
+                presenter.setViewMode (modeIndex);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setViewMode (modeIndex);
+                    return true;
+                }
+                if (k == juce::KeyPress::leftKey)
+                {
+                    presenter.setViewMode ((modeIndex + 2) % 3);
+                    return true;
+                }
+                if (k == juce::KeyPress::rightKey)
+                {
+                    presenter.setViewMode ((modeIndex + 1) % 3);
+                    return true;
+                }
+                return false;
+            }
+
+            FilterPresenter& presenter;
+            int modeIndex = 0;
+            juce::String label;
+            bool hovered = false;
+        };
+
+        struct SlopeOptionButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            SlopeOptionButton (FilterPresenter& p, bool steepOpt)
+                : presenter (p), isSteepOption (steepOpt)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle (isSteepOption ? "24 dB per octave" : "12 dB per octave");
+                setDescription (isSteepOption ? "Steep 24 dB per octave two-stage low-pass slope"
+                                              : "Standard 12 dB per octave single-stage low-pass slope");
+                setTooltip (isSteepOption ? "24 dB/oct (two cascaded filter stages)"
+                                          : "12 dB/oct (single resonant biquad stage)");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 94.0f;
+                const float sy = r.getHeight() / 58.0f;
+                const float s = std::min (sx, sy);
+                const float rad = std::clamp (7.0f * s, 3.5f, 12.0f);
+
+                const bool steepActive = presenter.paramValue (kFilterSteepIdx) >= 0.5f;
+                const bool selected = (steepActive == isSteepOption);
+                const auto accentCol = presenter.bypassed ? colour::textDim : colour::accent;
+                const auto fillCol = selected
+                    ? colour::panel.interpolatedWith (accentCol, 0.115f)
+                    : (hovered ? colour::controlHover : filterFieldSurface());
+                const auto borderCol = hasKeyboardFocus (false)
+                    ? colour::accent
+                    : (selected ? accentCol : filterStrokeLine());
+                const auto inkCol = selected ? accentCol : colour::text;
+
+                g.setColour (fillCol);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (borderCol);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, (selected || hasKeyboardFocus (false)) ? 1.45f : 1.0f);
+
+                // Distinct low-pass roll-off vector glyph (exact SVG paths scaled to button bounds)
+                // 12 dB/oct: M26 14 h15 q6 0 10 3 l19 10  (gentler roll-off)
+                // 24 dB/oct: M26 14 h15 q6 0 10 3 l7 10   (steeper roll-off)
+                juce::Path glyph;
+                const float gx0 = r.getX() + 26.0f * sx;
+                const float gy0 = r.getY() + 14.0f * sy;
+                glyph.startNewSubPath (gx0, gy0);
+                glyph.lineTo (gx0 + 15.0f * sx, gy0);
+                glyph.quadraticTo (gx0 + 21.0f * sx, gy0, gx0 + 25.0f * sx, gy0 + 3.0f * sy);
+                glyph.lineTo (gx0 + (isSteepOption ? 32.0f : 44.0f) * sx, gy0 + 13.0f * sy);
+                g.setColour (inkCol);
+                g.strokePath (glyph, juce::PathStrokeType (std::max (1.3f, 2.1f * s),
+                                                           juce::PathStrokeType::curved,
+                                                           juce::PathStrokeType::rounded));
+
+                g.setFont (font (std::clamp (14.5f * s, 9.0f, 22.0f), Weight::semibold));
+                g.drawFittedText (isSteepOption ? "24" : "12",
+                                  juce::Rectangle<float> (r.getX(), r.getY() + 31.0f * sy, r.getWidth(), 22.0f * sy).toNearestInt(),
+                                  juce::Justification::centred, 1, 0.75f);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent&) override
+            {
+                grabKeyboardFocus();
+                presenter.setSlope (isSteepOption);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setSlope (isSteepOption);
+                    return true;
+                }
+                if (k == juce::KeyPress::leftKey)
+                {
+                    presenter.setSlope (false);
+                    return true;
+                }
+                if (k == juce::KeyPress::rightKey)
+                {
+                    presenter.setSlope (true);
+                    return true;
+                }
+                return false;
+            }
+
+            FilterPresenter& presenter;
+            bool isSteepOption = false;
+            bool hovered = false;
+        };
+
+        struct ValueReadout final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ValueReadout (FilterPresenter& p, int idx) : presenter (p), paramIndex (idx)
+            {
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::filter)[static_cast<size_t> (idx)];
+                setWantsKeyboardFocus (true);
+                const juce::String unitSuffix = idx == kFilterCutoffIdx ? " (Hz)"
+                                              : idx == kFilterResonanceIdx ? " (Q)"
+                                              : idx == kFilterMixIdx ? " (%)"
+                                                                     : "";
+                setTitle (juce::String (sp.name) + " value" + unitSuffix);
+                setTooltip (juce::String (sp.name) + " - click or press Enter to type a value (Escape cancels, Delete resets)");
+                setMouseCursor (juce::MouseCursor::IBeamCursor);
+            }
+
+            void setText (const juce::String& t)
+            {
+                if (text != t)
+                {
+                    text = t;
+                    repaint();
+                }
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getWidth() / 97.0f, r.getHeight() / 31.0f);
+                const float rad = std::clamp (6.0f * s, 3.0f, 10.0f);
+
+                g.setColour (filterFieldSurface());
+                g.fillRoundedRectangle (r, rad);
+                const bool focused = hasKeyboardFocus (true) || (inlineEditor != nullptr && inlineEditor->isVisible());
+                g.setColour (focused ? colour::accent : (hovered ? filterStrokeLine() : filterSectionHairline()));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, focused ? 1.5f : 1.0f);
+
+                if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    return;
+
+                const auto& lk = currentLook();
+                const auto baseCol = presenter.semanticColourForParam (paramIndex);
+                const auto ink = presenter.bypassed
+                    ? colour::textDim
+                    : baseCol.interpolatedWith (colour::text, lk.dark ? 0.28f : 0.14f);
+
+                g.setColour (ink);
+                g.setFont (monoFont (std::clamp (14.2f * s, 8.5f, 22.0f)));
+                g.drawFittedText (text, getLocalBounds().reduced (std::max (2, juce::roundToInt (4.0f * s)), 0),
+                                  juce::Justification::centred, 1, 0.72f);
+            }
+
+            void resized() override
+            {
+                if (inlineEditor != nullptr)
+                    inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent&) override
+            {
+                grabKeyboardFocus();
+                activateEditor();
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    activateEditor();
+                    return true;
+                }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+                {
+                    presenter.resetParamToDefault (paramIndex);
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey)
+                {
+                    presenter.setParamBoundary (paramIndex, false);
+                    return true;
+                }
+                if (k == juce::KeyPress::endKey)
+                {
+                    presenter.setParamBoundary (paramIndex, true);
+                    return true;
+                }
+                if (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey)
+                {
+                    presenter.stepParamByKey (paramIndex, +1, k.getModifiers().isShiftDown());
+                    return true;
+                }
+                if (k == juce::KeyPress::downKey || k == juce::KeyPress::leftKey)
+                {
+                    presenter.stepParamByKey (paramIndex, -1, k.getModifiers().isShiftDown());
+                    return true;
+                }
+                return false;
+            }
+
+            void activateEditor()
+            {
+                if (inlineEditor == nullptr)
+                {
+                    inlineEditor = std::make_unique<juce::TextEditor>();
+                    inlineEditor->setMultiLine (false);
+                    inlineEditor->setReturnKeyStartsNewLine (false);
+                    inlineEditor->setJustification (juce::Justification::centred);
+                    inlineEditor->setBorder (juce::BorderSize<int> (0));
+                    inlineEditor->onReturnKey = [this]
+                    {
+                        const auto entered = inlineEditor->getText();
+                        dismissEditor();
+                        (void) presenter.commitValueText (paramIndex, entered);
+                    };
+                    inlineEditor->onEscapeKey = [this] { dismissEditor(); };
+                    inlineEditor->onFocusLost = [this]
+                    {
+                        if (inlineEditor != nullptr && inlineEditor->isVisible())
+                        {
+                            const auto entered = inlineEditor->getText();
+                            dismissEditor();
+                            (void) presenter.commitValueText (paramIndex, entered);
+                        }
+                    };
+                    addChildComponent (*inlineEditor);
+                }
+
+                const float s = std::min (static_cast<float> (getWidth()) / 97.0f, static_cast<float> (getHeight()) / 31.0f);
+                inlineEditor->setFont (monoFont (std::clamp (13.6f * s, 8.5f, 20.0f)));
+                inlineEditor->setColour (juce::TextEditor::backgroundColourId, filterFieldSurface());
+                inlineEditor->setColour (juce::TextEditor::textColourId, colour::text);
+                inlineEditor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::highlightColourId, colour::accentSoft);
+                inlineEditor->setColour (juce::TextEditor::highlightedTextColourId, colour::text);
+                inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+
+                const double curVal = presenter.paramValue (paramIndex);
+                inlineEditor->setText (formatFilterEditableValue (paramIndex, curVal), false);
+                inlineEditor->setVisible (true);
+                inlineEditor->grabKeyboardFocus();
+                inlineEditor->selectAll();
+                repaint();
+            }
+
+            void dismissEditor()
+            {
+                if (inlineEditor != nullptr)
+                    inlineEditor->setVisible (false);
+                repaint();
+            }
+
+            FilterPresenter& presenter;
+            int paramIndex = 0;
+            bool hovered = false;
+            juce::String text;
+            std::unique_ptr<juce::TextEditor> inlineEditor;
+        };
+
+        struct FilterGraph final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit FilterGraph (FilterPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Frequency response graph");
+                setDescription ("Logarithmic low-pass frequency response from 20 Hz to 20 kHz. Drag horizontally for Cutoff, vertically for Resonance. Shift for fine adjustment, Escape cancels, hover to probe.");
+                setTooltip ("Drag horizontally for Cutoff, vertically for Resonance (Shift for fine, Escape cancels, hover to probe)");
+                setMouseCursor (juce::MouseCursor::CrosshairCursor);
+            }
+
+            // Plot coordinate area inside well (well is 28,122,904x197; plot is 70,135,838x162 => local 42,13,838x162)
+            [[nodiscard]] juce::Rectangle<float> plotBounds() const noexcept
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 904.0f;
+                const float sy = r.getHeight() / 197.0f;
+                return { 42.0f * sx, 13.0f * sy, std::max (20.0f, 838.0f * sx), std::max (20.0f, 162.0f * sy) };
+            }
+
+            [[nodiscard]] float freqToX (double hz, juce::Rectangle<float> plot) const noexcept
+            {
+                return plot.getX() + static_cast<float> (EffectEditor::filterHzToNormX (hz)) * plot.getWidth();
+            }
+
+            [[nodiscard]] float dbToYUnclamped (double db, juce::Rectangle<float> plot) const noexcept
+            {
+                // Guard only against -infinity; NEVER clamp to -48 so viewport clipping leaves no false flat tail
+                const double finiteDb = std::isfinite (db) ? std::max (-240.0, db) : -240.0;
+                return plot.getY() + static_cast<float> ((24.0 - finiteDb) / 72.0) * plot.getHeight();
+            }
+
+            void invalidateCurveCache() noexcept { curveCacheValid = false; }
+            void invalidateAllCaches() noexcept { gridCacheValid = false; curveCacheValid = false; }
+
+            void ensureGridCache (juce::Rectangle<float> plot, float s) const
+            {
+                const bool compact = s < 0.72f;
+                if (gridCacheValid
+                    && std::abs (cachedGridPlot.getX() - plot.getX()) < 0.05f
+                    && std::abs (cachedGridPlot.getY() - plot.getY()) < 0.05f
+                    && std::abs (cachedGridPlot.getWidth() - plot.getWidth()) < 0.05f
+                    && std::abs (cachedGridPlot.getHeight() - plot.getHeight()) < 0.05f
+                    && cachedGridCompact == compact)
+                    return;
+
+                cachedGridPlot = plot;
+                cachedGridCompact = compact;
+                gridCacheValid = true;
+                majorGridPath.clear();
+                minorGridPath.clear();
+                zeroLinePath.clear();
+
+                const float X = plot.getX(), Y = plot.getY(), bottom = plot.getBottom(), right = plot.getRight();
+
+                // Vertical log-frequency grid lines (20 Hz..20 kHz)
+                for (int decade = 1; decade <= 3; ++decade)
+                {
+                    const double base = std::pow (10.0, static_cast<double> (decade));
+                    for (int mult = 1; mult <= 9; ++mult)
+                    {
+                        const double f = base * static_cast<double> (mult);
+                        if (f < 20.0)
+                            continue;
+                        const bool major = (mult == 1 || mult == 2 || mult == 5);
+                        if (! major && compact)
+                            continue;
+                        const float x = freqToX (f, plot);
+                        auto& target = major ? majorGridPath : minorGridPath;
+                        target.startNewSubPath (x, Y);
+                        target.lineTo (x, bottom);
+                    }
+                }
+                majorGridPath.startNewSubPath (right, Y);
+                majorGridPath.lineTo (right, bottom);
+
+                // Horizontal dB grid lines (+24 down to -48 every 6 dB; 0 dB emphasized)
+                for (int db = 24; db >= -48; db -= 6)
+                {
+                    const bool isZero = (db == 0);
+                    const bool major = (db % 12 == 0);
+                    if (! major && compact)
+                        continue;
+                    const float y = dbToYUnclamped (static_cast<double> (db), plot);
+                    auto& target = isZero ? zeroLinePath : (major ? majorGridPath : minorGridPath);
+                    target.startNewSubPath (X, y);
+                    target.lineTo (right, y);
+                }
+            }
+
+            void ensureCurveCache (juce::Rectangle<float> plot, float s) const
+            {
+                const double cutoff = presenter.paramValue (kFilterCutoffIdx);
+                const double reso   = presenter.paramValue (kFilterResonanceIdx);
+                const bool steep    = presenter.paramValue (kFilterSteepIdx) >= 0.5f;
+                const double mix    = presenter.paramValue (kFilterMixIdx);
+                const double sr     = presenter.effectiveSampleRate();
+                const bool byp      = presenter.bypassed;
+
+                if (curveCacheValid
+                    && std::abs (cachedCutoff - cutoff) < 1.0e-6
+                    && std::abs (cachedReso - reso) < 1.0e-6
+                    && cachedSteep == steep
+                    && std::abs (cachedMix - mix) < 1.0e-6
+                    && std::abs (cachedSr - sr) < 1.0e-3
+                    && cachedBypassed == byp
+                    && std::abs (cachedCurveScale - s) < 0.005f
+                    && std::abs (cachedCurvePlot.getX() - plot.getX()) < 0.05f
+                    && std::abs (cachedCurvePlot.getY() - plot.getY()) < 0.05f
+                    && std::abs (cachedCurvePlot.getWidth() - plot.getWidth()) < 0.05f
+                    && std::abs (cachedCurvePlot.getHeight() - plot.getHeight()) < 0.05f)
+                    return;
+
+                cachedCutoff = cutoff;
+                cachedReso = reso;
+                cachedSteep = steep;
+                cachedMix = mix;
+                cachedSr = sr;
+                cachedBypassed = byp;
+                cachedCurveScale = s;
+                cachedCurvePlot = plot;
+                curveCacheValid = true;
+
+                outputLinePath.clear();
+                outputFillPath.clear();
+                wetLinePath.clear();
+                wetFillPath.clear();
+                wetDashedPath.clear();
+                guideDashedPath.clear();
+
+                const double nyquistSafe = sr * 0.45;
+                cachedEffectiveCutoff = std::clamp (cutoff, 20.0, std::max (20.0, nyquistSafe));
+                const float X = plot.getX(), W = plot.getWidth(), bottom = plot.getBottom();
+                const float fcx = freqToX (cachedEffectiveCutoff, plot);
+
+                // Base 640 log-spaced columns + dense local refinement around cutoff & blend notch region
+                std::vector<float> xs;
+                xs.reserve (860);
+                constexpr int baseSteps = 640;
+                for (int i = 0; i <= baseSteps; ++i)
+                    xs.push_back (X + W * (static_cast<float> (i) / static_cast<float> (baseSteps)));
+
+                xs.push_back (fcx);
+                for (int n = -70; n <= 70; ++n)
+                {
+                    const float rx = fcx + static_cast<float> (n) * (W / 838.0f) * 0.25f;
+                    if (rx > X && rx < X + W)
+                        xs.push_back (rx);
+                }
+                if (mix > 0.001 && mix < 0.999)
+                {
+                    // Additional sampling across the phase-cancellation notch zone [0.7*Fc .. 3.0*Fc]
+                    const float notchL = freqToX (std::max (20.0, cachedEffectiveCutoff * 0.7), plot);
+                    const float notchR = freqToX (std::min (20000.0, cachedEffectiveCutoff * 3.0), plot);
+                    for (int k = 1; k < 64; ++k)
+                    {
+                        const float rx = notchL + (notchR - notchL) * (static_cast<float> (k) / 64.0f);
+                        if (rx > X && rx < X + W)
+                            xs.push_back (rx);
+                    }
+                }
+                std::sort (xs.begin(), xs.end());
+
+                const double maxPlotFreq = sr * 0.4995; // Skip frequencies at/above Nyquist if Fs is unusually low
+                bool started = false;
+                float lastValidX = X;
+                float prevX = -1.0e9f;
+
+                for (float px : xs)
+                {
+                    if (px - prevX < 0.05f)
+                        continue;
+                    prevX = px;
+                    const double normX = std::clamp (static_cast<double> (px - X) / std::max (1.0, static_cast<double> (W)), 0.0, 1.0);
+                    const double hz = EffectEditor::filterNormXToHz (normX);
+                    if (hz >= maxPlotFreq)
+                        break;
+
+                    const auto resp = byp
+                        ? FilterResponsePoint { 0.0, 0.0, cachedEffectiveCutoff }
+                        : EffectEditor::computeFilterResponse (hz, cutoff, reso, steep, mix, sr);
+                    const float outY = dbToYUnclamped (resp.outDb, plot);
+                    const float wetY = dbToYUnclamped (resp.wetDb, plot);
+
+                    if (! started)
+                    {
+                        outputLinePath.startNewSubPath (px, outY);
+                        outputFillPath.startNewSubPath (px, bottom);
+                        outputFillPath.lineTo (px, outY);
+                        wetLinePath.startNewSubPath (px, wetY);
+                        wetFillPath.startNewSubPath (px, bottom);
+                        wetFillPath.lineTo (px, wetY);
+                        started = true;
+                    }
+                    else
+                    {
+                        outputLinePath.lineTo (px, outY);
+                        outputFillPath.lineTo (px, outY);
+                        wetLinePath.lineTo (px, wetY);
+                        wetFillPath.lineTo (px, wetY);
+                    }
+                    lastValidX = px;
+                }
+
+                if (started)
+                {
+                    outputFillPath.lineTo (lastValidX, bottom);
+                    outputFillPath.closeSubPath();
+                    wetFillPath.lineTo (lastValidX, bottom);
+                    wetFillPath.closeSubPath();
+                }
+
+                // Precompute dashed paths once per curve invalidation (zero dashed stroke tessellation per paint)
+                {
+                    const float guideDash[2] { std::max (2.5f, 3.0f * s), std::max (2.5f, 4.0f * s) };
+                    juce::Path guide;
+                    guide.startNewSubPath (fcx, plot.getY());
+                    guide.lineTo (fcx, bottom);
+                    juce::PathStrokeType (std::max (0.9f, 1.15f * s)).createDashedStroke (guideDashedPath, guide, guideDash, 2);
+                }
+                if (started && ! byp)
+                {
+                    const float wetDash[2] { std::max (3.5f, 5.0f * s), std::max (3.5f, 5.0f * s) };
+                    juce::PathStrokeType (std::max (1.2f, 1.65f * s),
+                                          juce::PathStrokeType::curved,
+                                          juce::PathStrokeType::rounded)
+                        .createDashedStroke (wetDashedPath, wetLinePath, wetDash, 2);
+                }
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 904.0f;
+                const float sy = r.getHeight() / 197.0f;
+                const float s = std::min (sx, sy);
+                const float rad = std::clamp (7.0f * s, 3.5f, 12.0f);
+
+                const auto field = filterFieldSurface();
+                const auto gridCol = field.interpolatedWith (colour::text, 0.122f);
+                const auto subgridCol = field.interpolatedWith (colour::text, 0.055f);
+                const auto zeroCol = filterStrokeLine();
+                const auto signalCol = filterSignalColour (presenter.bypassed);
+                const auto cyanCol = filterCyanColour (presenter.bypassed);
+
+                // Plot well frame
+                g.setColour (field);
+                g.fillRoundedRectangle (r, rad);
+                const bool focused = hasKeyboardFocus (false);
+                g.setColour (focused ? colour::accent : colour::line);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, focused ? 1.6f : 1.0f);
+
+                const auto plot = plotBounds();
+                const float X = plot.getX(), Y = plot.getY(), bottom = plot.getBottom();
+
+                ensureGridCache (plot, s);
+                ensureCurveCache (plot, s);
+
+                // Draw cached static grid paths
+                g.setColour (subgridCol);
+                g.strokePath (minorGridPath, juce::PathStrokeType (1.0f));
+                g.setColour (gridCol);
+                g.strokePath (majorGridPath, juce::PathStrokeType (1.0f));
+                g.setColour (zeroCol);
+                g.strokePath (zeroLinePath, juce::PathStrokeType (std::max (1.0f, 1.2f * s)));
+
+                // Left dB axis labels (+24, +12, 0, -12, -24, -36, -48; omit odd steps at compact scale)
+                const float tickFontSz = std::clamp (11.0f * s, 7.2f, 16.0f);
+                g.setFont (monoFont (tickFontSz));
+                const bool compactTicks = s < 0.65f;
+                for (int db = 24; db >= -48; db -= 12)
+                {
+                    if (compactTicks && (db == 12 || db == -12 || db == -36))
+                        continue;
+                    const float y = dbToYUnclamped (static_cast<double> (db), plot);
+                    g.setColour (db == 0 ? colour::text : colour::textDim);
+                    const juce::String lbl = db > 0 ? ("+" + juce::String (db))
+                                           : db < 0 ? (filterUtf8Minus() + juce::String (-db))
+                                                    : "0";
+                    g.drawText (lbl, juce::Rectangle<float> (1.0f * sx, y - 7.5f * sy, X - 11.0f * sx, 15.0f * sy),
+                                juce::Justification::centredRight, false);
+                }
+
+                // Bottom log-frequency labels (20..20k Hz; drop minor labels at compact scale to prevent overlap)
+                const std::array<double, 13> xTicks {
+                    20.0, 30.0, 50.0, 100.0, 200.0, 300.0, 500.0, 1000.0, 2000.0, 3000.0, 5000.0, 10000.0, 20000.0
+                };
+                g.setColour (colour::textDim);
+                for (double f : xTicks)
+                {
+                    if (s < 0.72f && (f == 30.0 || f == 300.0 || f == 3000.0))
+                        continue;
+                    if (s < 0.56f && (f == 50.0 || f == 200.0 || f == 2000.0 || f == 5000.0))
+                        continue;
+                    const float x = freqToX (f, plot);
+                    const juce::String lbl = (f >= 20000.0) ? "20k Hz"
+                                           : (f >= 1000.0)  ? (juce::String (juce::roundToInt (f / 1000.0)) + "k")
+                                                            : juce::String (juce::roundToInt (f));
+                    const bool isLeft = (f <= 20.5);
+                    const bool isRight = (f >= 19999.5);
+                    const auto just = isLeft ? juce::Justification::centredLeft
+                                    : isRight ? juce::Justification::centredRight
+                                              : juce::Justification::centred;
+                    const float bw = isRight ? 54.0f * sx : 34.0f * sx;
+                    const float bx = isLeft ? x : (isRight ? (x - bw) : (x - bw * 0.5f));
+                    g.drawText (lbl, juce::Rectangle<float> (bx, bottom + 4.0f * sy, bw, 15.0f * sy), just, false);
+                }
+
+                const double reqCutoff = presenter.paramValue (kFilterCutoffIdx);
+                const double fc = cachedEffectiveCutoff;
+                const float fcx = freqToX (fc, plot);
+                const bool wetOnly = (presenter.viewMode == 1);
+                const bool bothMode = (presenter.viewMode == 2);
+
+                // Clipped curves, gradients, cutoff guide line, and hover probe
+                {
+                    juce::Graphics::ScopedSaveState clipState (g);
+                    g.reduceClipRegion (plot.toNearestInt());
+
+                    const auto& mainFill = wetOnly ? wetFillPath : outputFillPath;
+                    const auto& mainLine = wetOnly ? wetLinePath : outputLinePath;
+                    const auto mainCol = wetOnly ? cyanCol : signalCol;
+
+                    // Vertical fill gradient under principal response curve
+                    juce::ColourGradient fillGrad (mainCol.withAlpha (wetOnly ? 0.23f : 0.26f), plot.getCentreX(), Y,
+                                                   mainCol.withAlpha (0.012f), plot.getCentreX(), bottom, false);
+                    fillGrad.addColour (0.50, mainCol.withAlpha (wetOnly ? 0.08f : 0.095f));
+                    g.setGradientFill (fillGrad);
+                    g.fillPath (mainFill);
+
+                    // If requested cutoff exceeds 0.45 * Fs (e.g. 20 kHz at 44.1 kHz), show subtle requested marker
+                    if (reqCutoff > fc + 0.5)
+                    {
+                        const float reqX = freqToX (reqCutoff, plot);
+                        if (std::abs (reqX - fcx) >= 1.5f)
+                        {
+                            g.setColour (colour::textDim.withAlpha (0.45f));
+                            g.drawLine (reqX, Y, reqX, bottom, 1.0f);
+                        }
+                    }
+
+                    // Dashed vertical effective cutoff guide line (cached)
+                    g.setColour (cyanCol.withAlpha (0.75f));
+                    g.fillPath (guideDashedPath);
+
+                    // Principal response trace (Output in Output/Both; Wet in Wet)
+                    g.setColour (mainCol);
+                    g.strokePath (mainLine, juce::PathStrokeType (std::max (1.6f, 2.5f * s),
+                                                                  juce::PathStrokeType::curved,
+                                                                  juce::PathStrokeType::rounded));
+
+                    // In Both mode (when active), overlay cached dashed cyan Wet curve
+                    if (bothMode && ! presenter.bypassed)
+                    {
+                        g.setColour (cyanCol);
+                        g.fillPath (wetDashedPath);
+                    }
+
+                    // Hover probe hairline & dot (drawn inside clip so clipped curves stay clean)
+                    if (presenter.hoverProbeHz.has_value() && ! presenter.graphDragging)
+                    {
+                        const double pf = *presenter.hoverProbeHz;
+                        const double sr = presenter.effectiveSampleRate();
+                        if (pf < sr * 0.4995)
+                        {
+                            const float xp = freqToX (pf, plot);
+                            const auto pr = presenter.bypassed
+                                ? FilterResponsePoint { 0.0, 0.0, fc }
+                                : EffectEditor::computeFilterResponse (pf, reqCutoff,
+                                                                       presenter.paramValue (kFilterResonanceIdx),
+                                                                       presenter.paramValue (kFilterSteepIdx) >= 0.5f,
+                                                                       presenter.paramValue (kFilterMixIdx), sr);
+                            const float yp = dbToYUnclamped (wetOnly ? pr.wetDb : pr.outDb, plot);
+                            g.setColour (colour::textDim.withAlpha (0.80f));
+                            g.drawLine (xp, Y, xp, bottom, 1.0f);
+                            const float prR = std::max (2.6f, 4.1f * s);
+                            g.setColour (colour::text);
+                            g.fillEllipse (xp - prR, yp - prR, prR * 2.0f, prR * 2.0f);
+                            g.setColour (field);
+                            g.drawEllipse (xp - prR, yp - prR, prR * 2.0f, prR * 2.0f, std::max (1.0f, 1.5f * s));
+                        }
+                    }
+                }
+
+                // Single draggable cutoff node (clamped vertically to plot bounds so it stays visible & grabbable)
+                const auto atFc = presenter.bypassed
+                    ? FilterResponsePoint { 0.0, 0.0, fc }
+                    : EffectEditor::computeFilterResponse (fc, reqCutoff,
+                                                           presenter.paramValue (kFilterResonanceIdx),
+                                                           presenter.paramValue (kFilterSteepIdx) >= 0.5f,
+                                                           presenter.paramValue (kFilterMixIdx),
+                                                           presenter.effectiveSampleRate());
+                const float nodeY = std::clamp (dbToYUnclamped (wetOnly ? atFc.wetDb : atFc.outDb, plot), Y, bottom);
+
+                const float haloR = std::max (7.5f, 13.0f * s);
+                const float ringR = std::max (4.8f, 8.3f * s);
+                const float coreR = std::max (2.0f, 3.3f * s);
+                g.setColour (field.interpolatedWith (cyanCol, 0.20f));
+                g.fillEllipse (fcx - haloR, nodeY - haloR, haloR * 2.0f, haloR * 2.0f);
+                g.setColour (cyanCol);
+                g.fillEllipse (fcx - ringR, nodeY - ringR, ringR * 2.0f, ringR * 2.0f);
+                g.setColour (field);
+                g.drawEllipse (fcx - ringR, nodeY - ringR, ringR * 2.0f, ringR * 2.0f, std::max (1.2f, 2.0f * s));
+                g.fillEllipse (fcx - coreR, nodeY - coreR, coreR * 2.0f, coreR * 2.0f);
+
+                // Nearby cutoff frequency badge (mirrors left/right at boundaries and vertically clear of node)
+                const float tagW = std::max (56.0f, 102.0f * sx);
+                const float tagH = std::max (16.0f, 24.0f * sy);
+                const float marginX = 12.0f * sx;
+                float tagX = (fcx > X + tagW + marginX + 4.0f * sx) ? (fcx - tagW - marginX) : (fcx + marginX);
+                tagX = std::clamp (tagX, X + 4.0f * sx, plot.getRight() - tagW - 4.0f * sx);
+                const float tagY = (nodeY > Y + 91.0f * sy) ? (Y + 10.0f * sy) : (bottom - tagH - 14.0f * sy);
+                const juce::Rectangle<float> tagRect (tagX, tagY, tagW, tagH);
+                const float tagRad = std::clamp (6.0f * s, 3.0f, 10.0f);
+
+                g.setColour (field.interpolatedWith (cyanCol, 0.11f));
+                g.fillRoundedRectangle (tagRect, tagRad);
+                g.setColour (field.interpolatedWith (cyanCol, 0.50f));
+                g.drawRoundedRectangle (tagRect.reduced (0.5f), tagRad, 1.0f);
+
+                g.setColour (cyanCol.interpolatedWith (colour::text, 0.34f));
+                g.setFont (monoFont (std::clamp (12.3f * s, 8.0f, 17.5f)));
+                g.drawFittedText (EffectEditor::formatFilterFrequency (fc), tagRect.reduced (4.0f * s, 0.0f).toNearestInt(),
+                                  juce::Justification::centred, 1, 0.72f);
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            void mouseMove (const juce::MouseEvent& ev) override
+            {
+                if (presenter.graphDragging)
+                    return;
+                const auto plot = plotBounds();
+                if (plot.contains (ev.position))
+                {
+                    const double nx = std::clamp (static_cast<double> (ev.position.x - plot.getX()) / std::max (1.0, static_cast<double> (plot.getWidth())), 0.0, 1.0);
+                    presenter.setHoverProbeHz (EffectEditor::filterNormXToHz (nx));
+                }
+                else
+                {
+                    presenter.setHoverProbeHz (std::nullopt);
+                }
+            }
+
+            void mouseExit (const juce::MouseEvent&) override
+            {
+                if (! presenter.graphDragging)
+                    presenter.setHoverProbeHz (std::nullopt);
+            }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                if (! ev.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                const auto plot = plotBounds();
+                const float nx = std::clamp ((ev.position.x - plot.getX()) / std::max (1.0f, plot.getWidth()), 0.0f, 1.0f);
+                const float ny = std::clamp ((ev.position.y - plot.getY()) / std::max (1.0f, plot.getHeight()), 0.0f, 1.0f);
+                presenter.beginGraphDrag (nx, ny, ev.mods.isShiftDown());
+            }
+
+            void mouseDrag (const juce::MouseEvent& ev) override
+            {
+                if (! presenter.graphDragging)
+                    return;
+                const auto plot = plotBounds();
+                const float nx = (ev.position.x - plot.getX()) / std::max (1.0f, plot.getWidth());
+                const float ny = (ev.position.y - plot.getY()) / std::max (1.0f, plot.getHeight());
+                presenter.updateGraphDrag (nx, ny);
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (presenter.graphDragging)
+                    presenter.endGraphDrag (false);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey && presenter.graphDragging)
+                {
+                    presenter.endGraphDrag (true);
+                    return true;
+                }
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::leftKey)  { presenter.stepParamByKey (kFilterCutoffIdx, -1, fine); return true; }
+                if (k == juce::KeyPress::rightKey) { presenter.stepParamByKey (kFilterCutoffIdx, +1, fine); return true; }
+                if (k == juce::KeyPress::upKey)    { presenter.stepParamByKey (kFilterResonanceIdx, +1, fine); return true; }
+                if (k == juce::KeyPress::downKey)  { presenter.stepParamByKey (kFilterResonanceIdx, -1, fine); return true; }
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    if (presenter.readouts[kFilterCutoffIdx] != nullptr)
+                        presenter.readouts[kFilterCutoffIdx]->activateEditor();
+                    return true;
+                }
+                if (k == juce::KeyPress::deleteKey)
+                {
+                    presenter.resetParamToDefault (kFilterCutoffIdx);
+                    presenter.resetParamToDefault (kFilterResonanceIdx);
+                    return true;
+                }
+                return false;
+            }
+
+            FilterPresenter& presenter;
+
+            mutable bool gridCacheValid = false;
+            mutable juce::Rectangle<float> cachedGridPlot {};
+            mutable bool cachedGridCompact = false;
+            mutable juce::Path majorGridPath, minorGridPath, zeroLinePath;
+
+            mutable bool curveCacheValid = false;
+            mutable double cachedCutoff = -1.0, cachedReso = -1.0, cachedMix = -1.0, cachedSr = -1.0;
+            mutable double cachedEffectiveCutoff = 20000.0;
+            mutable bool cachedSteep = false, cachedBypassed = false;
+            mutable float cachedCurveScale = -1.0f;
+            mutable juce::Rectangle<float> cachedCurvePlot {};
+            mutable juce::Path outputLinePath, outputFillPath, wetLinePath, wetFillPath, wetDashedPath, guideDashedPath;
+        };
+
+        explicit FilterPresenter (EffectEditor& o) : owner (o), knobLnf (*this)
+        {
+            const float startRad = juce::degreesToRadians (221.0f);
+            const float endRad   = juce::degreesToRadians (499.0f);
+
+            for (int i = 0; i < 4 && i < owner.cells.size(); ++i)
+            {
+                auto* c = owner.cells[i];
+                c->filterHostMode = true;
+                if (i == kFilterSteepIdx)
+                {
+                    // Replaced by two mutually exclusive 12 / 24 dB/oct buttons
+                    c->setVisible (false);
+                    continue;
+                }
+                c->knob.setRotaryParameters (startRad, endRad, true);
+                c->knob.getProperties().set ("filterParamIndex", i);
+                c->knob.getProperties().set ("filterArcRatio", 37.0 / 98.0);
+                c->knob.setLookAndFeel (&knobLnf);
+                c->knob.setWantsKeyboardFocus (true);
+            }
+
+            viewTabs[0] = std::make_unique<ViewTabButton> (*this, 0, "Output", "Show combined dry/wet output frequency response");
+            viewTabs[1] = std::make_unique<ViewTabButton> (*this, 1, "Wet",    "Isolate wet filter response visually (display only)");
+            viewTabs[2] = std::make_unique<ViewTabButton> (*this, 2, "Both",   "Overlay solid output and dashed wet filter curves (display only)");
+            for (auto& tab : viewTabs)
+                owner.addAndMakeVisible (*tab);
+
+            graph = std::make_unique<FilterGraph> (*this);
+            owner.addAndMakeVisible (*graph);
+
+            slopeBtns[0] = std::make_unique<SlopeOptionButton> (*this, false);
+            slopeBtns[1] = std::make_unique<SlopeOptionButton> (*this, true);
+            owner.addAndMakeVisible (*slopeBtns[0]);
+            owner.addAndMakeVisible (*slopeBtns[1]);
+
+            for (int idx : { kFilterCutoffIdx, kFilterResonanceIdx, kFilterMixIdx })
+            {
+                readouts[static_cast<size_t> (idx)] = std::make_unique<ValueReadout> (*this, idx);
+                owner.addAndMakeVisible (*readouts[static_cast<size_t> (idx)]);
+            }
+
+            // Explicit accessible tab order: View tabs -> Graph -> Cutoff -> Resonance -> Slope 12/24 -> Mix
+            viewTabs[0]->setExplicitFocusOrder (10);
+            viewTabs[1]->setExplicitFocusOrder (11);
+            viewTabs[2]->setExplicitFocusOrder (12);
+            graph->setExplicitFocusOrder (13);
+            if (owner.cells.size() >= 4)
+            {
+                owner.cells[kFilterCutoffIdx]->knob.setExplicitFocusOrder (14);
+                readouts[kFilterCutoffIdx]->setExplicitFocusOrder (15);
+                owner.cells[kFilterResonanceIdx]->knob.setExplicitFocusOrder (16);
+                readouts[kFilterResonanceIdx]->setExplicitFocusOrder (17);
+                slopeBtns[0]->setExplicitFocusOrder (18);
+                slopeBtns[1]->setExplicitFocusOrder (19);
+                owner.cells[kFilterMixIdx]->knob.setExplicitFocusOrder (20);
+                readouts[kFilterMixIdx]->setExplicitFocusOrder (21);
+            }
+        }
+
+        ~FilterPresenter()
+        {
+            for (auto* c : owner.cells)
+                c->knob.setLookAndFeel (nullptr);
+        }
+
+        [[nodiscard]] double effectiveSampleRate() const noexcept
+        {
+            if (previewSampleRateOverride.has_value() && std::isfinite (*previewSampleRateOverride) && *previewSampleRateOverride > 100.0)
+                return *previewSampleRateOverride;
+            const double sr = owner.studio.player().sampleRateInUse();
+            return (std::isfinite (sr) && sr > 100.0) ? sr : 48000.0;
+        }
+
+        [[nodiscard]] juce::Colour semanticColourForParam (int paramIdx) const noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            if (paramIdx == kFilterCutoffIdx)
+                return filterCyanColour (false);
+            if (paramIdx == kFilterMixIdx)
+                return filterMintColour (false);
+            return colour::accent; // Resonance & Slope
+        }
+
+        [[nodiscard]] float paramValue (int paramIdx) const noexcept
+        {
+            if (paramIdx == kFilterSteepIdx && kFilterSteepIdx < owner.cells.size())
+                return owner.cells[kFilterSteepIdx]->toggle.getToggleState() ? 1.0f : 0.0f;
+            if (paramIdx >= 0 && paramIdx < owner.cells.size())
+                return static_cast<float> (owner.cells[paramIdx]->knob.getValue());
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::filter);
+            if (paramIdx >= 0 && paramIdx < static_cast<int> (specs.size()))
+                return owner.readParam (specs[static_cast<size_t> (paramIdx)].id, specs[static_cast<size_t> (paramIdx)].defaultValue);
+            return 0.0f;
+        }
+
+        [[nodiscard]] juce::Rectangle<int> responsePanelBounds() const noexcept
+        {
+            const auto b = owner.getLocalBounds();
+            const float sx = static_cast<float> (b.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (b.getHeight()) / 508.0f;
+            return { b.getX() + juce::roundToInt (16.0f * sx),
+                     b.getY() + juce::roundToInt (79.0f * sy),
+                     std::max (40, juce::roundToInt (928.0f * sx)),
+                     std::max (40, juce::roundToInt (251.0f * sy)) };
+        }
+
+        void setViewMode (int next)
+        {
+            const int clamped = std::clamp (next, 0, 2);
+            if (viewMode == clamped)
+                return;
+            viewMode = clamped;
+            for (auto& tab : viewTabs)
+                if (tab != nullptr)
+                    tab->repaint();
+            if (graph != nullptr)
+                graph->repaint();
+            owner.repaint (responsePanelBounds());
+        }
+
+        void setHoverProbeHz (std::optional<double> freqHz)
+        {
+            if (freqHz.has_value())
+                freqHz = std::clamp (*freqHz, 20.0, 20000.0);
+            const bool same = (! hoverProbeHz.has_value() && ! freqHz.has_value())
+                           || (hoverProbeHz.has_value() && freqHz.has_value() && std::abs (*hoverProbeHz - *freqHz) < 0.05);
+            if (same)
+                return;
+            hoverProbeHz = freqHz;
+            if (graph != nullptr)
+                graph->repaint();
+            owner.repaint (responsePanelBounds());
+        }
+
+        void setSlope (bool steep24)
+        {
+            const bool curSteep = paramValue (kFilterSteepIdx) >= 0.5f;
+            if (curSteep == steep24)
+                return; // Selecting an already-active slope is a strict no-op
+            const float nextVal = steep24 ? 1.0f : 0.0f;
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "steep", true);
+            if (auto* e = owner.effect())
+                e->params["steep"] = nextVal;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "steep", false);
+        }
+
+        void refreshFromModel()
+        {
+            const auto* e = owner.studio.project().findEffect (owner.effectId);
+            bypassed = (e != nullptr && e->bypassed);
+            for (int idx : { kFilterCutoffIdx, kFilterResonanceIdx, kFilterMixIdx })
+                if (readouts[static_cast<size_t> (idx)] != nullptr)
+                    readouts[static_cast<size_t> (idx)]->setText (EffectEditor::formatFilterParamValue (idx, paramValue (idx)));
+            for (auto& sb : slopeBtns)
+                if (sb != nullptr)
+                    sb->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateCurveCache();
+                graph->repaint();
+            }
+            owner.repaint (responsePanelBounds());
+        }
+
+        void lookAndFeelChanged()
+        {
+            for (int idx : { kFilterCutoffIdx, kFilterResonanceIdx, kFilterMixIdx })
+                if (idx < owner.cells.size())
+                    owner.cells[idx]->knob.setLookAndFeel (&knobLnf);
+            for (auto& tab : viewTabs)
+                if (tab != nullptr) tab->repaint();
+            for (auto& sb : slopeBtns)
+                if (sb != nullptr) sb->repaint();
+            for (auto& ro : readouts)
+                if (ro != nullptr) ro->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateAllCaches();
+                graph->repaint();
+            }
+        }
+
+        void onTimerSync()
+        {
+            // Never overwrite a live graph drag or knob drag!
+            if (graphDragging)
+                return;
+
+            bool anyChanged = false;
+            if (const auto ch = owner.channel(); ch >= 0)
+            {
+                for (auto* c : owner.cells)
+                {
+                    if (c->index != kFilterSteepIdx && c->knob.isMouseButtonDown())
+                        continue;
+                    if (const auto v = owner.studio.automatedValue (model::AutomationTarget::effectParam, ch, owner.effectId, c->spec.id))
+                    {
+                        const float cur = (c->index == kFilterSteepIdx)
+                            ? (c->toggle.getToggleState() ? 1.0f : 0.0f)
+                            : static_cast<float> (c->knob.getValue());
+                        if (std::abs (cur - *v) > 1.0e-5f)
+                        {
+                            c->setValue (*v);
+                            if (c->index != kFilterSteepIdx && readouts[static_cast<size_t> (c->index)] != nullptr)
+                                readouts[static_cast<size_t> (c->index)]->setText (EffectEditor::formatFilterParamValue (c->index, *v));
+                            anyChanged = true;
+                        }
+                    }
+                }
+            }
+
+            const double sr = effectiveSampleRate();
+            if (std::abs (sr - lastObservedSr) > 0.5)
+            {
+                lastObservedSr = sr;
+                anyChanged = true;
+            }
+            const auto* e = owner.studio.project().findEffect (owner.effectId);
+            const bool curByp = (e != nullptr && e->bypassed);
+            if (curByp != bypassed)
+            {
+                bypassed = curByp;
+                anyChanged = true;
+            }
+
+            if (anyChanged)
+            {
+                for (auto& sb : slopeBtns)
+                    if (sb != nullptr) sb->repaint();
+                if (graph != nullptr)
+                {
+                    graph->invalidateCurveCache();
+                    graph->repaint();
+                }
+                owner.repaint (responsePanelBounds());
+            }
+        }
+
+        bool commitValueText (int paramIdx, const juce::String& rawText)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::filter);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return false;
+            double parsed = 0.0;
+            if (! parseFilterNumeric (rawText, paramIdx, parsed))
+                return false;
+            if (paramIdx == kFilterSteepIdx)
+            {
+                setSlope (parsed >= 0.5);
+                return true;
+            }
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float clamped = std::clamp (static_cast<float> (parsed), sp.min, sp.max);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = clamped;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+            return true;
+        }
+
+        void resetParamToDefault (int paramIdx)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::filter);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = sp.defaultValue;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void setParamBoundary (int paramIdx, bool toMax)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::filter);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float target = toMax ? sp.max : sp.min;
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = target;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void stepParamByKey (int paramIdx, int dir, bool fine)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::filter);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            if (paramIdx == kFilterSteepIdx)
+            {
+                setSlope (dir > 0);
+                return;
+            }
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float cur = paramValue (paramIdx);
+            float inc = 0.01f;
+            if (paramIdx == kFilterCutoffIdx)
+                inc = fine ? 1.0f : std::max (1.0f, std::round (cur * 0.02f));
+            else if (paramIdx == kFilterResonanceIdx)
+                inc = fine ? 0.001f : 0.01f;
+            else if (paramIdx == kFilterMixIdx)
+                inc = fine ? 0.01f : 0.05f;
+
+            const float next = std::clamp (cur + static_cast<float> (dir) * inc, sp.min, sp.max);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = next;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void beginGraphDrag (float normX, float normY, bool fine)
+        {
+            if (graphDragging)
+                return;
+            hoverProbeHz = std::nullopt;
+            dragStartCutoff = paramValue (kFilterCutoffIdx);
+            dragStartResonance = paramValue (kFilterResonanceIdx);
+            dragStartNormX = std::clamp (normX, 0.0f, 1.0f);
+            dragStartNormY = std::clamp (normY, 0.0f, 1.0f);
+            dragFine = fine;
+            dragCutoffGestureActive = false;
+            dragResoGestureActive = false;
+
+            const double sr = effectiveSampleRate();
+            const double effFc = std::clamp (static_cast<double> (dragStartCutoff), 20.0, std::max (20.0, sr * 0.45));
+            const double nodeNormX = EffectEditor::filterHzToNormX (effFc);
+            const double plotW = (graph != nullptr) ? std::max (1.0, static_cast<double> (graph->plotBounds().getWidth())) : 838.0;
+            dragStartedOnNode = (std::abs (static_cast<double> (dragStartNormX) - nodeNormX) * plotW) < 14.0;
+            dragClickFreq = EffectEditor::filterNormXToHz (dragStartNormX);
+            graphDragging = true;
+
+            // Single undo checkpoint for the entire gesture
+            owner.studio.checkpoint();
+
+            // Down on an empty part of the plot immediately sets cutoff (never jumps Q!)
+            if (! dragStartedOnNode && ! dragFine)
+            {
+                const float nextCutoff = std::clamp (static_cast<float> (dragClickFreq), 20.0f, 20000.0f);
+                if (std::abs (nextCutoff - dragStartCutoff) > 1.0e-4f)
+                {
+                    dragCutoffGestureActive = true;
+                    owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "cutoff", true);
+                    owner.edit ([nextCutoff] (model::Effect& e) { e.params["cutoff"] = nextCutoff; }, false);
+                }
+            }
+        }
+
+        void updateGraphDrag (float normX, float normY)
+        {
+            if (! graphDragging)
+                return;
+            const double fineScale = dragFine ? 0.2 : 1.0;
+            const double dx = static_cast<double> (normX - dragStartNormX);
+            const double dy = static_cast<double> (dragStartNormY - normY); // Upward increases Q
+
+            const double baseFreq = (dragStartedOnNode || dragFine)
+                ? static_cast<double> (dragStartCutoff)
+                : dragClickFreq;
+            const float nextCutoff = std::clamp (static_cast<float> (baseFreq * std::pow (1000.0, dx * fineScale)), 20.0f, 20000.0f);
+
+            const bool vertMoved = std::abs (dy) > 0.008;
+            const float nextReso = vertMoved
+                ? std::clamp (static_cast<float> (static_cast<double> (dragStartResonance) * std::pow (20.0, dy * fineScale * 1.7)), 0.5f, 10.0f)
+                : dragStartResonance;
+
+            const int ch = owner.channel();
+            const bool cutoffDiffers = std::abs (nextCutoff - dragStartCutoff) > 1.0e-4f;
+            const bool resoDiffers = vertMoved && std::abs (nextReso - dragStartResonance) > 1.0e-5f;
+
+            if (cutoffDiffers && ! dragCutoffGestureActive)
+            {
+                dragCutoffGestureActive = true;
+                owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "cutoff", true);
+            }
+            if (resoDiffers && ! dragResoGestureActive)
+            {
+                dragResoGestureActive = true;
+                owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "resonance", true);
+            }
+
+            const bool writeCutoff = dragCutoffGestureActive;
+            const bool writeReso = dragResoGestureActive;
+            if (writeCutoff || writeReso)
+            {
+                owner.edit ([writeCutoff, writeReso, nextCutoff, nextReso] (model::Effect& e)
+                {
+                    if (writeCutoff) e.params["cutoff"] = nextCutoff;
+                    if (writeReso)   e.params["resonance"] = nextReso;
+                }, false);
+            }
+        }
+
+        void endGraphDrag (bool cancel)
+        {
+            if (! graphDragging)
+                return;
+            const bool restoreCutoff = cancel && dragCutoffGestureActive;
+            const bool restoreReso = cancel && dragResoGestureActive;
+            const float oldCutoff = dragStartCutoff;
+            const float oldReso = dragStartResonance;
+            const bool endCutoff = dragCutoffGestureActive;
+            const bool endReso = dragResoGestureActive;
+
+            graphDragging = false;
+            dragCutoffGestureActive = false;
+            dragResoGestureActive = false;
+
+            if (restoreCutoff || restoreReso)
+            {
+                owner.edit ([restoreCutoff, restoreReso, oldCutoff, oldReso] (model::Effect& e)
+                {
+                    if (restoreCutoff) e.params["cutoff"] = oldCutoff;
+                    if (restoreReso)   e.params["resonance"] = oldReso;
+                }, false);
+            }
+            const int ch = owner.channel();
+            if (endCutoff)
+                owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "cutoff", false);
+            if (endReso)
+                owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "resonance", false);
+        }
+
+        void layout (juce::Rectangle<int> bounds, float /*scale*/)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * sx),
+                         bounds.getY() + juce::roundToInt (y * sy),
+                         std::max (14, juce::roundToInt (w * sx)),
+                         std::max (14, juce::roundToInt (h * sy)) };
+            };
+            auto sqCentered = [&] (float cx, float cy, float size) -> juce::Rectangle<int>
+            {
+                const int d = std::max (28, juce::roundToInt (size * std::min (sx, sy)));
+                return juce::Rectangle<int> (d, d).withCentre ({ bounds.getX() + juce::roundToInt (cx * sx),
+                                                                 bounds.getY() + juce::roundToInt (cy * sy) });
+            };
+
+            // Upper response panel tabs & plot well
+            viewTabs[0]->setBounds (rx (735.0f, 87.0f, 70.0f, 28.0f));
+            viewTabs[1]->setBounds (rx (810.0f, 87.0f, 56.0f, 28.0f));
+            viewTabs[2]->setBounds (rx (871.0f, 87.0f, 58.0f, 28.0f));
+            graph->setBounds       (rx ( 28.0f, 122.0f, 904.0f, 197.0f));
+
+            // Lower deck rotary knobs (centered at x = cardLeft + 56, y = 396; arcR = 37 inside 98x98)
+            if (owner.cells.size() >= 4)
+            {
+                owner.cells[kFilterCutoffIdx]->setBounds    (sqCentered ( 72.0f, 396.0f, 98.0f));
+                owner.cells[kFilterResonanceIdx]->setBounds (sqCentered (314.0f, 396.0f, 98.0f));
+                owner.cells[kFilterMixIdx]->setBounds       (sqCentered (778.0f, 396.0f, 98.0f));
+            }
+
+            // Readout pills
+            readouts[kFilterCutoffIdx]->setBounds    (rx (127.0f, 382.0f, 107.0f, 31.0f));
+            readouts[kFilterResonanceIdx]->setBounds (rx (369.0f, 382.0f,  97.0f, 31.0f));
+            readouts[kFilterMixIdx]->setBounds       (rx (833.0f, 382.0f,  97.0f, 31.0f));
+
+            // Slope 12 / 24 dB/oct buttons
+            slopeBtns[0]->setBounds (rx (505.0f, 380.0f, 94.0f, 58.0f));
+            slopeBtns[1]->setBounds (rx (603.0f, 380.0f, 94.0f, 58.0f));
+        }
+
+        void paint (juce::Graphics& g, juce::Rectangle<int> bounds, float /*scale*/) const
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            const float s = std::min (sx, sy);
+            auto rf = [&] (float x, float y, float w, float h) -> juce::Rectangle<float>
+            {
+                return { bounds.getX() + x * sx, bounds.getY() + y * sy, w * sx, h * sy };
+            };
+
+            const auto& lk = currentLook();
+            const float cardRad = std::clamp ((static_cast<float> (lk.radius) + 3.0f) * s, 5.5f, 20.0f);
+            const auto hairCol = filterSectionHairline();
+            auto drawCard = [&] (juce::Rectangle<float> r)
+            {
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (r, cardRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (r.reduced (0.5f), cardRad, 1.0f);
+            };
+
+            // Upper response panel card (16, 79, 928 x 251)
+            drawCard (rf (16.0f, 79.0f, 928.0f, 251.0f));
+
+            // Lower four control cards (y = 340, h = 116)
+            drawCard (rf ( 16.0f, 340.0f, 232.0f, 116.0f)); // Cutoff
+            drawCard (rf (258.0f, 340.0f, 222.0f, 116.0f)); // Resonance
+            drawCard (rf (490.0f, 340.0f, 222.0f, 116.0f)); // Slope
+            drawCard (rf (722.0f, 340.0f, 222.0f, 116.0f)); // Mix
+
+            const auto signalCol = filterSignalColour (bypassed);
+            const auto cyanCol   = filterCyanColour (bypassed);
+
+            // ---------------- UPPER PANEL HEADER ----------------
+            // Section title: FREQUENCY RESPONSE
+            {
+                auto titleFont = font (std::clamp (11.8f * s, 8.0f, 16.5f), Weight::semibold);
+                titleFont.setExtraKerningFactor (0.06f);
+                g.setFont (titleFont);
+                g.setColour (colour::textDim.interpolatedWith (colour::text, 0.60f));
+                g.drawText ("FREQUENCY RESPONSE", rf (33.0f, 90.0f, 184.0f, 22.0f), juce::Justification::centredLeft, true);
+            }
+
+            // Trace key legend (x = 224..410)
+            {
+                auto drawLegend = [&] (float lx, juce::Colour col, const juce::String& lbl, bool dashed)
+                {
+                    const float x0 = bounds.getX() + lx * sx;
+                    const float ly = bounds.getY() + 101.0f * sy;
+                    const float lineW = 20.0f * sx;
+                    if (dashed)
+                    {
+                        const float dash[2] { std::max (2.5f, 4.0f * s), std::max (2.5f, 4.0f * s) };
+                        juce::Path p;
+                        p.startNewSubPath (x0, ly);
+                        p.lineTo (x0 + lineW, ly);
+                        juce::Path sp;
+                        juce::PathStrokeType (std::max (1.5f, 2.3f * s)).createDashedStroke (sp, p, dash, 2);
+                        g.setColour (col);
+                        g.fillPath (sp);
+                    }
+                    else
+                    {
+                        g.setColour (col);
+                        g.drawLine (x0, ly, x0 + lineW, ly, std::max (1.5f, 2.3f * s));
+                    }
+                    g.setColour (colour::text);
+                    g.setFont (font (std::clamp (12.0f * s, 8.0f, 16.5f), Weight::semibold));
+                    g.drawText (lbl, juce::Rectangle<float> (x0 + lineW + 6.0f * sx, bounds.getY() + 90.0f * sy, 66.0f * sx, 22.0f * sy),
+                                juce::Justification::centredLeft, true);
+                };
+
+                if (bypassed)
+                {
+                    drawLegend (224.0f, colour::textDim, "Bypass", false);
+                }
+                else
+                {
+                    if (viewMode != 1)
+                        drawLegend (224.0f, signalCol, "Output", false);
+                    if (viewMode != 0)
+                        drawLegend (viewMode == 2 ? 309.0f : 224.0f, cyanCol, "Wet", viewMode == 2);
+                }
+            }
+
+            // Probe / At cutoff numeric readout (x = 435..700)
+            {
+                const double reqCutoff = paramValue (kFilterCutoffIdx);
+                const double sr = effectiveSampleRate();
+                const double fc = std::clamp (reqCutoff, 20.0, std::max (20.0, sr * 0.45));
+                const bool isProbe = hoverProbeHz.has_value() && ! graphDragging;
+                const double fq = isProbe ? *hoverProbeHz : fc;
+                const auto resp = bypassed
+                    ? FilterResponsePoint { 0.0, 0.0, fc }
+                    : EffectEditor::computeFilterResponse (fq, reqCutoff,
+                                                           paramValue (kFilterResonanceIdx),
+                                                           paramValue (kFilterSteepIdx) >= 0.5f,
+                                                           paramValue (kFilterMixIdx), sr);
+                const double shownDb = bypassed ? 0.0 : (viewMode == 1 ? resp.wetDb : resp.outDb);
+
+                if (s >= 0.60f)
+                {
+                    const juce::String modeLabel = isProbe
+                        ? "Probe"
+                        : ((reqCutoff > fc + 0.5) ? "Eff. cutoff" : "At cutoff");
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (12.0f * s, 8.0f, 16.5f), Weight::medium));
+                    g.drawText (modeLabel, rf (435.0f, 90.0f, 92.0f, 22.0f), juce::Justification::centredLeft, true);
+                }
+
+                g.setColour (colour::text);
+                g.setFont (monoFont (std::clamp (13.0f * s, 8.5f, 18.0f)));
+                g.drawFittedText (EffectEditor::formatFilterFrequency (fq), rf (516.0f, 90.0f, 85.0f, 22.0f).toNearestInt(),
+                                  juce::Justification::centredRight, 1, 0.72f);
+
+                g.setColour (viewMode == 1 ? cyanCol : signalCol);
+                g.setFont (monoFont (std::clamp (13.0f * s, 8.5f, 18.0f)));
+                g.drawFittedText (EffectEditor::formatFilterGainDb (shownDb), rf (612.0f, 90.0f, 88.0f, 22.0f).toNearestInt(),
+                                  juce::Justification::centredRight, 1, 0.72f);
+            }
+
+            // Vertical hairline separator before view tabs (x = 719, y = 92..111)
+            g.setColour (hairCol);
+            g.drawLine (bounds.getX() + 719.0f * sx, bounds.getY() + 92.0f * sy,
+                        bounds.getX() + 719.0f * sx, bounds.getY() + 111.0f * sy, 1.0f);
+
+            // ---------------- LOWER DECK LABELS & LIMITS ----------------
+            auto drawKnobCardText = [&] (float left, float cardW, const char* title, const char* lowLbl, const char* highLbl)
+            {
+                const float px = left + 111.0f;
+                const float pw = cardW - 125.0f;
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp (14.0f * s, 9.0f, 20.0f), Weight::semibold));
+                g.drawText (title, rf (px, 357.0f, pw, 20.0f), juce::Justification::centredLeft, true);
+
+                if (s >= 0.58f)
+                {
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (11.3f * s, 7.5f, 15.5f), Weight::medium));
+                    g.drawText (lowLbl,  rf (px, 420.0f, pw * 0.55f, 18.0f), juce::Justification::centredLeft, true);
+                    g.drawText (highLbl, rf (px + pw * 0.45f, 420.0f, pw * 0.55f, 18.0f), juce::Justification::centredRight, true);
+                }
+            };
+
+            drawKnobCardText ( 16.0f, 232.0f, "Cutoff",    "20 Hz", "20 kHz");
+            drawKnobCardText (258.0f, 222.0f, "Resonance", "0.50",  "10.00");
+            drawKnobCardText (722.0f, 222.0f, "Mix",       "Dry",   "Wet");
+
+            // Slope card header ("Slope" left, "dB/oct" right)
+            g.setColour (colour::text);
+            g.setFont (font (std::clamp (14.0f * s, 9.0f, 20.0f), Weight::semibold));
+            g.drawText ("Slope", rf (506.0f, 353.0f, 100.0f, 20.0f), juce::Justification::centredLeft, true);
+            g.setColour (colour::textDim);
+            g.setFont (monoFont (std::clamp (11.7f * s, 7.5f, 16.0f)));
+            g.drawText ("dB/oct", rf (612.0f, 353.0f, 84.0f, 20.0f), juce::Justification::centredRight, true);
+        }
+
+        EffectEditor& owner;
+        KnobLnf knobLnf;
+        std::array<std::unique_ptr<ViewTabButton>, 3> viewTabs;
+        std::unique_ptr<FilterGraph> graph;
+        std::array<std::unique_ptr<SlopeOptionButton>, 2> slopeBtns;
+        std::array<std::unique_ptr<ValueReadout>, 4> readouts; // slots 0, 1, 3 used
+
+        int viewMode = 0; // 0 = Output, 1 = Wet, 2 = Both
+        bool bypassed = false;
+        std::optional<double> hoverProbeHz;
+        std::optional<double> previewSampleRateOverride;
+        double lastObservedSr = 48000.0;
+
+        bool graphDragging = false;
+        bool dragStartedOnNode = false;
+        bool dragFine = false;
+        bool dragCutoffGestureActive = false;
+        bool dragResoGestureActive = false;
+        float dragStartCutoff = 20000.0f;
+        float dragStartResonance = 0.7071f;
+        float dragStartNormX = 0.5f;
+        float dragStartNormY = 0.5f;
+        double dragClickFreq = 1000.0;
+    };
+
     // ---------------------------------------------------------------------------------
     EffectEditor::EffectEditor (Studio& s, model::Id id) : studio (s), effectId (id), fxType (dsp::EffectType::eq)
     {
@@ -1820,6 +3617,8 @@ namespace ms::app
 
         if (fxType == dsp::EffectType::gate)
             gatePresenter = std::make_unique<GatePresenter> (*this);
+        else if (fxType == dsp::EffectType::filter)
+            filterPresenter = std::make_unique<FilterPresenter> (*this);
 
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
                     || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper
@@ -1832,7 +3631,7 @@ namespace ms::app
 
         studio.addListener (this);
         refresh();
-        if (hasReduction)
+        if (hasReduction || filterPresenter != nullptr)
             startTimerHz (30);
     }
 
@@ -1841,6 +3640,7 @@ namespace ms::app
         stopTimer();
         studio.removeListener (this);
         gatePresenter.reset();
+        filterPresenter.reset();
     }
 
     namespace
@@ -2206,6 +4006,8 @@ namespace ms::app
     {
         if (gatePresenter != nullptr)
             gatePresenter->lookAndFeelChanged();
+        if (filterPresenter != nullptr)
+            filterPresenter->lookAndFeelChanged();
         repaint();
     }
 
@@ -2331,6 +4133,155 @@ namespace ms::app
         return juce::String (value, value < 10.0 ? 1 : 0) + " ms";
     }
 
+    // ---------------------------------------------------------------------- Mr Low-pass filter v5.1 public helpers
+    void EffectEditor::setFilterViewMode (int modeIndex)
+    {
+        if (filterPresenter != nullptr)
+            filterPresenter->setViewMode (modeIndex);
+    }
+
+    int EffectEditor::filterViewMode() const noexcept
+    {
+        return filterPresenter != nullptr ? filterPresenter->viewMode : 0;
+    }
+
+    void EffectEditor::setFilterSlope (bool steep24)
+    {
+        if (filterPresenter != nullptr)
+            filterPresenter->setSlope (steep24);
+    }
+
+    bool EffectEditor::commitFilterValueText (int paramIndex, const juce::String& text)
+    {
+        return filterPresenter != nullptr && filterPresenter->commitValueText (paramIndex, text);
+    }
+
+    void EffectEditor::setFilterHoverProbeHz (std::optional<double> freqHz)
+    {
+        if (filterPresenter != nullptr)
+            filterPresenter->setHoverProbeHz (freqHz);
+    }
+
+    std::optional<double> EffectEditor::filterHoverProbeHz() const noexcept
+    {
+        return filterPresenter != nullptr ? filterPresenter->hoverProbeHz : std::nullopt;
+    }
+
+    void EffectEditor::beginFilterGraphDrag (float normX, float normY, bool fine)
+    {
+        if (filterPresenter != nullptr)
+            filterPresenter->beginGraphDrag (normX, normY, fine);
+    }
+
+    void EffectEditor::updateFilterGraphDrag (float normX, float normY)
+    {
+        if (filterPresenter != nullptr)
+            filterPresenter->updateGraphDrag (normX, normY);
+    }
+
+    void EffectEditor::endFilterGraphDrag (bool cancel)
+    {
+        if (filterPresenter != nullptr)
+            filterPresenter->endGraphDrag (cancel);
+    }
+
+    bool EffectEditor::isFilterGraphDragging() const noexcept
+    {
+        return filterPresenter != nullptr && filterPresenter->graphDragging;
+    }
+
+    void EffectEditor::setFilterPreviewSampleRate (std::optional<double> sampleRateHz)
+    {
+        if (filterPresenter == nullptr)
+            return;
+        filterPresenter->previewSampleRateOverride = sampleRateHz;
+        filterPresenter->lastObservedSr = filterPresenter->effectiveSampleRate();
+        if (filterPresenter->graph != nullptr)
+        {
+            filterPresenter->graph->invalidateCurveCache();
+            filterPresenter->graph->repaint();
+        }
+        repaint (filterPresenter->responsePanelBounds());
+    }
+
+    double EffectEditor::filterEffectiveSampleRate() const noexcept
+    {
+        return filterPresenter != nullptr ? filterPresenter->effectiveSampleRate() : 48000.0;
+    }
+
+    EffectEditor::FilterResponsePoint EffectEditor::computeFilterResponse (
+        double freqHz, double cutoffHz, double resonance, bool steep24, double mix, double sampleRate) noexcept
+    {
+        const double fs = (std::isfinite (sampleRate) && sampleRate > 100.0) ? sampleRate : 48000.0;
+        const double nyquistSafe = fs * 0.45;
+        const double fc = std::clamp (std::isfinite (cutoffHz) ? cutoffHz : 20000.0, 20.0, std::max (20.0, nyquistSafe));
+        const double qTotal = std::clamp (std::isfinite (resonance) ? resonance : 0.7071, 0.5, 10.0);
+        const double qStage = steep24 ? std::sqrt (qTotal) : qTotal;
+        const double m = std::clamp (std::isfinite (mix) ? mix : 1.0, 0.0, 1.0);
+
+        const double w0 = 2.0 * std::numbers::pi * fc / fs;
+        const double c = std::cos (w0);
+        const double alpha = std::sin (w0) / (2.0 * qStage);
+        const double a0 = 1.0 + alpha;
+        const double b0 = ((1.0 - c) * 0.5) / a0;
+        const double b1 = (1.0 - c) / a0;
+        const double b2 = b0;
+        const double a1 = (-2.0 * c) / a0;
+        const double a2 = (1.0 - alpha) / a0;
+
+        const double f = std::clamp (std::isfinite (freqHz) ? freqHz : fc, 1.0, fs * 0.499999);
+        const double w = 2.0 * std::numbers::pi * f / fs;
+        const std::complex<double> z1 (std::cos (w), -std::sin (w));
+        const std::complex<double> z2 (std::cos (2.0 * w), -std::sin (2.0 * w));
+        const std::complex<double> num = b0 + b1 * z1 + b2 * z2;
+        const std::complex<double> den = 1.0 + a1 * z1 + a2 * z2;
+        const std::complex<double> h1 = num / den;
+        const std::complex<double> hWet = steep24 ? (h1 * h1) : h1;
+        const std::complex<double> hOut = std::complex<double> (1.0 - m, 0.0) + m * hWet;
+
+        auto toDb = [] (const std::complex<double>& h) noexcept -> double
+        {
+            return 20.0 * std::log10 (std::max (1.0e-18, std::abs (h)));
+        };
+        return { toDb (hWet), toDb (hOut), fc };
+    }
+
+    double EffectEditor::filterNormXToHz (double normX) noexcept
+    {
+        return 20.0 * std::pow (1000.0, std::clamp (normX, 0.0, 1.0));
+    }
+
+    double EffectEditor::filterHzToNormX (double hz) noexcept
+    {
+        return std::log10 (std::clamp (hz, 20.0, 20000.0) / 20.0) / 3.0;
+    }
+
+    juce::String EffectEditor::formatFilterFrequency (double hz)
+    {
+        if (hz >= 1000.0)
+            return juce::String (std::round (hz / 10.0) / 100.0, 2) + " kHz";
+        return juce::String (juce::roundToInt (hz)) + " Hz";
+    }
+
+    juce::String EffectEditor::formatFilterGainDb (double db)
+    {
+        if (! std::isfinite (db))
+            return "0.0 dB";
+        const juce::String sign = db > 0.049 ? "+" : (db < -0.049 ? filterUtf8Minus() : juce::String());
+        return sign + juce::String (std::abs (db), 1) + " dB";
+    }
+
+    juce::String EffectEditor::formatFilterParamValue (int paramIndex, double value)
+    {
+        if (paramIndex == kFilterCutoffIdx)
+            return formatFilterFrequency (value);
+        if (paramIndex == kFilterResonanceIdx)
+            return juce::String (value, 2);
+        if (paramIndex == kFilterSteepIdx)
+            return value >= 0.5 ? "24 dB/oct" : "12 dB/oct";
+        return juce::String (juce::roundToInt (value * 100.0)) + "%";
+    }
+
     void EffectEditor::edit (const std::function<void (model::Effect&)>& fn, bool checkpoint)
     {
         if (effect() == nullptr)
@@ -2359,6 +4310,8 @@ namespace ms::app
             chrome->refreshFromModel();
         if (gatePresenter != nullptr)
             gatePresenter->refreshFromModel();
+        if (filterPresenter != nullptr)
+            filterPresenter->refreshFromModel();
         repaint();
     }
 
@@ -2366,6 +4319,14 @@ namespace ms::app
 
     void EffectEditor::timerCallback()
     {
+        if (filterPresenter != nullptr)
+        {
+            filterPresenter->onTimerSync();
+            if (chrome != nullptr)
+                chrome->syncAutomatedValues();
+            return;
+        }
+
         if (const auto ch = channel(); ch >= 0)
             for (auto* c : cells)
                 if (const auto v = studio.automatedValue (model::AutomationTarget::effectParam, ch, effectId, c->spec.id))
@@ -3125,6 +5086,11 @@ namespace ms::app
             gatePresenter->paint (g, getLocalBounds(), uiScale);
             return;
         }
+        if (filterPresenter != nullptr)
+        {
+            filterPresenter->paint (g, getLocalBounds(), uiScale);
+            return;
+        }
 
         const auto upper = chrome->upperDeckArea (getLocalBounds(), uiScale).toFloat();
         paintVisualizationDeck (g, upper, uiScale);
@@ -3146,6 +5112,11 @@ namespace ms::app
         if (gatePresenter != nullptr)
         {
             gatePresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
+        if (filterPresenter != nullptr)
+        {
+            filterPresenter->layout (getLocalBounds(), uiScale);
             return;
         }
 
