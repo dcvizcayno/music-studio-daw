@@ -1200,6 +1200,7 @@ namespace ms::app
             case dsp::EffectType::mrTape:
             case dsp::EffectType::mrMachinist:
             case dsp::EffectType::mrBoss:
+            case dsp::EffectType::mrLovendor:
             case dsp::EffectType::mrAmp:
                 return tabler::Icon::tape;
 
@@ -1278,6 +1279,7 @@ namespace ms::app
             case dsp::EffectType::mrTape:
             case dsp::EffectType::mrMachinist:
             case dsp::EffectType::mrBoss:
+            case dsp::EffectType::mrLovendor:
             case dsp::EffectType::mrAmp:
                 return "Color";
 
@@ -1333,6 +1335,7 @@ namespace ms::app
             case dsp::EffectType::mrUtility:       return "Calibrated stereo utility";
             case dsp::EffectType::mrSpectralDelay: return "3-region multiband delay";
             case dsp::EffectType::mrGranular:      return "Live granular texture cloud";
+            case dsp::EffectType::mrLovendor:      return "Parallel DI color & bass harmonics";
             default:                               return dsp::describe (t);
         }
     }
@@ -1395,7 +1398,10 @@ namespace ms::app
         if (unit == "s")
             return juce::String (v, v < 10.0 ? 2 : 1) + " s";
         if (unit == "%")
-            return juce::String (juce::roundToInt (v * 100.0)) + "%";
+        {
+            const double pct = (s.max > 2.0f || s.min < -2.0f) ? v : (v * 100.0);
+            return juce::String (juce::roundToInt (pct)) + "%";
+        }
         if (unit == "Hz")
             return v >= 1000.0 ? juce::String (v / 1000.0, v >= 10000.0 ? 1 : 2) + " kHz"
                  : v < 10.0 ? juce::String (v, 2) + " Hz" : juce::String (juce::roundToInt (v)) + " Hz";

@@ -318,8 +318,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 47);
-    REQUIRE (effectsWithPresets == 47);
+    REQUIRE (allEffectTypes.size() == 48);
+    REQUIRE (effectsWithPresets == 48);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -328,10 +328,10 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 47/47 built-in effects covered: 853 shared (742 + 111 Mr. Vocal Studio) + 23 Studio EQ = 876 total.
-    REQUIRE (sharedTotal == 853);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 876);
-    REQUIRE (allGlobalIds.size() == 876);
+    // 48/48 built-in effects covered: 895 shared (853 + 42 Mr Lovendor) + 23 Studio EQ = 918 total.
+    REQUIRE (sharedTotal == 895);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 918);
+    REQUIRE (allGlobalIds.size() == 918);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -1078,4 +1078,70 @@ TEST_CASE ("Mr. Vocal Studio factory preset bank (111 presets) meets all invaria
     CHECK (vocalCount == 98);
     CHECK (instCount == 12);
     CHECK (findBuiltInPreset ("mrVocalStudioV83") != nullptr); // Small Bar Performance
+}
+
+TEST_CASE ("Mr Lovendor factory preset bank (42 presets) meets all invariants, group breakdown, ASCII hygiene and DSP equivalence",
+           "[dsp][presets][factoryBanks][lovendor]")
+{
+    static const std::vector<BankExpectation> lovendorBank {
+        { EffectType::mrLovendor, 42,
+          { { "Default", 2 }, { "Vocals", 10 }, { "Drums", 8 }, { "Bass", 6 },
+            { "Guitars", 6 }, { "Keys and synths", 6 }, { "Ensembles and buses", 4 } } },
+    };
+    verifyBanks (lovendorBank);
+    verifyRecallAndDspEquivalence (lovendorBank);
+
+    const auto& bank = builtInPresets (EffectType::mrLovendor);
+    const auto& specs = paramSpecs (EffectType::mrLovendor);
+    REQUIRE (bank.size() == 42);
+    REQUIRE (specs.size() == 8);
+    CHECK (bank.front().id == "mrLovendorI00");
+    CHECK (bank.back().id == "mrLovendorM04");
+
+    const std::vector<std::pair<std::string, size_t>> expectedOrder {
+        { "Default", 2 }, { "Vocals", 10 }, { "Drums", 8 }, { "Bass", 6 },
+        { "Guitars", 6 }, { "Keys and synths", 6 }, { "Ensembles and buses", 4 } };
+    std::vector<std::pair<std::string, size_t>> seenOrder;
+    for (const auto& p : bank)
+    {
+        if (seenOrder.empty() || seenOrder.back().first != p.group)
+            seenOrder.emplace_back (p.group, 0);
+        ++seenOrder.back().second;
+    }
+    CHECK (seenOrder == expectedOrder);
+
+    auto isPureAscii = [] (const std::string& s) -> bool
+    {
+        for (const unsigned char c : s)
+            if (c < 0x20 || c > 0x7E)
+                return false;
+        return true;
+    };
+
+    for (const auto& p : bank)
+    {
+        INFO (p.id << " / " << p.name);
+        CHECK (p.id.rfind ("mrLovendor", 0) == 0);
+        CHECK (isPureAscii (p.id));
+        CHECK (isPureAscii (p.name));
+        CHECK (isPureAscii (p.group));
+        CHECK (isPureAscii (p.description));
+        CHECK (p.params.size() == 8);
+    }
+
+    // I00 matches fresh-insert defaults; I01 disables both branches at unity.
+    EffectType foundType = EffectType::eq;
+    const auto* i00 = findBuiltInPreset ("mrLovendorI00", &foundType);
+    REQUIRE (i00 != nullptr);
+    CHECK (foundType == EffectType::mrLovendor);
+    const auto v00 = valuesFor (EffectType::mrLovendor, *i00);
+    for (size_t i = 0; i < specs.size(); ++i)
+        CHECK (v00[i] == Approx (specs[i].defaultValue).margin (1.0e-5f));
+
+    const auto* i01 = findBuiltInPreset ("mrLovendorI01", &foundType);
+    REQUIRE (i01 != nullptr);
+    const auto v01 = valuesFor (EffectType::mrLovendor, *i01);
+    CHECK (v01[static_cast<size_t> (paramIndex (EffectType::mrLovendor, "diPower"))] == Approx (0.0f));
+    CHECK (v01[static_cast<size_t> (paramIndex (EffectType::mrLovendor, "ndPower"))] == Approx (0.0f));
+    CHECK (v01[static_cast<size_t> (paramIndex (EffectType::mrLovendor, "masterVolume"))] == Approx (0.0f));
 }

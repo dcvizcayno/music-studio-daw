@@ -78,7 +78,9 @@ namespace ms::app
         for (const auto t : dsp::allEffectTypes)
         {
             const auto name = juce::String (dsp::displayName (t)).toLowerCase();
-            const auto text = name + " " + juce::String (dsp::toString (t)).toLowerCase() + " " + juce::String (dsp::describe (t)).toLowerCase();
+            auto text = name + " " + juce::String (dsp::toString (t)).toLowerCase() + " " + juce::String (dsp::describe (t)).toLowerCase();
+            if (t == dsp::EffectType::mrLovendor)
+                text += " di harmonic bass low end color enhancer";
             bool all = true;
             for (const auto& w : words)
                 all = all && (w.isEmpty() || text.contains (w));

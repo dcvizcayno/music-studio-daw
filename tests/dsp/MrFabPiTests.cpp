@@ -265,7 +265,7 @@ namespace
 
 TEST_CASE ("Mr Fab-pi registration: 45 effects, ids, aliases, side-chain support and description", "[dsp][mrFabPi][fabpi]")
 {
-    CHECK (allEffectTypes.size() == 47);
+    CHECK (allEffectTypes.size() == 48);
     CHECK (std::string (toString (EffectType::mrFabPi)) == "mrFabPi");
     CHECK (std::string (displayName (EffectType::mrFabPi)) == "Mr. Fab-pi");
     CHECK (supportsSidechain (EffectType::mrFabPi));

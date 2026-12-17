@@ -48,6 +48,7 @@
 #include "views/MrBritieView.h"
 #include "views/MrMachinistView.h"
 #include "views/MrBossView.h"
+#include "views/MrLovendorView.h"
 #include "views/MrFabPiView.h"
 #include "views/MrSootherView.h"
 #include "views/MrVocalStudioView.h"
@@ -6613,6 +6614,76 @@ namespace ms::app
                 {
                     MrTapeView v (studio, tapeV5Id);
                     snapSingle ("151-v5-mr-tape-high-contrast-v5", "high-contrast", v, MrTapeView::baseWidth, MrTapeView::baseHeight);
+                }
+
+                // 152..157: Mr Lovendor (ADR-0197) native v5 editor scenes across Looks, states, and scales
+                const auto lovFxId = studio.project().addEffect (1, "mrLovendor");
+                if (auto* fx = studio.project().findEffect (lovFxId))
+                {
+                    // Exact B01 (Electric / Pick Definition) preset state for clean preset display
+                    fx->params["diPower"]      = 1.0f;
+                    fx->params["diLevel"]      = 46.0f;
+                    fx->params["diMix"]        = 48.0f;
+                    fx->params["ndPower"]      = 1.0f;
+                    fx->params["ndFrequency"]  = 95.0f;
+                    fx->params["ndBoost"]      = 1.2f;
+                    fx->params["ndOutput"]     = -0.4f;
+                    fx->params["masterVolume"] = -0.6f;
+                }
+                studio.changed();
+
+                {
+                    MrLovendorView v (studio, lovFxId);
+                    v.setPreviewTelemetry (-2.4f, -7.2f, -6.8f, false);
+                    snapSingle ("152-v5-mr-lovendor-high-contrast", "high-contrast", v, MrLovendorView::baseWidth, MrLovendorView::baseHeight);
+                    snapSingle ("153-v5-mr-lovendor-porcelain", "porcelain", v, MrLovendorView::baseWidth, MrLovendorView::baseHeight);
+                }
+
+                // 154: ND bypassed (white label on dark backing) + DI active
+                if (auto* fx = studio.project().findEffect (lovFxId))
+                {
+                    fx->params["diPower"] = 1.0f;
+                    fx->params["ndPower"] = 0.0f;
+                }
+                studio.changed();
+                {
+                    MrLovendorView vByp (studio, lovFxId);
+                    vByp.setPreviewTelemetry (-4.1f, -9.4f, -9.1f, false);
+                    snapSingle ("154-v5-mr-lovendor-nd-bypassed", "porcelain", vByp, MrLovendorView::baseWidth, MrLovendorView::baseHeight);
+                }
+
+                // Restore both active for custom dark Look & scale captures
+                if (auto* fx = studio.project().findEffect (lovFxId))
+                {
+                    fx->params["diPower"] = 1.0f;
+                    fx->params["ndPower"] = 1.0f;
+                }
+                studio.changed();
+                {
+                    MrLovendorView v (studio, lovFxId);
+                    v.setPreviewTelemetry (-1.6f, -5.8f, -6.1f, false);
+
+                    // 155: Custom dark Look ("Midnight Mint", reusing the in-memory ThemeDocument above)
+                    {
+                        applyThemeDocument (midnightMint);
+                        broadcastLookChange();
+                        v.setSize (MrLovendorView::baseWidth, MrLovendorView::baseHeight);
+                        addAndMakeVisible (v);
+                        v.setCentrePosition (getLocalBounds().getCentre());
+                        v.sendLookAndFeelChange();
+                        saveImage ("155-v5-mr-lovendor-midnight-mint", v.createComponentSnapshot (v.getLocalBounds()));
+                        removeChildComponent (&v);
+                    }
+
+                    // 156: 50% compact scale
+                    snapSingle ("156-v5-mr-lovendor-scale-50", "studio-night", v,
+                                juce::roundToInt (static_cast<float> (MrLovendorView::baseWidth) * 0.5f),
+                                juce::roundToInt (static_cast<float> (MrLovendorView::baseHeight) * 0.5f));
+
+                    // 157: 150% scaled size
+                    snapSingle ("157-v5-mr-lovendor-scale-150", "studio-night", v,
+                                juce::roundToInt (static_cast<float> (MrLovendorView::baseWidth) * 1.5f),
+                                juce::roundToInt (static_cast<float> (MrLovendorView::baseHeight) * 1.5f));
                 }
             }
 

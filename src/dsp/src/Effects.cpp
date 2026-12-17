@@ -6,6 +6,7 @@
 #include <ms/dsp/MrBritie.h>
 #include <ms/dsp/MrMachinist.h>
 #include <ms/dsp/MrBoss.h>
+#include <ms/dsp/MrLovendor.h>
 #include <ms/dsp/MrFabPi.h>
 #include <ms/dsp/MrSoother.h>
 #include <ms/dsp/MrVocalStudio.h>
@@ -1287,6 +1288,7 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return "mrFabPi";
             case EffectType::mrSoother:   return "mrSoother";
             case EffectType::mrVocalStudio: return "mrVocalStudio";
+            case EffectType::mrLovendor:  return "mrLovendor";
         }
         return "eq";
     }
@@ -1342,6 +1344,7 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return "Mr. Fab-pi";
             case EffectType::mrSoother:   return "Mr. Soother";
             case EffectType::mrVocalStudio: return "Mr. Vocal Studio";
+            case EffectType::mrLovendor:  return "Mr Lovendor";
         }
         return "Mr EQ";
     }
@@ -1397,6 +1400,7 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return "24-band mastering and mixing equalizer with dynamic EQ, spectral dynamics, linear phase, and analyzer";
             case EffectType::mrSoother:   return "Adaptive resonance control: finds ringing and harsh frequencies and cuts them only while they stick out. Eight sensitivity bands, Soft and Hard behaviour, M/S, external key, Delta and zero-latency tracking.";
             case EffectType::mrVocalStudio: return "All-in-one modular vocal rack with 16 reorderable stages, resonance control, dual macro banks, low-latency tracking, local analysis, reference match and phrase moments.";
+            case EffectType::mrLovendor:  return "Add DI color and low-end harmonics in parallel, then trim the result.";
         }
         return "";
     }
@@ -1422,6 +1426,8 @@ namespace ms::dsp
             return EffectType::mrSoother;
         if (s == "mrVocalStudio" || s == "mr_vocal_studio" || s == "native:mr_vocal_studio")
             return EffectType::mrVocalStudio;
+        if (s == "mr_lovendor" || s == "native:mr_lovendor")
+            return EffectType::mrLovendor;
         return std::nullopt;
     }
 
@@ -1482,6 +1488,7 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return mrFabPi::specs();
             case EffectType::mrSoother:   return mrSoother::specs();
             case EffectType::mrVocalStudio: return mrVocalStudio::specs();
+            case EffectType::mrLovendor:  return mrLovendor::specs();
         }
         return eqSpecs;
     }
@@ -1589,6 +1596,7 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return mrFabPi::create();
             case EffectType::mrSoother:   return mrSoother::create();
             case EffectType::mrVocalStudio: return mrVocalStudio::create();
+            case EffectType::mrLovendor:  return mrLovendor::create();
         }
         return nullptr;
     }

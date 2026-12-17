@@ -3715,3 +3715,123 @@ TEST_CASE ("Mr Vocal Studio saves and reloads 30 outer params, ASCII rack state,
         }
     }
 }
+
+TEST_CASE ("Mr Lovendor saves and reloads all 8 params, windowScale, malformed clamps, unknown future fields, and preserves legacy songs",
+           "[songfile][lovendor]")
+{
+    CHECK (dsp::effectTypeFromString ("mrLovendor") == dsp::EffectType::mrLovendor);
+    CHECK (dsp::effectTypeFromString ("mr_lovendor") == dsp::EffectType::mrLovendor);
+    CHECK (dsp::effectTypeFromString ("native:mr_lovendor") == dsp::EffectType::mrLovendor);
+    CHECK (std::string (dsp::toString (dsp::EffectType::mrLovendor)) == "mrLovendor");
+    CHECK (std::string (dsp::displayName (dsp::EffectType::mrLovendor)) == "Mr Lovendor");
+    CHECK_FALSE (dsp::supportsSidechain (dsp::EffectType::mrLovendor));
+
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrLovendor);
+    REQUIRE (specs.size() == 8);
+
+    SECTION ("full 8-parameter state, bypass, windowScale, and all 42 factory presets survive save/reload")
+    {
+        auto original = model::Project::createDemo();
+        const auto id = original.addEffect (1, "mrLovendor");
+        REQUIRE (id != model::invalidId);
+        auto& fx = *original.findEffect (id);
+        fx.params["diPower"] = 1.0f;
+        fx.params["diLevel"] = 46.0f;
+        fx.params["diMix"] = 48.0f;
+        fx.params["ndPower"] = 1.0f;
+        fx.params["ndFrequency"] = 95.0f;
+        fx.params["ndBoost"] = 1.2f;
+        fx.params["ndOutput"] = -0.4f;
+        fx.params["masterVolume"] = -0.6f;
+        fx.bypassed = true;
+        fx.windowScale = 1.25f;
+
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
+        REQUIRE (loaded.mixer.size() > 1);
+        REQUIRE_FALSE (loaded.mixer[1].effects.empty());
+        const auto& back = loaded.mixer[1].effects.back();
+        CHECK (back.type == "mrLovendor");
+        CHECK (back.bypassed);
+        CHECK (back.windowScale == Approx (1.25f));
+        CHECK (back.params.at ("diPower") == Approx (1.0f));
+        CHECK (back.params.at ("diLevel") == Approx (46.0f));
+        CHECK (back.params.at ("diMix") == Approx (48.0f));
+        CHECK (back.params.at ("ndPower") == Approx (1.0f));
+        CHECK (back.params.at ("ndFrequency") == Approx (95.0f));
+        CHECK (back.params.at ("ndBoost") == Approx (1.2f));
+        CHECK (back.params.at ("ndOutput") == Approx (-0.4f));
+        CHECK (back.params.at ("masterVolume") == Approx (-0.6f));
+
+        // All 42 factory presets survive save and reload identically
+        const auto& bank = dsp::builtInPresets (dsp::EffectType::mrLovendor);
+        REQUIRE (bank.size() == 42);
+        model::Project bankProj;
+        bankProj.bpm = 120.0;
+        bankProj.mixer.resize (10);
+        for (size_t i = 0; i < bank.size(); ++i)
+        {
+            const int ch = 1 + static_cast<int> (i / 6);
+            const auto eid = bankProj.addEffect (ch, "mrLovendor");
+            REQUIRE (eid != model::invalidId);
+            const auto vals = dsp::valuesFor (dsp::EffectType::mrLovendor, bank[i]);
+            for (size_t k = 0; k < specs.size(); ++k)
+                bankProj.findEffect (eid)->params[specs[k].id] = vals[k];
+        }
+        model::Project bankBack;
+        REQUIRE (app::projectFromJson (app::projectToJson (bankProj), bankBack).ok());
+        for (size_t i = 0; i < bank.size(); ++i)
+        {
+            const auto vals = dsp::valuesFor (dsp::EffectType::mrLovendor, bank[i]);
+            const auto& got = bankBack.mixer[1 + i / 6].effects[i % 6];
+            CHECK (got.type == "mrLovendor");
+            for (size_t k = 0; k < specs.size(); ++k)
+            {
+                const auto it = got.params.find (specs[k].id);
+                const float saved = it != got.params.end() ? it->second : specs[k].defaultValue;
+                CHECK (saved == Approx (vals[k]).margin (1.0e-5f));
+            }
+        }
+    }
+
+    SECTION ("malformed values, unknown future fields, and legacy songs without Mr Lovendor stay safe")
+    {
+        const juce::String futureJson = R"({"format":"music-studio-song","version":3,"nextId":"10","bpm":120,
+            "mixer":[{"name":"Master"},
+                     {"name":"Bass","effects":[{"type":"mrLovendor","windowScale":1.5,"futureFlag":true,
+                       "params":{"diPower":1,"diLevel":999.0,"diMix":"bad","ndFrequency":20.0,"ndBoost":50.0,
+                                 "masterVolume":-99.0,"futureParam":42.0}}]}]})";
+        model::Project loaded;
+        REQUIRE (app::projectFromJson (futureJson, loaded).ok());
+        REQUIRE (loaded.mixer.size() == 2);
+        REQUIRE (loaded.mixer[1].effects.size() == 1);
+        const auto& got = loaded.mixer[1].effects.front();
+        CHECK (got.type == "mrLovendor");
+        CHECK (got.windowScale == Approx (1.5f));
+
+        // Applying loaded params into live DSP clamps every value cleanly to spec bounds
+        auto live = dsp::createEffect (dsp::EffectType::mrLovendor);
+        REQUIRE (live != nullptr);
+        for (const auto& [k, v] : got.params)
+            if (const int idx = dsp::paramIndex (dsp::EffectType::mrLovendor, k); idx >= 0)
+                live->setParam (idx, v);
+        CHECK (live->param (dsp::paramIndex (dsp::EffectType::mrLovendor, "diLevel")) == Approx (100.0f));
+        CHECK (live->param (dsp::paramIndex (dsp::EffectType::mrLovendor, "ndFrequency")) == Approx (60.0f));
+        CHECK (live->param (dsp::paramIndex (dsp::EffectType::mrLovendor, "ndBoost")) == Approx (10.0f));
+        CHECK (live->param (dsp::paramIndex (dsp::EffectType::mrLovendor, "masterVolume")) == Approx (-24.0f));
+
+        // Legacy song without Mr Lovendor retains all pre-existing effects unchanged
+        auto legacy = model::Project::createDemo();
+        const auto tId = legacy.addEffect (1, "mrTape");
+        legacy.findEffect (tId)->params["speed"] = 2.0f;
+        const auto mId = legacy.addEffect (1, "mrMachinist");
+        legacy.findEffect (mId)->params["drive"] = 4.0f;
+        model::Project legacyBack;
+        REQUIRE (app::projectFromJson (app::projectToJson (legacy), legacyBack).ok());
+        REQUIRE (legacyBack.mixer[1].effects.size() >= 2);
+        CHECK (legacyBack.mixer[1].effects[0].type == "mrTape");
+        CHECK (legacyBack.mixer[1].effects[0].params.at ("speed") == Approx (2.0f));
+        CHECK (legacyBack.mixer[1].effects[1].type == "mrMachinist");
+        CHECK (legacyBack.mixer[1].effects[1].params.at ("drive") == Approx (4.0f));
+    }
+}
